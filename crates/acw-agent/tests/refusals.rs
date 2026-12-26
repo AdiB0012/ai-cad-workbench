@@ -120,6 +120,7 @@ fn turn(replies: &[Vec<(&str, Value)>]) -> (Conversation, Vec<Vec<String>>) {
                 read.push(results(&request));
             }
             Finished::Idle => break,
+            Finished::Again { .. } => panic!("no reply failed"),
             Finished::Stale => panic!("stale"),
         }
     }

@@ -137,6 +137,114 @@ async fn a_model_ollama_has_not_loaded_leaves_its_window_open() {
         Some(8192)
     );
     assert_eq!(openai::ollama_running_context(&running, "qwen3:8b"), None);
+    // A model in Ollama's cloud has the whole length it was trained for.
+    let cloud = json!({
+        "capabilities": ["completion", "tools"],
+        "remote_host": "https://ollama.com:443",
+        "remote_model": "gpt-oss:120b",
+        "model_info": { "general.architecture": "gptoss", "gptoss.context_length": 131_072 }
+    });
+    assert_eq!(
+        openai::from_ollama(&cloud).unwrap().context_tokens,
+        Some(131_072)
+    );
+}
+
+#[tokio::test]
+async fn a_model_ollama_has_not_loaded_is_loaded_to_learn_its_window() {
+    // F-307: Ollama picks the window as it loads the model, so until then
+    // nobody knows it. Detection only asks; `load` loads.
+    let show = json!({ "capabilities": ["completion", "tools", "vision"] });
+    let loaded = json!({
+        "model": "qwen3-vl:8b", "response": "", "done": true, "done_reason": "load"
+    });
+    let running = json!({ "models": [
+        { "name": "qwen3-vl:8b", "model": "qwen3-vl:8b", "context_length": 4096 }
+    ]});
+    let nothing = json!({ "models": [] }).to_string();
+    let routes = Routes::start(vec![
+        ("GET /v1/models", 200, ollama_list("qwen3-vl:8b")),
+        ("POST /api/show", 200, show.to_string()),
+        ("GET /api/ps", 200, nothing.clone()),
+        ("GET /api/ps", 200, nothing),
+        ("GET /api/ps", 200, running.to_string()),
+        ("POST /api/generate", 200, loaded.to_string()),
+    ])
+    .await;
+    let model = local(&routes, "qwen3-vl:8b");
+    let asked = ["GET /v1/models", "POST /api/show", "GET /api/ps"];
+    assert_eq!(model.detect().await.unwrap().found.context_tokens, None);
+    assert_eq!(routes.asked(), asked, "a question loads no model");
+
+    let provider: &dyn Provider = &model;
+    let detection = provider.load().await.unwrap();
+    assert_eq!(detection.source, Some(Source::Ollama));
+    assert_eq!(detection.found.context_tokens, Some(4096));
+    assert_eq!(routes.asked()[3..6], asked);
+    assert_eq!(routes.asked()[6], "POST /api/generate");
+    assert_eq!(routes.got()[6].json(), json!({ "model": "qwen3-vl:8b" }));
+    assert_eq!(routes.asked()[7..], asked);
+
+    // A model whose window is known is not loaded for it.
+    provider.load().await.unwrap();
+    assert_eq!(routes.asked()[10..], asked);
+}
+
+#[tokio::test]
+async fn a_model_that_does_not_load_says_why() {
+    let show = json!({ "capabilities": ["completion", "tools"] });
+    let memory = "model requires more system memory (6.1 GiB) than is available (3.2 GiB)";
+    let routes = Routes::start(vec![
+        ("GET /v1/models", 200, ollama_list("qwen3:32b")),
+        ("POST /api/show", 200, show.to_string()),
+        ("GET /api/ps", 200, json!({ "models": [] }).to_string()),
+        (
+            "POST /api/generate",
+            500,
+            json!({ "error": memory }).to_string(),
+        ),
+    ])
+    .await;
+    let err = local(&routes, "qwen3:32b").load().await.unwrap_err();
+    assert_eq!(
+        err,
+        GatewayError::Provider {
+            status: 500,
+            message: memory.into()
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_request_over_the_window_says_which_window_the_server_has() {
+    // F-307: Ollama's refusal names no size. The model is loaded by then,
+    // so Ollama can be asked for it.
+    let refused = json!({ "error": {
+        "message": "the prompt is longer than the context length currently available to the \
+                    model; shorten the prompt, adjust the context length in settings, or use \
+                    a model with a longer context length",
+        "type": "invalid_request_error", "param": null, "code": null
+    }});
+    let running = json!({ "models": [{ "name": "qwen3-vl:8b", "context_length": 4096 }] });
+    let show = json!({ "capabilities": ["completion", "tools", "vision"] });
+    let routes = Routes::start(vec![
+        ("POST /v1/chat/completions", 400, refused.to_string()),
+        ("GET /v1/models", 200, ollama_list("qwen3-vl:8b")),
+        ("POST /api/show", 200, show.to_string()),
+        ("GET /api/ps", 200, running.to_string()),
+    ])
+    .await;
+    let model = local(&routes, "qwen3-vl:8b");
+    let mut sink = |_: Piece<'_>| {};
+    let err = model
+        .chat(&common::tool_conversation(), &mut sink)
+        .await
+        .unwrap_err();
+    let GatewayError::TooLong { message, window } = err else {
+        panic!("{err:?}");
+    };
+    assert!(message.starts_with("the prompt is longer"), "{message}");
+    assert_eq!(window, Some(4096));
 }
 
 #[tokio::test]

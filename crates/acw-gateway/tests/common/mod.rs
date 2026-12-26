@@ -336,13 +336,16 @@ pub struct Routes {
 }
 
 impl Routes {
-    /// Answers `"GET /path"` with `(status, body)` for each route given.
+    /// Answers `"GET /path"` with `(status, body)` for each route given. A
+    /// route given more than once answers with one after the other, and then
+    /// goes on with the last.
     pub async fn start(routes: Vec<(&'static str, u16, String)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let got = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&got);
         tokio::spawn(async move {
+            let mut routes = routes;
             loop {
                 let Ok((mut socket, _)) = listener.accept().await else {
                     return;
@@ -350,11 +353,17 @@ impl Routes {
                 let request = read_request(&mut socket).await;
                 let line = request.head.lines().next().unwrap_or("").to_string();
                 kept.lock().unwrap().push(request);
-                let (status, body) = routes
-                    .iter()
-                    .find(|(route, _, _)| line.starts_with(&format!("{route} ")))
-                    .map(|(_, status, body)| (*status, body.clone()))
-                    .unwrap_or((404, r#"{"error":"not found"}"#.to_string()));
+                let same: Vec<usize> = (0..routes.len())
+                    .filter(|&at| line.starts_with(&format!("{} ", routes[at].0)))
+                    .collect();
+                let (status, body) = match same[..] {
+                    [] => (404, r#"{"error":"not found"}"#.to_string()),
+                    [at] => (routes[at].1, routes[at].2.clone()),
+                    [at, ..] => {
+                        let (_, status, body) = routes.remove(at);
+                        (status, body)
+                    }
+                };
                 let answer = format!(
                     "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()

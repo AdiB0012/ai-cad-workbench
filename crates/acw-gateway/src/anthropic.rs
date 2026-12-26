@@ -648,9 +648,11 @@ impl Read {
     /// The reply's parts, in the order of their blocks. A tool's input that
     /// is not JSON makes the answer unreadable, unless the reply was cut
     /// off at its limit: then the input was cut off too, and it stays as
-    /// text. The agent runs no call of a cut-off reply.
+    /// text. The agent runs no call of a cut-off reply. The reply it was
+    /// is lost, but its tokens are billed: the failure names them.
     fn content(self) -> Result<Vec<Part>, GatewayError> {
         let cut_off = self.stop == Stop::MaxTokens;
+        let usage = self.usage;
         let mut parts = Vec::new();
         for block in self.blocks.into_values() {
             parts.push(match block {
@@ -665,9 +667,10 @@ impl Read {
                             Ok(input) => input,
                             Err(_) if cut_off => Value::String(json),
                             Err(err) => {
-                                return Err(GatewayError::Protocol(format!(
-                                    "the input of {name} is not JSON: {err}"
-                                )));
+                                return Err(GatewayError::BadCall {
+                                    why: format!("the input of {name} is not JSON: {err}"),
+                                    usage,
+                                });
                             }
                         }
                     };

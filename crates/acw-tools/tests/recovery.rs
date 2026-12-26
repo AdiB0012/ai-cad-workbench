@@ -30,7 +30,9 @@ const AT: &str = "2026-12-22T10:00:00Z";
 /// - a reference to a face no feature made, or to one edge of a top that a
 ///   groove split in two;
 /// - two extrusions of a rectangle `r` each that meet only at a corner, seen
-///   from above.
+///   from above;
+/// - a smooth loft through three profiles or more, one of them less than 3 mm
+///   from its front to its back.
 #[derive(Clone, Default)]
 struct Kernel {
     /// The features each rebuild was asked for, in order.
@@ -118,6 +120,16 @@ impl Kernel {
                     );
                     for (side, face) in &lines[feature["profile"].as_str().unwrap()] {
                         faces.insert(format!("{id}.side[{side}]"), *face);
+                    }
+                }
+                "loft" if feature["ruled"] != true => {
+                    let profiles = feature["profiles"].as_array().unwrap();
+                    let thin = |profile: &Value| {
+                        let ys = lines[profile.as_str().unwrap()].iter().map(|(_, f)| f.1[1]);
+                        ys.clone().fold(f64::MIN, f64::max) - ys.fold(f64::MAX, f64::min) < 3.0
+                    };
+                    if profiles.len() > 2 && profiles.iter().any(thin) {
+                        return fail("the loft runs through itself");
                     }
                 }
                 "fillet" => {
@@ -792,6 +804,98 @@ fn a_part_broken_in_the_model_gets_fixes_without_a_change() {
     assert!(fixes.iter().all(|fix| fix.change.is_none()));
     every_fix_works(&mut path, &search);
     assert!(path.broken("plate").is_none());
+}
+
+/// Three bars above each other, `bar_w` wide, and the loft through them.
+fn bottle(bar_w: &str, ruled: Option<bool>) -> Vec<(&'static str, Value)> {
+    let bar = json!({ "centre_mm": [0, 0], "length_mm": 40, "width_mm": { "expr": "bar_w" } });
+    let mut calls = vec![("set_parameter", parameter("bar_w", bar_w))];
+    calls.extend(
+        ["foot", "belly", "neck"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let on = json!({ "plane": "XY", "offset_mm": 30 * i });
+                (
+                    "add_sketch",
+                    json!({ "part": "plate", "id": id, "intent": "Needed for the test",
+                               "on": on, "entities": [{ "id": "r", "rect": bar }] }),
+                )
+            }),
+    );
+    let mut loft = json!({ "part": "plate", "id": "bottle", "intent": "Needed for the test",
+                           "profiles": ["foot", "belly", "neck"], "operation": "new",
+                           "body": "bottle" });
+    if let Some(ruled) = ruled {
+        loft["ruled"] = json!(ruled);
+    }
+    calls.push(("add_loft", loft));
+    calls
+}
+
+/// ACW-228: straight sides come before a loft goes.
+#[test]
+fn a_smooth_loft_that_fails_gets_straight_sides() {
+    const STRAIGHT: &str = "Give bottle straight sides from each profile to the next";
+    let with = |calls: &[(&'static str, Value)]| {
+        let mut path = plate(&Kernel::default(), &[]);
+        for (tool, input) in calls {
+            made(&mut path, tool, input);
+        }
+        path
+    };
+
+    // A new one is made with straight sides at once.
+    let calls = bottle("2 mm", None);
+    let ((tool, loft), before) = calls.split_last().unwrap();
+    let mut path = with(before);
+    let (_, search) = refused(&mut path, tool, loft);
+    let fixes = search.fixes();
+    assert_eq!(labels(&fixes), [STRAIGHT]);
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    assert_eq!(fixes[0].calls.len(), 1);
+    assert_eq!(fixes[0].calls[0].input["ruled"], true);
+    every_fix_works(&mut path, &search);
+
+    // One that another edit makes fail gets them first, then the edit.
+    let mut path = with(&bottle("4 mm", Some(false)));
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("bar_w", "2 mm"));
+    let fixes = search.fixes();
+    let kept = format!("{STRAIGHT}, and make the change");
+    assert_eq!(
+        labels(&fixes),
+        [&kept, "Remove bottle, and make the change"]
+    );
+    assert_eq!(fixes[0].change, Some(ChangeFate::Kept));
+    every_fix_works(&mut path, &search);
+
+    // So does one that was broken when its project opened.
+    let whole = with(&bottle("4 mm", None));
+    let mut state = whole.transactions().state().clone();
+    let thinner = ChangeSet::default().set_parameter("bar_w", "2 mm");
+    state.apply(&thinner).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Kernel::default()),
+        Transactions::new(state, 1),
+    );
+    let mut search = path.broken("plate").unwrap();
+    while path.search(&mut search) {}
+    assert_eq!(labels(&search.fixes()), [STRAIGHT, "Remove bottle"]);
+    every_fix_works(&mut path, &search);
+
+    // To make a straight one smooth has no such fix: it would undo the edit.
+    let mut path = with(&bottle("2 mm", Some(true)));
+    let smooth = json!({ "part": "plate", "id": "bottle", "set": { "ruled": false } });
+    let (_, search) = refused(&mut path, "set_feature", &smooth);
+    let fixes = search.fixes();
+    assert!(
+        !labels(&fixes)
+            .iter()
+            .any(|label| label.starts_with(STRAIGHT)),
+        "{fixes:?}"
+    );
 }
 
 /// An AI turn: the error of the failed call carries the fixes, the

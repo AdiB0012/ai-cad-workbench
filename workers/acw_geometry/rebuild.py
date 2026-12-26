@@ -52,7 +52,6 @@ from OCP.BRepOffset import BRepOffset_Skin
 from OCP.BRepOffsetAPI import (
     BRepOffsetAPI_MakePipe,
     BRepOffsetAPI_MakeThickSolid,
-    BRepOffsetAPI_ThruSections,
 )
 from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeCylinder,
@@ -106,7 +105,15 @@ from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.kept import KEPT, keys
-from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft
+from acw_geometry.loft import (
+    DoublesBack,
+    LoftError,
+    RunsThroughItself,
+    SamePlace,
+    smooth_loft,
+    straight_loft,
+)
+from acw_geometry.match import cut_through, side_by_side
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
@@ -886,6 +893,34 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 
+def _runs_through_itself(err: RunsThroughItself, ids: Sequence[str],
+                         wires: Sequence[TopoDS_Wire]) -> str:
+    """Which profiles of a loft make it run through itself, and what helps."""
+    near, far = ids[err.first], ids[err.first + 1]
+    beyond, last = ids[err.second], ids[err.second + 1]
+    alone = err.first == err.second
+    if err.straight:
+        helps = "give it straight sides"
+        if alone:
+            helps += ", or make it as lofts that meet at these two"
+        return f"the loft runs through itself between {near!r} and {last!r}; {helps}"
+    if (beside := side_by_side(wires)) is not None:
+        return (f"loft profiles {ids[beside]!r} and {ids[beside + 1]!r} lie beside each other in "
+                "one plane, so the sides between them would enclose nothing; move one of them out "
+                "of that plane")
+    pair = cut_through(wires[err.first:err.second + 2])
+    if pair is not None:
+        cut, by = (ids[err.first + k] for k in pair)
+        return (f"the loft runs through itself; the plane of {by!r} cuts through {cut!r}, so "
+                "move or turn one of them until it does not")
+    if alone:
+        return (f"loft profiles {near!r} and {far!r} are too unlike: the sides between them "
+                "would run through each other; loft the profiles without their notches, and cut "
+                "those with a loft of their own")
+    return (f"the loft runs through itself: the sides from {near!r} to {far!r} meet those from "
+            f"{beyond!r} to {last!r}; move these profiles apart, or make it as separate lofts")
+
+
 def do_loft(replay: Replay, f: dict[str, Any]) -> None:
     """Loft through the profiles, in their order.
 
@@ -906,55 +941,54 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("INVALID_INPUT", fid,
                                f"loft profile {sid!r} must be one loop without holes")
         wires.append(BRepTools.OuterWire_s(prof.faces[0]))
+    edges = profiles[0].edges
+    asked = list(edges.values())
+    try:
+        if len(ids) == 2 or f.get("ruled", False):
+            made = straight_loft(wires, asked)
+        else:
+            made = smooth_loft(wires, sketches[0].frame.plane(), sketches[-1].frame.plane(), asked)
+    except SamePlace as err:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} lie in "
+                           "one place; each profile lies further along the loft") from err
+    except DoublesBack as err:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"loft profiles {ids[err.before]!r} and {ids[err.after]!r} lie on "
+                           f"the same side of {ids[err.at]!r}, so the loft would run back "
+                           "through itself; put the profiles in the order the loft runs "
+                           "through them") from err
+    except RunsThroughItself as err:
+        raise RebuildError("KERNEL_FAILED", fid, _runs_through_itself(err, ids, wires)) from err
+    except (LoftError, Standard_Failure) as err:
+        raise RebuildError("KERNEL_FAILED", fid, f"the loft failed: {err}") from err
     names = Names()
-    tool: TopoDS_Shape
-    if len(ids) == 2 or f.get("ruled", False):
-        builder = BRepOffsetAPI_ThruSections(True, True)
-        for wire in wires:
-            builder.AddWire(wire)
-        builder.Build()
-        if not builder.IsDone():
-            raise RebuildError("KERNEL_FAILED", fid, "the loft failed in the kernel")
-        names.add(f"{fid}.start", [builder.FirstShape()])
-        names.add(f"{fid}.end", [builder.LastShape()])
-        _name_sides(names, fid, builder, profiles[0])
-        tool = builder.Shape()
-    else:
-        edges = profiles[0].edges
-        try:
-            made = smooth_loft(wires, sketches[0].frame.plane(), sketches[-1].frame.plane(),
-                               list(edges.values()))
-        except SamePlace as err:
-            raise RebuildError("INVALID_INPUT", fid,
-                               f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} lie in "
-                               "one place; each profile lies further along the loft") from err
-        except DoublesBack as err:
-            raise RebuildError("INVALID_INPUT", fid,
-                               f"loft profiles {ids[err.before]!r} and {ids[err.after]!r} lie on "
-                               f"the same side of {ids[err.at]!r}, so the loft would run back "
-                               "through itself; put the profiles in the order the loft runs "
-                               "through them") from err
-        except (LoftError, Standard_Failure) as err:
-            raise RebuildError("KERNEL_FAILED", fid, f"the loft failed: {err}") from err
-        names.add(f"{fid}.start", [made.start])
-        names.add(f"{fid}.end", [made.end])
-        for eid, faces in zip(edges, made.sides, strict=True):
-            if faces:
-                names.add(f"{fid}.side[{eid}]", faces)
-        tool = made.solid
-        if (swing := made.swing) is not None:
-            replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
-                                  "between": [ids[swing.gap], ids[swing.gap + 1]]}
-    if _volume(tool) <= MIN_VOLUME_MM3:
+    names.add(f"{fid}.start", [made.start])
+    names.add(f"{fid}.end", [made.end])
+    for eid, faces in zip(edges, made.sides, strict=True):
+        if faces:
+            names.add(f"{fid}.side[{eid}]", faces)
+    tool = made.solid
+    if (swing := made.swing) is not None:
+        replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
+                              "between": [ids[swing.gap], ids[swing.gap + 1]]}
+    volume = _volume(tool)
+    if abs(volume) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,
                            "the profiles span no volume; place them on different planes")
-    _check(tool, fid)
-    # The check looks at each face by itself, so it passes a surface that
-    # runs through itself. Such a loft can count all of space as its inside.
-    space = BRepClass3d_SolidClassifier(tool)
-    space.PerformInfinitePoint(PLACE_MM)
-    if space.State() == TopAbs_IN:
-        raise RebuildError("KERNEL_FAILED", fid, "the loft runs through itself")
+    # Whatever else is wrong with it, a loft encloses more than nothing and not
+    # all of space. The check of the shape passes both, since it looks at each
+    # face by itself.
+    broken = volume < 0
+    if not broken:
+        _check(tool, fid)
+        space = BRepClass3d_SolidClassifier(tool)
+        space.PerformInfinitePoint(PLACE_MM)
+        broken = space.State() == TopAbs_IN
+    if broken:
+        raise RebuildError("KERNEL_FAILED", fid,
+                           "the loft encloses no space; move its profiles further apart, or make "
+                           "it as separate lofts")
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 

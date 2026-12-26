@@ -470,6 +470,7 @@ describe('core state', () => {
       thought: false,
       looked: [],
       taken_back: false,
+      retry: null,
       model: 'm',
     };
     const abilities = { images: true, tools: true, thinking: true };

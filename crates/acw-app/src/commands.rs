@@ -595,7 +595,8 @@ impl Bench {
 
     /// Detects, before a turn starts, what the model in use can do, unless
     /// detection answered for it this session, so the turn's first
-    /// request goes by it (F-302). The turn waits [`DETECT_WAIT`] at most:
+    /// request goes by it (F-302). A local server is asked before every
+    /// turn, since its context window may have changed (F-307). The turn waits [`DETECT_WAIT`] at most:
     /// a slower detection goes on in the background and the turn goes by
     /// what the app knows, so a server that does not answer holds up no
     /// message for long (NF-05). A detection that fails leaves the turn to
@@ -603,6 +604,30 @@ impl Bench {
     async fn detect_before_turn<R: Runtime>(&self, app: &AppHandle<R>) {
         let detecting = self.detect_in_background(app);
         let _ = tokio::time::timeout(DETECT_WAIT, detecting).await;
+    }
+
+    /// Starts the AI turn that `start` answers, once detection has said
+    /// what its model can do ([`Bench::detect_before_turn`]), and streams
+    /// its first reply.
+    async fn start_turn<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        start: impl FnOnce(&mut Workbench, &str) -> Result<ChatTurn, Failure> + Send + 'static,
+    ) -> Result<Applied, Failure> {
+        self.detect_before_turn(app).await;
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            bench.change(&app, |wb, at| {
+                let turn = start(wb, at)?;
+                // The reply's task, and the record a stop or a close looks
+                // for, start while the workbench is held: a command that
+                // follows the message finds them (F-309).
+                bench.stream(&app, turn);
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
     }
 
     /// Detects in the background what the model in use can do, as
@@ -976,6 +1001,10 @@ impl Bench {
     /// the workbench as a change. Dropping the task stops the reply. It is
     /// called while the workbench is held, by the change that started the
     /// turn, so no command can come between the turn and its record.
+    ///
+    /// The request may have to wait first: for a model that is not loaded
+    /// ([`ChatTurn::loads`], F-307), or for a provider that was too busy
+    /// ([`ChatTurn::wait`]). A stop ends that wait as it ends a reply.
     fn stream<R: Runtime>(&self, app: &AppHandle<R>, turn: ChatTurn) {
         let said = Arc::new(Mutex::new(String::new()));
         let id = turn.id;
@@ -985,6 +1014,12 @@ impl Bench {
             let bench = self.clone();
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
+                if !turn.wait.is_zero() {
+                    tokio::time::sleep(turn.wait).await;
+                }
+                let Some(turn) = bench.load_model(&app, turn).await else {
+                    return;
+                };
                 let mut seq = 0;
                 let mut sink = |piece: acw_gateway::Piece<'_>| {
                     let (text, thinking) = match piece {
@@ -1012,7 +1047,6 @@ impl Bench {
                     Err(err) => Outcome::Failed(err),
                 };
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let (provider, control, bill) = (turn.provider, turn.control, turn.bill);
                 let ended = tauri::async_runtime::spawn_blocking(move || {
                     let streamer = bench.clone();
                     let window = app.clone();
@@ -1020,18 +1054,9 @@ impl Bench {
                         // The reply's calls run while the workbench is held,
                         // and the next reply starts before it is let go, so
                         // no command comes between them (AD-16, F-309).
-                        wb.chat_count_late(id, &bill, &outcome, at);
+                        wb.chat_count_late(id, &turn.bill, &outcome, at);
                         if let Some(next) = wb.chat_finish(id, text, outcome, at) {
-                            streamer.stream(
-                                &window,
-                                ChatTurn {
-                                    id: next.id,
-                                    request: next.request,
-                                    provider,
-                                    control,
-                                    bill,
-                                },
-                            );
+                            streamer.stream(&window, turn.then(next));
                         }
                         Ok(())
                     })
@@ -1057,6 +1082,47 @@ impl Bench {
         // changes nothing.
         if let Some(before) = before {
             before.task.abort();
+        }
+    }
+
+    /// Has the server load the model of `turn` where it says its context
+    /// window only then, and fits the request to that window (F-307).
+    /// Answers the turn whose reply streams next in this task. `None` when
+    /// it ended here, or goes on in a task of its own.
+    async fn load_model<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        mut turn: ChatTurn,
+    ) -> Option<ChatTurn> {
+        let Some(model) = turn.loads.take() else {
+            return Some(turn);
+        };
+        let answer = turn.provider.load().await;
+        let (bench, app, id) = (self.clone(), app.clone(), turn.id);
+        let loaded = tauri::async_runtime::spawn_blocking(move || {
+            bench.change_with(&app, |wb, at| {
+                let request = turn.request.clone();
+                let Some(next) = wb.chat_loaded(id, model, request, answer, at) else {
+                    return Ok(None);
+                };
+                let turn = turn.then(next);
+                if turn.id == id {
+                    return Ok(Some(turn));
+                }
+                bench.stream(&app, turn);
+                Ok(None)
+            })
+        });
+        match loaded.await {
+            Ok(Ok((turn, _))) => turn,
+            Ok(Err(err)) => {
+                crate::report!("the reply {id} did not start: {}", err.detail);
+                None
+            }
+            Err(err) => {
+                crate::report!("the reply {id} did not start: {err}");
+                None
+            }
         }
     }
 
@@ -1780,20 +1846,8 @@ pub async fn chat_send<R: Runtime>(
     bench: State<'_, Bench>,
     text: String,
 ) -> Result<Applied, Failure> {
-    let bench = bench.inner().clone();
-    bench.detect_before_turn(&app).await;
-    tauri::async_runtime::spawn_blocking(move || {
-        bench.change(&app, |wb, at| {
-            let turn = wb.chat_send(&text, at)?;
-            // The reply's task, and the record a stop or a close looks
-            // for, start while the workbench is held: a command that
-            // follows the message finds them (F-309).
-            bench.stream(&app, turn);
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|err| Failure::new("io", err.to_string()))?
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_send(&text, at);
+    bench.start_turn(&app, start).await
 }
 
 /// Answers the model's questions, one answer each in their order; `null`
@@ -1805,17 +1859,8 @@ pub async fn chat_answer<R: Runtime>(
     bench: State<'_, Bench>,
     answers: Vec<Option<String>>,
 ) -> Result<Applied, Failure> {
-    let bench = bench.inner().clone();
-    bench.detect_before_turn(&app).await;
-    tauri::async_runtime::spawn_blocking(move || {
-        bench.change(&app, |wb, at| {
-            let turn = wb.chat_answer(&answers, at)?;
-            bench.stream(&app, turn);
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|err| Failure::new("io", err.to_string()))?
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_answer(&answers, at);
+    bench.start_turn(&app, start).await
 }
 
 /// Approves the plan card of the reply `plan` and starts its build, which
@@ -1829,17 +1874,8 @@ pub async fn chat_approve<R: Runtime>(
     plan: u64,
     edited: Option<Value>,
 ) -> Result<Applied, Failure> {
-    let bench = bench.inner().clone();
-    bench.detect_before_turn(&app).await;
-    tauri::async_runtime::spawn_blocking(move || {
-        bench.change(&app, |wb, at| {
-            let turn = wb.chat_approve(plan, edited.as_ref(), at)?;
-            bench.stream(&app, turn);
-            Ok(())
-        })
-    })
-    .await
-    .map_err(|err| Failure::new("io", err.to_string()))?
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_approve(plan, edited.as_ref(), at);
+    bench.start_turn(&app, start).await
 }
 
 /// Starts a new conversation; the one before stays in the list (D-11).
