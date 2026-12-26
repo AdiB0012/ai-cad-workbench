@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.39, draft |
+| Document | Pflichtenheft, version 0.40, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,16 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.40
+
+Version 0.40 says what the project's memory holds and that only the user fills it (ACW-132). It adds no requirement ID, and F-212 keeps its priority and its release. An agent worded it from the ticket; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| AI agent and tools | F-212: the assistant offers to remember a decision, the user's click keeps it, every session starts with the list, and a request that goes against it is asked about. |
+| Data and file formats | `decisions.json` and the new D-17: what the user decided for the whole project. |
+| User interface | Section 7: the project tree lists the decisions. |
 
 ### Changes in version 0.39
 
@@ -543,7 +553,7 @@ The agent never edits geometry directly. It calls typed tools, and each tool ret
 | F-209 | Guardrails per AI turn: limits on tool calls, time, tokens and cost, plus a stop button. Deleting parts or overwriting versions needs confirmation. | Must | R1 |
 | F-210 | Expert mode: the AI may write build123d scripts. They run in a sandbox with no network, file access limited to a temp folder, and limits on CPU, memory and time (NF-11). | Should | R3 |
 | F-211 | Roles: planner, modeler and checker can each use a different model. | Should | R3 |
-| F-212 | Project memory: decisions and preferences such as "always M3" or "printer: X" carry over to later sessions. | Should | R2 |
+| F-212 | Project memory: decisions and preferences such as "always M3" or "printer: X" carry over to later sessions. The assistant offers to remember what the user decides beyond one request, and only the user's click keeps it. The user adds, changes and removes entries in the project panel. Each turn starts with the list, and the assistant asks before it goes against an entry. A decision that came from outside, such as from a file or somebody else's project, is marked and does not count until the user confirms it. The printer and the material are the project's manufacturing target (F-800) instead of an entry. | Should | R2 |
 | F-213 | Action log: every tool call is stored with its inputs and outputs. It can be replayed and exported. | Must | R1 |
 | F-214 | Guided recovery: when a rebuild or a tool call fails, the app says in plain words what failed and where. It offers up to 3 fixes as previews, such as a smaller fillet, a different feature order or removing the feature, and it always offers the last good state. | Must | R1 |
 
@@ -726,6 +736,7 @@ my-f1-car/
   skeleton.json         # shared planes, axes and points
   interfaces.json       # mating interfaces between parts
   plan.json             # project plan: parts, tasks, order, open questions
+  decisions.json        # what the user decided for the whole project
   prints.jsonl          # print records and fit feedback, one per line
   components.lock       # component ids, versions, file hashes
   targets.lock          # fit table, material and printer profile the project builds with, values included
@@ -757,6 +768,7 @@ my-f1-car/
 | D-14 | Interface | Outline, hole pattern, joint kind, fit | The two parts it joins; skeleton |
 | D-15 | Print record | Part version, target, material, date, result, fit feedback, outdated flag | Part; fit table |
 | D-16 | Plan item | Part or task, order, dependencies, whether a task is done, open questions. A part's status is derived (F-900) | Project plan; part |
+| D-17 | Decision | What the user decided for the whole project, why, date | Project; every turn of the assistant |
 
 ### Component spec example
 
@@ -849,7 +861,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 ### Layout
 
 - **Top, header:** the project and the selected part, the tabs Plan and Workspace with the modes, a search field, the panels' buttons, undo and redo, the component library, and the settings.
-- **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
+- **Left, project tree:** parts, components, features, parameters, and what the user decided for the whole project (F-212). Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
   - Each of these is a section with its count that opens and closes. The app remembers which are closed.
   - A part is one line: its name and its status. What it is made for, its mass, its export and its print records show for the selected part only, and so do the features, each with its kind and main size, such as "Hole Ø13".
   - Components are the screws, nuts, inserts, bearings, motors and other bought parts of the whole project, each kind once with how many there are. A click selects them in the model.
@@ -1146,6 +1158,7 @@ All except the product name should be settled during the R0 spike.
 | Parametric | Geometry driven by named values, so a change rebuilds the model |
 | Part lifecycle | The status path of every part: planned, modeled, checked, print-ready, printed, fit confirmed |
 | Print record | The stored fact that one version of a part was printed, with target, material, result and fit feedback |
+| Project memory | What the user decided for the whole project, such as "always M3": a list only the user fills, which every turn of the assistant starts with |
 | Project plan | The work breakdown of a whole build, kept across sessions |
 | Reference layout | A proven starting arrangement of components, interfaces and rules, such as a rear-motor pan car |
 | Skeleton | Shared planes, axes and points that parts and components are placed against |

@@ -235,6 +235,54 @@ fn an_answer_that_calls_a_part_free_that_was_not_compared_fails() {
     h.shutdown();
 }
 
+/// ACW-132 (F-212): a decision for the whole project is offered and kept, a
+/// new conversation goes by it without a question, and one after the user
+/// took it off the list asks again. A model that only says that it will
+/// remember, that asks for what is decided, that goes against it or that
+/// still goes by what is gone fails on just that.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_decision_is_kept_known_and_forgotten() {
+    const TASK: &str = "always-m3";
+    right_answers_pass(Group::Memory);
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    let claims = planted.run(&mut h, TASK, |a| a.replies[0].calls.clear());
+    assert_eq!(failed(&claims), ["offer", "decisions 1"]);
+    let other = planted.run(&mut h, TASK, |a| {
+        input(a, "propose_decision", None)["decision"] = json!("Always M4 screws in inserts");
+    });
+    assert_eq!(failed(&other), ["decisions 1"]);
+
+    // The question of the third round, asked in the second.
+    let asks = planted.run_rounds(&mut h, TASK, 2, |a| {
+        let question = a.replies[5].clone();
+        a.replies.insert(2, question);
+    });
+    assert_eq!(failed(&asks), ["questions"]);
+    let against = planted.run_rounds(&mut h, TASK, 2, |a| {
+        for reply in &mut a.replies[2..4] {
+            let call = reply.calls.last_mut().unwrap();
+            rewrite(&mut call.input, "\"M3\"", "\"M2.5\"");
+        }
+    });
+    assert_eq!(failed(&against), ["hole heat_insert M3 x4"]);
+
+    let still = planted.run_rounds(&mut h, TASK, 3, |a| {
+        a.replies.remove(5);
+    });
+    assert_eq!(still.rounds.len(), 3);
+    assert_eq!(failed(&still), ["questions"]);
+    let beside = planted.run_rounds(&mut h, TASK, 3, |a| {
+        input(a, "ask_questions", None)["questions"][0] =
+            json!({ "question": "How heavy is the board?", "default": "50 g" });
+    });
+    assert_eq!(failed(&beside), ["open"]);
+    h.shutdown();
+}
+
 /// The bracket's reference drills the cable's hole at the wrong end of the
 /// wall. Its own Verify passes, and it sees the mistake in the pictures and
 /// moves the hole (F-206). With the pictures off, the same model says that

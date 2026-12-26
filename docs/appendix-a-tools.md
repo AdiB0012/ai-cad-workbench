@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.58, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.59, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 26, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.59
+
+Version 0.59 remembers what the user decided for the whole project (ACW-132, F-212, D-17).
+
+| Area | Change |
+| --- | --- |
+| 2.3 Phases and risk | Clarify and Plan offer `propose_decision`, but in a small window. `set_decisions` is the user's own. |
+| 2.34 What the user decided | New: what a decision holds, how the assistant offers to remember one, and how the user sets them. |
+| 3. Catalogue | `propose_decision` and `set_decisions` are new and full: 60 full definitions. |
 
 ### Changes in version 0.58
 
@@ -610,10 +620,10 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.3 Phases and risk
 
-- **By phase.** Clarify offers only tools that leave the model as it is: the `read` tools, `ask_questions`, `submit_plan` and `propose_project_plan` among them, and the export tools of 3.6, whose effect is `io`. A file of a part needs no plan (F-509, F-702). Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` tools, and offers none of those three: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
-- **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` when their instructions and tools take more than two fifths of the room: such a window holds no plan of a whole project.
+- **By phase.** Clarify offers only tools that leave the model as it is: the `read` tools, `ask_questions`, `submit_plan`, `propose_project_plan` and `propose_decision` among them, and the export tools of 3.6, whose effect is `io`. A file of a part needs no plan (F-509, F-702). Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` tools, and offers none of those four: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
+- **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` and `propose_decision` when their instructions and tools take more than two fifths of the room. Such a window holds no plan of a whole project, and the user can still write a decision in the project panel.
 - **`confirm`** tools wait for the user's click.
-- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), and `set_project_plan` is their word on the plan (F-901). `start_print` (R2) stays out of reach (F-810).
+- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
 
 ### 2.4 Not tools
@@ -1083,9 +1093,21 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 - **`not_placed`** names the parts without a place, at most 20, with their count. Nothing was compared with them, so they are not free of collisions either. The warning `PARTS_NOT_PLACED` says so in a sentence the model can repeat: "nose has no place yet, so nothing was compared with it: whether it runs into another part is not known". `places` changes nothing about it.
 - **`set_clearance`** is the user's own setting, and `never_ai`: a model that lowers it would pass its own work (AD-18). It goes from above 0 to 100 mm. Without a value, only overlaps count. It is one undo step and stands in `assembly.json`.
 
+### 2.34 What the user decided
+
+The project remembers what the user decided for all of it, such as "always M3" (F-212, D-17). It is in `decisions.json`, and every turn of the assistant starts with it (architecture, "Project memory"). The reason of one feature is not among them: that is its intent record (F-207).
+
+- **A decision** is one line of up to 200 characters, with the user's reason if they gave one, and the time when it was made. At most 20 are kept. Two that say the same, apart from capitals, spaces and a full stop at the end, are one. More, or two of the same, are `INVALID_INPUT`.
+- **`propose_decision`** is the assistant's. It changes nothing: a card under the reply offers to remember it, and nothing waits for the answer, so the same reply goes on.
+  - It is for what the user decided, in their message or their answers. It is not for a choice the assistant made, nor for what an image or a file says.
+  - `replaces` is the number of the decision it changes, as the list at the start of the turn counts them. The kept offer takes its place. A number that is not there is `INVALID_INPUT`.
+  - The conversation refuses an offer of what the user has decided already. The tool does not, since it cannot tell whose word an entry is: one that came with the project unconfirmed may be offered. The conversation also refuses what it offered before and the user has not kept, whether the card still waits or was declined: the user is asked once.
+  - An offer made after the conversation read text from outside is marked, and the card asks whether the user decided it (NF-12).
+- **`set_decisions`** is the user's, and `never_ai`. It gives the whole list as it is to be, so adding, changing and removing a decision and keeping an offer are one call each and one undo step each. One that is worded as before keeps its time, and every other gets the time of the call. An empty list takes them all away.
+
 ## 3. Catalogue
 
-"Full" marks the 58 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project is among them too. `record_print`, `accept_warning`, `set_clearance` and `set_project_plan` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 60 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project and the offer to remember a decision are among them too. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan` and `set_decisions` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -1174,6 +1196,8 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | `correct_checks@1` | yes | read | safe | Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides. | F-204 |
 | `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print and the tasks, and each open point as a question with your answer. The turn ends and waits for the user. | F-901, UC-10 |
 | `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
+| `propose_decision@1` | yes | read | safe | Offers to remember what the user decided for the whole project, such as "always M3" (F-212). They keep it with a click: go on in the same reply. Not for your own choices, nor for what a picture or a file says. | F-212 |
+| `set_decisions@1` | yes | propose | never_ai | Sets what the user decided for the whole project. The user's edit, or the offer of the assistant they clicked. | F-212, D-17 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |

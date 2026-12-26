@@ -113,6 +113,10 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// The decisions of `decisions.json` are not allowed (F-212).
+    BadDecisions {
+        reason: String,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -259,6 +263,9 @@ impl fmt::Display for Error {
             Self::BadScale => write!(f, "a project's scale is 1:1000 to 100:1"),
             Self::BadReference { reason } => write!(f, "a reference file: {reason}"),
             Self::BadBlueprint { id, reason } => write!(f, "blueprint {id:?}: {reason}"),
+            Self::BadDecisions { reason } => {
+                write!(f, "the project's decisions cannot be kept: {reason}")
+            }
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

@@ -260,13 +260,16 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         blueprints = blueprints.set_blueprint(&id, blueprint);
     }
     layout_of(layout::BLUEPRINTS, &blueprints)?;
+    let decisions = ChangeSet::default().set_decisions(project.read_decisions()?);
+    layout_of(layout::DECISIONS, &decisions)?;
     change = change
         .set_scale(project.manifest.scale)
         .then(&components)
         .then(&blueprints)
         .then(&skeleton)
         .then(&assembly)
-        .then(&plan);
+        .then(&plan)
+        .then(&decisions);
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
         for (i, line) in read_text(&intents)?.lines().enumerate() {
@@ -355,6 +358,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         clearance_mm: state.clearance_mm(),
     })?;
     project.write_plan(state.plan().clone())?;
+    project.write_decisions(state.decisions().to_vec())?;
     project.save()?;
     let kept: Vec<&str> = state.part_ids().collect();
     for id in project.part_ids()? {

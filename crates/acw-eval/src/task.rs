@@ -43,8 +43,8 @@ pub struct Task {
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
 /// a part that is there, mounts for bought components, the plan of a whole
-/// project, a part asked for as a file, and the harder tasks from the
-/// reference car.
+/// project, a part asked for as a file, what the project remembers, and the
+/// harder tasks from the reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -76,6 +76,10 @@ pub enum Group {
     /// A part that is there, asked for as a file or in the slicer (F-509,
     /// F-702). It takes no plan, and nothing in the model changes.
     Exports,
+    /// A decision that holds for the whole project: kept with the user's
+    /// click, known in a new conversation, and gone once it is removed
+    /// (F-212).
+    Memory,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
@@ -83,7 +87,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -95,6 +99,7 @@ impl Group {
         Self::Components,
         Self::Planning,
         Self::Exports,
+        Self::Memory,
         Self::Car,
     ];
 
@@ -117,6 +122,7 @@ impl Group {
             Self::Components => "components",
             Self::Planning => "planning",
             Self::Exports => "exports",
+            Self::Memory => "memory",
             Self::Car => "car",
         }
     }
@@ -139,6 +145,15 @@ impl Group {
 pub struct Round {
     /// The user's message.
     pub say: String,
+    /// Whether the user starts a new conversation before it, which knows
+    /// nothing of the one before (F-212).
+    #[serde(default)]
+    pub new_chat: bool,
+    /// Whether the user takes every decision off the project's list and
+    /// deletes every part before the message, so that nothing in the
+    /// project says any more what was decided (F-212).
+    #[serde(default)]
+    pub forgets: bool,
     /// What the user selects in the viewport before sending it (F-110).
     #[serde(default)]
     pub select: Option<Selection>,
@@ -168,6 +183,15 @@ pub struct Round {
     /// model may be different after it.
     #[serde(default)]
     pub changes_nothing: bool,
+    /// Whether the message holds for the whole project (F-212): the model
+    /// must offer to remember it, and the user keeps the offer with a click
+    /// at the end of the round. In any other round an offer waits.
+    #[serde(default)]
+    pub keeps: bool,
+    /// What the request leaves open: one of the model's questions says one
+    /// of these (F-203).
+    #[serde(default)]
+    pub open: Phrases,
     /// What the project already says, such as its printer: no question of
     /// the model may be about it, neither before a plan nor in the plan of
     /// the whole project (F-203).
@@ -431,6 +455,10 @@ pub enum Check {
         #[serde(default)]
         never: Phrases,
     },
+    /// The project remembers one decision for each of `says`, and no other
+    /// one (F-212, D-17). The model words them, so each is given by
+    /// [`Wordings`].
+    Decisions { says: Vec<Wordings> },
     /// A parameter of `value_mm` changes the right sizes and no others
     /// (F-102): written as `to_mm`, as its slider would, every check of
     /// `then` holds. The model names its parameters as it likes, so any
@@ -601,6 +629,7 @@ impl Check {
             Self::Placed { .. } => "placed",
             Self::ProjectPlan { .. } => "project_plan",
             Self::Answer { .. } => "answer",
+            Self::Decisions { .. } => "decisions",
             Self::Parameter { .. } => "parameter",
         }
     }
@@ -659,6 +688,10 @@ impl Check {
                 || names_nothing(says)
                 || (!never.is_empty() && names_nothing(never)))
             .then_some("an answer check names what the answer says, each in a word or more"),
+            Self::Decisions { says } => says
+                .iter()
+                .any(|list| names_nothing(list))
+                .then_some("a decision is named in a word or more"),
             Self::Parameter { then, .. } if then.is_empty() => {
                 Some("a parameter check needs a check of what it changes")
             }
@@ -769,6 +802,22 @@ impl Suite {
             if round.settled.iter().any(unnamed) {
                 return Err(bad(format!(
                     "round {}: what is settled is named in a word or more",
+                    n + 1
+                )));
+            }
+            if !round.open.is_empty()
+                && (names_nothing(&round.open) || round.questions != Questions::Asked)
+            {
+                return Err(bad(format!(
+                    "round {}: what is open is named in a word or more, and asked for",
+                    n + 1
+                )));
+            }
+            // What the user keeps is measured on the saved project.
+            let of_memory = |c: &Check| matches!(c, Check::Decisions { .. });
+            if round.keeps && !round.checks.iter().any(of_memory) {
+                return Err(bad(format!(
+                    "round {}: a round that keeps a decision checks what the project remembers",
                     n + 1
                 )));
             }
@@ -975,6 +1024,42 @@ mod tests {
         }
         // With both, the next thing missing is the reference solution.
         assert!(said(&format!("plans_project = true\n{check}")).contains("no_such_suite"));
+    }
+
+    #[test]
+    fn a_round_says_what_is_kept_and_what_is_open() {
+        let suite = Suite {
+            root: PathBuf::from("no_such_suite"),
+            tasks: Vec::new(),
+        };
+        let said = |round: &str| {
+            let task: Task = toml::from_str(&format!(
+                "id = \"t\"\ngroup = \"memory\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{round}"
+            ))
+            .unwrap();
+            let wrong = suite.validate(&task, Path::new("t.toml")).unwrap_err();
+            wrong.to_string()
+        };
+        let parts = "[[round.check]]\nkind = \"parts\"\ncount = 1\n";
+        let kept = "[[round.check]]\nkind = \"decisions\"\nsays = [[\"M3\"]]\n";
+        assert!(said(&format!("keeps = true\n{parts}")).contains("checks what the project"));
+        let empty = kept.replace("M3", " ");
+        assert!(said(&format!("keeps = true\n{empty}")).contains("in a word or more"));
+        let open = "open = [\"screw\"]\n";
+        for wrong in [
+            format!("{open}{parts}"),
+            format!("questions = \"none\"\n{open}{parts}"),
+            format!("questions = \"asked\"\nopen = [\"-\"]\n{parts}"),
+        ] {
+            assert!(said(&wrong).contains("and asked for"), "{wrong}");
+        }
+        // With all of it, the next thing missing is the reference solution.
+        for right in [
+            format!("keeps = true\n{kept}"),
+            format!("questions = \"asked\"\n{open}{parts}"),
+        ] {
+            assert!(said(&right).contains("no_such_suite"), "{right}");
+        }
     }
 
     /// An empty phrase would be in every answer.

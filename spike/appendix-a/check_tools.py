@@ -85,12 +85,13 @@ FEATURE_TYPES = [
 ]
 # A score runs from 0 to 100, 100 the best (Appendix A, 2.2).
 UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$|(^|_)score$")
-# Integers are counts. Their names must say so. `version` and `record` are
-# the two that number rather than count: a tool's version, and a print
-# record's id in prints.jsonl. `strength` ranks the joints from 1 to 3
-# (F-507). `sides` is how many sides a polygon has (F-101).
+# Integers are counts. Their names must say so. `version`, `record` and
+# `replaces` number rather than count: a tool's version, a print record's id
+# in prints.jsonl, and a decision's place in the list (F-212). `strength`
+# ranks the joints from 1 to 3 (F-507). `sides` is how many sides a polygon
+# has (F-101).
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|strength)$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength)$"
     r"|_count$"
 )
 # Fields that would carry a fit-critical size, wherever they sit in the input.
@@ -120,7 +121,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 58
+FULL_COUNT = 60
 
 
 def load() -> dict[str, Any]:

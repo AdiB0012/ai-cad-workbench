@@ -11,6 +11,8 @@
 //! skeleton.json   shared planes, axes and points, once the project has one
 //! assembly.json   where each part stands, once one is placed
 //! blueprints.json the images laid on a plane at true scale, once there is one
+//! plan.json       the project plan, once the project has one
+//! decisions.json  what the user decided for the whole project, once they did
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line

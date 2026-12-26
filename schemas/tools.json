@@ -8209,6 +8209,81 @@
       "version": 1
     },
     {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "decision": "Always M3 screws in heat inserts",
+          "why": "One key for the whole car"
+        },
+        "measure": {
+          "decision_count": 0,
+          "offered": true
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "propose_decision@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "replaces": {
+            "description": "The number of the one it changes.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "why": {
+            "description": "If the user said why.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "The offer waits; nothing is kept yet.",
+        "properties": {
+          "decision_count": {
+            "description": "How many the project keeps without it.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "offered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "offered",
+          "decision_count"
+        ],
+        "type": "object"
+      },
+      "name": "propose_decision",
+      "requirements": [
+        "F-212"
+      ],
+      "risk": "safe",
+      "summary": "Offers to remember what the user decided for the whole project, such as \"always M3\" (F-212). They keep it with a click: go on in the same reply. Not for your own choices, nor for what a picture or a file says.",
+      "version": 1
+    },
+    {
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
@@ -9121,6 +9196,92 @@
       ],
       "risk": "never_ai",
       "summary": "The user sets how much air the project wants between any two placed parts, or that only an overlap counts.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "decisions": [
+            {
+              "decision": "Always M3 screws in heat inserts",
+              "why": "One key for the whole car"
+            },
+            {
+              "decision": "Everything prints in PLA"
+            }
+          ]
+        },
+        "measure": {
+          "decision_count": 2
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "set_decisions@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "decisions": {
+            "description": "Every decision, oldest first. One that is worded as before keeps its\ndate, and every other gets the time of the call.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Something decided for the whole project.",
+              "properties": {
+                "decision": {
+                  "description": "What was decided, in one line.",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "why": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "decision"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          }
+        },
+        "required": [
+          "decisions"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What the project remembers now.",
+        "properties": {
+          "decision_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decision_count"
+        ],
+        "type": "object"
+      },
+      "name": "set_decisions",
+      "requirements": [
+        "F-212",
+        "D-17"
+      ],
+      "risk": "never_ai",
+      "summary": "Sets what the user decided for the whole project. The user's edit, or the offer of the assistant they clicked.",
       "version": 1
     },
     {

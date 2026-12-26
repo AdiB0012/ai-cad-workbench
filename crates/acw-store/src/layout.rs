@@ -18,6 +18,8 @@ pub const ASSEMBLY: &str = "assembly.json";
 pub const PLAN: &str = "plan.json";
 /// The images laid on a plane at true scale (F-704).
 pub const BLUEPRINTS: &str = "blueprints.json";
+/// What the user decided for the whole project (F-212).
+pub const DECISIONS: &str = "decisions.json";
 pub const GITIGNORE: &str = ".gitignore";
 
 pub const PARTS: &str = "parts";
