@@ -44,6 +44,9 @@ pub enum Method {
     Query,
     /// As [`super::Geometry::collide`].
     Collide,
+    /// As [`super::Geometry::export_for_slicer`], but the file stays in the
+    /// project's cache.
+    Export,
 }
 
 /// What the worker is asked about one part, or about pairs of them, with the
@@ -69,6 +72,9 @@ enum About {
     Ways { key: String, face: Option<String> },
     /// What these pairs of placed parts come to (F-112).
     Collisions(PairsQuestion),
+    /// The 3MF a slicer works the part's print time out from, kept under
+    /// this key (F-510).
+    SlicerFile(String),
 }
 
 impl Question {
@@ -122,6 +128,20 @@ impl Question {
         }
     }
 
+    /// The file of the part of `request` for a slicer, with the worker's
+    /// `print` field `layout`, kept under `key`.
+    pub(super) fn slicer_file(part: &str, request: &Value, layout: &Value, key: &str) -> Self {
+        let mut call = request.clone();
+        if let Some(fields) = call.as_object_mut() {
+            fields.insert("print".into(), layout.clone());
+        }
+        Self {
+            part: part.to_string(),
+            about: About::SlicerFile(key.to_string()),
+            call,
+        }
+    }
+
     pub fn part(&self) -> &str {
         &self.part
     }
@@ -131,6 +151,7 @@ impl Question {
             About::Checks { .. } => Method::Check,
             About::Ways { .. } => Method::Query,
             About::Collisions(_) => Method::Collide,
+            About::SlicerFile(_) => Method::Export,
         }
     }
 
@@ -152,6 +173,11 @@ impl Gate {
     pub fn still_asked(&mut self, state: &ProjectState, question: &Question) -> bool {
         if let About::Collisions(pairs) = &question.about {
             return self.still_asks_pairs(state, pairs);
+        }
+        if let About::SlicerFile(key) = &question.about {
+            return self
+                .to_slice(state, &question.part)
+                .is_some_and(|now| now.key == *key && now.file.is_none());
         }
         let part = question.part.as_str();
         let (Ok(request), Ok(limits)) = (self.wanted(state, part), Self::limits_now(state, part))
@@ -183,8 +209,8 @@ impl Gate {
                     && ways_key(&request, &limits, face.as_deref()) == *key
                     && !matches!(self.ways.get(key), Some(Ok(_)))
             }
-            // Answered above: they are about no one part.
-            About::Collisions(_) => false,
+            // Answered above: neither asks for the part's limits.
+            About::Collisions(_) | About::SlicerFile(_) => false,
         }
     }
 
@@ -241,6 +267,18 @@ impl Gate {
                     self.ways
                         .put(key.clone(), ways.map_err(Failed::of), self.room);
                 }
+                failed.map_or(Ok(()), Err)
+            }
+            About::SlicerFile(key) => {
+                let file = answer.and_then(|answer| {
+                    super::slicing::file_name(&answer).ok_or_else(|| {
+                        ToolError::new(ErrorCode::WorkerCrashed, "its answer names no file")
+                            .in_part(part)
+                    })
+                });
+                let failed = file.as_ref().err().cloned();
+                self.files
+                    .put(key.clone(), file.map_err(Failed::of), self.room);
                 failed.map_or(Ok(()), Err)
             }
             About::Collisions(_) => Ok(()),

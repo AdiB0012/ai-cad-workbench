@@ -136,6 +136,18 @@ impl Programs {
             .any(|slicer| slicer.app == Some(app))
     }
 
+    /// The slicers the last look found, the one in use first: what a part's
+    /// print time is worked out with (F-510). None before the first look.
+    pub fn slicers(&self) -> Vec<Installed> {
+        let inner = self.inner();
+        let Some(looked) = &inner.looked else {
+            return Vec::new();
+        };
+        let in_use = in_use(looked, inner.choice.as_ref());
+        let others = looked.found.iter().filter(|other| Some(*other) != in_use);
+        in_use.into_iter().chain(others).cloned().collect()
+    }
+
     /// Starts the slicer in use with `file`, and answers its name. It looks
     /// for the slicers again first: one may have come or gone since.
     ///
@@ -356,6 +368,20 @@ fn show_command(file: &Path) -> Command {
     command
 }
 
+/// Takes the folders an AppImage of the app added for itself out of what
+/// `command` gets of the environment.
+pub fn without_the_apps_own(command: &mut Command) {
+    let Some(appdir) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) else {
+        return;
+    };
+    for (name, value) in open::without_appimage(std::env::vars_os(), Path::new(&appdir)) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+}
+
 /// Starts `command` as a program of its own, which outlives the app and
 /// gets nothing of it: no input, no output, and none of the folders an
 /// AppImage of the app added for itself.
@@ -364,14 +390,7 @@ pub fn start(mut command: Command) -> io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Some(appdir) = std::env::var_os("APPDIR").filter(|dir| !dir.is_empty()) {
-        for (name, value) in open::without_appimage(std::env::vars_os(), Path::new(&appdir)) {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
-    }
+    without_the_apps_own(&mut command);
     // A signal to the app's group, such as Ctrl+C in a terminal, does not
     // end the slicer with the user's work in it.
     #[cfg(unix)]

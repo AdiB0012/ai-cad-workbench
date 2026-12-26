@@ -9,7 +9,7 @@
   import { previewRows } from '../lib/preview';
 
   const core = getContext<CoreState>('core');
-  const rows = $derived(core.pendingChange ? previewRows(core.pendingChange, t) : []);
+  const rows = $derived(core.pendingChange ? previewRows(core.pendingChange, t, core.slicing.parts) : []);
 </script>
 
 {#if core.pendingChange}

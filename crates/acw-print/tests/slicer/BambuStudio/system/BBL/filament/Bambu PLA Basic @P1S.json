@@ -1,0 +1,9 @@
+{
+  "type": "filament",
+  "name": "Bambu PLA Basic @P1S",
+  "instantiation": "true",
+  "inherits": "Bambu PLA Basic @base",
+  "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle"
+  ]
+}

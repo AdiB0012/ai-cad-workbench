@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::assembly::{ElementChange, PlaceChange, Stood};
 use crate::checks::PartChecksView;
 use crate::plate::OnPlate;
+use crate::slicing::PartSlicing;
 use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
 
@@ -62,6 +63,10 @@ pub struct PreviewView {
     /// change adds or alters, as it leaves the part (F-504). The workbench
     /// adds them: they wait for the worker as the model's do.
     pub checks: Vec<PartChecksView>,
+    /// What each of those parts takes to print as the change leaves it
+    /// (F-510). The workbench adds it too. The same parts as they are now
+    /// are in the slicing slice.
+    pub slicing: Vec<PartSlicing>,
 }
 
 /// What the change does to an item.
@@ -380,6 +385,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         meshes: ghost,
         plates: Vec::new(),
         checks: Vec::new(),
+        slicing: Vec::new(),
     }
 }
 

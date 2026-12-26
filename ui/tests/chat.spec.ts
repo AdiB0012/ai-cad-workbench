@@ -565,6 +565,9 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
     /^Motor mount: volume\s*9.47 cm³\s*→\s*to\s*11.84 cm³\s*$/,
     // F-600: the estimate for the part's PLA, two walls and 15 % infill.
     /^Motor mount: estimated mass, PLA\s*6.7 g\s*→\s*to\s*7.3 g\s*$/,
+    // F-510: what the slicer says, with the difference.
+    /^Motor mount: print time in Bambu Studio\s*26 min 47 s\s*→\s*to\s*28 min 44 s\s*\+1 min 57 s\s*$/,
+    /^Motor mount: filament\s*6.7 g\s*→\s*to\s*7.3 g\s*\+0.6 g\s*$/,
   ]);
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
   await expect(page.getByText("Assistant's change, not applied")).toBeVisible();

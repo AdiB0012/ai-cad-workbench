@@ -72,12 +72,8 @@ fn app_settings(files: &mut Files<'_>) -> (Models, String) {
     let mut models = Models::new();
     let mut folder = String::new();
     if let Some(text) = files.text(&path) {
-        // The checksum after the JSON is not JSON.
-        match serde_json::Deserializer::from_str(&text)
-            .into_iter::<Value>()
-            .next()
-        {
-            Some(Ok(conf)) => {
+        match conf(&text) {
+            Ok(conf) => {
                 folder = string(&conf["app"]["preset_folder"]).to_string();
                 for model in conf["models"].as_array().into_iter().flatten() {
                     for variant in split_list(string(&model["nozzle_diameter"])) {
@@ -89,15 +85,30 @@ fn app_settings(files: &mut Files<'_>) -> (Models, String) {
                     }
                 }
             }
-            Some(Err(err)) => files.problem(&path, err.to_string()),
-            None => files.problem(&path, "the file is empty"),
+            Err(detail) => files.problem(&path, detail),
         }
     }
-    // The name is one folder of `user`, never a way out of it.
-    if folder.is_empty() || !is_inside(Path::new(&folder)) {
-        folder = "default".into();
+    (models, user_folder(&folder))
+}
+
+/// The JSON of OrcaSlicer's settings file, which Bambu Studio's has the
+/// form of. The checksum after it is not JSON.
+pub(crate) fn conf(text: &str) -> Result<Value, String> {
+    serde_json::Deserializer::from_str(text)
+        .into_iter::<Value>()
+        .next()
+        .ok_or("the file is empty")?
+        .map_err(|err| err.to_string())
+}
+
+/// The folder of `user` the settings file names. The name is one folder,
+/// never a way out of it.
+pub(crate) fn user_folder(named: &str) -> String {
+    if named.is_empty() || !is_inside(Path::new(named)) {
+        "default".into()
+    } else {
+        named.into()
     }
-    (models, folder)
 }
 
 /// The presets the user saved. OrcaSlicer names them by their file.
@@ -183,7 +194,7 @@ fn vendors(files: &mut Files<'_>) -> Vec<Bundle> {
 }
 
 /// A version such as `02.00.00.54` as numbers, which compare in order.
-fn version(text: &str) -> Vec<u32> {
+pub(crate) fn version(text: &str) -> Vec<u32> {
     let numbers = text.split(['.', '-', '+']);
     numbers.map_while(|n| n.parse().ok()).collect()
 }
@@ -221,7 +232,7 @@ fn vendor_files(files: &mut Files<'_>, system: &Path, id: String, index: &Value)
 
 /// Whether a path from the slicer's files stays in the folder it is joined
 /// to.
-fn is_inside(path: &Path) -> bool {
+pub(crate) fn is_inside(path: &Path) -> bool {
     path.components().next().is_some()
         && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
@@ -252,13 +263,13 @@ fn read_preset(text: &str) -> Result<Preset, String> {
     })
 }
 
-fn string(value: &Value) -> &str {
+pub(crate) fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
 /// A value's texts: a text alone, or a list's. OrcaSlicer writes numbers as
 /// text; one written as a number reads the same.
-fn texts(value: &Value) -> Vec<String> {
+pub(crate) fn texts(value: &Value) -> Vec<String> {
     match value {
         Value::String(text) => vec![text.clone()],
         Value::Number(number) => vec![number.to_string()],

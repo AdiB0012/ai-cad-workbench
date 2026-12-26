@@ -103,6 +103,33 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
       if (target) view.openCalibration(target.printer.id, target.material.id);
     },
   });
+  // F-510: what a print costs waits for the price of the part's material.
+  actions.register({
+    id: 'prep.price',
+    label: () => (made() ? 'slicing.setPrice' : 'slicing.setAPrice'),
+    title: () => (made() ? 'slicing.setPriceTitle' : 'slicing.setAPrice'),
+    params: () => ({ material: made()?.material.name ?? '' }),
+    enabled: () => made() !== null,
+    run: () => {
+      const target = made();
+      if (target) view.openPrice(target.material.id);
+    },
+  });
+  // Where no slicer was found, the settings say which ones the app knows.
+  actions.register({
+    id: 'slicing.settings',
+    label: () => 'slicing.lookSettings',
+    title: () => 'slicing.lookSettingsTitle',
+    palette: false,
+    run: () => view.openSettings('printers'),
+  });
+  actions.register({
+    id: 'slicing.again',
+    label: () => 'slicing.again',
+    title: () => 'slicing.againTitle',
+    enabled: () => core.slicing.on && core.slicing.parts.length > 0,
+    run: () => void core.sliceAgain(),
+  });
   // The one click that moves the part to its calibration is in its row of the Checks tab.
   actions.register({
     id: 'prep.fits',
