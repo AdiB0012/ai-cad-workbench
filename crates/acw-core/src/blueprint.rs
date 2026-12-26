@@ -24,14 +24,14 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const MIN_APART_PX: f64 = 10.0;
 
 /// The longest distance between the two points, in mm: 10 km.
-pub const MAX_DISTANCE_MM: f64 = 1e7;
+pub const MAX_APART_MM: f64 = 1e7;
 
 /// The farthest a blueprint lies from the origin, in mm.
 pub const MAX_AWAY_MM: f64 = 1e6;
 
 /// How much of what is behind an image shows through it at most: a
 /// blueprint nobody sees is hidden instead.
-pub const MIN_OPACITY: f64 = 0.05;
+pub const MIN_OPACITY_PCT: f64 = 5.0;
 
 /// One image on a plane, with its values as the user set them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,16 +55,16 @@ pub struct Blueprint {
     pub from_px: [f64; 2],
     pub to_px: [f64; 2],
     /// How far apart they are.
-    pub distance_mm: f64,
-    /// Whether `distance_mm` is that of the real thing, so that the
+    pub apart_mm: f64,
+    /// Whether `apart_mm` is that of the real thing, so that the
     /// project's scale applies to it (F-103).
     #[serde(default, skip_serializing_if = "is_false")]
     pub full_size: bool,
     /// Where the first point lies on the plane, in the plane's frame.
     #[serde(default)]
     pub at_mm: [f64; 2],
-    /// 1 for an image nothing shows through.
-    pub opacity: f64,
+    /// 100 for an image nothing shows through.
+    pub opacity_pct: f64,
     /// Whether a click in the view goes through it, and it cannot be moved.
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
@@ -118,8 +118,8 @@ impl Blueprint {
         let numbers = [
             self.offset_mm,
             self.turn_deg,
-            self.distance_mm,
-            self.opacity,
+            self.apart_mm,
+            self.opacity_pct,
         ];
         let points = [self.from_px, self.to_px, self.at_mm];
         let finite = numbers.iter().chain(points.iter().flatten());
@@ -138,15 +138,15 @@ impl Blueprint {
         if self.apart_px() < MIN_APART_PX {
             return Some("the two points are at least 10 pixels apart");
         }
-        if !(self.distance_mm > 0.0 && self.distance_mm <= MAX_DISTANCE_MM) {
+        if !(self.apart_mm > 0.0 && self.apart_mm <= MAX_APART_MM) {
             return Some("the distance is above 0 mm and at most 10 km");
         }
         let away = [self.offset_mm, self.at_mm[0], self.at_mm[1]];
         if away.iter().any(|mm| mm.abs() > MAX_AWAY_MM) {
             return Some("a blueprint lies at most 1 km from the origin");
         }
-        if !(MIN_OPACITY..=1.0).contains(&self.opacity) {
-            return Some("the opacity is 0.05 to 1");
+        if !(MIN_OPACITY_PCT..=100.0).contains(&self.opacity_pct) {
+            return Some("the opacity is 5 to 100 percent");
         }
         None
     }
@@ -159,7 +159,7 @@ impl Blueprint {
 
     /// Where the image lies in a project of this `scale` (F-103).
     pub fn sheet(&self, scale: f64) -> Sheet {
-        let distance = self.distance_mm * if self.full_size { scale } else { 1.0 };
+        let distance = self.apart_mm * if self.full_size { scale } else { 1.0 };
         let mm_per_px = distance / self.apart_px();
         let [x, y] = frame(self.plane);
         let facing = facing(self.plane);
@@ -213,10 +213,10 @@ mod tests {
             turn_deg: 0.0,
             from_px: [300.0, 420.0],
             to_px: [1300.0, 420.0],
-            distance_mm: 3600.0,
+            apart_mm: 3600.0,
             full_size: true,
             at_mm: [0.0, 0.0],
-            opacity: 0.6,
+            opacity_pct: 60.0,
             locked: false,
         }
     }
@@ -237,7 +237,7 @@ mod tests {
         // Already at the size of the model, the scale leaves it alone.
         let drawn = Blueprint {
             full_size: false,
-            distance_mm: 514.0,
+            apart_mm: 514.0,
             ..side_view()
         };
         assert!(near(
@@ -263,7 +263,7 @@ mod tests {
                 reverse,
                 offset_mm: 5.0,
                 at_mm: [20.0, 30.0],
-                distance_mm: 1000.0,
+                apart_mm: 1000.0,
                 full_size: false,
                 ..side_view()
             };
@@ -315,11 +315,11 @@ mod tests {
         bad(|b| b.to_px = [1601.0, 420.0]);
         bad(|b| b.from_px = [-1.0, 420.0]);
         bad(|b| b.to_px = [309.0, 420.0]);
-        bad(|b| b.distance_mm = 0.0);
-        bad(|b| b.distance_mm = f64::NAN);
-        bad(|b| b.distance_mm = 2e7);
+        bad(|b| b.apart_mm = 0.0);
+        bad(|b| b.apart_mm = f64::NAN);
+        bad(|b| b.apart_mm = 2e7);
         bad(|b| b.at_mm = [0.0, 2e6]);
-        bad(|b| b.opacity = 0.0);
-        bad(|b| b.opacity = 1.1);
+        bad(|b| b.opacity_pct = 4.0);
+        bad(|b| b.opacity_pct = 101.0);
     }
 }

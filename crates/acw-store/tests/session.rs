@@ -614,7 +614,7 @@ fn files_blueprints_and_the_scale_are_saved_and_read_back() {
     .unwrap();
     let blueprint: Blueprint = serde_json::from_value(json!({
         "file": file, "plane": "XZ", "from_px": [300, 420], "to_px": [1300.5, 420.25],
-        "distance_mm": 3600, "full_size": true, "opacity": 0.6
+        "apart_mm": 3600, "full_size": true, "opacity_pct": 60
     }))
     .unwrap();
     let edit = |change: ChangeSet, opened: &mut Opened| {
@@ -923,7 +923,7 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
         (
             layout::BLUEPRINTS,
             r#"{"schema_version": 1, "blueprints": {"side": {"file": "x.png", "plane": "XZ",
-                "from_px": [0, 0], "to_px": [900, 0], "distance_mm": 3600, "opacity": 1}}}"#,
+                "from_px": [0, 0], "to_px": [900, 0], "apart_mm": 3600, "opacity_pct": 100}}}"#,
             "blueprint \"side\"",
         ),
         (layout::PLAN, r#"{"plan": {}}"#, "schema_version is missing"),

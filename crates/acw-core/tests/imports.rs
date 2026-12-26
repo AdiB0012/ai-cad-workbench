@@ -232,10 +232,10 @@ fn side_view() -> Blueprint {
         turn_deg: 0.0,
         from_px: [300.0, 420.0],
         to_px: [1300.0, 420.0],
-        distance_mm: 3600.0,
+        apart_mm: 3600.0,
         full_size: true,
         at_mm: [0.0, 0.0],
-        opacity: 0.6,
+        opacity_pct: 60.0,
         locked: false,
     }
 }
@@ -291,7 +291,7 @@ fn what_the_files_could_not_hold_is_refused_whole() {
     state.apply(&start).unwrap();
     let before = state.clone();
     let mut thin = side_view();
-    thin.opacity = 0.0;
+    thin.opacity_pct = 0.0;
     let mut wide = record("png");
     wide.pixels = Some([100, 100]);
     for (change, says) in [

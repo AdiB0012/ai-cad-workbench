@@ -31,6 +31,7 @@ use crate::orientation;
 use crate::parameter;
 use crate::policy::{Actor, Context};
 use crate::project_plan;
+use crate::references;
 use crate::registry::Executor;
 use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
@@ -101,6 +102,11 @@ impl Executor for CoreExecutor {
             // Bought components (F-404), from the built-in ones alone.
             Call::FindComponents(input) => Ok(component::find(input, &builtin_components()?)),
             Call::AddComponent(input) => component::add(input, ctx, model, &builtin_components()?),
+            // Files the user brings in (F-700, F-704, F-709, F-103).
+            Call::KeepReference(input) => references::keep(input, model),
+            Call::AddImport(input) => references::add(input, ctx, model),
+            Call::SetBlueprint(input) => references::set_blueprint(input, model),
+            Call::SetScale(input) => Ok(references::set_scale(input, model)),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetName(input) => naming::set_name(input, model),
             Call::SetAlias(input) => alias::set_alias(input, model),

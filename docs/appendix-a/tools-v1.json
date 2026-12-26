@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.59: full definitions of the 53 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan and set_decisions, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.60: full definitions of the 53 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, keep_reference, add_import, set_blueprint and set_scale, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -825,7 +825,7 @@
         "core",
         "worker"
       ],
-      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it.",
+      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part, component or import only with the feature that added or copied it.",
       "requirements": [
         "F-106",
         "F-110"
@@ -2324,6 +2324,77 @@
         },
         "measure": {
           "decision_count": 2
+        }
+      }
+    },
+    {
+      "name": "set_scale",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "The user sets the project's scale beside the real thing, such as 1:7. It applies to imports and blueprints at full size, never to parameters, fits or bought components.",
+      "requirements": [
+        "F-103"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "one_to": {
+            "description": "7 for a project of 1:7, and 1 for one as large as the real thing.",
+            "maximum": 1000,
+            "minimum": 0.01,
+            "type": "number"
+          }
+        },
+        "required": [
+          "one_to"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "blueprint_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "import_count": {
+            "description": "The files and images that are as large as the real thing.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "one_to": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "one_to",
+          "import_count",
+          "blueprint_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "one_to": 7
+        },
+        "measure": {
+          "blueprint_count": 2,
+          "import_count": 0,
+          "one_to": 7.0
         }
       }
     },
@@ -9988,6 +10059,453 @@
             "part": "motor_mount"
           }
         ]
+      }
+    },
+    {
+      "name": "keep_reference",
+      "version": 1,
+      "group": "component",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user brings a file into the project, or says more of one it holds: its source, its license, and whether it may be passed on.",
+      "requirements": [
+        "F-700",
+        "F-709"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "maximum": 67108864,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The file in references/: the SHA-256 of its bytes, and what it is.",
+            "pattern": "^[0-9a-f]{64}\\.(step|stl|png|jpg|webp)$",
+            "type": "string"
+          },
+          "license": {
+            "description": "Its license, in the user's words. Left out: nobody said.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "may_share": {
+            "description": "Whether the license lets the user pass the file on.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "What it was called when the user picked it.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "size_px": {
+            "description": "An image's width and height.",
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "source": {
+            "description": "Where the user got it. Left out: nobody said.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "name",
+          "bytes",
+          "may_share"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "file_count": {
+            "description": "How many files the project holds now.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "file_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "bytes": 482113,
+          "file": "3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855a.step",
+          "license": "For own use only",
+          "may_share": false,
+          "name": "motor.step",
+          "source": "The maker's download page"
+        },
+        "measure": {
+          "file": "3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855a.step",
+          "file_count": 1
+        }
+      }
+    },
+    {
+      "name": "add_import",
+      "version": 1,
+      "group": "component",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "import",
+      "summary": "The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing.",
+      "requirements": [
+        "F-700",
+        "F-704",
+        "F-103"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Where it stands in the plane's frame. Default: the origin."
+          },
+          "file": {
+            "description": "A STEP or STL file the project holds (keep_reference).",
+            "pattern": "^[0-9a-f]{64}\\.(step|stl)$",
+            "type": "string"
+          },
+          "full_size": {
+            "description": "It is as large as the real thing, so the project's scale makes it smaller. Default: it is as large as it is meant to be.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "offset_mm": {
+            "$ref": "#/$defs/length_mm",
+            "description": "Along the plane's outward normal."
+          },
+          "on": {
+            "$ref": "#/$defs/plane_ref",
+            "description": "It stands out of this plane."
+          },
+          "origin": {
+            "description": "What of it lies at at_mm. Default: the file's own origin.",
+            "oneOf": [
+              {
+                "const": "file",
+                "description": "The file's own origin.",
+                "type": "string"
+              },
+              {
+                "const": "base",
+                "description": "The middle of its underside.",
+                "type": "string"
+              }
+            ]
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "reverse": {
+            "description": "It goes in where it stood out.",
+            "type": "boolean"
+          },
+          "turn_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "About the plane's normal."
+          },
+          "unit": {
+            "description": "What one unit of an STL file is. Default: mm. A STEP file says it itself.",
+            "enum": [
+              "mm",
+              "cm",
+              "m",
+              "inch"
+            ],
+            "type": "string"
+          },
+          "up": {
+            "description": "The axis of the file that points out of the plane. Default: +Z.",
+            "enum": [
+              "+X",
+              "-X",
+              "+Y",
+              "-Y",
+              "+Z",
+              "-Z"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "file",
+          "on"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "face_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "solid_count": {
+            "description": "None of an STL file that is no closed body",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bbox_mm",
+          "solid_count",
+          "face_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "at_mm": [
+            0,
+            25
+          ],
+          "file": "3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855a.step",
+          "id": "motor",
+          "intent": "The maker's model of the motor this mount holds",
+          "on": {
+            "face": "plate.end"
+          },
+          "origin": "base",
+          "part": "motor_mount",
+          "up": "+Y"
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              18.5,
+              43.5,
+              73.9
+            ],
+            "min": [
+              -18.5,
+              6.5,
+              5.5
+            ],
+            "size": [
+              37.0,
+              37.0,
+              68.4
+            ]
+          },
+          "face_count": 64,
+          "solid_count": 1
+        }
+      }
+    },
+    {
+      "name": "set_blueprint",
+      "version": 1,
+      "group": "component",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user lays an image of the project on a plane at true scale, moves it, or takes it away. It is a picture to design along, and in no part.",
+      "requirements": [
+        "F-700",
+        "F-704",
+        "F-103"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "blueprint": {
+            "additionalProperties": false,
+            "description": "Left out: the blueprint goes.",
+            "properties": {
+              "apart_mm": {
+                "description": "How far apart they are.",
+                "exclusiveMinimum": 0,
+                "maximum": 10000000,
+                "type": "number"
+              },
+              "at_mm": {
+                "description": "Where the first point lies in the plane's frame. Default: the origin.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "file": {
+                "description": "An image the project holds (keep_reference).",
+                "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
+                "type": "string"
+              },
+              "from_px": {
+                "description": "The two points that give it its size, in pixels from the image's left and top edge.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "full_size": {
+                "description": "That is the distance on the real thing, so the project's scale makes it smaller.",
+                "type": "boolean"
+              },
+              "locked": {
+                "description": "A click in the view goes through it, and it cannot be moved.",
+                "type": "boolean"
+              },
+              "offset_mm": {
+                "description": "Along the way the plane faces.",
+                "type": "number"
+              },
+              "opacity_pct": {
+                "description": "100 for an image nothing shows through.",
+                "maximum": 100,
+                "minimum": 5,
+                "type": "number"
+              },
+              "plane": {
+                "description": "One of the three base planes.",
+                "enum": [
+                  "XY",
+                  "XZ",
+                  "YZ"
+                ],
+                "type": "string"
+              },
+              "reverse": {
+                "description": "It is read from behind the plane, such as the left side of a car.",
+                "type": "boolean"
+              },
+              "to_px": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "turn_deg": {
+                "description": "Counter-clockwise as it is read.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "file",
+              "plane",
+              "from_px",
+              "to_px",
+              "apart_mm",
+              "opacity_pct"
+            ],
+            "type": "object"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "size_mm": {
+            "description": "The image's width and height in the project; none once it is gone.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "blueprint": {
+            "apart_mm": 3600,
+            "file": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08.png",
+            "from_px": [
+              300,
+              420
+            ],
+            "full_size": true,
+            "opacity_pct": 50,
+            "plane": "XZ",
+            "to_px": [
+              1300,
+              420
+            ]
+          },
+          "id": "side_view"
+        },
+        "measure": {
+          "id": "side_view",
+          "size_mm": [
+            822.857,
+            308.571
+          ]
+        }
       }
     },
     {

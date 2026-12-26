@@ -612,6 +612,70 @@ def test_only_holes_go_at_a_component_that_is_there() -> None:
     assert any("is a component" in e for e in check(g).errors)
 
 
+def with_import(**patch: Any) -> dict[str, Any]:
+    """The sample with a maker's model of a motor on its rail."""
+    motor = {
+        "at": ["0 mm", "0 mm"],
+        "file": "ab" * 32 + ".step",
+        "id": "motor",
+        "intent": "i-0017",
+        "on": {"face": "rail.end"},
+        "origin": "base",
+        "type": "import",
+        "up": "+Y",
+    }
+    g = copy.deepcopy(SAMPLE)
+    g["features"].append({**motor, **patch})
+    return g
+
+
+def test_an_imports_faces_are_named_by_their_places_in_the_file() -> None:
+    g = with_import()
+    g["aliases"]["can"] = "motor.face[12]"
+    assert check(g).errors == []
+    g["features"].append(
+        {
+            "entities": [{"circle": {"centre": ["0 mm", "0 mm"], "d": "3 mm"}, "id": "c"}],
+            "id": "shaft_side",
+            "intent": "i-0018",
+            "on": {"face": "motor.face[3]"},
+            "type": "sketch",
+        }
+    )
+    assert check(g).errors == []
+    for name in ("motor.face[0]", "motor.face[012]", "motor.face[a]", "motor.end", "motor[1].face"):
+        g["aliases"]["can"] = name
+        assert any("makes no face" in e for e in check(g).errors), name
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"body": "main"},
+        {"file": "motor.step"},
+        {"file": "../" + "ab" * 32 + ".step"},
+        {"file": "ab" * 32 + ".png"},
+        {"unit": "inch"},
+        {"on": None},
+        {"up": "Z"},
+        {"scale": 0.5},
+    ],
+)
+def test_the_schema_refuses_an_import_that_is_no_file_of_the_project(patch: dict[str, Any]) -> None:
+    errors = check(with_import(**patch)).errors
+    assert errors and all(e.startswith("schema:") for e in errors)
+
+
+def test_an_stl_says_its_unit_and_no_import_is_copied() -> None:
+    g = with_import(file="ab" * 32 + ".stl", unit="inch", full_size=True)
+    assert check(g).errors == []
+    row = {"direction": {"axis": "X"}, "count": 2, "spacing": "50 mm"}
+    g["features"].append(
+        {"features": ["motor"], "id": "row", "intent": "i-0019", "linear": row, "type": "pattern"}
+    )
+    assert any("is an import" in e for e in check(g).errors)
+
+
 def test_a_hole_at_a_sketch_is_named_after_its_points() -> None:
     g = copy.deepcopy(SAMPLE)
     g["aliases"]["strap"] = "strap_holes[p_left].wall"

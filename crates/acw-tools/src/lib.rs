@@ -43,6 +43,7 @@ pub mod print_fixes;
 pub mod print_record;
 pub mod project_plan;
 pub mod recovery;
+pub mod references;
 pub mod registry;
 pub mod sketch;
 pub mod slicer;

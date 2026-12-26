@@ -290,12 +290,13 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // without asking or planning again (F-204); it alone corrects a check of
     // that plan. So it has every other tool but
     // record_print, report_fit, accept_warning, set_project_plan,
-    // set_decisions and set_clearance, which no model sees (never_ai, F-903,
-    // F-904, F-900, F-901, F-212, F-112).
+    // set_decisions, set_clearance and the four that bring files in, which
+    // no model sees (never_ai, F-903, F-904, F-900, F-901, F-212, F-112,
+    // F-700).
     let all = registry.entries().count();
-    assert_eq!(all, 60);
+    assert_eq!(all, 64);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 10);
+    assert_eq!(act.len(), all - 14);
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
@@ -307,12 +308,15 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     assert!(!act.contains(&"report_fit@1".to_string()));
     assert!(!act.contains(&"accept_warning@1".to_string()));
     assert!(!act.contains(&"set_clearance@1".to_string()));
+    for of_a_file in ["keep_reference", "add_import", "set_blueprint", "set_scale"] {
+        assert!(!act.contains(&format!("{of_a_file}@1")));
+    }
     let err = error_of(registry.check(&Context::agent(Phase::Plan), "add_extrude", &extrude()));
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed, with the read tools alone; an
-    // MCP client has no phases and gets the full list but those six and `correct_checks`, which
+    // MCP client has no phases and gets the full list but those ten and `correct_checks`, which
     // needs a plan under way, its changes staged like the agent's (F-902).
     let no_phase = Context {
         actor: Actor::Agent,
@@ -324,7 +328,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 7);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 11);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

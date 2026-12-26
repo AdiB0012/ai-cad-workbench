@@ -748,6 +748,7 @@
             "hole",
             "standard_part",
             "component",
+            "import",
             "pin",
             "alignment_pin",
             "dovetail",
@@ -924,6 +925,18 @@
           },
           "then": {
             "$ref": "#/$defs/component"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "import"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/import"
           }
         },
         {
@@ -1741,6 +1754,90 @@
         },
         "reverse": {
           "type": "boolean"
+        }
+      },
+      "unevaluatedProperties": false,
+      "not": {
+        "required": [
+          "body"
+        ]
+      }
+    },
+    "import": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "file",
+        "on"
+      ],
+      "properties": {
+        "file": {
+          "description": "The file in references/ and references.lock: the SHA-256 of its bytes, and what it is.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}\\.(step|stl)$"
+        },
+        "unit": {
+          "description": "What one unit of an STL file is; mm when absent.",
+          "enum": [
+            "mm",
+            "cm",
+            "m",
+            "inch"
+          ]
+        },
+        "full_size": {
+          "description": "It is as large as the real thing, so the project's scale applies to it (F-103).",
+          "type": "boolean"
+        },
+        "on": {
+          "$ref": "#/$defs/plane_ref"
+        },
+        "up": {
+          "description": "The axis of the file that points out of the plane; +Z when absent.",
+          "enum": [
+            "+X",
+            "-X",
+            "+Y",
+            "-Y",
+            "+Z",
+            "-Z"
+          ]
+        },
+        "origin": {
+          "description": "What of the file lies at `at`: its own origin, or the middle of its underside.",
+          "enum": [
+            "file",
+            "base"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/point"
+        },
+        "turn": {
+          "$ref": "#/$defs/quantity"
+        },
+        "offset": {
+          "$ref": "#/$defs/quantity"
+        },
+        "reverse": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "properties": {
+          "file": {
+            "pattern": "\\.step$"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "unit"
+          ]
         }
       },
       "unevaluatedProperties": false,
