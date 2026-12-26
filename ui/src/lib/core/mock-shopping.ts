@@ -108,8 +108,8 @@ export function mockShopping(
     const noted = prices.items[key(bought.item)];
     const spec = bought.item.component ? kept[bought.item.component.id]?.price : null;
     const library = spec ? { ...spec, counts: noted?.price === undefined && spec.currency === prices.currency } : null;
-    const price = library?.counts ? library.amount : (noted?.price ?? null);
-    const pack = library?.counts ? 1 : (noted?.pack_count ?? 1);
+    const pack = noted?.pack_count ?? 1;
+    const price = library?.counts ? Math.round(library.amount * 100 * pack) / 100 : (noted?.price ?? null);
     const packs = Math.ceil(bought.count / pack);
     const cost = price === null ? null : (Math.round(price * 100) * packs) / 100;
     cents += Math.round((cost ?? 0) * 100);

@@ -27,9 +27,9 @@ export interface Noted {
   supplier: string | null;
 }
 
-/** What is noted for `row` now: a price from the component library is not the user's. */
+/** What is noted for `row` now: a price from the component library is not the user's, but the pack is. */
 export function notedOf({ price, pack, supplier, library }: ShoppingRow): Noted {
-  return library?.counts ? { price: null, pack: 1, supplier } : { price, pack, supplier };
+  return { price: library?.counts ? null : price, pack, supplier };
 }
 
 /** `noted` as `set_prices` takes it, where what is left out is nothing. */

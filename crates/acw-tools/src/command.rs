@@ -1700,7 +1700,10 @@ impl Executor for Routed<'_> {
             }
             // The list has the grams of each part, which come from its rebuild
             // (F-706).
-            Call::GetShoppingList(_) => Ok(self.gate.borrow_mut().read_shopping_list(model)),
+            Call::GetShoppingList(_) => {
+                let known = |named: &_| self.core.knows_component(named);
+                Ok(self.gate.borrow_mut().read_shopping_list(model, &known))
+            }
             Call::ExportShoppingList(input) => {
                 self.gate.borrow_mut().export_shopping_list(model, input)
             }

@@ -58,7 +58,8 @@ pub struct Analysis {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Analysed {
     pub part: String,
-    /// How many pieces of it the project holds: one for each place.
+    /// How many pieces of it the project holds
+    /// ([`acw_core::shopping::pieces`]).
     pub count: u32,
     /// The box around its bodies along X, Y and Z as modeled, in mm. `None`
     /// until its rebuild is known.
@@ -111,7 +112,9 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
             if found.placed {
                 let poses = places.iter().flatten();
                 standing.extend(poses.map(|pose| (mass, pose.apply(centre))));
-                if places.is_empty() || places.contains(&None) {
+                // A joint's loose pin may stand at fewer places than there
+                // are pieces of it.
+                if places.len() < count as usize || places.contains(&None) {
                     found.adrift.push(part.to_string());
                 }
             } else {
@@ -314,6 +317,32 @@ mod tests {
         );
         assert!(loose.adrift.is_empty());
         assert_eq!(loose.centre_mass_g, loose.mass_g);
+    }
+
+    #[test]
+    fn a_joints_pin_that_stands_once_leaves_the_others_out_of_the_centre() {
+        let holes = json!({ "type": "alignment_pin", "id": "seam_holes_a", "intent": "i",
+            "on": { "face": "floor.end" }, "end": "hole", "diameter": "3 mm", "length": "8 mm",
+            "fit": "press", "at": [{ "id": "p0", "at": ["0 mm", "0 mm"] },
+                                   { "id": "p1", "at": ["9 mm", "0 mm"] }] });
+        let front = json!({ "schema_version": 1, "target": PLA, "bodies": ["main"],
+                            "features": [holes] });
+        let mut state = model(&["front", "seam_pin"], &[]);
+        let change = ChangeSet::default().set_part("front", front);
+        state.apply(&change).unwrap();
+        let one = solid(1000.0, [0.0; 3]);
+        let built = ["front", "seam_pin"].map(|part| (part, Built::Done(Some(&one))));
+        let built = BTreeMap::from(built);
+        let mut stood = vec![
+            at("front", "front", moved(0.0)),
+            at("seam_pin", "pin", moved(6.0)),
+        ];
+        let found = of(&placed(state.clone(), &stood), &built, &stood);
+        assert_eq!((found.parts[1].count, found.pieces), (2, 3));
+        assert_eq!(found.adrift, ["seam_pin"]);
+        stood.push(at("seam_pin", "pin_2", moved(9.0)));
+        let found = of(&placed(state, &stood), &built, &stood);
+        assert_eq!((found.pieces, found.adrift.len()), (3, 0));
     }
 
     #[test]

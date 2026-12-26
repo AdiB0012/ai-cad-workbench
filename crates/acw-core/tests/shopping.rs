@@ -306,6 +306,34 @@ fn a_screw_counts_at_its_thread_and_holes_without_one_are_named() {
     assert_eq!(at(&found.passing[0].at), ["gasket/holes 8", "lid/holes 4"]);
 }
 
+/// A size may be written `m3`, as the tables of the rules engine read it.
+#[test]
+fn a_thread_is_the_same_however_its_size_is_written() {
+    let tapped = hole("tapped", "tapped", "m3", points(2));
+    let bolts = |at: Value| screw("bolts", "M3", "8 mm", at);
+    let state = model(vec![(
+        "block",
+        0,
+        json!([tapped, bolts(json!({ "hole": "tapped" }))]),
+    )]);
+    assert_eq!(list(&state), ["screw.M3.8 × 2"]);
+    // Clearance holes in two spellings are holes for one thread.
+    let state = model(vec![(
+        "lid",
+        0,
+        json!([
+            hole("left", "clearance", "m3", points(2)),
+            hole("right", "clearance", "M3", points(1)),
+            bolts(json!({ "hole": "left" })),
+        ]),
+    )]);
+    let found = needs(&state);
+    assert_eq!(listed(&found.items), ["screw.M3.8 × 2"]);
+    let passing = &found.passing[0];
+    assert_eq!((passing.thread.as_str(), found.passing.len()), ("M3", 1));
+    assert_eq!((passing.holes, passing.screws), (3, 2));
+}
+
 #[test]
 fn a_joints_loose_pins_and_keys_count_as_often_as_it_takes_them() {
     let pins = |id: &str, count: usize| {
@@ -346,9 +374,12 @@ fn a_joints_loose_pins_and_keys_count_as_often_as_it_takes_them() {
         (count["seam_pin"], count["tie_key"], count["crank_pin"])
     };
     assert_eq!(count(0, 0), (3, 2, 1));
-    // Two of the whole thing. A pin with places of its own stands there.
+    // Two of the whole thing.
     assert_eq!(count(2, 0), (6, 4, 1));
-    assert_eq!(count(1, 2), (2, 2, 1));
+    // One that stands somewhere leaves the others to be made, and more of
+    // them than the joint takes are all meant.
+    assert_eq!(count(1, 1), (3, 2, 1));
+    assert_eq!(count(1, 5), (5, 2, 1));
 }
 
 #[test]

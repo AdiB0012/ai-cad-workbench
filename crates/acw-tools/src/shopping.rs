@@ -23,7 +23,7 @@ pub mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use acw_core::gist::{Holder, Item};
+use acw_core::gist::{Holder, Item, Named};
 use acw_core::prices::{amount, cents};
 use acw_core::shopping::{Passing, needed, pieces};
 use acw_core::{ChangeSet, Price, ProjectState, display, standard};
@@ -153,8 +153,8 @@ pub struct Row {
     pub library: Option<LibraryPrice>,
 }
 
-/// A price from a component's spec. While the user typed none in for the
-/// project, one in the project's currency counts.
+/// The price of one piece from a component's spec. While the user typed
+/// none in for the project, one in the project's currency counts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryPrice {
     pub amount: f64,
@@ -263,9 +263,9 @@ fn row(state: &ProjectState, bought: acw_core::gist::Bought) -> Row {
         }
     });
     if let Some(price) = library.as_ref().filter(|price| price.counts) {
-        // The spec's price is for one piece.
-        noted.price = Some(price.amount);
-        noted.pack = 1;
+        // The spec's price is for one piece, so a pack costs as many of it.
+        let pack = cents(price.amount).saturating_mul(i64::from(noted.pack));
+        noted.price = Some(amount(pack));
     }
     Row {
         standard: standard_of(&item),
@@ -329,9 +329,22 @@ impl Gate {
         })
     }
 
-    /// `get_shopping_list@1`.
-    pub(crate) fn read_shopping_list(&mut self, state: &ProjectState) -> Outcome {
-        Outcome::measured(&measure(state, &self.shopping_list(state)))
+    /// `get_shopping_list@1`. `known` says which components the user's
+    /// library holds under the name they have in the project.
+    pub(crate) fn read_shopping_list(
+        &mut self,
+        state: &ProjectState,
+        known: &dyn Fn(&Named) -> bool,
+    ) -> Outcome {
+        let list = self.shopping_list(state);
+        let mut outcome = Outcome::measured(&measure(state, &list));
+        // NF-12: both may have come with a project from somebody else. The
+        // project does not say who typed a supplier in.
+        outcome.quotes_outside_text = list.bought.iter().any(|row| {
+            let component = row.item.component.as_ref();
+            row.supplier.is_some() || component.is_some_and(|named| !known(named))
+        });
+        outcome
     }
 
     /// What the user's slicer says of the parts of the committed model, for

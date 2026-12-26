@@ -59,9 +59,9 @@ pub struct Passing {
 }
 
 /// How many pieces of each part the project holds: one for each place it
-/// stands at (F-111). While it has none it counts once, but for the loose
-/// pin and the bow-tie key of a joint (F-507), which are made as often as
-/// the joint has holes or slots for them.
+/// stands at (F-111), and one while it has none. The loose pin and the
+/// bow-tie key of a joint (F-507) are made at least as often as the joint
+/// has holes or slots for them, however many of them stand somewhere.
 pub fn pieces(state: &ProjectState, values: &Evaluation) -> BTreeMap<String, u32> {
     let mut stands: BTreeMap<String, u32> = BTreeMap::new();
     for (_, placement) in state.placements() {
@@ -69,11 +69,9 @@ pub fn pieces(state: &ProjectState, values: &Evaluation) -> BTreeMap<String, u32
     }
     let mut pieces = BTreeMap::new();
     for part in state.part_ids() {
-        let count = match stands.get(part) {
-            Some(places) => *places,
-            None => loose(state, part, values, &stands).unwrap_or(1),
-        };
-        pieces.insert(part.to_string(), count);
+        let places = stands.get(part).copied().unwrap_or(1);
+        let count = loose(state, part, values, &stands).unwrap_or(1);
+        pieces.insert(part.to_string(), places.max(count));
     }
     pieces
 }
@@ -203,6 +201,14 @@ fn width(thread: &str) -> f64 {
     thread.trim_start_matches('M').parse().unwrap_or(f64::MAX)
 }
 
+/// The thread `size` of a hole, as the tables write it and as a screw's
+/// [`Item`] names it: a hole may hold `m3` for `M3`.
+fn thread(size: &str) -> String {
+    let tables = builtin().ok();
+    let known = tables.and_then(|tables| tables.thread(size).ok());
+    known.map_or(size, |(name, _)| name).to_string()
+}
+
 /// The thread a screw ends in when it goes into `item`.
 fn thread_in(item: &Item) -> Option<String> {
     let size = item.size.as_deref()?;
@@ -275,13 +281,13 @@ fn of_part(graph: &Graph<'_>) -> Vec<Want> {
             HoleKind::CaptiveNut => StandardKind::Nut,
             HoleKind::BearingSeat => StandardKind::Bearing,
             HoleKind::Tapped => {
-                want(What::End(size.clone()), one.count);
+                want(What::End(thread(size)), one.count);
                 continue;
             }
             HoleKind::Clearance => {
-                want(What::Through(size.clone()), one.count);
+                want(What::Through(thread(size)), one.count);
                 if into_component {
-                    want(What::End(size.clone()), one.count);
+                    want(What::End(thread(size)), one.count);
                 }
                 if let Some((lugs, length)) = flange(graph, &one.feature) {
                     let there = inside.get(&(one.feature.as_str(), SCREW));

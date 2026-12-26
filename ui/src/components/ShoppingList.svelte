@@ -165,7 +165,7 @@
               <PriceField
                 label={t('shopping.priceOf', { name })}
                 held={noted.price === null ? '' : sum(noted.price)}
-                hint={row.library?.counts ? sum(row.library.amount) : ''}
+                hint={row.library?.counts && row.price !== null ? sum(row.price) : ''}
                 title={fromLibrary(row)}
                 read={typedPrice}
                 wrong="shopping.priceWrong"
