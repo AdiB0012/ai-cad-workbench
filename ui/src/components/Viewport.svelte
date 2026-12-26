@@ -385,7 +385,7 @@
    */
   function takeHold(event: PointerEvent): void {
     if (event.button !== 0 || !event.isPrimary || !scene || !buildPlate || buildPlate.locked) return;
-    if (measuring || joining || cutting.placing) return;
+    if (measuring || joining || cutting.placing || menu.laying?.onpoint) return;
     const held = scene.grab(event.offsetX, event.offsetY);
     const stand = held && bodyOf(held.body);
     const piece = buildPlate.pieces.find((one) => samePiece(one, stand?.piece ?? null));
