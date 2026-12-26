@@ -2109,7 +2109,7 @@ def do_import(replay: Replay, f: dict[str, Any]) -> None:
     """
     fid = f["id"]
     if f["up"] not in UP or f["origin"] not in ORIGINS:
-        raise RebuildError("INVALID_INPUT", fid, "up is an axis of the file, such as z or -y, and "
+        raise RebuildError("INVALID_INPUT", fid, "up is an axis of the file, such as +Z or -Y, and "
                            "origin is file or base")
     frame = _standing(replay, f["on"], fid)
     normal = gp_Dir(*frame.normal)

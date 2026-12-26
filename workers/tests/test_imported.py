@@ -35,7 +35,7 @@ def project(tmp_path: Path) -> Iterator[Path]:
     (root / "references").mkdir(parents=True)
     (root / "project.toml").write_text("")
     imported.forget()
-    cache.set_files(str(root / "references"))
+    cache.set_files([str(root / "references"), str(root / ".cache" / "import")])
     yield root
     cache.set_files(None)
     imported.forget()
@@ -72,7 +72,7 @@ def stl_of_plate(project: Path) -> bytes:
 
 
 def feature(file: str, fid: str = "motor", **more: Any) -> dict[str, Any]:
-    return {"id": fid, "type": "import", "file": file, "scale": 1.0, "up": "z", "origin": "file",
+    return {"id": fid, "type": "import", "file": file, "scale": 1.0, "up": "+Z", "origin": "file",
             "on": {"plane": "XY", "offset_mm": 0.0}, "at_mm": [0.0, 0.0], **more}
 
 
@@ -140,14 +140,14 @@ def test_the_middle_of_its_underside_lies_at_the_point(project: Path, tmp_path: 
     result = rebuild_part(part(feature(file, origin="base", at_mm=[50.0, 20.0], offset_mm=3.0)))
     assert box(result) == (near(36, 6, 3), near(64, 34, 47))
     # With the shaft up, the underside is the back of the can.
-    result = rebuild_part(part(feature(file, origin="base", up="-z")))
+    result = rebuild_part(part(feature(file, origin="base", up="-Z")))
     assert box(result) == (near(-14, -14, 0), near(14, 14, 44))
 
 
 @pytest.mark.parametrize(("up", "low", "high"), [
-    ("z", (-14, -14, -14), (14, 14, 30)), ("-z", (-14, -14, -30), (14, 14, 14)),
-    ("x", (-14, -14, -14), (14, 30, 14)), ("-x", (-14, -30, -14), (14, 14, 14)),
-    ("y", (-14, -30, -14), (14, 14, 14)), ("-y", (-14, -14, -14), (14, 30, 14)),
+    ("+Z", (-14, -14, -14), (14, 14, 30)), ("-Z", (-14, -14, -30), (14, 14, 14)),
+    ("+X", (-14, -14, -14), (14, 30, 14)), ("-X", (-14, -30, -14), (14, 14, 14)),
+    ("+Y", (-14, -30, -14), (14, 14, 14)), ("-Y", (-14, -14, -14), (14, 30, 14)),
 ])
 def test_each_axis_of_the_file_can_point_out_of_the_plane(
         project: Path, tmp_path: Path, up: str, low: tuple[float, ...],
@@ -273,7 +273,7 @@ def test_the_mesh_of_a_file_lies_where_it_stands(plate_file: str, project: Path)
     from test_mesh import read  # noqa: PLC0415
 
     folder = project / ".cache" / "mesh"
-    params = {**part(feature(plate_file, offset_mm=7.0, up="x")), "mesh_dir": str(folder)}
+    params = {**part(feature(plate_file, offset_mm=7.0, up="+X")), "mesh_dir": str(folder)}
     mesh = held(rebuild_part(params))["mesh"]
     drawn = read((folder / f"{mesh['handle']}.bin").read_bytes())
     low, high = box(rebuild_part(params))
@@ -416,19 +416,31 @@ def test_only_a_file_named_by_its_hash_is_read(name: str) -> None:
 
 
 def test_the_folder_is_the_projects_own(project: Path, tmp_path: Path) -> None:
-    cache.set_files(str(project / ".cache" / "import"))
-    assert cache.files() == project / ".cache" / "import"
+    folders = [project / "references", project / ".cache" / "import"]
+    cache.set_files([str(folder) for folder in folders])
+    assert list(cache.files()) == folders
     for wrong in ("references", str(tmp_path / "references"), str(project / "parts"),
                   str(project / ".." / "references"), str(project / ".cache" / "mesh"), 3, ""):
-        with pytest.raises(ValueError, match="files_dir"):
-            cache.set_files(wrong)
-        assert cache.files() is None
+        with pytest.raises(ValueError, match="files_dirs"):
+            cache.set_files([str(folders[0]), wrong])
+        assert cache.files() == ()
+    with pytest.raises(ValueError, match="files_dirs"):
+        cache.set_files(str(folders[0]))
     link = tmp_path / "linked"
     link.mkdir()
     (link / "project.toml").write_text("")
     (link / "references").symlink_to(project / "references")
     with pytest.raises(ValueError, match="link"):
-        cache.set_files(str(link / "references"))
+        cache.set_files([str(link / "references")])
+
+
+def test_a_file_that_waits_for_its_import_is_found_too(
+        project: Path, plate_file: str) -> None:
+    """The ghost of an import shows before the file is the project's."""
+    waiting = project / ".cache" / "import"
+    waiting.mkdir(parents=True)
+    (project / "references" / plate_file).rename(waiting / plate_file)
+    assert rebuild_part(part(feature(plate_file)))["standard_parts"]
 
 
 # ---- Looking at a file before it is imported ---------------------------------

@@ -112,8 +112,8 @@ _loaded: OrderedDict[tuple[str, float], tuple[int, Loaded]] = OrderedDict()
 
 
 def load(file: str, scale: float) -> Loaded:
-    """The file named `file`, made `scale` times as large. It lies in the
-    folder the running request names (`cache.set_files`)."""
+    """The file named `file`, made `scale` times as large. It lies in one of
+    the folders the running request names (`cache.set_files`)."""
     known = _loaded.get((file, scale))
     if known is not None:
         _loaded.move_to_end((file, scale))
@@ -131,12 +131,12 @@ def _bytes(file: str) -> bytes:
     """The bytes of `file`, which its name must match."""
     if FILE.fullmatch(file) is None:
         raise Unreadable("the file is not named by its hash")
-    folder = cache.files()
-    if folder is None:
+    paths = [folder / file for folder in cache.files()]
+    if not paths:
         raise Unreadable("the request names no folder with imported files")
-    path = folder / file
     try:
-        if path.is_symlink() or not path.is_file():
+        path = next((p for p in paths if p.is_file() and not p.is_symlink()), None)
+        if path is None:
             raise Unreadable("the file is not in the project's folder: import it again")
         if path.stat().st_size > MAX_BYTES:
             raise Unreadable(f"the file is larger than {MAX_BYTES // 2**20} MB")
@@ -291,12 +291,12 @@ def _drawn(found: stl.Meshed) -> Arrays:
 # The axis of the file that points out of the plane it stands on, with the one
 # that then runs along the plane's first axis.
 UP: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]] = {
-    "z": ((0, 0, 1), (1, 0, 0)),
-    "-z": ((0, 0, -1), (1, 0, 0)),
-    "y": ((0, 1, 0), (1, 0, 0)),
-    "-y": ((0, -1, 0), (1, 0, 0)),
-    "x": ((1, 0, 0), (0, 1, 0)),
-    "-x": ((-1, 0, 0), (0, 1, 0)),
+    "+Z": ((0, 0, 1), (1, 0, 0)),
+    "-Z": ((0, 0, -1), (1, 0, 0)),
+    "+Y": ((0, 1, 0), (1, 0, 0)),
+    "-Y": ((0, -1, 0), (1, 0, 0)),
+    "+X": ((1, 0, 0), (0, 1, 0)),
+    "-X": ((-1, 0, 0), (0, 1, 0)),
 }
 # What of the file lies at the point it stands on: its own origin, or the
 # middle of its underside.

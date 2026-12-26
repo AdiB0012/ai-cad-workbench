@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, PrintRecord, PrintResult,
-    Source, Transactions,
+    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, PrintRecord,
+    PrintResult, ReferenceFile, Source, Transactions,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -599,6 +599,91 @@ fn the_skeleton_and_the_placements_are_saved_and_read_back() {
     );
 }
 
+/// F-700, F-709, F-704, F-103: what is known of a file the project brought
+/// in, a blueprint of it and the project's scale are saved and read back,
+/// and a crash loses none of them.
+#[test]
+fn files_blueprints_and_the_scale_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = format!("{}.png", "ab".repeat(32));
+    let record: ReferenceFile = serde_json::from_value(json!({
+        "name": "side view.png", "bytes": 2048, "pixels": [1600, 600],
+        "source": "Drawn by me", "license": "My own"
+    }))
+    .unwrap();
+    let blueprint: Blueprint = serde_json::from_value(json!({
+        "file": file, "plane": "XZ", "from_px": [300, 420], "to_px": [1300.5, 420.25],
+        "distance_mm": 3600, "full_size": true, "opacity": 0.6
+    }))
+    .unwrap();
+    let edit = |change: ChangeSet, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        opened
+            .transactions
+            .edit(
+                Source::Hand,
+                "Edit",
+                change,
+                revision,
+                opened.session.journal(),
+            )
+            .unwrap();
+    };
+    let mut opened = ready(&root);
+    // A project without them has no files for them (NF-22): this is what
+    // every project from before them looks like.
+    edit(
+        ChangeSet::default().set_parameter("track", "160 mm"),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    for name in [layout::REFERENCES_LOCK, layout::BLUEPRINTS, "references"] {
+        assert!(!root.join(name).exists(), "{name}");
+    }
+    let change = ChangeSet::default()
+        .set_scale(1.0 / 7.0)
+        .set_reference(&file, record.clone())
+        .set_blueprint("side", blueprint.clone());
+    edit(change, &mut opened);
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    drop(opened);
+    let mut opened = ready(&root);
+    let state = opened.transactions.state();
+    assert!((state.scale() * 7.0 - 1.0).abs() < 1e-12);
+    assert_eq!(state.reference(&file), Some(&record));
+    assert_eq!(state.blueprint("side"), Some(&blueprint));
+    // Nobody said the image may be passed on, so git leaves it out.
+    let ignored = fs::read_to_string(root.join("references/.gitignore")).unwrap();
+    assert!(ignored.ends_with(&format!("/{file}\n")), "{ignored}");
+    // Saving what was read writes the same bytes.
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    let names = [layout::PROJECT, layout::REFERENCES_LOCK, layout::BLUEPRINTS];
+    let before = names.map(read);
+    edit(
+        ChangeSet::default().set_parameter("track", "161 mm"),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(names.map(read), before);
+    // Gone, they leave empty files, not the old ones.
+    let gone = ChangeSet::default()
+        .remove_blueprint("side")
+        .remove_reference(&file);
+    edit(gone, &mut opened);
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        read(layout::REFERENCES_LOCK),
+        "{\n  \"files\": {},\n  \"schema_version\": 1\n}\n"
+    );
+    assert_eq!(
+        read(layout::BLUEPRINTS),
+        "{\n  \"blueprints\": {},\n  \"schema_version\": 1\n}\n"
+    );
+    assert!(!read("references/.gitignore").contains(&file));
+}
+
 /// F-402: the spec of a component stands beside the project, whole, so a
 /// change in the library or another computer does not move a size.
 #[test]
@@ -771,6 +856,22 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::COMPONENTS,
             r#"{"schema_version": 1, "components": {}, "from": "a shop"}"#,
             "from",
+        ),
+        (
+            layout::REFERENCES_LOCK,
+            r#"{"schema_version": 2, "files": {}}"#,
+            "written by a newer app",
+        ),
+        (
+            layout::REFERENCES_LOCK,
+            r#"{"schema_version": 1, "files": {"../../x.step": {"name": "x.step", "bytes": 9}}}"#,
+            "named by its SHA-256",
+        ),
+        (
+            layout::BLUEPRINTS,
+            r#"{"schema_version": 1, "blueprints": {"side": {"file": "x.png", "plane": "XZ",
+                "from_px": [0, 0], "to_px": [900, 0], "distance_mm": 3600, "opacity": 1}}}"#,
+            "blueprint \"side\"",
         ),
         (layout::PLAN, r#"{"plan": {}}"#, "schema_version is missing"),
         (

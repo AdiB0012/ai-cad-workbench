@@ -81,7 +81,7 @@ pub(crate) fn along(axis: BaseAxis) -> [f64; 3] {
 }
 
 /// The way a base plane faces (Appendix B, 4.2).
-fn facing(plane: BasePlane) -> [f64; 3] {
+pub(crate) fn facing(plane: BasePlane) -> [f64; 3] {
     match plane {
         BasePlane::Xy => [0.0, 0.0, 1.0],
         BasePlane::Xz => [0.0, -1.0, 0.0],

@@ -102,6 +102,17 @@ pub enum Error {
     BadPlan {
         reason: String,
     },
+    /// The project's scale is out of range (F-103).
+    BadScale,
+    /// What `references.lock` would hold of a file is not allowed (F-709).
+    BadReference {
+        reason: &'static str,
+    },
+    /// A blueprint of `blueprints.json` is not allowed (F-704).
+    BadBlueprint {
+        id: String,
+        reason: &'static str,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -245,6 +256,9 @@ impl fmt::Display for Error {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
             Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
+            Self::BadScale => write!(f, "a project's scale is 1:1000 to 100:1"),
+            Self::BadReference { reason } => write!(f, "a reference file: {reason}"),
+            Self::BadBlueprint { id, reason } => write!(f, "blueprint {id:?}: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

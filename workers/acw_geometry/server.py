@@ -369,7 +369,7 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
 
 
 # What answers each method but `health` and `shutdown`. Each request may name
-# the folder with the project's imported files as `files_dir` (F-700).
+# the folders with the project's imported files as `files_dirs` (F-700).
 METHODS: dict[str, Callable[[Any, Any, Kernel], dict[str, Any]]] = {
     "rebuild_part": rebuild,
     "query": measure,
@@ -383,7 +383,7 @@ METHODS: dict[str, Callable[[Any, Any, Kernel], dict[str, Any]]] = {
 def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to one of `METHODS`."""
     try:
-        set_files(params.get("files_dir") if isinstance(params, dict) else None)
+        set_files(params.get("files_dirs") if isinstance(params, dict) else None)
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
     return METHODS[method](id_, params, kernel)

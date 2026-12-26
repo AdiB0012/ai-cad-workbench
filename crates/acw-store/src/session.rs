@@ -205,8 +205,9 @@ impl acw_core::Journal for FileJournal {
     }
 }
 
-/// Read the project's state from its files: parameters, parts, targets,
-/// intent records and print records.
+/// Read the project's state from its files: its scale, parameters, parts,
+/// targets, components, the files it brought in, its blueprints, skeleton,
+/// placed parts and plan, intent records and print records.
 pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     let mut change = ChangeSet::default();
     for (name, expression) in &project.params.parameters {
@@ -248,8 +249,21 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     layout_of(layout::ASSEMBLY, &assembly)?;
     let plan = ChangeSet::default().set_plan(project.read_plan()?);
     layout_of(layout::PLAN, &plan)?;
+    let mut references = ChangeSet::default();
+    for (file, record) in project.read_references()? {
+        references = references.set_reference(&file, record);
+    }
+    layout_of(layout::REFERENCES_LOCK, &references)?;
+    // A blueprint is checked against its image's size.
+    let mut blueprints = references.clone();
+    for (id, blueprint) in project.read_blueprints()? {
+        blueprints = blueprints.set_blueprint(&id, blueprint);
+    }
+    layout_of(layout::BLUEPRINTS, &blueprints)?;
     change = change
+        .set_scale(project.manifest.scale)
         .then(&components)
+        .then(&blueprints)
         .then(&skeleton)
         .then(&assembly)
         .then(&plan);
@@ -302,6 +316,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
             .collect(),
     };
     project.manifest.target = state.default_target().map(str::to_string);
+    project.manifest.scale = state.scale();
     project.write_targets(
         state
             .targets()
@@ -312,6 +327,18 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         state
             .components()
             .map(|(id, spec)| (id.to_string(), spec.clone()))
+            .collect(),
+    )?;
+    project.write_references(
+        state
+            .references()
+            .map(|(file, record)| (file.to_string(), record.clone()))
+            .collect(),
+    )?;
+    project.write_blueprints(
+        state
+            .blueprints()
+            .map(|(id, blueprint)| (id.to_string(), blueprint.clone()))
             .collect(),
     )?;
     project.write_skeleton(

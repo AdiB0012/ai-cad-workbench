@@ -25,6 +25,9 @@
 //!   (F-401).
 //! - [`skeleton`]: the project's named planes, axes and points (F-117).
 //! - [`assembly`]: placed parts, and where each one stands (F-111).
+//! - [`reference`]: the files a project refers to, with their source and
+//!   license (F-700, F-709).
+//! - [`blueprint`]: images laid on a plane at true scale (F-704, F-103).
 //! - [`component`]: a bought component in a part, by its spec (F-407).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
@@ -38,6 +41,7 @@
 //!   undo and redo (F-105).
 
 pub mod assembly;
+pub mod blueprint;
 pub mod component;
 pub mod display;
 pub mod error;
@@ -51,6 +55,7 @@ pub mod params;
 pub mod prints;
 pub mod project_plan;
 pub mod rebuild;
+pub mod reference;
 pub mod resized;
 pub mod shape;
 pub mod skeleton;
@@ -61,11 +66,13 @@ pub mod units;
 pub mod why;
 
 pub use assembly::{Placement, Pose};
+pub use blueprint::Blueprint;
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
 pub use project_plan::ProjectPlan;
+pub use reference::ReferenceFile;
 pub use skeleton::{Element, Frame};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};

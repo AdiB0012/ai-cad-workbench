@@ -101,35 +101,39 @@ def brep_folder() -> Path | None:
 
 
 # The folder that holds the imported files of the request that runs (F-700).
-_files: Path | None = None
+_files: tuple[Path, ...] = ()
 
 
 def files_folder(value: object) -> Path:
-    """The folder a request's `files_dir` names, which this worker only reads:
-    a project's `references`, or its `.cache/import` while a file is looked at
-    that was not imported yet. Raises `ValueError` otherwise."""
+    """A folder a request's `files_dirs` names, which this worker only reads:
+    a project's `references`, or its `.cache/import`, where a file waits that
+    was not imported yet. Raises `ValueError` otherwise."""
     if isinstance(value, str) and value and Path(value).name == REFERENCES:
         folder = Path(value)
         if not folder.is_absolute() or ".." in folder.parts:
-            raise ValueError("files_dir must be an absolute path without '..'")
+            raise ValueError("files_dirs must be absolute paths without '..'")
         if not (folder.parent / PROJECT_FILE).is_file():
-            raise ValueError(f"files_dir must lie in a project folder, which holds {PROJECT_FILE}")
+            raise ValueError(f"files_dirs must lie in a project folder, which holds {PROJECT_FILE}")
         if _linked(folder):
-            raise ValueError("files_dir must not be a link")
+            raise ValueError("files_dirs must not be links")
         return folder
-    return cache_folder(value, IMPORT, "files_dir")
+    return cache_folder(value, IMPORT, "files_dirs")
 
 
 def set_files(value: object) -> None:
-    """Name the folder with imported files for the request that runs next;
-    None for none."""
+    """Name the folders with imported files for the request that runs next, in
+    the order they are searched; None for none."""
     global _files  # noqa: PLW0603 - set once for each request
-    _files = None
-    _files = None if value is None else files_folder(value)
+    _files = ()
+    if value is None:
+        return
+    if not isinstance(value, list):
+        raise ValueError("files_dirs must be a list of folders")
+    _files = tuple(files_folder(folder) for folder in value)
 
 
-def files() -> Path | None:
-    """The folder with the imported files of the request that runs."""
+def files() -> tuple[Path, ...]:
+    """The folders with the imported files of the request that runs."""
     return _files
 
 

@@ -5,6 +5,9 @@ pub const PARAMS: &str = "params.toml";
 pub const TARGETS: &str = "targets.lock";
 /// The bought components the project uses, each with its whole spec (F-402).
 pub const COMPONENTS: &str = "components.lock";
+/// The files the project brought in: what each is, where it came from and
+/// whether it may be passed on (F-700, F-709).
+pub const REFERENCES_LOCK: &str = "references.lock";
 pub const INTENT: &str = "intent.jsonl";
 pub const PRINTS: &str = "prints.jsonl";
 /// The shared planes, axes and points (F-117).
@@ -13,6 +16,8 @@ pub const SKELETON: &str = "skeleton.json";
 pub const ASSEMBLY: &str = "assembly.json";
 /// The project plan: parts, tasks, their order and open questions (F-901).
 pub const PLAN: &str = "plan.json";
+/// The images laid on a plane at true scale (F-704).
+pub const BLUEPRINTS: &str = "blueprints.json";
 pub const GITIGNORE: &str = ".gitignore";
 
 pub const PARTS: &str = "parts";
@@ -21,6 +26,9 @@ pub const AGENT_LOGS: &str = "logs/agent";
 /// Inside `logs/agent/`: the assistant's conversations, one file each.
 pub const CHATS: &str = "logs/agent/chats";
 pub const EXPORTS: &str = "exports";
+/// The files the project brought in, each named by the SHA-256 of its bytes
+/// (F-700). A project gets the folder with its first one.
+pub const REFERENCES: &str = "references";
 /// Journal and project lock. Not versioned.
 pub const ACW: &str = ".acw";
 /// Meshes, solids and renders. Safe to delete. Not versioned.
@@ -32,6 +40,9 @@ pub const MESH: &str = "mesh";
 /// the SHA-256 of its bytes, before the core copies them to `exports/`
 /// (F-702).
 pub const EXPORT_CACHE: &str = "export";
+/// Inside `.cache/`: files the user picked and has not brought in yet, named
+/// as in `references/` (F-700).
+pub const IMPORT_CACHE: &str = "import";
 /// Inside `.acw/`: copies of files taken before a migration rewrote them.
 pub const BACKUP: &str = "backup";
 
