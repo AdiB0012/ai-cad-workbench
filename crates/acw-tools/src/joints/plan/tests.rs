@@ -54,6 +54,7 @@ fn lying(up: [f64; 3], top: f64) -> Lying {
             sliding_mm: 0.2,
             loose_mm: 0.4,
             hole_shrink_mm: 0.0,
+            not_measured: Default::default(),
         },
         fit: FitClass::Sliding,
     }

@@ -9,9 +9,13 @@
   // the table the core's rules engine gives for it (AD-04). The window
   // computes no fit: it shows the core's numbers and sends the report back.
   // The report is the user's input, like a typed field, until it is saved.
+  // The printed peg and the steel pin are reported apart: a column nobody
+  // tried stays empty, the table says what is not measured, and the form
+  // opens again for the missing one alone (ACW-230).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { CouponReport, Failure, FitTableView, SavedCoupon, StepFit } from '../lib/core';
+  import { filled, reportOf, standIns, untried, VALUES, withImplied, type Answers, type Piece } from '../lib/calibration';
+  import type { Failure, FitTableView, SavedCoupon, StepFit } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { couponNumbers, couponPicture, type Tried } from '../lib/coupon-pictures';
   import { failureMessage, locale, t, type MessageKey } from '../lib/i18n/index.svelte';
@@ -24,7 +28,7 @@
   const view = getContext<View>('view');
 
   const FITS: StepFit[] = ['no_fit', 'press', 'sliding', 'loose'];
-  const ROWS: { key: keyof CouponReport; label: MessageKey }[] = [
+  const ROWS: { key: Piece; label: MessageKey }[] = [
     { key: 'peg', label: 'calibration.peg' },
     { key: 'steel', label: 'calibration.steel' },
   ];
@@ -33,12 +37,6 @@
     { tried: 'peg', name: 'calibration.peg', about: 'calibration.pegAbout' },
     { tried: 'steel', name: 'calibration.steel', about: 'calibration.steelAbout' },
     { tried: 'key', name: 'calibration.key', about: 'calibration.keyAbout' },
-  ];
-  const VALUES: { key: 'press_mm' | 'sliding_mm' | 'loose_mm' | 'hole_shrink_mm'; label: MessageKey }[] = [
-    { key: 'press_mm', label: 'calibration.press' },
-    { key: 'sliding_mm', label: 'calibration.sliding' },
-    { key: 'loose_mm', label: 'calibration.loose' },
-    { key: 'hole_shrink_mm', label: 'calibration.holeShrink' },
   ];
 
   let pickedPrinter = $state<string | null>(null);
@@ -64,7 +62,9 @@
   let wizard = $state(false);
   /** The printer the wizard calibrates. */
   let wizardPrinter = '';
-  let report = $state<{ peg: (StepFit | null)[]; steel: (StepFit | null)[] }>({ peg: [], steel: [] });
+  /** The one piece it asks for, when the user tried the other one before. */
+  let only = $state<Piece | null>(null);
+  let answers = $state<Record<Piece, Answers>>({ peg: [], steel: [] });
   let coupon = $state<{ saving: boolean; saved: SavedCoupon | null; failure: Failure | null }>({
     saving: false,
     saved: null,
@@ -77,19 +77,24 @@
   /** The pair whose calibration was saved last, for the note under the table. */
   let savedFor = $state<string | null>(null);
 
-  const complete = $derived(
-    report.peg.length === steps.length &&
-      [...report.peg, ...report.steel].every((fit) => fit !== null),
-  );
+  const rows = $derived(ROWS.filter(({ key }) => only === null || key === only));
+  const tried = $derived(TRIED.filter((piece) => only === null || piece.tried === only));
+  /** The answers as the report shows them: with those that follow from the user's. */
+  const shown = $derived({ peg: withImplied(answers.peg), steel: withImplied(answers.steel) });
+  /** The report to send, once every column is full or empty. */
+  const report = $derived(reportOf(answers));
+  /** The first column with holes that still wait for an answer. */
+  const partly = $derived(rows.find(({ key }) => filled(answers[key]) === 'partly') ?? null);
   const resultTable = $derived(result !== null && !('code' in result) ? result : null);
   const refusal = $derived(result !== null && 'code' in result ? result : null);
 
   /** Counts coupon saves, so a save from a wizard that was closed or started again is dropped. */
   let couponAsk = 0;
 
-  function start(): void {
+  function start(piece: Piece | null = null): void {
     couponAsk += 1;
-    report = { peg: steps.map(() => null), steel: steps.map(() => null) };
+    only = piece;
+    answers = { peg: steps.map(() => null), steel: steps.map(() => null) };
     coupon = { saving: false, saved: null, failure: null };
     result = null;
     saveFailure = null;
@@ -100,7 +105,8 @@
   }
 
   // The first-run guide opens the wizard for the first part's printer and
-  // material, where the user enters how the coupon's holes fit.
+  // material, where the user enters how the coupon's holes fit. A note in
+  // Checks opens it for the one piece its calibration waits for.
   let wizardCard = $state<HTMLElement>();
   $effect.pre(() => {
     const asked = view.calibrate;
@@ -110,7 +116,7 @@
       pickedPrinter = asked.printer;
       pickedMaterial = asked.material;
       if (table === null) return;
-      start();
+      start(asked.piece ?? null);
       void tick().then(() => wizardCard?.scrollIntoView({ block: 'start' }));
     });
   });
@@ -139,13 +145,13 @@
   // answer to an older report is dropped.
   let asked = 0;
   $effect(() => {
-    if (!wizard || !complete) {
+    const full = report;
+    if (!wizard || full === null) {
       // An answer still on its way is for a report that no longer holds.
       asked += 1;
       result = null;
       return;
     }
-    const full: CouponReport = { peg: report.peg as StepFit[], steel: report.steel as StepFit[] };
     const ask = ++asked;
     void core.previewCalibration(printer, material, full).then((answer) => {
       if (ask === asked) result = answer;
@@ -153,12 +159,11 @@
   });
 
   async function save(): Promise<void> {
-    if (!complete) return;
+    if (report === null) return;
     saving = true;
     saveFailure = null;
-    const full: CouponReport = { peg: report.peg as StepFit[], steel: report.steel as StepFit[] };
     try {
-      if (await core.calibrate(printer, material, full)) {
+      if (await core.calibrate(printer, material, report)) {
         wizard = false;
         savedFor = `${printer} ${material}`;
       } else {
@@ -178,8 +183,18 @@
         params: () => ({ printer: printerName, material: materialName }),
         palette: false,
         enabled: () => !wizard && table !== null,
-        run: start,
+        run: () => start(),
       }),
+      ...ROWS.map(({ key }) =>
+        actions.register({
+          id: `calibration.add.${key}`,
+          label: () => `calibration.add.${key}`,
+          title: () => `fits.restTitle.${key}`,
+          palette: false,
+          enabled: () => !wizard && table !== null,
+          run: () => start(key),
+        }),
+      ),
       actions.register({
         id: 'calibration.saveCoupon',
         label: () => 'calibration.saveCoupon',
@@ -194,7 +209,7 @@
         title: () => 'calibration.saveTitle',
         params: () => ({ printer: printerName, material: materialName }),
         palette: false,
-        enabled: () => wizard && complete && resultTable !== null && !saving,
+        enabled: () => wizard && resultTable !== null && !saving,
         run: () => void save(),
       }),
       actions.register({
@@ -221,10 +236,52 @@
     return String(Math.round(step * 100)).padStart(2, '0');
   }
 
+  /** Takes the user's answer for hole `i`. The list goes back to what follows from the others when it is emptied. */
+  function answer(piece: Piece, i: number, list: HTMLSelectElement): void {
+    answers[piece][i] = list.value === '' ? null : (list.value as StepFit);
+    list.value = shown[piece][i] ?? '';
+  }
+
+  /** What stands in for the values that were not measured, in words: one note for each reason. */
+  function notes(shownTable: FitTableView): MessageKey[] {
+    return standIns(shownTable).flatMap((standIn): MessageKey[] => {
+      if (standIn === 'between_holes') return ['calibration.note.between'];
+      if (standIn === 'peg_room') return ['calibration.note.pegRoom'];
+      return untried(shownTable).map((piece): MessageKey => `calibration.note.default.${piece}`);
+    });
+  }
+
   function kB(bytes: number): string {
     return String(Math.max(1, Math.round(bytes / 1000)));
   }
 </script>
+
+{#snippet value(key: (typeof VALUES)[number], shownTable: FitTableView)}
+  <th scope="row">{t(`calibration.value.${key.value}`)}<span class="means">{t(`calibration.means.${key.value}`)}</span></th>
+  <td class="num">{t('calibration.perSide', { value: mm(shownTable[key.key]) })}</td>
+{/snippet}
+
+{#snippet basis(key: (typeof VALUES)[number], shownTable: FitTableView)}
+  {@const standIn = shownTable.not_measured[key.value]}
+  <td class={standIn === 'peg_room' || standIn === 'default' ? 'open' : 'muted'} data-basis={standIn ?? 'measured'}>
+    {t(`calibration.basis.${standIn ?? 'measured'}`)}
+  </td>
+{/snippet}
+
+{#snippet explained(shownTable: FitTableView)}
+  {#each notes(shownTable) as note (note)}
+    <p class="note">{t(note)}</p>
+  {/each}
+{/snippet}
+
+{#snippet sources(shownTable: FitTableView)}
+  <h5>{t('calibration.sources')}</h5>
+  <ul class="sources">
+    {#each shownTable.sources as source (source.url)}
+      <li>{source.title}: <span class="url">{source.url}</span></li>
+    {/each}
+  </ul>
+{/snippet}
 
 {#if core.fits.error}
   <p class="bad" role="alert">{failureMessage(core.fits.error.code)} {core.fits.error.detail}</p>
@@ -282,8 +339,8 @@
         <tbody>
           {#each VALUES as v (v.key)}
             <tr>
-              <th scope="row">{t(v.label)}</th>
-              <td class="num">{t('calibration.perSide', { value: mm(table[v.key]) })}</td>
+              {@render value(v, table)}
+              {#if table.calibrated}{@render basis(v, table)}{/if}
             </tr>
           {/each}
         </tbody>
@@ -296,18 +353,19 @@
           <p class="note">{t('calibration.defaultOf', { printer: table.default_of, material: materialName })}</p>
         {/if}
         <p class="note">{t(table.corrected ? 'calibration.correctedNote' : 'calibration.defaultNote')}</p>
-        <h5>{t('calibration.sources')}</h5>
-        <ul class="sources">
-          {#each table.sources as source (source.url)}
-            <li>{source.title}: <span class="url">{source.url}</span></li>
-          {/each}
-        </ul>
+        {@render sources(table)}
+      {:else}
+        {@render explained(table)}
+        {#if table.sources.length > 0}{@render sources(table)}{/if}
       {/if}
       {#if savedFor === `${printer} ${material}` && table.calibrated}
         <p class="note" role="status">{t('calibration.savedTable', { printer: printerName, material: materialName })}</p>
       {/if}
       {#if !wizard}
         <div class="actions">
+          {#each untried(table) as piece (piece)}
+            <ActionButton id="calibration.add.{piece}" variant="text" tone="primary" />
+          {/each}
           <ActionButton id="calibration.start" variant="text" tone="secondary" />
         </div>
       {/if}
@@ -316,20 +374,24 @@
 
   {#if wizard}
     <section class="card wizard" bind:this={wizardCard} aria-label={t('calibration.wizard')}>
-      <h4>{t('calibration.step1')}</h4>
-      <p class="note">{t('calibration.step1About', { printer: printerName, material: materialName })}</p>
-      <div class="actions">
-        <ActionButton id="calibration.saveCoupon" variant="text" tone="secondary" />
-        {#if coupon.saving}
-          <span class="note" role="status">{t('calibration.building')}</span>
-        {:else if coupon.saved}
-          <span class="note" role="status">{t('calibration.couponSaved', { size: kB(coupon.saved.bytes) })}</span>
-        {:else if coupon.failure}
-          <span class="bad" role="alert">{failureMessage(coupon.failure.code)} {coupon.failure.detail}</span>
-        {/if}
-      </div>
+      {#if only === null}
+        <h4>{t('calibration.step1')}</h4>
+        <p class="note">{t('calibration.step1About', { printer: printerName, material: materialName })}</p>
+        <div class="actions">
+          <ActionButton id="calibration.saveCoupon" variant="text" tone="secondary" />
+          {#if coupon.saving}
+            <span class="note" role="status">{t('calibration.building')}</span>
+          {:else if coupon.saved}
+            <span class="note" role="status">{t('calibration.couponSaved', { size: kB(coupon.saved.bytes) })}</span>
+          {:else if coupon.failure}
+            <span class="bad" role="alert">{failureMessage(coupon.failure.code)} {coupon.failure.detail}</span>
+          {:else}
+            <span class="note">{t('calibration.printed')}</span>
+          {/if}
+        </div>
+      {/if}
 
-      <h4>{t('calibration.step2')}</h4>
+      <h4>{t(only === null ? 'calibration.step2' : `calibration.only.${only}`)}</h4>
       <p class="note">
         {t('calibration.step2About', {
           first: label(steps[0] ?? 0),
@@ -339,10 +401,10 @@
         })}
       </p>
       <ul class="tries">
-        {#each TRIED as { tried, name, about } (tried)}
+        {#each tried as { tried: piece, name, about } (piece)}
           <li>
             <div class="picture">
-              <SolidPicture picture={couponPicture(tried)} texts={couponNumbers(shownSteps.map(label))} />
+              <SolidPicture picture={couponPicture(piece)} texts={couponNumbers(shownSteps.map(label))} />
             </div>
             <strong>{t(name, { peg })}</strong>
             <span class="note">{t(about)}</span>
@@ -356,12 +418,13 @@
           <dd>{t(`calibration.feel.${fit}`)}</dd>
         {/each}
       </dl>
+      <p class="note">{t('calibration.between')}</p>
       <table class="report">
         <thead>
           <tr>
             <th scope="col">{t('calibration.hole')}</th>
             <th scope="col">{t('calibration.clearance')}</th>
-            {#each ROWS as row (row.key)}
+            {#each rows as row (row.key)}
               <th scope="col">{t(row.label, { peg })}</th>
             {/each}
           </tr>
@@ -371,15 +434,13 @@
             <tr>
               <th scope="row" class="num">{label(step)}</th>
               <td class="num muted">{t('calibration.perSide', { value: mm(step, 2) })}</td>
-              {#each ROWS as row (row.key)}
+              {#each rows as row (row.key)}
                 <td>
                   <select
+                    class={{ follows: answers[row.key][i] === null }}
                     aria-label={t('calibration.cell', { thing: t(row.label, { peg }), step: mm(step, 2) })}
-                    value={report[row.key][i] ?? ''}
-                    onchange={(e) => {
-                      const value = e.currentTarget.value;
-                      report[row.key][i] = value === '' ? null : (value as StepFit);
-                    }}
+                    value={shown[row.key][i] ?? ''}
+                    onchange={(e) => answer(row.key, i, e.currentTarget)}
                   >
                     <option value="">{t('calibration.fit.unset')}</option>
                     {#each FITS as fit (fit)}
@@ -393,30 +454,38 @@
         </tbody>
       </table>
 
-      <h4>{t('calibration.step3')}</h4>
-      {#if !complete}
-        <p class="note">{t('calibration.fillAll')}</p>
-      {:else if refusal}
+      <p class="note">{t('calibration.follows')}</p>
+
+      <h4>{t(only === null ? 'calibration.step3' : 'calibration.check')}</h4>
+      {#if partly}
+        <p class="note">{t('calibration.fillRow', { thing: t(partly.label, { peg }) })}</p>
+      {:else if report === null}
+        <p class="note">{t(only === null ? 'calibration.fillAny' : 'calibration.fillOne')}</p>
+      {:else if refusal?.code === 'calibration_invalid'}
         <p class="bad" role="alert">{failureMessage(refusal.code)} {refusal.detail}</p>
+      {:else if refusal}
+        <p class="bad" role="alert" title={refusal.detail}>{failureMessage(refusal.code)}</p>
       {:else if resultTable && table}
         <table class="values result" aria-label={t('calibration.resultTitle')}>
           <thead>
             <tr>
               <td></td>
               <th scope="col">{t('calibration.new')}</th>
+              <td></td>
               <th scope="col">{t('calibration.now')}</th>
             </tr>
           </thead>
           <tbody>
             {#each VALUES as v (v.key)}
               <tr>
-                <th scope="row">{t(v.label)}</th>
-                <td class="num">{t('calibration.perSide', { value: mm(resultTable[v.key]) })}</td>
+                {@render value(v, resultTable)}
+                {@render basis(v, resultTable)}
                 <td class="num muted">{t('calibration.perSide', { value: mm(table[v.key]) })}</td>
               </tr>
             {/each}
           </tbody>
         </table>
+        {@render explained(resultTable)}
       {/if}
       {#if saveFailure}
         <p class="bad" role="alert">{failureMessage(saveFailure.code)} {saveFailure.detail}</p>
@@ -488,8 +557,14 @@
     font-weight: normal;
   }
   .values th[scope='row'] {
+    color: var(--text);
+  }
+  .means {
+    margin-left: 6px;
     color: var(--muted);
-    width: 110px;
+  }
+  .open {
+    color: var(--warn);
   }
   .tries {
     display: grid;
@@ -548,7 +623,11 @@
     border-radius: 6px;
   }
   .report select {
-    width: 100px;
+    width: 170px;
+  }
+  /* What the app filled in from the user's other answers. */
+  .report select.follows {
+    color: var(--muted);
   }
   .report thead th {
     color: var(--muted);

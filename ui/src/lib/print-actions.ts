@@ -6,6 +6,7 @@
 // the form they open are the only way to it.
 import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
+import { openCalibrationOf } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { askedPrint, canOrient, needOf, partShown, printedElsewhere } from './print-prep';
@@ -102,6 +103,23 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
     run: () => {
       const target = made();
       if (target) view.openCalibration(target.printer.id, target.material.id);
+    },
+  });
+  // The piece of the coupon that the part's calibration still waits for.
+  const rest = () => {
+    const flag = core.checks.find((row) => row.part === part()?.id)?.fits;
+    return flag ? openCalibrationOf(flag) : null;
+  };
+  actions.register({
+    id: 'prep.rest',
+    label: () => `fits.rest.${rest()?.piece ?? 'steel'}`,
+    title: () => `fits.restTitle.${rest()?.piece ?? 'steel'}`,
+    // The Checks tab has the same button, for the palette too.
+    palette: false,
+    enabled: () => rest() !== null,
+    run: () => {
+      const pair = rest();
+      if (pair) view.openCalibration(pair.printer, pair.material, pair.piece);
     },
   });
   // F-510: what a print costs waits for the price of the part's material.

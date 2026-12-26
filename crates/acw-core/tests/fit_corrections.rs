@@ -165,7 +165,7 @@ fn a_correction_replaces_the_value_the_fit_rests_on() {
     assert_eq!(point.basis.per_side_mm, 0.252);
     // Its number is the user's own measure, so it is no default fit.
     assert_eq!(after.fits[0].fit_source, "fit_report:bambu-lab-p1s/pla");
-    assert!(after.fits[0].calibrated);
+    assert!(after.fits[0].is_calibrated());
     // AC-17: the part's version changes, so the old print is outdated.
     assert_ne!(version(&before.request), version(&after.request));
 
@@ -196,7 +196,7 @@ fn a_captive_nuts_correction_is_its_pockets() {
         "the screw's hole"
     );
     // The screw's hole still takes a default clearance.
-    assert!(!after.fits[0].calibrated);
+    assert!(!after.fits[0].is_calibrated());
 }
 
 #[test]

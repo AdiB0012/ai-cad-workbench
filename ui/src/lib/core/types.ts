@@ -101,6 +101,8 @@ export interface UsedFit {
   table_mm: number;
   per_side_mm: number;
   at_mm?: number;
+  /** Set when the user's calibration has not measured the value. */
+  not_measured?: StandIn;
   sources?: string[];
 }
 
@@ -1030,8 +1032,14 @@ export interface OrientationWay {
 export interface FitFlag {
   /** The features whose numbers came from the fit table, by id, in the part's order. */
   features: string[];
-  /** Where they came from, such as `default:bambu-lab-p1s/pla`, or `corrected:…` for a default table corrected from the user's prints (F-904). */
+  /**
+   * Where they came from, such as `default:bambu-lab-p1s/pla`, `corrected:…`
+   * for a default table corrected from the user's prints (F-904), or
+   * `estimated:…` for a calibration that has not measured `open` yet.
+   */
   fit_source: string;
+  /** The values of the calibration that the features use and the coupon has not measured. Empty on any other table. */
+  open: FitValue[];
   /** The material the table is for, by name: for a material the user added, the built-in one to calibrate. */
   material: string;
   /** The table was measured on the user's printer: the flag then says that the library holds another calibration. */
@@ -1809,6 +1817,16 @@ export interface SourceView {
   url: string;
 }
 
+/** A value of the fit table. */
+export type FitValue = 'press' | 'sliding' | 'loose' | 'hole_shrink';
+
+/**
+ * What a calibrated table holds for a value the coupon has not measured: the
+ * middle between two holes that were, the room the printed peg moves in
+ * while the steel pin was not tried, or still the default.
+ */
+export type StandIn = 'between_holes' | 'peg_room' | 'default';
+
 /** One printer and material's fit table, in mm per side (F-501). */
 export interface FitTableView {
   printer: string;
@@ -1823,7 +1841,9 @@ export interface FitTableView {
   sliding_mm: number;
   loose_mm: number;
   hole_shrink_mm: number;
-  /** Where a default table's values come from; empty once calibrated. */
+  /** The values of a calibrated table the coupon has not measured, and what stands in for each. */
+  not_measured: Partial<Record<FitValue, StandIn>>;
+  /** Where the default values among the table's come from; empty once the user's print decides them all. */
   sources: SourceView[];
   /** Why the library's calibration of this pair cannot be read, while the default stands in. */
   unreadable: string | null;
@@ -1846,10 +1866,10 @@ export interface FitsView {
 /** How the printed peg or the steel pin fit one hole of the coupon. */
 export type StepFit = 'no_fit' | 'press' | 'sliding' | 'loose';
 
-/** The user's report of the coupon: one fit per hole, for each row (F-501). */
+/** The user's report of the coupon: one fit per hole, for each piece that was tried, at least one (F-501). */
 export interface CouponReport {
-  peg: StepFit[];
-  steel: StepFit[];
+  peg?: StepFit[];
+  steel?: StepFit[];
 }
 
 /** A coupon the core saved where the user picked: only its size. */
@@ -3118,7 +3138,12 @@ export interface Commands {
   keys_remove: { args: { provider: string }; result: Applied };
   /** Saves the fit-test coupon as a 3MF in the system's save dialog; `null` when the user cancels (F-501). */
   calibration_save_coupon: { args: { title: string; filter: string }; result: SavedCoupon | null };
-  /** The table a coupon report gives, from the rules engine; it changes nothing (`calibration_invalid`, F-501). */
+  /**
+   * The table a coupon report gives, from the rules engine, with what the
+   * pair's calibration measured before where the report says nothing. It
+   * changes nothing; a code that starts with `calibration_` says why a
+   * report is refused (F-501).
+   */
   calibration_preview: { args: { printer: string; material: string; report: CouponReport }; result: FitTableView };
   /** Calibrates a printer and material from a coupon report; the fits slice shows the table (F-501). */
   calibration_save: { args: { printer: string; material: string; report: CouponReport }; result: Applied };

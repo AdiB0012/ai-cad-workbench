@@ -5,16 +5,12 @@
 // the calibration rules are copied, so the UI can be tested without the
 // core.
 import DEFAULTS from './mock-fits.json';
-import type { CouponReport, Failure, FitTableView, FitsView, PrinterView, StepFit } from './types';
+import type { CouponReport, Failure, FitTableView, FitValue, FitsView, PrinterView, StepFit } from './types';
 
 const BUILT_IN: FitsView = DEFAULTS as FitsView;
 
 /** The coupon's steps in mm per side and its peg, as the rules engine's. */
 export const MOCK_COUPON = BUILT_IN.coupon;
-
-/** The largest clearance and hole shrink a table may hold (`acw-rules`, fit.rs). */
-const MAX_CLEARANCE_MM = 1.0;
-const MAX_HOLE_SHRINK_MM = 0.5;
 
 /**
  * The fits slice of these printers, with the calibrated tables in place of
@@ -50,80 +46,113 @@ function num(value: number | undefined): string {
   return String(value ?? 0);
 }
 
-/** The table a report gives, or why it is refused, by the rules engine's rules and words. */
+/** What the user pushes into the holes, and the codes of a fit beyond the first or the last hole. */
+const PIECES = {
+  peg: { thing: 'printed peg', loose: 'calibration_peg_loose', tight: 'calibration_peg_tight' },
+  steel: { thing: 'steel pin', loose: 'calibration_pin_loose', tight: 'calibration_pin_tight' },
+} as const;
+
+/** The table's values, and what stands in for one the coupon has not measured. */
+type Values = Pick<FitTableView, 'press_mm' | 'sliding_mm' | 'loose_mm' | 'hole_shrink_mm' | 'not_measured'>;
+
+/**
+ * The table a report gives, or why it is refused, by the rules engine's
+ * rules and words: a piece the report leaves out keeps what `kept`, the
+ * pair's calibration, measured of it, and a fit no hole showed lies between
+ * its neighbours.
+ */
 export function mockCalibrate(
   printers: PrinterView[],
   printer: string,
   material: string,
   report: CouponReport,
+  kept?: FitTableView,
 ): FitTableView | Failure {
-  if (!printers.some((p) => p.id === printer && p.profile)) {
+  const profile = printers.find((p) => p.id === printer && p.profile);
+  if (!profile) {
     return { code: 'calibration_invalid', detail: `there is no printer "${printer}"` };
   }
-  if (!BUILT_IN.materials.some((m) => m.id === material)) {
+  const usual = BUILT_IN.tables.find((t) => t.printer === (profile.fit_printer ?? printer) && t.material === material);
+  if (!usual) {
     return { code: 'calibration_invalid', detail: `there is no built-in material "${material}"` };
   }
-  const refuse = (message: string): Failure => ({
-    code: 'calibration_invalid',
-    detail: `calibration of ${printer} ${material}: ${message}`,
-  });
+  const refuse = (code: string, message: string): Failure => ({ code, detail: `calibration of ${printer} ${material}: ${message}` });
   const steps = MOCK_COUPON.steps_mm;
-  const rows: [string, StepFit[]][] = [
-    ['peg', report.peg],
-    ['steel', report.steel],
-  ];
-  for (const [name, fits] of rows) {
+  if (!report.peg && !report.steel) {
+    return refuse('calibration_invalid', "the report has neither the printed peg's row nor the steel pin's");
+  }
+  for (const piece of ['peg', 'steel'] as const) {
+    const fits = report[piece];
+    if (!fits) continue;
     if (fits.length !== steps.length) {
-      return refuse(`the ${name} row has ${fits.length} fits, and the coupon has ${steps.length} holes`);
+      return refuse('calibration_invalid', `the ${piece} row has ${fits.length} fits, and the coupon has ${steps.length} holes`);
     }
     for (let i = 1; i < fits.length; i += 1) {
       const [was, now] = [fits[i - 1] ?? 'no_fit', fits[i] ?? 'no_fit'];
       if (ORDER.indexOf(now) < ORDER.indexOf(was)) {
         return refuse(
-          `the ${name} row is tighter at ${num(steps[i])} mm (${WORD[now]}) than at ` +
+          'calibration_order',
+          `the ${piece} row is tighter at ${num(steps[i])} mm (${WORD[now]}) than at ` +
             `${num(steps[i - 1])} mm (${WORD[was]}): test those holes again`,
         );
       }
     }
   }
-  const first = (thing: string, fits: StepFit[], fit: StepFit): number | Failure => {
-    const step = steps[fits.indexOf(fit)];
-    return step === undefined
-      ? refuse(`no hole gave the ${thing} a ${WORD[fit]} fit, so that clearance lies outside the coupon's steps`)
-      : step;
+  /** The first hole with this fit, or its share of the way between the last tighter hole and the first looser one. */
+  const step = (piece: 'peg' | 'steel', fits: StepFit[], fit: StepFit): { mm: number; between: boolean } | Failure => {
+    const at = fits.indexOf(fit);
+    if (at >= 0) return { mm: steps[at] ?? 0, between: false };
+    const rank = (f: StepFit) => ORDER.indexOf(f);
+    const looser = fits.findIndex((f) => rank(f) > rank(fit));
+    if (looser <= 0) {
+      const { thing, loose, tight } = PIECES[piece];
+      const instead = looser < 0 ? 'is still tighter in the last hole' : 'is looser in the first hole already';
+      return refuse(
+        looser < 0 ? tight : loose,
+        `no hole gave the ${thing} a ${WORD[fit]} fit, and it ${instead}, so that clearance lies outside the coupon's steps`,
+      );
+    }
+    const [from, to] = [steps[looser - 1] ?? 0, steps[looser] ?? 0];
+    const low = rank(fits[looser - 1] ?? 'no_fit');
+    const share = (rank(fit) - low) / (rank(fits[looser] ?? 'loose') - low);
+    return { mm: Math.round((from + (to - from) * share) * 1000) / 1000, between: true };
   };
-  const [press, sliding, loose, shrink] = [
-    first('printed peg', report.peg, 'press'),
-    first('printed peg', report.peg, 'sliding'),
-    first('printed peg', report.peg, 'loose'),
-    first('steel pin', report.steel, 'sliding'),
-  ];
-  if (typeof press !== 'number') return press;
-  if (typeof sliding !== 'number') return sliding;
-  if (typeof loose !== 'number') return loose;
-  if (typeof shrink !== 'number') return shrink;
-  // FitTable::validate, as calibrate runs it.
-  const table = `fit table ${printer} ${material}`;
-  for (const [field, value, max] of [
-    ['press', press, MAX_CLEARANCE_MM],
-    ['sliding', sliding, MAX_CLEARANCE_MM],
-    ['loose', loose, MAX_CLEARANCE_MM],
-    ['hole_shrink', shrink, MAX_HOLE_SHRINK_MM],
-  ] as const) {
-    if (!Number.isFinite(value) || value < 0 || value > max) {
-      return {
-        code: 'calibration_invalid',
-        detail: `${table}: ${field} must be between 0 and ${num(max)} mm per side, not ${num(value)}`,
-      };
+  const base = kept ?? usual;
+  const values: Values = {
+    press_mm: base.press_mm,
+    sliding_mm: base.sliding_mm,
+    loose_mm: base.loose_mm,
+    hole_shrink_mm: base.hole_shrink_mm,
+    not_measured: base.calibrated ? { ...base.not_measured } : {},
+  };
+  // In a table corrected from prints, a value that is still the default's was in no report (F-904).
+  if (!base.calibrated) {
+    for (const value of ['press', 'sliding', 'loose', 'hole_shrink'] as const) {
+      if (base[`${value}_mm`] === usual[`${value}_mm`]) values.not_measured[value] = 'default';
     }
   }
-  if (!(press < sliding && sliding < loose)) {
-    return {
-      code: 'calibration_invalid',
-      detail:
-        `${table}: the clearances must grow from press to sliding to loose, ` +
-        `and they are ${num(press)}, ${num(sliding)} and ${num(loose)} mm`,
-    };
+  const open = (value: FitValue) => ['peg_room', 'default'].includes(values.not_measured[value] ?? '');
+  const taken = (value: FitValue, piece: 'peg' | 'steel', fits: StepFit[], fit: StepFit): Failure | null => {
+    const got = step(piece, fits, fit);
+    if ('code' in got) return got;
+    values[`${value}_mm`] = got.mm;
+    if (got.between) values.not_measured[value] = 'between_holes';
+    else delete values.not_measured[value];
+    return null;
+  };
+  if (report.peg) {
+    for (const fit of ['press', 'sliding', 'loose'] as const) {
+      const failure = taken(fit, 'peg', report.peg, fit);
+      if (failure) return failure;
+    }
+  }
+  if (report.steel) {
+    const failure = taken('hole_shrink', 'steel', report.steel, 'sliding');
+    if (failure) return failure;
+  } else if (open('hole_shrink') && !open('sliding')) {
+    const narrower = values.sliding_mm < usual.hole_shrink_mm;
+    values.hole_shrink_mm = narrower ? values.sliding_mm : usual.hole_shrink_mm;
+    values.not_measured.hole_shrink = narrower ? 'peg_room' : 'default';
   }
   return {
     printer,
@@ -131,11 +160,9 @@ export function mockCalibrate(
     calibrated: true,
     corrected: false,
     default_of: null,
-    press_mm: press,
-    sliding_mm: sliding,
-    loose_mm: loose,
-    hole_shrink_mm: shrink,
-    sources: [],
+    ...values,
+    // The mock cites every source of the default, the core those of the values left.
+    sources: Object.values(values.not_measured).includes('default') ? usual.sources : [],
     unreadable: null,
   };
 }

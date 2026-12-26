@@ -251,24 +251,29 @@ fn nothing_moves(model: &ProjectState) -> ToolError {
 }
 
 /// `FIT_UNCALIBRATED` for each part that still takes numbers from a
-/// default table after the move, at its first such feature (F-501), as
-/// every fit-critical tool warns. It says what the part waits for.
+/// default table after the move, or a value the calibration has not
+/// measured, at its first such feature (F-501), as every fit-critical tool
+/// warns. It says what the part waits for.
 fn still_uncalibrated(after: &ProjectState, catalog: &Catalog) -> Vec<Warning> {
     let ready = movable(after, catalog);
     fits::uses(after)
         .into_iter()
         .filter_map(|(part, uses)| {
-            let fit = uses.into_iter().find(|f| !f.calibrated)?;
+            let fit = uses.into_iter().find(|f| !f.is_calibrated())?;
             let why = if ready.iter().any(|m| m.name == fit.target) {
                 "the library has a calibration for it, but the call did not name it"
             } else if pinned(after, &fit.target).is_err() {
                 "it breaks a rule, so set_target has to set it again first"
+            } else if fit.on_calibration {
+                "the coupon has not measured it yet (Settings, Printers and calibration)"
             } else {
                 "the library has no calibration for its printer and material yet"
             };
             let message = format!(
-                "{} takes its numbers from the default table of target {:?}: {why} (F-501)",
-                fit.feature, fit.target
+                "{} takes its numbers from target {:?}, {}: {why} (F-501)",
+                fit.feature,
+                fit.target,
+                fit.why_open()
             );
             Some(
                 Warning::new("FIT_UNCALIBRATED")

@@ -50,6 +50,7 @@
       "sliding_mm": 0.2,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -88,6 +89,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -126,6 +128,7 @@
       "sliding_mm": 0.3,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -164,6 +167,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -202,6 +206,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -240,6 +245,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -278,6 +284,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -316,6 +323,7 @@
       "sliding_mm": 0.2,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -354,6 +362,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -392,6 +401,7 @@
       "sliding_mm": 0.3,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -430,6 +440,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -468,6 +479,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -506,6 +518,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
@@ -544,6 +557,7 @@
       "sliding_mm": 0.25,
       "loose_mm": 0.4,
       "hole_shrink_mm": 0.186,
+      "not_measured": {},
       "sources": [
         {
           "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",

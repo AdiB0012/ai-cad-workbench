@@ -50,6 +50,7 @@ fn calibrated(printer: &str, material: &str) -> FitTable {
         sliding_mm: 0.17,
         loose_mm: 0.33,
         hole_shrink_mm: 0.15,
+        not_measured: Default::default(),
     }
 }
 

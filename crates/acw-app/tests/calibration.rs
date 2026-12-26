@@ -167,13 +167,38 @@ fn a_report_the_rules_refuse_keeps_nothing() {
     let args = json!({ "printer": "bambu-lab-p1p", "material": "pla", "report": tighter });
     for command in ["calibration_preview", "calibration_save"] {
         let err = run.invoke(command, args.clone()).unwrap_err();
-        assert_eq!(err["code"], "calibration_invalid", "{command}");
+        assert_eq!(err["code"], "calibration_order", "{command}");
         assert!(err["detail"].as_str().unwrap().contains("tighter"), "{err}");
     }
     let args = json!({ "printer": "bambu-lab-p1p", "material": "wood", "report": report() });
     let err = run.invoke("calibration_save", args).unwrap_err();
     assert_eq!(err["code"], "calibration_invalid");
     assert_eq!(run.table("bambu-lab-p1p", "pla")["calibrated"], false);
+}
+
+/// ACW-230: the coupon of 2026-12-26. The peg does not enter hole 00, fits
+/// hole 05 and wobbles from hole 10 on, and the steel pin's row comes later.
+#[test]
+fn the_peg_s_row_alone_calibrates_and_the_steel_pin_follows() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = app(Some(dir.path()));
+    let mut save = |report: Value| {
+        let args = json!({ "printer": "bambu-lab-p1s", "material": "pla", "report": report });
+        run.invoke("calibration_save", args).unwrap();
+        run.table("bambu-lab-p1s", "pla")
+    };
+    let peg = [
+        "no_fit", "sliding", "loose", "loose", "loose", "loose", "loose", "loose",
+    ];
+    let table = save(json!({ "peg": peg }));
+    assert_eq!(table["calibrated"], true);
+    assert_eq!(values(&table), [0.025, 0.05, 0.10, 0.05]);
+    let open = json!({ "press": "between_holes", "hole_shrink": "peg_room" });
+    assert_eq!(table["not_measured"], open);
+
+    let table = save(json!({ "steel": report()["steel"] }));
+    assert_eq!(values(&table), [0.025, 0.05, 0.10, 0.10]);
+    assert_eq!(table["not_measured"], json!({ "press": "between_holes" }));
 }
 
 #[test]

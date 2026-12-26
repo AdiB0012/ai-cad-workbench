@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::fit::Refusal;
+
 /// Everything that can go wrong reading the rules engine's data or
 /// computing from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +20,13 @@ pub enum Error {
     /// A fit table, or a file of default tables, does not parse or holds
     /// a value that is not allowed.
     FitTable { table: String, message: String },
-    /// A fit-test coupon report cannot give a fit table.
-    Calibration { table: String, message: String },
+    /// A fit-test coupon report cannot give a fit table. `refusal` is the
+    /// reason the window words.
+    Calibration {
+        table: String,
+        refusal: Refusal,
+        message: String,
+    },
     /// A table of standard parts does not parse, or holds a value that is
     /// not allowed.
     StandardPart { table: String, message: String },
@@ -71,7 +78,7 @@ impl fmt::Display for Error {
                 write!(f, "component {component}: {message}")
             }
             Self::FitTable { table, message } => write!(f, "fit table {table}: {message}"),
-            Self::Calibration { table, message } => {
+            Self::Calibration { table, message, .. } => {
                 write!(f, "calibration of {table}: {message}")
             }
             Self::StandardPart { table, message } => {

@@ -47,7 +47,7 @@ use crate::units::Dimension;
 use crate::why::Why;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
-use acw_rules::hole;
+use acw_rules::hole::{self, FitValue};
 use acw_rules::joint::{self, DOVETAIL_WIDTH_PER_DEPTH, PinKind};
 use acw_rules::lettering;
 use acw_rules::snap;
@@ -797,6 +797,8 @@ impl<'g> PinView<'g> {
 struct OwnFit {
     /// The value it takes in place of the fit table's, in mm per side.
     per_side: Option<f64>,
+    /// The row of the fit table that stands for, while it holds.
+    value: Option<FitValue>,
     /// The size the correction was made at, where the feature has another
     /// one now, so it takes the fit table's value.
     waits_for_mm: Option<f64>,
@@ -2506,11 +2508,12 @@ impl<'g> Resolver<'g> {
             .filter(|(made_at, now)| made_at != now);
         Ok(match other_size {
             Some((made_at, _)) => OwnFit {
-                per_side: None,
                 waits_for_mm: Some(made_at),
+                ..OwnFit::default()
             },
             None => OwnFit {
                 per_side: Some(per_side),
+                value: Some(correction.value),
                 waits_for_mm: None,
             },
         })
@@ -2629,10 +2632,17 @@ impl<'g> Resolver<'g> {
 
     /// Note that feature `id` took `size` from `target`'s fit table, with a
     /// correction of its `own` in place of the value its fit rests on
-    /// (F-904). Its numbers are then measured by the user's print, unless it
-    /// takes a second value from a table that is not.
+    /// (F-904). The user's print measured that one, so only a second value
+    /// can still be open.
     fn took(&mut self, id: &str, target: &str, table: &FitTable, own: OwnFit, size: FitSize) {
+        let corrected = own.value;
         let own = own.per_side.is_some();
+        let open: Vec<FitValue> = size
+            .uses()
+            .iter()
+            .copied()
+            .filter(|value| corrected != Some(*value) && !table.knows(*value))
+            .collect();
         self.fit_uses.push(FitUse {
             feature: id.to_string(),
             target: target.to_string(),
@@ -2640,9 +2650,10 @@ impl<'g> Resolver<'g> {
                 Fits::Table { printer, .. } if own => {
                     format!("fit_report:{printer}/{}", table.material)
                 }
-                _ => table.fit_source(),
+                _ => table.fit_source_of(&open),
             },
-            calibrated: table.is_calibrated() || (own && size.uses().len() == 1),
+            open,
+            on_calibration: table.is_calibrated(),
             own,
             size,
         });

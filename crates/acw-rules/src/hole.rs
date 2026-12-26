@@ -248,6 +248,9 @@ pub enum FitValue {
 }
 
 impl FitValue {
+    /// The table's values, in its order.
+    pub const ALL: [Self; 4] = [Self::Press, Self::Sliding, Self::Loose, Self::HoleShrink];
+
     /// The value's name in a file and in a tool's answer.
     pub fn name(self) -> &'static str {
         match self {
@@ -275,6 +278,16 @@ impl FitValue {
             Self::Sliding => table.clearance_mm(FitClass::Sliding),
             Self::Loose => table.clearance_mm(FitClass::Loose),
             Self::HoleShrink => table.hole_shrink_mm,
+        }
+    }
+
+    /// The value in `table`, to change it.
+    pub(crate) fn slot(self, table: &mut FitTable) -> &mut f64 {
+        match self {
+            Self::Press => &mut table.press_mm,
+            Self::Sliding => &mut table.sliding_mm,
+            Self::Loose => &mut table.loose_mm,
+            Self::HoleShrink => &mut table.hole_shrink_mm,
         }
     }
 }
