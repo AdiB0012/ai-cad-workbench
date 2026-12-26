@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Framing } from './framing';
+import { Framing, type Whole } from './framing';
 
 /** The picture holds every part, or none: all these tests need of it. */
 const fits = () => true;
@@ -99,17 +99,23 @@ describe('the first preview of a new part', () => {
     expect(framing.showGhost(['plate'], outgrown)).toEqual([]);
   });
 
-  it('after a rejected one moves only a view the user left alone', () => {
+  it('after a rejected one moves the view only when it does not fit, and never one the user moved since the build began', () => {
     const framing = opened();
     framing.begin();
     framing.showGhost(['plate'], fits);
-    framing.showGhost([], fits);
-    framing.begin();
-    expect(framing.showGhost(['plate'], outgrown)).toEqual(['plate']);
     framing.move();
     framing.showGhost([], fits);
     framing.begin();
+    expect(framing.showGhost(['plate'], fits)).toEqual([]);
+    expect(framing.showGhost(['plate'], outgrown)).toEqual(['plate']);
+    framing.showGhost([], fits);
+    framing.begin();
+    framing.move();
     expect(framing.showGhost(['plate'], outgrown)).toEqual([]);
+    // Nor was it seen when the user turned away from its first preview.
+    framing.showGhost([], fits);
+    framing.begin();
+    expect(framing.showGhost(['plate'], outgrown)).toEqual(['plate']);
   });
 
   it('counts a part that was deleted as new, but only at the next build or form', () => {
@@ -154,5 +160,124 @@ describe('a part made by hand', () => {
     framing.fitted();
     framing.showModel([], false, fits);
     expect(framing.showModel(['plate'], false, outgrown)).toEqual([]);
+  });
+});
+
+describe('a change that makes a part outgrow the picture', () => {
+  /** The picture held all of `parts` until now. */
+  const chassis = ['chassis'];
+
+  it('takes the view to all that the picture held', () => {
+    const framing = opened(['chassis', 'wheel']);
+    framing.begin();
+    expect(framing.showGhost(chassis, outgrown, ['chassis', 'wheel'])).toEqual(['chassis', 'wheel']);
+    // It is asked again only when the part outgrows it once more.
+    expect(framing.showGhost(chassis, fits, ['chassis', 'wheel'])).toEqual([]);
+    expect(framing.showModel(['chassis', 'wheel'], false, fits, ['chassis', 'wheel'])).toEqual([]);
+  });
+
+  it('leaves a view alone that did not hold the part, such as one close to a hole', () => {
+    const framing = opened(chassis);
+    framing.begin();
+    expect(framing.showGhost(chassis, outgrown, [])).toEqual([]);
+    expect(framing.showModel(chassis, false, outgrown, [])).toEqual([]);
+  });
+
+  it('counts a move of the view since the change began, and none before', () => {
+    const framing = opened(chassis);
+    framing.move();
+    framing.begin();
+    expect(framing.showGhost(chassis, outgrown, chassis)).toEqual(chassis);
+    framing.move();
+    expect(framing.showGhost(chassis, outgrown, chassis)).toEqual([]);
+    expect(framing.showModel(chassis, false, outgrown, chassis)).toEqual([]);
+  });
+
+  it('does the same for an edit by hand and an undo, though the user turned the view before', () => {
+    const framing = opened(chassis);
+    expect(framing.showModel(chassis, false, outgrown, chassis)).toEqual(chassis);
+    framing.move();
+    framing.edited();
+    expect(framing.showModel(chassis, false, outgrown, chassis)).toEqual(chassis);
+    // The user moves the view while the part is rebuilt.
+    framing.edited();
+    framing.move();
+    expect(framing.showModel(chassis, false, outgrown, chassis)).toEqual([]);
+  });
+
+  it('asks about each part by itself, as a box around several has corners further out', () => {
+    const framing = opened(['chassis', 'wheel']);
+    framing.begin();
+    const each: Whole = (parts) => parts.length === 1;
+    expect(framing.showGhost(chassis, each, ['chassis', 'wheel'])).toEqual([]);
+    expect(framing.resized(each, ['chassis', 'wheel'])).toEqual([]);
+    expect(framing.showModel(['chassis', 'wheel'], false, each, ['chassis', 'wheel'])).toEqual([]);
+  });
+
+  it('keeps an undo from framing a part that it brings back', () => {
+    const framing = opened(['chassis', 'wheel']);
+    framing.edited();
+    framing.showModel(chassis, false, fits, chassis);
+    framing.edited();
+    expect(framing.showModel(['chassis', 'wheel'], false, fits, chassis)).toEqual([]);
+  });
+
+  it('frames a new part alone, though others outgrow the picture too', () => {
+    const framing = opened(chassis);
+    framing.begin();
+    expect(framing.showGhost(['chassis', 'wheel'], outgrown, chassis)).toEqual(['wheel']);
+  });
+
+  it('waits with a project that opens until all is there', () => {
+    const framing = new Framing();
+    framing.open();
+    framing.showModel(chassis, true, fits);
+    framing.move();
+    framing.begin();
+    expect(framing.showModel(['chassis', 'wheel'], true, outgrown, chassis)).toEqual([]);
+  });
+
+  it('is framed again when the picture gets narrower, and a saved part without a change is not', () => {
+    const framing = opened(['chassis', 'wheel']);
+    framing.begin();
+    expect(framing.resized(outgrown, ['chassis', 'wheel'])).toEqual([]);
+    framing.showGhost(chassis, fits, ['chassis', 'wheel']);
+    expect(framing.resized(fits, ['chassis', 'wheel'])).toEqual([]);
+    // Only the wheel does not fit, and it does not change.
+    expect(framing.resized((parts) => !parts.includes('wheel'), ['chassis', 'wheel'])).toEqual([]);
+    expect(framing.resized(outgrown, ['chassis', 'wheel'])).toEqual(['chassis', 'wheel']);
+    framing.move();
+    expect(framing.resized(outgrown, ['chassis', 'wheel'])).toEqual([]);
+  });
+});
+
+describe('a rejected change', () => {
+  it('leaves its new part as one that never showed', () => {
+    const framing = opened(['chassis']);
+    framing.begin();
+    expect(framing.showGhost(['wheel'], fits)).toEqual(['wheel']);
+    framing.showGhost([], fits);
+    framing.undone(false);
+    expect(framing.users).toBe(false);
+    framing.begin();
+    expect(framing.showGhost(['wheel'], fits)).toEqual(['wheel']);
+    // The saved part has shown before.
+    expect(framing.showGhost(['chassis'], fits)).toEqual([]);
+  });
+
+  it('gives the view back to the user who had put it there', () => {
+    const framing = opened(['chassis']);
+    expect(framing.users).toBe(false);
+    framing.move();
+    expect(framing.users).toBe(true);
+    framing.begin();
+    expect(framing.users).toBe(true);
+    framing.showGhost(['wheel'], fits);
+    expect(framing.users).toBe(false);
+    framing.showGhost([], fits);
+    framing.undone(true);
+    expect(framing.users).toBe(true);
+    // So a part that comes without a form does not move it until the next build.
+    expect(framing.showModel(['chassis'], false, outgrown, ['chassis'])).toEqual([]);
   });
 });
