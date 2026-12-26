@@ -589,6 +589,11 @@ impl CommandPath {
         self.gate.forget_slicer_files();
     }
 
+    /// Lets go of one file for a slicer: see [`Gate::forget_slicer_file`].
+    pub fn forget_slicer_file(&mut self, key: &str) {
+        self.gate.forget_slicer_file(key);
+    }
+
     /// Whether the committed model or an open staged workspace would still
     /// ask `question`: see [`Gate::still_asked`].
     pub fn still_asked(&mut self, question: &crate::geometry::Question) -> bool {

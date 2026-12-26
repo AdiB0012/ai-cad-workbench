@@ -20,7 +20,8 @@
 //!
 //! The slicer runs as a program of its own (NF-25). Nothing here prints or
 //! opens a window (F-810), and the G-code is read for its numbers and then
-//! deleted by the caller.
+//! deleted by the caller. The user's own scripts and the address of their
+//! printer stay out of the job ([`may_travel`]).
 //!
 //! - [`presets`]: a preset with all it takes from its parents.
 //! - [`gcode`]: the time and the filament in a G-code file.
@@ -235,6 +236,7 @@ impl Job {
         settings.extend(filament.settings.clone());
         // Conditions on presets, which a full configuration does not need.
         settings.retain(|key, _| !key.starts_with("compatible_") && !key.starts_with("default_"));
+        settings.retain(|key, _| may_travel(key));
         let on = if supports { "1" } else { "0" };
         settings.insert("support_material".into(), on.into());
         settings.insert("support_material_auto".into(), "1".into());
@@ -582,11 +584,25 @@ fn bed_type(plate: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether the setting `key` goes into a job. Two kinds do not, and neither
+/// changes a number:
+///
+/// - The scripts the user has run on each G-code. PrusaSlicer's command line
+///   runs them too, and many send the file to a printer, so the app would do
+///   that by itself after each change of a part (F-810). Its version 2.7
+///   asks first, and slices nothing without an answer.
+/// - The address of the user's printer and the key or password for it, which
+///   go into no file of the app's (NF-13).
+fn may_travel(key: &str) -> bool {
+    key != "post_process" && !key.starts_with("print_host") && !key.starts_with("printhost_")
+}
+
 /// A preset's file for the command line. It says that it builds on nothing,
 /// since it holds everything, and has the vendor's name, which the presets
 /// for the printer check.
 fn json_file(kind: &str, preset: &Full) -> String {
-    let mut fields: Map<String, Value> = preset.settings.clone().into_iter().collect();
+    let settings = preset.settings.clone().into_iter();
+    let mut fields: Map<String, Value> = settings.filter(|(key, _)| may_travel(key)).collect();
     for (key, value) in [
         ("type", kind),
         ("name", &preset.system),

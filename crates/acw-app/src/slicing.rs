@@ -152,8 +152,10 @@ pub struct Order {
     pub part: String,
     /// Names the result: the file, the target and whether it gets support.
     pub key: String,
-    /// The part's 3MF in the project's cache.
+    /// The part's 3MF in the project's cache, and the key the gate knows it
+    /// by ([`ToSlice::key`]).
     pub file: PathBuf,
+    pub file_key: String,
     pub target: Target,
     pub supports: bool,
 }
@@ -181,6 +183,9 @@ pub struct Slicing {
     /// What the window shows of the model, and of a waiting change.
     model: Vec<PartSlicing>,
     ghost: Vec<PartSlicing>,
+    /// The key of each part's result, or `None` while its checks run. A part
+    /// whose two keys differ is one the waiting change alters.
+    keys: Vec<(Of, String, Option<String>)>,
 }
 
 impl Slicing {
@@ -190,6 +195,7 @@ impl Slicing {
         self.wanted.clear();
         self.model.clear();
         self.ghost.clear();
+        self.keys.clear();
     }
 
     /// The slicers to slice with from now on. What others said does not
@@ -241,24 +247,31 @@ impl Slicing {
         };
         match checked.state {
             // Whether it needs support is not known yet.
-            ChecksState::Checking => return Some(view),
+            ChecksState::Checking => {
+                self.keys.push((of, checked.part.clone(), None));
+                return Some(view);
+            }
             ChecksState::Unchecked => return None,
             ChecksState::Checked if checked.error.is_some() => return None,
             ChecksState::Checked => {}
         }
         let to_slice = to_slice(&checked.part)?;
+        // The target is part of the key with every value, since an update of
+        // a target keeps its name.
+        let target = serde_json::to_string(&to_slice.target).unwrap_or_default();
+        let key = format!("{} {} {target}", to_slice.key, view.supports);
+        self.keys
+            .push((of, checked.part.clone(), Some(key.clone())));
         if !to_slice.fits {
             view.not_sliced = Some(NotSliced::new("too_big", None, None));
             return Some(view);
         }
         if let Some(Err(err)) = &to_slice.file {
-            view.not_sliced = Some(NotSliced::new("no_file", None, Some(err.message.clone())));
+            // The worker's own words may name a path (NF-13).
+            let code = err.code.as_str().to_owned();
+            view.not_sliced = Some(NotSliced::new("no_file", None, Some(code)));
             return Some(view);
         }
-        // The target is part of the key with every value, since an update of
-        // a target keeps its name.
-        let target = serde_json::to_string(&to_slice.target).unwrap_or_default();
-        let key = format!("{} {} {target}", to_slice.key, view.supports);
         match self.kept.get(&key) {
             Some(Ok(done)) => {
                 view.sliced = Some(SlicedView {
@@ -281,14 +294,19 @@ impl Slicing {
         Some(view)
     }
 
-    /// Puts what the user looks at first: the parts of a waiting change,
-    /// then the same parts as they are, then the `selected` ones.
+    /// Puts what the user looks at first: the parts a waiting change adds or
+    /// alters, then the altered ones as they are, then the `selected` ones.
     pub fn sort(&mut self, selected: &[String]) {
-        let ghost: Vec<String> = self.ghost.iter().map(|p| p.part.clone()).collect();
+        let keys = &self.keys;
+        let key = |of: Of, part: &str| keys.iter().find(|k| k.0 == of && k.1 == part).map(|k| &k.2);
+        let altered = |part: &str| {
+            let now = key(Of::Staged, part);
+            now.is_some() && now != key(Of::Saved, part)
+        };
         self.wanted.sort_by_key(|w| {
             if w.of == Of::Staged {
                 0
-            } else if ghost.contains(&w.part) {
+            } else if altered(&w.part) {
                 1
             } else if selected.contains(&w.part) {
                 2
@@ -322,6 +340,7 @@ impl Slicing {
                 part: w.part.clone(),
                 key: w.key.clone(),
                 file: files.join(file),
+                file_key: w.to_slice.key.clone(),
                 target: w.to_slice.target.clone(),
                 supports: w.supports,
             })
@@ -668,6 +687,7 @@ mod tests {
             part: "wedge".into(),
             key: "k".into(),
             file,
+            file_key: "f".into(),
             target: catalog
                 .resolve(&catalog.select(None, &change).unwrap())
                 .unwrap(),
@@ -721,6 +741,57 @@ mod tests {
         let prusa = installed(Some(SlicerApp::PrusaSlicer), "PrusaSlicer");
         assert_eq!(why(&[prusa]).code, "no_presets");
         assert_eq!(slice(&order, &[bambu], &works, &|| false), None);
+    }
+
+    /// The checks of `part`, done and passed.
+    fn checked(part: &str) -> PartChecksView {
+        PartChecksView {
+            part: part.into(),
+            state: ChecksState::Checked,
+            made_for: None,
+            results: Vec::new(),
+            accepted: Vec::new(),
+            not_checked: Vec::new(),
+            worst: None,
+            error: None,
+            fits: None,
+            waiting_corrections: Vec::new(),
+            components: Vec::new(),
+            orientation: Default::default(),
+        }
+    }
+
+    /// F-205: what the user waits for goes first: the part the change
+    /// alters, that part as it is, then the selected one.
+    #[test]
+    fn a_waiting_change_goes_first_then_its_part_as_it_is_then_the_selected_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = order(dir.path()).target;
+        let parts: Vec<PartChecksView> = ["a", "b", "c", "d"].map(checked).into();
+        let printing = PrintingSettings::default();
+        let mut slicing = Slicing::default();
+        for (of, version) in [(Of::Saved, 1), (Of::Staged, 2)] {
+            slicing.follow(of, &parts, &printing, |part| {
+                // The change alters `c` alone.
+                let version = if part == "c" { version } else { 1 };
+                Some(ToSlice {
+                    key: format!("{part}-{version}"),
+                    target: target.clone(),
+                    fits: true,
+                    file: Some(Ok(format!("{part}-{version}.3mf"))),
+                })
+            });
+        }
+        slicing.sort(&["b".into()]);
+        let mut files = Vec::new();
+        while let Some(next) = slicing.next(Path::new("")) {
+            files.push(next.file.to_string_lossy().into_owned());
+            slicing.wanted.retain(|w| w.key != next.key);
+        }
+        assert_eq!(
+            files,
+            ["c-2.3mf", "c-1.3mf", "b-1.3mf", "a-1.3mf", "d-1.3mf"]
+        );
     }
 
     #[test]

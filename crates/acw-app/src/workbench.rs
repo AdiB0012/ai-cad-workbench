@@ -4076,9 +4076,18 @@ impl Workbench {
         self.slicing.wants(order)
     }
 
-    /// Takes in what the slicer said of `order`.
-    pub fn sliced(&mut self, order: &Order, outcome: Result<Done, NotSliced>) {
-        self.slicing.done(order, outcome);
+    /// Takes in what the slicer said of `order`: nothing when it was stopped.
+    /// The part's file goes either way, since every change of a part makes
+    /// another one. A part that is sliced again gets a new one.
+    pub fn sliced(&mut self, order: &Order, outcome: Option<Result<Done, NotSliced>>) {
+        if let Some(outcome) = outcome {
+            self.slicing.done(order, outcome);
+        }
+        if let Phase::Open(open) = &mut self.phase {
+            open.path.forget_slicer_file(&order.file_key);
+        }
+        // It may be gone already, and what is left is safe to delete.
+        let _ = std::fs::remove_file(&order.file);
     }
 
     /// Slices every part again (F-510): the user changed something in the
@@ -4232,7 +4241,8 @@ impl Workbench {
     /// it once it is for a part as it is now.
     pub fn check_answered(&mut self, question: &Question, answer: Result<Value, ToolError>) {
         if let Phase::Open(open) = &mut self.phase {
-            // Why there is no result shows with the part's checks.
+            // Why there is no result shows with the part's checks, and what
+            // the slicing says of a file names no more than the code.
             let _ = open.path.answered(question, answer);
         }
     }
@@ -7554,7 +7564,8 @@ mod tests {
         while let Some((order, by)) = wb.next_slice() {
             assert_eq!(by[0].name, "Bambu Studio");
             assert!(wb.still_slices(&order));
-            wb.sliced(&order, with(&order));
+            wb.sliced(&order, Some(with(&order)));
+            assert!(!order.file.exists(), "the part's file stays behind");
             sliced.push(order.part);
             wb.publish();
         }
@@ -7684,15 +7695,18 @@ mod tests {
         assert_eq!(slice_all(&mut wb), [""; 0]);
 
         // A worker that cannot write the file says so too.
-        *exports.fails.lock().unwrap() =
-            Some(ToolError::new(ErrorCode::WorkerCrashed, "the disk is full"));
+        *exports.fails.lock().unwrap() = Some(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "no room: '/home/ada'",
+        ));
         wb.slice_again();
         assert_eq!(slice_all(&mut wb), [""; 0]);
         let slices = wb.snapshot().slices;
         let why = slices.slicing.parts[0].not_sliced.clone().unwrap();
+        // Its words may name a folder (NF-13).
         assert_eq!(
             (why.code, why.detail.as_deref()),
-            ("no_file", Some("the disk is full"))
+            ("no_file", Some("WORKER_CRASHED"))
         );
 
         *exports.fails.lock().unwrap() = None;

@@ -496,9 +496,34 @@ fn a_slicer_s_file_is_the_tool_s_and_is_asked_once() {
     assert_eq!((call, print), (request, layout));
 
     // One that is gone from the cache is written again.
-    path.forget_slicer_files();
+    path.forget_slicer_file(&there.key);
     assert_eq!(path.to_slice("plate").unwrap().file, None);
     assert!(path.still_asked(&question));
+    path.answered(&question, written("plate.3mf")).unwrap();
+    path.forget_slicer_files();
+    assert_eq!(path.to_slice("plate").unwrap().file, None);
+}
+
+/// F-510, F-802: a box that reaches into the corner of the filament cutter
+/// goes to the slicer, since the part's outline may clear it. One past a
+/// limit does not, also when it would fit turned a quarter.
+#[test]
+fn a_part_goes_to_the_slicer_unless_its_box_is_past_a_limit() {
+    let p1s = target("bambu-lab-p1s", "pla");
+    for (size, goes) in [
+        ([20.0, 20.0, 4.0], true),
+        ([250.0, 250.0, 4.0], true),
+        ([300.0, 20.0, 4.0], false),
+        ([20.0, 20.0, 260.0], false),
+    ] {
+        let files = Files {
+            box_mm: Some(size),
+            ..Files::default()
+        };
+        let mut path = project(&files, Some(&p1s), None);
+        path.slicer_file_question("plate").unwrap();
+        assert_eq!(path.to_slice("plate").unwrap().fits, goes, "{size:?}");
+    }
 }
 
 /// F-510: the file goes by what the part is and what it is made for.

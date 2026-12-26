@@ -973,9 +973,7 @@ impl Bench {
         }
         let kept = self.change_in_turn(Turn::Background, app, |wb, _| {
             self.slicing.answered();
-            if let Some(outcome) = outcome {
-                wb.sliced(running.question(), outcome);
-            }
+            wb.sliced(running.question(), outcome);
             Ok(())
         });
         kept.is_ok()

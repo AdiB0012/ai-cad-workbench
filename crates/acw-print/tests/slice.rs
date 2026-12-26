@@ -94,6 +94,17 @@ fn each_preset_goes_out_with_all_it_takes_from_its_parents() {
     assert_eq!(filament["filament_density"], json!(["1.26"]));
 }
 
+/// PrusaSlicer may run these scripts from its command line too, and many
+/// send the G-code to the printer (F-810).
+#[test]
+fn no_script_of_the_users_and_no_address_of_a_printer_goes_along() {
+    let files = files(&job(&target("pla"), false));
+    assert_eq!(files["process"].get("post_process"), None);
+    for key in ["print_host", "printhost_user"] {
+        assert_eq!(files["machine"].get(key), None, "{key}");
+    }
+}
+
 #[test]
 fn support_is_on_only_when_asked_for_and_then_grows_by_itself() {
     for (supports, on) in [(false, "0"), (true, "1")] {
@@ -281,6 +292,7 @@ variants = 0.4
 layer_height = 0.2
 perimeters = 2
 support_material = 0
+post_process = send-to-printer
 
 [print:0.20mm NORMAL @ONE]
 inherits = *common*
@@ -302,6 +314,8 @@ temperature = 215
 printer_model = ONE
 printer_variant = 0.4
 printer_technology = FFF
+print_host = printer.example
+printhost_user = ada
 bed_shape = 0x0,250x0,250x210,0x210
 max_print_height = 220
 nozzle_diameter = 0.4
@@ -363,7 +377,14 @@ fn prusaslicer_gets_one_file_for_a_printer_that_came_from_it() {
     ] {
         assert!(config.lines().any(|l| l == line), "{line}: {config}");
     }
-    assert!(!config.contains("compatible_printers"), "{config}");
+    for key in [
+        "compatible_printers",
+        "post_process",
+        "print_host",
+        "printhost_user",
+    ] {
+        assert!(!config.contains(key), "{key}: {config}");
+    }
     let petg = Job::new(&prusa, &places, &made_for("petg"), false);
     assert_eq!(petg.unwrap_err(), Unsuited::Filament);
     // The built-in printer is none of PrusaSlicer's.

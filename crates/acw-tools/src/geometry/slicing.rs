@@ -24,7 +24,9 @@ pub struct ToSlice {
     pub key: String,
     /// What it is made for.
     pub target: Target,
-    /// Whether it has a place on the target's plate.
+    /// Whether its box, as it lies, is within the printer's limits. One that
+    /// reaches into an exclusion zone may still clear it with its outline
+    /// (F-802), so the slicer says.
     pub fits: bool,
     /// The file's name in the project's cache, or why there is none. `None`
     /// while it is still to be written.
@@ -53,6 +55,12 @@ impl Gate {
         self.files = acw_checks::Kept::default();
     }
 
+    /// Lets go of the file with this [`ToSlice::key`], whose part was sliced:
+    /// the caller deletes it.
+    pub fn forget_slicer_file(&mut self, key: &str) {
+        self.files.forget(key);
+    }
+
     fn slicer_file(
         &mut self,
         state: &ProjectState,
@@ -70,8 +78,8 @@ impl Gate {
             return None;
         }
         // A part without a body has no box, and nothing to print.
-        acw_checks::orientation::print_size(&rebuilt).ok()?;
-        let (placed, layout) = super::on_plate(state, part, &request, &rebuilt, &name, &target);
+        let size = acw_checks::orientation::print_size(&rebuilt).ok()?;
+        let (_, layout) = super::on_plate(state, part, &request, &rebuilt, &name, &target);
         let key = format!("{} {} {layout}", version(&request), lies(&request));
         let file = self.files.get(&key);
         let question = file
@@ -79,8 +87,8 @@ impl Gate {
             .then(|| Question::slicer_file(part, &request, &layout, &key));
         let part = ToSlice {
             key,
+            fits: target.printer.usable.fit(size).excess_mm == [0.0; 3],
             target,
-            fits: placed.problem.is_none(),
             file: file.map(|kept| kept.map_err(|failed: Failed| failed.err)),
         };
         Some((part, question))

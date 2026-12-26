@@ -95,6 +95,7 @@ UI_FLOWS = "ui-flows"
 IGNORED = {
     "rebuild": "kernel",
     "rebuild_time": "kernel",
+    "real_prusaslicer": "manual",
     "coupon": "kernel",
     "joint_halves": "kernel",
     "print_checks": "kernel",

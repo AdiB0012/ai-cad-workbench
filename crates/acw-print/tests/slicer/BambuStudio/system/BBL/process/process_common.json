@@ -8,5 +8,8 @@
   "bottom_shell_layers": "3",
   "sparse_infill_density": "15%",
   "enable_support": "0",
-  "support_type": "normal(manual)"
+  "support_type": "normal(manual)",
+  "post_process": [
+    "send-to-printer"
+  ]
 }
