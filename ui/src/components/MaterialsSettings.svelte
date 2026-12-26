@@ -69,6 +69,8 @@
   let refused = $state<Failure | null>(null);
   /** The step that waits for the user's OK: restoring the built-in values, or deleting. */
   let asking = $state<'restore' | 'delete' | null>(null);
+  /** The list of materials, which scrolls by itself once it is longer than the dialog. */
+  let list: HTMLUListElement | undefined = $state();
 
   function pick(id: string): void {
     if (id === shown?.id) return;
@@ -203,6 +205,8 @@
       const id = await core.addMaterial(from.id, t('materials.copyName', { name: from.values.name }));
       if (id) {
         pick(id);
+        await tick();
+        list?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
       } else {
         refused = core.failure;
       }
@@ -333,8 +337,9 @@
     }
   }
 
+  /** Keeps what the user typed. A text wraps in its field and still is one line: a pasted line break becomes a space. */
   function setField(field: Field, value: unknown): void {
-    typed[field] = String(value ?? '');
+    typed[field] = String(value ?? '').replace(/\s*[\r\n]+\s*/g, ' ');
   }
 
   /** The name of the material `id` as the slice has it now, or its id. */
@@ -367,7 +372,7 @@
       inputmode="decimal"
       autocomplete="off"
       spellcheck="false"
-      class:bad={unreadable.includes(field)}
+      aria-invalid={unreadable.includes(field) || (field === 'perimeters' && notWhole)}
       disabled={!core.materials.editable}
       bind:value={() => text(field), (value) => setField(field, value)}
       onkeydown={onKeydown}
@@ -376,17 +381,20 @@
   </div>
 {/snippet}
 
-{#snippet textField(field: Field, label: MessageKey)}
-  <div class="field">
+<!-- A field as high as its text, so a long one shows whole. A webview that cannot size a field by its
+     content keeps `rows`, enough for every built-in text, and lets the user pull the field higher. -->
+{#snippet textField(field: Field, label: MessageKey, rows = 1)}
+  <div class="field wide">
     <label for={`material-${field}`}>{t(label)}</label>
-    <input
+    <textarea
       id={`material-${field}`}
-      type="text"
+      {rows}
       autocomplete="off"
+      spellcheck="false"
       disabled={!core.materials.editable}
       bind:value={() => text(field), (value) => setField(field, value)}
       onkeydown={onKeydown}
-    />
+    ></textarea>
   </div>
 {/snippet}
 
@@ -400,16 +408,18 @@
   <p class="note">{t('materials.opening')}</p>
 {/if}
 <div class="materials">
-  <ul class="list" aria-label={t('materials.list')}>
+  <ul class="list" aria-label={t('materials.list')} bind:this={list}>
     {#each core.materials.materials as m (m.id)}
       <li>
-        <ActionButton id={`materials.pick.${m.id}`} variant="text" />
-        {#if m.origin !== 'built_in'}<span class="badge">{t(ORIGINS[m.origin])}</span>{/if}
+        <ActionButton id={`materials.pick.${m.id}`} variant="text">
+          <span class="name">{nameOf(m.id)}</span>
+          {#if m.origin !== 'built_in'}<span class="origin">{t(ORIGINS[m.origin])}</span>{/if}
+        </ActionButton>
       </li>
     {/each}
   </ul>
   {#if shown}
-    <div class="form" role="group" aria-labelledby="material-title" bind:this={form}>
+    <div class="card form" role="group" aria-labelledby="material-title" bind:this={form}>
       <div class="head">
         <h4 id="material-title">{shown.values?.name ?? shown.id}</h4>
         <span class="badge">{t(ORIGINS[shown.origin])}</span>
@@ -431,7 +441,7 @@
         <h5>{t('materials.strength')}</h5>
         {@render numberField('tensile_xy', 'materials.tensileXy', 'materials.unit.mpa')}
         {@render numberField('tensile_z', 'materials.tensileZ', 'materials.unit.mpa')}
-        {@render textField('strength_condition', 'materials.condition')}
+        {@render textField('strength_condition', 'materials.condition', 2)}
         {@render origin(shown.sources.strength)}
 
         <h5>{t('materials.heatLimit')}</h5>
@@ -446,7 +456,7 @@
         </label>
         {#if hasHeat}
           {@render numberField('hdt', 'materials.hdt', 'materials.unit.celsius')}
-          <div class="field">
+          <div class="field wide">
             <label for="material-load">{t('materials.load')}</label>
             <select
               id="material-load"
@@ -456,7 +466,7 @@
               {#each LOADS as load (load)}<option value={load}>{t(LOAD_LABELS[load])}</option>{/each}
             </select>
           </div>
-          {@render textField('heat_condition', 'materials.condition')}
+          {@render textField('heat_condition', 'materials.condition', 2)}
           {@render origin(shown.sources.heat_limit)}
         {:else}
           <p class="note">{t('materials.notKnown')}</p>
@@ -493,7 +503,7 @@
             inputmode="decimal"
             autocomplete="off"
             spellcheck="false"
-            class:bad={priceWrong}
+            aria-invalid={priceWrong}
             placeholder={t('materials.priceNone')}
             disabled={!core.materials.editable}
             bind:value={() => text('price'), (value) => setField('price', value)}
@@ -527,16 +537,17 @@
           <p id="material-ask">
             {t(asking === 'delete' ? 'materials.askDelete' : 'materials.askRestore', named())}
           </p>
-          <ActionButton id="materials.confirm" variant="text" />
-          <ActionButton id="materials.cancel" variant="text" />
+          <ActionButton id="materials.cancel" variant="text" tone="secondary" />
+          <ActionButton id="materials.confirm" variant="text" tone="primary" />
         </div>
       {/if}
       <div class="buttons">
         {#if shown.origin === 'edited'}<ActionButton id="materials.restore" variant="text" />{/if}
         {#if shown.origin === 'added'}<ActionButton id="materials.delete" variant="text" />{/if}
-        <span class="spacer"></span>
-        <ActionButton id="materials.copy" variant="text" />
-        <ActionButton id="materials.save" variant="text" />
+        <div class="go">
+          <ActionButton id="materials.copy" variant="text" tone="secondary" />
+          <ActionButton id="materials.save" variant="text" tone="primary" />
+        </div>
       </div>
     </div>
   {/if}
@@ -548,19 +559,24 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .bad {
-    color: var(--bad);
-  }
   p.bad {
     margin: 0 0 8px;
+    color: var(--bad);
+    overflow-wrap: anywhere;
   }
   .materials {
     display: flex;
-    gap: 16px;
+    gap: 14px;
     align-items: flex-start;
   }
+  /* The list stays while the form beside it scrolls. The settings' section
+     is the container: a longer list scrolls by itself. */
   .list {
-    width: 120px;
+    position: sticky;
+    top: 0;
+    width: 126px;
+    max-height: 100cqh;
+    overflow-y: auto;
     flex: none;
     margin: 0;
     padding: 0;
@@ -570,19 +586,33 @@
     gap: 2px;
   }
   .list li {
-    display: flex;
-    align-items: center;
-    gap: 4px;
+    flex: none;
   }
   .list :global(.tb) {
-    flex: 1;
-    justify-content: flex-start;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
     text-align: left;
     color: var(--muted);
   }
+  .list :global(.tb:focus-visible) {
+    outline-offset: -2px;
+  }
   .list :global(.tb[aria-pressed='true']) {
     color: var(--text);
-    background: var(--sunken);
+    background: var(--accent-soft);
+  }
+  /* One line; the button's tooltip names it whole. */
+  .name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .origin {
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--accent);
   }
   .form {
     flex: 1;
@@ -590,9 +620,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 12px 14px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    padding: 12px;
   }
   .head {
     display: flex;
@@ -601,7 +629,9 @@
   }
   h4 {
     margin: 0;
+    min-width: 0;
     font-size: 13px;
+    overflow-wrap: anywhere;
   }
   h5 {
     margin: 8px 0 0;
@@ -619,27 +649,63 @@
   .field {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
   .field > label {
-    width: 120px;
-    flex: none;
+    flex: 0 1 178px;
     color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  /* A text or a choice needs the room more than its label does. */
+  .field.wide > label {
+    flex: none;
+    width: 68px;
   }
   .field input,
+  .field textarea,
   .field select {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
+    box-sizing: border-box;
+    min-height: 28px;
+    padding: 3px 8px;
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
   }
-  .field input[inputmode='decimal'] {
-    flex: 0 1 120px;
+  .field textarea {
+    field-sizing: content;
+    resize: none;
+    overflow-wrap: anywhere;
+  }
+  @supports not (field-sizing: content) {
+    .field textarea {
+      resize: vertical;
+    }
+  }
+  /* While the library database is not open, nothing can be typed. */
+  .field :is(input, textarea, select):disabled {
+    opacity: 0.5;
+  }
+  /* No choice is cut: one that is wider than the room beside its label goes below it. */
+  .field:has(> select) {
+    flex-wrap: wrap;
+  }
+  .field select {
+    min-width: auto;
+    max-width: 100%;
+  }
+  .field input {
+    flex: 0 1 80px;
     font-variant-numeric: tabular-nums;
   }
   .field select.currency {
-    flex: 0 0 auto;
+    flex: none;
   }
-  .field input.bad {
-    outline: 1px solid var(--bad);
+  .field input[aria-invalid='true'] {
+    border-color: var(--bad);
   }
   .unit {
     color: var(--muted);
@@ -664,18 +730,21 @@
   }
   .ask {
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 8px;
     padding: 8px 10px;
     border-radius: 8px;
     background: var(--sunken);
   }
   .ask p {
-    flex: 1;
+    flex: 1 1 100%;
     margin: 0;
+    overflow-wrap: anywhere;
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 8px;
@@ -684,7 +753,10 @@
   .ask :global(.tb) {
     white-space: nowrap;
   }
-  .spacer {
-    flex: 1;
+  /* These two stay together, also where a long text beside them takes the line. */
+  .go {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
   }
 </style>

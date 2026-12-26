@@ -62,7 +62,7 @@ test('Interference shows what the core found, and Show marks where two parts ove
   await page.keyboard.press('Control+2');
   await tool(page, 'Interference').click();
   await expect(rowOf(page, 'collisions')).toBeFocused();
-  await expect(rowOf(page, 'collisions')).toHaveText(/Collisions\s*No two parts run into each other\s*Clearance\s*mm\s*Pass/);
+  await expect(rowOf(page, 'collisions')).toHaveText(/Collisions\s*No two placed parts run into each other\s*Clearance\s*mm\s*Pass/);
   await expect(rowOf(page, 'touching')).toContainText('Chassis and Motor mount');
   await expect(rowOf(page, 'collision')).toHaveCount(0);
 
@@ -303,7 +303,9 @@ test('without a place there is nothing to compare, and the button says so', asyn
 test('the plan card names the collisions it asks for, and the ones the app looked for by itself (F-204, F-112)', async ({ page }) => {
   const { errors } = await openCar(page);
   const said = 'chassis and wheel_fr overlap by 60 mm3 at 175, -54.5, 23';
-  await page.evaluate((detail) => {
+  // A check that holds says what it left out all the same.
+  const leftOut = 'nose has no place yet, so nothing was compared with it: whether it runs into another part is not known';
+  await page.evaluate(({ said: detail, leftOut: left }) => {
     const input = {
       summary: 'The wheels nearer to the chassis',
       steps: ['Move the wheels'],
@@ -320,14 +322,14 @@ test('the plan card names the collisions it asks for, and the ones the app looke
         pieces: ['Built.'],
         verdict: {
           checks: [
-            { id: 'free', status: 'passed', measured_mm: null, detail: null },
+            { id: 'free', status: 'passed', measured_mm: null, detail: left },
             { id: 'prints', status: 'passed', measured_mm: null, detail: null },
             { id: 'assembly.collisions', status: 'failed', measured_mm: null, detail },
           ],
         },
       });
     }
-  }, said);
+  }, { said, leftOut });
   const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
   await assistant.getByRole('tab', { name: 'Assistant' }).click();
   const box = assistant.getByRole('textbox', { name: 'Message to the assistant' });
@@ -337,7 +339,7 @@ test('the plan card names the collisions it asks for, and the ones the app looke
   await plan.getByRole('button', { name: 'Approve and build' }).click();
   await expect(plan).toContainText('The app checked the build 3 times.');
   await expect(plan.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([
-    /Holds\s*Chassis: runs into no other part, with at least 0\.5 mm between them/,
+    new RegExp(`Holds\\s*Chassis: runs into no other part, with at least 0\\.5 mm between them\\s*${leftOut}`),
     /Holds\s*Wheel: the print checks pass/,
     new RegExp(`Fails\\s*No two placed parts run into each other\\s*${said}`),
   ]);

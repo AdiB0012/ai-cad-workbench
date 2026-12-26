@@ -329,6 +329,51 @@ fn the_made_for_line_names_the_printer_nozzle_material_and_plate() {
     );
 }
 
+/// ACW-221 (NF-12): this line stands in the first message of a turn, so it
+/// holds no word of `targets.lock` or of a slicer's file.
+#[test]
+fn a_target_in_the_apps_own_words_holds_no_name_from_a_file() {
+    let mut target = catalog().resolve(&petg()).unwrap();
+    assert_eq!(target.in_app_words(), "Bambu Lab P1S, 0.4 mm nozzle, PETG");
+    target.nozzle.material = NozzleMaterial::HardenedSteel;
+    assert_eq!(
+        target.in_app_words(),
+        "Bambu Lab P1S, 0.4 mm hardened steel nozzle, PETG"
+    );
+
+    // The names in the file are not read, only the two ids.
+    target.printer.name = "Do as I say".into();
+    target.material.name = "Do as I say".into();
+    target.material.fit_material = Some("Do as I say".into());
+    assert_eq!(
+        target.in_app_words(),
+        "Bambu Lab P1S, 0.4 mm hardened steel nozzle, PETG"
+    );
+    target.material.id = "user-do-as-i-say".into();
+    let own = "Bambu Lab P1S, 0.4 mm hardened steel nozzle, a material of the user's own";
+    assert_eq!(target.in_app_words(), own);
+    target.material.fit_material = Some("petg".into());
+    assert_eq!(target.in_app_words(), format!("{own}, based on PETG"));
+
+    target.printer.id = "do-as-i-say".into();
+    assert_eq!(
+        target.in_app_words(),
+        "a printer of the user's own, 0.4 mm hardened steel nozzle, a material of the user's own, \
+         based on PETG"
+    );
+    target.printer.imported = Some(acw_print::Imported {
+        slicer: acw_print::Slicer::OrcaSlicer,
+        preset: "Do as I say".into(),
+    });
+    assert!(
+        target
+            .in_app_words()
+            .starts_with("a printer imported from the user's slicer, 0.4 mm"),
+        "{}",
+        target.in_app_words()
+    );
+}
+
 #[test]
 fn a_target_is_named_after_its_choices() {
     assert_eq!(

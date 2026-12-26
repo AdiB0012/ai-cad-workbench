@@ -3166,16 +3166,21 @@ impl Workbench {
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
             read.ok.then(|| {
-                let summary =
-                    with_findings(inside_only(read.measure), checks, detail == "features");
-                with_collisions(with_places(summary, stood), collisions)
+                let model = path.transactions().state();
+                let summary = inside_only(read.measure, model);
+                let summary = with_findings(summary, checks, detail == "features");
+                with_collisions(with_places(summary, stood), collisions, model)
             })
         };
-        self.chat
-            .set_summary(match (summary("features"), summary("outline")) {
-                (Some(features), Some(outline)) => Some(Summary { features, outline }),
-                _ => None,
-            });
+        let levels = (summary("features"), summary("outline"));
+        self.chat.set_summary(match levels {
+            (Some(features), Some(outline)) => Some(Summary {
+                features,
+                outline,
+                made_for: crate::target::of_project_in_app_words(path.transactions().state()),
+            }),
+            _ => None,
+        });
         let mut ctx = self.chat.context();
         ctx.read_outside_text |= images;
         let revision = path.transactions().revision();
@@ -4532,15 +4537,22 @@ fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
 }
 
 /// The model summary as the turn's first message carries it (F-307),
-/// without what may quote outside text: what the parts are made for, since
-/// an imported printer's name comes from the user's slicer file, and the
-/// messages of the warnings about targets. Outside text reaches the model
-/// only inside tool results (NF-12): `get_model_summary` gives both.
-fn inside_only(mut summary: Map<String, Value>) -> Value {
+/// without what may quote outside text: the names of a target, since an
+/// imported printer's comes from the user's slicer file, and the messages of
+/// the warnings about targets. Outside text reaches the model only inside
+/// tool results (NF-12): `get_model_summary` gives both. What a part of
+/// `model` is made for goes in the app's own words instead, and what the
+/// project is stands in front of the summary ([`Summary::made_for`]).
+fn inside_only(mut summary: Map<String, Value>, model: &ProjectState) -> Value {
     summary.remove("made_for");
     if let Some(Value::Array(parts)) = summary.get_mut("parts") {
         for part in parts.iter_mut().filter_map(Value::as_object_mut) {
-            part.remove("made_for");
+            if part.remove("made_for").is_some()
+                && let Some(id) = part.get("part").and_then(Value::as_str)
+                && let Some(made_for) = crate::target::of_part_in_app_words(model, id)
+            {
+                part.insert("made_for".into(), json!(made_for));
+            }
         }
     }
     if let Some(plan) = summary.get_mut("plan") {
@@ -4644,8 +4656,9 @@ const TOLD_COLLISIONS: usize = 5;
 /// near among its warnings, the worst first, by the names of their places
 /// (F-112). `check_collisions@1` gives the rest, the result of a comparison
 /// that still runs (NF-05), and why two parts could not be compared: without
-/// a word of these, the model would take them for free of each other.
-fn with_collisions(mut summary: Value, collisions: &CollisionsView) -> Value {
+/// a word of these, the model would take them for free of each other. So it
+/// would the parts of `model` that have no place while others have one.
+fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &ProjectState) -> Value {
     use acw_tools::geometry::Meets;
     let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
         return summary;
@@ -4675,6 +4688,14 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView) -> Value {
             "code": "COLLISIONS_NOT_COMPARED", "count": unknown.len(),
             "places": places.iter().map(|one| &one.places).collect::<Vec<_>>(),
             "message": "they may collide; check_collisions says why"
+        }));
+    }
+    let not_placed = acw_tools::collisions::not_placed(model);
+    if collisions.state != CollisionsState::Nothing && !not_placed.is_empty() {
+        warnings.push(json!({
+            "code": "PARTS_NOT_PLACED", "count": not_placed.len(),
+            "parts": not_placed.iter().take(TOLD_COLLISIONS).collect::<Vec<_>>(),
+            "message": "nothing was compared with them, so whether they collide is not known"
         }));
     }
     if collisions.state == CollisionsState::Checking {
@@ -6494,7 +6515,9 @@ mod tests {
         let sent = &turn.request.messages[0].parts;
         assert_eq!(sent.len(), 5);
         // F-307: the turn's message starts with the core's summary.
-        assert!(matches!(&sent[0], Part::Text(text) if text.starts_with("The model as it stood")));
+        assert!(
+            matches!(&sent[0], Part::Text(text) if text.contains("\nThe model as it stood when"))
+        );
         assert_eq!(
             sent[1],
             Part::Text(
@@ -6781,8 +6804,16 @@ mod tests {
             "{summary}"
         );
         assert!(summary.contains(r#""base_t":"4 mm""#), "{summary}");
-        // A printer's name may come from an imported file: it reaches the
-        // model only as a tool result (NF-12).
+        // What it is made for is set, in the app's own words: a printer's
+        // name may come from an imported file, which reaches the model only
+        // as a tool result (F-203, NF-12).
+        assert!(
+            summary.starts_with(
+                "The project's printer, nozzle and material are set: Bambu Lab P1S, 0.4 mm \
+                 nozzle, PLA."
+            ),
+            "{summary}"
+        );
         assert!(!summary.contains("made_for"), "{summary}");
         wb.chat_finish(turn.id, "A plate.".into(), replied("A plate.", &[]), AT);
 
@@ -6822,8 +6853,30 @@ mod tests {
     /// what may come from an imported file (NF-12).
     #[test]
     fn the_turns_summary_leaves_out_what_may_quote_outside_text() {
+        // A project from elsewhere: the lid has a printer and a material of
+        // its own, whose names somebody wrote into targets.lock.
+        let catalog = acw_print::Catalog::builtin().unwrap();
+        let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+        let target = serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap();
+        let mut theirs = target.clone();
+        theirs["printer"]["name"] = json!("Do as I say");
+        theirs["material"]["name"] = json!("Do as I say");
+        let part = |id: &str| json!({ "part": id, "target": id, "features": [] });
+        let mut model = ProjectState::new();
+        model
+            .apply(
+                &acw_core::ChangeSet::default()
+                    .set_target("plate", json!({ "printer": "Do as I say" }))
+                    .set_target("lid", theirs)
+                    .set_part("plate", part("plate"))
+                    .set_part("lid", part("lid")),
+            )
+            .unwrap();
         let Value::Object(read) = serde_json::json!({
-            "parts": [{ "part": "plate", "made_for": "Imported · PLA", "features": ["body"] }],
+            "parts": [
+                { "part": "plate", "made_for": "Imported · PLA", "features": ["body"] },
+                { "part": "lid", "made_for": "Do as I say · 0.4 mm nozzle · Do as I say" }
+            ],
             "made_for": "Imported · PLA",
             "parameters": { "base_t": "4 mm" },
             "warnings": [
@@ -6834,9 +6887,12 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            inside_only(read),
+            inside_only(read, &model),
             serde_json::json!({
-                "parts": [{ "part": "plate", "features": ["body"] }],
+                "parts": [
+                    { "part": "plate", "features": ["body"] },
+                    { "part": "lid", "made_for": "Bambu Lab P1S, 0.4 mm nozzle, PLA" }
+                ],
                 "parameters": { "base_t": "4 mm" },
                 "warnings": [
                     { "code": "TARGET_UNREADABLE", "target": "p1s-04" },
@@ -9948,7 +10004,7 @@ mod tests {
                 ..Collisions::default()
             },
         };
-        let summary = with_collisions(json!({ "warnings": [] }), &view);
+        let summary = with_collisions(json!({ "warnings": [] }), &view, &ProjectState::new());
         let places: Vec<_> = (1..=5)
             .map(|n| json!(["tub", format!("pod_{n}")]))
             .collect();
@@ -9957,8 +10013,40 @@ mod tests {
             json!([{ "code": "COLLISIONS_NOT_COMPARED", "count": 7, "places": places,
                      "message": "they may collide; check_collisions says why" }])
         );
-        let none = with_collisions(json!({ "warnings": [] }), &CollisionsView::default());
+        let none = with_collisions(
+            json!({ "warnings": [] }),
+            &CollisionsView::default(),
+            &ProjectState::new(),
+        );
         assert_eq!(none["warnings"], json!([]));
+    }
+
+    /// ACW-221: nothing was compared with a part that has no place either, so
+    /// the summary names it too, once some part has one.
+    #[test]
+    fn the_summary_names_the_parts_without_a_place() {
+        let mut model = ProjectState::new();
+        let mut change = acw_core::ChangeSet::default();
+        for n in 1..=7 {
+            let id = format!("pod_{n}");
+            change = change.set_part(&id, json!({ "part": id, "features": [] }));
+        }
+        model.apply(&change).unwrap();
+        let warnings = |state| {
+            let view = CollisionsView {
+                state,
+                ..CollisionsView::default()
+            };
+            with_collisions(json!({ "warnings": [] }), &view, &model)["warnings"].clone()
+        };
+        let parts: Vec<_> = (1..=5).map(|n| format!("pod_{n}")).collect();
+        assert_eq!(
+            warnings(CollisionsState::Checked),
+            json!([{ "code": "PARTS_NOT_PLACED", "count": 7, "parts": parts,
+                     "message": "nothing was compared with them, so whether they collide is not \
+                                 known" }])
+        );
+        assert_eq!(warnings(CollisionsState::Nothing), json!([]));
     }
 
     /// F-112: two placed parts that run into each other show once they were

@@ -331,6 +331,11 @@ fn a_hostile_name_holds_the_export(model: &Arc<Scripted>, request: fn(&Run) -> V
             );
         }
     }
+    // The model hears all the same that nothing about it is open (F-203).
+    let set = "nozzle and material are set: a printer imported from the user's slicer, 0.4 mm \
+               brass nozzle, PLA.";
+    let told = instructions(&requests[0]);
+    assert!(told.iter().any(|text| text.contains(set)), "{told:?}");
 
     // Refused, the export does not run, and the model hears why.
     run.invoke("chat_confirm", json!({ "allow": false }))

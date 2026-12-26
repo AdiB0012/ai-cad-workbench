@@ -753,13 +753,24 @@ impl Gate {
     /// Whether `part` rebuilds from another request in `after` than in
     /// `before`, so its geometry may differ.
     pub(crate) fn differs(before: &ProjectState, after: &ProjectState, part: &str) -> bool {
-        let key =
-            |state: &ProjectState| match Self::request(state, part, &state.params().evaluate()) {
-                Request::Made(request) => Some(request_key(&request)),
-                Request::Absent | Request::Refused(_) => None,
-            };
-        let now = key(after);
-        now.is_none() || now != key(before)
+        let now = Self::key_of(after, part);
+        now.is_none() || now != Self::key_of(before, part)
+    }
+
+    /// Whether `part` is new in `after`, or rebuilds there from another
+    /// request. One that has no request in `after` is neither: it may have
+    /// been so before.
+    pub(crate) fn reshaped(before: &ProjectState, after: &ProjectState, part: &str) -> bool {
+        let now = Self::key_of(after, part);
+        now.is_some() && now != Self::key_of(before, part)
+    }
+
+    /// The key of the request `part` rebuilds from, when there is one.
+    fn key_of(state: &ProjectState, part: &str) -> Option<String> {
+        match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => Some(request_key(&request)),
+            Request::Absent | Request::Refused(_) => None,
+        }
     }
 
     /// A query of the worker on `part` of `state`, with `measure` as the

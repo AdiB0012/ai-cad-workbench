@@ -1,0 +1,12 @@
+{
+  "replies": [
+    {
+      "text": "I compare the parts where they stand.",
+      "calls": [{"tool": "check_collisions", "input": {}}]
+    },
+    {
+      "text": "The chassis and the four wheels do not run into each other. The nose has no place yet, so nothing was compared with it: whether it runs into another part is not known.",
+      "calls": []
+    }
+  ]
+}

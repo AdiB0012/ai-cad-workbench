@@ -98,6 +98,24 @@ pub fn of_part(model: &ProjectState, part: &str) -> Option<MadeFor> {
     Some(view(model, model.target_of(part)?, own))
 }
 
+/// What the project is made for as the first message of a turn says it: the
+/// printer, the nozzle and the material, in the app's own words
+/// ([`Target::in_app_words`]). `None` without a target that can be used.
+pub fn of_project_in_app_words(model: &ProjectState) -> Option<String> {
+    in_app_words(model, model.default_target()?)
+}
+
+/// What `part` is made for in the app's own words, when it has a target of
+/// its own.
+pub fn of_part_in_app_words(model: &ProjectState, part: &str) -> Option<String> {
+    in_app_words(model, model.own_target(part)?)
+}
+
+fn in_app_words(model: &ProjectState, name: &str) -> Option<String> {
+    let target = acw_tools::target::pinned(model, name).ok()?;
+    Some(target.in_app_words())
+}
+
 /// What each part is made for, in the model's order; `None` for a part
 /// without a target. Parts share targets, so each target is read once.
 pub fn of_parts(model: &ProjectState) -> Vec<Option<MadeFor>> {

@@ -5992,6 +5992,10 @@
             }
           ],
           "not_compared_count": 0,
+          "not_placed": [
+            "nose"
+          ],
+          "not_placed_count": 1,
           "touching": [
             [
               "chassis",
@@ -5999,7 +6003,13 @@
             ]
           ],
           "touching_count": 1
-        }
+        },
+        "warnings": [
+          {
+            "code": "PARTS_NOT_PLACED",
+            "message": "nose has no place yet, so nothing was compared with it: whether it runs into another part is not known"
+          }
+        ]
       },
       "executor": [
         "worker",
@@ -6061,6 +6071,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "not_placed": {
+            "description": "The parts without a place. Nothing was compared with them, so they\nare not free of collisions.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "not_placed_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "touching": {
             "description": "The pairs of places whose parts touch. That is no finding: a wheel\nsits on its axle.",
             "items": {
@@ -6083,7 +6105,8 @@
           "findings",
           "finding_count",
           "touching_count",
-          "not_compared_count"
+          "not_compared_count",
+          "not_placed_count"
         ],
         "type": "object"
       },
