@@ -56,6 +56,7 @@ const TITLES: Record<TreeSection, MessageKey> = {
   features: 'tree.features',
   prints: 'prints.title',
   parameters: 'project.parameters',
+  imports: 'imports.title',
   decisions: 'decisions.title',
 };
 
@@ -77,8 +78,8 @@ export function registerTreeActions(actions: Actions, core: CoreState, view: Vie
       id: `tree.section.${section}`,
       label: () => 'tree.fold',
       params: () => ({ section: sectionTitle(section) }),
-      // Print prep has the prints beside the assistant.
-      enabled: () => core.project !== null && (section !== 'prints' || view.mode !== 'print'),
+      // Print prep has the prints beside the assistant, and a project without imported files no list of them.
+      enabled: () => core.project !== null && (section !== 'prints' || view.mode !== 'print') && (section !== 'imports' || core.imports.files.length > 0),
       run: () => (view.closed.has(section) || !inSight(section) ? view.showTree(section) : view.fold(section, true)),
     });
   }

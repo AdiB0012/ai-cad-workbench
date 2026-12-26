@@ -22,6 +22,7 @@
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
   import { openedPart } from '../lib/project-tree';
+  import { keptFiles } from '../lib/references';
   import { openRename } from '../lib/rename';
   import { keepInSight } from '../lib/reveal';
   import type { View } from '../lib/view.svelte';
@@ -179,6 +180,10 @@
                   {/snippet}
                 </ExportMenu>
               </div>
+              {#each keptFiles(core, part.id) as { file, name } (file)}
+                <!-- F-709: said before an export, not after it. -->
+                <p class="kept" role="note">{t('reference.exportNote', { file: name })}</p>
+              {/each}
               <SliceFacts part={part.id} place="tree" />
             </div>
           {:else}
@@ -312,6 +317,12 @@
   /* The last icon ends where the lines above do. */
   .facts :global(.end) {
     margin-right: -5px;
+  }
+  .kept {
+    margin: 2px 0;
+    font-size: 12px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   .only :global(.ib) {
     width: 24px;

@@ -37,6 +37,7 @@ const EMPTY: Slices = {
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
   components: { components: [], editable: false, error: null },
+  imports: { one_to: 1, files: [], blueprints: [] },
   targets: { printers: [], materials: [] },
   checks: [],
   rebuild: null,
@@ -72,6 +73,9 @@ function scriptedCore(snapshots: Snapshot[]) {
     },
     mesh() {
       return Promise.reject(new Error('no meshes here'));
+    },
+    image() {
+      return Promise.reject(new Error('no images here'));
     },
     listen(event, h) {
       if (event !== 'state:patch') return Promise.resolve(() => {});
@@ -309,6 +313,7 @@ describe('core state', () => {
         return { revision: 0 } as never;
       },
       mesh: () => Promise.reject(new Error('no meshes here')),
+      image: () => Promise.reject(new Error('no images here')),
       listen: () => Promise.resolve(() => {}),
     };
     const state = new CoreState(core);

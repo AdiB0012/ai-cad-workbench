@@ -9,7 +9,8 @@ import type { JointPick, JointStart, Piece } from '../joints/pieces';
 import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
 import type { DesignTool } from './design-bar';
-import type { Target, ToolForm } from './forms';
+import type { Reference, Target, ToolForm } from './forms';
+import type { ShownFrom } from './imports';
 
 /** An open menu: about the selection or the picked feature, at a point of the window. */
 export interface OpenMenu {
@@ -29,6 +30,20 @@ export interface Question {
   text: string;
   /** What the button that runs it says. */
   yes: MessageKey;
+}
+
+/** The blueprint an open form is about: what the viewport marks on it, and what a click on it says (F-700). */
+export interface Laying {
+  id: string;
+  /** Its image, and how wide and high that is: the project may not know it yet. */
+  file: string;
+  size_px: [number, number];
+  /** Where the image shows the model from: the view turns there when the form opens, and when that changes. */
+  from: ShownFrom;
+  /** The two points its size goes by, in pixels of the image, or `null` for one that is not there yet. */
+  points: [[number, number] | null, [number, number] | null];
+  /** Takes the point the user clicks next, or `null` while a click means what it always does. */
+  onpoint: ((px: [number, number]) => void) | null;
 }
 
 /** Where the menu of a row opens: at the pointer, or below the row for the keyboard's menu key. */
@@ -65,6 +80,10 @@ export class EditMenu {
   bar = $state<DesignTool | null>(null);
   /** The component the library sends to the bar's Component form, which takes it and clears it (F-404). */
   component = $state<string | null>(null);
+  /** The blueprint whose form the bar's Import opens, which takes it and clears it; without one it asks for a file (F-700). */
+  blueprint = $state<string | null>(null);
+  /** The image whose blueprint form is open, for the viewport. */
+  laying = $state.raw<Laying | null>(null);
   /** How many times a form of the bar was asked for: an open one that is asked for again starts at what is selected. */
   opened = $state(0);
   /**
@@ -92,6 +111,13 @@ export class EditMenu {
   private asked = 0;
   /** Counts what a menu that waits for the core must not outlive. */
   private waiting = 0;
+
+  /** The one picked face of `target` that something can stand on, or `null`. */
+  flatFace({ part, references }: Target): Reference | null {
+    const only = references.length === 1 ? references[0]! : null;
+    if (!only || !('face' in only)) return null;
+    return (this.flat?.({ part, face: only.face }) ?? true) ? only : null;
+  }
 
   /** Opens the menu at a point of the window. */
   show(about: OpenMenu['about'], x: number, y: number): void {

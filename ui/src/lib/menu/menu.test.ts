@@ -680,7 +680,8 @@ describe("the tool bar's forms", () => {
       on: 'XY',
     };
     for (const button of DESIGN_BUTTONS) {
-      const ways: readonly Way[] = DESIGN_TOOLS[button];
+      // Import has a form of its own too: its tools are the user's alone (imports.ts).
+      const ways: readonly Way[] = button === 'import' ? [] : DESIGN_TOOLS[button];
       // Sketch has a form of its own (shapes.ts).
       for (const way of button === 'sketch' ? [] : ways) {
         const selection = way.tool === 'add_hole' ? [face('base.end')] : [edge('base.end', 'base.side[a]')];

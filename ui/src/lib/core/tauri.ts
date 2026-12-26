@@ -14,4 +14,12 @@ export const tauriCore: Core = {
     }
     return reply.arrayBuffer();
   },
+  // `mesh://localhost/image/<file>`. The slash stays one: the core reads the path.
+  image: async (file) => {
+    const reply = await fetch(`${convertFileSrc('image', 'mesh')}/${file}`);
+    if (!reply.ok) {
+      throw new Error(`image ${file.slice(0, 12)}…: ${reply.status} ${await reply.text()}`);
+    }
+    return reply.blob();
+  },
 };

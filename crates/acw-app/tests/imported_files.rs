@@ -222,6 +222,49 @@ fn a_blueprint_scaled_by_the_wheelbase_puts_both_axles_in_their_places() {
     assert_eq!(app.wb.snapshot().slices.imports, view);
 }
 
+/// The calls the window's forms make, which `ui/src/lib/menu/imports.test.ts`
+/// holds them to.
+fn by_hand(what: &str) -> Vec<EditCall> {
+    let text = include_str!("../../../ui/tests/imported-by-hand.json");
+    let mut all: Value = serde_json::from_str(text).unwrap();
+    serde_json::from_value(all[what].take()).unwrap()
+}
+
+/// F-704, F-205: while the user fills the form in, the view shows the image
+/// as it would lie, and nothing is kept yet.
+#[test]
+fn a_blueprint_shows_in_its_form_before_it_is_laid() {
+    let mut app = App::new();
+    app.pick_golden(Format::Png);
+    let calls = by_hand("side_view");
+    let draft = app.wb.preview_all(&calls, app.revision(), AT).unwrap();
+    assert!(draft.result.ok, "{:?}", draft.result.error);
+    let shown = draft.preview.unwrap().blueprints.unwrap();
+    assert_eq!(shown.len(), 1);
+    let rear = shown[0].sheet.place([700.0, 220.0]);
+    for (is, wanted) in rear.into_iter().zip([3600.0 / 7.0, -80.0, 47.0]) {
+        assert!((is - wanted).abs() < 1e-9, "{rear:?}");
+    }
+    app.wb.publish();
+    assert_eq!(
+        app.wb.snapshot().slices.imports,
+        imports::ImportsView::default()
+    );
+
+    let based_on = app.revision();
+    let done = app.wb.edit_all(&calls, "Lay", based_on, AT).unwrap();
+    assert!(done.ok, "{:?}", done.error);
+    app.wb.publish();
+    let laid = app.wb.snapshot().slices.imports.blueprints;
+    assert_eq!(laid, shown);
+    // A change of something else says nothing of the blueprints.
+    let mut license = calls[1].clone();
+    license.input["license"] = json!("MIT");
+    let draft = app.wb.preview_all(&[license], app.revision(), AT).unwrap();
+    assert!(draft.result.ok, "{:?}", draft.result.error);
+    assert_eq!(draft.preview.unwrap().blueprints, None);
+}
+
 #[test]
 fn what_is_not_imported_leaves_no_file_in_the_project() {
     let mut app = App::new();
@@ -346,6 +389,28 @@ fn a_motor_from_a_step_file_has_its_real_size_and_its_holes_measure() {
         .collect();
     let of = |radius: f64| radii.iter().filter(|r| (*r - radius).abs() < 1e-6).count();
     assert_eq!((of(1.5), of(14.0)), (5, 1), "{radii:?}");
+}
+
+/// What the import form sends, on the real files: a motor on its side in the
+/// middle of its plate's height, and a wheel whose file is in metres.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_forms_calls_bring_the_files_in() {
+    let mut app = App::with_worker();
+    for (what, format) in [("motor", Format::Step), ("wheel", Format::Stl)] {
+        app.pick_golden(format);
+        let based_on = app.revision();
+        let done = app
+            .wb
+            .edit_all(&by_hand(what), "Import", based_on, AT)
+            .unwrap();
+        assert!(done.ok, "{what}: {:?}", done.error);
+        app.wb.publish();
+    }
+    let slices = app.settle();
+    let names: Vec<&str> = slices.meshes.iter().map(|m| m.part.as_str()).collect();
+    assert_eq!(names, ["mount", "reference"]);
+    assert!(slices.meshes.iter().all(|m| m.state == MeshState::Ready));
 }
 
 /// The ticket: "a broken or huge file gives a message and leaves the project

@@ -1,0 +1,87 @@
+{
+  "side_view": [
+    { "tool": "set_scale", "input": { "one_to": 7 } },
+    {
+      "tool": "keep_reference",
+      "input": {
+        "file": "1fd156ac32deab56b63b12ec4fad3289d2246c0e01591522e7419c1af580f8d5.png",
+        "name": "side view.png",
+        "bytes": 7031,
+        "size_px": [900, 300],
+        "source": "Drawn for this repository",
+        "license": "Apache-2.0",
+        "may_share": true
+      }
+    },
+    {
+      "tool": "set_blueprint",
+      "input": {
+        "id": "side_view",
+        "blueprint": {
+          "file": "1fd156ac32deab56b63b12ec4fad3289d2246c0e01591522e7419c1af580f8d5.png",
+          "plane": "XZ",
+          "offset_mm": 80,
+          "from_px": [200, 220],
+          "to_px": [700, 220],
+          "apart_mm": 3600,
+          "full_size": true,
+          "at_mm": [0, 47],
+          "opacity_pct": 60,
+          "locked": true
+        }
+      }
+    }
+  ],
+  "motor": [
+    { "tool": "create_part", "input": { "part": "mount" } },
+    {
+      "tool": "keep_reference",
+      "input": {
+        "file": "4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step",
+        "name": "motor.step",
+        "bytes": 28079,
+        "source": "Drawn for this repository",
+        "license": "Apache-2.0",
+        "may_share": true
+      }
+    },
+    {
+      "tool": "add_import",
+      "input": {
+        "part": "mount",
+        "id": "motor",
+        "intent": "The motor this mount holds",
+        "file": "4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step",
+        "on": { "plane": "YZ", "offset_mm": 6 },
+        "up": "-X",
+        "origin": "base",
+        "at_mm": [0, 24],
+        "turn_deg": 90
+      }
+    }
+  ],
+  "wheel": [
+    { "tool": "create_part", "input": { "part": "reference" } },
+    {
+      "tool": "keep_reference",
+      "input": {
+        "file": "8ecbc1b16fadd6f5b6ef4699c27c8f071e49701872e512e6cea99bf42f3adb8a.stl",
+        "name": "wheel.stl",
+        "bytes": 24484,
+        "may_share": false
+      }
+    },
+    {
+      "tool": "add_import",
+      "input": {
+        "part": "reference",
+        "id": "reference_1",
+        "intent": "A model from a file, to design around",
+        "file": "8ecbc1b16fadd6f5b6ef4699c27c8f071e49701872e512e6cea99bf42f3adb8a.stl",
+        "on": { "plane": "XY" },
+        "unit": "m",
+        "full_size": true
+      }
+    }
+  ]
+}

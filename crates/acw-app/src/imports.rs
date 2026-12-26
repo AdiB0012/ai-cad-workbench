@@ -142,15 +142,20 @@ pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
                     .collect(),
             })
             .collect(),
-        blueprints: model
-            .blueprints()
-            .map(|(id, blueprint)| BlueprintView {
-                id: id.to_string(),
-                blueprint: blueprint.clone(),
-                sheet: blueprint.sheet(model.scale()),
-            })
-            .collect(),
+        blueprints: blueprints(model),
     }
+}
+
+/// The blueprints of `model`, each with where its image lies.
+pub fn blueprints(model: &ProjectState) -> Vec<BlueprintView> {
+    model
+        .blueprints()
+        .map(|(id, blueprint)| BlueprintView {
+            id: id.to_string(),
+            blueprint: blueprint.clone(),
+            sheet: blueprint.sheet(model.scale()),
+        })
+        .collect()
 }
 
 /// `one_to` without what a double loses on the way through its inverse:

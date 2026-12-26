@@ -3,6 +3,7 @@
 // runs this; the real meshes come from the worker.
 import { madeBy } from '../fits';
 import type { KeptComponents } from './mock-components';
+import { importBoxes } from './mock-imports';
 import { brokenInput, outlineOf, resolve } from './mock-model';
 import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
 
@@ -128,7 +129,8 @@ const GAP_MM = 10;
  * that builds is a box over its first extrusion's sketch, as deep as the
  * extrusion. Each standard part is a small box on top of it, at the first
  * point of its feature, and each component of `kept` a box of its body's
- * size, also in a part that has nothing else yet. A hole by kind on top of the box is a flat mark at
+ * size, also in a part that has nothing else yet; an import is a box too, at a
+ * scale of 1 to `oneTo` where its file is as large as the real thing. A hole by kind on top of the box is a flat mark at
  * each of its points, since a box has nothing round: the mark carries the
  * name of the hole's wall, so a click finds the hole. A later extrusion of
  * a sketch on top of the box is a box there too, flat where it cuts. The
@@ -145,6 +147,7 @@ export function partMeshes(
   boxes: Map<string, MockBox> = new Map(),
   asSketched = false,
   kept: KeptComponents = {},
+  oneTo = 1,
 ): PartMesh[] {
   boxes.clear();
   let x = 0;
@@ -174,7 +177,10 @@ export function partMeshes(
     const outline = outlineOf(sketch?.inputs.entities, parameters);
     const depth = resolve(extrude?.inputs.distance_mm, parameters);
     if (!extrude || !outline || depth === null) {
-      const bodies = componentBoxes(part, kept, [x, 0, 0], parameters).map(({ id, low, high }) => meshOf(id, low, high, componentFaces(id), true));
+      const origin: Vec3 = [x, 0, 0];
+      const bodies = [...componentBoxes(part, kept, origin, parameters), ...importBoxes(part, oneTo, origin, parameters)].map(({ id, low, high, faces }) =>
+        meshOf(id, low, high, faces, true),
+      );
       return { part: part.id, state: 'ready', bodies, error: null };
     }
     const { size: [w, h], centre: [cx, cy] } = outline;
@@ -205,9 +211,10 @@ export function partMeshes(
         bought.push({ item: `${placed.id}[${at.id}]`, min: low, max: top, faces: faces.map(([name]) => name!) });
       }
     }
-    for (const { id, low, high } of componentBoxes(part, kept, [min[0] + w / 2, min[1] + h / 2, depth], parameters)) {
-      bodies.push(meshOf(id, low, high, componentFaces(id), true));
-      bought.push({ item: id, min: low, max: high, faces: componentFaces(id).map(([name]) => name!) });
+    const top: Vec3 = [min[0] + w / 2, min[1] + h / 2, depth];
+    for (const { id, low, high, faces } of [...componentBoxes(part, kept, top, parameters), ...importBoxes(part, oneTo, top, parameters)]) {
+      bodies.push(meshOf(id, low, high, faces, true));
+      bought.push({ item: id, min: low, max: high, faces: faces.map(([name]) => name!) });
     }
     return { part: part.id, state: 'ready', bodies, error: null };
   });
@@ -219,7 +226,7 @@ function componentFaces(id: string): string[][] {
 }
 
 /** The body of each component in `part`, on `origin` or below it where the feature turns it round (F-404). */
-function componentBoxes(part: PartView, kept: KeptComponents, origin: Vec3, parameters: ParameterView[]): { id: string; low: Vec3; high: Vec3 }[] {
+function componentBoxes(part: PartView, kept: KeptComponents, origin: Vec3, parameters: ParameterView[]): { id: string; low: Vec3; high: Vec3; faces: string[][] }[] {
   return part.features
     .filter((f) => f.kind === 'component' && !f.suppressed)
     .flatMap(({ id, inputs }) => {
@@ -232,7 +239,7 @@ function componentBoxes(part: PartView, kept: KeptComponents, origin: Vec3, para
       const [bottom, top] = inputs.reverse === true ? [-(from + tall), -from] : [from, from + tall];
       const [cx, cy] = [origin[0] + (dx ?? 0), origin[1] + (dy ?? 0)];
       const low: Vec3 = [cx - across / 2, cy - deep / 2, origin[2] + bottom];
-      return [{ id, low, high: [low[0] + across, low[1] + deep, origin[2] + top] }];
+      return [{ id, low, high: [low[0] + across, low[1] + deep, origin[2] + top], faces: componentFaces(id) }];
     });
 }
 

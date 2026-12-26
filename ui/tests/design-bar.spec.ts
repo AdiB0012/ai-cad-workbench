@@ -47,7 +47,7 @@ const TOP_FACE = { face: 'base.end' };
 const FRONT = ['base.end', 'base.side[front]'];
 const RIGHT = ['base.end', 'base.side[right]'];
 
-const BUTTONS = ['Sketch', 'Extrude', 'Revolve', 'Loft', 'Fillet', 'Hole', 'Pattern', 'Mirror', 'Component'];
+const BUTTONS = ['Sketch', 'Extrude', 'Revolve', 'Loft', 'Fillet', 'Hole', 'Pattern', 'Mirror', 'Component', 'Import'];
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
@@ -56,7 +56,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     test('every button opens its form, which asks for what is not picked (F-902)', async ({ page }, info) => {
       const { errors, outside } = await openGearbox(page);
       await expect(bar(page).getByRole('button')).toHaveText(BUTTONS);
+      // Their pictures take the room that a wider window has.
+      await page.setViewportSize({ width: 1600, height: 900 });
       for (const name of BUTTONS) await expect(button(page, name).locator('svg')).toBeVisible();
+      await page.setViewportSize({ width: 1440, height: 900 });
 
       // With two parts and nothing picked, a form asks for the part first,
       // or for the edge or face that says which part it is.
@@ -584,6 +587,11 @@ test('the bar needs a project with a part, and fits the window in both languages
   await page.keyboard.press('Control+K');
   await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Deutsch');
   await page.keyboard.press('Enter');
+  await oneRow('Konstruktionswerkzeuge');
+  // The view menu's longest name takes the most room beside it.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('3');
+  await expect(page.locator('[data-action="viewport.views"]')).toHaveText('Ansicht: Rechts');
   await oneRow('Konstruktionswerkzeuge');
   expect(errors).toEqual([]);
 });
