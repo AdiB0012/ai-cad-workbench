@@ -78,7 +78,7 @@ impl JsonSchema for Role {
         schemars::json_schema!({
             "type": "string",
             "pattern": "^[a-z][a-z_]*$",
-            "description": "A role (Appendix B, 4.3), such as end, side, wall or floor"
+            "description": "A role, such as end, side, wall or floor"
         })
     }
 }
@@ -132,7 +132,7 @@ impl Tool for FindFaces {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part, component or import only with the feature that added or copied it.",
+        summary: "The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that added or copied it.",
         requirements: &["F-106", "F-110"],
         errors: &[
             ErrorCode::InvalidInput,

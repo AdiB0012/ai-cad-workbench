@@ -62,6 +62,7 @@ import type {
   SelectTarget,
   TargetChoices,
   Selected,
+  ShoppingList,
   ProjectInfo,
   RebuildView,
   RecentView,
@@ -80,9 +81,11 @@ import type {
   WindowInfo,
 } from './core';
 import { NO_COLLISIONS } from './collisions';
+import { locale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
 import { decisionsOf, sameList, type DecisionsChange } from './decisions';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
+import { itemPrice, notedOf, SHOPPING_LIST, type Noted, type SheetFormat } from './prices';
 import { Timeline } from './timeline.svelte';
 
 /** How often a resync asks again while patches keep overtaking it. */
@@ -122,6 +125,8 @@ export class CoreState {
   plates = $state<OnPlate[]>([]);
   /** The parts' sizes and masses, and what they are together (F-600): the core's analysis slice. */
   analysis = $state<Analysis>({ parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] });
+  /** What to print and what to buy (F-706, F-409): the core's shopping slice. */
+  shopping = $state<ShoppingList>({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
   /** The project plan, with where each entry stands and what comes next (F-901): the core's plan slice. */
   plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
   /** What the user decided for the whole project (F-212): the core's decisions slice. */
@@ -276,7 +281,7 @@ export class CoreState {
    */
   tools = $state.raw<MenuTool[]>([]);
 
-  /** The part whose export is under way, if any (F-702). */
+  /** The part whose export is under way, or {@link SHOPPING_LIST}, if any (F-702). */
   exporting = $state<string | null>(null);
   /** The core's answer to the last export, for the part's row. It holds until the model or the project changes. */
   exported = $state<{ part: string; result: EditResult } | null>(null);
@@ -419,6 +424,7 @@ export class CoreState {
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.analysis !== undefined) this.analysis = set.analysis;
+    if (set.shopping !== undefined) this.shopping = set.shopping;
     if (set.plan !== undefined) this.plan = set.plan;
     if (set.decisions !== undefined) this.decisions = set.decisions;
     if (set.imports !== undefined) this.imports = set.imports;
@@ -749,6 +755,26 @@ export class CoreState {
       const input = { decisions };
       return this.editNow({ tool, input }, () =>
         this.core.invoke('edit_call', { tool, input, label, based_on: this.project?.revision ?? 0 }),
+      );
+    });
+  }
+
+  /**
+   * Notes the price, the pack or the supplier of the thing `key` on the
+   * shopping list (F-409): one undo step. `change` is made on what is noted
+   * as the edits before it left it, so two quick ones both count. One that
+   * changes nothing is not sent, and resolves to `null`.
+   */
+  notePrice(key: string, change: Partial<Noted>, label: string): Promise<EditResult | null> {
+    return this.send(async () => {
+      const row = this.shopping.bought.find((row) => row.key === key);
+      if (!row) return null;
+      const before = notedOf(row);
+      const after = { ...before, ...change };
+      if (after.price === before.price && after.pack === before.pack && after.supplier === before.supplier) return null;
+      const input = { items: [itemPrice(key, after)] };
+      return this.editNow({ tool: 'set_prices', input }, () =>
+        this.core.invoke('edit_call', { tool: 'set_prices', input, label, based_on: this.project?.revision ?? 0 }),
       );
     });
   }
@@ -1268,6 +1294,11 @@ export class CoreState {
    */
   async openInSlicer(part: string, label: string): Promise<void> {
     await this.sendExport(part, { tool: 'open_in_slicer', input: { part }, label, confirmed: true });
+  }
+
+  /** Writes the shopping list to the project's `exports/`, in the window's language (F-706). `exported` holds the result under {@link SHOPPING_LIST}. */
+  async exportShopping(format: SheetFormat, label: string): Promise<void> {
+    await this.sendExport(SHOPPING_LIST, { tool: 'export_shopping_list', input: { format, language: locale() }, label });
   }
 
   private async sendExport(part: string, call: Commands['export_call']['args']): Promise<void> {

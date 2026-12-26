@@ -223,6 +223,31 @@ fn a_real_slicer_gives_time_filament_support_and_cost() {
     let density = support / number(&table, "support_cm3");
     assert!((1.2..1.3).contains(&density), "PLA of {density} g/cm3");
 
+    // The shopping list adds both up (F-706), and its file has them.
+    let list = run.slices()["shopping"].clone();
+    let time = number(&plate, "time_s") + number(&table, "time_s");
+    assert_eq!(list["time_s"].as_f64(), Some(time), "{list}");
+    assert_eq!(list["untimed"], 0);
+    let sheet = json!({ "format": "csv", "language": "en" });
+    let exported = run
+        .invoke(
+            "export_call",
+            json!({ "tool": "export_shopping_list", "label": "Export", "input": sheet }),
+        )
+        .unwrap();
+    let file = run
+        .project
+        .join(exported["measure"]["file"].as_str().unwrap());
+    let sheet = std::fs::read_to_string(file).unwrap();
+    let minutes = (number(&plate, "time_s") / 60.0).round();
+    let clock = format!(",{}:{:02},", (minutes / 60.0).floor(), minutes % 60.0);
+    let line = sheet
+        .lines()
+        .find(|line| line.contains("\"Plate\""))
+        .unwrap();
+    assert!(line.contains(&clock), "{clock} in {line}");
+    assert!(!sheet.contains("print time is missing"), "{sheet}");
+
     // Undoing the table's last step and making it again: its numbers are
     // there at once, since its version is the one that was sliced.
     step(&run, "edit_undo");

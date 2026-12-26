@@ -19,6 +19,8 @@
 //!   (F-109, F-205).
 //! - [`gist`]: what a feature is in one line, and the bought parts a project
 //!   holds (F-107, F-401).
+//! - [`shopping`]: what the project needs, counted from its parts (F-706).
+//! - [`prices`]: what the things on that list cost, typed in by hand (F-409).
 //! - [`fits`]: the fit table a part's holes by kind take their numbers
 //!   from, and what each hole took (F-503).
 //! - [`standard`]: standard parts, from a size's name to finished numbers
@@ -54,12 +56,14 @@ pub mod graph;
 pub mod lifecycle;
 pub mod names;
 pub mod params;
+pub mod prices;
 pub mod prints;
 pub mod project_plan;
 pub mod rebuild;
 pub mod reference;
 pub mod resized;
 pub mod shape;
+pub mod shopping;
 pub mod skeleton;
 pub mod standard;
 pub mod state;
@@ -73,6 +77,7 @@ pub use decisions::Decision;
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
+pub use prices::{Price, Prices};
 pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
 pub use project_plan::ProjectPlan;
 pub use reference::ReferenceFile;

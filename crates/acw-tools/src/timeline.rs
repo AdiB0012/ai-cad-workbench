@@ -28,7 +28,12 @@ use crate::tools::export::VERSION_DIGITS;
 
 /// The tools whose calls write or open a file outside the model. A test
 /// holds them against the registry.
-const EXPORTS: [&str; 3] = ["export", "export_slicer_3mf", "open_in_slicer"];
+const EXPORTS: [&str; 4] = [
+    "export",
+    "export_shopping_list",
+    "export_slicer_3mf",
+    "open_in_slicer",
+];
 
 /// Where the ids of the open session's entries start. The earlier sessions
 /// are read later and count from 0, so an id never changes and a higher one

@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.30, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.31, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,16 @@ Dec 26, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.31
+
+Version 0.31 puts a STEP or STL file into a part, to design around (ACW-98, F-700, F-704, F-103).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | New feature type `import`, and "Imports": what it stands on, how large it is, and what its faces are called. |
+| 5.1 | The faces of an import are numbered in the order they stand in its file. |
+| 6 | Rules 1 to 4 and 8 cover imports. New rule 17: what the project has to hold for one. |
 
 ### Changes in version 0.30
 
@@ -455,6 +465,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or `{"component": id, "item": "mount.holes"}` or `"item": "shaft"` for a `component` feature of the part, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it, or the steps of a bearing seat's shoulder), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 | `component` | `component` (its id in `components.lock`); `on` (plane or face); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | the roles in "Components" below: `f.seat`, `f.outer`, `f[m1].wall` and so on |
+| `import` | `file` (its name in `references/`: a SHA-256 with `step` or `stl`); `on` (plane or face); optional `unit`, only for STL (`mm`, `cm`, `m` or `inch`, default `mm`); optional `full_size`; optional `up` (`+X` to `-Z`, the axis of the file that points out of the plane, default `+Z`); optional `origin` (`file`, the default, or `base`: what of the file lies at the point); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | `f.face[1]`, `f.face[2]` and so on, in the order of the file |
 | `pin` | `on` (a face); `at` as points or a sketch's, as for a `hole`; `end` (`pin` or `hole`); `diameter`; `length`; `fit` (`press`, `sliding` or `loose`) | `f[<id>].outer` and `f[<id>].top` (a pin's side and tip); `f[<id>].wall` and `f[<id>].floor` (its hole's) |
 | `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
 | `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
@@ -557,6 +568,14 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **Holes at a component.** A `hole` whose `at` names the component is drilled where the component has its own: at `mount.holes` one for each mounting hole, with its id, or at `shaft` one on the shaft's axis, with the id `shaft`. A hole by kind goes only to the mounting holes that take its thread, so `M3` leaves an `M4` pair alone. The hole's face is square to the component's axis, and may be any face of the part, such as the far side. Moving, turning or changing the component moves the holes with it.
 - **No copies.** A pattern and a mirror refuse a component: each one bought is a feature of its own.
 
+**Imports** are STEP and STL files the user brings in to design around or after, such as a maker's model of a motor or a scanned body (F-700, F-704). An `import` is a reference like a component: beside the part's bodies, in no body, volume, mass, check or export, and it cuts nothing.
+
+- **The file.** The feature names it by the SHA-256 of its bytes, so it always means the file it was made with. The file lies in the project's `references/`, and `references.lock` says where it came from and under which license (F-709; architecture, "Files brought in").
+- **Its size.** A STEP file says what its unit is. An STL file does not, so `unit` does. With `full_size` the model is as large as the real thing, and the project's scale makes it smaller (F-103). Without it, the model is as large as it is meant to be: the motor goes into a 1:7 car as it is. The core works out one factor and gives it to the worker (AD-04).
+- **Where it stands.** `up` points out of the plane, or into it with `reverse`. Seen from outside, the file's X axis lies along the frame's first axis, or its Y axis where X points out. `turn` turns it counter-clockwise from there. `origin` says what lies at the point: the file's own origin, or the middle of its underside.
+- **Its faces** are `face[1]`, `face[2]` and so on, in the order they stand in the file. A STEP file says itself what shape each face has. An STL file has only triangles, so the worker finds the faces: triangles in one plane are a flat face, strips round one axis are a round face with a radius, and the rest that bends smoothly is a free face, with neither (architecture, "Imported files").
+- **No copies.** A pattern and a mirror refuse an import.
+
 **Joints** follow F-503: a pin and the hole it goes into, an alignment pin and its socket, a dovetail's tail and the slot it slides into. Each end is a feature of its own, usually in another part, and both ends carry the same layout and `fit`. The male end, a pin or a tail, is built to the layout. The core grows the female end by the fit table's clearance for `fit`, from `targets.lock` (AD-04, AD-13), so a part with a female end needs a target, as a hole by kind does. The rules are in the architecture, "Rules engine".
 
 - **A pin** stands `length` out of the face, `diameter` wide, against the face's outward normal for its hole. Its hole is wider by twice the clearance and deeper by it, so the pin never bottoms out. Every point must lie inside the face.
@@ -620,7 +639,7 @@ These rules held in every R0 reference test (ACW-17). They make AD-06 concrete.
    - a hole or a standard part takes the id of its point, a component's mounting hole its id in the spec, and a fillet face the id of its edge reference;
    - a pattern copy takes its step along the pattern.
 
-   Neither the order in which the kernel lists faces nor a position in a list ever appears in a name.
+   Neither the order in which the kernel lists faces nor a position in a list ever appears in a name. The faces of an `import` are the one exception. No rebuild makes them: they are read from a file that is named by its bytes, so the third face of the file is always the same one.
 3. **Names follow the kernel's history** after every operation. A face the operation changed or split keeps the name on each of its pieces. A face it deleted loses the name, and the core remembers which feature deleted it. A face it left alone keeps its name. This includes the face merge that runs after booleans; a merged face answers to every name of its pieces.
 4. **Edges have no names of their own.** An edge reference names the two faces the edge lies between.
 5. **Aliases** point at a face name, never at another alias. A reference may use an alias in place of the name.
@@ -631,7 +650,7 @@ Grammar of a face name:
 ```
 name     = feature, [ "[", key, "]" ], ( ".", role | "/", name )
 role     = "start" | "end" | "side[" identifier, [ ".", identifier ] "]"
-         | "face" | "face[" identifier "]"
+         | "face" | "face[" ( identifier | number ) "]"
          | "inner[" name "]" | "wall" | "floor" | "nut" | "seat" | "opening"
          | "roof" | "bridge"
          | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
@@ -640,6 +659,7 @@ key      = index | identifier      (an index for a pattern copy, an id for a hol
                                     a pin, a snap fit, a split joint, a standard
                                     part or a component's mounting hole)
 feature  = identifier              index = digit, { digit }
+number   = "1" … "9", { digit }    (only for the faces of an import)
 ```
 
 In `side[plate.south]`, the second identifier is a side of the shape `plate`, or of a circle's roof. In a component's `side[flange.east]` and `side[shaft.flat]`, the first one is the part of the component.
@@ -713,13 +733,13 @@ The core compares the report with the part's last good rebuild. A reference that
 The JSON Schema checks the structure. The core then checks:
 
 1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's, alignment pin's, snap fit's or split joint's points and each fillet's or chamfer's edge references.
-2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). A side of a shape is one the shape has. The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin, snap fit or split joint name is an id the feature has. A component's name is one its spec gives it. A pattern copy's index lies below the pattern's count.
-3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin, an alignment pin or a snap fit name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed. The `at.component` of a hole names an earlier `component` feature that is not suppressed; only a hole takes one. No pattern or mirror lists a component.
-4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on the face of a standard part or a component it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` and a `component` work on no body, so they may come before the first one, and no rule counts them as one. An R1 part ends with exactly one body.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). A side of a shape is one the shape has. The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin, snap fit or split joint name is an id the feature has. A component's name is one its spec gives it. A number in `face[...]` stands only with an `import`; whether its file has so many faces shows in the rebuild, as `REF_NOT_FOUND`. A pattern copy's index lies below the pattern's count.
+3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin, an alignment pin or a snap fit name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed. The `at.component` of a hole names an earlier `component` feature that is not suppressed; only a hole takes one. No pattern or mirror lists a component or an import.
+4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on the face of a standard part, a component or an import it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part`, a `component` and an `import` work on no body, so they may come before the first one, and no rule counts them as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **Cross-part references.** A feature with one of the reserved forms is `INVALID_INPUT` (section 5.3).
-8. **Standard parts and components.** The size of a standard part exists in the tables, in its style and length. The faces of a standard part or a component may be measured, take an alias, and give the plane of a sketch, a mirror, a standard part or a component. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
+8. **Standard parts, components and imports.** The size of a standard part exists in the tables, in its style and length. The faces of a standard part, a component or an import may be measured, take an alias, and give the plane of a sketch, a mirror, a standard part, a component or an import, if they are flat. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
 9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. Its `at_size` is above zero. A plain hole with one needs a target, as a hole by kind does.
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
 11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
@@ -728,13 +748,14 @@ The JSON Schema checks the structure. The core then checks:
 14. **Holes that print on their side.** A `roof` stands on a circle, or on a hole of the kind `plain`, `clearance` or `captive_nut`. A `bridge` stands on any hole but a `heat_insert` and a `tapped` one, and needs a target.
 15. **Components.** `components.lock` holds the spec that a `component` names, and the spec can be read. It has the mounting holes or the shaft that a hole's `at` asks for, and mounting holes of the hole's thread. Holes for a heat insert, a thread or a nut do not go where the component itself is threaded: its screws pass through the part, so those holes are clearance holes.
 16. **Names.** No two parts have the same name, whether the file gives it or the id does; capitals do not tell two names apart. Two features may share one. The tools refuse a name that is taken or breaks a rule of section 3. A file edited by hand stops nothing: a name that breaks a rule counts as absent, and two parts with one name show their ids behind it.
+17. **Imports.** `references.lock` lists the file that an `import` names, and it is a STEP or STL file. A `unit` stands only on an STL file. The file itself may be missing, such as after a clone from git: then the part does not rebuild, and the window asks for the file (F-709).
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text` and `component` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text`, `component` and `import` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
@@ -746,4 +767,4 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 3. **Pins, snap fits, dovetails and alignment pins** (F-503) are defined now from published design rules (ACW-56). This was an agent decision, not the owner's: the ACW-15 prints can still change them, and the owner can reverse it. All four are in section 4.3, with their tools in Appendix A.
 4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
 5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.
-6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).
+6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. A part that holds only references, such as a file to design around (version 0.31), ends with no body either, so the rule should allow that. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).

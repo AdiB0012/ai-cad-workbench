@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Placement, ProjectPlan, ReferenceFile, assembly, blueprint,
-    decisions, project_plan, reference, skeleton,
+    Blueprint, Decision, Element, Placement, Prices, ProjectPlan, ReferenceFile, assembly, blueprint,
+    decisions, prices, project_plan, reference, skeleton,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -133,6 +133,15 @@ struct PlanFile {
 struct DecisionsFile {
     schema_version: u32,
     decisions: Vec<Decision>,
+}
+
+/// `prices.json`: what the things on the shopping list cost (F-409). The
+/// prices are a field of their own, as the plan is in [`PlanFile`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PricesFile {
+    schema_version: u32,
+    prices: Prices,
 }
 
 /// A project folder, opened.
@@ -499,6 +508,28 @@ impl Project {
         let file = DecisionsFile {
             schema_version: decisions::SCHEMA_VERSION,
             decisions,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The prices in `prices.json` (F-409). A project without the file has
+    /// none.
+    pub fn read_prices(&self) -> Result<Prices, Error> {
+        let path = self.root.join(layout::PRICES);
+        let file = read_versioned::<PricesFile>(&path, prices::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.prices).unwrap_or_default())
+    }
+
+    /// Write `prices.json`, pretty and with sorted keys. A project gets the
+    /// file with its first price.
+    pub fn write_prices(&self, prices: Prices) -> Result<(), Error> {
+        let path = self.root.join(layout::PRICES);
+        if prices.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = PricesFile {
+            schema_version: prices::SCHEMA_VERSION,
+            prices,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

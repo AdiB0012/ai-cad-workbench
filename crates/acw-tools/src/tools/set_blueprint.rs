@@ -1,5 +1,5 @@
 //! `set_blueprint@1`: an image laid on a plane at true scale, to design
-//! along (F-700, F-704, F-103; Appendix A, 2.35).
+//! along (F-700, F-704, F-103; Appendix A, 2.36).
 //!
 //! The user clicks two points on the image and gives their real distance.
 //! The core works out where the image lies ([`acw_core::blueprint`]).

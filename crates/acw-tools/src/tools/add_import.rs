@@ -1,5 +1,5 @@
 //! `add_import@1`: a STEP or STL file in a part, to design around or after
-//! (F-700, F-704, F-103; Appendix A, 2.35; Appendix B, 4.3).
+//! (F-700, F-704, F-103; Appendix A, 2.36; Appendix B, 4.3).
 //!
 //! An import is a reference like a bought component: it stands beside the
 //! part's bodies, and is in no volume, no check and no export.

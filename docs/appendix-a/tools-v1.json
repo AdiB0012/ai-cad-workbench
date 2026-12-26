@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.60: full definitions of the 53 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, keep_reference, add_import, set_blueprint and set_scale, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.61: full definitions of the 54 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint and set_scale, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -681,7 +681,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
+      "summary": "Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side.",
       "requirements": [
         "F-109",
         "F-201"
@@ -825,7 +825,7 @@
         "core",
         "worker"
       ],
-      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part, component or import only with the feature that added or copied it.",
+      "summary": "The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that added or copied it.",
       "requirements": [
         "F-106",
         "F-110"
@@ -846,7 +846,7 @@
           "role": {
             "type": "string",
             "pattern": "^[a-z][a-z_]*$",
-            "description": "A role (Appendix B, 4.3), such as end, side, wall or floor"
+            "description": "A role, such as end, side, wall or floor"
           },
           "surface": {
             "enum": [
@@ -966,6 +966,176 @@
       }
     },
     {
+      "name": "get_shopping_list",
+      "version": 1,
+      "group": "query",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "What to print and buy, with counts and prices (F-706).",
+      "requirements": [
+        "F-706",
+        "F-409"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "notes": {
+            "description": "What is missing from the list, and what to look at.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "printed": {
+            "description": "Each part, counted once for each place it stands at.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A part to print.",
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "material": {
+                  "type": "string"
+                },
+                "part": {
+                  "type": "string"
+                },
+                "total_g": {
+                  "description": "The estimated grams of all pieces together. None while the part has no shape, no target, or does not rebuild.",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "part",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "to_buy": {
+            "items": {
+              "additionalProperties": false,
+              "description": "Something to buy.",
+              "properties": {
+                "cost": {
+                  "description": "What the packs for `count` cost.",
+                  "type": "number"
+                },
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "item": {
+                  "description": "Such as `M3 × 8 screw`, or a component's maker and model.",
+                  "type": "string"
+                },
+                "pack_count": {
+                  "description": "How many pieces a pack holds. None: one.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "parts": {
+                  "description": "The parts that need it.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "price": {
+                  "description": "What one pack costs, as the user typed it in.",
+                  "type": "number"
+                },
+                "supplier": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item",
+                "count",
+                "parts"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "total_cost": {
+            "description": "What everything with a price costs. Filament is not in it.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "printed",
+          "to_buy",
+          "currency",
+          "total_cost",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {},
+        "measure": {
+          "currency": "EUR",
+          "notes": [
+            "Without a price: M3 × 5.7 heat insert."
+          ],
+          "printed": [
+            {
+              "count": 1,
+              "material": "PETG",
+              "part": "motor_mount",
+              "total_g": 18.4
+            },
+            {
+              "count": 4,
+              "material": "PLA",
+              "part": "wheel",
+              "total_g": 96.8
+            }
+          ],
+          "to_buy": [
+            {
+              "count": 4,
+              "item": "M3 × 5.7 heat insert",
+              "parts": [
+                "motor_mount"
+              ]
+            },
+            {
+              "cost": 4.35,
+              "count": 4,
+              "item": "M3 × 8 screw",
+              "pack_count": 50,
+              "parts": [
+                "motor_mount"
+              ],
+              "price": 4.35,
+              "supplier": "Screw shop"
+            }
+          ],
+          "total_cost": 4.35
+        }
+      }
+    },
+    {
       "name": "mass_properties",
       "version": 1,
       "group": "analysis",
@@ -975,7 +1145,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
+      "summary": "Volume, and estimated mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
       "requirements": [
         "F-600",
         "F-502"
@@ -1831,7 +2001,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print and the tasks, and each open point as a question with your answer. The turn ends and waits for the user.",
+      "summary": "Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print, the tasks, and each open point as a question with your answer. The turn ends and waits for the user.",
       "requirements": [
         "F-901",
         "UC-10"
@@ -2173,6 +2343,107 @@
           "part_count": 2,
           "task_count": 1,
           "open_question_count": 1
+        }
+      }
+    },
+    {
+      "name": "set_prices",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user types in what things on the shopping list cost and who sells them, or the currency.",
+      "requirements": [
+        "F-409"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "description": "Three capital letters for every price of the project, such as EUR. A change converts none.",
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "description": "What is noted for one thing on the list, in place of what was.",
+              "properties": {
+                "item": {
+                  "description": "The key the shopping list gives it, such as screw.M3.8.",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "pack_count": {
+                  "description": "How many pieces a pack holds. Default: 1.",
+                  "maximum": 100000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "price": {
+                  "description": "What one pack costs, to the hundredth. 0 for what is there already; left out while nobody knows.",
+                  "maximum": 1000000,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "supplier": {
+                  "description": "Who sells it: a name or a link.",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "priced_count": {
+            "description": "How many things have a price, also those that left the list.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "priced_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "items": [
+            {
+              "item": "screw.M3.8",
+              "pack_count": 50,
+              "price": 4.35,
+              "supplier": "Screw shop"
+            }
+          ]
+        },
+        "measure": {
+          "currency": "EUR",
+          "priced_count": 1
         }
       }
     },
@@ -7478,7 +7749,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "The joints that fit where two pieces meet (F-507), with their strength and what they need. One is recommended.",
+      "summary": "Joints that fit where two pieces meet (F-507), with their strength and needs. One is recommended.",
       "requirements": [
         "F-507",
         "F-503"
@@ -8407,7 +8678,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802).",
+      "summary": "Print checks of a part for its target, as it lies on the plate (F-504, F-505, F-802).",
       "requirements": [
         "F-504",
         "F-802",
@@ -8853,7 +9124,7 @@
         "worker",
         "rules"
       ],
-      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up if none.",
+      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, else by its up.",
       "requirements": [
         "F-506"
       ],
@@ -10606,7 +10877,7 @@
         "worker",
         "core"
       ],
-      "summary": "A 3MF for a slicer in exports/: the part as it lies on its target's plate (F-509). The answer lists the settings to pick there.",
+      "summary": "A 3MF for a slicer in exports/: the part as it lies on its plate (F-509). The answer lists the settings to pick.",
       "requirements": [
         "F-509",
         "F-800",
@@ -10744,7 +11015,7 @@
         "core",
         "program"
       ],
-      "summary": "Opens a part in the user's slicer, such as Bambu Studio, with the file of export_slicer_3mf (F-509). The user slices and prints there.",
+      "summary": "Opens a part in the user's slicer, such as Bambu Studio, as export_slicer_3mf writes it (F-509). The user prints there.",
       "requirements": [
         "F-509",
         "section 4.8",
@@ -10866,6 +11137,94 @@
             "bottom_layer_count": 3,
             "sparse_infill_pct": 15.0
           }
+        }
+      }
+    },
+    {
+      "name": "export_shopping_list",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Writes the shopping list as CSV or XLSX to exports/, never over a file that differs (F-706, F-209).",
+      "requirements": [
+        "F-706",
+        "F-409"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "oneOf": [
+              {
+                "enum": [
+                  "csv"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "xlsx",
+                "description": "For Excel and LibreOffice.",
+                "type": "string"
+              }
+            ]
+          },
+          "language": {
+            "description": "The language of its words, and in a CSV of its numbers.",
+            "enum": [
+              "en",
+              "de"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "language"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The file, from the project folder.",
+            "type": "string"
+          },
+          "row_count": {
+            "description": "The parts to print and the things to buy in it.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "bytes",
+          "row_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "format": "xlsx",
+          "language": "en"
+        },
+        "measure": {
+          "bytes": 7212,
+          "file": "exports/shopping-list.xlsx",
+          "row_count": 9
         }
       }
     }

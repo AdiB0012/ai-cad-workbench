@@ -55,6 +55,7 @@
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
+  import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
 
@@ -77,6 +78,7 @@
   registerAnalyzeActions(actions, coreState, view);
   registerPlanActions(actions, coreState, view);
   registerTreeActions(actions, coreState, view);
+  registerShoppingActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -112,6 +114,8 @@
 
   // And the files the user brought in, with their blueprints (F-700).
   $effect.pre(() => registerReferenceActions(actions, coreState, view, menu));
+  // And the rows of the shopping list (F-706).
+  $effect.pre(() => registerShoppingRows(actions, coreState, view));
 
   // And the projects opened last, for the start page and the header's menu (ACW-96).
   $effect.pre(() => registerRecentActions(actions, coreState));

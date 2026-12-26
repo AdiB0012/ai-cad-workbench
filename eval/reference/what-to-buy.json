@@ -1,0 +1,12 @@
+{
+  "replies": [
+    {
+      "text": "I read the shopping list.",
+      "calls": [{"tool": "get_shopping_list", "input": {}}]
+    },
+    {
+      "text": "For the whole car you need:\n- 625 bearings: 8, two in each of the four wheels\n- M3 × 5.7 heat inserts: 6, in the chassis\n- M3 screws: 6, one for each insert. Nobody chose their length yet.",
+      "calls": []
+    }
+  ]
+}

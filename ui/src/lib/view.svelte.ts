@@ -34,7 +34,7 @@ export const RESIZE_STEP = 16;
 export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** The bottom panel's tabs. The print records are Print prep's (F-903). */
-export type BottomTab = 'checks' | 'history' | 'prints';
+export type BottomTab = 'checks' | 'history' | 'prints' | 'shopping';
 /** The tabs of the panel on the right in Print prep (F-904). */
 export type SideTab = 'assistant' | 'fit';
 /** The tabs of the panel on the right in Assemble mode (F-111). Design has the assistant alone. */
@@ -348,6 +348,13 @@ export class View {
       this.expand('checks');
     }
     this.reveal = typeof reveal === 'string' ? reveal : { ...reveal };
+  }
+
+  /** Opens the shopping list below the model (F-706). */
+  showShopping(): void {
+    this.planOpen = false;
+    this.bottomTab = 'shopping';
+    this.expand('checks');
   }
 
   /** Opens the panel with the prints of the part in view: the fit report in Print prep, the project panel elsewhere. */

@@ -10,6 +10,7 @@ dependencies = [
     { name = "build123d" },
     { name = "lib3mf", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [package.dev-dependencies]
@@ -22,6 +23,7 @@ requires-dist = [
     { name = "build123d", specifier = "==0.13.0" },
     { name = "lib3mf", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = "==2.5.0" },
     { name = "numpy", specifier = "==2.5.5" },
+    { name = "scipy", specifier = "==1.18.1" },
 ]
 
 [package.metadata.requires-dev]

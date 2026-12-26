@@ -71,6 +71,7 @@ use acw_print::Catalog;
 use acw_tools::geometry::{Aside, Question};
 use acw_tools::mass::Weight;
 use acw_tools::parameter::{Size, Users};
+use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
@@ -100,6 +101,9 @@ pub struct Slices {
     /// The size and mass of each part, their sum and their common centre of
     /// mass, for Analyze mode (F-600).
     pub analysis: Analysis,
+    /// What to print and what to buy, with the user's prices (F-706,
+    /// F-409).
+    pub shopping: ShoppingList,
     /// The project plan: what is to be built, in which order, and what to
     /// work on next (F-901).
     pub plan: ProjectPlanView,
@@ -2965,8 +2969,10 @@ impl Workbench {
         confirmed: bool,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let times = self.slicing.times();
         let Open { session, path, log } = self.open_mut()?;
         an_export(path, tool)?;
+        path.set_print_times(times);
         let based_on = path.transactions().revision();
         let confirmation = clicked(path, confirmed, tool, input);
         let request = Request {
@@ -3715,6 +3721,7 @@ impl Workbench {
             &self.settings.printing,
             self.slicing.parts(Of::Saved).to_vec(),
         );
+        slices.shopping = slices.shopping.timed(&self.slicing.times());
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
         slices.panel = self.settings.panel.clone();
@@ -3742,6 +3749,7 @@ impl Workbench {
                 let exports = crate::lifecycle::exports(open.root());
                 let mut users = acw_tools::parameter::all_users(state);
                 let parts = self.part_views(state, &evaluation, &exports);
+                let built = self.built();
                 Slices {
                     project: Some(ProjectInfo {
                         name: open.session.project().manifest.name.clone(),
@@ -3771,7 +3779,8 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
-                    analysis: self.analysis_of(state),
+                    analysis: crate::analysis::of(state, &built, &self.stood),
+                    shopping: crate::analysis::shopping(state, &built),
                     history: {
                         let timeline = self.timeline.lock();
                         History {
@@ -3863,9 +3872,10 @@ impl Workbench {
         weigher.weigh(part, &viewed.measured.as_ref()?.bodies)
     }
 
-    /// What Analyze mode reads of the parts together, from the committed
-    /// model's rebuilds as the viewport shows them (F-600).
-    fn analysis_of(&self, state: &ProjectState) -> Analysis {
+    /// The committed model's rebuilds as the viewport shows them, for what
+    /// Analyze mode and the shopping list read of the parts together (F-600,
+    /// F-706).
+    fn built(&self) -> BTreeMap<&str, Built<'_>> {
         let built = self.view.iter().map(|v| {
             let built = match v.mesh.state {
                 MeshState::Building => Built::Waits,
@@ -3874,7 +3884,7 @@ impl Workbench {
             };
             (v.mesh.part.as_str(), built)
         });
-        crate::analysis::of(state, &built.collect(), &self.stood)
+        built.collect()
     }
 
     /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
@@ -5355,7 +5365,9 @@ mod tests {
         // it took (NF-02).
         assert_eq!(
             keys(&patch),
-            ["analysis", "checks", "meshes", "parts", "plates", "rebuild"]
+            [
+                "analysis", "checks", "meshes", "parts", "plates", "rebuild", "shopping"
+            ]
         );
         assert!(wb.snapshot().slices.parts[0].weight.is_some());
         let shown = mesh_of(&wb);
@@ -6508,7 +6520,10 @@ mod tests {
         let mut wb = meshed(&dir, geometry);
         assert!(wb.build_view());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["analysis", "checks", "meshes", "parts"]);
+        assert_eq!(
+            keys(&patch),
+            ["analysis", "checks", "meshes", "parts", "shopping"]
+        );
         let life = lifecycle_of(&wb, "plate");
         assert_eq!(life.status, Status::Planned);
         assert!(life.failed);
@@ -10990,10 +11005,17 @@ mod tests {
         assert!(set.ok, "{:?}", set.error);
         let patch = wb.publish().unwrap();
         // The part's checks name the target they measure against (F-504),
-        // and the change is listed (F-805).
+        // the change is listed (F-805), and so is the filament to buy (F-706).
         assert_eq!(
             keys(&patch),
-            ["checks", "history", "parts", "project", "target_change"]
+            [
+                "checks",
+                "history",
+                "parts",
+                "project",
+                "shopping",
+                "target_change"
+            ]
         );
         let shown = wb.snapshot().slices;
         assert_eq!(

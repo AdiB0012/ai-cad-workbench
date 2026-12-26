@@ -96,6 +96,8 @@ COUNT_NAMES = re.compile(
     r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength)$"
     r"|_count$"
 )
+# Money: the unit is the project's currency, which stands beside it (F-409).
+MONEY = re.compile(r"(^|_)(price|cost)$")
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
 # Fields that would carry a joint's clearance, or the size of its female end
@@ -123,7 +125,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 64
+FULL_COUNT = 67
 
 
 def load() -> dict[str, Any]:
@@ -318,7 +320,7 @@ def unit_names(
     for name, sub in schema.get("properties", {}).items():
         here = f"{path}/{name}" if path else name
         k = kinds(sub, defs)
-        has_unit = bool(UNIT_SUFFIX.search(name))
+        has_unit = bool(UNIT_SUFFIX.search(name) or MONEY.search(name))
         if {"number", "array of number"} & k and not has_unit and name != "value_resolved":
             found.append(f"{here} is a number without a unit in its name")
         elif {"integer", "array of integer"} & k and not has_unit and not COUNT_NAMES.search(name):

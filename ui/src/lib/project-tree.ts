@@ -29,7 +29,7 @@ export function openPart(core: CoreState, view: View, part: string): void {
  * that does opens: the one selected last is the one in view. The one feature
  * that places it there is picked, too.
  */
-export async function selectBought(core: CoreState, view: View, { at }: Bought): Promise<void> {
+export async function selectBought(core: CoreState, view: View, { at }: Pick<Bought, 'at'>): Promise<void> {
   const open = openedPart(core, view)?.id;
   const part = at.some((holder) => holder.part === open) ? open : at[0]?.part;
   const own = at.filter((holder) => holder.part === part);

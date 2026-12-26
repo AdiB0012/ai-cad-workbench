@@ -421,20 +421,28 @@ pub fn exports_dir(root: &Path) -> Result<PathBuf, ToolError> {
     Ok(exports)
 }
 
-/// Copies an export from the cache to `<stem>.<extension>` in `exports`,
-/// and returns the name it got and its size. A file that is there already
-/// and differs is never replaced (F-209): a slicer may have saved the
-/// user's work over an earlier export, or another version may share the
-/// stem's digits. The copy then takes the next free name,
-/// `<stem>-2.<extension>` and so on; a file with the same bytes is the
-/// export itself.
+/// Copies an export from the cache to `exports`, as [`place_bytes`] does.
 pub fn place_export(
     cached: &Path,
     exports: &Path,
     stem: &str,
     extension: &str,
 ) -> std::io::Result<(String, u64)> {
-    let bytes = std::fs::read(cached)?;
+    place_bytes(&std::fs::read(cached)?, exports, stem, extension)
+}
+
+/// Writes `bytes` to `<stem>.<extension>` in `exports`, and returns the name it got and its size. A file that is there already
+/// and differs is never replaced (F-209): a slicer may have saved the
+/// user's work over an earlier export, or another version may share the
+/// stem's digits. The copy then takes the next free name,
+/// `<stem>-2.<extension>` and so on; a file with the same bytes is the
+/// export itself.
+fn place_bytes(
+    bytes: &[u8],
+    exports: &Path,
+    stem: &str,
+    extension: &str,
+) -> std::io::Result<(String, u64)> {
     // A clone of the project has no exports/ until something is in it.
     std::fs::create_dir_all(exports)?;
     let size = bytes.len() as u64;
@@ -448,7 +456,7 @@ pub fn place_export(
         // The link itself, not what it points to: a link is not replaced.
         match std::fs::symlink_metadata(&target) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                files::write_atomic_bytes(&target, &bytes).map_err(|err| match err {
+                files::write_atomic_bytes(&target, bytes).map_err(|err| match err {
                     acw_store::Error::Io { source, .. } => source,
                     other => std::io::Error::other(other.to_string()),
                 })?;
@@ -757,6 +765,18 @@ impl Geometry for WorkerGeometry {
         self.write_export(request, format.extension(), label, None)
     }
 
+    fn save_export(
+        &mut self,
+        name: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<(String, u64), ToolError> {
+        let exports = exports_dir(folder_of(self.project.as_deref())?)?;
+        let (name, size) =
+            place_bytes(bytes, &exports, name, extension).map_err(|err| unwritten(&err))?;
+        Ok((format!("{}/{name}", layout::EXPORTS), size))
+    }
+
     /// As [`WorkerGeometry::export`], with the core's placement and
     /// metadata in the request (F-509), under a name of its own.
     fn export_for_slicer(
@@ -784,6 +804,29 @@ impl Geometry for WorkerGeometry {
     }
 }
 
+/// A file that could not be written to `exports/`: the kind, not the text,
+/// which may hold the path and in it the user's name (NF-13).
+fn unwritten(err: &std::io::Error) -> ToolError {
+    ToolError::new(
+        ErrorCode::KernelFailed,
+        format!(
+            "the file could not be written to {}/: {}",
+            layout::EXPORTS,
+            err.kind()
+        ),
+    )
+}
+
+/// The project folder an export goes to. A part outside a project has none.
+fn folder_of(project: Option<&Path>) -> Result<&Path, ToolError> {
+    project.ok_or_else(|| {
+        ToolError::new(
+            ErrorCode::InvalidInput,
+            "there is no project folder, so there is no exports/ to write to",
+        )
+    })
+}
+
 impl WorkerGeometry {
     /// Has the worker write the part of `request` as `extension` to the
     /// project's `.cache/export/`, and copies the file to `exports/` as
@@ -798,12 +841,7 @@ impl WorkerGeometry {
         label: &FileLabel,
         print: Option<&Value>,
     ) -> Result<Exported, ToolError> {
-        let root = self.project.as_deref().ok_or_else(|| {
-            ToolError::new(
-                ErrorCode::InvalidInput,
-                "this part belongs to no project folder, so it has no exports/ to go to",
-            )
-        })?;
+        let root = folder_of(self.project.as_deref())?;
         let exports = exports_dir(root)?;
         let cache = layout::export_cache_dir(root);
         let mut params = export_params(request, extension, &cache)?;
@@ -820,18 +858,8 @@ impl WorkerGeometry {
             None => format!("{name}-{version}{laid}"),
             Some(_) => format!("{name}-{version}{laid}-{}", export_slicer_3mf::SUFFIX),
         };
-        let (name, bytes) = place_export(&cached, &exports, &stem, extension).map_err(|err| {
-            // The kind, not the text, which may hold the path and in it
-            // the user's name (NF-13).
-            ToolError::new(
-                ErrorCode::KernelFailed,
-                format!(
-                    "the file could not be written to {}/: {}",
-                    layout::EXPORTS,
-                    err.kind()
-                ),
-            )
-        })?;
+        let (name, bytes) =
+            place_export(&cached, &exports, &stem, extension).map_err(|err| unwritten(&err))?;
         Ok(Exported {
             file: format!("{}/{name}", layout::EXPORTS),
             version: version.clone(),

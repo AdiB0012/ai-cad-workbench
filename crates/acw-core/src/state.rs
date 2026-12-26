@@ -6,7 +6,7 @@
 //! target, a bought component, a print record, an element of the skeleton,
 //! a placement, a file brought in, a blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
-//! decisions. Applying a change set returns its exact inverse, so undo
+//! decisions and the prices of the shopping list. Applying a change set returns its exact inverse, so undo
 //! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
@@ -26,6 +26,7 @@ use crate::decisions::{self, Decision};
 use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
+use crate::prices::Prices;
 use crate::prints::PrintRecord;
 use crate::project_plan::ProjectPlan;
 use crate::reference::{ReferenceFile, SCALES};
@@ -119,6 +120,9 @@ pub struct ChangeSet {
     /// them (F-212). An empty list takes them away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decisions: Option<Vec<Decision>>,
+    /// The prices of `prices.json`, whole, when the change sets them (F-409).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prices: Option<Prices>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -179,6 +183,7 @@ impl ChangeSet {
             && self.references.is_empty()
             && self.blueprints.is_empty()
             && self.decisions.is_none()
+            && self.prices.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -264,6 +269,12 @@ impl ChangeSet {
     /// Ask for this much air between the placed parts (F-112), or for none.
     pub fn set_clearance(mut self, mm: Option<f64>) -> Self {
         self.clearance_mm = Some(mm);
+        self
+    }
+
+    /// Make `prices` the project's prices (F-409).
+    pub fn set_prices(mut self, prices: Prices) -> Self {
+        self.prices = Some(prices);
         self
     }
 
@@ -355,6 +366,9 @@ impl ChangeSet {
         if later.decisions.is_some() {
             self.decisions.clone_from(&later.decisions);
         }
+        if later.prices.is_some() {
+            self.prices.clone_from(&later.prices);
+        }
         self
     }
 }
@@ -379,6 +393,7 @@ pub struct ProjectState {
     references: BTreeMap<String, ReferenceFile>,
     blueprints: BTreeMap<String, Blueprint>,
     decisions: Vec<Decision>,
+    prices: Prices,
 }
 
 impl ProjectState {
@@ -506,6 +521,11 @@ impl ProjectState {
     /// no two parts overlap.
     pub fn clearance_mm(&self) -> Option<f64> {
         self.clearance_mm
+    }
+
+    /// What the user noted about prices and suppliers (F-409).
+    pub fn prices(&self) -> &Prices {
+        &self.prices
     }
 
     /// The project plan (F-901). A project without one has an empty plan.
@@ -766,6 +786,14 @@ impl ProjectState {
         if decisions.as_ref().is_some_and(|it| *it != self.decisions) {
             inverse.decisions = Some(self.decisions.clone());
         }
+        if let Some(prices) = &change.prices {
+            if let Some(reason) = prices.problem() {
+                return Err(Error::BadPrices { reason });
+            }
+            if *prices != self.prices {
+                inverse.prices = Some(self.prices.clone());
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -836,6 +864,9 @@ impl ProjectState {
         if let Some(decisions) = decisions {
             self.decisions = decisions;
         }
+        if let Some(prices) = &change.prices {
+            self.prices.clone_from(prices);
+        }
         Ok(inverse)
     }
 
@@ -876,6 +907,9 @@ impl ProjectState {
         diff_maps(&self.blueprints, &after.blueprints, &mut change.blueprints);
         if self.decisions != after.decisions {
             change.decisions = Some(after.decisions.clone());
+        }
+        if self.prices != after.prices {
+            change.prices = Some(after.prices.clone());
         }
         change
     }

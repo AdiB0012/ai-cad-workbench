@@ -30,6 +30,8 @@
       {/each}
     </ul>
   {/if}
+  <!-- The list of what to buy also has what the holes ask for (F-706). -->
+  <p class="more"><ActionButton id="checks.showShopping" variant="text" /></p>
 </TreeSection>
 
 <style>
@@ -66,6 +68,16 @@
     flex: none;
     font-size: 12px;
     color: var(--muted);
+  }
+  .more {
+    margin: 0;
+    padding: 2px 8px 2px 19px;
+  }
+  .more :global(.tb) {
+    min-height: 24px;
+    padding: 1px 3px;
+    font-size: 12px;
+    color: var(--accent);
   }
   .empty {
     margin: 0;

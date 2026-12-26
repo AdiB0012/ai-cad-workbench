@@ -235,7 +235,7 @@ impl Tool for SuggestJoints {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: true,
-        summary: "The joints that fit where two pieces meet (F-507), with their strength and what they need. One is recommended.",
+        summary: "Joints that fit where two pieces meet (F-507), with their strength and needs. One is recommended.",
         requirements: &["F-507", "F-503"],
         errors: &[
             ErrorCode::InvalidInput,
