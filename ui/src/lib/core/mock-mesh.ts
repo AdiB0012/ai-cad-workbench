@@ -126,7 +126,7 @@ const GAP_MM = 10;
 /**
  * What the viewport shows of `parts`, as the core's meshes slice: each part
  * that builds is a box over its first extrusion's sketch, as deep as the
- * extrusion. Each standard part is a small box on top of it, at the first
+ * extrusion, or around what it turns first. Each standard part is a small box on top of it, at the first
  * point of its feature, and each component of `kept` a box of its body's
  * size, also in a part that has nothing else yet. A hole by kind on top of the box is a flat mark at
  * each of its points, since a box has nothing round: the mark carries the
@@ -169,10 +169,13 @@ export function partMeshes(
     if (broken) {
       return { part: part.id, state: 'failed', bodies: [], error: `${broken[0]}: ${broken[2]}` };
     }
-    const extrude = part.features.find((f) => f.kind === 'extrude' && !f.suppressed);
+    const extrude = part.features.find((f) => (f.kind === 'extrude' || f.kind === 'revolve') && !f.suppressed);
     const sketch = part.features.find((f) => f.id === extrude?.inputs.profile);
-    const outline = outlineOf(sketch?.inputs.entities, parameters);
-    const depth = resolve(extrude?.inputs.distance_mm, parameters);
+    const drawn = outlineOf(sketch?.inputs.entities, parameters);
+    // What turns around the Z axis is as wide as it reaches on both sides, and as high as its profile.
+    const turned = extrude?.kind === 'revolve' && drawn ? 2 * (drawn.centre[0] + drawn.size[0] / 2) : null;
+    const outline: typeof drawn = turned === null ? drawn : { size: [turned, turned], centre: [0, 0], area: 0 };
+    const depth = turned === null ? resolve(extrude?.inputs.distance_mm, parameters) : drawn!.size[1];
     if (!extrude || !outline || depth === null) {
       const bodies = componentBoxes(part, kept, [x, 0, 0], parameters).map(({ id, low, high }) => meshOf(id, low, high, componentFaces(id), true));
       return { part: part.id, state: 'ready', bodies, error: null };

@@ -232,7 +232,7 @@ impl Changed {
                 }
             }
         }
-        if tool == "create_part" {
+        if matches!(tool, "create_part" | "add_ready_part") {
             changed.made = changed.parts.iter().map(|t| t.part.clone()).collect();
         }
         changed.parameters = change

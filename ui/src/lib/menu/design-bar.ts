@@ -3,10 +3,12 @@
 // registered actions, so the palette lists them too (NF-20), and the tools
 // each one offers. A button opens a form beside the view, which makes the
 // same calls as the right-click menu and the AI (AC-23). "New part" is here
-// too: the project tree asks for its name.
+// too: the project tree asks for its name. So are the ready-made parts to
+// start from, whose form stands in the same place (ACW-150).
 import type { Actions } from '../actions';
 import type { CoreState } from '../core-state.svelte';
-import type { MessageKey } from '../i18n/index.svelte';
+import { t, type MessageKey } from '../i18n/index.svelte';
+import { READY_PARTS, type ReadyPart } from '../ready';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
 
@@ -62,12 +64,25 @@ export function whyNot(core: CoreState): MessageKey | null {
   return lockedBy(core);
 }
 
+interface Window {
+  actions: Actions;
+  view: View;
+  menu: EditMenu;
+}
+
+/** Opens the form of the ready-made part `id`, in place of any other (ACW-150). */
+export function openReady(window: Window, id: ReadyPart): void {
+  if (window.view.dialog === 'ready') window.view.closeDialog();
+  window.menu.ready = id;
+  openTool(window, 'ready');
+}
+
 /**
  * Opens the form of the button `id`. The bar is Design's, so another mode
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: { actions: Actions; view: View; menu: EditMenu }, id: DesignTool): void {
+export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready'): void {
   view.mode = 'design';
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');
@@ -77,8 +92,8 @@ export function openTool({ actions, view, menu }: { actions: Actions; view: View
 }
 
 /**
- * Registers the buttons, and "New part". A button opens its form, and
- * closes it again.
+ * Registers the buttons, "New part" and the ready-made parts. A button
+ * opens its form, and closes it again.
  */
 export function registerDesignActions(actions: Actions, core: CoreState, view: View, menu: EditMenu): void {
   for (const id of DESIGN_BUTTONS) {
@@ -98,21 +113,42 @@ export function registerDesignActions(actions: Actions, core: CoreState, view: V
       run: () => (menu.bar === id ? (menu.bar = null) : openTool({ actions, view, menu }, id)),
     });
   }
+  // They need no part, only a core that takes an edit.
+  const canStart = (tool: string) =>
+    core.project !== null &&
+    core.recovery === null &&
+    lockedBy(core) === null &&
+    !menu.sending &&
+    core.tools.some((offered) => offered.name === tool);
+  const whyNoStart = (): MessageKey | null => lockedBy(core) ?? (menu.sending ? 'design.sending' : null);
   actions.register({
     id: 'part.new',
     label: () => 'part.new',
     title: () => 'part.newTitle',
-    enabled: () =>
-      core.project !== null &&
-      core.recovery === null &&
-      lockedBy(core) === null &&
-      !menu.sending &&
-      core.tools.some((offered) => offered.name === 'create_part'),
-    why: () => lockedBy(core) ?? (menu.sending ? 'design.sending' : null),
+    enabled: () => canStart('create_part'),
+    why: whyNoStart,
     pressed: () => menu.naming,
     run: () => {
       menu.naming = !menu.naming;
       if (menu.naming) view.showTree('parts');
     },
   });
+  actions.register({
+    id: 'part.ready',
+    label: () => 'ready.open',
+    title: () => 'ready.openTitle',
+    enabled: () => canStart('add_ready_part'),
+    why: whyNoStart,
+    run: () => (view.dialog = 'ready'),
+  });
+  for (const id of READY_PARTS) {
+    actions.register({
+      id: `ready.${id}`,
+      label: () => 'ready.start',
+      params: () => ({ part: t(`ready.${id}`) }),
+      enabled: () => canStart('add_ready_part'),
+      why: whyNoStart,
+      run: () => openReady({ actions, view, menu }, id),
+    });
+  }
 }

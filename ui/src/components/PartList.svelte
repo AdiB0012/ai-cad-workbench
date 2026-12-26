@@ -11,7 +11,8 @@
   // keyboard's menu key, opens its menu (F-120). The eye at the start of a
   // line hides the part in the viewport and shows it again: it shows on the
   // open part, at a hidden one, and under the pointer. "New part" adds an
-  // empty one, which offers its first shape (F-107).
+  // empty one, which offers its first shape (F-107). The button beside it
+  // opens the ready-made parts to start from (ACW-150).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -135,10 +136,16 @@
 </script>
 
 <TreeSection section="parts" count={core.parts.length}>
-  {#snippet extra()}<ActionButton id="part.new"><Icon name="plus" size={14} /></ActionButton>{/snippet}
+  {#snippet extra()}
+    <ActionButton id="part.ready"><Icon name="ready" size={14} /></ActionButton>
+    <ActionButton id="part.new"><Icon name="plus" size={14} /></ActionButton>
+  {/snippet}
   {#if menu.naming}<NewPart oncreated={offerShape} />{/if}
   {#if core.parts.length === 0}
-    {#if !menu.naming}<p class="empty">{t('project.noParts')}</p>{/if}
+    {#if !menu.naming}
+      <p class="empty">{t('project.noParts')}</p>
+      <div class="start"><ActionButton id="part.ready" variant="text">{t('project.startReady')}</ActionButton></div>
+    {/if}
   {:else}
     <ul class="parts" bind:this={list}>
       {#each core.parts as part (part.id)}

@@ -24,6 +24,7 @@
   import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
+  import ReadyGallery from './components/ReadyGallery.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionCost from './components/SessionCost.svelte';
@@ -466,6 +467,8 @@
     <SettingsDialog />
   {:else if view.dialog === 'library'}
     <ComponentLibrary />
+  {:else if view.dialog === 'ready'}
+    <ReadyGallery />
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
   {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}

@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.61, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.62, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 26, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.62
+
+Version 0.62 adds ready-made parts to start from (ACW-150).
+
+| Area | Change |
+| --- | --- |
+| 2.37 Ready-made parts | New: what `find_ready_parts` lists, and how `add_ready_part` makes a whole part from a short form. |
+| 3. Catalogue | Both tools are new and full: 67 full definitions. |
 
 ### Changes in version 0.61
 
@@ -1153,9 +1162,21 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 
 `get_fit` answers with the same numbers and rows before there is a feature: for a kind of hole with its size, or for a fit class alone. A plain hole is not among the kinds, since it takes its size from the design.
 
+### 2.37 Ready-made parts
+
+The app comes with parts to start from: a motor mount, a servo mount, a bearing block, a wheel, a tyre for it, a battery tray, an electronics box with its lid and a body post. Each is drawn for this app and kept as data (architecture, "Ready-made parts"). What `add_ready_part` makes is a part like any other, so everything of it can be changed afterwards.
+
+- **`find_ready_parts`** lists them, each with what it is. With `ready_part` it gives the fields of that one: what each is, what it holds now, and what it may hold. `options` are the words it takes, such as `M3`, a component of the user's library or a part of the project. `range_mm` holds the bounds of a length, and `makes` the parts and features the call would make. A bound can depend on the fields before it, so `values` takes the answers so far.
+- **What the app knows it does not ask.** A field is `known` when the component library or another part gives its value, such as the rim of the wheel a tyre is for. `measure_first` marks one the library should know and does not (F-414): the user measures the real part.
+- **`add_ready_part`** makes the part: `ready_part` is which one, `part` the new part's id and `values` the answers. A field left out keeps what `find_ready_parts` shows for it. The electronics box makes a second part, `<part>_lid`.
+- **One step.** The call runs the tools the part is made of, such as `create_part`, `set_parameter`, `add_extrude` and `add_hole`, each through the same checks as if it were called by itself. Their changes come back as one, so the part is one preview and one undo step (F-105). `parts` lists what it made, with the ids of the features.
+- **Its sizes are parameters** (F-102), named after the part and the field: `servo_mount_wall`. Each has a reason, in the `language` of the call (F-207). A size that follows from others is an expression, so a wider battery makes the tray wider.
+- **No fit from the caller.** No field is the size of a hole for a screw, an insert or a bearing: these come from the fit table (F-501, AD-04).
+- **Errors.** An answer that is no option or out of its bounds is `INVALID_INPUT` at `values.<field>`, with what the field takes. So is a component whose sizes the library does not know, or that the part is not made for. An id is refused when parameters named after it are in use.
+
 ## 3. Catalogue
 
-"Full" marks the 65 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 67 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, and the ready-made parts. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -1164,6 +1185,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side. | F-109, F-201 |
 | `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought part only with the feature that added or copied it. | F-106, F-110 |
+| `find_ready_parts@1` | yes | read | safe | The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first. | F-100 |
 | `explain_value@1` | yes | read | safe | Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question. | F-208, F-207, F-501 |
 | `get_shopping_list@1` | yes | read | safe | What to print and buy, with counts and prices (F-706). | F-706, F-409 |
 
@@ -1178,6 +1200,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
+| `add_ready_part@1` | yes | propose | safe | A whole part from one of the app's ready-made ones (F-100), with parameters, to change as any other. | F-100, F-101, F-102, F-404, F-503 |
 | `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves. | F-102, F-107, F-119 |
 | `make_parameter@1` | yes | propose | safe | Turn a number of a feature into a named parameter. Its numbers in line follow; nothing moves. | F-102, F-107 |
 | `rename_parameter@1` | yes | propose | safe | Rename a parameter everywhere it is used. | F-102, F-107, F-117 |

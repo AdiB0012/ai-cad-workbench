@@ -1,0 +1,180 @@
+# A wheel that turns on two ball bearings (ACW-150): a rim, a flat web with
+# round windows and a hub with a bearing in each end.
+#
+# The rim has a lip at each side that keeps the tyre on. The lips lean
+# inward, so the upper one prints without support. The ready-made tyre has
+# the same shape inside.
+
+schema_version = 1
+id = "wheel"
+about = "A rim that turns on two ball bearings, with a lip at each side that keeps a tyre on. The ready-made tyre fits it."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "bearing"
+ask.choice = { any = ["MR115ZZ", "624", "625", "688ZZ", "626", "608"], default = "625" }
+why = { en = "The ball bearing in each end of the hub", de = "Das Kugellager in jedem Ende der Nabe" }
+
+[[fields]]
+id = "rim_d"
+ask.length = { min = "{bearing.outer} + 30 mm", max = 110.0, default = 56.0, step = 1.0 }
+why = { en = "The rim's diameter under the tyre", de = "Der Durchmesser der Felge unter dem Reifen" }
+
+[[fields]]
+id = "width"
+ask.length = { min = 16.0, max = 60.0, default = 26.0, step = 1.0 }
+why = { en = "How wide the wheel is", de = "Wie breit das Rad ist" }
+
+[[fields]]
+id = "windows"
+ask.count = { min = 3, max = 8, default = 5 }
+why = { en = "How many round windows make the web lighter", de = "Wie viele runde Fenster die Scheibe leichter machen" }
+
+[[sizes]]
+id = "lip"
+value = "1.5 mm"
+why = { en = "How far the lips stand out to keep the tyre on", de = "Wie weit die Ränder vorstehen, damit der Reifen hält" }
+
+[[sizes]]
+id = "rim_t"
+value = "2.4 mm"
+why = { en = "How thick the rim is under the tyre", de = "Wie dick die Felge unter dem Reifen ist" }
+
+[[sizes]]
+id = "web_t"
+value = "4 mm"
+why = { en = "How thick the web is between the rim and the hub", de = "Wie dick die Scheibe zwischen Felge und Nabe ist" }
+
+[[sizes]]
+id = "hub_d"
+value = "{bearing.outer} + 5 mm"
+why = { en = "The hub leaves a wall of 2.5 mm round the bearings", de = "Die Nabe lässt um die Lager eine Wand von 2,5 mm" }
+
+[[sizes]]
+id = "hub_l"
+value = "max({width}, 2 * {bearing.width} + 4 mm)"
+why = { en = "Both bearings fit into the hub, with a shoulder between them", de = "Beide Lager passen in die Nabe, mit einer Schulter dazwischen" }
+
+[[sizes]]
+id = "window_at"
+value = "({rim_d} / 2 - {rim_t} + {hub_d} / 2) / 2"
+why = { en = "The windows sit halfway between the hub and the rim", de = "Die Fenster sitzen in der Mitte zwischen Nabe und Felge" }
+
+[[sizes]]
+id = "window_d"
+value = "min({rim_d} / 2 - {rim_t} - {hub_d} / 2 - 4 mm, 2 * {window_at} * sin(180 deg / {windows}) - 3 mm)"
+why = { en = "As wide as a web of 2 mm to the hub and the rim and 3 mm between two windows leaves room for", de = "So weit, dass 2 mm bis zu Nabe und Felge und 3 mm zwischen zwei Fenstern stehen bleiben" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "rim_profile"
+intent = { en = "Half of the rim, cut through", de = "Die halbe Felge im Schnitt" }
+on = { plane = "XZ" }
+entities = [
+  { id = "bottom", line = { from_mm = ["={rim_d} / 2 - {rim_t}", 0], to_mm = ["={rim_d} / 2 + {lip}", 0] } },
+  { id = "lip_low", line = { from_mm = ["={rim_d} / 2 + {lip}", 0], to_mm = ["={rim_d} / 2 + {lip}", 2] } },
+  { id = "slope_low", line = { from_mm = ["={rim_d} / 2 + {lip}", 2], to_mm = ["={rim_d} / 2", "=2 mm + {lip} * 1.25"] } },
+  { id = "bed", line = { from_mm = ["={rim_d} / 2", "=2 mm + {lip} * 1.25"], to_mm = ["={rim_d} / 2", "={width} - 2 mm - {lip} * 1.25"] } },
+  { id = "slope_high", line = { from_mm = ["={rim_d} / 2", "={width} - 2 mm - {lip} * 1.25"], to_mm = ["={rim_d} / 2 + {lip}", "={width} - 2 mm"] } },
+  { id = "lip_high", line = { from_mm = ["={rim_d} / 2 + {lip}", "={width} - 2 mm"], to_mm = ["={rim_d} / 2 + {lip}", "={width}"] } },
+  { id = "top", line = { from_mm = ["={rim_d} / 2 + {lip}", "={width}"], to_mm = ["={rim_d} / 2 - {rim_t}", "={width}"] } },
+  { id = "inside", line = { from_mm = ["={rim_d} / 2 - {rim_t}", "={width}"], to_mm = ["={rim_d} / 2 - {rim_t}", 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}"
+id = "rim"
+intent = { en = "The rim carries the tyre", de = "Die Felge trägt den Reifen" }
+profile = "rim_profile"
+axis = { axis = "Z" }
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "web_outline"
+intent = { en = "The web fills the rim", de = "Die Scheibe füllt die Felge" }
+on = { plane = "XY" }
+entities = [
+  { id = "edge", circle = { centre_mm = [0, 0], d_mm = "={rim_d} - {rim_t}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "web"
+intent = { en = "The web joins the rim and the hub", de = "Die Scheibe verbindet Felge und Nabe" }
+profile = "web_outline"
+distance_mm = "={web_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "hub_outline"
+intent = { en = "The hub round the axle", de = "Die Nabe um die Achse" }
+on = { plane = "XY" }
+entities = [
+  { id = "edge", circle = { centre_mm = [0, 0], d_mm = "={hub_d}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "hub"
+intent = { en = "The hub holds both bearings", de = "Die Nabe hält beide Lager" }
+profile = "hub_outline"
+distance_mm = "={hub_l}"
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "seat"
+intent = { en = "The first bearing sits in the open end of the hub", de = "Das erste Lager sitzt im offenen Ende der Nabe" }
+on = { face = "hub.end" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "seat_below"
+intent = { en = "The second bearing sits in the other end, so that the wheel does not wobble", de = "Das zweite Lager sitzt am anderen Ende, damit das Rad nicht taumelt" }
+on = { face = "web.start" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing}"
+bridge = true
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "window"
+intent = { en = "The first of the round windows", de = "Das erste der runden Fenster" }
+on = { face = "web.end" }
+at = [{ id = "w", at_mm = ["={window_at}", 0] }]
+kind = "plain"
+diameter_mm = "={window_d}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_pattern"
+[steps.input]
+part = "{part}"
+id = "windows"
+intent = { en = "The windows, evenly spread", de = "Die Fenster, gleichmäßig verteilt" }
+features = ["window"]
+polar = { axis = { axis = "Z" }, count = "={windows}" }

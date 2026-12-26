@@ -61,6 +61,7 @@
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
   import Measurements from './Measurements.svelte';
+  import ReadyPartForm from './ReadyPartForm.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
   import OverhangLegend from './OverhangLegend.svelte';
@@ -1496,7 +1497,13 @@
     {#if menu.bar}
       <!-- The legend comes and goes while the user types, so it stands beside the form and never moves it. -->
       <div class="tool">
-        {#if menu.bar === 'sketch'}<ShapeForm />{:else}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+        {#if menu.bar === 'sketch'}
+          <ShapeForm />
+        {:else if menu.bar === 'ready'}
+          {#key menu.ready}<ReadyPartForm ready={menu.ready} />{/key}
+        {:else}
+          {#key menu.bar}<DesignForm button={menu.bar} />{/key}
+        {/if}
         {@render legend()}
       </div>
     {/if}

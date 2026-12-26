@@ -4546,6 +4546,177 @@
       ],
       "example": {
         "input": {
+          "part": "rear_axle_block",
+          "ready_part": "bearing_block",
+          "values": {
+            "axis_h": 20,
+            "bearing": "625"
+          }
+        },
+        "measure": {
+          "parameters": {
+            "rear_axle_block_axis_h": "20 mm",
+            "rear_axle_block_wall": "3 mm"
+          },
+          "parts": [
+            {
+              "features": [
+                "block_outline",
+                "block",
+                "foot_outline",
+                "foot",
+                "seat",
+                "screws"
+              ],
+              "part": "rear_axle_block"
+            }
+          ],
+          "values": {
+            "axis_h": "20 mm",
+            "bearing": "625",
+            "screw": "M3",
+            "wall": "3 mm"
+          }
+        },
+        "warnings": [
+          {
+            "code": "FIT_UNCALIBRATED",
+            "feature": "seat",
+            "part": "rear_axle_block"
+          }
+        ]
+      },
+      "executor": [
+        "core",
+        "rules",
+        "worker"
+      ],
+      "fit_critical": true,
+      "group": "modeling",
+      "id": "add_ready_part@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "description": "Of the reasons it writes: the user's.",
+            "enum": [
+              "en",
+              "de",
+              null
+            ],
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "What the user calls it, where its id does not say so."
+          },
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The new part's id. A length field becomes the parameter part_field."
+          },
+          "ready_part": {
+            "$ref": "#/$defs/id",
+            "description": "Its id in find_ready_parts."
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/length_mm"
+                }
+              ]
+            },
+            "description": "Answers by field; one left out keeps its default.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "ready_part",
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "measure_first": {
+            "description": "Fields whose size the component library does not know, so the\ndefault was taken: the user has to measure them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The parameters it made, with their values.",
+            "type": "object"
+          },
+          "parts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "features": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "part": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "part",
+                "features"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "What each field of the form came to.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "parts",
+          "values",
+          "parameters"
+        ],
+        "type": "object"
+      },
+      "name": "add_ready_part",
+      "requirements": [
+        "F-100",
+        "F-101",
+        "F-102",
+        "F-404",
+        "F-503"
+      ],
+      "risk": "safe",
+      "summary": "A whole part from one of the app's ready-made ones (F-100), with parameters, to change as any other.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
           "angle_deg": 360,
           "axis": {
             "axis": "Z"
@@ -7877,6 +8048,207 @@
       ],
       "risk": "safe",
       "summary": "The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought part only with the feature that added or copied it.",
+      "version": 1
+    },
+    {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "ready_part": "bearing_block"
+        },
+        "measure": {
+          "ready_parts": [
+            {
+              "about": "Holds a ball bearing upright over a plate, with two screws beside it",
+              "fields": [
+                {
+                  "about": "The ball bearing it holds",
+                  "id": "bearing",
+                  "options": [
+                    "625",
+                    "608"
+                  ],
+                  "value": "625"
+                },
+                {
+                  "about": "The wall round the bearing",
+                  "id": "wall",
+                  "range_mm": [
+                    2.4,
+                    8.0
+                  ],
+                  "step_mm": 0.2,
+                  "value": "3 mm",
+                  "value_mm": 3.0
+                }
+              ],
+              "id": "bearing_block",
+              "makes": [
+                {
+                  "features": [
+                    "block_outline",
+                    "block",
+                    "foot_outline",
+                    "foot",
+                    "seat",
+                    "screws"
+                  ],
+                  "part": "bearing_block"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "query",
+      "id": "find_ready_parts@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "ready_part": {
+            "$ref": "#/$defs/id",
+            "description": "Left out, all are listed without their fields."
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/length_mm"
+                }
+              ]
+            },
+            "description": "Answers so far, by field: a range can follow them.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "ready_parts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "about": {
+                  "type": "string"
+                },
+                "fields": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "about": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "known": {
+                        "description": "The component library or another part gives it.",
+                        "type": "boolean"
+                      },
+                      "measure_first": {
+                        "description": "The component library should know it and does not: ask the user to\nmeasure.",
+                        "type": "boolean"
+                      },
+                      "options": {
+                        "description": "The words it takes.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "range_mm": {
+                        "description": "The least and the most of a length.",
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "step_mm": {
+                        "description": "A sensible step within the range.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "value": {
+                        "description": "What it holds now: its default, unless `values` answers it.",
+                        "type": "string"
+                      },
+                      "value_mm": {
+                        "description": "The same as a number, for a length.",
+                        "format": "double",
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "about",
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "makes": {
+                  "description": "The parts and features it makes, as a part with this id.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "features": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "part": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "part",
+                      "features"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "about"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ready_parts"
+        ],
+        "type": "object"
+      },
+      "name": "find_ready_parts",
+      "requirements": [
+        "F-100"
+      ],
+      "risk": "safe",
+      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first.",
       "version": 1
     },
     {
@@ -11373,6 +11745,7 @@
                 "add_mirror",
                 "add_pattern",
                 "add_pin",
+                "add_ready_part",
                 "add_revolve",
                 "add_shell",
                 "add_sketch",

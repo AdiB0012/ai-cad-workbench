@@ -1,0 +1,171 @@
+//! The ready-made parts' files: what each asks and the calls that make it.
+//!
+//! A file is data, not code. It holds a short form (`fields`), the sizes
+//! worked out from it (`sizes`) and the tool calls of the part in their
+//! order (`steps`), as the user or the assistant would make them. So a new
+//! ready-made part is a new file, and what it makes is an ordinary part.
+//!
+//! Text in braces stands for something else ([`crate::ready::fill`]):
+//!
+//! - `{part}` is the new part's id, `{name}` what it is called.
+//! - `{wall}`, a field or a size, is the parameter that holds it. A field
+//!   that takes one of a few words, such as `{screw}`, is that word.
+//! - `{motor.length}` is a size of what the field `motor` names: a component
+//!   of the library, a bearing, a thread, or a part of the project.
+//! - `{fit.loose}` is the clearance on each side of that fit, from the
+//!   part's fit table (AD-04).
+//!
+//! A value that starts with `=` is an expression (F-102). `{ en, de }` is a
+//! text in the two languages of the window.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// The version of the layout this build reads.
+const SCHEMA_VERSION: u32 = 1;
+
+/// A text in the languages of the window.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Words {
+    pub en: String,
+    pub de: String,
+}
+
+/// One ready-made part.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    schema_version: u32,
+    /// Lowercase words joined by `_`: also the id its part gets first.
+    pub id: String,
+    /// What it is, for the assistant's list.
+    pub about: String,
+    /// Whose design it is. Every one is the app's own.
+    pub design: String,
+    pub fields: Vec<Field>,
+    #[serde(default)]
+    pub sizes: Vec<Size>,
+    pub steps: Vec<Step>,
+}
+
+/// One question of the form. The answer to a length or a count becomes a
+/// parameter of the project, named after the part and the field.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    pub id: String,
+    pub ask: Ask,
+    /// Where the value comes from when something else has it already, such
+    /// as `{motor.boss}`. The form then shows it and does not ask.
+    #[serde(default)]
+    pub given: Option<String>,
+    /// When the field counts at all ([`crate::ready::fill::Form::holds`]).
+    #[serde(default)]
+    pub when: Option<String>,
+    /// What it is: the reason its parameter keeps.
+    pub why: Words,
+}
+
+/// What a field takes.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Ask {
+    /// A component of the library, of one of these categories. `sizes` are
+    /// those it must have, each with the least and the most mm the part is
+    /// made for. An optional one starts with none.
+    Component {
+        of: Vec<String>,
+        sizes: BTreeMap<String, [f64; 2]>,
+        #[serde(default)]
+        default: Option<String>,
+    },
+    /// A part of the project that was made from this ready-made part, or
+    /// none.
+    Part { made_from: String },
+    /// One of a few words, such as a thread or a bearing.
+    Choice { any: Vec<String>, default: String },
+    /// A length in mm.
+    Length {
+        min: Bound,
+        max: Bound,
+        default: Bound,
+        step: f64,
+    },
+    /// A whole number.
+    Count { min: u32, max: u32, default: u32 },
+}
+
+/// A bound of a length: a number of mm, or an expression over the fields
+/// before it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Bound {
+    Mm(f64),
+    Expr(String),
+}
+
+/// A size the part is built with that the form does not ask for. It is a
+/// parameter too, so the user can change it afterwards.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Size {
+    pub id: String,
+    pub value: String,
+    #[serde(default)]
+    pub when: Option<String>,
+    pub why: Words,
+}
+
+/// One tool call.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub tool: String,
+    #[serde(default)]
+    pub when: Option<String>,
+    pub input: Value,
+}
+
+impl Recipe {
+    /// Reads the file `label`.
+    pub fn parse(label: &str, text: &str) -> Result<Self, String> {
+        let recipe: Self = toml::from_str(text).map_err(|e| format!("{label}: {e}"))?;
+        if recipe.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "{label}: layout {} is not {SCHEMA_VERSION}",
+                recipe.schema_version
+            ));
+        }
+        Ok(recipe)
+    }
+
+    /// The parameters every part made from this gets, without the part's
+    /// name in front.
+    pub fn parameters(&self) -> impl Iterator<Item = &str> {
+        let asked = self
+            .fields
+            .iter()
+            .filter(|field| field.is_parameter() && field.when.is_none())
+            .map(|field| field.id.as_str());
+        let sizes = self.sizes.iter().filter(|size| size.when.is_none());
+        asked.chain(sizes.map(|size| size.id.as_str()))
+    }
+}
+
+impl Field {
+    /// How far one step of a length goes.
+    pub fn step_mm(&self) -> Option<f64> {
+        match self.ask {
+            Ask::Length { step, .. } => Some(step),
+            _ => None,
+        }
+    }
+
+    /// Whether the answer is kept as a parameter.
+    pub fn is_parameter(&self) -> bool {
+        matches!(self.ask, Ask::Length { .. } | Ask::Count { .. })
+    }
+}

@@ -368,7 +368,8 @@ const WRITTEN: [&str; 14] = [
 /// entry of the project plan (D-03, D-16). In every other tool it is an id,
 /// which stays. One word in small letters could be either, so the tool
 /// decides. A test goes through every tool for it.
-const CALLED: [&str; 4] = [
+const CALLED: [&str; 5] = [
+    "add_ready_part",
     "create_part",
     "propose_project_plan",
     "set_name",

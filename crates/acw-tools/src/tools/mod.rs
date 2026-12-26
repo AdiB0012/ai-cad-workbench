@@ -19,6 +19,7 @@ pub mod add_loft;
 pub mod add_mirror;
 pub mod add_pattern;
 pub mod add_pin;
+pub mod add_ready_part;
 pub mod add_revolve;
 pub mod add_shell;
 pub mod add_sketch;
@@ -42,6 +43,7 @@ pub mod export_shopping_list;
 pub mod export_slicer_3mf;
 pub mod find_components;
 pub mod find_faces;
+pub mod find_ready_parts;
 pub mod get_fit;
 mod get_model_summary;
 pub mod get_shopping_list;
@@ -148,6 +150,7 @@ catalogue! {
     Measure => measure::Measure,
     FindFaces => find_faces::FindFaces,
     ExplainValue => explain_value::ExplainValue,
+    FindReadyParts => find_ready_parts::FindReadyParts,
     // Analysis
     MassProperties => mass_properties::MassProperties,
     CheckCollisions => check_collisions::CheckCollisions,
@@ -186,6 +189,7 @@ catalogue! {
     AddSweep => add_sweep::AddSweep,
     AddBoolean => add_boolean::AddBoolean,
     AddText => add_text::AddText,
+    AddReadyPart => add_ready_part::AddReadyPart,
     DeleteFeature => delete_feature::DeleteFeature,
     SetName => set_name::SetName,
     SetAlias => set_alias::SetAlias,

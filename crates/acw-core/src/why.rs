@@ -22,6 +22,8 @@ pub enum Why {
     NotACount { value: String },
     /// A polygon cannot have that many sides.
     NotSides { least: u32, most: u32 },
+    /// A length is not between `least` and `most`, in mm.
+    OutOfRange { least: String, most: String },
     /// A corner radius does not fit its rectangle; `largest` does, in mm.
     RadiusTooLarge { largest: String },
     /// The text is no value and no expression.

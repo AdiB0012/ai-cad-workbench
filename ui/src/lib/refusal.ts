@@ -27,6 +27,8 @@ export function whyText(why: Why): string {
       return t(`refused.${why.kind}`, { value: number(why.value) });
     case 'not_sides':
       return t('refused.not_sides', { least: why.least, most: why.most });
+    case 'out_of_range':
+      return t('refused.out_of_range', { least: number(why.least), most: number(why.most) });
     case 'radius_too_large':
       return t('refused.radius_too_large', { largest: number(why.largest) });
     case 'no_parameter':

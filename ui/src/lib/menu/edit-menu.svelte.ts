@@ -6,6 +6,7 @@ import type { PreviewView } from '../core/types';
 import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
 import type { JointPick, JointStart, Piece } from '../joints/pieces';
+import type { ReadyPart } from '../ready';
 import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
 import type { DesignTool } from './design-bar';
@@ -61,8 +62,10 @@ export class EditMenu {
   turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
-  /** The button of the Design tool bar whose form is open beside the view. */
-  bar = $state<DesignTool | null>(null);
+  /** The form that is open beside the view: that of a button of the Design tool bar, or that of a ready-made part (ACW-150). */
+  bar = $state<DesignTool | 'ready' | null>(null);
+  /** The ready-made part its form is for. */
+  ready = $state<ReadyPart>('motor_mount');
   /** The component the library sends to the bar's Component form, which takes it and clears it (F-404). */
   component = $state<string | null>(null);
   /** How many times a form of the bar was asked for: an open one that is asked for again starts at what is selected. */
