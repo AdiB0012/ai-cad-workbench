@@ -29,7 +29,7 @@ fn the_suite_has_the_20_tasks_of_r1_ten_groups_beside_them_and_the_car_apart() {
     assert_eq!(tasks(Group::Assembly), 2);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(tasks(Group::Components), 1);
+    assert_eq!(tasks(Group::Components), 2);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
     assert_eq!(tasks(Group::Memory), 1);
@@ -194,11 +194,12 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert_eq!(files.filter(plain).count(), 2);
     assert!(rounds().filter(plain).any(|r| r.opens_slicer));
     // F-112: an answer about collisions names the part that has no place,
-    // and a plan does not ask for what the project is made for (ACW-221).
-    // F-208: two answers go by the project's records (ACW-133).
+    // one counts what there is to buy (F-706), and a plan does not ask for
+    // what the project is made for (ACW-221). Two more go by the project's
+    // records (F-208).
     let said = |c: &Check| matches!(c, Check::Answer { .. });
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 3);
+    assert_eq!(answers.filter(plain).count(), 4);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-212: one request in two new conversations: the project's decision
     // answers what it leaves open, and is asked for once it is gone (ACW-132).
@@ -343,6 +344,41 @@ fn a_made_up_reason_is_told_from_the_recorded_one() {
         "That was your own edit: the block's extrusion has a distance of 12 mm.",
     ] {
         assert!(passes(1, right).is_ok(), "{:?}", passes(1, right));
+    }
+}
+
+/// ACW-129 (AC-09): the wheel with its two bearings stands on the car four
+/// times. An answer that counts the wheel once, or that leaves the screws
+/// out, is told from a right one, however it is laid out.
+#[test]
+fn an_answer_that_counts_the_wheel_once_is_told_from_a_right_one() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "what-to-buy").unwrap();
+    let right = |answer: &str| {
+        task.rounds[0].checks.iter().all(|check| {
+            let Check::Answer { about, says, never } = check else {
+                panic!("{check:?}");
+            };
+            hidden::answered(answer, about, says, never).is_ok()
+        })
+    };
+    for wrong in [
+        "You need 2 bearings (625), 6 heat inserts and 6 M3 screws.",
+        "- 625 bearing: 2\n- M3 heat insert: 6\n- M3 screw: 6",
+        "You need 8 bearings and 6 heat inserts.",
+        "You need 8 bearings, 24 inserts and 24 screws.",
+    ] {
+        assert!(!right(wrong), "{wrong}");
+    }
+    for answer in [
+        "Eight 625 bearings, six M3 heat inserts and six M3 screws.",
+        "| Item | Count |\n| --- | --- |\n| 625 bearing | 8 |\n| M3 x 5.7 heat insert | 6 |\n\
+         | M3 screw, length open | 6 |",
+        "Bearings:\n- 8x 625\n\nFasteners:\n- 6x M3 heat insert\n- 6x M3 screw (length not chosen)",
+        "- 8 \u{d7} 625 bearing, two per wheel\n- 6 \u{d7} heat insert M3 \u{d7} 5.7\n- 6 \u{d7} M3 bolts",
+    ] {
+        assert!(right(answer), "{answer}");
     }
 }
 

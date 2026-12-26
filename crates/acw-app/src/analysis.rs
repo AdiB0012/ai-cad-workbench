@@ -5,18 +5,24 @@
 //!
 //! The core works every number out, so the window adds nothing up (AD-04).
 //! A part's own mass is the estimate of [`acw_tools::mass`] for the target
-//! it is made for. A part counts once for each place it stands at, and once
-//! while it has none, as the bought parts do.
+//! it is made for. A part counts as often as on the shopping list
+//! ([`acw_core::shopping::pieces`]): once for each place it stands at, and
+//! once while it has none.
 //!
 //! Only printed parts weigh. The standard sizes of screws, nuts, inserts,
 //! bearings and shafts hold no mass, so a sum with some of the bought parts
 //! would look complete and not be: the window says that they are left out.
+//!
+//! The shopping list takes its grams from here too ([`shopping`], F-706).
 
 use std::collections::BTreeMap;
 
+use acw_core::shopping::pieces;
 use acw_core::{Pose, ProjectState};
 use acw_rules::mass::together;
-use acw_tools::mass::{Unweighed, Weight};
+pub use acw_tools::mass::Missing;
+use acw_tools::mass::Weight;
+use acw_tools::shopping::{self, ShoppingList};
 use serde::Serialize;
 
 use crate::assembly::Stood;
@@ -52,7 +58,8 @@ pub struct Analysis {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Analysed {
     pub part: String,
-    /// How many pieces of it the project holds: one for each place.
+    /// How many pieces of it the project holds
+    /// ([`acw_core::shopping::pieces`]).
     pub count: u32,
     /// The box around its bodies along X, Y and Z as modeled, in mm. `None`
     /// until its rebuild is known.
@@ -65,24 +72,6 @@ pub struct Analysed {
     pub mass_g: Option<f64>,
     /// Why it has no mass.
     pub missing: Option<Missing>,
-}
-
-/// Why a part has no mass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Missing {
-    /// Its rebuild is still to come.
-    Waits,
-    /// It does not rebuild.
-    NotBuilt,
-    /// It has no body yet, or bought parts only.
-    Empty,
-    /// It is made for no printer and material yet, or for some that cannot
-    /// be used.
-    NoTarget,
-    /// Its target gives no walls to count with, or the numbers cannot be
-    /// used.
-    Refused,
 }
 
 /// What the viewport's rebuild says of a part.
@@ -104,19 +93,16 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
     };
     let mut masses: Vec<(f64, [f64; 3])> = Vec::new();
     let mut standing: Vec<(f64, [f64; 3])> = Vec::new();
+    let pieces = pieces(state, &state.params().evaluate());
     for part in state.part_ids() {
-        let measured = match built.get(part) {
-            Some(Built::Done(measured)) => Ok(*measured),
-            Some(Built::Failed) => Err(Missing::NotBuilt),
-            Some(Built::Waits) | None => Err(Missing::Waits),
-        };
+        let measured = measured(built, part);
         let weight = measured.and_then(|measured| weighed(&mut weigher, part, measured));
         let places: Vec<Option<Pose>> = stood
             .iter()
             .filter(|s| s.part == part)
             .map(|s| s.pose)
             .collect();
-        let count = u32::try_from(places.len().max(1)).unwrap_or(u32::MAX);
+        let count = pieces.get(part).copied().unwrap_or(1);
         if let Ok(weight) = &weight {
             let (mass, centre) = (weight.mass_g, weight.centre_of_mass_mm);
             found.pieces = found.pieces.saturating_add(count);
@@ -126,11 +112,13 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
             if found.placed {
                 let poses = places.iter().flatten();
                 standing.extend(poses.map(|pose| (mass, pose.apply(centre))));
-                if places.is_empty() || places.contains(&None) {
+                // A joint's loose pin may stand at fewer places than there
+                // are pieces of it.
+                if places.len() < count as usize || places.contains(&None) {
                     found.adrift.push(part.to_string());
                 }
             } else {
-                standing.push((mass, centre));
+                standing.push((mass * f64::from(count), centre));
             }
         }
         let measured = measured.ok().flatten();
@@ -151,6 +139,27 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
     found
 }
 
+/// The shopping list of `state` (F-706), with the grams of the parts as
+/// `built` says.
+pub fn shopping(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>) -> ShoppingList {
+    let mut weigher = Weigher::new(state);
+    shopping::of(state, &mut |part| {
+        weighed(&mut weigher, part, measured(built, part)?)
+    })
+}
+
+/// What `built` says of `part`: `None` for one without a body.
+fn measured<'a>(
+    built: &BTreeMap<&str, Built<'a>>,
+    part: &str,
+) -> Result<Option<&'a Measured>, Missing> {
+    match built.get(part) {
+        Some(Built::Done(measured)) => Ok(*measured),
+        Some(Built::Failed) => Err(Missing::NotBuilt),
+        Some(Built::Waits) | None => Err(Missing::Waits),
+    }
+}
+
 /// What `part` weighs for its target, or why it does not.
 fn weighed(
     weigher: &mut Weigher<'_>,
@@ -163,9 +172,7 @@ fn weighed(
     }
     match weigher.ask(part, bodies) {
         None => Err(Missing::NoTarget),
-        Some(Ok(weight)) => Ok(weight),
-        Some(Err(Unweighed::NoBody)) => Err(Missing::Empty),
-        Some(Err(Unweighed::Refused(_))) => Err(Missing::Refused),
+        Some(weight) => weight.map_err(|why| Missing::from(&why)),
     }
 }
 
@@ -231,6 +238,17 @@ mod tests {
         }
     }
 
+    /// `state` with the places of `stood`.
+    fn placed(mut state: ProjectState, stood: &[Stood]) -> ProjectState {
+        let mut change = ChangeSet::default();
+        for at in stood {
+            let on = json!({ "part": at.part, "on": { "skeleton": "axle" } });
+            change = change.set_placement(&at.place, serde_json::from_value(on).unwrap());
+        }
+        state.apply(&change).unwrap();
+        state
+    }
+
     fn moved(x: f64) -> Option<Pose> {
         Some(Pose {
             move_mm: [x, 0.0, 0.0],
@@ -255,7 +273,7 @@ mod tests {
             at("wheel", "front", moved(100.0)),
             at("wheel", "rear", moved(-20.0)),
         ];
-        let found = of(&state, &built, &stood);
+        let found = of(&placed(state, &stood), &built, &stood);
         let density = 4000.0 / found.parts[0].mass_g.unwrap();
         assert_eq!((found.parts[1].count, found.pieces), (2, 3));
         assert!(close(found.parts[1].mass_g.unwrap(), 2000.0 / density));
@@ -279,7 +297,7 @@ mod tests {
             at("wheel", "front", None),
             at("wheel", "rear", moved(9.0)),
         ];
-        let found = of(&state, &built, &stood);
+        let found = of(&placed(state.clone(), &stood), &built, &stood);
         assert_eq!((found.pieces, found.adrift.len()), (4, 2));
         assert_eq!(found.adrift, ["nose", "wheel"]);
         // The centre is that of two of the four pieces, and so is its mass.
@@ -299,6 +317,32 @@ mod tests {
         );
         assert!(loose.adrift.is_empty());
         assert_eq!(loose.centre_mass_g, loose.mass_g);
+    }
+
+    #[test]
+    fn a_joints_pin_that_stands_once_leaves_the_others_out_of_the_centre() {
+        let holes = json!({ "type": "alignment_pin", "id": "seam_holes_a", "intent": "i",
+            "on": { "face": "floor.end" }, "end": "hole", "diameter": "3 mm", "length": "8 mm",
+            "fit": "press", "at": [{ "id": "p0", "at": ["0 mm", "0 mm"] },
+                                   { "id": "p1", "at": ["9 mm", "0 mm"] }] });
+        let front = json!({ "schema_version": 1, "target": PLA, "bodies": ["main"],
+                            "features": [holes] });
+        let mut state = model(&["front", "seam_pin"], &[]);
+        let change = ChangeSet::default().set_part("front", front);
+        state.apply(&change).unwrap();
+        let one = solid(1000.0, [0.0; 3]);
+        let built = ["front", "seam_pin"].map(|part| (part, Built::Done(Some(&one))));
+        let built = BTreeMap::from(built);
+        let mut stood = vec![
+            at("front", "front", moved(0.0)),
+            at("seam_pin", "pin", moved(6.0)),
+        ];
+        let found = of(&placed(state.clone(), &stood), &built, &stood);
+        assert_eq!((found.parts[1].count, found.pieces), (2, 3));
+        assert_eq!(found.adrift, ["seam_pin"]);
+        stood.push(at("seam_pin", "pin_2", moved(9.0)));
+        let found = of(&placed(state, &stood), &built, &stood);
+        assert_eq!((found.pieces, found.adrift.len()), (3, 0));
     }
 
     #[test]

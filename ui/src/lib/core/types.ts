@@ -533,6 +533,8 @@ export interface Slices {
   plates: OnPlate[];
   /** The parts' sizes and masses, and what they are together (F-600). */
   analysis: Analysis;
+  /** What to print and what to buy, with the user's prices (F-706, F-409). */
+  shopping: ShoppingList;
   /** The project plan: what is to be built, in which order, and what to work on next (F-901). */
   plan: ProjectPlanView;
   /** What the user decided for the whole project, oldest first (F-212). */
@@ -1331,6 +1333,72 @@ export interface Analysis {
   placed: boolean;
   /** The parts that count in the sum and not in the centre, since a piece of them stands nowhere yet. */
   adrift: string[];
+}
+
+/** A part to print, as the shopping list has it (F-706). */
+export interface PrintedRow {
+  part: string;
+  name: string;
+  /** How many pieces the project holds: one for each place, and one without any. */
+  count: number;
+  /** The material's name, once the part is made for a printer. */
+  material: string | null;
+  /** The estimated grams of one piece. */
+  mass_g: number | null;
+  /** Those of all of them. */
+  total_g: number | null;
+  /** Why there are none. */
+  missing: MissingMass | null;
+  /** How long one piece prints, in seconds, once the user's slicer worked it out (F-510). */
+  time_s: number | null;
+  /** How long all of them print, one after the other. */
+  total_time_s: number | null;
+}
+
+/** Something to buy, with what the user noted about its price (F-706, F-409). */
+export interface ShoppingRow extends Bought {
+  /** What its price is kept under, as `set_prices` takes it. */
+  key: string;
+  /** Such as `ISO 4762`, or who makes a heat insert. */
+  standard: string | null;
+  /** What one pack costs. */
+  price: number | null;
+  /** How many pieces a pack holds. */
+  pack: number;
+  supplier: string | null;
+  /** How many packs it takes, and what they cost. */
+  packs: number;
+  cost: number | null;
+  /** The price the component library gives. While `counts` holds, it is the row's `price`: the user typed none in. */
+  library: { amount: number; currency: string; counts: boolean } | null;
+}
+
+/** The shopping slice: what to print and what to buy (F-706). The core counts and adds up (AD-04). */
+export interface ShoppingList {
+  printed: PrintedRow[];
+  /** What the printed parts take of each material, and how many of them have no mass yet. */
+  filament: { material: string; mass_g: number; unweighed: number }[];
+  /** How long everything with a print time prints, in seconds, and how many parts have none. */
+  time_s: number | null;
+  untimed: number;
+  /** Everything to buy: the screws, inserts, nuts, bearings and shafts, then the components. */
+  bought: ShoppingRow[];
+  /** The threads with more clearance holes than screws on the list. */
+  passing: { thread: string; holes: number; screws: number; at: Bought['at'] }[];
+  /** The currency of every price: three letters, such as `EUR`. */
+  currency: string;
+  /** What everything with a price costs. */
+  total: number;
+  /** The keys of what has none. */
+  unpriced: string[];
+}
+
+/** What the user notes about one thing on the list, as `set_prices` takes it (F-409). */
+export interface ItemPrice {
+  item: string;
+  price?: number;
+  pack_count?: number;
+  supplier?: string;
 }
 
 /** The preview slice: what a waiting change alters, and its ghost (F-205). */

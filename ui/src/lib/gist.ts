@@ -51,7 +51,7 @@ export function boughtName({ kind, size, style, length_mm, component }: BoughtIt
 }
 
 /** The parts that hold it, each with how many where there are more, such as "Hub × 4, Nose". */
-export function boughtWhere({ at }: Bought): string {
+export function boughtWhere({ at }: Pick<Bought, 'at'>): string {
   const parts = new Map<string, number>();
   for (const { part, count } of at) parts.set(part, (parts.get(part) ?? 0) + count);
   return [...parts].map(([part, count]) => times(partName(part), count)).join(', ');

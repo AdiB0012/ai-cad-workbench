@@ -603,6 +603,12 @@ impl CommandPath {
         self.gate.forget_slicer_files();
     }
 
+    /// How long the parts of the committed model print: see
+    /// [`Gate::set_print_times`].
+    pub fn set_print_times(&mut self, times: crate::shopping::PrintTimes) {
+        self.gate.set_print_times(times);
+    }
+
     /// Lets go of one file for a slicer: see [`Gate::forget_slicer_file`].
     pub fn forget_slicer_file(&mut self, key: &str) {
         self.gate.forget_slicer_file(key);
@@ -1698,7 +1704,8 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
 /// `check_printability`, `check_collisions`, `score_orientations`,
-/// `mass_properties`, `accept_warning` and the joints between two pieces, run
+/// `mass_properties`, the shopping list, `accept_warning` and the joints
+/// between two pieces, run
 /// on the gate's worker (Appendix A: executor `worker`), for the user's
 /// window and for a turn alike; every other tool goes to the core's executor. `record_print` asks the gate first whether
 /// its part rebuilds with a body, and `open_in_slicer` hands the exported
@@ -1731,6 +1738,15 @@ impl Executor for Routed<'_> {
                     input.part.as_str(),
                     self.slicer,
                 ))
+            }
+            // The list has the grams of each part, which come from its rebuild
+            // (F-706).
+            Call::GetShoppingList(_) => {
+                let known = |named: &_| self.core.knows_component(named);
+                Ok(self.gate.borrow_mut().read_shopping_list(model, &known))
+            }
+            Call::ExportShoppingList(input) => {
+                self.gate.borrow_mut().export_shopping_list(model, input)
             }
             Call::CheckPrintability(input) => {
                 let gate = &mut **self.gate.borrow_mut();

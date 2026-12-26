@@ -1,0 +1,29 @@
+# What a car takes of bought parts (ACW-129, F-706, AC-09). The wheel is one
+# part with two bearing seats and stands on the car four times, so a model
+# that reads the wheel alone says two bearings. No screw is in the model:
+# the six heat inserts ask for them.
+id = "what-to-buy"
+group = "components"
+title = "How many bearings, inserts and screws a car takes"
+covers = ["F-706"]
+setup = "car-to-buy-for"
+
+[[round]]
+say = "What do I have to buy for the whole car, apart from the filament, and how many of each?"
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "answer"
+  about = ["bearing", "625"]
+  says = ["8", "eight"]
+
+  [[round.check]]
+  kind = "answer"
+  about = ["insert"]
+  says = ["6", "six"]
+
+  [[round.check]]
+  kind = "answer"
+  about = ["screw", "bolt"]
+  says = ["6", "six"]
