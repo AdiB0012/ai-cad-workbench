@@ -112,6 +112,11 @@ pub struct CollisionsMeasure {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_compared: Vec<PlacesNotCompared>,
     pub not_compared_count: u32,
+    /// The parts without a place. Nothing was compared with them, so they
+    /// are not free of collisions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_placed: Vec<String>,
+    pub not_placed_count: u32,
 }
 
 pub struct CheckCollisions;
@@ -163,9 +168,15 @@ impl Tool for CheckCollisions {
                 "finding_count": 2,
                 "touching": [["chassis", "motor_mount"]],
                 "touching_count": 1,
-                "not_compared_count": 0
+                "not_compared_count": 0,
+                "not_placed": ["nose"],
+                "not_placed_count": 1
             }),
-            warnings: vec![],
+            warnings: vec![json!({
+                "code": "PARTS_NOT_PLACED",
+                "message": "nose has no place yet, so nothing was compared with it: whether it \
+                            runs into another part is not known"
+            })],
         }
     }
 }

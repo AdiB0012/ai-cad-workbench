@@ -439,7 +439,8 @@
       {/if}
       <h4>{t('plan.doneWhen')}</h4>
       <ul class="checks" aria-label={t('plan.doneWhen')}>
-        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
+        <!-- F-112: a check of collisions that holds still says which parts it left out. -->
+        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), a.kind === 'no_collisions')}{/each}
         <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
         {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
         {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}

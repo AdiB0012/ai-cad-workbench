@@ -41,6 +41,10 @@ struct Kernel {
 
 fn block_of(request: &Value) -> Corners {
     let features = request["features"].as_array().unwrap();
+    // A new part has no shape yet.
+    if features.is_empty() {
+        return ([0.0; 3], [0.0; 3]);
+    }
     let half = features[0]["entities"][0]["circle"]["d_mm"]
         .as_f64()
         .unwrap()
@@ -547,8 +551,81 @@ fn read(path: &mut CommandPath, input: Value) -> Value {
         .unwrap();
     match envelope.error {
         Some(err) => json!({ "field": err.field, "message": err.message }),
-        None => Value::Object(envelope.measure),
+        None => {
+            let mut measure = envelope.measure;
+            if let [warning] = envelope.warnings.as_slice() {
+                measure.insert("warning".into(), json!(warning));
+            }
+            Value::Object(measure)
+        }
     }
+}
+
+/// Parts without a place, beside those of [`project`].
+fn loose(path: &mut CommandPath, parts: &[&str]) {
+    for part in parts {
+        hand(path, "create_part", json!({ "part": part }));
+    }
+}
+
+/// ACW-221: "none" is never all an answer says while a part has no place.
+#[test]
+fn an_answer_names_the_parts_that_have_no_place() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    loose(&mut path, &["nose"]);
+    let why = "nose has no place yet, so nothing was compared with it: whether it runs into \
+               another part is not known";
+    let none = read(&mut path, json!({}));
+    assert_eq!(none["finding_count"], 0);
+    assert_eq!(
+        (&none["not_placed"], &none["not_placed_count"]),
+        (&json!(["nose"]), &json!(1))
+    );
+    assert_eq!(
+        none["warning"],
+        json!({ "code": "PARTS_NOT_PLACED", "message": why })
+    );
+    // Also in a call about other places, and beside what was found.
+    let some = read(&mut path, json!({ "places": ["lid"] }));
+    assert_eq!(some["warning"], none["warning"]);
+    place(&mut path, "post", "post_m", [0.0, 0.0, 4.0]);
+    let hit = read(&mut path, json!({}));
+    assert_eq!(hit["finding_count"], 1);
+    assert_eq!(hit["warning"], none["warning"]);
+
+    // Several, and more than a sentence or a list should hold.
+    let said = |path: &mut CommandPath| {
+        let all = read(path, json!({}));
+        let message = all["warning"]["message"].as_str().unwrap();
+        message.split_once(':').unwrap().0.to_string()
+    };
+    loose(&mut path, &["wing"]);
+    assert_eq!(
+        said(&mut path),
+        "nose and wing have no place yet, so nothing was compared with them"
+    );
+    let more: Vec<String> = (10..32).map(|n| format!("rib_{n}")).collect();
+    loose(
+        &mut path,
+        &more.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        said(&mut path),
+        "nose, rib_10, rib_11, rib_12, rib_13 and 19 more have no place yet, so nothing was \
+         compared with them"
+    );
+    let all = read(&mut path, json!({}));
+    assert_eq!(all["not_placed_count"], 24);
+    assert_eq!(all["not_placed"].as_array().unwrap().len(), 20);
+
+    // Once each stands somewhere, there is nothing more to say.
+    let mut path = project(&kernel);
+    loose(&mut path, &["nose"]);
+    place(&mut path, "nose", "nose", [0.0, 0.0, 200.0]);
+    let all = read(&mut path, json!({}));
+    assert_eq!(all.get("warning"), None);
+    assert_eq!(all.get("not_placed"), None);
 }
 
 #[test]
@@ -568,7 +645,7 @@ fn the_tool_lists_what_collides_with_its_places_and_faces() {
     assert_eq!(
         read(&mut path, json!({})),
         json!({ "findings": [overlap], "finding_count": 1, "touching": touching,
-                "touching_count": 1, "not_compared_count": 0 })
+                "touching_count": 1, "not_compared_count": 0, "not_placed_count": 0 })
     );
     // The clearance of the call, for the places it names.
     let near = read(
@@ -837,5 +914,114 @@ fn a_build_answers_for_what_it_moved_and_not_for_what_it_found() {
     assert!(
         why.unwrap()
             .contains("could not be compared: the worker died")
+    );
+}
+
+/// ACW-221: a build that makes a part without a place says so by itself, once
+/// other parts stand somewhere. One that leaves such a part as it was says
+/// nothing.
+#[test]
+fn a_build_names_the_part_it_made_without_a_place() {
+    let mut path = project(&Kernel::default());
+    loose(&mut path, &["nose"]);
+    place(&mut path, "post", "post_l", [-30.0, 0.0, 3.0]);
+    let size = json!([{ "id": "tall", "kind": "size", "part": "post", "axis": "Z", "min_mm": 1 }]);
+    let of_build = |path: &mut CommandPath| verified(path, size.clone(), Depth::Full).split_off(1);
+    turn(&mut path);
+    agent(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "other", "value": "1 mm" }),
+    );
+    assert_eq!(of_build(&mut path), []);
+
+    agent(&mut path, "create_part", json!({ "part": "wing" }));
+    let said = of_build(&mut path);
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].1, Status::Passed);
+    let why = said[0].2.as_deref().unwrap();
+    // The placed parts were compared for it, and what it did not cause is
+    // no failure.
+    assert!(
+        why.starts_with("as before this build: plate and post_l overlap by "),
+        "{why}"
+    );
+    assert!(
+        why.ends_with(
+            "; nose and wing have no place yet, so nothing was compared with them: whether they \
+             run into another part is not known"
+        ),
+        "{why}"
+    );
+}
+
+/// ACW-221: a plan's own check says as much. Beside nothing else in place,
+/// it has compared nothing, so it does not pass.
+#[test]
+fn verify_names_the_parts_it_left_out() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    loose(&mut path, &["nose"]);
+    let why = "nose has no place yet, so nothing was compared with it: whether it runs into \
+               another part is not known";
+    let all = json!([{ "id": "all", "kind": "no_collisions" }]);
+    let lid = json!([{ "id": "lid", "kind": "no_collisions", "part": "lid" }]);
+    turn(&mut path);
+    stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
+    assert_eq!(
+        verified(&mut path, all.clone(), Depth::Full),
+        [("all".into(), Status::Passed, Some(why.into()))]
+    );
+    assert_eq!(
+        verified(&mut path, lid.clone(), Depth::Full),
+        ["lid", "assembly.collisions"].map(|id| (id.into(), Status::Passed, Some(why.into())))
+    );
+    // Beside a finding, and beside one from before the build.
+    stand(&mut path, "lid", "lid", [0.0, 0.0, 24.0]);
+    for (id, status, said) in verified(&mut path, lid.clone(), Depth::Full) {
+        assert_eq!(status, Status::Failed, "{id}");
+        let said = said.unwrap();
+        assert!(said.starts_with("lid and post_l overlap by "), "{said}");
+        assert!(said.ends_with(&format!("; {why}")), "{said}");
+    }
+
+    // The lid alone stands, and the others do not.
+    let mut path = project(&kernel);
+    turn(&mut path);
+    for (part, at) in [
+        ("plate", "plate"),
+        ("post", "post_l"),
+        ("post", "post_m"),
+        ("post", "post_r"),
+    ] {
+        agent(
+            &mut path,
+            "place_part",
+            json!({ "part": part, "place": at }),
+        );
+    }
+    stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
+    for (plan, held) in [
+        (&all, vec![Status::Unchecked]),
+        // The build's own check holds, and says that it compared nothing.
+        (&lid, vec![Status::Unchecked, Status::Passed]),
+    ] {
+        let alone = verified(&mut path, plan.clone(), Depth::Full);
+        let status: Vec<Status> = alone.iter().map(|(_, status, _)| *status).collect();
+        assert_eq!(status, held);
+        for (id, _, said) in alone {
+            let said = said.unwrap();
+            assert!(
+                said.starts_with("plate and post have no place yet"),
+                "{id}: {said}"
+            );
+        }
+    }
+    // Two of one part are compared with each other, but with no other part.
+    stand(&mut path, "lid", "lid_top", [0.0, 0.0, 90.0]);
+    assert_eq!(verified(&mut path, all, Depth::Full)[0].1, Status::Passed);
+    assert_eq!(
+        verified(&mut path, lid, Depth::Full)[0].1,
+        Status::Unchecked
     );
 }

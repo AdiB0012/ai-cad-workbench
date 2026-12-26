@@ -119,6 +119,7 @@ fn summary() -> Summary {
             "warnings": []
         }),
         outline: json!({ "parts": [{ "part": "plate" }], "parameters": {}, "warnings": [] }),
+        made_for: Some("Bambu Lab P1S, 0.4 mm nozzle, PLA".into()),
     }
 }
 
@@ -527,7 +528,7 @@ fn the_summary_gives_way_to_less_detail_in_a_small_window() {
     let mut chat = with_window(Some(8_192));
     let large = Summary {
         features: json!({ "parts": [{ "features": vec!["a_feature_id"; 600] }] }),
-        outline: summary().outline,
+        ..summary()
     };
     chat.set_summary(Some(large.clone()));
     let (_, request) = chat.send("Hi.", vec![]).unwrap();
@@ -552,10 +553,51 @@ fn the_summary_gives_way_to_less_detail_in_a_small_window() {
     tight.set_summary(Some(Summary {
         features: json!({ "parts": vec!["a_part"; 2_000] }),
         outline: json!({ "parts": vec!["a_part"; 2_000] }),
+        ..summary()
     }));
     let (_, request) = tight.send("Hi.", vec![]).unwrap();
     let opening = text_of(&request.messages[0].parts[0]);
     assert!(opening.contains("get_model_summary"), "{opening}");
+    assert!(opening.starts_with(SET), "{opening}");
+}
+
+/// What every turn starts with while the project has a target (ACW-221).
+const SET: &str = "The project's printer, nozzle and material are set: Bambu Lab P1S, 0.4 mm \
+                   nozzle, PLA. Ask for none of them: the user says so when they want others.\n";
+
+/// ACW-221: the plan of a whole car began with a question about the printer
+/// and the material, and the project had both. The words stand outside the
+/// project's data, in every window, and also when the summary is left out.
+#[test]
+fn a_turn_starts_with_what_is_set_and_needs_no_question() {
+    for window in [None, Some(8_192), Some(32_768), Some(1_000_000)] {
+        for tools in [true, false] {
+            let mut chat = with_window(window);
+            chat.set_abilities(Abilities {
+                tools,
+                context_tokens: window,
+                ..Abilities::default()
+            });
+            let (_, request) = chat.send("Plan a 1:7 F1 car.", vec![]).unwrap();
+            let opening = text_of(&request.messages[0].parts[0]);
+            let rest = opening.strip_prefix(SET).unwrap();
+            assert!(rest.starts_with("The model as it stood"), "{rest}");
+        }
+    }
+    // Only the newest message says it.
+    let mut chat = with_window(None);
+    turn(&mut chat, "Plan a 1:7 F1 car.", 10);
+    let (_, request) = chat.send("With a wing.", vec![]).unwrap();
+    assert_eq!(all_text(&request).matches(SET).count(), 1);
+    // Without a target there is something to ask.
+    let mut open = with_window(None);
+    open.set_summary(Some(Summary {
+        made_for: None,
+        ..summary()
+    }));
+    let (_, request) = open.send("Plan a 1:7 F1 car.", vec![]).unwrap();
+    let opening = text_of(&request.messages[0].parts[0]);
+    assert!(opening.starts_with("The model as it stood"), "{opening}");
 }
 
 #[test]

@@ -468,7 +468,7 @@ fn missing_dimensions_bring_questions_and_the_defaults_a_plan() {
     let parts = &requests[2].messages.last().unwrap().parts;
     assert!(matches!(&parts[0], acw_gateway::Part::ToolResult(r) if !r.is_error));
     assert!(
-        matches!(&parts[1], acw_gateway::Part::Text(t) if t.starts_with("The model as it stood")),
+        matches!(&parts[1], acw_gateway::Part::Text(t) if t.contains("\nThe model as it stood")),
         "{parts:?}"
     );
     let acw_gateway::Part::Text(text) = &parts[2] else {
