@@ -368,25 +368,27 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     return error(id_, REBUILD_FAILED, data["message"], data)
 
 
-# What answers each method but `health` and `shutdown`. Each request may name
-# the folders with the project's imported files as `files_dirs` (F-700).
-METHODS: dict[str, Callable[[Any, Any, Kernel], dict[str, Any]]] = {
-    "rebuild_part": rebuild,
-    "query": measure,
-    "check": printability,
-    "collide": collisions,
-    "export": export,
-    "read_import": look,
-}
-
-
 def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]:
-    """The reply to one of `METHODS`."""
+    """The reply to a request that is no `health` and no `shutdown`. It may
+    name the folders with the project's imported files as `files_dirs`
+    (F-700)."""
+    # Looked up at each request, so a test can put a function of its own in
+    # the place of one here.
+    methods: dict[str, Callable[[Any, Any, Kernel], dict[str, Any]]] = {
+        "rebuild_part": rebuild,
+        "query": measure,
+        "check": printability,
+        "collide": collisions,
+        "export": export,
+        "read_import": look,
+    }
+    if method not in methods:
+        return error(id_, METHOD_NOT_FOUND, f"method not found: {method}")
     try:
         set_files(params.get("files_dirs") if isinstance(params, dict) else None)
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
-    return METHODS[method](id_, params, kernel)
+    return methods[method](id_, params, kernel)
 
 
 def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
@@ -414,13 +416,11 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
         id_, method = message["id"], message["method"]
         if method == "health":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": health(kernel)})
-        elif method in METHODS:
-            frame.write(out, answer(id_, method, message.get("params"), kernel))
         elif method == "shutdown":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
             return 0
         else:
-            frame.write(out, error(id_, METHOD_NOT_FOUND, f"method not found: {method}"))
+            frame.write(out, answer(id_, method, message.get("params"), kernel))
 
 
 def claim_stdout() -> BinaryIO:

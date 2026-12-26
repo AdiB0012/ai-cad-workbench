@@ -60,9 +60,13 @@
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
 
-  /** The parts with something to check. One that only holds a file to design around has no shape and needs none (F-704). */
+  /** What says that a part was not checked: it has no shape, or no printer to check it for. */
+  const NOT_CHECKED: (string | undefined)[] = ['no_shape', 'no_target'];
+  /** The parts with something to check. One that only holds a file to design around is made nowhere, so it needs neither (F-704). */
   const checks = $derived(
-    core.checks.filter(({ part, error }) => error?.code !== 'no_shape' || !core.parts.some((one) => one.id === part && isReference(one))),
+    core.checks.filter(
+      ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && isReference(one)),
+    ),
   );
 
   const showId = (part: string, result: CheckResult) => `checks.show.${part}.${result.check}`;

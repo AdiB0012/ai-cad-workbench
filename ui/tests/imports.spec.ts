@@ -148,6 +148,8 @@ test('an STL file asks for its unit, and one of the real thing comes in at the p
   await expect(page.locator('[data-next-step]')).toHaveCount(0);
   await expect(page.locator('section[data-part="motor_mount"]')).toHaveCount(1);
   await expect(page.locator('section[data-part="reference"]')).toHaveCount(0);
+  await expect(panel(page)).toContainText('Nothing of it is printed or checked.');
+  await expect(panel(page).getByRole('button', { name: 'Mark as printed…' })).toHaveCount(0);
 
   // The project keeps its scale, and what is as large as the real thing follows it.
   const scale = panel(page).getByRole('textbox', { name: 'Scale of the project' });
@@ -160,6 +162,16 @@ test('an STL file asks for its unit, and one of the real thing comes in at the p
   await expect(panel(page)).not.toContainText('A project is 1 : 0.01');
   const sizes = () => page.evaluate(() => window.__acwScene!.boxes().map(({ min, max }) => max.map((v, i) => Math.round(v - min[i]!)).join(' × ')));
   await expect.poll(sizes).toContain('66 × 30 × 66');
+  expect(errors).toEqual([]);
+});
+
+test('a part that only holds a file needs no printer either (F-704)', async ({ page }) => {
+  const { errors } = await start(page, '/projects/no-target');
+  await bring(page, WHEEL);
+  await model(page).getByRole('button', { name: 'Add' }).click();
+  await expect(panel(page).locator('li[data-part="reference"]')).toContainText('Imported');
+  await expect(page.locator('section[data-part="motor_mount"]')).toContainText('made for no printer yet');
+  await expect(page.locator('section[data-part="reference"]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

@@ -298,6 +298,8 @@ export class ViewportScene {
     polygonOffsetUnits: -1,
     transparent: true,
     opacity: 0.55,
+    // What stands inside a see-through body, such as a ghost, shows through its mark too.
+    depthWrite: false,
   });
   /** Selected and picked edges. Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
   private readonly selectedEdges = new LineBasicMaterial({ transparent: true });
