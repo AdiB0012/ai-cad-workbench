@@ -42,6 +42,12 @@ pub enum Why {
     NotAChoice { choices: Vec<String> },
     /// It uses a parameter that has an error itself.
     Upstream { name: String },
+    /// The build plate has no free place for the piece (F-511).
+    PlateFull { plate: u32 },
+    /// The part has no place on an empty plate of its printer, as it lies.
+    FitsNoPlate,
+    /// The build plate is locked.
+    PlateLocked { plate: u32 },
 }
 
 /// What a place takes.

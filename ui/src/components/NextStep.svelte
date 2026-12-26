@@ -6,7 +6,7 @@
   //
   // While the step is to export the part or to print it, and nothing blocks
   // it, the bar offers the button that does it: the part opens in the
-  // user's slicer (F-509).
+  // user's slicer (F-509), and with it all of the plate that shows (F-511).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -15,7 +15,7 @@
   import { lockedBy } from '../lib/menu/design-bar';
   import { partName } from '../lib/names.svelte';
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
-  import { partShown } from '../lib/print-prep';
+  import { partShown, plateShown } from '../lib/print-prep';
   import { openInSlicerText } from '../lib/project-actions';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -25,6 +25,8 @@
   const view = getContext<View>('view');
 
   const part = $derived(partShown(core, view));
+  /** The build plate it lies on, while Print prep shows that. */
+  const plate = $derived(plateShown(core, view));
   const entries = $derived(part ? blockerEntries(part.lifecycle.next.blockers) : []);
   const results = $derived(core.checks.find((c) => c.part === part?.id)?.results ?? []);
 
@@ -113,7 +115,7 @@
   <!-- Inline words with real spaces, so the bar reads as one sentence, also to a screen reader. -->
   <p class="next" data-next-step={part.lifecycle.next.step ?? 'none'}>
     {t('next.label')}
-    <span class="step">{stepText(part.lifecycle.next, t)}</span
+    <span class="step">{plate && part.lifecycle.next.step === 'print_ready' ? t('next.step.itsPlate') : stepText(part.lifecycle.next, t)}</span
     >{#if entries.length > 0}{`, ${t('next.blockedBy')} `}{#each entries as entry, i (i)}{@const id = actionId(part.id, entry)}{#if i > 0}{', '}{/if}{#if id}<span
             class="blocker"
             data-blocker={entry.kind}><ActionButton {id} variant="text">{entryText(entry, results, t)}</ActionButton></span
@@ -121,7 +123,7 @@
   </p>
   {#if forSlicer}
     <span class="does"
-      ><ActionButton id={`slicer.open.${part.id}`} variant="text" tone="secondary">{openInSlicerText(core)}</ActionButton></span
+      ><ActionButton id={plate ? `plate.open.${plate.number}` : `slicer.open.${part.id}`} variant="text" tone="secondary">{openInSlicerText(core)}</ActionButton></span
     >
   {/if}
 {/if}

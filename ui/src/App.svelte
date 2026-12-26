@@ -47,6 +47,8 @@
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import type { ModeId } from './lib/modes';
   import { registerPlanActions, registerPlanRows } from './lib/plan-actions';
+  import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
+  import { pickedPlate, plateNumbered } from './lib/plates';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -74,6 +76,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerPlateActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
   registerPlanActions(actions, coreState, view);
   registerTreeActions(actions, coreState, view);
@@ -101,6 +104,9 @@
 
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // And what each build plate can do, with the rows of its list (F-511).
+  $effect.pre(() => registerPlateRows(actions, coreState, view));
 
   // And the parts Analyze mode lists (F-600).
   $effect.pre(() => registerAnalyzeRows(actions, coreState, view));
@@ -134,6 +140,13 @@
   $effect.pre(() => {
     const shown = partShown(coreState, view)?.id;
     if (shown !== undefined) view.lastPart = shown;
+  });
+  // A part in view that lies elsewhere ends what the user opened: a plate
+  // shows again only when it is asked for (F-511). The form that records a
+  // plate closes with the plate, so its note never reaches another one.
+  $effect.pre(() => {
+    if (view.plate !== null && pickedPlate(coreState, view) === null) view.plate = null;
+    if (view.platePrint !== null && plateNumbered(coreState, view.platePrint.plate) === null) view.platePrint = null;
   });
 
   // The prints of a part show in one panel: beside the assistant in Print
@@ -217,6 +230,10 @@
       view.planOpen = coreState.plan.items.length + coreState.plan.questions.length > 0 && !coreState.firstRun.open;
       view.historyFilter = { part: null, by: 'all' };
       view.recording = null;
+      view.plate = null;
+      view.piece = null;
+      view.platePrint = null;
+      view.plateAnswer = null;
       view.analyzeTool = 'mass';
       view.compared = [null, null];
       view.reviewing = false;

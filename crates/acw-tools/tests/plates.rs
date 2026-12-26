@@ -279,6 +279,58 @@ fn parts_go_on_plates_by_what_they_are_made_for() {
 
 /// What does not fit is said and left out, and the rest is laid out.
 #[test]
+fn a_part_can_join_the_plates_that_are_there() {
+    let parts = [
+        ("bar", 120.0, 5.0),
+        ("wheel", 90.0, 40.0),
+        ("tail_petg", 40.0, 5.0),
+    ];
+    let (mut path, _) = project(&parts);
+    arrange(&mut path, &[("bar", 1), ("tail_petg", 1)]);
+    let before = path.transactions().state().plates().clone();
+    let put = |path: &mut CommandPath, part: &str, count: u32| {
+        let input = json!({ "pieces": [{ "part": part, "count": count }], "keep_plates": true });
+        done(path, "arrange_plates", input)
+    };
+    // Four wheels fit round the bar, and the others lie on one new plate. The
+    // part made for PETG gets none of them.
+    let answer = put(&mut path, "wheel", 6);
+    assert_eq!(answer.measure["left"], json!([]));
+    let on = on_plates(&path);
+    let wheels = |plate: usize| {
+        on[plate]
+            .1
+            .iter()
+            .filter(|p| p.starts_with("wheel"))
+            .count()
+    };
+    assert_eq!(
+        on.iter().map(|(number, _)| *number).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!((wheels(0), wheels(1), wheels(2)), (4, 0, 2), "{on:?}");
+    // What lay there did not move.
+    let after = model(&path).plates();
+    for plate in &before.0 {
+        let now = after.plate(plate.number).unwrap();
+        assert!(plate.pieces.iter().all(|piece| now.pieces.contains(piece)));
+    }
+    assert!(
+        now(&mut path)
+            .iter()
+            .all(|plate| plate.pieces.iter().all(|p| p.in_the_way.is_empty()))
+    );
+    // A locked plate takes nothing, though it has room.
+    done(
+        &mut path,
+        "change_plates",
+        json!({ "lock": { "plate": 2, "locked": true } }),
+    );
+    put(&mut path, "tail_petg", 1);
+    assert_eq!(on_plates(&path)[3], (4, vec!["tail_petg 2".to_owned()]));
+}
+
+#[test]
 fn a_part_too_large_for_the_plate_is_left_over() {
     let (mut path, _) = project(&[
         ("disk", 300.0, 10.0),

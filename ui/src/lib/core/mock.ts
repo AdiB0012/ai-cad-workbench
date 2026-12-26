@@ -269,6 +269,11 @@ function whyOf(message: string): Why | undefined {
   if (value !== undefined) return { kind: 'not_above_zero', value };
   const [, name] = /unknown parameter (\w+)$/.exec(message) ?? /takes a number in mm or an expression, not "(\w+)"$/.exec(message) ?? [];
   if (name !== undefined) return { kind: 'no_parameter', name };
+  const [, full] = /^plate (\d+) has no room for/.exec(message) ?? [];
+  if (full !== undefined) return { kind: 'plate_full', plate: Number(full) };
+  const [, locked] = /^plate (\d+) is locked/.exec(message) ?? [];
+  if (locked !== undefined) return { kind: 'plate_locked', plate: Number(locked) };
+  if (message.endsWith('fits no plate of its printer as it lies')) return { kind: 'fits_no_plate' };
   const [, loop] = /^(\w+) depends on itself$/.exec(message) ?? [];
   return loop === undefined ? undefined : { kind: 'loop', names: [loop, loop] };
 }

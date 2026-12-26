@@ -39,6 +39,7 @@
     analyzeStands,
     ghostOf,
     hiddenKeys,
+    pieceStands,
     piecesOf,
     plateGhost,
     plateStands,
@@ -48,13 +49,15 @@
     type Ghost,
     type Stand,
   } from '../lib/viewport/stands';
-  import type { SelectTarget, Selected, Vec3 } from '../lib/core';
+  import type { PieceId, PieceView, SelectTarget, Selected, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
-  import { askedPrint, partShown, plateOf, whyOffPlate } from '../lib/print-prep';
+  import { movePiece } from '../lib/plate-actions';
+  import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
+  import { askedPrint, partShown, plateOf, plateShown, whyOffPlate } from '../lib/print-prep';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import AnalyzeBar from './AnalyzeBar.svelte';
@@ -65,6 +68,7 @@
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
   import OverhangLegend from './OverhangLegend.svelte';
+  import PlateBar from './PlateBar.svelte';
   import PrintBar from './PrintBar.svelte';
   import SectionHandle from './SectionHandle.svelte';
   import SectionPanel from './SectionPanel.svelte';
@@ -100,7 +104,7 @@
   let shownView = $state<StandardView | null>(null);
   /** Measuring: up to two picked faces or edges, and what the core measured on them (F-109). */
   let measuring = $state(false);
-  let picks = $state<{ at: Hit | CutLineAt; picked: Picked & { place: string | null }; stamp: string }[]>([]);
+  let picks = $state<{ at: Hit | CutLineAt; picked: Picked & { place: string | null; piece: string | null }; stamp: string }[]>([]);
   /** How many of them the scene draws, for tests. */
   let highlighted = $state(0);
   let lines = $state<Line[]>([]);
@@ -128,18 +132,23 @@
   /** How long the plane of a cut rests before what was picked on it is measured again, in ms. */
   const SETTLED_MS = 200;
 
-  /** In Print prep, how the part lies on its plate (F-506, F-801). */
-  const onPlate = $derived(view.mode === 'print' ? plateOf(core.plates, shownPart?.id) : null);
+  /** In Print prep, the plate with several parts that shows (F-511), or `null` where the part shows alone. */
+  const buildPlate = $derived(plateShown(core, view));
+  /** In Print prep, how the part lies on its plate alone (F-506, F-801). */
+  const onPlate = $derived(view.mode === 'print' && !buildPlate ? plateOf(core.plates, shownPart?.id) : null);
+  /** The piece on the plate that is marked: the one a form points at, else the picked one. */
+  const markedPiece = $derived<PieceId | null>(buildPlate ? (view.pointed ?? pickedPiece(core, view, buildPlate)) : null);
   /** The plate the scene draws, with its lengths in words. */
   const drawnPlate = $derived.by(() => {
-    if (!onPlate) return null;
+    const area = buildPlate?.plate ?? onPlate?.plate;
+    if (!area) return null;
     const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 });
-    const [x, y] = onPlate.plate.size_mm.map((length) => t('prep.length', { length: number.format(length) })) as [string, string];
-    return { area: onPlate.plate, lengths: [x, y] as [string, string] };
+    const [x, y] = area.size_mm.map((length) => t('prep.length', { length: number.format(length) })) as [string, string];
+    return { area, lengths: [x, y] as [string, string] };
   });
   /** Why the plate is empty, where the view does not say it already. */
   const offPlate = $derived(
-    view.mode === 'print' && shownPart
+    view.mode === 'print' && shownPart && !buildPlate
       ? whyOffPlate(onPlate, shownPart.made_for, core.meshes.find((m) => m.part === shownPart.id), core.checks.find((c) => c.part === shownPart.id))
       : null,
   );
@@ -158,8 +167,9 @@
     return both && besideBy(...both);
   });
 
-  /** The model's bodies: as modeled, in Assemble mode at the parts' places (F-111), one part on its plate, or what Analyze mode speaks of. */
+  /** The model's bodies: as modeled, in Assemble mode at the parts' places (F-111), one part on its plate or a plate with several, or what Analyze mode speaks of. */
   const stands = $derived.by(() => {
+    if (buildPlate) return pieceStands(core.meshes, buildPlate.pieces);
     if (view.mode === 'print') return plateStands(core.meshes, onPlate);
     if (view.mode === 'analyze') return analyzeStands(subject, core.meshes, core.places, beside);
     return standsOf(view.mode, core.meshes, core.places);
@@ -179,6 +189,11 @@
   /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. So do those Analyze mode speaks of by name. */
   function hiddenParts(): ReadonlySet<string> {
     return hides ? view.hidden : NONE;
+  }
+
+  /** `shown` without the other pieces of a part of which one is picked: four wheels have one name, and only one is meant (F-511). */
+  function meant(shown: Stand[]): Stand[] {
+    return shown.filter(({ piece }) => !piece || markedPiece?.part !== piece.part || samePiece(piece, markedPiece));
   }
 
   /** The part in view whose body in the scene is `key`. */
@@ -206,8 +221,18 @@
 
   /** The inspector shows the part at the place that was clicked, also when its selection stays the same (F-111). */
   function turnTo(at: Hit): void {
-    view.pickedPlace = bodyOf(at.body)?.place ?? null;
+    const body = bodyOf(at.body);
+    view.pickedPlace = body?.place ?? null;
+    if (body?.piece) view.piece = body.piece;
     view.formLast = false;
+  }
+
+  /** Picks a piece on the build plate, which selects its part: what lies there is moved whole (F-511). */
+  function pickPiece({ part, copy }: PieceId): void {
+    view.plate = buildPlate?.number ?? null;
+    view.piece = { part, copy };
+    const already = core.selectedRefs.length === 1 && core.selectedRefs[0]!.part === part && core.selectedRefs[0]!.reference === null;
+    if (!already) void core.selectTarget({ part: { part } }, false);
   }
 
   /** Sets the cut's plane to the face under the canvas point `x`, `y`, or to the axis of a round one (F-109). */
@@ -219,6 +244,11 @@
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
     const at = scene ? (scene.pickCutLine(x, y) ?? scene.pickEdgeOrFace(x, y)) : null;
+    const piece = at && bodyOf(at.body)?.piece;
+    if (piece) {
+      pickPiece(piece);
+      return;
+    }
     const target = at ? targetAt(at) : cutTarget(x, y);
     if (at && target) turnTo(at);
     if (target) {
@@ -274,7 +304,7 @@
   function marks(selection: Selected[]): { faces: FaceAt[]; edges: EdgesBetween[] } {
     const faces: FaceAt[] = [];
     const edges: EdgesBetween[] = [];
-    const shown = shownStands();
+    const shown = meant(shownStands());
     for (const { part, reference } of selection) {
       for (const { key, faces: names } of shown.filter((s) => s.part === part)) {
         const carrying = (name: string) => names.flatMap((own, i) => (own.includes(name) ? [i] : []));
@@ -302,6 +332,7 @@
   const shownAs = (body: Stand) => ({
     part: body.part,
     place: body.place,
+    piece: body.piece ? pieceKey(body.piece) : null,
     unplaced: sceneTogether && body.place === null,
     turned: body.place === null && isTurned(body),
   });
@@ -323,7 +354,9 @@
       return;
     }
     const picked = { ...shownAs(body), ref: refAt(at, body) };
-    picks = [...(picks.length >= 2 ? [] : picks), { at, picked, stamp: stampOf(body, at) }];
+    // Two pieces lie on a plate otherwise than the parts were modeled, so only one of them is measured at a time.
+    const again = picks.length >= 2 || picks.some((pick) => pick.picked.piece !== picked.piece);
+    picks = [...(again ? [] : picks), { at, picked, stamp: stampOf(body, at) }];
   }
 
   /** What the values measured at `at` on `body` rest on: the shape of its whole part, where and how that stands in the view, and where the plane of a cut goes through it, which changes too as the parts come apart. */
@@ -331,6 +364,64 @@
     const cut = 'at' in at ? scene?.planeOf(at, body.place === null) : null;
     const plane = cut && [...cut.at_mm, ...cut.normal_unit].map((c) => c.toFixed(3));
     return JSON.stringify([core.meshes.find((m) => m.part === body.part)?.bodies.map((b) => b.handle), body.pose, shownAs(body), plane]);
+  }
+
+  /**
+   * The piece the user holds on its plate (F-511): its bodies, the point it
+   * was taken hold of, and how far it is from there once it moves.
+   */
+  let drag: { piece: PieceView; plate: number; keys: ReadonlySet<string>; pointer: number; from: Vec3; by: [number, number] | null } | null = null;
+  let dragging = $state(false);
+
+  /**
+   * Takes hold of the piece under the pointer. It hears of the pointer before
+   * the camera's controls do, which then leave this drag alone. A locked
+   * plate and everything beside a piece turn the view as ever.
+   */
+  function takeHold(event: PointerEvent): void {
+    if (event.button !== 0 || !event.isPrimary || !scene || !buildPlate || buildPlate.locked) return;
+    if (measuring || joining || cutting.placing) return;
+    const held = scene.grab(event.offsetX, event.offsetY);
+    const stand = held && bodyOf(held.body);
+    const piece = buildPlate.pieces.find((one) => samePiece(one, stand?.piece ?? null));
+    if (!held || !piece) return;
+    const keys = new Set(shownStands().filter((s) => samePiece(s.piece ?? null, piece)).map((s) => s.key));
+    drag = { piece, plate: buildPlate.number, keys, pointer: event.pointerId, from: held.at, by: null };
+    scene.turnable = false;
+    canvas.setPointerCapture(event.pointerId);
+  }
+
+  /** Draws the held piece under the pointer, at the height it was taken hold of, with its middle over the plate. */
+  function dragTo(event: PointerEvent): void {
+    if (!drag || !scene || event.pointerId !== drag.pointer) return;
+    if (!drag.by && down && Math.hypot(event.offsetX - down.x, event.offsetY - down.y) < 4) return;
+    const at = scene.levelAt(event.offsetX, event.offsetY, drag.from[2]);
+    const size = drawnPlate?.area.size_mm;
+    if (!at || !size) return;
+    const { from, piece } = drag;
+    const along = (i: 0 | 1) => Math.min(size[i], Math.max(0, piece.at_mm[i] + at[i] - from[i])) - piece.at_mm[i];
+    drag.by = [along(0), along(1)];
+    dragging = true;
+    scene.setDragged(drag.keys, [...drag.by, 0]);
+  }
+
+  /** Lets the held piece go, and says whether it was moved. The core puts it at the nearest free place, and it is drawn where it was dropped until then. */
+  function dropIt(): boolean {
+    const held = drag;
+    drag = null;
+    dragging = false;
+    if (scene) scene.turnable = true;
+    if (!held?.by) return false;
+    const [x, y] = held.piece.at_mm;
+    const to: [number, number] = [Math.round((x + held.by[0]) * 10) / 10, Math.round((y + held.by[1]) * 10) / 10];
+    const back = () => scene?.setDragged(NONE, null);
+    pickPiece(held.piece);
+    void movePiece(core, view, held.plate, held.piece, to).then((result) => {
+      const now = (result?.measure.placed as { at_mm: [number, number] } | undefined)?.at_mm;
+      // Back where it was: nothing in the model changed, so no new picture comes.
+      if (!result?.ok || !now || Math.hypot(now[0] - x, now[1] - y) < 1e-6) back();
+    });
+    return true;
   }
 
   /** Whether the viewport waits for a click on a piece of a joint (F-507). */
@@ -398,7 +489,7 @@
     }
     const shown = shownStands();
     const kept = picks.flatMap(({ at, picked }) => {
-      for (const body of shown.filter((s) => s.part === picked.part && s.place === picked.place)) {
+      for (const body of shown.filter((s) => s.part === picked.part && s.place === picked.place && shownAs(s).piece === picked.piece)) {
         if ('at' in at) {
           const face = body.key === at.body ? at : found(picked.ref, body);
           const now = face && 'face' in face ? scene?.cutLineAt({ ...face, at: at.at }) : null;
@@ -697,8 +788,14 @@
     if (more.length > 0) aside = new Set([...aside, ...more]);
   }
 
-  /** The parts the view speaks of: in Print prep the one on the plate. */
-  const spokenOf = $derived(view.mode === 'print' ? core.meshes.filter((m) => m.part === shownPart?.id) : core.meshes);
+  /** The parts the view speaks of: in Print prep those on the plate. */
+  const spokenOf = $derived(
+    buildPlate
+      ? core.meshes.filter((m) => buildPlate.pieces.some(({ part }) => part === m.part))
+      : view.mode === 'print'
+        ? core.meshes.filter((m) => m.part === shownPart?.id)
+        : core.meshes,
+  );
   /** Parts that wait for a rebuild, and parts or bodies the view cannot show, with why. */
   const waiting = $derived(spokenOf.filter((m) => m.state === 'building').length);
   /** Parts of the ghost that wait for a rebuild: the ghost draws them fainter, as their mesh may be out of date. */
@@ -1016,6 +1113,8 @@
       if (opens) framing.open();
       const held = opens ? [] : heldBy(current);
       current.setPlate(plate);
+      // A piece that was dropped is drawn where the core put it from here on.
+      if (drag === null) current.setDragged(NONE, null);
       current.setBodies(sceneBodies(now, loaded.bodies));
       loadedBodies = loaded.bodies;
       inScene = now;
@@ -1201,7 +1300,9 @@
     const selection = pickedRefs;
     const unmarked = measuring || clash !== null;
     // In Analyze mode the picked part shows alone, so nothing has to say which it is.
-    const { faces, edges } = unmarked ? { faces: [], edges: [] } : marks(view.mode === 'analyze' ? selection.filter((s) => s.reference) : selection);
+    const pointed: Selected[] = buildPlate && view.pointed ? [{ part: view.pointed.part, kind: 'part', reference: null }] : [];
+    const chosen = view.mode === 'analyze' ? selection.filter((s) => s.reference) : pointed.length > 0 ? pointed : selection;
+    const { faces, edges } = unmarked ? { faces: [], edges: [] } : marks(chosen);
     // The place whose form is open shows which of a part's places it is (F-111).
     const form = view.layoutForm;
     const place = form?.kind === 'place' ? form.place : null;
@@ -1238,7 +1339,7 @@
         if (keys.size === 0) return;
         current.frameBodies(keys);
         framing.move();
-      } else if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces), focus.card)) {
+      } else if (current.frameFaces(facesNamed(meant(shownStands()), focus.part, focus.faces), focus.card)) {
         view.focus = null;
         framing.move();
       }
@@ -1363,7 +1464,12 @@
     data-zones={drawnPlate?.area.zones.length}
     data-analyze={analyzing ?? undefined}
     data-shows={view.mode === 'analyze' ? subjectKey(subject) : undefined}
+    data-pieces={buildPlate?.pieces.length}
+    data-dragging={dragging || undefined}
     class:measuring={measuring || joining || cutting.placing}
+    class:dragging
+    onpointerdowncapture={takeHold}
+    onpointermove={dragTo}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
       // the menu; a drag of either turns or moves the view.
@@ -1372,6 +1478,7 @@
     onpointerup={(event) => {
       const start = down;
       down = null;
+      if (dropIt()) return;
       if (!start || event.button !== start.button || Math.hypot(event.offsetX - start.x, event.offsetY - start.y) >= 4) {
         return;
       }
@@ -1389,7 +1496,13 @@
         selectAt(event.offsetX, event.offsetY, event.shiftKey);
       }
     }}
-    onpointercancel={() => (down = null)}
+    onpointercancel={() => {
+      down = null;
+      drag = null;
+      dragging = false;
+      scene?.setDragged(NONE, null);
+      if (scene) scene.turnable = true;
+    }}
     onpointerleave={() => (down = null)}
   ></canvas>
   {#if webgl}
@@ -1406,7 +1519,7 @@
       <ViewMenu shown={shownView} smooth={smoothLines} labels={labelled} />
     {/if}
     {#if measuring}
-      <section class="measure" aria-label={t('viewport.measurePanel')}>
+      <section class="measure" class:above={view.mode === 'print'} aria-label={t('viewport.measurePanel')}>
         {#if picks.length === 0}
           <p>{t('viewport.measureHint')}</p>
           {#if cutting.section}<p>{t('viewport.measureCutHint')}</p>{/if}
@@ -1436,41 +1549,44 @@
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
-    {#if hiddenCount > 0 || offPlate || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
-      <ul class="status" role="status" aria-label={t('viewport.status')}>
-        {#if offPlate && shownPart}
-          <li class="hidden" data-off-plate={offPlate}>
-            <span>{t(`prep.off.${offPlate}`, { part: partName(shownPart.id) })}</span>
-            {#if offPlate === 'target' || offPlate === 'unreadable'}
-              <ActionButton id="prep.target" variant="text" tone="secondary" />
-            {:else if offPlate === 'lost'}
-              <ActionButton id="prep.orient" variant="text" tone="secondary" />
-            {/if}
-          </li>
-        {/if}
-        {#if hiddenCount > 0}
-          <li class="hidden">
-            <span>{t('viewport.hidden', { count: hiddenCount })}</span>
-            <ActionButton id="parts.showAll" variant="text" tone="secondary" />
-          </li>
-        {/if}
-        {#if waiting > 0}
-          <li>{t('viewport.building', { count: waiting })}</li>
-        {/if}
-        {#if ghostWaiting > 0}
-          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
-        {/if}
-        {#each notShown as [part, why], i (i)}
-          <li class="not-shown">
-            <span>{t('viewport.notShown', { part: partName(part), reason: why })}</span>
-            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
-          </li>
-        {/each}
-        {#each ghostNotShown as [part, why], i (i)}
-          <li class="not-shown">{t('viewport.notShownPreview', { part: partName(part), reason: why })}</li>
-        {/each}
-      </ul>
-    {/if}
+    <div class="low">
+      {#if hiddenCount > 0 || offPlate || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+        <ul class="status" role="status" aria-label={t('viewport.status')}>
+          {#if offPlate && shownPart}
+            <li class="hidden" data-off-plate={offPlate}>
+              <span>{t(`prep.off.${offPlate}`, { part: partName(shownPart.id) })}</span>
+              {#if offPlate === 'target' || offPlate === 'unreadable'}
+                <ActionButton id="prep.target" variant="text" tone="secondary" />
+              {:else if offPlate === 'lost'}
+                <ActionButton id="prep.orient" variant="text" tone="secondary" />
+              {/if}
+            </li>
+          {/if}
+          {#if hiddenCount > 0}
+            <li class="hidden">
+              <span>{t('viewport.hidden', { count: hiddenCount })}</span>
+              <ActionButton id="parts.showAll" variant="text" tone="secondary" />
+            </li>
+          {/if}
+          {#if waiting > 0}
+            <li>{t('viewport.building', { count: waiting })}</li>
+          {/if}
+          {#if ghostWaiting > 0}
+            <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
+          {/if}
+          {#each notShown as [part, why], i (i)}
+            <li class="not-shown">
+              <span>{t('viewport.notShown', { part: partName(part), reason: why })}</span>
+              {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
+            </li>
+          {/each}
+          {#each ghostNotShown as [part, why], i (i)}
+            <li class="not-shown">{t('viewport.notShownPreview', { part: partName(part), reason: why })}</li>
+          {/each}
+        </ul>
+      {/if}
+      {#if view.mode === 'print' && core.project}<PlateBar />{/if}
+    </div>
   {:else}
     <div class="no-webgl">
       <p role="alert">{t('viewport.noWebgl')}</p>
@@ -1635,6 +1751,9 @@
   canvas.measuring {
     cursor: crosshair;
   }
+  canvas.dragging {
+    cursor: grabbing;
+  }
   /* Below the view menu. */
   .selection {
     position: absolute;
@@ -1688,12 +1807,26 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  /* Above the "made for" line. */
-  .status {
+  /* In Print prep the foot of the view is the plate's bar. */
+  .measure.above {
+    top: 52px;
+    bottom: auto;
+  }
+  /* What stands above the "made for" line: the view's status, and the bar of a build plate. */
+  .low {
     position: absolute;
     left: 12px;
+    right: 12px;
     bottom: 40px;
-    max-width: min(480px, calc(100% - 24px));
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .status {
+    pointer-events: auto;
+    max-width: min(480px, 100%);
     margin: 0;
     padding: 6px 10px;
     list-style: none;

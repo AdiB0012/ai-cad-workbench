@@ -32,6 +32,10 @@ pub struct ArrangePlatesInput {
     /// What to lay out, beside what lies on locked plates. The other plates
     /// are made anew, so a part that is left out leaves them.
     pub pieces: List<PartCount, 0, PARTS>,
+    /// Leaves every plate as it is. The pieces go where a plate has room, and
+    /// the rest go on new ones. False when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_plates: Option<bool>,
 }
 
 impl Validate for ArrangePlatesInput {

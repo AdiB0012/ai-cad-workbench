@@ -133,6 +133,16 @@ function lyingOn(pieces: MockPiece[], laying: Laying): Lying[] {
   });
 }
 
+/** The free place nearest `wish` beside `others`, with the first of `turns` that has one. */
+function freeSpot({ size, reach, plate }: Laid, others: MockPiece[], laying: Laying, wish: Two, turns: number[]): Omit<MockPiece, 'part' | 'copy'> | null {
+  for (const turn of turns) {
+    const free = places({ size: across(size, turn), reach }, plate, lyingOn(others, laying), wish);
+    const at = firstBy(free, ([x, y]) => [Math.hypot(x - wish[0], y - wish[1]), x, y]);
+    if (at) return { x: at[0], y: at[1], turn };
+  }
+  return null;
+}
+
 const freeNumber = (taken: number[]) => {
   let number = 1;
   while (taken.includes(number)) number += 1;
@@ -150,14 +160,25 @@ function kept(plates: MockBuildPlate[]): MockBuildPlate[] {
 const counted = (plates: MockBuildPlate[], laying: Laying) =>
   standing(plates, laying).map(({ number, target, pieces }) => ({ plate: number, target, piece_count: pieces.length }));
 
-/** `arrange_plates`: `pieces` on plates of their own, beside the locked ones. */
-export function mockArrange(input: { pieces: { part: string; count: number }[] }, before: MockBuildPlate[], laying: Laying): Answer {
-  const plates: MockBuildPlate[] = standing(before, laying).filter((plate) => plate.locked);
+/** `arrange_plates`: `pieces` on plates of their own, beside the locked ones, or beside every one with `keep_plates`. */
+export function mockArrange(
+  input: { pieces: { part: string; count: number }[]; keep_plates?: boolean },
+  before: MockBuildPlate[],
+  laying: Laying,
+): Answer {
+  const plates: MockBuildPlate[] = standing(before, laying).filter((plate) => plate.locked || input.keep_plates);
   const left: { part: string; count: number }[] = [];
   const all = input.pieces.flatMap(({ part, count }) => Array.from({ length: count }, () => ({ part, laid: laidOf(laying, part) })));
   const long = ({ laid }: (typeof all)[number]) => Math.max(...(laid?.size ?? [0]));
   const fresh: MockBuildPlate[] = [];
-  for (const { part, laid } of [...all].sort((a, b) => long(b) - long(a))) {
+  const beside = ({ part, laid }: (typeof all)[number]): boolean =>
+    plates.some((plate) => {
+      const suits = laid && !plate.locked && targetOf(laying, plate.pieces[0]!.part) === laid.target;
+      const spot = suits ? freeSpot(laid, plate.pieces, laying, [0, 0], [0, 90]) : null;
+      if (spot) plate.pieces.push({ part, copy: freeCopy(plates, part), ...spot });
+      return spot !== null;
+    });
+  for (const { part, laid } of all.filter((piece) => !beside(piece)).sort((a, b) => long(b) - long(a))) {
     const on = (others: MockPiece[]): MockPiece | null => {
       if (!laid) return null;
       const tried = [0, 90].flatMap((turn) => {
@@ -240,11 +261,8 @@ export function mockChangePlates(input: ChangePlates, before: MockBuildPlate[], 
     const stays = from?.number === plate.number ? was : undefined;
     const wish = at_mm ?? (stays ? ([stays.x, stays.y] as Two) : (laid.plate.size_mm.map((v) => v / 2) as Two));
     const turn = turn_deg ?? was?.turn ?? 0;
-    for (const way of turn_deg === undefined ? [turn, (turn + 90) % 360] : [turn]) {
-      const at = firstBy(places({ size: across(laid.size, way), reach: laid.reach }, laid.plate, lyingOn(plate.pieces, laying), wish), ([x, y]) => [Math.hypot(x - wish[0], y - wish[1]), x, y]);
-      if (at) return { ...id, x: at[0], y: at[1], turn: way };
-    }
-    return null;
+    const at = freeSpot(laid, plate.pieces, laying, wish, turn_deg === undefined ? [turn, (turn + 90) % 360] : [turn]);
+    return at && { ...id, ...at };
   };
   const empty = (number: number): MockBuildPlate => ({ number, locked: false, pieces: [] });
   const suits = (plate: MockBuildPlate) => plate.pieces.length > 0 && targetOf(laying, plate.pieces[0]!.part) === laid.target;

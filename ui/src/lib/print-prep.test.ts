@@ -4,6 +4,7 @@ import type { FitRow, MadeFor, OnPlate, PartChecks, PartMesh, PrintView } from '
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale, t } from './i18n/index.svelte';
+import { registerPlateActions } from './plate-actions';
 import { registerPrintActions, registerPrintRows } from './print-actions';
 import { fitTable, needOf, partOnPlate, partShown, plateOf, printGroups, printRecords, rowNote, rowStatus, standingOf, standingText, whyOffPlate } from './print-prep';
 import { View } from './view.svelte';
@@ -17,6 +18,7 @@ async function open(project: string) {
   const actions = new Actions();
   const view = new View();
   registerPrintActions(actions, state, view);
+  registerPlateActions(actions, state, view);
   registerPrintRows(actions, state, view);
   return {
     core,
@@ -34,6 +36,7 @@ const print = (what: Partial<PrintView> = {}): PrintView => ({
   version: '428728d9',
   at: '2026-12-22T10:00:00Z',
   result: 'ok',
+  pieces: null,
   note: null,
   target: 'default',
   printed_with: null,
@@ -199,7 +202,8 @@ describe('the actions of Print prep (NF-20)', () => {
     view.mode = 'print';
     const why = (id: string) => (actions.isEnabled(id) ? null : actions.get(id).why?.());
     expect(why('prep.split')).toBe('prep.splitLater');
-    expect(why('prep.plate')).toBe('prep.plateLater');
+    // The only part with its checks passed is printed already.
+    expect(why('prep.plate')).toBe('plates.whyNothing');
     expect(why('prep.orient')).toBeNull();
     expect(why('prep.report')).toBeNull();
     await state.selectTarget({ part: { part: 'motor_mount' } }, false);

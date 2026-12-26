@@ -36,6 +36,9 @@ export function whyText(why: Why): string {
       return t('refused.loop', { names: why.names.join(' → ') });
     case 'not_a_choice':
       return t('refused.not_a_choice', { choices: why.choices.join(', ') });
+    case 'plate_full':
+    case 'plate_locked':
+      return t(`refused.${why.kind}`, { plate: why.plate });
     case 'bad_arguments':
       return t('refused.bad_arguments', { function: why.function });
     default:

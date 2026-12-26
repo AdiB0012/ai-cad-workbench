@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::plates::{BuildPlate, MAX_PIECES, MAX_PLATES, Piece, PieceId};
-use acw_core::{ChangeSet, Plates, ProjectState};
+use acw_core::{ChangeSet, Plates, ProjectState, Why};
 use acw_print::Target;
 use acw_print::packing::{Lying, Piece as Laid};
 
@@ -95,17 +95,88 @@ fn laying(gate: &mut Gate, model: &ProjectState, part: &str) -> Result<Laying, T
     })
 }
 
+/// The target the pieces on `plate` are made for, or `None` for an empty one.
+fn made_for<'a>(model: &'a ProjectState, plate: &BuildPlate) -> Option<&'a str> {
+    model.target_of(&plate.pieces.first()?.part)
+}
+
+/// What lies on `plate`, for a piece that is to lie beside it.
+fn others_on(gate: &mut Gate, model: &ProjectState, plate: &BuildPlate) -> Vec<Lying> {
+    let mut others = Vec::new();
+    for piece in &plate.pieces {
+        // One whose part does not rebuild takes no room.
+        if let Ok(Some(footprint)) = gate.footprint(model, &piece.part, Run::All) {
+            others.push(lying(piece, &footprint));
+        }
+    }
+    others
+}
+
+impl Laying {
+    /// The free place nearest `wish` beside `others`, with the first of
+    /// `turns` that has one.
+    fn free(&self, others: &[Lying], wish: [f64; 2], turns: &[u16]) -> Option<([f64; 2], u16)> {
+        let usable = &self.target.printer.usable;
+        turns.iter().find_map(|turn| {
+            let laid = self.footprint.laid(turn % 180 == 90);
+            Some((usable.nearest_free(&laid, others, wish)?, *turn))
+        })
+    }
+
+    /// The middle of the plate.
+    fn middle(&self) -> [f64; 2] {
+        let usable = &self.target.printer.usable;
+        [usable.x_mm / 2.0, usable.y_mm / 2.0]
+    }
+}
+
+/// Puts pieces of `part` on the plates of `plates` that have room, up to
+/// `count` of them, and says how many found none. They go as near to the
+/// front-left corner as there is room, so that they leave room in one piece.
+fn beside(
+    gate: &mut Gate,
+    model: &ProjectState,
+    plates: &mut Plates,
+    (part, count): (&str, u32),
+    laying: &Laying,
+) -> u32 {
+    let mut open = count;
+    for at in 0..plates.0.len() {
+        let plate = &plates.0[at];
+        if plate.locked || made_for(model, plate) != Some(laying.target_name.as_str()) {
+            continue;
+        }
+        while open > 0 {
+            let others = others_on(gate, model, &plates.0[at]);
+            let Some((spot, turn_deg)) = laying.free(&others, [0.0; 2], &[0, 90]) else {
+                break;
+            };
+            let copy = plates.free_copy(part);
+            plates.0[at].pieces.push(Piece {
+                part: part.to_owned(),
+                copy,
+                x_mm: spot[0],
+                y_mm: spot[1],
+                turn_deg,
+            });
+            open -= 1;
+        }
+    }
+    open
+}
+
 /// `arrange_plates@1` on `model`.
 pub fn arrange(
     gate: &mut Gate,
     model: &ProjectState,
     input: &ArrangePlatesInput,
 ) -> Result<Outcome, ToolError> {
+    let keep = input.keep_plates.unwrap_or(false);
     let mut plates = current(model);
-    plates.0.retain(|plate| plate.locked);
-    let locked: usize = plates.0.iter().map(|plate| plate.pieces.len()).sum();
+    plates.0.retain(|plate| keep || plate.locked);
+    let kept: usize = plates.0.iter().map(|plate| plate.pieces.len()).sum();
     let asked: usize = input.pieces.iter().map(|piece| piece.count as usize).sum();
-    if locked + asked > MAX_PIECES {
+    if kept + asked > MAX_PIECES {
         return Err(ToolError::new(
             ErrorCode::LimitExceeded,
             format!("at most {MAX_PIECES} pieces lie on plates"),
@@ -124,9 +195,11 @@ pub fn arrange(
             });
             continue;
         }
+        let piece = (part.as_str(), *count);
+        let count = beside(gate, model, &mut plates, piece, &laying);
         let laid = laying.footprint.laid(false);
         let of_target = pieces.entry(laying.target_name.clone()).or_default();
-        of_target.extend((0..*count).map(|_| (part.as_str(), laid)));
+        of_target.extend((0..count).map(|_| (part.as_str(), laid)));
         if !targets.iter().any(|(name, _)| *name == laying.target_name) {
             targets.push((laying.target_name, laying.target));
         }
@@ -253,10 +326,19 @@ fn on_no_plate(field: &str, id: &PieceId) -> ToolError {
     ToolError::invalid(field, message).in_part(&id.part)
 }
 
+/// `error` with its reason as data, for the window to word (NF-19).
+fn because(mut error: ToolError, why: Why) -> ToolError {
+    error.why = Some(why);
+    error
+}
+
 fn unlocked(field: &str, plate: &BuildPlate) -> Result<(), ToolError> {
     if plate.locked {
         let message = format!("plate {} is locked; unlock it first", plate.number);
-        return Err(ToolError::invalid(field, message));
+        let why = Why::PlateLocked {
+            plate: plate.number,
+        };
+        return Err(because(ToolError::invalid(field, message), why));
     }
     Ok(())
 }
@@ -271,11 +353,8 @@ fn put(
     let part = place.part.as_str();
     let laying = laying(gate, model, part)?;
     let nowhere = || {
-        ToolError::invalid(
-            "place.part",
-            format!("{part} fits no plate of its printer as it lies"),
-        )
-        .in_part(part)
+        let message = format!("{part} fits no plate of its printer as it lies");
+        because(ToolError::invalid("place.part", message), Why::FitsNoPlate).in_part(part)
     };
     if too_tall(&laying.target, &laying.footprint) {
         return Err(nowhere());
@@ -294,39 +373,22 @@ fn put(
     }
     let from = before.as_ref().map(|(plate, _)| plate.number);
     let plates = plates.without(|piece| piece.is(&id));
-    let usable = &laying.target.printer.usable;
-    let middle = [usable.x_mm / 2.0, usable.y_mm / 2.0];
-    // The place on the plate `number`, turned as asked, or as it was. A piece
-    // that finds no room as it is may be turned, unless the call says how.
-    let mut on = |plate: &BuildPlate| -> Result<Option<([f64; 2], u16)>, ToolError> {
+    // The place on a plate, turned as asked, or as it was. A piece that finds
+    // no room as it is may be turned, unless the call says how.
+    let mut on = |plate: &BuildPlate| -> Option<([f64; 2], u16)> {
         let was = before.as_ref().map(|(_, piece)| piece);
         let stays = was.filter(|_| from == Some(plate.number));
         let wish = place
             .at_mm
             .or_else(|| stays.map(|piece| [piece.x_mm, piece.y_mm]))
-            .unwrap_or(middle);
-        let mut others: Vec<Lying> = Vec::new();
-        for piece in &plate.pieces {
-            // One whose part does not rebuild takes no room.
-            if let Ok(Some(footprint)) = gate.footprint(model, &piece.part, Run::All) {
-                others.push(lying(piece, &footprint));
-            }
-        }
-        let turn = place.turn_deg.or(was.map(|piece| piece.turn_deg));
-        let turns = match (place.turn_deg, turn.unwrap_or(0)) {
+            .unwrap_or_else(|| laying.middle());
+        let turns = match (place.turn_deg, was.map_or(0, |piece| piece.turn_deg)) {
             (Some(turn), _) => vec![turn],
             (None, turn) => vec![turn, (turn + 90) % 360],
         };
-        Ok(turns.into_iter().find_map(|turn| {
-            let laid = laying.footprint.laid(turn % 180 == 90);
-            let at = usable.nearest_free(&laid, &others, wish)?;
-            Some((at, turn))
-        }))
+        laying.free(&others_on(gate, model, plate), wish, &turns)
     };
-    let made_for = |plate: &BuildPlate| {
-        let piece = plate.pieces.first();
-        piece.and_then(|piece| model.target_of(&piece.part)) == Some(laying.target_name.as_str())
-    };
+    let suits = |plate: &BuildPlate| made_for(model, plate) == Some(laying.target_name.as_str());
     let new = |number: u32| BuildPlate {
         number,
         locked: false,
@@ -338,35 +400,31 @@ fn put(
         Some(number) => {
             let plate = plates.plate(number).cloned().unwrap_or_else(|| new(number));
             unlocked("place.plate", &plate)?;
-            if !plate.pieces.is_empty() && !made_for(&plate) {
+            if !plate.pieces.is_empty() && !suits(&plate) {
                 return Err(ToolError::invalid(
                     "place.plate",
                     format!("plate {number} is made for another printer or material than {part}"),
                 )
                 .in_part(part));
             }
-            let spot = on(&plate)?.ok_or_else(|| {
+            let spot = on(&plate).ok_or_else(|| {
                 if plate.pieces.is_empty() {
                     return nowhere();
                 }
                 let message = format!("plate {number} has no room for {part}");
-                ToolError::invalid("place.plate", message).in_part(part)
+                let full = Why::PlateFull { plate: number };
+                because(ToolError::invalid("place.plate", message), full).in_part(part)
             })?;
             (number, spot)
         }
         None => {
-            let mut found = None;
-            for plate in plates.0.iter().filter(|p| !p.locked && made_for(p)) {
-                if let Some(spot) = on(plate)? {
-                    found = Some((plate.number, spot));
-                    break;
-                }
-            }
+            let mut open = plates.0.iter().filter(|p| !p.locked && suits(p));
+            let found = open.find_map(|plate| Some((plate.number, on(plate)?)));
             match found {
                 Some(found) => found,
                 None => {
                     let number = plates.free_number();
-                    (number, on(&new(number))?.ok_or_else(nowhere)?)
+                    (number, on(&new(number)).ok_or_else(nowhere)?)
                 }
             }
         }

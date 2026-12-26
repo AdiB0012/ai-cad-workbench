@@ -6209,6 +6209,10 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "keep_plates": {
+            "description": "Leaves every plate as it is. The pieces go where a plate has room, and\nthe rest go on new ones. False when left out.",
+            "type": "boolean"
+          },
           "pieces": {
             "description": "What to lay out, beside what lies on locked plates. The other plates\nare made anew, so a part that is left out leaves them.",
             "items": {

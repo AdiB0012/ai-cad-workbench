@@ -45,8 +45,8 @@ describe('the history list', () => {
     const all: [HistoryEntry, string, string][] = [
       [entry(1, { label: 'Set base_t = 5 mm' }), 'Set base_t = 5 mm', ''],
       [entry(1), 'Change', ''],
-      [entry(1, { label: 'Mark Lid as printed' }, { kind: 'print', result: 'failed', note: 'It bent', version: '1f' }), 'Print failed', 'It bent'],
-      [entry(1, {}, { kind: 'print', result: 'ok', note: null, version: '1f' }), 'Printed', ''],
+      [entry(1, { label: 'Mark Lid as printed' }, { kind: 'print', result: 'failed', note: 'It bent', version: '1f', pieces: null }), 'Print failed', 'It bent'],
+      [entry(1, {}, { kind: 'print', result: 'ok', note: null, version: '1f', pieces: null }), 'Printed', ''],
       [entry(1, {}, { ...exported, format: 'step', file: 'exports/Lid.step' }), 'Exported as STEP', 'Lid.step'],
       [entry(1, {}, exported), 'Exported for the slicer', 'Motor mount-1f0c55d2-print.3mf'],
       [entry(1, {}, { ...exported, slicer: 'Bambu Studio', file: null }), 'Opened in Bambu Studio', ''],

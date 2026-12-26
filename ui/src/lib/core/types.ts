@@ -2794,7 +2794,8 @@ export type Why =
   | { kind: 'loop'; names: string[] }
   | { kind: 'not_a_choice'; choices: string[] }
   | { kind: 'bad_arguments'; function: string }
-  | { kind: 'not_readable' | 'mixed_units' | 'no_number' };
+  | { kind: 'plate_full' | 'plate_locked'; plate: number }
+  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'fits_no_plate' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
 export interface EditResult {

@@ -1,2 +1,131 @@
-// Build plates with several parts (F-511).
+// Build plates with several parts (F-511, docs/architecture.md, "Several
+// parts on one plate"): which plate the user opened, which piece on it they
+// picked, and how the window words a plate. The core says what lies where,
+// what is in its way and how many pieces are still to print; this file only
+// sorts and words it. Names show as text (F-810).
+import type { BuildPlateView, PartPieces, PieceId, PieceView, PlateSlicing, ToolWarning } from './core';
+import type { CoreState } from './core-state.svelte';
+import { listed } from './fits';
+import { t } from './i18n/index.svelte';
+import { partName } from './names.svelte';
+import type { View } from './view.svelte';
+
+/** Names a plate where a part's id could stand too, such as in what is being exported. No id holds a colon. */
 export const plateKey = (plate: number): string => `plate:${plate}`;
+
+/** Names a piece among all of them, such as for its body in the scene. */
+export const pieceKey = ({ part, copy }: PieceId): string => `${part}|${copy}`;
+
+export const samePiece = (a: PieceId | null, b: PieceId | null): boolean => a !== null && b !== null && pieceKey(a) === pieceKey(b);
+
+/** Whether a piece of `part` lies on `plate`. */
+export const holds = (plate: BuildPlateView, part: string): boolean => plate.pieces.some((piece) => piece.part === part);
+
+/** Each part on `plate` once, in the plate's order, with how often it lies there. */
+export function partsOn({ pieces }: BuildPlateView): { part: string; count: number }[] {
+  const parts = [...new Set(pieces.map((piece) => piece.part))];
+  return parts.map((part) => ({ part, count: pieces.filter((piece) => piece.part === part).length }));
+}
+
+/** The plate with the number `number`. */
+export function plateNumbered(core: CoreState, number: number | null): BuildPlateView | null {
+  return core.buildPlates.plates.find((plate) => plate.number === number) ?? null;
+}
+
+/** The plate the user opened by its number, unless a part in view lies elsewhere. */
+export function pickedPlate(core: CoreState, view: View): BuildPlateView | null {
+  const plate = plateNumbered(core, view.plate);
+  if (!plate) return null;
+  const inView = core.partInView;
+  return inView === null || holds(plate, inView.id) ? plate : null;
+}
+
+/** The first plate with a piece of `part`. */
+export function plateHolding(core: CoreState, part: string): BuildPlateView | null {
+  return core.buildPlates.plates.find((plate) => holds(plate, part)) ?? null;
+}
+
+/** The piece on `plate` that its bar acts on: the one clicked, else the first of the part in view. */
+export function pickedPiece(core: CoreState, view: View, plate: BuildPlateView | null): PieceView | null {
+  const part = core.partInView?.id;
+  const own = plate?.pieces.filter((piece) => piece.part === part) ?? [];
+  return own.find((piece) => samePiece(piece, view.piece)) ?? own[0] ?? null;
+}
+
+/** How many pieces of `part` there are to print, or `null` for a part that is made for nothing. */
+export function piecesOf(core: CoreState, part: string): PartPieces | null {
+  return core.buildPlates.parts.find((pieces) => pieces.part === part) ?? null;
+}
+
+/** How many pieces of a part neither came out of the printer nor lie on a plate. */
+export function openPieces({ needed, printed, on_plates }: PartPieces): number {
+  return Math.max(0, needed - printed - on_plates);
+}
+
+/** Whether all that is left to print of `part` lies on plates: their list has the part then. */
+export function allOnPlates(core: CoreState, part: string): boolean {
+  const pieces = piecesOf(core, part);
+  return pieces !== null && pieces.on_plates > 0 && openPieces(pieces) === 0;
+}
+
+/** The lowest number no plate has. */
+export function freePlate(core: CoreState): number {
+  const taken = new Set(core.buildPlates.plates.map(({ number }) => number));
+  let number = 1;
+  while (taken.has(number)) number += 1;
+  return number;
+}
+
+/** The other plates a piece on `plate` may move to: made for the same printer and material, and not locked. */
+export function platesBeside(core: CoreState, plate: BuildPlateView): BuildPlateView[] {
+  const made = JSON.stringify(plate.target);
+  return core.buildPlates.plates.filter((other) => other.number !== plate.number && !other.locked && JSON.stringify(other.target) === made);
+}
+
+/** A piece by its part's name, with its number where there is more than one. */
+export function pieceName({ part, copy }: PieceId, core: CoreState): string {
+  const pieces = piecesOf(core, part);
+  const several = pieces !== null && Math.max(pieces.needed, pieces.on_plates) > 1;
+  return several ? t('plates.piece', { part: partName(part), copy }) : partName(part);
+}
+
+/** "1 piece" or "5 pieces". */
+export function pieceCount(count: number): string {
+  return count === 1 ? t('plates.onePiece') : t('plates.pieces', { count });
+}
+
+/** One thing that is wrong on a plate, in words. `stops` tells what keeps it from printing from what the user may leave. */
+export interface PlateNote {
+  text: string;
+  stops: boolean;
+}
+
+/** What is wrong on `plate`, each pair of pieces once. */
+export function plateNotes(plate: BuildPlateView, core: CoreState): PlateNote[] {
+  const notes = new Map<string, PlateNote>();
+  for (const piece of plate.pieces) {
+    const name = pieceName(piece, core);
+    if (piece.pose === null && plate.printable === false) notes.set(piece.part, { text: t('plates.way.nothing', { part: partName(piece.part) }), stops: true });
+    for (const { what, piece: other } of piece.in_the_way) {
+      const pair = other ? [pieceKey(piece), pieceKey(other)].sort().join(' ') : pieceKey(piece);
+      const key = `${what} ${pair}`;
+      if (notes.has(key)) continue;
+      notes.set(key, { text: t(`plates.way.${what}`, { piece: name, other: other ? pieceName(other, core) : '' }), stops: what !== 'too_near' });
+    }
+  }
+  return [...notes.values()].sort((a, b) => Number(b.stops) - Number(a.stops));
+}
+
+/** The parts `arrange_plates` found no plate for. */
+export function leftOver(measure: Record<string, unknown>): string | null {
+  const left = Array.isArray(measure.left) ? (measure.left as { part: string }[]) : [];
+  return left.length === 0 ? null : t('plates.left', { parts: listed(left.map(({ part }) => partName(part))) });
+}
+
+/** Whether the pieces on an exported plate lie nearer to each other than a slicer puts them. */
+export const piecesTooNear = (warnings: ToolWarning[]): ToolWarning | null => warnings.find(({ code }) => code === 'PIECES_TOO_NEAR') ?? null;
+
+/** What the slicer says of `plate`. */
+export function plateSlicing(core: CoreState, plate: number): PlateSlicing | null {
+  return core.slicing.plates.find((row) => row.plate === plate) ?? null;
+}

@@ -21,6 +21,7 @@ const EMPTY: Slices = {
   places: [],
   collisions: NO_COLLISIONS,
   plates: [],
+  build_plates: { plates: [], parts: [], to_arrange: [] },
   plan: { items: [], questions: [], next: [], unplanned: [] },
   decisions: [],
   history: { undo: [], redo: [], stamp: 0, reading: false },
