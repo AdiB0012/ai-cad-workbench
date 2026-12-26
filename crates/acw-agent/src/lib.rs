@@ -3463,7 +3463,13 @@ const PROPOSE_DECISION: &str = "propose_decision";
 /// The tools a small window goes without in Clarify and Plan: it holds no
 /// project plan of some use (F-901), and what the user decided they add in
 /// the project panel there (F-212). The turn starts with it all the same.
-const FOR_LARGE: [&str; 2] = [PROPOSE_PROJECT_PLAN, PROPOSE_DECISION];
+/// Why a value is what it is stands in the window without a model (F-208).
+const FOR_LARGE: [&str; 4] = [
+    PROPOSE_PROJECT_PLAN,
+    PROPOSE_DECISION,
+    toolbox::EXPLAINING[0],
+    toolbox::EXPLAINING[1],
+];
 
 /// What a call does to the model: the tool and its input, without the reason
 /// for it. The model words that anew each time, also for the same change.

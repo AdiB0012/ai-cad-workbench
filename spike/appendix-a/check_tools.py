@@ -94,6 +94,9 @@ COUNT_NAMES = re.compile(
     r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength)$"
     r"|_count$"
 )
+# Numbers that have no unit in their name. `value_resolved` stands beside its
+# unit, and `times` is how often a term counts in a number (F-208).
+BARE_NUMBERS = {"value_resolved", "times"}
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
 # Fields that would carry a joint's clearance, or the size of its female end
@@ -121,7 +124,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 60
+FULL_COUNT = 62
 
 
 def load() -> dict[str, Any]:
@@ -317,7 +320,7 @@ def unit_names(
         here = f"{path}/{name}" if path else name
         k = kinds(sub, defs)
         has_unit = bool(UNIT_SUFFIX.search(name))
-        if {"number", "array of number"} & k and not has_unit and name != "value_resolved":
+        if {"number", "array of number"} & k and not has_unit and name not in BARE_NUMBERS:
             found.append(f"{here} is a number without a unit in its name")
         elif {"integer", "array of integer"} & k and not has_unit and not COUNT_NAMES.search(name):
             found.append(f"{here} is an integer, so a count, but its name does not say so")

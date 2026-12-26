@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.59: full definitions of the 53 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan and set_decisions, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.60: full definitions of the 55 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan and set_decisions, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -962,6 +962,462 @@
               ]
             }
           ]
+        }
+      }
+    },
+    {
+      "name": "explain_value",
+      "version": 1,
+      "group": "query",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question.",
+      "requirements": [
+        "F-208",
+        "F-207",
+        "F-501"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "description": "Its limit.",
+            "enum": [
+              "overhang",
+              "horizontal_hole",
+              "bridge",
+              "island",
+              "trapped_volume",
+              "min_wall",
+              "smallest_feature",
+              "text_size",
+              "sharp_corner",
+              "build_volume"
+            ],
+            "type": "string"
+          },
+          "feature": {
+            "$ref": "#/$defs/id"
+          },
+          "field": {
+            "description": "Such as distance_mm, or diameter_mm of an insert's hole. Default: every number the app worked out.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "parameter": {
+            "$ref": "#/$defs/id",
+            "description": "Alone."
+          },
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "With feature or check."
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "Every record behind a value. What does not apply is left out.",
+        "properties": {
+          "calibrated": {
+            "description": "False: the fit is a published default, not the user's own print.",
+            "type": "boolean"
+          },
+          "corrected": {
+            "description": "The user's own print corrected this feature alone.",
+            "type": "boolean"
+          },
+          "fit_source": {
+            "type": "string"
+          },
+          "fits": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A row of the fit table, as the number uses it.",
+              "properties": {
+                "at_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "per_side_mm": {
+                  "description": "What the hole takes from it: the hole shrink depends on the size.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "sources": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "table_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "value": {
+                  "description": "press, sliding, loose or hole_shrink.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "table_mm",
+                "per_side_mm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hook": {
+            "additionalProperties": false,
+            "description": "How far a snap fit's arm bends.",
+            "properties": {
+              "repeated": {
+                "description": "It is made to be opened again and again.",
+                "type": "boolean"
+              },
+              "strain_pct": {
+                "description": "The strain at its root, which decides its thickness.",
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "strain_pct",
+              "repeated"
+            ],
+            "type": "object"
+          },
+          "made_for": {
+            "description": "The printer, the nozzle and the material the numbers are for.",
+            "type": "string"
+          },
+          "numbers": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A number the rules engine worked out, in the unit its name ends with.",
+              "properties": {
+                "from": {
+                  "description": "What adds up to it.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One term of a number: `times` the value of `what`, in the number's unit.",
+                    "properties": {
+                      "sources": {
+                        "description": "Where it was published.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "times": {
+                        "description": "1 when left out.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "value_resolved": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "what": {
+                        "description": "Such as insert_hole, thread, hole_shrink or nozzle.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "what",
+                      "value_resolved"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "value_resolved": {
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "value_resolved"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "parameters": {
+            "description": "The parameters the value follows, the nearest first.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A parameter a value follows.",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "additionalProperties": false,
+                  "description": "Why something was made, as it was written down (F-207).",
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "oneOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "ai",
+                            "script"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "const": "program",
+                          "description": "Another program, through the MCP server.",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "by",
+                    "at"
+                  ],
+                  "type": "object"
+                },
+                "set_by": {
+                  "additionalProperties": false,
+                  "description": "Who set a value, and when.",
+                  "properties": {
+                    "at": {
+                      "description": "RFC 3339, in UTC.",
+                      "type": "string"
+                    },
+                    "by": {
+                      "oneOf": [
+                        {
+                          "enum": [
+                            "user",
+                            "ai",
+                            "script"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "const": "program",
+                          "description": "Another program, through the MCP server.",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "made_parameter": {
+                      "description": "The step made a number that was there into a parameter.",
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "description": "The reason given for the step.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "at"
+                  ],
+                  "type": "object"
+                },
+                "unit": {
+                  "description": "The unit a parameter resolves to: a length, an angle or a plain number.",
+                  "enum": [
+                    "mm",
+                    "deg",
+                    "1"
+                  ],
+                  "type": "string"
+                },
+                "value_resolved": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "written": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "written"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "additionalProperties": false,
+            "description": "Why the feature or the parameter exists.",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "by": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "user",
+                      "ai",
+                      "script"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "const": "program",
+                    "description": "Another program, through the MCP server.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "by",
+              "at"
+            ],
+            "type": "object"
+          },
+          "rule": {
+            "description": "The rule that worked the numbers out, such as heat_insert.",
+            "type": "string"
+          },
+          "set_by": {
+            "additionalProperties": false,
+            "description": "Left out when the project's history does not tell.",
+            "properties": {
+              "at": {
+                "description": "RFC 3339, in UTC.",
+                "type": "string"
+              },
+              "by": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "user",
+                      "ai",
+                      "script"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "const": "program",
+                    "description": "Another program, through the MCP server.",
+                    "type": "string"
+                  }
+                ]
+              },
+              "made_parameter": {
+                "description": "The step made a number that was there into a parameter.",
+                "type": "boolean"
+              },
+              "reason": {
+                "description": "The reason given for the step.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "by",
+              "at"
+            ],
+            "type": "object"
+          },
+          "standard_part": {
+            "type": "string"
+          },
+          "unit": {
+            "description": "The unit a parameter resolves to: a length, an angle or a plain number.",
+            "enum": [
+              "mm",
+              "deg",
+              "1"
+            ],
+            "type": "string"
+          },
+          "value_resolved": {
+            "format": "double",
+            "type": "number"
+          },
+          "written": {
+            "description": "The value as the model holds it, such as `plate_t - 2 mm`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "feature": "insert_1",
+          "field": "diameter_mm",
+          "part": "lid"
+        },
+        "measure": {
+          "calibrated": false,
+          "fit_source": "default:bambu-lab-p1s/pla",
+          "fits": [
+            {
+              "at_mm": 4.0,
+              "per_side_mm": 0.202,
+              "sources": [
+                "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values"
+              ],
+              "table_mm": 0.186,
+              "value": "hole_shrink"
+            }
+          ],
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "numbers": [
+            {
+              "from": [
+                {
+                  "sources": [
+                    "CNC Kitchen's drawing of its inserts and their holes, on Prusa Research's product pages"
+                  ],
+                  "value_resolved": 4.0,
+                  "what": "insert_hole"
+                },
+                {
+                  "times": 2.0,
+                  "value_resolved": 0.202,
+                  "what": "hole_shrink"
+                }
+              ],
+              "name": "diameter_mm",
+              "value_resolved": 4.404
+            }
+          ],
+          "reason": {
+            "at": "2026-12-26T10:12:00Z",
+            "by": "ai",
+            "text": "Holds the cover with an M3 screw"
+          },
+          "rule": "heat_insert",
+          "set_by": {
+            "at": "2026-12-26T10:12:00Z",
+            "by": "ai"
+          },
+          "standard_part": "M3x5.7"
         }
       }
     },
@@ -8019,6 +8475,226 @@
       }
     },
     {
+      "name": "get_fit",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501).",
+      "requirements": [
+        "F-501",
+        "F-503",
+        "F-208"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "fit": {
+            "description": "In place of kind and size.",
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "clearance",
+              "heat_insert",
+              "tapped",
+              "captive_nut",
+              "bearing_seat"
+            ],
+            "type": "string"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "size": {
+            "description": "A screw or bearing size, such as M3 or 623",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "calibrated": {
+            "description": "False: a published default, not the user's own print.",
+            "type": "boolean"
+          },
+          "fit_source": {
+            "type": "string"
+          },
+          "fits": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A row of the fit table, as the number uses it.",
+              "properties": {
+                "at_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "per_side_mm": {
+                  "description": "What the hole takes from it: the hole shrink depends on the size.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "sources": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "table_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "value": {
+                  "description": "press, sliding, loose or hole_shrink.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value",
+                "table_mm",
+                "per_side_mm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "made_for": {
+            "description": "The printer, the nozzle and the material the fit is for.",
+            "type": "string"
+          },
+          "numbers": {
+            "description": "The hole's own numbers. None for a fit class.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A number the rules engine worked out, in the unit its name ends with.",
+              "properties": {
+                "from": {
+                  "description": "What adds up to it.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One term of a number: `times` the value of `what`, in the number's unit.",
+                    "properties": {
+                      "sources": {
+                        "description": "Where it was published.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "times": {
+                        "description": "1 when left out.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "value_resolved": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "what": {
+                        "description": "Such as insert_hole, thread, hole_shrink or nozzle.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "what",
+                      "value_resolved"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "value_resolved": {
+                  "format": "double",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "name",
+                "value_resolved"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "standard_part": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "made_for",
+          "fits",
+          "fit_source",
+          "calibrated"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "kind": "clearance",
+          "part": "lid",
+          "size": "M3"
+        },
+        "measure": {
+          "calibrated": false,
+          "fit_source": "default:bambu-lab-p1s/pla",
+          "fits": [
+            {
+              "per_side_mm": 0.4,
+              "sources": [
+                "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)"
+              ],
+              "table_mm": 0.4,
+              "value": "loose"
+            }
+          ],
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "numbers": [
+            {
+              "from": [
+                {
+                  "sources": [
+                    "DIN EN ISO 4762, dimensions of hexagon socket head cap screws (fasten.it): d, P, dk max plain, k max, s nom, t min"
+                  ],
+                  "value_resolved": 3.0,
+                  "what": "thread"
+                },
+                {
+                  "times": 2.0,
+                  "value_resolved": 0.4,
+                  "what": "loose"
+                }
+              ],
+              "name": "diameter_mm",
+              "value_resolved": 3.8
+            }
+          ],
+          "standard_part": "M3"
+        }
+      }
+    },
+    {
       "name": "propose_fit_correction",
       "version": 1,
       "group": "manufacturing",
@@ -10352,21 +11028,5 @@
       }
     }
   ],
-  "catalogue_only": [
-    {
-      "name": "get_fit",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "read",
-      "risk": "safe",
-      "executor": [
-        "rules"
-      ],
-      "requirements": [
-        "F-501",
-        "F-503"
-      ],
-      "summary": "What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source."
-    }
-  ]
+  "catalogue_only": []
 }

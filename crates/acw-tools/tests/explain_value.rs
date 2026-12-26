@@ -1,0 +1,558 @@
+//! ACW-133 (F-208): why a value is what it is, from the project's own
+//! records: its reason, the rule or table behind it, the parameter it
+//! follows, and who set it when. No model is asked.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_tools::log::to_line;
+use acw_tools::{
+    ActionLog, Actor, Asked, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event,
+    Executor, FileActionLog, MemoryLog, Past, Phase, Registry, ReplayPolicy, Request, SetBy, Sinks,
+    Story, Timeline, Unchecked,
+};
+use serde_json::{Value, json};
+
+fn at(n: usize) -> String {
+    format!(
+        "2026-12-26T{:02}:{:02}:{:02}Z",
+        n / 3600,
+        n / 60 % 60,
+        n % 60
+    )
+}
+
+/// The plate the tests start from, 60 x 40 x 10 mm, for PLA on a P1S.
+fn start() -> ProjectState {
+    let mut state = ProjectState::new();
+    let user = Context::user();
+    let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+    let checked = Registry::new().check(&user, "set_target", &target).unwrap();
+    let pinned = CoreExecutor.run(checked.call(), &user, &state).unwrap();
+    let pinned: ChangeSet = serde_json::from_value(pinned.change.unwrap()).unwrap();
+    state.apply(&pinned).unwrap();
+    let plate = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+              "entities": [{ "id": "r", "rect": { "centre": ["0 mm", "0 mm"],
+                  "length": "60 mm", "width": "40 mm" } }] },
+            { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+              "distance": "10 mm", "operation": "new" },
+        ]
+    });
+    let why = Intent {
+        part: Some("plate".into()),
+        feature: None,
+        text: "Carries the motor".into(),
+        author: Author::Ai,
+        at: "2026-12-20T10:00:00Z".into(),
+    };
+    let change = ChangeSet::default()
+        .set_part("plate", plate)
+        .add_intent("i-1", why);
+    state.apply(&change).unwrap();
+    state
+}
+
+/// The timeline of the open project, as the app shares it.
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Timeline>>);
+
+impl Story for Shared {
+    fn set_by(&self, asked: &Asked<'_>) -> Option<SetBy> {
+        let trace = self.0.lock().unwrap().trace(asked);
+        trace.find(asked)
+    }
+}
+
+struct Log {
+    file: FileActionLog,
+    timeline: Shared,
+}
+
+impl ActionLog for Log {
+    fn record(&mut self, event: &Event) {
+        let line = to_line(event);
+        self.file.write(&line);
+        self.timeline.0.lock().unwrap().line(&line);
+    }
+}
+
+/// A session of a project, whose log goes to its file and its timeline.
+struct Session {
+    path: CommandPath,
+    log: Log,
+}
+
+impl Session {
+    fn open(project: &Path, name: &str, state: ProjectState, past: bool) -> Self {
+        let file = FileActionLog::create(project, name);
+        let mut timeline = Timeline::new(0).in_log(file.path());
+        timeline.add_past(if past {
+            Past::read(project, file.path(), &[])
+        } else {
+            Past::default()
+        });
+        let timeline = Shared(Arc::new(Mutex::new(timeline)));
+        let path = CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(Unchecked),
+            Transactions::new(state, 0),
+        )
+        .with_story(Box::new(timeline.clone()));
+        let log = Log { file, timeline };
+        Self { path, log }
+    }
+
+    fn state(&self) -> ProjectState {
+        self.path.transactions().state().clone()
+    }
+
+    fn revision(&self) -> u64 {
+        self.path.transactions().revision()
+    }
+
+    fn hand(&mut self, tool: &str, input: Value, n: usize) -> Envelope {
+        let (revision, at) = (self.revision(), at(n));
+        let request = Request {
+            tool,
+            input: &input,
+            confirmation: None,
+            at: &at,
+        };
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut self.log,
+        };
+        let done = self.path.hand(request, tool, revision, &mut sinks);
+        assert!(done.ok, "{tool}: {:?}", done.error);
+        done
+    }
+
+    fn thickness(&mut self, mm: f64, n: usize) {
+        let set = json!({ "distance_mm": mm });
+        self.hand(
+            "set_feature",
+            json!({ "part": "plate", "id": "body", "set": set }),
+            n,
+        );
+    }
+
+    /// An assistant's turn, which the user accepts.
+    fn turn(&mut self, calls: &[(&str, Value)], n: usize) {
+        let agent = Context::agent(Phase::Act);
+        let (revision, at) = (self.revision(), at(n));
+        self.path
+            .begin(&agent, revision, &at, &mut self.log)
+            .unwrap();
+        for (tool, input) in calls {
+            let request = Request {
+                tool,
+                input,
+                confirmation: None,
+                at: &at,
+            };
+            let done = self.path.call(&agent, request, &mut self.log);
+            assert!(done.ok, "{tool}: {:?}", done.error);
+        }
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut self.log,
+        };
+        self.path
+            .accept(&Context::user(), "A turn", &at, &mut sinks)
+            .unwrap();
+    }
+
+    fn back(&mut self, undo: bool, n: usize) {
+        let (revision, at) = (self.revision(), at(n));
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut self.log,
+        };
+        if undo {
+            self.path.undo(Actor::User, revision, &at, &mut sinks)
+        } else {
+            self.path.redo(Actor::User, revision, &at, &mut sinks)
+        }
+        .unwrap();
+    }
+
+    fn ask(&mut self, tool: &str, input: &Value) -> Envelope {
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at: "2026-12-26T23:00:00Z",
+        };
+        self.path.read(request, &mut self.log)
+    }
+
+    /// The answer to `explain_value`.
+    fn why(&mut self, input: Value) -> Value {
+        let answer = self.ask("explain_value", &input);
+        assert!(answer.ok, "{input}: {:?}", answer.error);
+        assert!(answer.warnings.is_empty(), "{:?}", answer.warnings);
+        Value::Object(answer.measure)
+    }
+
+    /// Who set the plate's thickness.
+    fn who(&mut self) -> Value {
+        self.why(json!({ "part": "plate", "feature": "body", "field": "distance_mm" }))["set_by"]
+            .take()
+    }
+}
+
+fn by(who: &str, n: usize) -> Value {
+    json!({ "by": who, "at": at(n) })
+}
+
+fn insert() -> Value {
+    json!({
+        "part": "plate", "id": "insert_1", "on": { "face": "body.end" },
+        "kind": "heat_insert", "size": "M3", "at": [{ "id": "a", "at_mm": [0, 0] }],
+        "intent": "Holds the cover"
+    })
+}
+
+#[test]
+fn an_inserts_hole_names_the_insert_the_material_the_row_and_that_it_is_a_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    session.hand("add_hole", insert(), 1);
+    let why =
+        session.why(json!({ "part": "plate", "feature": "insert_1", "field": "diameter_mm" }));
+    assert_eq!(why["rule"], "heat_insert");
+    assert_eq!(why["standard_part"], "M3x5.7");
+    assert!(why["made_for"].as_str().unwrap().contains("PLA"), "{why}");
+    // The one number that was asked about, and what it is made of.
+    let numbers = why["numbers"].as_array().unwrap();
+    assert_eq!(numbers.len(), 1);
+    assert_eq!(numbers[0]["value_resolved"], 4.404);
+    let from = numbers[0]["from"].as_array().unwrap();
+    assert_eq!(
+        (&from[0]["what"], &from[0]["value_resolved"]),
+        (&json!("insert_hole"), &json!(4.0))
+    );
+    assert!(!from[0]["sources"].as_array().unwrap().is_empty());
+    assert_eq!(
+        (&from[1]["what"], &from[1]["times"]),
+        (&json!("hole_shrink"), &json!(2.0))
+    );
+    let row = &why["fits"][0];
+    assert_eq!(
+        (&row["value"], &row["table_mm"]),
+        (&json!("hole_shrink"), &json!(0.186))
+    );
+    assert_eq!(why["fit_source"], "default:bambu-lab-p1s/pla");
+    assert_eq!(why["calibrated"], false);
+    assert_eq!(why["reason"]["text"], "Holds the cover");
+    assert_eq!(why["set_by"], by("user", 1));
+    assert!(why.get("written").is_none(), "nobody wrote it: {why}");
+
+    // The size it was given decides all its numbers.
+    let size = session.why(json!({ "part": "plate", "feature": "insert_1", "field": "size" }));
+    assert_eq!(size["written"], "M3");
+    assert!(size.get("value_resolved").is_none());
+    let names: Vec<&str> = size["numbers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| n["name"].as_str())
+        .collect();
+    assert_eq!(names, ["diameter_mm", "depth_mm"]);
+
+    // The fit table says the same before there is a hole (get_fit).
+    let fit = session.ask(
+        "get_fit",
+        &json!({ "part": "plate", "kind": "heat_insert", "size": "M3" }),
+    );
+    let fit = Value::Object(fit.measure);
+    for key in [
+        "numbers",
+        "fits",
+        "standard_part",
+        "made_for",
+        "fit_source",
+        "calibrated",
+    ] {
+        assert_eq!(fit[key], size[key], "{key}");
+    }
+}
+
+#[test]
+fn a_fit_class_is_a_row_and_a_plain_hole_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    let fit = session.ask("get_fit", &json!({ "part": "plate", "fit": "loose" }));
+    assert_eq!(fit.measure["fits"][0]["value"], "loose");
+    assert!(fit.measure.get("numbers").is_none());
+    for (input, field) in [
+        (
+            json!({ "part": "plate", "kind": "plain", "size": "M3" }),
+            "kind",
+        ),
+        (json!({ "part": "plate", "kind": "tapped" }), "size"),
+        (
+            json!({ "part": "plate", "kind": "tapped", "size": "M99" }),
+            "size",
+        ),
+        (json!({ "part": "plate" }), "kind"),
+        (json!({ "part": "lid", "fit": "press" }), "part"),
+    ] {
+        let err = session.ask("get_fit", &input).error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            err.field.as_deref(),
+            Some(field),
+            "{input}: {}",
+            err.message
+        );
+    }
+}
+
+#[test]
+fn a_size_the_user_typed_says_who_and_when() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    // Set before the history the app has.
+    assert_eq!(session.who(), Value::Null);
+    session.thickness(8.0, 1);
+    assert_eq!(session.who(), by("user", 1));
+    // Another edit of the part leaves the thickness as it is.
+    session.hand("add_hole", insert(), 2);
+    session.thickness(8.0, 3);
+    assert_eq!(session.who(), by("user", 1));
+
+    // The assistant's word for it, and the step that undoes it.
+    let edit = |mm: f64| {
+        json!({ "part": "plate", "id": "body", "set": { "distance_mm": mm },
+                                 "intent": "The rib needs a thicker floor" })
+    };
+    session.turn(
+        &[("set_feature", edit(9.0)), ("set_feature", edit(12.0))],
+        4,
+    );
+    let ai = json!({ "by": "ai", "at": at(4), "reason": "The rib needs a thicker floor" });
+    assert_eq!(session.who(), ai);
+    session.back(true, 5);
+    assert_eq!(session.who(), by("user", 1));
+    session.back(false, 6);
+    assert_eq!(session.who(), ai);
+    // The value came back: it is the new step's.
+    session.thickness(8.0, 7);
+    assert_eq!(session.who(), by("user", 7));
+
+    // A place in a list goes by its id.
+    let hole = json!({ "part": "plate", "id": "insert_1",
+                       "set": { "at": [{ "id": "b", "at_mm": [5, 5] }, { "id": "a", "at_mm": [0, 0] }] } });
+    session.hand("set_feature", hole, 8);
+    let field = |path: &str| json!({ "part": "plate", "feature": "insert_1", "field": path });
+    let a = session.why(field("at[a].at_mm[0]"));
+    assert_eq!(
+        (&a["written"], &a["value_resolved"], &a["unit"]),
+        (&json!("0 mm"), &json!(0.0), &json!("mm"))
+    );
+    assert_eq!(a["set_by"], by("user", 2));
+    assert_eq!(session.why(field("at[b].at_mm"))["set_by"], by("user", 8));
+}
+
+#[test]
+fn earlier_sessions_count_and_a_project_edited_outside_names_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = Session::open(dir.path(), "2026-12-25T10:00:00Z", start(), false);
+    first.thickness(8.0, 1);
+    first.thickness(9.0, 2);
+    first.back(true, 3);
+    let state = first.state();
+    drop(first);
+    let mut second = Session::open(dir.path(), "2026-12-26T10:00:00Z", state.clone(), true);
+    assert_eq!(second.who(), by("user", 1));
+    second.hand("add_hole", insert(), 4);
+    assert_eq!(second.who(), by("user", 1));
+    drop(second);
+
+    // Somebody wrote another thickness into the project's file.
+    let mut graph = state.part("plate").unwrap().clone();
+    graph["features"][1]["distance"] = json!("6 mm");
+    let mut other = state;
+    other
+        .apply(&ChangeSet::default().set_part("plate", graph))
+        .unwrap();
+    let mut third = Session::open(dir.path(), "2026-12-27T10:00:00Z", other, true);
+    assert_eq!(third.who(), Value::Null);
+}
+
+#[test]
+fn the_parameters_behind_a_value_come_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    session.thickness(8.0, 1);
+    let make = json!({ "part": "plate", "id": "body", "field": "distance_mm", "name": "plate_t" });
+    session.hand("make_parameter", make, 2);
+    let made = json!({ "by": "user", "at": at(2), "made_parameter": true });
+    let about = json!({ "part": "plate", "feature": "body", "field": "distance_mm" });
+    let why = session.why(about.clone());
+    assert_eq!(
+        (&why["written"], &why["value_resolved"]),
+        (&json!("plate_t"), &json!(8.0))
+    );
+    assert_eq!(why["set_by"], made);
+    assert_eq!(why["reason"]["text"], "Carries the motor");
+    let behind = &why["parameters"][0];
+    assert_eq!(
+        (&behind["name"], &behind["written"]),
+        (&json!("plate_t"), &json!("8 mm"))
+    );
+    assert_eq!(behind["set_by"], made);
+
+    // Another name sets no value, in the parameter or in what uses it.
+    session.hand(
+        "rename_parameter",
+        json!({ "name": "plate_t", "to": "floor_t" }),
+        3,
+    );
+    let why = session.why(about.clone());
+    assert_eq!(
+        (&why["written"], &why["set_by"]),
+        (&json!("floor_t"), &made)
+    );
+    assert_eq!(why["parameters"][0]["set_by"], made);
+
+    // A parameter that follows another one, with the reason it was given.
+    let floor = json!({ "name": "stock_t", "value": "3 mm" });
+    session.hand("set_parameter", floor, 4);
+    let set = json!({ "name": "floor_t", "value": "2 * stock_t", "intent": "Two sheets" });
+    session.turn(&[("set_parameter", set)], 5);
+    let why = session.why(about);
+    assert_eq!(why["value_resolved"], 6.0);
+    let names: Vec<&str> = why["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(names, ["floor_t", "stock_t"]);
+    let floor = session.why(json!({ "parameter": "floor_t" }));
+    assert_eq!(
+        (&floor["written"], &floor["unit"]),
+        (&json!("2 * stock_t"), &json!("mm"))
+    );
+    assert_eq!(floor["reason"]["text"], "Two sheets");
+    // The reason is told once.
+    assert_eq!(floor["set_by"], by("ai", 5));
+    assert_eq!(floor["parameters"][0]["set_by"], by("user", 4));
+}
+
+#[test]
+fn a_checks_limit_names_what_it_is_made_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    let why = session.why(json!({ "part": "plate", "check": "min_wall" }));
+    assert_eq!(why["numbers"][0]["value_resolved"], 0.84);
+    let line = &why["numbers"][0]["from"][0];
+    assert_eq!(
+        (&line["what"], &line["times"], &line["value_resolved"]),
+        (&json!("line_width"), &json!(2.0), &json!(0.42))
+    );
+    assert!(why["made_for"].as_str().unwrap().contains("P1S"));
+    assert!(why.get("set_by").is_none());
+}
+
+#[test]
+fn a_question_about_nothing_is_refused_with_what_there_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    session.hand("add_hole", insert(), 1);
+    for (input, field, says) in [
+        (json!({}), "part", "one value"),
+        (json!({ "part": "plate" }), "part", "one value"),
+        (
+            json!({ "part": "plate", "parameter": "t" }),
+            "part",
+            "one value",
+        ),
+        (json!({ "parameter": "t" }), "parameter", "has none"),
+        (
+            json!({ "part": "lid", "check": "bridge" }),
+            "part",
+            "no part",
+        ),
+        (
+            json!({ "part": "plate", "feature": "rib" }),
+            "feature",
+            "no feature",
+        ),
+        (
+            json!({ "part": "plate", "feature": "insert_1", "field": "radius_mm" }),
+            "field",
+            "diameter_mm",
+        ),
+    ] {
+        let err = session.ask("explain_value", &input).error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.field.as_deref(), Some(field), "{input}");
+        assert!(err.message.contains(says), "{}", err.message);
+    }
+}
+
+#[test]
+fn a_hole_without_a_target_keeps_its_reason_and_says_why_it_has_no_numbers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    session.hand("add_hole", insert(), 1);
+    let mut state = session.state();
+    state
+        .apply(&ChangeSet::default().set_default_target(None))
+        .unwrap();
+    let mut session = Session::open(dir.path(), "b", state, false);
+    let about = json!({ "part": "plate", "feature": "insert_1", "field": "size" });
+    let answer = session.ask("explain_value", &about);
+    assert_eq!(answer.measure["reason"]["text"], "Holds the cover");
+    assert_eq!(answer.warnings[0].code, "NUMBERS_UNKNOWN");
+    let limit = session.ask(
+        "explain_value",
+        &json!({ "part": "plate", "check": "min_wall" }),
+    );
+    assert!(limit.error.unwrap().message.contains("set_target"));
+}
+
+/// A replay has no history, and still gives the answers of the log.
+#[test]
+fn a_replay_does_not_ask_who() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    session.thickness(8.0, 1);
+    session.hand(
+        "make_parameter",
+        json!({ "part": "plate", "id": "body", "field": "distance_mm", "name": "plate_t" }),
+        2,
+    );
+    let about = json!({ "part": "plate", "feature": "body", "field": "distance_mm" });
+    assert!(session.why(about)["parameters"][0]["set_by"].is_object());
+    let events = session.log.file.read().unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Unchecked),
+        Transactions::new(start(), 0),
+    );
+    let mut log = MemoryLog::default();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    path.replay(&events, ReplayPolicy::default(), &mut sinks)
+        .unwrap();
+    assert_eq!(
+        path.transactions().state(),
+        session.path.transactions().state()
+    );
+}

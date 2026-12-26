@@ -10,12 +10,16 @@
 //! A line is read for the few fields an entry needs, so the part graphs in
 //! it cost little. A line that cannot be read is left out and counted: a
 //! timeline with a gap says more than none.
+//!
+//! An entry also keeps where in the logs its calls are, so that who set a
+//! value can be looked up without a second record of it ([`crate::story`]).
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use acw_core::Source;
 use acw_core::prints::{PrintRecord, PrintResult};
@@ -71,6 +75,34 @@ pub struct Entry {
     /// The timeline's stamp when the entry last changed.
     #[serde(skip)]
     stamp: u64,
+    /// Where the logs hold what it made of parts and parameters.
+    #[serde(skip)]
+    wrote: Arc<Wrote>,
+}
+
+/// A line of a log: the file, and where in it the line starts.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Place {
+    pub log: Arc<Path>,
+    pub at: u64,
+}
+
+/// The calls of an entry that wrote part graphs and parameters, in order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Wrote {
+    pub parts: BTreeMap<String, Vec<Place>>,
+    pub parameters: BTreeMap<String, Vec<Place>>,
+    /// The entry gave parameters other names and did nothing else, so it set
+    /// no value.
+    pub renames: bool,
+}
+
+/// An entry the project holds, as far as who set a value goes.
+#[derive(Debug, Clone)]
+pub(crate) struct Made {
+    pub at: String,
+    pub by: Source,
+    pub wrote: Arc<Wrote>,
 }
 
 /// What kind of entry it is.
@@ -121,6 +153,7 @@ struct Changed {
     /// The parts it made: those count as a whole.
     made: Vec<String>,
     parameters: Vec<String>,
+    wrote: Wrote,
 }
 
 impl Changed {
@@ -204,7 +237,20 @@ impl Changed {
             .iter()
             .flat_map(|c| c.parameters.keys().cloned())
             .collect();
+        changed.wrote.renames = tool == "rename_parameter";
         changed
+    }
+
+    /// The call that `change` comes from is logged at `place`.
+    fn at(&mut self, place: &Place, change: Option<&Change>) {
+        for part in change.iter().flat_map(|c| c.parts.keys()) {
+            let places = self.wrote.parts.entry(part.clone()).or_default();
+            places.push(place.clone());
+        }
+        for name in change.iter().flat_map(|c| c.parameters.keys()) {
+            let places = self.wrote.parameters.entry(name.clone()).or_default();
+            places.push(place.clone());
+        }
     }
 
     fn add(&mut self, other: Self) {
@@ -215,6 +261,13 @@ impl Changed {
             }
         }
         self.made.extend(other.made);
+        for (part, places) in other.wrote.parts {
+            self.wrote.parts.entry(part).or_default().extend(places);
+        }
+        for (name, places) in other.wrote.parameters {
+            let all = self.wrote.parameters.entry(name).or_default();
+            all.extend(places);
+        }
         for name in other.parameters {
             if !self.parameters.contains(&name) {
                 self.parameters.push(name);
@@ -222,13 +275,13 @@ impl Changed {
         }
     }
 
-    fn into_parts(mut self) -> (Vec<Touched>, Vec<String>) {
+    fn into_parts(mut self) -> (Vec<Touched>, Vec<String>, Wrote) {
         for touched in &mut self.parts {
             if self.made.contains(&touched.part) {
                 touched.features.clear();
             }
         }
-        (self.parts, self.parameters)
+        (self.parts, self.parameters, self.wrote)
     }
 }
 
@@ -344,12 +397,19 @@ struct Reader {
     stamp: u64,
     /// The lines that could not be read.
     broken: usize,
+    /// The log the lines come from, where the line being read starts in it,
+    /// and where the next one does.
+    log: Option<Arc<Path>>,
+    here: u64,
+    next: u64,
 }
 
 impl Reader {
-    /// The lines that follow are of the next session: undo reaches none of
-    /// the steps before it.
-    fn next_session(&mut self) {
+    /// The lines that follow are of the next session, in the log `path`: undo
+    /// reaches none of the steps before it.
+    fn next_session(&mut self, path: &Path) {
+        self.log = Some(Arc::from(path));
+        self.next = 0;
         self.let_go();
         self.workspace = None;
         self.before = self.session;
@@ -382,6 +442,7 @@ impl Reader {
             revision: None,
             turns: Vec::new(),
             stamp: self.stamp,
+            wrote: Arc::default(),
         });
         self.entries.len() - 1
     }
@@ -399,10 +460,11 @@ impl Reader {
         for gone in std::mem::take(&mut self.redo) {
             self.touch(gone).step = None;
         }
-        let (parts, parameters) = changed.into_parts();
+        let (parts, parameters, wrote) = changed.into_parts();
         let entry = &mut self.entries[at];
         entry.parts = parts;
         entry.parameters = parameters;
+        entry.wrote = Arc::new(wrote);
         entry.revision = Some(revision);
         entry.step = Some(Reach::Undo);
         self.undo.push(at);
@@ -440,8 +502,15 @@ impl Reader {
         }
     }
 
+    /// The next line of the log is `bytes` long, its end included.
+    fn step_over(&mut self, bytes: usize) {
+        self.here = self.next;
+        self.next += bytes as u64;
+    }
+
     /// Reads one line of a log.
     fn line(&mut self, line: &str) {
+        self.step_over(line.len());
         if line.trim().is_empty() {
             return;
         }
@@ -480,6 +549,7 @@ impl Reader {
                     && let Some(revision) = line.revision
                 {
                     let mut all = Changed::default();
+                    all.wrote.renames = workspace.calls.iter().all(|call| call.wrote.renames);
                     workspace.calls.into_iter().for_each(|call| all.add(call));
                     let at = self.push(line.at, workspace.by, What::Change, line.label);
                     self.entries[at].chat = line.chat;
@@ -506,7 +576,14 @@ impl Reader {
             return;
         }
         let tool = line.tool.split('@').next().unwrap_or_default();
-        let changed = Changed::of(tool, &line.input, &answer);
+        let mut changed = Changed::of(tool, &line.input, &answer);
+        if let Some(log) = &self.log {
+            let place = Place {
+                log: Arc::clone(log),
+                at: self.here,
+            };
+            changed.at(&place, answer.change.as_ref());
+        }
         let hand = line.event == "edit";
         let by = match &self.workspace {
             Some(workspace) if !hand => workspace.by,
@@ -577,7 +654,7 @@ impl Past {
             if path == open {
                 continue;
             }
-            reader.next_session();
+            reader.next_session(&path);
             match File::open(&path) {
                 Ok(file) => read_lines(BufReader::new(file), &mut reader),
                 Err(_) => reader.broken += 1,
@@ -650,7 +727,10 @@ fn read_lines(mut log: impl BufRead, reader: &mut Reader) {
         match log.read_until(b'\n', &mut line) {
             Ok(_) if line.ends_with(b"\n") => match std::str::from_utf8(&line) {
                 Ok(line) => reader.line(line),
-                Err(_) => reader.broken += 1,
+                Err(_) => {
+                    reader.step_over(line.len());
+                    reader.broken += 1;
+                }
             },
             Ok(_) => return,
             Err(_) => {
@@ -716,6 +796,27 @@ impl Timeline {
                 ..Reader::default()
             },
         }
+    }
+
+    /// The open session writes its log to `path`, which is a new file.
+    #[must_use]
+    pub fn in_log(mut self, path: &Path) -> Self {
+        self.open.log = Some(Arc::from(path));
+        self
+    }
+
+    /// The entries the project holds that wrote what `wanted` asks for, the
+    /// newest first: without those that were undone or lost.
+    pub(crate) fn that_wrote(&self, wanted: impl Fn(&Wrote) -> bool) -> Vec<Made> {
+        let entries = self.past.iter().chain(&self.open.entries).rev();
+        entries
+            .filter(|entry| entry.undone.is_none() && !entry.lost && wanted(&entry.wrote))
+            .map(|entry| Made {
+                at: entry.at.clone(),
+                by: entry.by,
+                wrote: Arc::clone(&entry.wrote),
+            })
+            .collect()
     }
 
     /// Takes in a line of the open session's log, as the file gets it.

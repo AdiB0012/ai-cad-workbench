@@ -129,6 +129,8 @@ impl Executor for CoreExecutor {
             Call::RecordPrint(input) => crate::print_record::record_print(input, model),
             // How the print fits, and what follows from it (F-904).
             Call::ReportFit(input) => crate::fit_feedback::report_fit(input, model),
+            // What a fit comes to, before a feature uses it (F-501, F-503).
+            Call::GetFit(input) => crate::explain::get_fit(input, model),
             Call::ProposeFitCorrection(input) => {
                 let catalog =
                     acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
