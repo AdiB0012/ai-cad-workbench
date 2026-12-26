@@ -19,6 +19,10 @@ MESH = "mesh"
 EXPORT = "export"
 BREP = "brep"
 CACHE = ".cache"
+IMPORT = "import"
+# The folder in a project that keeps its imported files (architecture,
+# "Files").
+REFERENCES = "references"
 # The formats `export` writes, by their file extension.
 EXPORT_FORMATS = ("step", "3mf", "stl")
 # The file every project folder holds (spec section 5).
@@ -94,6 +98,39 @@ def brep_folder() -> Path | None:
     except ValueError as err:
         print(f"no solids are kept on the disk: {err}", file=sys.stderr, flush=True)
         return None
+
+
+# The folder that holds the imported files of the request that runs (F-700).
+_files: Path | None = None
+
+
+def files_folder(value: object) -> Path:
+    """The folder a request's `files_dir` names, which this worker only reads:
+    a project's `references`, or its `.cache/import` while a file is looked at
+    that was not imported yet. Raises `ValueError` otherwise."""
+    if isinstance(value, str) and value and Path(value).name == REFERENCES:
+        folder = Path(value)
+        if not folder.is_absolute() or ".." in folder.parts:
+            raise ValueError("files_dir must be an absolute path without '..'")
+        if not (folder.parent / PROJECT_FILE).is_file():
+            raise ValueError(f"files_dir must lie in a project folder, which holds {PROJECT_FILE}")
+        if _linked(folder):
+            raise ValueError("files_dir must not be a link")
+        return folder
+    return cache_folder(value, IMPORT, "files_dir")
+
+
+def set_files(value: object) -> None:
+    """Name the folder with imported files for the request that runs next;
+    None for none."""
+    global _files  # noqa: PLW0603 - set once for each request
+    _files = None
+    _files = None if value is None else files_folder(value)
+
+
+def files() -> Path | None:
+    """The folder with the imported files of the request that runs."""
+    return _files
 
 
 def sweep(folder: Path, now: float | None = None) -> None:

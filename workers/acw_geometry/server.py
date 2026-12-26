@@ -1,5 +1,5 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`export`, `health` and `shutdown` (Worker API).
+`export`, `read_import`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -8,8 +8,7 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-`rebuild_part`, `query`, `check`, `collide` and `export` wait until the kernel
-has loaded. `preview_change` follows; until then it answers "method not found".
+All but `health` and `shutdown` wait until the kernel has loaded. `preview_change` follows; until then it answers "method not found".
 
 The core may name the app's own cache folder with `--app-cache`. Work
 outside a project, such as the calibration coupon (F-501), writes to the
@@ -28,12 +27,13 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from importlib import metadata
 from typing import Any, BinaryIO
 
 from acw_geometry import __version__, frame
 from acw_geometry import cache
-from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder
+from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder, set_files
 from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
 from acw_geometry.slicer import print_layout
 
@@ -329,6 +329,66 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
+def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `read_import`: what a STEP or STL file holds (F-700), or
+    why it cannot be used."""
+    if not isinstance(params, dict) or not isinstance(params.get("file"), str):
+        return error(id_, INVALID_PARAMS, "read_import takes a file")
+    folder = None
+    if params.get("mesh_dir") is not None:
+        # It names where this worker may write (architecture rule 7).
+        try:
+            folder = mesh_folder(params["mesh_dir"])
+        except ValueError as err:
+            return error(id_, INVALID_PARAMS, str(err))
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.imported import Unreadable  # noqa: PLC0415 - after the kernel
+    from acw_geometry.imported import look as read  # noqa: PLC0415 - after the kernel
+
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": read(params, folder)}
+    except Unreadable as err:
+        data = {"code": "INVALID_INPUT", "feature": None, "message": str(err)}
+    except MemoryError:
+        data = {"code": "INVALID_INPUT", "feature": None,
+                "message": "the file needs more memory than there is"}
+    except OSError as err:
+        # No path in the message: it may hold a user name (NF-13).
+        data = {"code": "WORKER_CRASHED", "feature": None,
+                "message": f"a mesh could not be written: {err.strerror or type(err).__name__}"}
+    except Exception as err:  # noqa: BLE001 - the kernel fails on some broken files
+        # What the kernel says may quote the file (NF-12): it goes to the log.
+        worker_bug(err)
+        data = {"code": "INVALID_INPUT", "feature": None,
+                "message": "the kernel cannot read the file"}
+    return error(id_, REBUILD_FAILED, data["message"], data)
+
+
+# What answers each method but `health` and `shutdown`. Each request may name
+# the folder with the project's imported files as `files_dir` (F-700).
+METHODS: dict[str, Callable[[Any, Any, Kernel], dict[str, Any]]] = {
+    "rebuild_part": rebuild,
+    "query": measure,
+    "check": printability,
+    "collide": collisions,
+    "export": export,
+    "read_import": look,
+}
+
+
+def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to one of `METHODS`."""
+    try:
+        set_files(params.get("files_dir") if isinstance(params, dict) else None)
+    except ValueError as err:
+        return error(id_, INVALID_PARAMS, str(err))
+    return METHODS[method](id_, params, kernel)
+
+
 def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
     """Answer messages until `shutdown` or the end of input. Returns the exit code."""
     while True:
@@ -354,16 +414,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
         id_, method = message["id"], message["method"]
         if method == "health":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": health(kernel)})
-        elif method == "rebuild_part":
-            frame.write(out, rebuild(id_, message.get("params"), kernel))
-        elif method == "query":
-            frame.write(out, measure(id_, message.get("params"), kernel))
-        elif method == "check":
-            frame.write(out, printability(id_, message.get("params"), kernel))
-        elif method == "collide":
-            frame.write(out, collisions(id_, message.get("params"), kernel))
-        elif method == "export":
-            frame.write(out, export(id_, message.get("params"), kernel))
+        elif method in METHODS:
+            frame.write(out, answer(id_, method, message.get("params"), kernel))
         elif method == "shutdown":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
             return 0
