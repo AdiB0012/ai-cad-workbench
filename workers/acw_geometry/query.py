@@ -101,7 +101,7 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.GCPnts import GCPnts_AbscissaPoint, GCPnts_TangentialDeflection
-from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane, GeomAbs_Sphere
+from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Sphere
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
@@ -111,6 +111,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS
 
 from acw_geometry import mounting
 from acw_geometry.errors import RebuildError
+from acw_geometry.flat import plane_of
 from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
 from acw_geometry.orient import Lost, Unsupported, orientations, orientations_request
 from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
@@ -685,11 +686,11 @@ def _direction(ref: Ref) -> tuple[gp_Dir, bool]:
     share it."""
     found: list[tuple[gp_Dir, bool]] = []
     for face in ref.faces:
-        surface = BRepAdaptor_Surface(face)
-        if surface.GetType() != GeomAbs_Plane:
+        plane = plane_of(face)
+        if plane is None:
             raise QueryError("INVALID_INPUT", "an angle needs planar faces or straight edges",
                              ref.label)
-        x, y, z = outward_normal(face, surface.Plane())
+        x, y, z = outward_normal(face, plane)
         found.append((gp_Dir(x, y, z), False))
     for edge in ref.edges:
         curve = BRepAdaptor_Curve(edge)
@@ -789,13 +790,13 @@ def _inside_point(face: TopoDS_Face) -> gp_Pnt | None:
 def _depth(face: TopoDS_Face, hits: IntCurvesFace_ShapeIntersector) -> float | None:
     """How far the body `hits` was loaded with goes straight in from the
     planar `face`, or None."""
-    surface = BRepAdaptor_Surface(face)
-    if surface.GetType() != GeomAbs_Plane:
+    plane = plane_of(face)
+    if plane is None:
         return None
     start = _inside_point(face)
     if start is None:
         return None
-    x, y, z = outward_normal(face, surface.Plane())
+    x, y, z = outward_normal(face, plane)
     hits.Perform(gp_Lin(start, gp_Dir(-x, -y, -z)), SELF_HIT_MM, math.inf)
     ahead = [hits.WParameter(i) for i in range(1, hits.NbPnt() + 1)]
     ahead = [w for w in ahead if w > SELF_HIT_MM]
