@@ -105,12 +105,6 @@ export interface CutBody {
   ghost: boolean;
 }
 
-/** What a point of the plane, or a line near it, belongs to. */
-export interface CutHit {
-  key: string;
-  ghost: boolean;
-}
-
 /** After the model's faces and lines, before the ghost. Each body's passes follow each other: the fill of the next one counts anew. */
 const ORDER = 0.1;
 const GHOST_ORDER = 2.1;
@@ -249,17 +243,23 @@ export class CutLayer {
     return this.corners;
   }
 
-  /** The body whose material the plane goes through at `point`, the uppermost where two do, or `null` in the air. */
-  bodyAt(point: Vector3): CutHit | null {
+  /**
+   * The body of the model whose material the plane goes through at `point`,
+   * the uppermost where two do, or `null` in the air. The ghost lies over
+   * the part it changes and is none, nor is one that `besides` answers true
+   * for.
+   */
+  bodyAt(point: Vector3, besides: (key: string) => boolean = () => false): string | null {
     const section = this.section;
     if (!section) return null;
     const found = this.through()
       .reverse()
       .find(({ body, slice }) => {
+        if (body.ghost || besides(body.key)) return false;
         const local = point.clone().applyMatrix4(body.matrix.clone().invert());
         return insideSlice(slice, inBody(section, body.matrix).normal, local.toArray());
       });
-    return found ? { key: found.body.key, ghost: found.body.ghost } : null;
+    return found?.body.key ?? null;
   }
 
   /** Calls `visit` with both ends of each line around the cut of a body of the model, where they stand, and with the line's face. */

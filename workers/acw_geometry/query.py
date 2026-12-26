@@ -653,15 +653,19 @@ def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
 
 def _on_cut(ref: Ref, asked: dict[str, Any]) -> Ref:
     """`ref` as it is, or for a reference with a `cut` the line that the
-    plane leaves on its faces, as an edge beside the face it lies on."""
+    plane leaves on its faces, as the edges it is made of beside the faces
+    they lie on."""
     if "cut" not in asked:
         return ref
-    found = cuts.line_on(ref.faces, asked["cut"]["at_mm"], asked["cut"]["normal_unit"])
-    if found is None:
+    normal = asked["cut"]["normal_unit"]
+    line = cuts.line_on(ref.faces, asked["cut"]["at_mm"], normal)
+    if not line:
         raise QueryError("INVALID_INPUT", f"the plane does not cut {ref.label}", ref.label)
-    line, face = found
-    body = next(body for mine, body in zip(ref.faces, ref.bodies, strict=True) if mine is face)
-    return Ref(ref.label, [], [line], [body], [face], cuts.upright(line, asked["cut"]["normal_unit"]))
+    edges = [edge for edge, _ in line]
+    under = [(face, body) for face, body in zip(ref.faces, ref.bodies, strict=True)
+             if any(face is mine for _, mine in line)]
+    return Ref(ref.label, [], edges, [body for _, body in under], [face for face, _ in under],
+               cuts.upright(edges, normal))
 
 
 def _body_of(state: Replay, face: TopoDS_Face) -> TopoDS_Shape:
@@ -763,7 +767,7 @@ def _diameter(ref: Ref) -> dict[str, float]:
         raise QueryError("INVALID_INPUT", "its faces lie in several bodies", ref.label)
     try:
         if ref.edges:
-            return across_edge(ref.edges[0], ref.beside, ref.bodies[0])
+            return across_edge(ref.edges, ref.beside, ref.bodies[0])
         return across(ref.faces, ref.bodies[0])
     except NotRound as err:
         raise QueryError("INVALID_INPUT", str(err), ref.label) from err

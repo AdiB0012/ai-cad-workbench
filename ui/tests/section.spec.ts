@@ -16,6 +16,7 @@ const panel = (page: Page) => page.getByRole('group', { name: 'Section' });
 const things = (page: Page) => panel(page).getByRole('list', { name: 'The cut goes through' }).getByRole('listitem');
 const handle = (page: Page) => page.getByRole('slider', { name: 'Cutting plane' });
 const measured = (page: Page) => page.getByRole('region', { name: 'Measurements' });
+const project = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 
 const lid = JSON.parse(readFileSync(new URL('../src/lib/viewport/fixtures/screwed-lid.json', import.meta.url), 'utf8')) as {
   parts: { part: string; bodies: { body: string; faces: string[][]; bytes: string }[] }[];
@@ -32,7 +33,7 @@ async function openLid(page: Page) {
     }
     mock.pickFolder('/projects/box');
   }, lid);
-  await page.getByRole('complementary', { name: 'Project', exact: true }).getByRole('button', { name: 'Open project…' }).click();
+  await project(page).getByRole('button', { name: 'Open project…' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '4');
   return seen;
 }
@@ -50,6 +51,27 @@ const shows = (page: Page, at: Vec3) => page.evaluate((p) => window.__acwScene!.
 async function clickAt(page: Page, at: Vec3) {
   const [x, y] = await shows(page, at);
   await canvas(page).click({ position: { x, y } });
+}
+
+/** What the core holds as selected. */
+const selection = (page: Page) =>
+  page.evaluate(() => window.__acwMockCore!.invoke('project_snapshot').then((s) => (s as { slices: { selection: { part: string; kind: string; reference: unknown }[] } }).slices.selection));
+
+/** What the window had measured, the newest last. */
+const readCalls = (page: Page) =>
+  page.evaluate(() =>
+    window
+      .__acwMockCore!.calls.filter((call) => call.command === 'read_call')
+      .map((call) => call.args as { tool: string; input: { what: string; refs: { face: string; cut?: { at_mm: number[]; normal_unit: number[] } }[] } }),
+  );
+
+/** Opens one of the mocked projects, whose parts are boxes. */
+async function openBoxes(page: Page, name: string, bodies: number) {
+  const seen = await open(page);
+  await page.evaluate((folder) => window.__acwMockCore!.pickFolder(folder), `/projects/${name}`);
+  await project(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', String(bodies));
+  return seen;
 }
 
 /** Zooms in on the insert, whose wall is less than a millimetre thick. */
@@ -199,10 +221,31 @@ test('the handle drags the plane and takes the keys of a slider', async ({ page 
   expect(errors).toEqual([]);
 });
 
+test('a drag ends with the cut', async ({ page }) => {
+  const { errors } = await openLid(page);
+  await cutScrew(page);
+  const box = (await handle(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  // The key closes the cut and opens another one, while the button is still held.
+  await page.keyboard.press('s');
+  await expect(handle(page)).toHaveCount(0);
+  await page.mouse.up();
+  await page.keyboard.press('s');
+  await expect(canvas(page)).toHaveAttribute('data-section', /^z:/);
+  const stands = (await canvas(page).getAttribute('data-section'))!;
+  await handle(page).hover();
+  const now = (await handle(page).boundingBox())!;
+  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2 - 8, { steps: 4 });
+  await frames(page);
+  await expect(canvas(page)).toHaveAttribute('data-section', stands);
+  expect(errors).toEqual([]);
+});
+
 test('a click on the cut selects what it goes through', async ({ page }) => {
   const { errors } = await openLid(page);
   await cutScrew(page);
-  const selected = () => page.evaluate(() => window.__acwMockCore!.invoke('project_snapshot').then((s) => (s as { slices: { selection: { part: string; kind: string; reference: unknown }[] } }).slices.selection));
+  const selected = () => selection(page);
   // Inside the wall: the part.
   await clickAt(page, [9, 0, 5]);
   await expect.poll(selected).toEqual([{ part: 'base', kind: 'part', reference: null }]);
@@ -240,12 +283,7 @@ test('lines of the cut are measured, and follow the plane', async ({ page }) => 
   await clickAt(page, [9, 0, 10]);
   await expect(canvas(page)).toHaveAttribute('data-picked', '2');
   await expect(measured(page)).toContainText('10.00 mm');
-  const asked = () =>
-    page.evaluate(() =>
-      window
-        .__acwMockCore!.calls.filter((call) => call.command === 'read_call')
-        .map((call) => call.args as { tool: string; input: { what: string; refs: { face: string; cut?: { at_mm: number[]; normal_unit: number[] } }[] } }),
-    );
+  const asked = () => readCalls(page);
   const last = (await asked()).at(-1)!;
   expect(last.tool).toBe('measure_cut');
   expect(last.input.refs.map(({ face }) => face)).toEqual(['block.start', 'block.end']);
@@ -266,5 +304,75 @@ test('lines of the cut are measured, and follow the plane', async ({ page }) => 
   // Without a cut there is no line.
   await page.getByRole('button', { name: 'Section view' }).click();
   await expect(canvas(page)).toHaveAttribute('data-picked', '0');
+  expect(errors).toEqual([]);
+});
+
+test('a click on the cut selects the part while a change of it waits', async ({ page }) => {
+  const { errors } = await openBoxes(page, 'gearbox', 2);
+  await page.getByRole('button', { name: 'Section view' }).click();
+  await panel(page).getByRole('radio', { name: 'Y' }).check();
+  await page.evaluate(() => {
+    const core = window.__acwMockCore!;
+    const call = { state: 'ok' as const, code: null, detail: null };
+    const plan = { steps: ['Change it'], assertions: [{ id: 'a', kind: 'size', part: 'motor_mount', axis: 'Z', min_mm: 0.1, max_mm: 500 }] };
+    core.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: plan, ...call }] });
+    core.scriptReply({ pieces: ['Building.'], calls: [{ id: 'c', tool: 'set_parameter', input: { name: 'base_t', value: '6 mm' }, ...call }] });
+    core.scriptReply({ pieces: ['Built.'] });
+  });
+  const assistant = page.getByRole('complementary', { name: 'Assistant' });
+  await assistant.getByRole('textbox', { name: 'Message to the assistant' }).fill('Change it');
+  await page.keyboard.press('Enter');
+  await assistant.getByRole('button', { name: 'Approve' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await expect(canvas(page)).toHaveAttribute('data-section', 'y:0.00');
+  // The ghost of the thicker plate lies over the cut of the old one.
+  await clickAt(page, [40, 0, 2]);
+  await expect.poll(() => selection(page)).toEqual([{ part: 'motor_mount', kind: 'part', reference: null }]);
+  expect(errors).toEqual([]);
+});
+
+test('a picked line follows its part while the exploded view moves it through the plane', async ({ page }) => {
+  const { errors } = await openBoxes(page, 'buggy', 12);
+  await page.keyboard.press('Control+2');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '15');
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Explode' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-apart', '1.00');
+  await page.getByRole('button', { name: 'Section view' }).click();
+  await panel(page).getByRole('slider', { name: 'Cut at' }).fill('60');
+  await expect(canvas(page)).toHaveAttribute('data-section', 'z:60.00');
+  await page.getByRole('button', { name: 'Measure', exact: true }).click();
+  // The motor mount is 40 x 60 mm wide, and stands higher here than on its place.
+  await clickAt(page, [-100, -30, 60]);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await expect(measured(page)).toContainText('40.00 mm');
+  const cutAt = async () => (await readCalls(page)).at(-1)!.input.refs[0]!.cut!.at_mm[2]!;
+  const high = await cutAt();
+  expect(high).toBeLessThan(55);
+  // Nearer to its place, the plane cuts the mount higher up.
+  await page.getByRole('slider', { name: 'Exploded view' }).fill('80');
+  await expect.poll(cutAt).toBeGreaterThan(high + 1);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  // On its place, it lies below the plane.
+  await page.getByRole('slider', { name: 'Exploded view' }).fill('0');
+  await expect(canvas(page)).toHaveAttribute('data-picked', '0');
+  expect(errors).toEqual([]);
+});
+
+test('the next click belongs to what was started last', async ({ page }) => {
+  const { errors } = await openLid(page);
+  await cutScrew(page);
+  const face = panel(page).getByRole('button', { name: 'Set to a face…' });
+  await face.click();
+  await expect(face).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('m');
+  await expect(face).toHaveAttribute('aria-pressed', 'false');
+  await clickAt(page, [9, 0, 0]);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await expect(canvas(page)).toHaveAttribute('data-section', 'y:0.00');
+  // Asked for while measuring, the plane takes the click, here at the block's right side, and measuring goes on.
+  await face.click();
+  await clickAt(page, [15, 5, 5]);
+  await expect(canvas(page)).toHaveAttribute('data-section', 'x:15.00');
+  await expect(page.getByRole('button', { name: 'Measure', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(errors).toEqual([]);
 });

@@ -326,9 +326,10 @@
     picks = [...(picks.length >= 2 ? [] : picks), { at, picked, stamp: stampOf(body, at) }];
   }
 
-  /** What the values measured at `at` on `body` rest on: the shape of its whole part, where and how that stands in the view, and the plane of a cut. */
+  /** What the values measured at `at` on `body` rest on: the shape of its whole part, where and how that stands in the view, and where the plane of a cut goes through it, which changes too as the parts come apart. */
   function stampOf(body: Stand, at: Hit | CutLineAt): string {
-    const plane = 'at' in at ? [cutting.section, at.at.map((c) => c.toFixed(3))] : null;
+    const cut = 'at' in at ? scene?.planeOf(at, body.place === null) : null;
+    const plane = cut && [...cut.at_mm, ...cut.normal_unit].map((c) => c.toFixed(3));
     return JSON.stringify([core.meshes.find((m) => m.part === body.part)?.bodies.map((b) => b.handle), body.pose, shownAs(body), plane]);
   }
 
@@ -494,6 +495,8 @@
     untrack(() => {
       apart.step(current);
       cutting.follow(current, false);
+      // The parts move through the plane, which cuts them elsewhere then.
+      keepPicks();
     });
   });
 
@@ -896,6 +899,7 @@
         pressed: () => !measuring,
         run: () => {
           measuring = false;
+          cutting.placing = false;
           picks = [];
         },
       }),
@@ -1315,6 +1319,10 @@
   $effect(() => {
     scene?.setSection(cutting.section);
     untrack(keepPicks);
+  });
+  // The next click belongs to what was started last: measuring, a joint or a form of the tool bar.
+  $effect(() => {
+    if (measuring || joining || menu.bar) cutting.placing = false;
   });
 
   $effect(() => {

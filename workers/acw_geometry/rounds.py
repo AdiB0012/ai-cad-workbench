@@ -125,16 +125,20 @@ def across(faces: list[TopoDS_Face], body: TopoDS_Shape) -> dict[str, float]:
     return {"diameter_mm": 2 * radii[0], **_along(faces, radii[0], body)}
 
 
-def across_edge(edge: TopoDS_Edge, beside: list[TopoDS_Face],
+def across_edge(edges: list[TopoDS_Edge], beside: list[TopoDS_Face],
                 body: TopoDS_Shape) -> dict[str, float]:
-    """The diameter of a round edge, with the depth or the length of the wall
-    it ends, which is one of the faces `beside` it."""
-    curve = BRepAdaptor_Curve(edge)
-    if curve.GetType() != GeomAbs_Circle:
+    """The diameter of a round edge, or of the round line that `edges` are
+    the pieces of, with the depth or the length of the wall it ends, which is
+    one of the faces `beside` it."""
+    curves = [BRepAdaptor_Curve(edge) for edge in edges]
+    if any(curve.GetType() != GeomAbs_Circle for curve in curves):
         raise NotRound("a diameter needs a hole, a pin or a round edge")
-    _goes_round(curve.LastParameter() - curve.FirstParameter())
-    radius = curve.Circle().Radius()
-    place = edge_place(edge)
+    _shared([], edges)
+    radius = curves[0].Circle().Radius()
+    if any(abs(curve.Circle().Radius() - radius) > SAME_POINT_MM for curve in curves):
+        raise NotRound("its edges have different diameters")
+    _goes_round(sum(curve.LastParameter() - curve.FirstParameter() for curve in curves))
+    place = edge_place(edges[0])
     for face in beside:
         wall, at = BRepAdaptor_Surface(face), face_place(face)
         if (wall.GetType() == GeomAbs_Cylinder and place and at and same_place(place, at)

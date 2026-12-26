@@ -98,6 +98,49 @@ def test_a_free_surface_is_cut_in_one_line() -> None:
     assert measured("distance", left, right, features=belly)["distance_mm"] == pytest.approx(20)
 
 
+def post(*more: dict[str, Any]) -> list[dict[str, Any]]:
+    """A round post, 10 mm wide and 8 mm high, on the origin."""
+    return [sketch("s", [circle("c", 0, 0, 10.0)]),
+            {"id": "post", "type": "extrude", "profile": "s", "distance_mm": 8.0,
+             "direction": "normal", "operation": "new", "body": "main"}, *more]
+
+
+def test_a_line_across_the_seam_of_a_round_face_is_measured_whole() -> None:
+    # The kernel gives it in two pieces: the cut leaves the post by its top,
+    # and the seam of the wall, at x = 5, lies in the middle of the line.
+    slope = 0.3 / 0.954
+    way = (0.3, 0.0, 0.954)
+    # On the wall at the angle a it is 7.5 - slope * 5 cos a high: below the top, 8 mm.
+    ends = math.acos(max(-1.0, -0.5 / (5 * slope)))
+    steps = 20_000
+    points = [(5 * math.cos(a), 5 * math.sin(a), 7.5 - slope * 5 * math.cos(a))
+              for a in (ends * (2 * i / steps - 1) for i in range(steps + 1))]
+    whole = sum(math.dist(p, q) for p, q in zip(points, points[1:], strict=False))
+    for angle in (-1.0, 0.1, 1.0):
+        at = (5 * math.cos(angle), 5 * math.sin(angle), 7.5 - slope * 5 * math.cos(angle))
+        length = measured("length", line("post.side[c]", at, way), features=post())["length_mm"]
+        assert length == pytest.approx(whole, abs=1e-4)
+
+
+def test_a_round_line_in_pieces_has_one_radius_and_one_diameter() -> None:
+    # A notch takes the side of the post away from the seam, so the level cut
+    # is an arc across it, more than half round.
+    notched = post(sketch("n", rect("g", -6, -2, -4, 2), face="post.end"),
+                   extrude("notch", "n", 8.0, "cut", "reverse"))
+    arc = line("post.side[c]", (5, 0.1, 4), Z)
+    assert measured("radius", arc, features=notched)["radius_mm"] == pytest.approx(5)
+    assert measured("diameter", arc, features=notched) == {
+        "diameter_mm": pytest.approx(10), "length_mm": pytest.approx(8)}
+    around = 2 * math.pi - 2 * math.asin(2 / 5)
+    assert measured("length", arc, features=notched)["length_mm"] == pytest.approx(5 * around)
+
+
+def test_a_plane_that_lies_on_the_face_does_not_cut_it() -> None:
+    on = refused("length", line("plate.end", (0, 0, 6), Z), features=drilled())
+    assert (on.code, on.reference) == ("INVALID_INPUT", "plate.end")
+    assert "does not cut plate.end" in str(on)
+
+
 def test_a_plane_that_goes_past_the_face_says_so() -> None:
     past = refused("length", line("h[a].wall", (-10, 5, 3), Y), features=drilled())
     assert (past.code, past.reference) == ("INVALID_INPUT", "h[a].wall")

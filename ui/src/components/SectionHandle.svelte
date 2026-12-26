@@ -86,6 +86,8 @@
   $effect(() => scene.followFrames(put));
   $effect(() => {
     void [cutting.section, cutting.extent, handle];
+    // A handle that goes with the cut in the middle of a drag hears no end of it.
+    if (!handle) drag = null;
     put();
   });
 

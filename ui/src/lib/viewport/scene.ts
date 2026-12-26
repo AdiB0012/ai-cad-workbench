@@ -740,26 +740,23 @@ export class ViewportScene {
     this.raycaster.setFromCamera(new Vector2((x / clientWidth) * 2 - 1, 1 - (y / clientHeight) * 2), this.camera);
   }
 
-  /** Whether the filled cut lies on the way from the camera to `point`, clearly before it. */
-  private behindCut(point: Vector3, slack: number): boolean {
+  /** Whether the filled cut of a body, but for those `besides` answers true for, lies on the way from the camera to `point`, clearly before it. */
+  private behindCut(point: Vector3, slack: number, besides?: (key: string) => boolean): boolean {
     if (!this.section) return false;
     const eye = this.camera.position;
     const way = point.clone().sub(eye);
     const depth = way.length();
     const met = new Ray(eye.clone(), way.normalize()).intersectPlane(this.plane, new Vector3());
-    if (!met || met.distanceTo(eye) >= depth - slack) return false;
-    const hit = this.cutNow().bodyAt(met);
-    return hit !== null && !hit.ghost;
+    return met !== null && met.distanceTo(eye) < depth - slack && this.cutNow().bodyAt(met, besides) !== null;
   }
 
   /** The body whose cut shows under the point `x`, `y` of the canvas, or `null`. */
   pickCut(x: number, y: number): string | null {
     const met = this.onCut(x, y);
     if (!met) return null;
-    const hit = this.cutNow().bodyAt(met);
-    if (!hit || hit.ghost) return null;
-    const front = this.hitAt(x, y);
-    return front && front.distance < met.distanceTo(this.camera.position) ? null : hit.key;
+    const body = this.cutNow().bodyAt(met);
+    const front = body === null ? null : this.hitAt(x, y);
+    return front && front.distance < met.distanceTo(this.camera.position) ? null : body;
   }
 
   /** The line around a cut within a few pixels of the point `x`, `y` of the canvas, or `null`. */
@@ -1119,12 +1116,13 @@ export class ViewportScene {
       return true;
     }
     const reach = this.reach;
-    if (this.behindCut(point, (1 - reach) * way.length())) {
+    const through = (key: string) => (ghost || key !== body) && (this.bodies.get(key)?.waiting === true || this.replaced.has(key));
+    if (this.behindCut(point, (1 - reach) * way.length(), through)) {
       return false;
     }
     const section = this.section;
     const gone = section ? (share: number) => hides(section, eye.clone().addScaledVector(way, share)) : undefined;
-    const before = this.shown().filter(([key, d]) => (!ghost && key === body) || !(d.waiting || this.replaced.has(key)));
+    const before = this.shown().filter(([key]) => !through(key));
     return ![...(ghost ? [own] : []), ...before.map(([, drawn]) => drawn)].some(({ group, parsed }) => {
       const back = group.matrixWorld.clone().invert();
       return this.coverOf(parsed).crosses(eye.clone().applyMatrix4(back).toArray(), point.clone().applyMatrix4(back).toArray(), reach, gone);

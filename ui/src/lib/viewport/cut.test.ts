@@ -26,7 +26,7 @@ function layer(section: Section | null = middle, list = bodies()): CutLayer {
   made.set(section, list, box);
   return made;
 }
-const at = (cut: CutLayer, x: number, z: number) => cut.bodyAt(new Vector3(x, 0, z))?.key ?? null;
+const at = (cut: CutLayer, x: number, z: number) => cut.bodyAt(new Vector3(x, 0, z));
 const fills = (cut: CutLayer) => cut.group.children.filter((o): o is Mesh => o instanceof Mesh && o.geometry instanceof PlaneGeometry && o.visible);
 
 describe('the cut (F-109)', () => {
@@ -80,7 +80,7 @@ describe('the cut (F-109)', () => {
     // On its side, 50 mm along X: the block's Z runs along -Y.
     const matrix = new Matrix4().makeRotationX(Math.PI / 2).setPosition(50, 0, 0);
     const cut = layer({ way: [0, 1, 0], at: -5, hidden: 'before' }, [cutBody(base, partPaint(0), { matrix })]);
-    const hit = (x: number, z: number) => cut.bodyAt(new Vector3(x, -5, z))?.key ?? null;
+    const hit = (x: number, z: number) => cut.bodyAt(new Vector3(x, -5, z));
     // Cut across the hole, 5 mm up the block.
     expect([hit(50, 0), hit(50, 5), hit(64, 9), hit(0, 5)]).toEqual([null, 'base.main', 'base.main', null]);
     const ends: number[] = [];
@@ -93,10 +93,11 @@ describe('the cut (F-109)', () => {
     expect(line.points[2]).toBeCloseTo(5, 2);
   });
 
-  it('keeps the waiting change apart: it is picked, but it is no part of the model', () => {
-    const cut = layer(middle, [cutBody(base, partPaint(0)), cutBody(lid, partPaint(1), { ghost: true, opacity: 0.35 })]);
+  it('looks through a waiting change: it lies over the part it changes, and is no part of the model', () => {
+    const cut = layer(middle, [cutBody(base, partPaint(0)), cutBody(base, partPaint(0), { key: 'ghost|base.main', ghost: true, opacity: 0.35 }), cutBody(lid, partPaint(1), { ghost: true, opacity: 0.35 })]);
     expect(cut.cutting).toEqual(['base.main']);
-    expect(cut.bodyAt(new Vector3(8, 0, 11.5))).toEqual({ key: 'lid.main', ghost: true });
+    expect([at(cut, 8, 5), at(cut, 8, 11.5)]).toEqual(['base.main', null]);
+    expect(cut.bodyAt(new Vector3(8, 0, 5), (key) => key === 'base.main')).toBeNull();
     const keys = new Set<string>();
     cut.lines((key) => keys.add(key));
     expect([...keys]).toEqual(['base.main']);
