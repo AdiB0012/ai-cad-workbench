@@ -175,7 +175,7 @@ fn duration(text: &str) -> Option<u64> {
         };
         seconds = seconds.checked_add(count.checked_mul(of)?)?;
     }
-    Some(seconds).filter(|_| !text.trim().is_empty())
+    (!text.trim().is_empty()).then_some(seconds)
 }
 
 #[cfg(test)]

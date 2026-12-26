@@ -251,7 +251,7 @@ fn a_flatpak_is_let_into_the_jobs_folder_alone() {
     let job = job(&target("pla"), false);
     let program = Program::Flatpak {
         flatpak: PathBuf::from("/usr/bin/flatpak"),
-        app: "com.bambulab.BambuStudio".into(),
+        app: "com.bambulab.BambuStudio",
     };
     let folder = Path::new("/home/ada/.cache/a job");
     let command = job.command(&program, folder);

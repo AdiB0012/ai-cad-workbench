@@ -4106,7 +4106,7 @@ impl Workbench {
         let known = self.materials.view().materials.iter().any(|m| m.id == id);
         if !known {
             return Err(Failure::new(
-                "no_such_material",
+                "material_unknown",
                 format!("there is no material {id:?}"),
             ));
         }
@@ -7685,7 +7685,7 @@ mod tests {
             wb.set_filament_price(id, price, currency.into())
         };
         let refused = set(&mut wb, "wood", Some(20.0), "EUR").unwrap_err();
-        assert_eq!(refused.code, "no_such_material");
+        assert_eq!(refused.code, "material_unknown");
         for (price, currency) in [(-1.0, "EUR"), (f64::NAN, "EUR"), (20.0, "€")] {
             let refused = set(&mut wb, "pla", Some(price), currency).unwrap_err();
             assert_eq!(refused.code, "price_invalid");

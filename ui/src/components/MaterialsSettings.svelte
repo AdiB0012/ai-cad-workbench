@@ -5,16 +5,20 @@
   // sends the values; the core decides which still cite a source and keeps
   // the user's materials in the library database. A material the user adds
   // starts as a copy of the one shown. Restoring the built-in values and
-  // deleting an added material ask first.
-  import { getContext } from 'svelte';
+  // deleting an added material ask first. What a kilogram costs is the
+  // user's own and no value of the material (F-510): the app's settings keep
+  // it, and the same button saves it.
+  import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, MaterialValues, MaterialView, Source } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, t, type MessageKey } from '../lib/i18n/index.svelte';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
 
   /** The fields of the form, one per value the user can set. */
   type Field =
@@ -29,7 +33,14 @@
     | 'heat_condition'
     | 'shrink_min'
     | 'shrink_max'
-    | 'perimeters';
+    | 'perimeters'
+    | 'price'
+    | 'currency';
+
+  /** The currencies on offer for the prices, as ISO 4217 codes. */
+  const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'AUD', 'BRL', 'CAD', 'CNY', 'CZK', 'DKK', 'HUF', 'INR', 'JPY', 'NOK', 'PLN', 'RON', 'SEK'];
+  /** The most a kilogram costs: the core refuses more. */
+  const MAX_PRICE = 1_000_000;
 
   /** The loads of ISO 75 a heat limit is measured under, in MPa. */
   const LOADS = ['0.45', '1.8'] as const;
@@ -43,8 +54,8 @@
     added: 'materials.origin.added',
   };
 
-  /** The material the user picked; the first one until then. */
-  let picked = $state<string | null>(null);
+  /** The material the user picked, or whose price was asked for; the first one until then. */
+  let picked = $state<string | null>(view.priceOf);
   const shown = $derived(
     core.materials.materials.find((m) => m.id === picked) ?? core.materials.materials[0] ?? null,
   );
@@ -73,6 +84,8 @@
   function text(field: Field): string {
     const typedText = typed[field];
     if (typedText !== undefined) return typedText;
+    if (field === 'price') return String(core.slicing.prices[shown?.id ?? ''] ?? '');
+    if (field === 'currency') return core.slicing.currency;
     const v = shown?.values;
     if (!v) return '';
     switch (field) {
@@ -142,24 +155,40 @@
     };
   }
 
-  const changed = $derived.by(() => {
+  /** The price in the form, or `null` while its field is empty. */
+  const price = $derived(text('price').trim() === '' ? null : (numberIn('price') ?? Number.NaN));
+  const priceWrong = $derived(price !== null && !(price >= 0 && price <= MAX_PRICE));
+  const priceChanged = $derived(price !== (core.slicing.prices[shown?.id ?? ''] ?? null) || text('currency') !== core.slicing.currency);
+  const valuesChanged = $derived.by(() => {
     const next = draft();
     return next !== null && shown?.values != null && JSON.stringify(next) !== JSON.stringify(shown.values);
   });
+  /** Whether there is something to save, and every field holds what it should. */
+  const changed = $derived(draft() !== null && !priceWrong && (valuesChanged || priceChanged));
   const editable = $derived(core.materials.editable && !busy);
 
   async function save(): Promise<void> {
     const values = draft();
     if (!shown || !values) return;
+    const { id } = shown;
+    const [perKg, currency] = priceChanged ? [price, text('currency')] : [undefined, ''];
     busy = true;
+    refused = null;
     try {
-      if (await core.saveMaterial(shown.id, values)) {
-        typed = {};
+      if (valuesChanged) {
+        if (!(await core.saveMaterial(id, values))) {
+          refused = core.failure;
+          return;
+        }
+        typed = { price: typed.price, currency: typed.currency };
         heatKnown = undefined;
         shrinkKnown = undefined;
-        refused = null;
-      } else {
-        refused = core.failure;
+      }
+      if (perKg !== undefined) {
+        const kept = await core.setFilamentPrice(id, perKg, currency);
+        if (!kept) refused = core.failure;
+        // `io`: only the settings file did not take it, and it counts until the app closes.
+        if (kept || refused?.code === 'io') typed.price = typed.currency = undefined;
       }
     } finally {
       busy = false;
@@ -203,6 +232,19 @@
       busy = false;
     }
   }
+
+  // Print prep asks for the price of a part's material: the field is at the
+  // end of the form, and takes the focus once the dialog is open.
+  let form = $state<HTMLElement>();
+  $effect(() => {
+    if (view.priceOf === null) return;
+    view.priceOf = null;
+    void tick().then(() => {
+      const field = form?.querySelector<HTMLElement>('#material-price');
+      field?.scrollIntoView({ block: 'center' });
+      field?.focus();
+    });
+  });
 
   const named = () => ({ name: shown?.values?.name ?? shown?.id ?? '' });
 
@@ -367,7 +409,7 @@
     {/each}
   </ul>
   {#if shown}
-    <div class="form" role="group" aria-labelledby="material-title">
+    <div class="form" role="group" aria-labelledby="material-title" bind:this={form}>
       <div class="head">
         <h4 id="material-title">{shown.values?.name ?? shown.id}</h4>
         <span class="badge">{t(ORIGINS[shown.origin])}</span>
@@ -442,6 +484,35 @@
         {@render numberField('perimeters', 'materials.perimeters', 'materials.unit.perimeters')}
         {@render origin(shown.sources.min_wall)}
 
+        <h5>{t('materials.price')}</h5>
+        <div class="field">
+          <label for="material-price">{t('materials.perKg')}</label>
+          <input
+            id="material-price"
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            spellcheck="false"
+            class:bad={priceWrong}
+            placeholder={t('materials.priceNone')}
+            disabled={!core.materials.editable}
+            bind:value={() => text('price'), (value) => setField('price', value)}
+            onkeydown={onKeydown}
+          />
+          <select
+            class="currency"
+            aria-label={t('materials.currency')}
+            disabled={!core.materials.editable}
+            bind:value={() => text('currency'), (value) => setField('currency', value)}
+          >
+            {#each CURRENCIES.includes(core.slicing.currency) ? CURRENCIES : [core.slicing.currency, ...CURRENCIES] as currency (currency)}
+              <option value={currency}>{currency}</option>
+            {/each}
+          </select>
+        </div>
+        <p class="note">{t('materials.priceAbout')}</p>
+
+        {#if priceWrong}<p class="bad" role="alert">{t('materials.priceNumber')}</p>{/if}
         {#if unreadable.length > 0}
           <p class="bad" role="alert">{t('materials.notANumber')}</p>
         {:else if notWhole}
@@ -563,6 +634,9 @@
   .field input[inputmode='decimal'] {
     flex: 0 1 120px;
     font-variant-numeric: tabular-nums;
+  }
+  .field select.currency {
+    flex: 0 0 auto;
   }
   .field input.bad {
     outline: 1px solid var(--bad);
