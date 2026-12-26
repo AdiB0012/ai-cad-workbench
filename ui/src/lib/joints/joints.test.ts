@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import MENU_TOOLS from '../core/mock-tools.json';
 import { mockSuggested } from '../core/mock-joints';
-import type { AddedJoint, JointKind, JointOption, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import type { AddedJoint, JointKind, JointOption, MenuTool, NeedsSupport, PartMesh, PartView, Selected } from '../core/types';
 import { setLocale } from '../i18n/index.svelte';
 import { afterwards, asks, freeJointId, holds, inputFor, listed, mm, MOST_PLACES, needs, pickedOf, supports, supportWhy, whyNot, type Typed } from './choice';
 import { jointPicture, PICTURED } from './pictures';
@@ -156,21 +156,40 @@ describe('the choice of a joint', () => {
   });
 
   it('says which piece needs support as it lies, on the side of the cut that is chosen (F-504)', () => {
-    expect((['screw_flange', 'pins', 'lap', 'tongue_groove'] as const).map((kind) => supports(joint(kind), false))).toEqual([[], [], ['a'], ['a', 'b']]);
+    const pieces = (flip: boolean) =>
+      (['screw_flange', 'pins', 'lap', 'tongue_groove'] as const).map((kind) => supports(joint(kind), flip).map((need) => need.piece));
+    expect(pieces(false)).toEqual([[], [], ['a'], ['a', 'b']]);
     // A kind with no other side stays as it is when the box for it is ticked.
-    expect((['screw_flange', 'pins', 'lap', 'tongue_groove'] as const).map((kind) => supports(joint(kind), true))).toEqual([['a', 'b'], [], ['b'], ['a', 'b']]);
+    expect(pieces(true)).toEqual([['a', 'b'], [], ['b'], ['a', 'b']]);
     // One that does not fit says nothing.
     expect(supports(joint('v_guide'), false)).toEqual([]);
 
     const why = (kind: JointKind, flip: boolean) => supportWhy(joint(kind), flip, A, B);
     expect(why('screw_flange', false)).toBe('');
-    expect(why('lap', false)).toBe('As Front lies on the plate, this joint needs support on it.');
-    expect(why('lap', true)).toBe('As Rear lies on the plate, this joint needs support on it.');
-    expect(why('screw_flange', true)).toBe('As the two pieces lie on the plate, this joint needs support on both. Without “Other side” it needs none.');
+    expect(why('glue_tabs', false)).toBe('As Front lies on the plate, this joint needs support on it: part of it hangs in the air.');
+    expect(why('screw_flange', true)).toBe(
+      'As the two pieces lie on the plate, this joint needs support on both: it reaches lower than the piece itself. Without “Other side” it needs none.',
+    );
     // The other side is named only where it helps.
     const other = { ...joint('lap'), needs_support_flipped: [] };
-    expect(supportWhy(other, false, A, B)).toMatch(/With “Other side” it needs none\.$/);
-    expect(why('tongue_groove', false)).toBe('As the two pieces lie on the plate, this joint needs support on both.');
+    expect(supportWhy(other, false, A, B)).toMatch(/: part of it hangs in the air\. With “Other side” it needs none\.$/);
+    expect(why('tongue_groove', false)).toBe('As the two pieces lie on the plate, this joint needs support on both: part of it hangs in the air.');
+  });
+
+  it('says when a piece needs no support the other way up, where the other side of the cut does not help', () => {
+    const why = (needs_support: NeedsSupport[]) => supportWhy({ ...joint('lap'), needs_support, needs_support_flipped: needs_support }, false, A, B);
+    expect(supportWhy(joint('lap'), true, A, B)).toBe(
+      'As Rear lies on the plate, this joint needs support on it: part of it hangs in the air. Laid on the plate the other way up, Rear needs none.',
+    );
+    expect(why([{ piece: 'a', why: 'over', turn_over: true }, { piece: 'b', why: 'over', turn_over: true }])).toMatch(
+      /this joint needs support on both: part of it hangs in the air\. Laid on the plate the other way up, neither piece needs any\.$/,
+    );
+    // Two reasons are two sentences, and only the piece that gains by it is named.
+    expect(why([{ piece: 'a', why: 'wide_hole' }, { piece: 'b', why: 'no_slope', turn_over: true }])).toBe(
+      'As Front lies on the plate, this joint needs support on it: its holes lie on their side and are too wide to hold their own top. ' +
+        'As Rear lies on the plate, this joint needs support on it: there is no room for a lower end that slopes by 45 degrees. ' +
+        'Laid on the plate the other way up, Rear needs none.',
+    );
   });
 
   it('writes a length as the window\'s language does', () => {
@@ -237,7 +256,9 @@ describe('the call that adds a joint', () => {
     expect(nothing).toHaveLength(3);
     expect(nothing[1]).toBe('Front got 3 mm longer.');
     expect(nothing[2]).toBe('Rear got 4 mm longer.');
-    const hanging = afterwards({ ...built, print: [], glue: 'needed', needs_support: ['b'] }, A, B);
+    const hanging = afterwards({ ...built, print: [], glue: 'needed', needs_support: [{ piece: 'b', why: 'over' }] }, A, B);
     expect(hanging[0]).toBe('Print Rear with supports: the joint hangs over as the part lies.');
+    const turned = afterwards({ ...built, print: [], glue: 'needed', needs_support: [{ piece: 'a', why: 'over', turn_over: true }] }, A, B);
+    expect(turned[0]).toBe('Print Front with supports, or the other way up, where it needs none.');
   });
 });

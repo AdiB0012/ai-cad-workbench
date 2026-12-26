@@ -21,6 +21,7 @@ fn layout(width: Option<f64>, depth: Option<f64>, wall: Option<f64>) -> Layout {
         width_mm: width,
         depth_mm: depth,
         wall_mm: wall,
+        tip_mm: None,
     }
 }
 
@@ -137,7 +138,7 @@ fn a_scarf_rises_at_fifteen_degrees_between_blunt_tips() {
     assert!((shift * SCARF_DEG.to_radians().cos() - 0.2).abs() < 1e-3);
     // The other piece keeps a tip of about 0.9 mm, two lines and more.
     assert!(2.0 + s.outline[0].at_mm[0] > 0.89);
-    assert!(scarf_length(2.2).is_err());
+    assert!(scarf_length(2.2, SCARF_TIP_MM).is_err());
 }
 
 #[test]
@@ -355,7 +356,7 @@ fn every_kind_says_what_it_is_good_for() {
         assert!((1..=3).contains(&facts.strength), "{kind:?}");
         // What needs glue does not come apart, and the other way round.
         assert_eq!(facts.comes_apart, facts.glue != Glue::Needed, "{kind:?}");
-        let (least, most) = kind.thickness_mm();
+        let (least, most) = kind.thickness_mm(0.84, 0.2);
         assert!(least < most, "{kind:?}");
         let name = serde_json::to_value(kind).unwrap();
         assert_eq!(name, kind.name());
@@ -367,7 +368,7 @@ fn every_kind_says_what_it_is_good_for() {
 fn each_kind_can_be_built_at_the_thinnest_cut_it_takes() {
     let t = pla();
     for kind in Kind::ALL {
-        let (thin, _) = kind.thickness_mm();
+        let (thin, _) = kind.thickness_mm(0.84, 0.2);
         let sizes = match kind {
             Kind::Lap => Some((
                 Shape::Lap,
@@ -399,6 +400,145 @@ fn each_kind_can_be_built_at_the_thinnest_cut_it_takes() {
                 split(shape, end, l, fit, Some(&t)).unwrap();
             }
         }
+    }
+}
+
+/// The limits of the cut and the tips before ACW-227, which are those of a
+/// 0.4 mm nozzle.
+#[test]
+fn a_0_4_mm_nozzle_keeps_its_cuts_and_its_tips() {
+    for gap in [0.1, 0.2] {
+        let least = |kind: Kind| kind.thickness_mm(0.84, gap).0;
+        assert_eq!(least(Kind::Lap), 3.0);
+        assert_eq!(least(Kind::Scarf), 4.0);
+        assert_eq!(least(Kind::BowTie), 4.0);
+        assert_eq!(least(Kind::VGuide), 8.0);
+        assert_eq!(least(Kind::TongueGroove), 4.8);
+        assert_eq!(least(Kind::Pins), 5.0);
+        assert_eq!(kind::scarf_tip_mm(0.84, gap), SCARF_TIP_MM);
+        assert_eq!(kind::stop_mm(0.84, gap), 2.5);
+    }
+    assert_eq!(kind::tip_mm(0.84), V_TIP_MM);
+    assert_eq!(kind::tip_mm(0.0), V_TIP_MM);
+    assert_eq!(kind::tab_thickness_mm(0.84), 2.0);
+    // At a loose fit the socket takes more of the other piece's tip.
+    assert_eq!(kind::scarf_tip_mm(0.84, 0.4), 1.35);
+}
+
+/// F-504: at the thinnest cut a kind takes, nothing it leaves is thinner
+/// than the wall two lines of the nozzle make, whichever way the pieces lie.
+#[test]
+fn no_nozzle_and_no_fit_leaves_a_wall_too_thin() {
+    let mut table = pla();
+    for wall in [0.42, 0.84, 1.24, 1.64, 2.1] {
+        for gap in [0.05, 0.1, 0.2, 0.4] {
+            table.sliding_mm = gap;
+            let built = |shape, end, l| split(shape, end, l, FitClass::Sliding, Some(&table));
+            let thin = |kind: Kind| kind.thickness_mm(wall, gap).0;
+            let says = format!("wall {wall}, gap {gap}");
+
+            let t = thin(Kind::Lap);
+            let l = layout(Some(t), Some(kind::lap_overlap_mm(t)), None);
+            let left = t / 2.0 + built(Shape::Lap, End::Socket, l).unwrap().outline[0].at_mm[0];
+            assert!(left > wall, "lap, {says}: {left}");
+
+            let t = thin(Kind::Scarf);
+            let l = Layout {
+                width_mm: Some(t),
+                tip_mm: Some(kind::scarf_tip_mm(wall, gap)),
+                ..Layout::default()
+            };
+            let plug = built(Shape::Scarf, End::Plug, l).unwrap();
+            let own = t / 2.0 - plug.outline[3].at_mm[0];
+            let socket = built(Shape::Scarf, End::Socket, l).unwrap();
+            let other = t / 2.0 + socket.outline[0].at_mm[0];
+            assert!(own.min(other) > wall, "scarf, {says}: {own} {other}");
+
+            let t = thin(Kind::VGuide);
+            let l = Layout {
+                width_mm: Some(kind::v_width_mm(t)),
+                tip_mm: Some(kind::tip_mm(wall)),
+                ..Layout::default()
+            };
+            let tip = built(Shape::V, End::Plug, l).unwrap().outline[2].at_mm[0] * 2.0;
+            let mouth = built(Shape::V, End::Socket, l).unwrap().width_mm;
+            assert!(tip > wall, "V, {says}: {tip}");
+            assert!((t - mouth) / 2.0 > wall, "V, {says}: {mouth}");
+
+            let l = Layout {
+                tip_mm: Some(kind::tip_mm(wall)),
+                ..Layout::default()
+            };
+            let tip = built(Shape::Catch, End::Plug, l).unwrap().outline[2].at_mm[0] * 2.0;
+            assert!(tip > wall, "catch, {says}: {tip}");
+
+            let t = thin(Kind::TongueGroove);
+            let w = kind::tongue_mm(t);
+            let groove = built(Shape::Tongue, End::Socket, layout(Some(w), Some(w), None));
+            let lip = (t - groove.unwrap().width_mm) / 2.0;
+            assert!(w.min(lip) > wall, "tongue, {says}: {w} {lip}");
+
+            let t = thin(Kind::BowTie);
+            let left = t - kind::bow_tie_thickness_mm(t) - gap;
+            assert!(left > wall, "bow tie, {says}: {left}");
+
+            // Beside the bevel of a pin's hole.
+            let t = thin(Kind::Pins);
+            let d = kind::pin_diameter_mm(t, wall).unwrap();
+            let hole = crate::joint::pin(
+                crate::joint::PinKind::Alignment,
+                crate::joint::PinEnd::Hole,
+                d,
+                kind::pin_length_mm(d),
+                FitClass::Sliding,
+                Some(&table),
+            );
+            let hole = hole.unwrap();
+            let mouth = hole.diameter_mm + 2.0 * hole.chamfer_mm.unwrap();
+            assert!((t - mouth) / 2.0 > wall, "pin, {says}: {mouth}");
+
+            // What stays beyond a stop whose slope has moved out by the gap.
+            let left = kind::stop_mm(wall, gap) - gap * 2f64.sqrt();
+            assert!(left > wall, "stop, {says}: {left}");
+            assert!(kind::tab_thickness_mm(wall) >= wall);
+        }
+    }
+}
+
+#[test]
+fn only_a_shape_with_a_tip_takes_one() {
+    let l = Layout {
+        tip_mm: Some(1.7),
+        ..layout(Some(6.0), None, None)
+    };
+    // The flat is as wide as the call says, and the flanks stay at 45
+    // degrees.
+    assert_eq!(
+        places(&plug(Shape::V, l)),
+        [[-3.0, 0.0], [3.0, 0.0], [0.85, 2.15], [-0.85, 2.15]]
+    );
+    let err = split(Shape::Puzzle, End::Plug, l, FitClass::Sliding, None).unwrap_err();
+    assert!(err.to_string().contains("takes no tip"), "{err}");
+    let none = Layout {
+        tip_mm: Some(0.0),
+        ..l
+    };
+    let err = split(Shape::V, End::Plug, none, FitClass::Sliding, None).unwrap_err();
+    assert!(err.to_string().contains("above zero"), "{err}");
+}
+
+/// The ends of a tab and a lug may slope, and no other shape's.
+#[test]
+fn a_tab_and_a_lug_may_slope_to_their_wall() {
+    let lug = plug(Shape::Lug, layout(Some(12.0), Some(4.5), Some(1.5)));
+    assert_eq!(lug.sloped(1.5).unwrap().extend_mm, 10.986);
+    let tab = plug(Shape::Tab, layout(Some(2.0), Some(10.0), Some(1.5)));
+    let sloped = tab.sloped(1.5).unwrap();
+    assert_eq!((sloped.extend_mm, sloped.planes.len()), (14.7, 2));
+    for shape in [Shape::Tongue, Shape::Finger, Shape::Lap] {
+        assert!(!shape.slopes());
+        let size = plug(shape, layout(Some(4.0), Some(4.0), None));
+        assert_eq!(size.sloped(0.0), None);
     }
 }
 

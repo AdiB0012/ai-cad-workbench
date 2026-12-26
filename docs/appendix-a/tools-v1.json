@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.62: full definitions of the 56 most-used tools, and of measure_cut, record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices and export_shopping_list, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.63: full definitions of the 56 most-used tools, and of measure_cut, record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices and export_shopping_list, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -543,6 +543,36 @@
           },
           "minItems": 3,
           "maxItems": 3
+        }
+      }
+    },
+    "joint_support": {
+      "type": "object",
+      "description": "A piece that needs support for a joint as it lies on the plate now",
+      "required": [
+        "piece",
+        "why"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "piece": {
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "why": {
+          "enum": [
+            "below",
+            "over",
+            "wide_hole",
+            "no_slope"
+          ],
+          "description": "below: the joint reaches under the piece, which would stand on supports; over: part of it stands out over nothing; wide_hole: its holes lie on their side and are too wide; no_slope: there is no room for an end that slopes at 45 degrees"
+        },
+        "turn_over": {
+          "type": "boolean",
+          "description": "Laid on the plate the other way up, the piece needs no support for the joint, and no more than now for the rest"
         }
       }
     }
@@ -7666,6 +7696,13 @@
             "$ref": "#/$defs/positive_length_mm",
             "description": "The width at the face, the same for both ends; 4 times the depth when left out. The tail widens from there along 60 degree flanks."
           },
+          "sloped": {
+            "enum": [
+              "start",
+              "end"
+            ],
+            "description": "The end of the run that leans at 45 degrees, start being at from_mm: the tail gets shorter towards its top, and the slot's end leans the same way over the fit. A slot that stops inside its part, with this end up, then prints without support."
+          },
           "fit": {
             "enum": [
               "press",
@@ -8521,22 +8558,12 @@
                 },
                 "needs_support": {
                   "type": "array",
-                  "items": {
-                    "enum": [
-                      "a",
-                      "b"
-                    ]
-                  },
-                  "description": "The pieces that need support for it as they lie on the plate now"
+                  "items": { "$ref": "#/$defs/joint_support" },
+                  "description": "The pieces that need support for it"
                 },
                 "needs_support_flipped": {
                   "type": "array",
-                  "items": {
-                    "enum": [
-                      "a",
-                      "b"
-                    ]
-                  },
+                  "items": { "$ref": "#/$defs/joint_support" },
                   "description": "The same with flip, for a kind that has another side here"
                 },
                 "widest_screw": {
@@ -8586,8 +8613,8 @@
               "adds_mm": 2.0,
               "needs_support": [],
               "needs_support_flipped": [
-                "a",
-                "b"
+                { "piece": "a", "why": "below" },
+                { "piece": "b", "why": "below" }
               ],
               "widest_screw": "M4"
             },
@@ -8603,10 +8630,10 @@
               "count": 1,
               "adds_mm": 12.0,
               "needs_support": [
-                "a"
+                { "piece": "a", "why": "over", "turn_over": true }
               ],
               "needs_support_flipped": [
-                "b"
+                { "piece": "b", "why": "over" }
               ]
             },
             {
@@ -8791,13 +8818,8 @@
           },
           "needs_support": {
             "type": "array",
-            "items": {
-              "enum": [
-                "a",
-                "b"
-              ]
-            },
-            "description": "The pieces that need support for it as they lie on the plate now"
+            "items": { "$ref": "#/$defs/joint_support" },
+            "description": "The pieces that need support for it"
           },
           "glue": {
             "enum": [

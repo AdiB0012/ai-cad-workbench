@@ -204,6 +204,60 @@ fn each_shape_takes_its_own_numbers() {
     assert_eq!(ask(twice).0, "at[1].id");
 }
 
+/// F-504: the lower end of a lug or a tab on a side wall leans into the wall,
+/// so that it prints without support. Each point says which end that is.
+#[test]
+fn a_lugs_and_a_tabs_end_may_lean_into_the_wall() {
+    let at = json!([{ "id": "a", "at": ["-15 mm", "0 mm"], "toward": "0 deg" },
+                    { "id": "b", "at": ["15 mm", "0 mm"], "toward": "0 deg", "sloped": "end" }]);
+    let lug = json!({ "shape": "lug", "end": "plug", "width": "12 mm", "depth": "8 mm",
+                      "wall": "3 mm", "fit": null });
+    let feature = |mut patch: Value, at: &Value| {
+        patch["at"] = at.clone();
+        built(patch).request["features"][2].clone()
+    };
+    let leans = feature(lug.clone(), &at);
+    assert!(leans["points"][0].get("sloped").is_none());
+    assert_eq!(leans["points"][1]["sloped"], "end");
+    // At the wall, 3 mm out, it grows by what the lean takes, 12 mm / sqrt(2).
+    // It is drawn past that, so that nothing of its flat end is left.
+    assert_eq!(leans["slope"]["extend_mm"], json!(12.486));
+    assert_eq!(
+        leans["slope"]["planes"],
+        json!([{ "past_mm": 11.486, "falls": [1.0, 0.0] }])
+    );
+    let tab = json!({ "shape": "tab", "end": "plug", "width": "2.4 mm", "depth": "10 mm",
+                      "wall": "2 mm" });
+    let planes = &feature(tab, &at)["slope"]["planes"];
+    assert_eq!(planes.as_array().unwrap().len(), 2);
+    // Without an end that leans, nothing of it is in the request, so a part
+    // from before keeps its version (AD-14).
+    let flat = feature(lug, &joint(json!({}))["at"]);
+    assert!(flat.get("slope").is_none(), "{flat}");
+
+    let (field, message) = refused(&state(graph(joint(json!({ "at": at }))), Some(&table())));
+    assert_eq!(field, "at[1].sloped");
+    assert!(message.contains("only a tab and a lug"), "{message}");
+}
+
+/// F-504: from a wide nozzle the tip of a V is wider, or it is thinner than
+/// the thinnest wall that prints.
+#[test]
+fn a_tip_is_as_wide_as_the_graph_says() {
+    let v = |tip: Value| json!({ "shape": "v", "end": "plug", "depth": null, "tip": tip });
+    let tip = |patch: Value| {
+        let feature = built(patch).request["features"][2].clone();
+        let corners = corners(&feature);
+        corners[2][0].as_f64().unwrap() - corners[3][0].as_f64().unwrap()
+    };
+    assert!((tip(v(Value::Null)) - 0.9).abs() < 1e-9);
+    assert!((tip(v(json!("1.7 mm"))) - 1.7).abs() < 1e-9);
+    let ask = |patch: Value| refused(&state(graph(joint(patch)), Some(&table())));
+    let (_, message) = ask(json!({ "tip": "1.7 mm" }));
+    assert!(message.contains("a tongue takes no tip"), "{message}");
+    assert_eq!(ask(v(json!("0 mm"))).0, "tip");
+}
+
 /// F-507: a cone is half a section turned about its point, so it runs
 /// nowhere. Its hole keeps the fit from the flank, square to it.
 #[test]

@@ -98,7 +98,7 @@ const FEATURES = ['profile', 'profiles', 'features', 'path', 'hole', 'sketch', '
 const FACES = ['face', 'edge'];
 
 /** The fields that take one of a few words, which the forms have names for. */
-const CHOICES = ['kind', 'style', 'end', 'fit', 'use', 'operation', 'direction', 'align'];
+const CHOICES = ['kind', 'style', 'end', 'fit', 'use', 'operation', 'direction', 'align', 'sloped'];
 
 /** A word that is typed or picked: a feature's name, a face, or what the forms call a choice. */
 function word(field: string, value: string, part: string): string {
@@ -185,6 +185,7 @@ function group(value: Record<string, InputValue>, part: string): string {
   } else if (kind === 'at_mm' || kind === 'shape') {
     text = describeOne(kind, main, part);
     if (rest.toward_deg !== undefined) notes.push(t('property.toward', { value: quantity('toward_deg', rest.toward_deg) }));
+    if (rest.sloped !== undefined) notes.push(t('property.oneSloped'));
   } else if (Object.keys(rest).length === 1) {
     text = describeOne(kind, main, part);
   }

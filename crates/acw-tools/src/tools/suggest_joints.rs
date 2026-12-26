@@ -162,6 +162,33 @@ pub enum Side {
     B,
 }
 
+/// Why a piece needs support for a joint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum SupportWhy {
+    /// It reaches under the piece, which would stand on supports.
+    Below,
+    /// Part of it stands out over nothing.
+    Over,
+    /// Its holes lie on their side and are too wide.
+    WideHole,
+    /// No room for an end that slopes at 45 degrees.
+    NoSlope,
+}
+
+/// A piece that needs support for a joint as it lies on the plate now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct NeedsSupport {
+    pub piece: Side,
+    pub why: SupportWhy,
+    /// Laid on the plate the other way up, it needs none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turn_over: bool,
+}
+
 /// One kind of joint on this cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -198,12 +225,12 @@ pub struct JointOption {
     /// How much longer piece b gets, when its lugs carry the cones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds_b_mm: Option<f64>,
-    /// The pieces that need support for it as they lie on the plate now.
+    /// The pieces that need support for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_support: Option<Vec<Side>>,
+    pub needs_support: Option<Vec<NeedsSupport>>,
     /// The same with `flip`, for a kind that has another side here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs_support_flipped: Option<Vec<Side>>,
+    pub needs_support_flipped: Option<Vec<NeedsSupport>>,
     /// A flange with a larger screw than this needs support in the holes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub widest_screw: Option<String>,
@@ -264,13 +291,18 @@ impl Tool for SuggestJoints {
                         "kind": "screw_flange", "fits": true, "recommended": true,
                         "strength": 3, "comes_apart": true, "glue": "none", "screws": true,
                         "avoid": false, "count": 3, "adds_mm": 2.0, "needs_support": [],
-                        "needs_support_flipped": ["a", "b"], "widest_screw": "M4"
+                        "needs_support_flipped": [
+                            { "piece": "a", "why": "below" },
+                            { "piece": "b", "why": "below" }
+                        ], "widest_screw": "M4"
                     },
                     {
                         "kind": "lap", "fits": true, "recommended": false,
                         "strength": 3, "comes_apart": false, "glue": "needed", "screws": false,
-                        "avoid": false, "count": 1, "adds_mm": 12.0, "needs_support": ["a"],
-                        "needs_support_flipped": ["b"]
+                        "avoid": false, "count": 1, "adds_mm": 12.0, "needs_support": [
+                            { "piece": "a", "why": "over", "turn_over": true }
+                        ],
+                        "needs_support_flipped": [{ "piece": "b", "why": "over" }]
                     },
                     {
                         "kind": "v_guide", "fits": false, "recommended": false,

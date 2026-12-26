@@ -2631,6 +2631,15 @@
           "part": {
             "$ref": "#/$defs/id"
           },
+          "sloped": {
+            "description": "The end that leans at 45 degrees, `start` at `from_mm`, so that a\nslot that stops inside its part prints without support.",
+            "enum": [
+              "start",
+              "end",
+              null
+            ],
+            "type": "string"
+          },
           "to_mm": {
             "$ref": "#/$defs/point_mm",
             "description": "Where the run ends, in the face's frame."
@@ -3763,14 +3772,54 @@
             "type": "string"
           },
           "needs_support": {
-            "description": "The pieces that need support for it as they lie on the plate now.",
+            "description": "The pieces that need support for it.",
             "items": {
-              "description": "One of the two pieces, by its place in the call.",
-              "enum": [
-                "a",
-                "b"
+              "additionalProperties": false,
+              "description": "A piece that needs support for a joint as it lies on the plate now.",
+              "properties": {
+                "piece": {
+                  "description": "One of the two pieces, by its place in the call.",
+                  "enum": [
+                    "a",
+                    "b"
+                  ],
+                  "type": "string"
+                },
+                "turn_over": {
+                  "description": "Laid on the plate the other way up, it needs none.",
+                  "type": "boolean"
+                },
+                "why": {
+                  "description": "Why a piece needs support for a joint.",
+                  "oneOf": [
+                    {
+                      "const": "below",
+                      "description": "It reaches under the piece, which would stand on supports.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "over",
+                      "description": "Part of it stands out over nothing.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "wide_hole",
+                      "description": "Its holes lie on their side and are too wide.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "no_slope",
+                      "description": "No room for an end that slopes at 45 degrees.",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "piece",
+                "why"
               ],
-              "type": "string"
+              "type": "object"
             },
             "type": "array"
           },
@@ -11712,8 +11761,14 @@
               "kind": "screw_flange",
               "needs_support": [],
               "needs_support_flipped": [
-                "a",
-                "b"
+                {
+                  "piece": "a",
+                  "why": "below"
+                },
+                {
+                  "piece": "b",
+                  "why": "below"
+                }
               ],
               "recommended": true,
               "screws": true,
@@ -11729,10 +11784,17 @@
               "glue": "needed",
               "kind": "lap",
               "needs_support": [
-                "a"
+                {
+                  "piece": "a",
+                  "turn_over": true,
+                  "why": "over"
+                }
               ],
               "needs_support_flipped": [
-                "b"
+                {
+                  "piece": "b",
+                  "why": "over"
+                }
               ],
               "recommended": false,
               "screws": false,
@@ -11902,26 +11964,106 @@
                   "type": "number"
                 },
                 "needs_support": {
-                  "description": "The pieces that need support for it as they lie on the plate now.",
+                  "description": "The pieces that need support for it.",
                   "items": {
-                    "description": "One of the two pieces, by its place in the call.",
-                    "enum": [
-                      "a",
-                      "b"
+                    "additionalProperties": false,
+                    "description": "A piece that needs support for a joint as it lies on the plate now.",
+                    "properties": {
+                      "piece": {
+                        "description": "One of the two pieces, by its place in the call.",
+                        "enum": [
+                          "a",
+                          "b"
+                        ],
+                        "type": "string"
+                      },
+                      "turn_over": {
+                        "description": "Laid on the plate the other way up, it needs none.",
+                        "type": "boolean"
+                      },
+                      "why": {
+                        "description": "Why a piece needs support for a joint.",
+                        "oneOf": [
+                          {
+                            "const": "below",
+                            "description": "It reaches under the piece, which would stand on supports.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "over",
+                            "description": "Part of it stands out over nothing.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "wide_hole",
+                            "description": "Its holes lie on their side and are too wide.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "no_slope",
+                            "description": "No room for an end that slopes at 45 degrees.",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "piece",
+                      "why"
                     ],
-                    "type": "string"
+                    "type": "object"
                   },
                   "type": "array"
                 },
                 "needs_support_flipped": {
                   "description": "The same with `flip`, for a kind that has another side here.",
                   "items": {
-                    "description": "One of the two pieces, by its place in the call.",
-                    "enum": [
-                      "a",
-                      "b"
+                    "additionalProperties": false,
+                    "description": "A piece that needs support for a joint as it lies on the plate now.",
+                    "properties": {
+                      "piece": {
+                        "description": "One of the two pieces, by its place in the call.",
+                        "enum": [
+                          "a",
+                          "b"
+                        ],
+                        "type": "string"
+                      },
+                      "turn_over": {
+                        "description": "Laid on the plate the other way up, it needs none.",
+                        "type": "boolean"
+                      },
+                      "why": {
+                        "description": "Why a piece needs support for a joint.",
+                        "oneOf": [
+                          {
+                            "const": "below",
+                            "description": "It reaches under the piece, which would stand on supports.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "over",
+                            "description": "Part of it stands out over nothing.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "wide_hole",
+                            "description": "Its holes lie on their side and are too wide.",
+                            "type": "string"
+                          },
+                          {
+                            "const": "no_slope",
+                            "description": "No room for an end that slopes at 45 degrees.",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "piece",
+                      "why"
                     ],
-                    "type": "string"
+                    "type": "object"
                   },
                   "type": "array"
                 },

@@ -77,6 +77,17 @@ fn follows(rule: Rule, number: &str) -> &'static [&'static str] {
     }
 }
 
+/// Whether a number of a split joint also follows from how thick its tip is:
+/// a V gets lower with a thicker one, a catch wider, and a scarf both.
+fn follows_tip(rule: Rule, number: &str, feature: &Value) -> bool {
+    let shape = feature["shape"].as_str();
+    rule == Rule::SplitJoint
+        && matches!(
+            (shape, number),
+            (Some("v" | "scarf"), "depth_mm") | (Some("catch" | "scarf"), "width_mm")
+        )
+}
+
 fn invalid(field: &str, message: impl Into<String>) -> ToolError {
     ToolError::invalid(field, message)
 }
@@ -207,6 +218,8 @@ impl About<'_> {
             if !numbers.is_empty() {
                 let behind = numbers.iter().flat_map(|n| follows(drawn.rule, n.name));
                 inputs_behind.extend(behind);
+                let tip = |n: &Worked| follows_tip(drawn.rule, n.name, feature);
+                inputs_behind.extend(numbers.iter().any(tip).then_some("tip_mm"));
                 answer.numbers = numbers.into_iter().map(number).collect();
                 outside = self.made_for(part, &mut answer);
                 explain_drawn(drawn, &mut answer);

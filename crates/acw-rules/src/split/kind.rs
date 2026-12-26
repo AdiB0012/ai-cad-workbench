@@ -16,7 +16,10 @@ use std::f64::consts::SQRT_2;
 
 use serde::{Deserialize, Serialize};
 
-use super::{cone_height, puzzle_height, puzzle_widths, scarf_length, step, v_height};
+use super::{
+    CATCH_TOP_MM, SCARF_DEG, SCARF_TIP_MM, V_TIP_MM, catch_height, cone_height, puzzle_height,
+    puzzle_widths, scarf_length, step, v_height,
+};
 use crate::error::Error;
 use crate::joint::ALIGNMENT_PINS;
 use crate::standard::{Head, StandardParts};
@@ -138,29 +141,68 @@ impl Kind {
     /// The thinnest and the thickest cut the kind is made for, in mm. A
     /// screw flange and glue tabs stand beside the wall, so they take any
     /// wall a lug or a tab can stand on.
-    pub fn thickness_mm(self) -> (f64, f64) {
+    ///
+    /// `wall_mm` is the thinnest wall that prints on both pieces' targets,
+    /// and `gap_mm` the clearance of the fit. A cut that is thick enough for
+    /// a 0.4 mm nozzle may leave a wide one less than that beside a groove or
+    /// at a tip, so its limit is higher there.
+    pub fn thickness_mm(self, wall_mm: f64, gap_mm: f64) -> (f64, f64) {
         let any = f64::INFINITY;
+        // What stays beside a socket has to be a wall after the gap.
+        let wall = wall_mm + MORE_MM;
+        let lip = wall + gap_mm;
+        let least = |usual: f64, needs: f64| usual.max(up_to(needs, 0.1));
         match self {
             Self::ScrewFlange | Self::GlueTabs => (0.8, any),
-            // The smallest pin's hole keeps two lines on each side of the
-            // bevel at its mouth: 2 + 2 x (0.2 + 0.35 + 0.84) mm at a
-            // sliding fit.
-            Self::Pins => (5.0, any),
+            // The smallest pin that prints, in the middle of the cut.
+            Self::Pins => {
+                let room = smallest_pin_mm(wall_mm).map(|d| 2.0 * pin_room_mm(d, wall_mm, gap_mm));
+                (least(THINNEST_FOR_A_PIN_MM, room.unwrap_or(any)), any)
+            }
             // Each half keeps about three lines after the gap.
-            Self::Lap => (3.0, 15.0),
+            Self::Lap => (least(3.0, 2.0 * lip), 15.0),
             // Between two tips there is as much slope as tip.
-            Self::Scarf => (4.0, 10.0),
+            Self::Scarf => (least(4.0, 3.0 * scarf_tip_mm(wall_mm, gap_mm)), 10.0),
             Self::Finger | Self::Puzzle => (2.0, 12.0),
             // The key is half as thick, five lines at least.
-            Self::BowTie => (4.0, any),
+            Self::BowTie => (least(4.0, 2.0 * lip), any),
             Self::Dovetail => (3.0, any),
             Self::SlideCatch => (10.0, any),
-            Self::VGuide => (8.0, any),
+            // The V takes half the cut, and its groove's mouth is wider by
+            // the gap at 45 degrees on each side.
+            Self::VGuide => (least(8.0, 4.0 * (wall + gap_mm * SQRT_2)), any),
             // A third each for the tongue and the two lips, four lines at
             // least.
-            Self::TongueGroove => (4.8, any),
+            Self::TongueGroove => (least(4.8, 3.0 * lip), any),
         }
     }
+}
+
+/// How much more than a wall is left at a tip or beside a socket, so that no
+/// rounding makes it thinner.
+const MORE_MM: f64 = 0.05;
+
+/// How wide the flat at the tip of a V, or of a catch's ridge, is where the
+/// thinnest wall that prints is `wall_mm`: [`V_TIP_MM`] for a 0.4 mm nozzle,
+/// and wider for a wide one. A tip that lies on its side as the piece prints
+/// is a wall like any other.
+pub fn tip_mm(wall_mm: f64) -> f64 {
+    V_TIP_MM
+        .max(CATCH_TOP_MM)
+        .max(up_to(wall_mm + MORE_MM, 0.05))
+}
+
+/// How thick the tips of a scarf are: [`SCARF_TIP_MM`] for a 0.4 mm nozzle
+/// at a sliding fit, and at least a wall where the socket's flank has moved
+/// away by `gap_mm`, square to itself.
+pub fn scarf_tip_mm(wall_mm: f64, gap_mm: f64) -> f64 {
+    let gone = gap_mm / SCARF_DEG.to_radians().cos();
+    SCARF_TIP_MM.max(up_to(wall_mm + gone + MORE_MM, 0.05))
+}
+
+/// `mm` up to the next whole `grid_mm`.
+fn up_to(mm: f64, grid_mm: f64) -> f64 {
+    step((mm / grid_mm - 1e-6).ceil() * grid_mm)
 }
 
 /// How far the two halves of a lap reach over each other: 10 to 15 mm in
@@ -187,6 +229,11 @@ pub fn puzzle_room_mm(neck_mm: f64) -> (f64, f64) {
     (puzzle_widths(neck_mm).1, puzzle_height(neck_mm))
 }
 
+/// The thinnest cut that takes a pin: the smallest one's hole keeps two lines
+/// of a 0.4 mm nozzle on each side of the bevel at its mouth, 2 + 2 x (0.2 +
+/// 0.35 + 0.84) mm at a sliding fit.
+const THINNEST_FOR_A_PIN_MM: f64 = 5.0;
+
 /// The widest pin a cut gets. Its holes lie on their side when the pieces
 /// print flat, and at a loose fit a 5 mm pin's hole is 5.8 mm wide, under
 /// the 6.35 mm a round roof prints without support (`printability.toml`).
@@ -201,15 +248,34 @@ const WIDEST_PIN_MM: f64 = 5.0;
 /// it is `d / sqrt(2)` wide. So the smallest one is as wide there as
 /// `wall_mm`, the thinnest wall that prints on the pieces' targets.
 pub fn pin_diameter_mm(thickness_mm: f64, wall_mm: f64) -> Option<f64> {
-    if thickness_mm < Kind::Pins.thickness_mm().0 - 1e-9 {
+    if thickness_mm < THINNEST_FOR_A_PIN_MM - 1e-9 {
         return None;
     }
-    let sizes = || ALIGNMENT_PINS.iter().map(|(d, _)| *d);
-    let smallest = sizes().find(|d| *d >= wall_mm * SQRT_2 - 1e-9)?;
-    sizes()
+    let smallest = smallest_pin_mm(wall_mm)?;
+    pin_sizes()
         .rfind(|d| *d <= WIDEST_PIN_MM && *d <= thickness_mm / 3.0 + 1e-9)
         .filter(|d| *d >= smallest)
         .or(Some(smallest))
+}
+
+fn pin_sizes() -> impl DoubleEndedIterator<Item = f64> {
+    ALIGNMENT_PINS.iter().map(|(d, _)| *d)
+}
+
+fn smallest_pin_mm(wall_mm: f64) -> Option<f64> {
+    pin_sizes().find(|d| *d >= wall_mm * SQRT_2 - 1e-9)
+}
+
+/// How far the middle of a pin's hole stays from the surface of its piece at
+/// least: half the pin, the gap, the bevel at the hole's mouth, and a wall
+/// beside that. The bevel counts, since on a piece that prints on its end the
+/// wall beside it is one of the print.
+pub fn pin_room_mm(diameter_mm: f64, wall_mm: f64, gap_mm: f64) -> f64 {
+    let size = ALIGNMENT_PINS
+        .iter()
+        .rfind(|(d, _)| *d <= diameter_mm + 1e-9);
+    let bevel = size.map_or(0.0, |(_, bevel)| *bevel);
+    diameter_mm / 2.0 + gap_mm + bevel + wall_mm + MORE_MM
 }
 
 /// How far a pin reaches into each piece: twice its diameter, the
@@ -276,14 +342,14 @@ pub fn v_width_mm(thickness_mm: f64) -> f64 {
     step((thickness_mm / 2.0).clamp(4.0, 10.0))
 }
 
-/// How far a V of `width_mm` stands out.
-pub fn v_reach_mm(width_mm: f64) -> Result<f64, Error> {
-    v_height(width_mm).map(step)
+/// How far a V of `width_mm` with a tip of `tip_mm` stands out.
+pub fn v_reach_mm(width_mm: f64, tip_mm: f64) -> Result<f64, Error> {
+    v_height(width_mm, tip_mm).map(step)
 }
 
-/// How far a scarf reaches over the other piece.
-pub fn scarf_reach_mm(thickness_mm: f64) -> Result<f64, Error> {
-    scarf_length(thickness_mm).map(step)
+/// How far a scarf with tips of `tip_mm` reaches over the other piece.
+pub fn scarf_reach_mm(thickness_mm: f64, tip_mm: f64) -> Result<f64, Error> {
+    scarf_length(thickness_mm, tip_mm).map(step)
 }
 
 /// A tongue's width, and how far it stands out: a third of the cut, as in
@@ -295,11 +361,26 @@ pub fn tongue_mm(thickness_mm: f64) -> f64 {
 /// How long the ridge of a sliding joint's catch is.
 pub const CATCH_LENGTH_MM: f64 = 8.0;
 
-/// How much of the plate stays beyond a sliding joint's stop.
-pub const STOP_MM: f64 = 2.5;
+/// How far the middle of a catch lies from the open side of its plate: 3 mm,
+/// so that it meets the other piece only on the last millimetres of the way,
+/// and more where the wall beside its groove would get too thin.
+pub fn catch_in_mm(wall_mm: f64, gap_mm: f64) -> f64 {
+    let half = catch_height(gap_mm) + tip_mm(wall_mm) / 2.0 + gap_mm * SQRT_2;
+    up_to(half + wall_mm + MORE_MM, 0.1).max(3.0)
+}
 
-/// A glue tab's thickness, five lines of a 0.4 mm nozzle.
-pub const TAB_THICKNESS_MM: f64 = 2.0;
+/// How much of the plate stays beyond a sliding joint's stop: six lines of a
+/// 0.4 mm nozzle, or a wall after the slot's slope has moved out by the gap
+/// at 45 degrees.
+pub fn stop_mm(wall_mm: f64, gap_mm: f64) -> f64 {
+    up_to(wall_mm + gap_mm * SQRT_2 + MORE_MM, 0.1).max(2.5)
+}
+
+/// A glue tab's thickness: five lines of a 0.4 mm nozzle, and never less
+/// than a wall.
+pub fn tab_thickness_mm(wall_mm: f64) -> f64 {
+    up_to(wall_mm, 0.1).max(2.0)
+}
 /// How far a tab lies along each piece: the short end of the 10 to 15 mm
 /// overlap CLT's guide gives.
 pub const TAB_OVERLAP_MM: f64 = 10.0;

@@ -196,6 +196,48 @@ def test_a_slot_that_stops_inside_the_part_has_ends() -> None:
     assert where(params, "d.end")[0] == pytest.approx(10.2)
 
 
+def leaning(feature: dict[str, Any], end: str, past_mm: float) -> dict[str, Any]:
+    """`feature` with the end `end` at 45 degrees, `past_mm` past the run's
+    end at the face."""
+    return {**feature, "sloped": end,
+            "slope": {"extend_mm": past_mm + 1.0,
+                      "planes": [{"past_mm": past_mm, "falls": [0.0, 1.0]}]}}
+
+
+@pytest.mark.parametrize("end, sign", [("start", -1.0), ("end", 1.0)])
+def test_a_dovetail_that_stops_inside_the_part_may_lean_at_its_stop(
+        end: str, sign: float) -> None:
+    run = ((-10.0, 0.0), (10.0, 0.0))
+    # A tail 6 to 8 mm wide and 2 mm high, and its slot 0.2 mm around it.
+    tail = part(*plate(), leaning(dovetail("d", "tail", *run, 6.0, 8.0, 2.0), end, 0.0))
+    gap = 0.2 * math.sqrt(2.0)
+    slot = part(*plate(), leaning(dovetail("d", "slot", *run, 6.4, 8.6, 2.2, 0.2), end, gap))
+    built, cut = rebuild_part(tail), rebuild_part(slot)
+    # The slope takes the last 2 mm of the run off, half of it.
+    whole = trapezoid(6.0, 8.0, 2.0) * 20.0
+    lost = main(built)["volume_mm3"] - PLATE_MM3 - whole
+    assert -lost == pytest.approx(2.0 * (6.0 / 2.0 + 2.0 / 3.0) * 2.0)
+    assert built["features"][-1]["faces_made"] == [
+        "d.end", "d.side[left]", "d.side[right]", "d.start", "d.top"]
+    assert cut["features"][-1]["faces_made"] == [
+        "d.end", "d.floor", "d.side[left]", "d.side[right]", "d.start"]
+    # At the face the tail ends where the run does, and the slot stops 0.2 mm
+    # further, square to its slope.
+    other = "start" if end == "end" else "end"
+    for params, at in ((tail, 10.0), (slot, 10.2)):
+        assert sign * where(params, f"d.{other}")[0] == pytest.approx(-at)
+    for params, name, normal in ((tail, "top", 1.0), (slot, "floor", -1.0)):
+        state, _ = replay(params)
+        plane = BRepAdaptor_Surface(state.bodies["main"].names.faces[f"d.{end}"][0]).Plane()
+        way = plane.Axis().Direction()
+        assert abs(way.X()) == pytest.approx(math.sqrt(0.5))
+        assert abs(way.Z()) == pytest.approx(math.sqrt(0.5))
+        # Past the run's end at the face, and short of it at the top or floor.
+        x = plane.Location().X() + (plane.Location().Z() - 6.0) * normal
+        assert sign * x == pytest.approx(10.0 if normal > 0 else 10.0 + gap)
+        assert where(params, f"d.{name}")[0] * sign < 0.0
+
+
 def test_a_slot_deeper_than_the_part_is_refused() -> None:
     stopped = stops(part(*plate(), dovetail("d", "slot", (-20.0, 0.0), (20.0, 0.0), 6.0, 8.0,
                                             6.5)))

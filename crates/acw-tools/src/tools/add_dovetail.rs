@@ -27,6 +27,15 @@ pub enum DovetailEnd {
     Slot,
 }
 
+/// An end of the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum RunEnd {
+    Start,
+    End,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddDovetailInput {
@@ -47,6 +56,10 @@ pub struct AddDovetailInput {
     /// The width at the face; 4 times the depth when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_mm: Option<PositiveLength>,
+    /// The end that leans at 45 degrees, `start` at `from_mm`, so that a
+    /// slot that stops inside its part prints without support.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sloped: Option<RunEnd>,
     pub fit: FitClass,
 }
 

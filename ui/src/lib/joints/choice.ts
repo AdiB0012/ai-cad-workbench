@@ -1,7 +1,7 @@
 // What the joint picker asks for a kind of joint, and the call it makes
 // (F-507). Which kinds fit, how strong they are and every size come from
 // `suggest_joints` and `add_joint` (AD-04); this only words and orders them.
-import type { AddedJoint, JointKind, JointOption, JointSide, PartView } from '../core/types';
+import type { AddedJoint, JointKind, JointOption, NeedsSupport, PartView } from '../core/types';
 import { locale, t, type MessageKey } from '../i18n/index.svelte';
 import { partName } from '../names.svelte';
 import type { Piece } from './pieces';
@@ -97,19 +97,32 @@ export function needs(joint: JointOption): string {
   return all.length > 0 ? all.map((key) => t(key)).join(', ') : t('joint.needs.nothing');
 }
 
-/** The pieces that need support for a joint on the side of the cut the user chose (F-504). */
-export function supports(joint: JointOption, flip: boolean): JointSide[] {
+/** The pieces that need support for a joint on the side of the cut the user chose, and why (F-504). */
+export function supports(joint: JointOption, flip: boolean): NeedsSupport[] {
   return (flip && asks(joint.kind, 'flip') ? joint.needs_support_flipped : undefined) ?? joint.needs_support ?? [];
 }
 
-/** Which piece needs support for a joint, in words, and whether the other side of the cut needs none; empty where none does. */
+/**
+ * Which piece needs support for a joint and why, in words, and what helps: the other side of the
+ * cut where that needs none, or else a piece with its other side on the plate. Empty where no
+ * piece needs any.
+ */
 export function supportWhy(joint: JointOption, flip: boolean, a: Piece, b: Piece): string {
-  const sides = supports(joint, flip);
-  if (sides.length === 0) return '';
-  const part = partName((sides[0] === 'a' ? a : b).part);
-  const why = sides.length === 2 ? t('joint.support.both') : t('joint.support.one', { part });
+  const needs = supports(joint, flip);
+  const [first, second] = needs;
+  if (!first) return '';
+  const nameOf = (need: NeedsSupport) => partName((need.piece === 'a' ? a : b).part);
+  const reasonOf = (need: NeedsSupport) => t(`joint.support.${need.why}`);
+  const lines =
+    second?.why === first.why
+      ? [t('joint.support.both', { reason: reasonOf(first) })]
+      : needs.map((need) => t('joint.support.one', { part: nameOf(need), reason: reasonOf(need) }));
   const hasOther = asks(joint.kind, 'flip') && joint.needs_support_flipped !== undefined;
-  return hasOther && supports(joint, !flip).length === 0 ? `${why} ${t(flip ? 'joint.support.unflip' : 'joint.support.flip')}` : why;
+  const turns = needs.filter((need) => need.turn_over);
+  if (hasOther && supports(joint, !flip).length === 0) lines.push(t(flip ? 'joint.support.unflip' : 'joint.support.flip'));
+  else if (turns.length === 2) lines.push(t('joint.support.turnBoth'));
+  else lines.push(...turns.map((need) => t('joint.support.turn', { part: nameOf(need) })));
+  return lines.join(' ');
 }
 
 /** The lowest `joint_<n>` that starts the id of no feature of the two pieces, and of no part. */
@@ -158,7 +171,8 @@ export function afterwards(added: AddedJoint, a: Piece, b: Piece): string[] {
     lines.push(t('joint.print', { part: partName(part), count: String(count) }));
   }
   for (const [side, piece] of [['a', a], ['b', b]] as const) {
-    if (added.needs_support.includes(side)) lines.push(t('joint.support.print', { part: partName(piece.part) }));
+    const need = added.needs_support.find((need) => need.piece === side);
+    if (need) lines.push(t(need.turn_over ? 'joint.support.printOrTurn' : 'joint.support.print', { part: partName(piece.part) }));
   }
   if (added.glue === 'needed') lines.push(t('joint.glue.needed'));
   if (added.glue === 'for_strength') lines.push(t('joint.glue.for_strength'));

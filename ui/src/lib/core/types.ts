@@ -2781,6 +2781,18 @@ export type JointKind =
 /** One of the two pieces of a joint, by its place in the call. */
 export type JointSide = 'a' | 'b';
 
+/**
+ * A piece that needs support for a joint as it lies on the plate now (F-504), and why: the joint
+ * reaches below the piece, part of it hangs in the air, its holes lie on their side and are too
+ * wide, or an end has no room to slope by 45 degrees.
+ */
+export interface NeedsSupport {
+  piece: JointSide;
+  why: 'below' | 'over' | 'wide_hole' | 'no_slope';
+  /** Laid on the plate the other way up, the piece needs none. */
+  turn_over?: boolean;
+}
+
 /** One kind of joint on a cut, as `suggest_joints@1` lists it (Appendix A, 2.23). */
 export interface JointOption {
   kind: JointKind;
@@ -2804,10 +2816,10 @@ export interface JointOption {
   /** How much longer each piece gets past the cut; `b` only where it is not zero. */
   adds_mm?: number;
   adds_b_mm?: number;
-  /** The pieces that need support for it as they lie on the plate now (F-504), where it fits. */
-  needs_support?: JointSide[];
+  /** The pieces that need support for it as they lie on the plate now, where it fits. */
+  needs_support?: NeedsSupport[];
   /** The same on the other side of the cut, for a kind that has one here. */
-  needs_support_flipped?: JointSide[];
+  needs_support_flipped?: NeedsSupport[];
   /** The holes for a larger screw than this need support. */
   widest_screw?: string;
 }
@@ -2829,7 +2841,7 @@ export interface AddedJoint {
   adds_mm: number;
   adds_b_mm?: number;
   /** The pieces that need support for it as they lie on the plate now. */
-  needs_support: JointSide[];
+  needs_support: NeedsSupport[];
   glue: JointOption['glue'];
   added: { part: string; features: string[] }[];
   buy: { what: 'screw' | 'heat_insert'; size: string; count: number }[];
