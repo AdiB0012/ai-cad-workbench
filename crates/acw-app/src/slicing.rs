@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use acw_checks::{Check, Kept, Status};
 use acw_print::Target;
@@ -429,7 +429,12 @@ fn run_job(
 ) -> Option<Result<Done, NotSliced>> {
     let refused =
         |code, detail: String| Some(Err(NotSliced::new(code, Some(slicer), Some(detail))));
-    let folder = Folder(workshop.cache.join(format!("slice-{}", std::process::id())));
+    clear_left_behind(&workshop.cache, SystemTime::now());
+    let folder = Folder(
+        workshop
+            .cache
+            .join(format!("{FOLDER}{}", std::process::id())),
+    );
     // One a crash of the app left behind, under the same process id.
     let _ = std::fs::remove_dir_all(&folder.0);
     if let Err(err) = job.write(&folder.0) {
@@ -454,6 +459,32 @@ fn run_job(
             profile: job.profile.clone(),
         })),
         Err(detail) => refused("failed", detail),
+    }
+}
+
+/// What the name of a job's folder starts with. The app's process id
+/// follows, since the app may be open twice.
+const FOLDER: &str = "slice-";
+
+/// The age from which a job's folder is of no running app: many times what
+/// a slicer may take.
+const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
+
+/// Removes the jobs' folders that a crash of the app left in `cache` long
+/// before `now`. A large part's G-code takes a hundred megabytes.
+fn clear_left_behind(cache: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = || {
+            let written = entry.metadata().ok()?.modified().ok()?;
+            Some(now.duration_since(written).ok()? > LEFT_BEHIND)
+        };
+        let job = entry.file_name().to_string_lossy().starts_with(FOLDER);
+        if job && old() == Some(true) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -690,6 +721,20 @@ mod tests {
         let prusa = installed(Some(SlicerApp::PrusaSlicer), "PrusaSlicer");
         assert_eq!(why(&[prusa]).code, "no_presets");
         assert_eq!(slice(&order, &[bambu], &works, &|| false), None);
+    }
+
+    #[test]
+    fn a_job_a_crash_left_behind_goes_and_that_of_another_window_stays() {
+        let cache = tempfile::tempdir().unwrap();
+        for folder in ["slice-1/out", "brep"] {
+            std::fs::create_dir_all(cache.path().join(folder)).unwrap();
+        }
+        let is_there = |folder: &str| cache.path().join(folder).exists();
+        let now = SystemTime::now();
+        clear_left_behind(cache.path(), now + LIMIT);
+        assert!(is_there("slice-1"));
+        clear_left_behind(cache.path(), now + 2 * LEFT_BEHIND);
+        assert!(!is_there("slice-1") && is_there("brep"));
     }
 
     #[test]
