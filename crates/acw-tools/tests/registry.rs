@@ -292,14 +292,14 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // Act adds the propose tools, and builds the approved plan
     // without asking or planning again (F-204); it alone corrects a check of
     // that plan. So it has every other tool but
-    // record_print, report_fit, accept_warning, set_project_plan,
-    // set_decisions, set_clearance, set_prices and export_shopping_list,
-    // which no model sees (never_ai, F-903, F-904, F-900, F-901, F-212, F-112,
-    // F-409, F-706).
+    // measure_cut, record_print, report_fit, accept_warning,
+    // set_project_plan, set_decisions, set_clearance, set_prices and
+    // export_shopping_list, which no model sees (never_ai, F-109, F-903,
+    // F-904, F-900, F-901, F-212, F-112, F-409, F-706).
     let all = registry.entries().count();
-    assert_eq!(all, 65);
+    assert_eq!(all, 66);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 12);
+    assert_eq!(act.len(), all - 13);
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
@@ -307,6 +307,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     assert!(!act.contains(&"set_project_plan@1".to_string()));
     assert!(!act.contains(&"propose_decision@1".to_string()));
     assert!(!act.contains(&"set_decisions@1".to_string()));
+    assert!(!act.contains(&"measure_cut@1".to_string()));
     assert!(!act.contains(&"record_print@1".to_string()));
     assert!(!act.contains(&"report_fit@1".to_string()));
     assert!(!act.contains(&"accept_warning@1".to_string()));
@@ -318,7 +319,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed, with the read tools alone; an
-    // MCP client has no phases and gets the full list but those eight and
+    // MCP client has no phases and gets the full list but those nine and
     // `correct_checks`, which needs a plan under way, its changes staged like
     // the agent's (F-902).
     let no_phase = Context {
@@ -331,7 +332,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 9);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 10);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

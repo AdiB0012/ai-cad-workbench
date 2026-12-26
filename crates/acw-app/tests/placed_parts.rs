@@ -1,7 +1,8 @@
 //! Which placed parts run into each other, in the app with the real geometry
 //! worker (ACW-107, F-112): a wheel in the chassis with its volume, one with
 //! too little air, and an assembly of 30 parts that is compared again within
-//! a second after one of them moved.
+//! a second after one of them moved. And what the window measures on the cut
+//! of its section view, on one part and between two (ACW-152, F-109).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -247,6 +248,74 @@ fn thirty_parts_are_compared_again_within_a_second() {
         fastest = fastest.min(took);
     }
     assert!(fastest < AGAIN, "{fastest:?}");
+    car.run.stop();
+}
+
+/// ACW-152: on a cut through the middle of a hole, the window measures the
+/// floor below it, the hole itself, and the air to a lid that stands turned
+/// over the block, all where the plane goes through them.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_lines_of_a_cut_are_measured_on_the_real_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    let plate =
+        json!([{ "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": 30, "width_mm": 20 } }]);
+    let hole = |part: &str, d_mm: f64, depth: Value| {
+        car.edit(
+            "add_hole",
+            json!({ "part": part, "id": "hole", "intent": "For the screw", "kind": "plain",
+                    "diameter_mm": d_mm, "on": { "face": "body.end" },
+                    "at": [{ "id": "a", "at_mm": [4, 0] }], "depth_mm": depth }),
+        );
+    };
+    car.part("block", plate.clone(), 10.0);
+    hole("block", 5.0, json!(8));
+    car.part("lid", plate, 3.0);
+    hole("lid", 3.4, json!("through"));
+    car.place("block", "block", [0.0; 3], [0.0; 3]);
+    // Upside down, 0.3 mm above the block: its hole is over the block's again.
+    car.place("lid", "lid", [0.0, 0.0, 13.3], [180.0, 0.0, 0.0]);
+
+    let line = |face: &str, at: [f64; 3]| json!({ "face": face, "cut": { "at_mm": at, "normal_unit": [0, 1, 0] } });
+    let answer = |mut input: Value, what: &str, refs: Value| {
+        input["what"] = json!(what);
+        input["refs"] = refs;
+        let call = json!({ "tool": "measure_cut", "input": input });
+        car.run.invoke("read_call", call).unwrap()
+    };
+    let near = |answer: &Value, key: &str, mm: f64| {
+        let got = answer["measure"][key].as_f64().unwrap_or(f64::NAN);
+        assert!(
+            (got - mm).abs() < 1e-6,
+            "{key} is {got}, not {mm}: {answer}"
+        );
+    };
+
+    let alone = json!({ "part": "block" });
+    let wall = line("hole[a].wall", [1.5, 0.0, 6.0]);
+    let below = line("body.start", [4.0, 0.0, 0.0]);
+    let floor = answer(alone.clone(), "distance", json!([below, wall]));
+    near(&floor, "distance_mm", 2.0);
+    near(
+        &answer(alone.clone(), "length", json!([wall])),
+        "length_mm",
+        8.0,
+    );
+    let sides = json!([wall, line("hole[a].wall", [6.5, 0.0, 6.0])]);
+    near(&answer(alone, "distance", sides), "distance_mm", 5.0);
+
+    // Between the two where they stand: the lid's top as modeled looks down.
+    let both = json!({ "part": "block", "place": "block", "to_part": "lid", "to_place": "lid" });
+    let air = json!([
+        line("body.end", [-9.0, 0.0, 10.0]),
+        line("body.end", [-9.0, 0.0, 10.3])
+    ]);
+    near(&answer(both.clone(), "distance", air), "distance_mm", 0.3);
+    // The lid's hole is 0.8 mm narrower on each side, and 0.3 mm above.
+    let walls = json!([wall, line("hole[a].wall", [2.3, 0.0, 11.0])]);
+    let nearest = f64::hypot(0.8, 0.3);
+    near(&answer(both, "distance", walls), "distance_mm", nearest);
     car.run.stop();
 }
 

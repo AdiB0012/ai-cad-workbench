@@ -126,7 +126,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 65
+FULL_COUNT = 66
 
 
 def load() -> dict[str, Any]:
@@ -204,7 +204,7 @@ def contract(t: dict[str, Any], known: str) -> list[str]:
     for req in t.get("requirements", []):
         if REQ_ID.match(req) and not re.search(rf"\b{re.escape(req)}\b", known):
             p.append(f"{n}: requirement {req} is in neither document")
-    if t.get("effect") == "read" and t.get("risk") != "safe":
+    if t.get("effect") == "read" and t.get("risk") == "confirm":
         p.append(f"{n}: a read tool needs no confirmation")
     return p
 

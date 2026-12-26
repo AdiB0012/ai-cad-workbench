@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.61: full definitions of the 56 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices and export_shopping_list, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.63: full definitions of the 56 most-used tools, and of measure_cut, record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices and export_shopping_list, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -842,6 +842,215 @@
             0.0,
             0.0
           ]
+        }
+      }
+    },
+    {
+      "name": "measure_cut",
+      "version": 1,
+      "group": "query",
+      "effect": "read",
+      "risk": "never_ai",
+      "executor": [
+        "worker"
+      ],
+      "summary": "Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width.",
+      "requirements": [
+        "F-109"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "what",
+          "refs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "what": {
+            "enum": [
+              "bbox",
+              "distance",
+              "angle",
+              "radius",
+              "area",
+              "thickness",
+              "length",
+              "diameter",
+              "axis_distance"
+            ]
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": [
+                    "face",
+                    "cut"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "face": {
+                      "$ref": "#/$defs/face_name"
+                    },
+                    "expect": {
+                      "enum": [
+                        "one",
+                        "all"
+                      ]
+                    },
+                    "cut": {
+                      "type": "object",
+                      "required": [
+                        "at_mm",
+                        "normal_unit"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "at_mm": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "normal_unit": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "$ref": "#/$defs/face_ref"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "edge"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "edge": {
+                      "$ref": "#/$defs/edge_pair"
+                    }
+                  }
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 2
+          },
+          "place": {
+            "$ref": "#/$defs/id"
+          },
+          "to_part": {
+            "$ref": "#/$defs/id"
+          },
+          "to_place": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "distance_mm": {
+            "type": "number"
+          },
+          "angle_deg": {
+            "type": "number"
+          },
+          "radius_mm": {
+            "type": "number"
+          },
+          "area_mm2": {
+            "type": "number"
+          },
+          "thickness_mm": {
+            "type": "number"
+          },
+          "length_mm": {
+            "type": "number"
+          },
+          "diameter_mm": {
+            "type": "number"
+          },
+          "depth_mm": {
+            "type": "number"
+          },
+          "along_mm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount",
+          "what": "distance",
+          "refs": [
+            {
+              "face": "base.end",
+              "cut": {
+                "at_mm": [
+                  12.0,
+                  0.0,
+                  4.0
+                ],
+                "normal_unit": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              }
+            },
+            {
+              "face": "base.start",
+              "cut": {
+                "at_mm": [
+                  12.0,
+                  0.0,
+                  0.0
+                ],
+                "normal_unit": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              }
+            }
+          ]
+        },
+        "measure": {
+          "distance_mm": 4.0
         }
       }
     },

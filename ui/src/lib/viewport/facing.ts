@@ -29,13 +29,13 @@ function every(mesh: ParsedMesh, face: number, test: (vertex: number) => boolean
 }
 
 /** A plane: its outward normal and how far it is along it. */
-interface Plane {
+export interface FacePlane {
   normal: Vec3;
   at: number;
 }
 
 /** Whether the whole face lies on `plane` and looks the way it does. */
-function liesOn(mesh: ParsedMesh, face: number, { normal, at }: Plane): boolean {
+function liesOn(mesh: ParsedMesh, face: number, { normal, at }: FacePlane): boolean {
   return every(
     mesh,
     face,
@@ -44,7 +44,7 @@ function liesOn(mesh: ParsedMesh, face: number, { normal, at }: Plane): boolean 
 }
 
 /** The plane of a flat face, or `null` for one that is round or empty. */
-function planeOf(mesh: ParsedMesh, face: number): Plane | null {
+export function planeOf(mesh: ParsedMesh, face: number): FacePlane | null {
   const first = mesh.triangles[3 * (mesh.faceStart[face] ?? NaN)];
   if (first === undefined || mesh.faceStart[face] === mesh.faceStart[face + 1]) {
     return null;
@@ -140,7 +140,7 @@ export function touching(from: BodyFace[], bodies: LoadedBody[]): Contact | null
     const u = cross(normal, Math.abs(normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
     const axes: [Vec3, Vec3] = [u, cross(normal, u)];
     const [u0, u1, v0, v1] = span(own, a.face, axes);
-    const back: Plane = { normal: [-normal[0], -normal[1], -normal[2]], at: -at };
+    const back: FacePlane = { normal: [-normal[0], -normal[1], -normal[2]], at: -at };
     for (const { part, handle, mesh } of pieces) {
       if (handle === a.handle) continue;
       for (let face = 0; face + 1 < mesh.faceStart.length; face += 1) {

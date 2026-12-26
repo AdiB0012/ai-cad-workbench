@@ -32,7 +32,26 @@
   --model: #b9bec8;
   --standard-part: #6f7785;
   --model-edge: #2a2c33;
-  --model-cut: #7ea2f0;
+  /* The section view's cuts (F-109): the parts take turns with eight colours,
+     and each kind of bought part has its own. Neighbours in the turn hold for
+     colour-blind users; the lines across a cut and the list of what it goes
+     through tell the rest. Blue is left to the accent. */
+  --cut-0: #12a594;
+  --cut-1: #e8743a;
+  --cut-2: #7a62d8;
+  --cut-3: #5f9f1c;
+  --cut-4: #e07fae;
+  --cut-5: #a85510;
+  --cut-6: #4aa3df;
+  --cut-7: #c93a4a;
+  --cut-screw: #66707f;
+  --cut-nut: #a3abb8;
+  --cut-heat_insert: #d9b02c;
+  --cut-bearing: #5f86ad;
+  --cut-shaft: #828b99;
+  --cut-component: #948c80;
+  --cut-plain: #a4a9b3;
+  --cut-line: #2a2c33;
   /* The overhang map (F-600): what does not lean out, then three steps up to
      the limit in blue and three past it in orange. Each hue goes one way in
      lightness, and the two hues hold for colour-blind users. */
@@ -84,7 +103,22 @@
   --model: #7d8492;
   --standard-part: #4b515d;
   --model-edge: #16171a;
-  --model-cut: #3b5fb0;
+  --cut-0: #14a08f;
+  --cut-1: #dd6a30;
+  --cut-2: #8f7bea;
+  --cut-3: #5c9a22;
+  --cut-4: #dd5f97;
+  --cut-5: #b0651f;
+  --cut-6: #3f97d3;
+  --cut-7: #e05561;
+  --cut-screw: #9aa3b2;
+  --cut-nut: #6d7583;
+  --cut-heat_insert: #c79f26;
+  --cut-bearing: #6c94bd;
+  --cut-shaft: #858e9c;
+  --cut-component: #a0978a;
+  --cut-plain: #6a707c;
+  --cut-line: #101114;
   --overhang-0: #4c505a;
   --overhang-1: #3560b8;
   --overhang-2: #5e91ee;
