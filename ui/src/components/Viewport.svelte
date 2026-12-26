@@ -611,6 +611,10 @@
   $effect.pre(() => {
     if (previewedFix !== null) framing.begin();
   });
+  $effect.pre(() => {
+    // The forms of the right-click menu and of Assemble mode.
+    if (menu.form !== null || view.layoutForm !== null) framing.begin();
+  });
 
   /**
    * The ghost's meshes have a loader of their own, as each loader keeps one
