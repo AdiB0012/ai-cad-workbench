@@ -1,3 +1,12 @@
+---
+paths:
+  - "crates/**"
+  - "workers/**"
+  - "ui/**"
+  - "eval/**"
+  - ".github/**"
+---
+
 # Security, privacy and licences
 
 This repository is public. Treat every commit as published.
