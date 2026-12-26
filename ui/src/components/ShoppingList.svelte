@@ -1,6 +1,6 @@
 <script lang="ts">
   // The tab below the model with what the project takes (F-706): the parts
-  // to print with their material and grams, the components to buy, and the
+  // to print with their material, grams and print time, the components to buy, and the
   // screws, inserts, nuts and bearings, each with a price, a pack and a
   // supplier the user types in (F-409). The core counts and adds up. A click
   // on a name shows it in the view. The app buys nothing.
@@ -11,7 +11,8 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { MAX_SUPPLIER_CHARS, SHOPPING_LIST, currencies, money, notedOf, sum, typedPack, typedPrice, typedSupplier, type Noted } from '../lib/prices';
-  import { grams, groupsOf, notesOf, rowName, unpricedText } from '../lib/shopping';
+  import { grams, groupsOf, notesOf, rowName, timing, unpricedText, untimedText } from '../lib/shopping';
+  import { printTime } from '../lib/slicing';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import ExportAnswer from './ExportAnswer.svelte';
@@ -22,7 +23,7 @@
   const list = $derived(core.shopping);
   const groups = $derived(groupsOf(list));
   const unpriced = $derived(unpricedText(list));
-  const notes = $derived(notesOf(list));
+  const notes = $derived(notesOf(list, core.slicing.parts));
   const known = $derived(currencies(list.currency));
   /** A price the core did not take. */
   const refused = $derived(core.answer?.tool === 'set_prices' && !core.answer.result.ok ? core.answer.result : null);
@@ -79,7 +80,8 @@
           <th scope="col">{t('shopping.material')}</th>
           <th scope="col" class="num">{t('shopping.gramsEach')}</th>
           <th scope="col" class="num">{t('shopping.gramsAll')}</th>
-          <th scope="col" colspan="2">{t('shopping.printTime')}</th>
+          <th scope="col" class="num" title={t('shopping.timeTitle')}>{t('shopping.timeEach')}</th>
+          <th scope="col" class="num" title={t('shopping.timeTitle')}>{t('shopping.timeAll')}</th>
         </tr>
       </thead>
       <tbody>
@@ -94,7 +96,15 @@
               <td class="num">{grams(row.mass_g)}</td>
               <td class="num">{grams(row.total_g)}</td>
             {/if}
-            <td colspan="2" class="muted" title={t('shopping.noTimeTitle')}>{t('shopping.noTime')}</td>
+            {#if row.time_s !== null && row.total_time_s !== null}
+              <td class="num">{printTime(row.time_s)}</td>
+              <td class="num">{printTime(row.total_time_s)}</td>
+            {:else if row.missing === 'empty'}
+              <td colspan="2"></td>
+            {:else}
+              {@const { text, why } = untimedText(row, core.slicing.parts)}
+              <td colspan="2" class="muted num" title={why}>{text}</td>
+            {/if}
           </tr>
         {/each}
       </tbody>
@@ -106,6 +116,12 @@
             <td colspan="2"></td>
           </tr>
         {/each}
+        {#if list.time_s !== null}
+          <tr data-sum="time">
+            <th scope="row" colspan="6">{t('shopping.timeSum')}</th>
+            <td class="num">{timing(core.slicing.parts) ? t('shopping.timeWaits') : printTime(list.time_s)}</td>
+          </tr>
+        {/if}
       </tfoot>
     </table>
   {/if}

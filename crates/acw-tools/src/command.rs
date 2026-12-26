@@ -589,6 +589,12 @@ impl CommandPath {
         self.gate.forget_slicer_files();
     }
 
+    /// How long the parts of the committed model print: see
+    /// [`Gate::set_print_times`].
+    pub fn set_print_times(&mut self, times: crate::shopping::PrintTimes) {
+        self.gate.set_print_times(times);
+    }
+
     /// Lets go of one file for a slicer: see [`Gate::forget_slicer_file`].
     pub fn forget_slicer_file(&mut self, key: &str) {
         self.gate.forget_slicer_file(key);

@@ -11,7 +11,7 @@
 //! **Numbers are numbers.** In XLSX the packs, the costs and their sum are
 //! formulas of the app's own, with their results beside them: whoever types
 //! another price into the sheet gets the new sum. A CSV writes numbers with
-//! the language's decimal sign.
+//! the language's decimal sign. A print time is a duration in both.
 
 use rust_xlsxwriter::{
     DocProperties, ExcelDateTime, Format, FormatAlign, Formula, Workbook, XlsxError,
@@ -19,7 +19,7 @@ use rust_xlsxwriter::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::table::{COLUMNS, Cell, Column, Table};
+use super::table::{COLUMNS, Cell, Column, Line, Table};
 use crate::error::{ErrorCode, ToolError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -82,6 +82,7 @@ fn csv(table: &Table) -> String {
         Cell::Count(count) => count.to_string(),
         Cell::Grams(grams) => format!("{grams:.1}").replace('.', &words.decimal.to_string()),
         Cell::Money(sum) => format!("{sum:.2}").replace('.', &words.decimal.to_string()),
+        Cell::Minutes(minutes) => clock(*minutes),
     };
     let separator = words.separator.to_string();
     // Excel reads a CSV as UTF-8 only when it says so.
@@ -97,18 +98,13 @@ fn csv(table: &Table) -> String {
     }
     write(&[]);
     for (name, grams) in &table.filament {
-        write(
-            &sums(name, Column::Grams, Cell::Grams(*grams))
-                .each_ref()
-                .map(field),
-        );
+        write(&sums(name, &[(Column::Grams, Cell::Grams(*grams))]).map(|cell| field(&cell)));
     }
-    if let Some(total) = table.total {
-        write(
-            &sums(words.total, Column::Cost, Cell::Money(total))
-                .each_ref()
-                .map(field),
-        );
+    let time = table.minutes.map(|m| (Column::Time, Cell::Minutes(m)));
+    let cost = table.total.map(|sum| (Column::Cost, Cell::Money(sum)));
+    let total: Vec<_> = time.into_iter().chain(cost).collect();
+    if !total.is_empty() {
+        write(&sums(words.total, &total).map(|cell| field(&cell)));
     }
     write(&[]);
     for note in &table.notes {
@@ -117,14 +113,26 @@ fn csv(table: &Table) -> String {
     out
 }
 
-/// A line of the sums: its name in the first column, the sum below the ones
-/// it adds up.
-fn sums(name: &str, column: Column, sum: Cell) -> [Cell; COLUMNS.len()] {
-    COLUMNS.map(|c| match c {
+/// A line of the sums: its name in the first column, each sum below what it
+/// adds up.
+fn sums(name: &str, sums: &[(Column, Cell)]) -> Line {
+    COLUMNS.map(|column| match column {
         Column::Group => Cell::Text(name.to_string()),
-        c if c == column => sum.clone(),
-        _ => Cell::Empty,
+        _ => sums
+            .iter()
+            .find(|(of, _)| *of == column)
+            .map_or(Cell::Empty, |(_, sum)| sum.clone()),
     })
+}
+
+/// Minutes as a spreadsheet reads a duration, such as `1:05`.
+fn clock(minutes: u64) -> String {
+    format!("{}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Minutes as a spreadsheet keeps a duration: in days.
+fn days(minutes: u64) -> f64 {
+    minutes as f64 / 1440.0
 }
 
 /// How wide a column is, in characters.
@@ -132,8 +140,8 @@ fn width(column: Column) -> f64 {
     match column {
         Column::Group => 28.0,
         Column::Item | Column::UsedIn => 36.0,
-        Column::Standard | Column::Supplier | Column::PrintTime => 21.0,
-        Column::PackPrice | Column::Pack => 22.0,
+        Column::Standard | Column::Supplier => 21.0,
+        Column::PackPrice | Column::Pack | Column::TimeEach | Column::Time => 22.0,
         Column::Cost | Column::GramsEach => 15.0,
         Column::Count | Column::Material | Column::Grams | Column::Packs => 11.0,
     }
@@ -141,10 +149,10 @@ fn width(column: Column) -> f64 {
 
 /// Whether a column holds numbers, which stand at its right side.
 fn is_number(column: Column) -> bool {
-    use Column::{Cost, Count, Grams, GramsEach, Pack, PackPrice, Packs};
+    use Column::{Cost, Count, Grams, GramsEach, Pack, PackPrice, Packs, Time, TimeEach};
     matches!(
         column,
-        Count | GramsEach | Grams | PackPrice | Pack | Packs | Cost
+        Count | GramsEach | Grams | TimeEach | Time | PackPrice | Pack | Packs | Cost
     )
 }
 
@@ -184,6 +192,9 @@ fn xlsx(table: &Table) -> Result<Vec<u8>, XlsxError> {
     let grams = Format::new().set_num_format("0.0");
     let money = Format::new().set_num_format("#,##0.00");
     let money_bold = money.clone().set_bold();
+    // Hours past a day go on counting.
+    let time = Format::new().set_num_format("[h]:mm");
+    let time_bold = time.clone().set_bold();
     let sheet = book.add_worksheet();
     sheet.set_name(table.words.sheet)?;
     sheet.set_freeze_panes(1, 2)?;
@@ -251,6 +262,9 @@ fn xlsx(table: &Table) -> Result<Vec<u8>, XlsxError> {
                 (_, Cell::Money(sum)) => {
                     sheet.write_number_with_format(row, at, *sum, &money)?;
                 }
+                (_, Cell::Minutes(minutes)) => {
+                    sheet.write_number_with_format(row, at, days(*minutes), &time)?;
+                }
             }
         }
         row += 1;
@@ -266,6 +280,12 @@ fn xlsx(table: &Table) -> Result<Vec<u8>, XlsxError> {
         let sum = Formula::new(format!("=SUM({cost}2:{cost}{last})"))
             .set_result(format!("{:.2}", table.total.unwrap_or_default()));
         sheet.write_string_with_format(row, 0, table.words.total, &bold)?;
+        if let Some(minutes) = table.minutes {
+            let all = letter(Column::Time);
+            let sum = Formula::new(format!("=SUM({all}2:{all}{last})"))
+                .set_result(days(minutes).to_string());
+            sheet.write_formula_with_format(row, at(Column::Time), sum, &time_bold)?;
+        }
         sheet.write_formula_with_format(row, at(Column::Cost), sum, &money_bold)?;
         row += 1;
     }

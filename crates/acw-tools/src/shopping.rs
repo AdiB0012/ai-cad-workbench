@@ -46,6 +46,10 @@ pub struct ShoppingList {
     pub printed: Vec<Printed>,
     /// What the printed parts take of each material, by its name.
     pub filament: Vec<Filament>,
+    /// How long everything with a print time prints, in seconds.
+    pub time_s: Option<u64>,
+    /// How many of the parts to print have none.
+    pub untimed: u32,
     /// Everything to buy, components last.
     pub bought: Vec<Row>,
     /// The threads with more clearance holes than screws on the list.
@@ -81,6 +85,37 @@ pub struct Printed {
     pub total_g: Option<f64>,
     /// Why there are none.
     pub missing: Option<Missing>,
+    /// How long one piece prints by itself, in seconds, once the user's
+    /// slicer worked it out ([`ShoppingList::timed`]).
+    pub time_s: Option<u64>,
+    /// How long all of them print, one after the other.
+    pub total_time_s: Option<u64>,
+}
+
+/// How long one piece of each part prints, in seconds, by the part's id.
+pub type PrintTimes = BTreeMap<String, u64>;
+
+impl ShoppingList {
+    /// The list with what the user's slicer says of the parts (F-510). The
+    /// slicer runs beside the app, so a part may have no time yet.
+    #[must_use]
+    pub fn timed(mut self, times: &PrintTimes) -> Self {
+        (self.time_s, self.untimed) = (None, 0);
+        for printed in &mut self.printed {
+            printed.time_s = times.get(&printed.part).copied();
+            printed.total_time_s = printed
+                .time_s
+                .map(|time| time.saturating_mul(u64::from(printed.count)));
+            match printed.total_time_s {
+                Some(time) => {
+                    self.time_s = Some(self.time_s.unwrap_or_default().saturating_add(time));
+                }
+                // A part without a shape does not print yet.
+                None => self.untimed += u32::from(printed.missing != Some(Missing::Empty)),
+            }
+        }
+        self
+    }
 }
 
 /// What the printed parts take of one material.
@@ -128,7 +163,8 @@ pub struct LibraryPrice {
     pub counts: bool,
 }
 
-/// The list of `state`. `weigh` says what one piece of a part weighs.
+/// The list of `state`, without print times ([`ShoppingList::timed`]).
+/// `weigh` says what one piece of a part weighs.
 pub fn of(
     state: &ProjectState,
     weigh: &mut dyn FnMut(&str) -> Result<Weight, Missing>,
@@ -174,6 +210,8 @@ pub fn of(
             mass_g,
             total_g,
             missing: weight.err(),
+            time_s: None,
+            total_time_s: None,
         });
     }
     let prices = state.prices();
@@ -196,6 +234,8 @@ pub fn of(
                 unweighed,
             })
             .collect(),
+        time_s: None,
+        untimed: 0,
         unpriced: bought
             .iter()
             .filter(|row| row.price.is_none())
@@ -206,6 +246,7 @@ pub fn of(
         currency: prices.currency().to_string(),
         total: amount(total),
     }
+    .timed(&PrintTimes::new())
 }
 
 fn row(state: &ProjectState, bought: acw_core::gist::Bought) -> Row {
@@ -293,13 +334,20 @@ impl Gate {
         Outcome::measured(&measure(state, &self.shopping_list(state)))
     }
 
+    /// What the user's slicer says of the parts of the committed model, for
+    /// the file of the list (F-510). The app gives it before each export: a
+    /// tool runs no slicer itself.
+    pub fn set_print_times(&mut self, times: PrintTimes) {
+        self.times = times;
+    }
+
     /// `export_shopping_list@1`: the list as a file in `exports/`.
     pub(crate) fn export_shopping_list(
         &mut self,
         state: &ProjectState,
         input: &ExportShoppingListInput,
     ) -> Result<Outcome, ToolError> {
-        let list = self.shopping_list(state);
+        let list = self.shopping_list(state).timed(&self.times);
         let table = table::of(state, &list, input.language);
         let bytes = file::bytes(&table, input.format)?;
         let (file, bytes) = self.save_export(NAME, input.format.extension(), &bytes)?;
@@ -314,13 +362,19 @@ impl Gate {
 /// The name of the exported file, without its extension.
 const NAME: &str = "shopping-list";
 
+/// What the assistant cannot do itself, and what it cannot see: a tool gives
+/// the same answer for the same model (NF-09), and the print times are the
+/// slicer's.
+const IN_THE_WINDOW: &str = "The user types in prices and suppliers, sees the print times of their \
+     slicer, and exports the list as CSV or Excel, in the tab Shopping list below the model.";
+
 /// The list as the assistant reads it, in English. It answers in the user's
 /// language itself.
 fn measure(state: &ProjectState, list: &ShoppingList) -> ShoppingMeasure {
     let words = Language::En.words();
     let names = display::of_parts(state);
     let mut notes = words.notes(list, &names);
-    notes.push(words.where_to_export.into());
+    notes.push(IN_THE_WINDOW.into());
     ShoppingMeasure {
         printed: list
             .printed

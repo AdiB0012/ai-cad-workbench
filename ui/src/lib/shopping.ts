@@ -3,13 +3,14 @@
 // puts it into words. Names of parts, components and suppliers come from the
 // project's files and show as text (F-810).
 import type { Actions } from './actions';
-import type { ShoppingList, ShoppingRow } from './core';
+import type { PartSlicing, PrintedRow, ShoppingList, ShoppingRow } from './core';
 import type { CoreState } from './core-state.svelte';
 import { boughtName, boughtWhere } from './gist';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { SHEET_FORMATS, SHOPPING_LIST } from './prices';
 import { selectBought } from './project-tree';
+import { sliceState, whyNotSliced } from './slicing';
 import type { View } from './view.svelte';
 
 /** Grams, to 0.1 (F-608: the estimate is no better). */
@@ -38,8 +39,8 @@ export function unpricedText(list: ShoppingList): string | null {
   return names.length === 0 ? null : t('shopping.unpriced', { items: names.join('; ') });
 }
 
-/** What the reader has to know beside the numbers: screws without a length or perhaps missing, and grams that are. */
-export function notesOf(list: ShoppingList): string[] {
+/** What the reader has to know beside the numbers: screws without a length or perhaps missing, and grams and print times that are. */
+export function notesOf(list: ShoppingList, slicing: PartSlicing[]): string[] {
   const notes = list.bought
     .filter(({ item }) => item.kind === 'screw' && item.length_mm === null)
     .map(({ item, count }) => t('shopping.noLength', { thread: item.size ?? '', count }));
@@ -49,7 +50,20 @@ export function notesOf(list: ShoppingList): string[] {
   for (const { material, unweighed } of list.filament) {
     if (unweighed > 0) notes.push(t('shopping.unweighed', { material, count: unweighed }));
   }
+  if (list.untimed > 0 && !timing(slicing)) notes.push(t('shopping.untimed', { count: list.untimed }));
   return notes;
+}
+
+/** Why a part has no print time: the slicer is at it, or said why not. */
+export function untimedText({ part }: PrintedRow, slicing: PartSlicing[]): { text: string; why: string | undefined } {
+  const row = slicing.find((s) => s.part === part);
+  if (row && sliceState(row) === 'waiting') return { text: t('shopping.timeWaits'), why: undefined };
+  return { text: t('shopping.noTime'), why: row?.not_sliced ? whyNotSliced(row.not_sliced) : undefined };
+}
+
+/** Whether the slicer is still at one of the parts, so that the sum is not there yet. */
+export function timing(slicing: PartSlicing[]): boolean {
+  return slicing.some((row) => sliceState(row) === 'waiting');
 }
 
 /** Registers the exports of the list (NF-20). Its tab says how one went, so it opens. */

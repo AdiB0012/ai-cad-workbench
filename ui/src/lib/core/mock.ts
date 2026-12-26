@@ -116,7 +116,7 @@ import { MockSlicing } from './mock-slicing';
 import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
-import { mockSetPrices, mockShopping, NO_PRICES, noShopping, type MockPrices } from './mock-shopping';
+import { mockSetPrices, mockShopping, mockTimed, NO_PRICES, noShopping, type MockPrices } from './mock-shopping';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found, type MockAccepted } from './mock-checks';
 import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
@@ -2993,6 +2993,7 @@ export function createMockCore(
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
     state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer);
+    state.shopping = mockTimed(state.shopping, state.slicing.parts);
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';

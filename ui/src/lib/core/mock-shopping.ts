@@ -2,7 +2,7 @@
 // crates/acw-core/src/shopping.rs and crates/acw-tools/src/shopping.rs: what
 // stands in the parts, what their holes ask for, and the prices the user
 // noted. Flanges, components with threads and loose pins are left out.
-import type { Analysis, Bought, BoughtItem, InputValue, ItemPrice, ParameterView, PartView, ShoppingList, ShoppingRow } from './types';
+import type { Analysis, Bought, BoughtItem, InputValue, ItemPrice, ParameterView, PartSlicing, PartView, ShoppingList, ShoppingRow } from './types';
 import type { KeptComponents } from './mock-components';
 import { mockBought } from './mock-gist';
 
@@ -14,7 +14,7 @@ export interface MockPrices {
 
 export const NO_PRICES: MockPrices = { currency: 'EUR', items: {} };
 
-export const noShopping = (): ShoppingList => ({ printed: [], filament: [], bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
+export const noShopping = (): ShoppingList => ({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
 
 const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'component'];
 const ASKS: Record<string, BoughtItem['kind']> = { heat_insert: 'heat_insert', captive_nut: 'nut', bearing_seat: 'bearing' };
@@ -96,7 +96,7 @@ export function mockShopping(
     const { count, mass_g, missing } = analysis.parts.find((p) => p.part === part.id)!;
     if (missing === 'empty' && items.some(({ at }) => at.some((holder) => holder.part === part.id))) continue;
     const material = part.made_for?.target?.material.name ?? null;
-    list.printed.push({ part: part.id, name: part.name, count, material, mass_g: mass_g === null ? null : mass_g / count, total_g: mass_g, missing });
+    list.printed.push({ part: part.id, name: part.name, count, material, mass_g: mass_g === null ? null : mass_g / count, total_g: mass_g, missing, time_s: null, total_time_s: null });
     if (material === null || missing === 'empty') continue;
     let filament = list.filament.find((f) => f.material === material);
     if (!filament) list.filament.push((filament = { material, mass_g: 0, unweighed: 0 }));
@@ -118,6 +118,17 @@ export function mockShopping(
   list.total = cents / 100;
   list.unpriced = list.bought.filter((row) => row.price === null).map((row) => row.key);
   return list;
+}
+
+/** The list with the slicer's times, as the core's `timed` puts them in. */
+export function mockTimed(list: ShoppingList, slicing: PartSlicing[]): ShoppingList {
+  const printed = list.printed.map((row) => {
+    const time_s = slicing.find((s) => s.part === row.part)?.sliced?.time_s ?? null;
+    return { ...row, time_s, total_time_s: time_s === null ? null : time_s * row.count };
+  });
+  const times = printed.flatMap((row) => row.total_time_s ?? []);
+  const untimed = printed.filter((row) => row.total_time_s === null && row.missing !== 'empty').length;
+  return { ...list, printed, time_s: times.length === 0 ? null : times.reduce((a, b) => a + b), untimed };
 }
 
 /** `set_prices`: the new prices, or where the call is wrong and why. */

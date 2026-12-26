@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::{Catalog, Target};
+use acw_tools::mass::Missing;
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase,
-    Registry, Request, Sinks, ToolError,
+    Registry, Request, Sinks, ToolError, shopping,
 };
 use serde_json::{Value, json};
 
@@ -245,8 +246,32 @@ fn the_assistant_reads_counts_grams_and_the_users_prices() {
         "Without a price: M3 × 5.7 heat insert; Hobbywing QuicRun 3652SL G2 4000KV."
     );
     assert!(notes[1].starts_with("PLA: the grams are missing for 1 of the parts"));
-    assert!(notes[2].starts_with("The print times are not known yet"));
-    assert!(notes[3].contains("in the tab Shopping list"));
+    // The slicer's times are the window's, and no tool's.
+    assert!(notes[2].contains("sees the print times of their slicer"));
+    assert!(notes[2].contains("in the tab Shopping list"));
+    assert_eq!(notes.len(), 3);
+}
+
+/// F-510: the list takes the times of the user's slicer, by the piece.
+#[test]
+fn a_print_time_counts_for_each_piece() {
+    let path = project(&Box40::default());
+    let state = path.transactions().state();
+    let list = shopping::of(state, &mut |part| {
+        Err(match part {
+            "broken" => Missing::Empty,
+            _ => Missing::Waits,
+        })
+    });
+    assert_eq!((list.time_s, list.untimed), (None, 2));
+    let times = |parts: &[(&str, u64)]| parts.iter().map(|(p, t)| (p.to_string(), *t)).collect();
+    let list = list.timed(&times(&[("wheel", 700)]));
+    let wheel = list.printed.iter().find(|p| p.part == "wheel").unwrap();
+    assert_eq!((wheel.time_s, wheel.total_time_s), (Some(700), Some(1400)));
+    // The part without a shape is not missed.
+    assert_eq!((list.time_s, list.untimed), (Some(1400), 1));
+    let list = list.timed(&times(&[("wheel", 600), ("mount", 60), ("gone", 5)]));
+    assert_eq!((list.time_s, list.untimed), (Some(1260), 0));
 }
 
 #[test]
@@ -367,6 +392,9 @@ fn only_the_user_sets_prices_and_exports_the_list() {
 fn exported(files: &Box40, format: &str, language: &str) -> Vec<u8> {
     let mut path = project(files);
     priced(&mut path);
+    // 11 min 46 s, and two wheels of 20 h and 40 s each.
+    let times = [("mount".to_string(), 706), ("wheel".to_string(), 72_040)];
+    path.set_print_times(times.into());
     let input = json!({ "format": format, "language": language });
     let envelope = hand(&mut path, "export_shopping_list", input);
     assert!(envelope.ok, "{envelope:?}");
@@ -400,13 +428,15 @@ fn a_csv_has_text_in_quotes_and_the_numbers_of_its_language() {
     assert_eq!(
         lines[0],
         "\"Group\",\"Item\",\"Standard or maker\",\"Count\",\"Material\",\"Grams each\",\
-         \"Grams\",\"Print time\",\"Used in\",\"Supplier\",\"Price per pack (EUR)\",\
-         \"Pieces per pack\",\"Packs\",\"Cost (EUR)\""
+         \"Grams\",\"Print time each (h:mm)\",\"Print time (h:mm)\",\"Used in\",\"Supplier\",\
+         \"Price per pack (EUR)\",\"Pieces per pack\",\"Packs\",\"Cost (EUR)\""
     );
     assert_eq!(
         lines[1],
-        "\"Printed parts\",\"Broken\",,1,\"PLA\",,,\"not known yet\",,,,,,"
+        "\"Printed parts\",\"Broken\",,1,\"PLA\",,,,,,,,,,"
     );
+    assert!(lines[2].ends_with(",0:12,0:12,,,,,,"), "{}", lines[2]);
+    assert!(lines[3].ends_with(",20:01,40:01,,,,,,"), "{}", lines[3]);
     // A name and a supplier that a spreadsheet would run stay text.
     assert!(
         lines[2].starts_with("\"Printed parts\",\"'=HYPERLINK(\"\"http://x\"\")\",,1,\"PETG\","),
@@ -421,14 +451,24 @@ fn a_csv_has_text_in_quotes_and_the_numbers_of_its_language() {
         screws.ends_with(",\"'=HYPERLINK(\"\"http://x\"\") × 4\",\"'=Shop\",4.35,3,2,8.70"),
         "{screws}"
     );
-    assert!(lines.contains(&"\"Total\",,,,,,,,,,,,,11.70"), "{english}");
+    assert!(
+        lines.contains(&"\"Total\",,,,,,,,40:13,,,,,,11.70"),
+        "{english}"
+    );
+    assert!(
+        lines
+            .last()
+            .unwrap()
+            .starts_with("\"The print time is missing for 1 of the parts."),
+        "{english}"
+    );
 
     let german = exported_text(&files, "de");
     assert!(german.contains("\"Schraube M3 × 8\";"), "{german}");
     assert!(german.contains(";4,35;3;2;8,70\r\n"), "{german}");
     assert!(german.contains("\"Model shop, Köln\""), "{german}");
     assert!(
-        german.contains("\"Summe\";;;;;;;;;;;;;11,70\r\n"),
+        german.contains("\"Summe\";;;;;;;;40:13;;;;;;11,70\r\n"),
         "{german}"
     );
 }
@@ -452,26 +492,31 @@ fn a_sheet_has_numbers_as_numbers_and_text_as_text() {
     // Three parts, the motor and the inserts come before the screws.
     assert!(cell("B7").contains("t=\"s\""), "{}", cell("B7"));
     assert!(cell("D7").ends_with("><v>4</v></c>"), "{}", cell("D7"));
-    assert!(cell("K7").ends_with("><v>4.35</v></c>"), "{}", cell("K7"));
+    // Two wheels of 20 h and 1 min, in days.
+    let time = cell("I4").rsplit("<v>").next().unwrap();
+    let days: f64 = time.trim_end_matches("</v></c>").parse().unwrap();
+    assert!((days * 1440.0 - 2401.0).abs() < 1e-6, "{time}");
+    assert!(cell("L7").ends_with("><v>4.35</v></c>"), "{}", cell("L7"));
     assert!(
-        cell("M7").contains("<f>ROUNDUP(D7/L7,0)</f><v>2</v>"),
-        "{}",
-        cell("M7")
-    );
-    assert!(
-        cell("N7").contains("<f>IF(K7=\"\",\"\",M7*K7)</f><v>8.70</v>"),
+        cell("N7").contains("<f>ROUNDUP(D7/M7,0)</f><v>2</v>"),
         "{}",
         cell("N7")
     );
+    assert!(
+        cell("O7").contains("<f>IF(L7=\"\",\"\",N7*L7)</f><v>8.70</v>"),
+        "{}",
+        cell("O7")
+    );
     // One without a price costs nothing known, which is not 0.
     assert!(
-        cell("N6").contains("t=\"str\"") && cell("N6").contains("<v></v>"),
+        cell("O6").contains("t=\"str\"") && cell("O6").contains("<v></v>"),
         "{}",
-        cell("N6")
+        cell("O6")
     );
-    // Only the app's own formulas are in it: packs, costs and the sum.
-    assert_eq!(cells.matches("<f>").count(), 2 * 4 + 1);
-    assert!(cells.contains("<f>SUM(N2:N8)</f><v>11.70</v>"), "{cells}");
+    // Only the app's own formulas are in it: packs, costs and two sums.
+    assert_eq!(cells.matches("<f>").count(), 2 * 4 + 2);
+    assert!(cells.contains("<f>SUM(O2:O8)</f><v>11.70</v>"), "{cells}");
+    assert!(cells.contains("<f>SUM(I2:I8)</f>"), "{cells}");
     assert!(
         strings.contains("<t>=HYPERLINK(\"http://x\")</t>"),
         "{strings}"

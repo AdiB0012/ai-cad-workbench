@@ -2895,8 +2895,10 @@ impl Workbench {
         confirmed: bool,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let times = self.slicing.times();
         let Open { session, path, log } = self.open_mut()?;
         an_export(path, tool)?;
+        path.set_print_times(times);
         let based_on = path.transactions().revision();
         let confirmation = clicked(path, confirmed, tool, input);
         let request = Request {
@@ -3564,6 +3566,7 @@ impl Workbench {
             &self.settings.printing,
             self.slicing.parts(Of::Saved).to_vec(),
         );
+        slices.shopping = slices.shopping.timed(&self.slicing.times());
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
         slices.panel = self.settings.panel.clone();

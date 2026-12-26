@@ -1242,6 +1242,10 @@ export interface PrintedRow {
   total_g: number | null;
   /** Why there are none. */
   missing: MissingMass | null;
+  /** How long one piece prints, in seconds, once the user's slicer worked it out (F-510). */
+  time_s: number | null;
+  /** How long all of them print, one after the other. */
+  total_time_s: number | null;
 }
 
 /** Something to buy, with what the user noted about its price (F-706, F-409). */
@@ -1267,6 +1271,9 @@ export interface ShoppingList {
   printed: PrintedRow[];
   /** What the printed parts take of each material, and how many of them have no mass yet. */
   filament: { material: string; mass_g: number; unweighed: number }[];
+  /** How long everything with a print time prints, in seconds, and how many parts have none. */
+  time_s: number | null;
+  untimed: number;
   /** Everything to buy: the screws, inserts, nuts, bearings and shafts, then the components. */
   bought: ShoppingRow[];
   /** The threads with more clearance holes than screws on the list. */

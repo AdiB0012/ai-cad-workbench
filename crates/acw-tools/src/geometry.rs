@@ -249,6 +249,9 @@ pub struct Gate {
     /// The files the worker wrote for a slicer to work the print time out
     /// from, by name in the project's cache (F-510).
     files: acw_checks::Kept<checks::Failed, String>,
+    /// How long the parts print, for the file of the shopping list
+    /// ([`Gate::set_print_times`]).
+    pub(crate) times: crate::shopping::PrintTimes,
 }
 
 /// How far a look at a part goes for what the gate has not kept.
@@ -311,6 +314,7 @@ impl Gate {
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
             files: acw_checks::Kept::default(),
+            times: crate::shopping::PrintTimes::new(),
             pairs: collisions::Pairs::default(),
         }
     }

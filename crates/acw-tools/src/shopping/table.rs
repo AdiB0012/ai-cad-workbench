@@ -17,7 +17,8 @@ pub enum Column {
     Material,
     GramsEach,
     Grams,
-    PrintTime,
+    TimeEach,
+    Time,
     UsedIn,
     Supplier,
     PackPrice,
@@ -26,7 +27,7 @@ pub enum Column {
     Cost,
 }
 
-pub const COLUMNS: [Column; 14] = [
+pub const COLUMNS: [Column; 15] = [
     Column::Group,
     Column::Item,
     Column::Standard,
@@ -34,7 +35,8 @@ pub const COLUMNS: [Column; 14] = [
     Column::Material,
     Column::GramsEach,
     Column::Grams,
-    Column::PrintTime,
+    Column::TimeEach,
+    Column::Time,
     Column::UsedIn,
     Column::Supplier,
     Column::PackPrice,
@@ -54,6 +56,8 @@ pub enum Cell {
     Grams(f64),
     /// To 0.01.
     Money(f64),
+    /// A duration in whole minutes.
+    Minutes(u64),
 }
 
 /// One line, by [`COLUMNS`].
@@ -67,6 +71,9 @@ pub struct Table {
     pub filament: Vec<(String, f64)>,
     /// What everything with a price costs. `None` while nothing has one.
     pub total: Option<f64>,
+    /// How many minutes everything with a print time prints, as the column
+    /// adds up. `None` while nothing has one.
+    pub minutes: Option<u64>,
     pub notes: Vec<String>,
 }
 
@@ -83,7 +90,8 @@ pub fn of(state: &ProjectState, list: &ShoppingList, language: Language) -> Tabl
             Column::Material => printed.material.as_deref().map_or(Cell::Empty, text),
             Column::GramsEach => printed.mass_g.map_or(Cell::Empty, Cell::Grams),
             Column::Grams => printed.total_g.map_or(Cell::Empty, Cell::Grams),
-            Column::PrintTime => text(words.no_time),
+            Column::TimeEach => time(printed.time_s),
+            Column::Time => time(printed.total_time_s),
             _ => Cell::Empty,
         }));
     }
@@ -106,6 +114,14 @@ pub fn of(state: &ProjectState, list: &ShoppingList, language: Language) -> Tabl
             }));
         }
     }
+    let minutes = list
+        .printed
+        .iter()
+        .filter_map(|printed| printed.total_time_s)
+        .map(to_minutes)
+        .reduce(u64::saturating_add);
+    let mut notes = words.notes(list, &names);
+    notes.extend(words.untimed(list));
     let priced = list.bought.iter().any(|row| row.cost.is_some());
     Table {
         words,
@@ -122,8 +138,19 @@ pub fn of(state: &ProjectState, list: &ShoppingList, language: Language) -> Tabl
             .map(|f| (words.filament_of(&f.material), f.mass_g))
             .collect(),
         total: priced.then_some(list.total),
-        notes: words.notes(list, &names),
+        minutes,
+        notes,
     }
+}
+
+/// A spreadsheet cuts the seconds off a time it shows in minutes, so each is
+/// rounded here.
+fn to_minutes(seconds: u64) -> u64 {
+    seconds.saturating_add(30) / 60
+}
+
+fn time(seconds: Option<u64>) -> Cell {
+    seconds.map_or(Cell::Empty, |s| Cell::Minutes(to_minutes(s)))
 }
 
 fn text(text: &str) -> Cell {
@@ -139,7 +166,8 @@ fn header(column: Column, words: &Words, currency: &str) -> String {
         Column::Material => words.material,
         Column::GramsEach => words.grams_each,
         Column::Grams => words.grams,
-        Column::PrintTime => words.print_time,
+        Column::TimeEach => words.time_each,
+        Column::Time => words.time,
         Column::UsedIn => words.used_in,
         Column::Supplier => words.supplier,
         Column::PackPrice => words.pack_price,
@@ -149,6 +177,7 @@ fn header(column: Column, words: &Words, currency: &str) -> String {
     };
     match column {
         Column::PackPrice | Column::Cost => format!("{name} ({currency})"),
+        Column::TimeEach | Column::Time => format!("{name} ({})", words.time_unit),
         _ => name.to_string(),
     }
 }

@@ -122,7 +122,7 @@ export class CoreState {
   /** The parts' sizes and masses, and what they are together (F-600): the core's analysis slice. */
   analysis = $state<Analysis>({ parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] });
   /** What to print and what to buy (F-706, F-409): the core's shopping slice. */
-  shopping = $state<ShoppingList>({ printed: [], filament: [], bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
+  shopping = $state<ShoppingList>({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
   /** The project plan, with where each entry stands and what comes next (F-901): the core's plan slice. */
   plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });

@@ -39,7 +39,10 @@ pub struct Words {
     pub material: &'static str,
     pub grams_each: &'static str,
     pub grams: &'static str,
-    pub print_time: &'static str,
+    pub time_each: &'static str,
+    pub time: &'static str,
+    /// How a time reads, such as `1:05`.
+    pub time_unit: &'static str,
     pub used_in: &'static str,
     pub supplier: &'static str,
     pub pack_price: &'static str,
@@ -48,12 +51,12 @@ pub struct Words {
     pub cost: &'static str,
     // What stands in and under the table.
     pub total: &'static str,
-    pub no_time: &'static str,
-    pub time_note: &'static str,
     /// For `{material}`.
     pub filament: &'static str,
     /// The grams of `{count}` parts of `{material}` are missing.
     pub unweighed: &'static str,
+    /// The print times of `{count}` parts are missing.
+    pub untimed: &'static str,
     /// What has no price: `{items}`.
     pub unpriced: &'static str,
     /// `{count}` screws `{thread}` without a length.
@@ -61,7 +64,6 @@ pub struct Words {
     /// `{holes}` clearance holes for `{thread}`, `{screws}` screws, in
     /// `{parts}`.
     pub passing: &'static str,
-    pub where_to_export: &'static str,
     /// By kind or style, for `{size}`.
     names: [(&'static str, &'static str); 8],
     /// For the `{screw}`.
@@ -82,7 +84,9 @@ static EN: Words = Words {
     material: "Material",
     grams_each: "Grams each",
     grams: "Grams",
-    print_time: "Print time",
+    time_each: "Print time each",
+    time: "Print time",
+    time_unit: "h:mm",
     used_in: "Used in",
     supplier: "Supplier",
     pack_price: "Price per pack",
@@ -90,17 +94,15 @@ static EN: Words = Words {
     packs: "Packs",
     cost: "Cost",
     total: "Total",
-    no_time: "not known yet",
-    time_note: "The print times are not known yet: they come from the slicer.",
     filament: "Filament: {material}",
     unweighed: "{material}: the grams are missing for {count} of the parts, which have no mass yet.",
+    untimed: "The print time is missing for {count} of the parts. It comes from the slicer, once it \
+              has worked it out.",
     unpriced: "Without a price: {items}.",
     no_length: "Screws {thread} without a length: {count}. Their threads are there, and no screw is \
                 in the model.",
     passing: "Clearance holes for {thread}: {holes}, in {parts}. Screws of that size on the list: \
               {screws}. One screw may go through several holes, or its insert or nut is missing.",
-    where_to_export: "The user types in prices and suppliers, and exports the list as CSV or \
-                      Excel, in the tab Shopping list below the model.",
     names: [
         ("screw", "{size} screw"),
         ("button_head", "{size} button-head screw"),
@@ -128,7 +130,9 @@ static DE: Words = Words {
     material: "Material",
     grams_each: "Gramm je Stück",
     grams: "Gramm",
-    print_time: "Druckzeit",
+    time_each: "Druckzeit je Stück",
+    time: "Druckzeit",
+    time_unit: "h:mm",
     used_in: "Verwendet in",
     supplier: "Lieferant",
     pack_price: "Preis je Packung",
@@ -136,18 +140,16 @@ static DE: Words = Words {
     packs: "Packungen",
     cost: "Kosten",
     total: "Summe",
-    no_time: "noch nicht bekannt",
-    time_note: "Die Druckzeiten sind noch nicht bekannt: Sie kommen aus dem Slicer.",
     filament: "Filament: {material}",
     unweighed: "{material}: Von {count} der Teile fehlen die Gramm, sie haben noch kein Gewicht.",
+    untimed: "Bei {count} der Teile fehlt die Druckzeit. Sie kommt aus dem Slicer, sobald er sie \
+              berechnet hat.",
     unpriced: "Ohne Preis: {items}.",
     no_length: "Schrauben {thread} ohne Länge: {count}. Ihre Gewinde sind da, aber keine Schraube \
                 ist im Modell.",
     passing: "Durchgangslöcher für {thread}: {holes}, in {parts}. Schrauben dieser Größe auf der \
               Liste: {screws}. Eine Schraube kann durch mehrere Löcher gehen, oder ihre \
               Einschmelzmutter oder Mutter fehlt.",
-    where_to_export: "Preise und Lieferanten tippt der Nutzer ein, und er exportiert die Liste \
-                      als CSV oder Excel, im Tab Einkaufsliste unter dem Modell.",
     names: [
         ("screw", "Schraube {size}"),
         ("button_head", "Linsenkopfschraube {size}"),
@@ -246,8 +248,7 @@ impl Words {
     }
 
     /// What the reader has to know beside the table: what has no price, no
-    /// mass, no length or perhaps no screw, and that the print times are not
-    /// known.
+    /// length or perhaps no screw, and no mass.
     pub fn notes(&self, list: &ShoppingList, names: &BTreeMap<String, String>) -> Vec<String> {
         let mut notes = Vec::new();
         if !list.unpriced.is_empty() {
@@ -282,10 +283,13 @@ impl Words {
             ];
             notes.push(fill(self.unweighed, &values));
         }
-        if !list.printed.is_empty() {
-            notes.push(self.time_note.into());
-        }
         notes
+    }
+
+    /// How many of the parts have no print time, if any has none.
+    pub fn untimed(&self, list: &ShoppingList) -> Option<String> {
+        let count = list.untimed.to_string();
+        (list.untimed > 0).then(|| fill(self.untimed, &[("count", &count)]))
     }
 
     /// The row of a material's total.

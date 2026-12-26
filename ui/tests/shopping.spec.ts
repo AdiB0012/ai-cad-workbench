@@ -39,7 +39,7 @@ test('the list has every part to print and everything to buy, counted', async ({
   await expect(table(page, 'Printed parts').locator('tbody tr')).toHaveCount(30);
   await expect(cells(page, /^Motor mount/).first()).toHaveText('1');
   await expect(cells(page, /^Motor mount/).nth(1)).toHaveText('PLA');
-  await expect(cells(page, /^Motor mount/).last()).toHaveText('not known yet');
+  await expect(cells(page, /^Motor mount/).last()).toHaveText(/^\d+ min \d+ s$/);
   await expect(table(page, 'Printed parts').locator('tfoot')).toContainText(/Filament: PLA\s*392\.8 g/);
 
   await expect(table(page, 'Components').getByRole('rowheader')).toHaveText([
@@ -171,6 +171,26 @@ test('threads without a screw and parts without grams are said below the total',
   await expect(bottom(page).getByText('Screws M3 without a length: 4. Their threads are there, and no screw is in the model.')).toBeVisible();
   await page.evaluate(() => window.__acwMockCore!.invoke('project_open', { folder: '/projects/workshop' }));
   await expect(cells(page, /^Cover/).nth(2)).toHaveText('no shape yet');
+});
+
+test("the slicer's print times count for each piece, and one that is missing is named", async ({ page }) => {
+  const sliceAs = (says: 'numbers' | 'waits' | { code: 'no_printer'; slicer: string; detail: null }) =>
+    page.evaluate((how) => window.__acwMockCore?.sliceAs(how), says);
+  const { errors } = await openList(page, 'racer');
+  const printed = table(page, 'Printed parts');
+  await expect(cells(page, /^Wheel/).first()).toHaveText('4');
+  await expect(cells(page, /^Wheel/).nth(4)).toHaveText('4 h 1 min');
+  await expect(cells(page, /^Wheel/).last()).toHaveText('16 h 5 min');
+  await expect(printed.locator('[data-sum="time"]')).toHaveText(/^Print time of all parts\s*\d+ h \d+ min$/);
+  await sliceAs('waits');
+  await expect(cells(page, /^Wheel/).last()).toHaveText('being worked out…');
+  await expect(printed.locator('[data-sum="time"]')).toHaveCount(0);
+  await expect(bottom(page).getByText('print time is missing')).toHaveCount(0);
+  await sliceAs({ code: 'no_printer', slicer: 'Bambu Studio', detail: null });
+  await expect(cells(page, /^Wheel/).last()).toHaveText('not known');
+  await expect(cells(page, /^Wheel/).last()).toHaveAttribute('title', 'No print time: Bambu Studio has no preset for this printer and nozzle.');
+  await expect(bottom(page).getByText('The print time is missing for 4 of the parts. It comes from your slicer, once it has worked it out.')).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('a project without parts says that there is nothing yet, and the project panel leads to the list', async ({ page }) => {
