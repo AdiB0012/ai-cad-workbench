@@ -263,12 +263,8 @@ fn with_change(changes: &[Change], kept: &mut BTreeSet<usize>, at: usize, keep: 
         return;
     }
     kept.remove(&at);
-    for after in at + 1..changes.len() {
-        if changes[after]
-            .needs
-            .iter()
-            .any(|needed| !kept.contains(needed))
-        {
+    for (after, change) in changes.iter().enumerate().skip(at + 1) {
+        if change.needs.iter().any(|needed| !kept.contains(needed)) {
             kept.remove(&after);
         }
     }
