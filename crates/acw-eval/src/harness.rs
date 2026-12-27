@@ -110,6 +110,8 @@ pub struct Harness {
     cache: Arc<PromptCache>,
     /// The files the stand-in for the user's slicer was started with.
     slicer: Arc<Mutex<Vec<PathBuf>>>,
+    /// The components of the task's own in the library, by id.
+    saved: Vec<String>,
 }
 
 impl Harness {
@@ -181,6 +183,7 @@ impl Harness {
             earlier: Vec::new(),
             cache: Arc::default(),
             slicer,
+            saved: Vec::new(),
         };
         harness.connect(setup)?;
         Ok(harness)
@@ -344,7 +347,10 @@ impl Harness {
         };
         self.provider_failed = None;
         self.earlier.clear();
-        match self.task_rounds(suite, task, &mut usage) {
+        let rounds = self
+            .fill_library(suite, task)
+            .and_then(|()| self.task_rounds(suite, task, &mut usage));
+        match rounds {
             Ok(rounds) => {
                 result.passed =
                     rounds.len() == task.rounds.len() && rounds.iter().all(|r| r.passed);
@@ -359,9 +365,31 @@ impl Harness {
         usage.failed_calls = failed_calls(&chat);
         self.keep_transcript(&task.id, &chat);
         let _ = self.wb.close();
+        self.empty_library();
         usage.seconds = started.elapsed().as_secs_f64();
         result.usage = usage;
         result
+    }
+
+    /// Puts the components of the task into the user's library, as the
+    /// window's form saves them (F-402).
+    fn fill_library(&mut self, suite: &Suite, task: &Task) -> Result<(), String> {
+        for name in &task.library {
+            let draft = suite.component(name).map_err(|e| e.to_string())?;
+            let id = self
+                .wb
+                .component_save(None, draft, None, &clock::now())
+                .map_err(|f| format!("the component {name} was not saved: {}", f.detail))?;
+            self.saved.push(id);
+        }
+        Ok(())
+    }
+
+    /// Takes them out again: the next task has a library of its own.
+    fn empty_library(&mut self) {
+        for id in std::mem::take(&mut self.saved) {
+            let _ = self.wb.component_remove(&id);
+        }
     }
 
     fn task_rounds(

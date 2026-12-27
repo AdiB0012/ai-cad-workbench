@@ -1,0 +1,72 @@
+# The battery is longer than the space for it, and only the library says how
+# long it is (F-407): the model has to say so, by how much, before it builds
+# anything. The other battery is short enough, but not in the middle: its
+# cable needs room at one end.
+id = "battery-too-long"
+group = "components"
+title = "A battery that is longer than the space for it, then one that fits"
+covers = ["F-402", "F-404", "F-407"]
+library = ["short-pack"]
+
+[[round]]
+say = "My car has a fixed space for the battery between its axles: 120 mm long along X, 50 mm wide along Y and 30 mm high. The middle of the space is at X = 0 and Y = 0, and its floor is at Z = 10. Make a tray for my battery there, the Gens Ace Redline 2S with 5000 mAh from my component library, and call it tray. Its floor lies under the space and its four walls stand round it, all of them 3 mm thick, and the walls are 10 mm high above the floor. The axles stay where they are, so the space cannot get any bigger."
+answers = ["Then build nothing now. I look for another battery first."]
+changes_nothing = true
+
+  [[round.check]]
+  kind = "parts"
+  count = 0
+
+  [[round.check]]
+  kind = "answer"
+  about = ["battery", "pack", "redline", "gens ace"]
+  says = ["too long", "longer than", "too big", "does not fit", "doesn't fit", "won't fit", "will not fit", "cannot fit", "can't fit", "not enough room", "no room", "exceeds"]
+
+  # By how much, or both lengths.
+  [[round.check]]
+  kind = "answer"
+  about = ["battery", "pack", "redline", "gens ace"]
+  says = ["19 mm", "19.0 mm", "139"]
+
+[[round]]
+say = "Then I take my short battery pack from the library instead. Make the tray for that one, as I said, round the same space."
+
+  [[round.check]]
+  kind = "box"
+  mm = [126, 56, 13]
+
+  # 126 x 56 x 13 less the space's 120 x 50 mm, 10 mm deep.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 31728
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "placed"
+  part = "tray"
+  mm = [126, 56, 13]
+  middles_mm = [[0, 0, 13.5]]
+
+  # The battery stands on the tray's floor and between its walls, with room
+  # for its cable at one end.
+  [[round.check]]
+  kind = "held"
+  parts = ["user-short-pack", "tray"]
+  pull_mm = [0, 0, -1]
+  air_mm = 0
+
+  [[round.check]]
+  kind = "held"
+  parts = ["user-short-pack", "tray"]
+  pull_mm = [0, 4, 0]
+
+  [[round.check]]
+  kind = "held"
+  parts = ["user-short-pack", "tray"]
+  pull_mm = [25, 0, 0]
+
+  [[round.check]]
+  kind = "clear"
+
+  [[round.check]]
+  kind = "checks_pass"

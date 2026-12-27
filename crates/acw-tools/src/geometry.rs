@@ -1232,21 +1232,6 @@ impl Gate {
         self.kept.remove(key);
     }
 
-    /// The boxes of the bodies and bought parts of `part` in its own space, from
-    /// its kept rebuild. None while it waits for one or does not rebuild.
-    pub(crate) fn kept_boxes(
-        &mut self,
-        state: &ProjectState,
-        part: &str,
-    ) -> Option<Vec<([f64; 3], [f64; 3])>> {
-        let values = state.params().evaluate();
-        let Request::Made(request) = Self::request(state, part, &values) else {
-            return None;
-        };
-        let rebuilt = self.kept(request.key())?.ok()?;
-        Some(crate::spaces::boxes_in(&rebuilt))
-    }
-
     /// The kept result under `key`, which counts as used now.
     fn kept(&mut self, key: &str) -> Option<Rebuilt> {
         let used = self.kept.get_mut(key)?;

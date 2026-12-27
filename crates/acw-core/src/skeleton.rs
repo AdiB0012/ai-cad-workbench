@@ -11,9 +11,9 @@
 //! `XY` faces +Z, `XZ` faces −Y and `YZ` faces +X, and `offset` moves it
 //! along that way. An axis runs the positive way of X, Y or Z.
 //!
-//! A space is a box that what stands on it has to stay in, such as the room
-//! for the battery between two bulkheads (F-407). Parts stand on the middle
-//! of its floor.
+//! A space is a box that a component which stands on it has to stay in, such
+//! as the room for the battery between two bulkheads (F-407). Parts stand on
+//! the middle of its floor.
 //!
 //! [`Element`] is an element as `skeleton.json` holds it, and [`Frame`] is
 //! what it comes to: a point and a direction, in millimetres.

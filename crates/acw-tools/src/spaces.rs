@@ -3,23 +3,21 @@
 //! lists as `no_room`, what the window warns of, and Verify's
 //! `assembly.spaces`.
 //!
-//! A part that stands on a space has to stay in it. For a component that
-//! stands by itself that is its real size with the room it keeps free, from its
-//! spec alone, so it is known before anything is rebuilt. For any other part it
-//! is the box of its bodies and bought parts, when the part is turned by right
-//! angles: at another angle that box says more than the part takes.
+//! A component that stands on a space has to stay in it, at its real size and
+//! with the room it keeps free. Its spec alone says that, so it is known before
+//! anything is rebuilt. A part to make may stand on a space as well and go
+//! round it, as a tray round its battery does, so its size says nothing here.
 //!
 //! These are findings of the assembly. They hold no commit (AD-17), and what
 //! was so before a build stays a note, as for collisions.
 
-use acw_checks::spaces::{Extent, Misfit, around, extent, misfit};
-use acw_core::ProjectState;
+use acw_checks::spaces::{Extent, Misfit, extent, misfit};
 use acw_core::assembly::Pose;
 use acw_core::component::Spec;
 use acw_core::skeleton::Room;
+use acw_core::{ProjectState, carried};
 use acw_rules::component::ZoneKind;
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::collisions::{both, listed};
 use crate::geometry::{Gate, Placed};
@@ -31,7 +29,7 @@ const OF_BUILD: &str = "assembly.spaces";
 /// How much further out (mm) something sticks than before the build is worse.
 const WORSE_MM: f64 = 0.001;
 
-/// A part that does not fit the space it stands in.
+/// A component that does not fit the space it stands in.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NoRoom {
     pub place: String,
@@ -41,73 +39,62 @@ pub struct NoRoom {
     pub misfit: Misfit,
 }
 
-/// Every place on a space whose part does not fit in it, by place. What waits
-/// for a rebuild is left out, and a space that is no space either: the place
-/// says that itself.
-pub fn no_room(gate: &mut Gate, state: &ProjectState) -> Vec<NoRoom> {
+/// A component that stands on a space.
+struct OnSpace<'s> {
+    place: &'s str,
+    part: &'s str,
+    component: &'s str,
+    space: &'s str,
+    room: Room,
+}
+
+/// Every component that stands on a space, by place. What stands on no space
+/// is left out: the place says that itself.
+fn on_spaces(state: &ProjectState) -> Vec<OnSpace<'_>> {
     let values = state.params().evaluate();
-    let on_spaces: Vec<(&str, &str, &str, Room)> = state
+    state
         .placements()
         .filter_map(|(place, held)| {
-            let name = held.on.skeleton()?;
-            let room = state.skeleton_element(name)?.room(name, &values).ok()??;
-            Some((place, held.part.as_str(), name, room))
-        })
-        .collect();
-    if on_spaces.is_empty() {
-        return Vec::new();
-    }
-    let stands: std::collections::BTreeMap<String, Placed> =
-        gate.places(state).into_iter().collect();
-    on_spaces
-        .into_iter()
-        .filter_map(|(place, part, space, room)| {
-            let Some(Placed::At(pose)) = stands.get(place) else {
-                return None;
-            };
-            let (itself, zones) = reach(gate, state, part, pose)?;
-            Some(NoRoom {
-                place: place.to_string(),
-                part: part.to_string(),
-                space: space.to_string(),
-                misfit: misfit(itself, &zones, room)?,
+            let space = held.on.skeleton()?;
+            Some(OnSpace {
+                place,
+                part: held.part.as_str(),
+                component: carried::carried(state, &held.part)?.component,
+                space,
+                room: state.skeleton_element(space)?.room(space, &values).ok()??,
             })
         })
         .collect()
 }
 
-/// How far `part` reaches in the project where it stands, and the zones it
-/// keeps free there. None while that is not known.
-fn reach(
-    gate: &mut Gate,
-    state: &ProjectState,
-    part: &str,
-    pose: &Pose,
-) -> Option<(Extent, Vec<(ZoneKind, Extent)>)> {
-    if let Some(carried) = acw_core::carried::carried(state, part) {
-        let spec =
-            acw_core::component::pinned(carried.component, state.component(carried.component)?);
-        return of_spec(&spec.ok()?, pose);
+/// The components that do not fit the space they stand on, by place.
+pub fn no_room(gate: &mut Gate, state: &ProjectState) -> Vec<NoRoom> {
+    let all = on_spaces(state);
+    if all.is_empty() {
+        return Vec::new();
     }
-    let right = pose.rotation.iter().flatten().all(|c| {
-        let near = |of: f64| (c.abs() - of).abs() < 1e-9;
-        near(0.0) || near(1.0)
-    });
-    if !right {
-        return None;
-    }
-    let boxes = gate.kept_boxes(state, part)?;
-    let reached = boxes
-        .into_iter()
-        .map(|(min, max)| {
-            let (min, max) = pose.box_of(min, max);
-            std::array::from_fn(|i| [min[i], max[i]])
+    let stands: std::collections::BTreeMap<String, Placed> =
+        gate.places(state).into_iter().collect();
+    all.into_iter()
+        .filter_map(|one| {
+            let Some(Placed::At(pose)) = stands.get(one.place) else {
+                return None;
+            };
+            let spec = state.component(one.component)?;
+            let spec = acw_core::component::pinned(one.component, spec).ok()?;
+            let (itself, zones) = of_spec(&spec, pose)?;
+            Some(NoRoom {
+                place: one.place.to_string(),
+                part: one.part.to_string(),
+                space: one.space.to_string(),
+                misfit: misfit(itself, &zones, one.room)?,
+            })
         })
-        .reduce(around)?;
-    Some((reached, Vec::new()))
+        .collect()
 }
 
-/// The same of the component `spec` that stands at `pose`.
+/// How far the component `spec` reaches where it stands at `pose`, and the
+/// zones it keeps free there.
 pub(crate) fn of_spec(spec: &Spec, pose: &Pose) -> Option<(Extent, Vec<(ZoneKind, Extent)>)> {
     let takes = spec.takes();
     let blocks = takes.iter().map(|(_, block)| block);
@@ -119,8 +106,8 @@ pub(crate) fn of_spec(spec: &Spec, pose: &Pose) -> Option<(Extent, Vec<(ZoneKind
     Some((itself, zones.collect()))
 }
 
-/// Verify's check that everything the build from `before` to `state` left on a
-/// space fits in it. None when nothing stands on one.
+/// Verify's check that every component the build from `before` to `state` left
+/// on a space fits in it. None when none stands on one.
 pub(crate) fn of_build(
     before: Option<&ProjectState>,
     state: &ProjectState,
@@ -128,15 +115,7 @@ pub(crate) fn of_build(
     depth: Depth,
 ) -> Option<Check> {
     let before = before?;
-    let on_a_space = |state: &ProjectState| {
-        let values = state.params().evaluate();
-        state.placements().any(|(_, held)| {
-            let name = held.on.skeleton();
-            name.and_then(|name| state.skeleton_element(name)?.room(name, &values).ok()?)
-                .is_some()
-        })
-    };
-    if depth != Depth::Full || !on_a_space(state) {
+    if depth != Depth::Full || on_spaces(state).is_empty() {
         return None;
     }
     let now = no_room(gate, state);
@@ -217,22 +196,4 @@ pub(crate) fn moved(by_mm: [f64; 3], word: &str) -> String {
         })
         .collect();
     ways.join(" and ")
-}
-
-/// Whether the rebuild `result` says where the part's things are: the boxes of
-/// its bodies and bought parts, in its own space.
-pub(crate) fn boxes_in(result: &Value) -> Vec<([f64; 3], [f64; 3])> {
-    ["bodies", "standard_parts"]
-        .into_iter()
-        .filter_map(|group| result.get(group)?.as_object())
-        .flat_map(|group| group.values())
-        .filter(|one| !crate::geometry::is_imported(one))
-        .filter_map(|one| {
-            let bbox = one.get("bbox_mm")?;
-            Some((
-                crate::geometry::point(bbox.get("min")?)?,
-                crate::geometry::point(bbox.get("max")?)?,
-            ))
-        })
-        .collect()
 }
