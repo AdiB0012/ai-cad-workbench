@@ -168,10 +168,9 @@ pub fn record_test_piece(
             .or_default()
             .insert(point.feature.clone(), point.basis.drawn_mm);
     }
-    let mut id = prints::next_id(model);
     let mut change = ChangeSet::default();
     let mut records = Vec::new();
-    for (part, drawn_mm) in &on_it {
+    for (id, (part, drawn_mm)) in (prints::next_id(model)..).zip(&on_it) {
         let print = Print {
             part,
             result: PrintResult::Ok,
@@ -191,7 +190,6 @@ pub fn record_test_piece(
             version: measure.version,
             target: measure.target,
         });
-        id += 1;
     }
     let mut outcome = Outcome::measured(&TestPieceRecorded { records });
     outcome.change = serde_json::to_value(&change).ok();

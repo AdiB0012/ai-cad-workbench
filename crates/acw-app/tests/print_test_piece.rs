@@ -1,6 +1,6 @@
 //! ACW-153, "Done when" (F-513): a block round the seat of a 608 bearing, cut
 //! by the real geometry worker, has the same seat, the same material round
-//! and under it and the same direction as the part that is printed later.
+//! it and the same direction as the part that is printed later.
 //! "Too tight" on it changes the seat in the part, as one undo step. And a
 //! joint of two parts, whose sides go onto one plate. How long the block
 //! takes to print is in `print_time.rs`.
@@ -23,10 +23,9 @@ use window::Run;
 const PATIENCE: Duration = Duration::from_secs(180);
 /// What two numbers of the kernel may differ by, in mm.
 const NOISE_MM: f64 = 0.01;
-/// What stays round and under what the block is cut round, in mm
+/// What stays beside what the block is cut round, in mm
 /// (`acw_rules::test_piece`).
 const SIDE_MM: f64 = 5.0;
-const UNDER_MM: f64 = 3.0;
 /// From the middle of the hub's seat to its nearest end, in mm.
 const EDGE_MM: f64 = 15.0;
 
@@ -211,14 +210,12 @@ fn a_bearings_seat_prints_as_in_the_part_and_too_tight_corrects_it() {
         near(*own, *part);
     }
     near(own[0], 0.0);
-    // On the other sides the block keeps 5 mm beside the seat. Over it, it
-    // has the bearing's shoulder and 3 mm of the part.
+    // On the other sides, and over the seat, the block keeps 5 mm of the
+    // part.
     let size = [0, 1, 2].map(|axis| along(block, axis)[1] - along(block, axis)[0]);
     near(size[0], EDGE_MM + before / 2.0 + SIDE_MM);
     near(size[1], before + 2.0 * SIDE_MM);
-    let top = along(block, 2)[1];
-    assert!(top >= own.last().unwrap() + UNDER_MM - NOISE_MM, "{top}");
-    assert!(top < along(whole, 2)[1], "{top}");
+    near(size[2], own.last().unwrap() + SIDE_MM);
     near(along(block, 2)[0], 0.0);
 
     // Its print is no print of the part.

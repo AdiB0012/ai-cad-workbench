@@ -429,9 +429,9 @@ impl Slicing {
         }
     }
 
-    /// Puts what the user looks at first: the test piece whose form is open,
-    /// then the parts a waiting change adds or alters, then the altered ones as they are, then the `selected` ones,
-    /// then the build plates.
+    /// Puts what the user looks at first: the test piece whose form is open
+    /// and the parts a waiting change adds or alters, then the altered ones
+    /// as they are, then the `selected` ones, then the build plates.
     pub fn sort(&mut self, selected: &[String]) {
         let keys = &self.keys;
         let key = |of: Of, part: &str| keys.iter().find(|k| k.0 == of && k.1 == part).map(|k| &k.2);
