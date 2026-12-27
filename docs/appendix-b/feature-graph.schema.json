@@ -728,6 +728,94 @@
               "$ref": "#/$defs/id"
             }
           }
+        },
+        "spline": {
+          "type": "object",
+          "required": [
+            "points"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "closed"
+              ],
+              "properties": {
+                "closed": {
+                  "const": true
+                },
+                "points": {
+                  "minItems": 3
+                },
+                "start_angle": false,
+                "end_angle": false,
+                "smooth": false
+              }
+            },
+            {
+              "properties": {
+                "closed": {
+                  "const": false
+                }
+              }
+            }
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "points": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 100,
+              "items": {
+                "$ref": "#/$defs/point"
+              }
+            },
+            "closed": {
+              "type": "boolean"
+            },
+            "start_angle": {
+              "$ref": "#/$defs/quantity"
+            },
+            "end_angle": {
+              "$ref": "#/$defs/quantity"
+            },
+            "smooth": {
+              "enum": [
+                "start",
+                "end",
+                "both"
+              ]
+            }
+          }
+        },
+        "wing": {
+          "type": "object",
+          "required": [
+            "naca",
+            "leading_edge",
+            "chord"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "naca": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$"
+            },
+            "leading_edge": {
+              "$ref": "#/$defs/point"
+            },
+            "chord": {
+              "$ref": "#/$defs/quantity"
+            },
+            "angle": {
+              "$ref": "#/$defs/quantity"
+            },
+            "flipped": {
+              "type": "boolean"
+            },
+            "trailing_edge": {
+              "$ref": "#/$defs/quantity"
+            }
+          }
         }
       },
       "additionalProperties": false

@@ -117,7 +117,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - The tools that add a feature take no name, only an id that reads well. A `name` on each of them would cost more of a small window than it is worth (F-307).
 - **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call, and so does a name its file cannot have: one longer than 64 characters, or one Windows keeps for a device, such as `con`. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click. `name` says what the user calls the part where the id does not say so, by the rules of `set_name`. A part whose id reads as a name that is taken needs another id or a name. Without `name`, the part is called as the project plan calls it (2.32).
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
-- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle or a shape is `INVALID_INPUT`.
+- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines, arcs and splines, so a path with a circle, a closed spline or a shape is `INVALID_INPUT`.
 
 ### 2.8 Plans and Verify
 
@@ -416,9 +416,9 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 
 ### 2.26 Shapes in a sketch
 
-`add_sketch` and `edit_sketch` take a rectangle, a slot and a regular polygon as one entity by its sizes (F-101). Appendix B, section 4.2 says what each holds and how its sides are named.
+`add_sketch` and `edit_sketch` take a rectangle, a slot, a regular polygon and a wing as one entity by its sizes, and a smooth curve by its points (F-101). Appendix B, section 4.2 says what each holds and how its sides are named.
 
-- **A shape before its parts.** An outline that is a rectangle, a slot, a regular polygon or a circle is one entity. Lines and arcs are for the others. So the model never works out a corner, or the middle of an arc (AD-04), and one number changes the shape.
+- **A shape before its parts.** An outline that is a rectangle, a slot, a regular polygon, a circle or a wing is one entity. Lines and arcs are for the others. So the model never works out a corner, or the middle of an arc (AD-04), and one number changes the shape.
 - **A circle's `roof`** makes a round hole that a cut takes from the part print on its side, as `add_hole`'s does (2.13; Appendix B, 4.2). Its `toward_deg` counts from the sketch's first axis.
 - **A slot between two things** is given from point to point: `from_mm` and `to_mm` are the middles of its round ends. It is for whatever joins two things that may move, such as the arm of a wishbone between two eyes. When the eyes and the arm take their places from the same parameters, one change moves all of them, and nobody works out a length or an angle (AD-04). A slot that stands by itself, such as one that lets a screw move, is given by `centre_mm`, `between_centres_mm` and, if it is turned, `angle_deg`. A slot that mixes the two ways is `INVALID_INPUT`, and so are two points in one place.
 - **Moving one end** is a change of that point: `edit_sketch` gives the slot again with the other point as it was. The faces keep their names either way, also when the slot turns.
@@ -427,6 +427,9 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 - **A corner radius too large** for its rectangle is `INVALID_INPUT` at `entities[i].rect.corner_radius`, and the message names the largest that fits. So is a parameter that would make one. Guided recovery offers that radius as a fix (F-214).
 - **Shapes of one sketch** lie apart, or one inside the other. A feature whose profile has two that touch is `KERNEL_FAILED`, with the two sides as its `reference`, and gets the fixes of two features that meet only along an edge. Two that cross are `INVALID_INPUT`.
 - **A polygon** takes exactly one of `across_flats_mm` and `across_corners_mm`.
+- **A wing** names a NACA four-digit profile, such as `6412`, and its chord. The core works out the points from the published formula, so the model never gives one (AD-04). A name that is none is `INVALID_INPUT` at `naca`, and the message says what the four digits mean.
+- **A wing's tail** is by default as thick as the thinnest wall the part's target prints. One that is thinner, because the call says so or the wing is too small for more, is built with the warning `TRAILING_EDGE_THIN`. `explain_value` says what the default is made of, as `trailing_edge_mm` (2.36). A tail that is thicker than the profile has room for is `INVALID_INPUT` at `trailing_edge`, and the message names the largest that fits.
+- **A smooth curve** goes through `points_mm`, for what lines and arcs cannot draw, such as the side of a nose. `closed` makes it an outline by itself. `smooth` names the ends that carry on the one line or arc they meet, so nobody works out an angle. A curve that would cross itself is `INVALID_INPUT` at `points`.
 - **Named sizes.** `make_parameter` takes a shape's sizes as well (2.25), such as `entities[left].slot.between_centres_mm`, `entities[arm].slot.to_mm[0]` or `entities[nut].polygon.sides`. Two equal slots of one sketch follow one parameter.
 - **Measurements** are those of the lines and arcs the shape draws: one closed loop and its area.
 - **A cut from a face** runs into the part: a sketch on a face looks out of it, so `add_extrude` takes `direction` `reverse` with `operation` `cut` (Appendix B, 4.2). With `distance_mm` `through`, the cut runs through the whole body, however thick it is or becomes. Every other operation needs a length, and `through` is `INVALID_INPUT` at `distance_mm` there.
@@ -739,7 +742,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 | `rename_parameter@1` | yes | propose | safe | Rename a parameter everywhere it is used. | F-102, F-107, F-117 |
 | `delete_parameter@1` | yes | propose | safe | Remove a parameter that nothing uses. | F-102, F-107 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
-| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2). | F-101, F-106 |
+| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs (Appendix B, 4.2). | F-101, F-106 |
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
 | `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. | F-101 |
 | `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |

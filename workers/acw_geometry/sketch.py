@@ -12,10 +12,11 @@ is fixed by rules, never by the kernel:
   X is normal to it), and the second axis is the face normal crossed with
   the first.
 
-Each entity becomes one edge that keeps the entity's id. Entities that meet
-share one vertex, so the loops they close are wires without any repair, and
-the kernel's history can name every face swept from an edge after its
-entity (Appendix B, 5.1, rule 2).
+Each entity becomes one edge that keeps the entity's id: a line, an arc, a
+circle, or a smooth curve through the control points the core worked out
+(ACW-103). Entities that meet share one vertex, so the loops they close are
+wires without any repair, and the kernel's history can name every face swept
+from an edge after its entity (Appendix B, 5.1, rule 2).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.GC import GC_MakeArcOfCircle
+from OCP.Geom import Geom_BSplineCurve
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeFix import ShapeFix_Face
@@ -46,6 +48,8 @@ from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Ve
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
+from acw_geometry.freeform import area_of
+from acw_geometry.stitch import doubles, ints, row
 from acw_geometry.touch import where_loops_touch
 
 # Two sketch points closer than this are one point (mm).
@@ -228,6 +232,17 @@ class _Vertices:
         return vertex
 
 
+def _spline(spline: dict[str, Any], frame: Frame) -> Geom_BSplineCurve:
+    """The smooth cubic curve the core drew: its control points, and its knots,
+    each once. An open one starts at its first control point and ends at its
+    last. A closed one is periodic, so it has no kink where it comes round."""
+    poles = row([frame.point(uv) for uv in spline["poles_mm"]])
+    knots, closed = spline["knots"], spline["closed"]
+    ends = 1 if closed else 4
+    mults = ints([ends, *[1] * (len(knots) - 2), ends])
+    return Geom_BSplineCurve(poles, doubles(knots), mults, 3, closed)
+
+
 def build_sketch(feature: dict[str, Any], frame: Frame) -> Sketch:
     """The edges and points of a resolved sketch feature."""
     fid = feature["id"]
@@ -257,6 +272,13 @@ def build_sketch(feature: dict[str, Any], frame: Frame) -> Sketch:
             axis = gp_Ax2(frame.point(circle["centre_mm"]), gp_Dir(*frame.normal),
                           gp_Dir(*frame.x))
             maker = BRepBuilderAPI_MakeEdge(gp_Circ(axis, r))
+        elif "spline" in entity:
+            curve = _spline(entity["spline"], frame)
+            if curve.IsPeriodic():
+                maker = BRepBuilderAPI_MakeEdge(curve)
+            else:
+                maker = BRepBuilderAPI_MakeEdge(curve, vertices.at(curve.StartPoint()),
+                                                vertices.at(curve.EndPoint()))
         elif "point" in entity:
             sketch.points[eid] = frame.point(entity["point"]["at_mm"])
             continue
@@ -352,10 +374,9 @@ def _loops(sketch: Sketch, feature: str) -> list[list[str]]:
 
 def _measures(face: TopoDS_Shape) -> tuple[float, float]:
     """The area of `face` and the length of its outline."""
-    area, outline = GProp_GProps(), GProp_GProps()
-    BRepGProp.SurfaceProperties_s(face, area)
+    outline = GProp_GProps()
     BRepGProp.LinearProperties_s(face, outline)
-    return abs(area.Mass()), outline.Mass()
+    return abs(area_of(face).Mass()), outline.Mass()
 
 
 def _overlap(one: TopoDS_Face, other: TopoDS_Face) -> bool:

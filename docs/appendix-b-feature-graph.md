@@ -126,11 +126,13 @@ Hole positions use the same frame on the face they are drilled into. Standard pa
 | `rect` | `centre`, `length`, `width`, optional `corner_radius`, optional `angle` | A rectangle with sharp corners, or with round ones of `corner_radius` |
 | `slot` | `width` and either `from` and `to`, or `centre`, `between_centres` and an optional `angle` | A straight slot or bar with round ends. `from` and `to` are the middles of its two ends, and `between_centres` is how far these lie apart |
 | `polygon` | `centre`, `sides`, either `across_flats` or `across_corners`, optional `angle` | A regular polygon |
+| `wing` | `naca`, `leading_edge`, `chord`, optional `angle`, `flipped` and `trailing_edge` | The profile of a wing by its NACA number ("Wings" below) |
+| `spline` | `points`, optional `closed`, `start_angle`, `end_angle` and `smooth` | A smooth curve through 2 to 100 points ("Smooth curves" below) |
 | `outline` | `interface` | The outline of an interface, where it lies in the part (section 5.3). It is alone in its sketch |
 
-A `rect`, a `slot` and a `polygon` are shapes. The file keeps a shape as its sizes, each a quantity like any other, so a rounded plate is one entity with one corner radius. The core works out the lines and the arcs when it builds the rebuild request (AD-04).
+A `rect`, a `slot`, a `polygon` and a `wing` are shapes. The file keeps a shape as its sizes, each a quantity like any other, so a rounded plate is one entity with one corner radius. The core works out the lines, the arcs and the smooth curves when it builds the rebuild request (AD-04).
 
-- **`angle`** turns a shape about its centre, from the frame's first axis toward the second. Absent, it is not turned. A rectangle's `length` and a slot's run lie along the turned first axis, and a polygon's first corner lies on it.
+- **`angle`** turns a shape about its centre, and a wing about its nose, from the frame's first axis toward the second. Absent, it is not turned. A rectangle's `length` and a slot's run lie along the turned first axis, and a polygon's first corner lies on it.
 - **A slot from point to point** has no turn of its own: `from` and `to` say which way it runs. So a slot whose points follow the same parameters as the things at its ends stays with them. The first axis of the shape points from `from` to `to`, so `to` lies in the end `east` and `from` in `west`. When an end moves, the sides turn with the slot and keep their names. Two points in one place are refused, since they give no direction.
 - **A polygon's width** is a diameter: `across_flats` that of the circle that touches every side, `across_corners` that of the circle through its corners. With an even number of sides, these are the widths a wrench or a caliper measures, so an M3 nut has 6 sides and `across_flats` of 5.5 mm.
 - **The largest corner radius** is half the shorter of `length` and `width`. A larger one is refused, and the error names the largest that fits. At the largest, the round corners take up the two shorter sides, or all four sides of a square.
@@ -142,12 +144,29 @@ Each side of a shape has a fixed name. It stays when a size changes, so the face
 | `rect`, and an interface's rectangle | `south`, `east`, `north`, `west` | `south_east`, `north_east`, `north_west`, `south_west`, only with a `corner_radius` |
 | `slot` | `south`, `north` | `east`, `west`: its two ends |
 | `polygon` | `s1`, `s2` and so on, counter-clockwise from its first corner | none |
+| `wing` | `trailing`: its tail | `upper`, `lower`: the two of the published profile, also when it lies upside down |
 
 `south` to `west` are those of a map on which the turned first axis points east and the second north. They turn with the shape. Words such as `front`, `top` or `right` would say something about the part, and a sketch can lie any way in it.
 
 For example, `{"id": "arm", "slot": {"from": ["0 mm", "25 mm"], "to": ["reach", "sweep"], "width": "6 mm"}}` is the arm of a wishbone. It gets longer with `reach`, and `sweep` turns it.
 
 As another example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "length": "plate_l", "width": "40 mm", "corner_radius": "5 mm"}}`, extruded as `floor`, gives the faces `floor.side[plate.south]`, `floor.side[plate.south_east]` and so on, and an edge between `floor.end` and `floor.side[plate.north]` stays rounded when the corner radius changes.
+
+**Wings.** `naca` holds the four digits of a published profile as text, no quantity. In `6412`, the middle line rises by 6 % of the chord, at 4 tenths of it, and the profile is 12 % thick (F-101). The core works out the two smooth sides from the published formula ([NASA TM-4741](https://ntrs.nasa.gov/citations/19970008124), [NACA Report 824](https://ntrs.nasa.gov/citations/19930090976)).
+
+- **Where it lies.** `leading_edge` is the tip of its nose. The chord runs from there along the turned first axis, and `upper` faces the second axis. `flipped` mirrors the profile about its chord, so that it pushes down, as the wings of a race car do.
+- **The tail** is flat and `trailing_edge` thick. Absent, it is as thick as the thinnest wall the part's target prints: the perimeters its material needs, each as wide as the printer lays them (F-504). So another target can move it, which `set_target` lists (F-805). A profile whose published tail is thicker keeps that one, and so does a part without a target.
+- **At most half the profile's own thickness**, else the profile would bulge at its end. A larger `trailing_edge` is refused, and the error names the largest that fits. The default stops there too. A few thick profiles that curve most at 9 tenths take less: a tail that makes a side cross itself is refused as well. The thickness is added toward the tail, so the front of the profile stays as published.
+
+For example, `{"id": "main", "wing": {"naca": "6412", "leading_edge": ["0 mm", "0 mm"], "chord": "45 mm", "angle": "8 deg", "flipped": true}}`, extruded by 230 mm as `front`, gives `front.side[main.upper]`, `front.side[main.lower]` and `front.side[main.trailing]`.
+
+**Smooth curves.** A `spline` runs through its points in their order, without a corner. It is one curve with one name, as a line is, so a face swept from it is `f.side[<id>]` however many points it has.
+
+- **Its form** follows from the points alone: a cubic curve whose bend has no jump, with the [centripetal](https://doi.org/10.1016/0010-4485%2889%2990003-1) spacing, which keeps it from swinging out where points lie close together. The core works out its control points (AD-04, NF-09).
+- **`closed`** runs on from the last point to the first, as smooth there as elsewhere. The curve is then an outline by itself, and has no ends. It takes 3 points or more, and the first is not given again.
+- **`start_angle` and `end_angle`** say which way the curve runs at its first and its last point, from the frame's first axis toward the second. Absent, the points near the end decide. With one of them, or a smooth end, two points are enough.
+- **`smooth`** names the ends, `start`, `end` or `both`, that carry on the one line or arc they meet, so nobody works out an angle and the curve follows when that line moves. An end that meets nothing, a second curve or another spline is refused.
+- **A curve that crosses itself** is refused, and the error names the two stretches between points where it does.
 
 **Roofs.** The top of a round hole that lies on its side hangs over as it prints. A `roof` closes it with flat sides that need no support (F-505). A `circle` and a `hole` (section 4.3) take one, with the same fields:
 
@@ -166,11 +185,11 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 
 | Type | Inputs | Output names |
 | --- | --- | --- |
-| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
+| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, splines, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
 | `extrude` | `profile` (a sketch id), `distance` (the total length, or `through` for a cut), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
 | `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<curve>]`; `f.start` and `f.end` when the angle is below 360 deg |
 | `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
-| `sweep` | `profile`, `path` (a sketch of lines and arcs that stay open, so no circle and no shape), `operation` | `f.side[<curve>]`, `f.start`, `f.end` |
+| `sweep` | `profile`, `path` (a sketch of lines, arcs and splines that stay open, so no circle, no closed spline and no shape), `operation` | `f.side[<curve>]`, `f.start`, `f.end` |
 | `fillet` | `edges` (edge references, each with an `id`), `radius` | `f.face`: all new faces; `f.face[<id>]`: those from the edge reference with that id |
 | `chamfer` | `edges`, `distance`, optional `distance2`. `distance` lies on the edge's first face, `distance2` on its second | as for `fillet` |
 | `shell` | `open` (one or more face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
@@ -469,7 +488,7 @@ The JSON Schema checks the structure. The core then checks:
 8. **Standard parts, components, imports and bought gears.** The size of a standard part exists in the tables, in its style and length. The faces of these four may be measured, take an alias, and give the plane of a sketch, a mirror, a standard part, a component or an import, if they are flat. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
 9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. Its `at_size` is above zero. A plain hole with one needs a target, as a hole by kind does.
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
-11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
+11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild. A wing's `naca` is a profile of the four-digit series, and its tail is at most half as thick as the profile. A `spline` has enough points, no two neighbours in one place, and does not cross itself.
 12. **Accepted warnings.** `accepted` holds at most one entry for each check and target. An entry whose faces are gone covers nothing. One that does not read, such as one without its `found`, is left out. Neither stops the rebuild.
 13. **Text.** A `text` holds 1 to 60 characters that the app's lettering has, one of them no space, and its `height` and `depth` are above zero. No mirror copies one.
 14. **Holes that print on their side.** A `roof` stands on a circle, or on a hole of the kind `plain`, `clearance` or `captive_nut`. A `bridge` stands on any hole but a `heat_insert` and a `tapped` one, and needs a target.
@@ -484,7 +503,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text`, `component`, `import` and `gear` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot`, `polygon` and `outline`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text`, `component`, `import` and `gear` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot`, `polygon`, `outline`, `spline` and `wing`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json`, `assembly.json` and `interfaces.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.

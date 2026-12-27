@@ -23,19 +23,18 @@ import numpy as np
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass3d import BRepClass3d
-from OCP.BRepGProp import BRepGProp
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
 from OCP.gp import gp_Ax1, gp_Pnt
-from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.flat import plane_of
+from acw_geometry.freeform import area_of
 from acw_geometry.mesh import ANGULAR_RAD, deflection
 from acw_geometry.naming import ShapeSet, faces_of
 from acw_geometry.rebuild import Body
@@ -220,9 +219,8 @@ def _covered(face: TopoDS_Face) -> bool:
     a, b, c = points[corners[:, 0]], points[corners[:, 1]], points[corners[:, 2]]
     across = np.cross(b - a, c - a)
     drawn = float(np.sqrt((across * across).sum(axis=1)).sum()) / 2.0
-    held = GProp_GProps()
-    BRepGProp.SurfaceProperties_s(face, held)
-    return abs(drawn - held.Mass()) <= COVERS_SHARE * held.Mass()
+    held = area_of(face).Mass()
+    return abs(drawn - held) <= COVERS_SHARE * held
 
 
 def _face(face: TopoDS_Face, points: list[Vec], normals: list[Vec]) -> np.ndarray | None:

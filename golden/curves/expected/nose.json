@@ -1,0 +1,112 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        42.222776,
+        0.0,
+        -2.536835
+      ],
+      "area_inertia_mm4": [
+        6102898.948318,
+        18572765.682552,
+        19871454.048195,
+        0.001279,
+        1265018.631729,
+        0.000293
+      ],
+      "area_mm2": 20415.404371,
+      "bbox_mm": {
+        "max": [
+          100.0,
+          25.454362,
+          20.451813
+        ],
+        "min": [
+          0.0,
+          -25.454362,
+          -17.004962
+        ],
+        "size": [
+          100.0,
+          50.908724,
+          37.456775
+        ]
+      },
+      "centre_mm": [
+        42.571463,
+        0.0,
+        -2.559295
+      ],
+      "edges": 6,
+      "faces": 5,
+      "inertia_mm5": [
+        3599574.530646,
+        10921941.266078,
+        11689795.410341,
+        9.2e-05,
+        746061.900342,
+        0.007398
+      ],
+      "names": {
+        "hollow.inner[nose.end]": 1,
+        "hollow.inner[nose.side[skin]]": 1,
+        "nose.end": 1,
+        "nose.side[skin]": 1,
+        "nose.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 12143.076491
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "root"
+    },
+    {
+      "faces_made": [],
+      "id": "middle"
+    },
+    {
+      "faces_made": [],
+      "id": "tip"
+    },
+    {
+      "faces_made": [
+        "nose.end",
+        "nose.side[skin]",
+        "nose.start"
+      ],
+      "id": "nose",
+      "swing": {
+        "between": [
+          "root",
+          "middle"
+        ],
+        "mm": 0.0,
+        "thickness_mm": 43.754061
+      }
+    },
+    {
+      "faces_made": [
+        "hollow.inner[nose.end]",
+        "hollow.inner[nose.side[skin]]"
+      ],
+      "id": "hollow"
+    }
+  ],
+  "part": "nose",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "hollow",
+      "kind": "plane",
+      "reference": "nose.start"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        22.32991,
+        1.316398
+      ],
+      "area_inertia_mm4": [
+        3974347.530019,
+        99493099.157172,
+        103088967.533922,
+        0.0,
+        0.0,
+        -566399.10291
+      ],
+      "area_mm2": 21828.826336,
+      "bbox_mm": {
+        "max": [
+          115.0,
+          44.700948,
+          6.659162
+        ],
+        "min": [
+          -115.0,
+          -0.007753,
+          -3.406164
+        ],
+        "size": [
+          230.0,
+          44.708701,
+          10.065326
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        19.674038,
+        0.682145
+      ],
+      "edges": 9,
+      "faces": 5,
+      "inertia_mm5": [
+        5001592.650535,
+        177000484.027455,
+        181639542.378326,
+        0.0,
+        0.0,
+        -676306.085897
+      ],
+      "names": {
+        "wing.end": 1,
+        "wing.side[main.lower]": 1,
+        "wing.side[main.trailing]": 1,
+        "wing.side[main.upper]": 1,
+        "wing.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 40110.21933
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "profile"
+    },
+    {
+      "faces_made": [
+        "wing.end",
+        "wing.side[main.lower]",
+        "wing.side[main.trailing]",
+        "wing.side[main.upper]",
+        "wing.start"
+      ],
+      "id": "wing"
+    }
+  ],
+  "part": "front_wing",
+  "references": []
+}

@@ -42,6 +42,7 @@ STANDARD_ROLES = {
 # (section 4.2).
 SIDES = {"south", "east", "north", "west"}
 CORNERS = {"south_east", "north_east", "north_west", "south_west"}
+WING_SIDES = {"upper", "lower", "trailing"}
 # The features that place a reference beside the part's bodies: a standard part,
 # a bought component, a file the user brought in or a bought gear (section 4.3).
 REFERENCE_TYPES = {"standard_part", "component", "import", "bought gear"}
@@ -110,6 +111,8 @@ def curves(entity: dict[str, Any]) -> set[str]:
     elif "polygon" in entity:
         count = entity["polygon"]["sides"]
         sides = {f"s{i}" for i in range(1, (count if isinstance(count, int) else 100) + 1)}
+    elif "wing" in entity:
+        sides = WING_SIDES
     else:
         return set() if "point" in entity else {eid}
     return {f"{eid}.{side}" for side in sides}
@@ -121,6 +124,8 @@ def lines(entity: dict[str, Any]) -> set[str]:
         return {f"{entity['id']}.{side}" for side in SIDES}
     if "slot" in entity:
         return {f"{entity['id']}.south", f"{entity['id']}.north"}
+    if "wing" in entity:
+        return {f"{entity['id']}.trailing"}
     return curves(entity) if entity.keys() & {"line", "polygon"} else set()
 
 

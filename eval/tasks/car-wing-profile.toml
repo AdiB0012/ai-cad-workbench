@@ -1,0 +1,80 @@
+# A wing with a published profile, named by its number: nobody types its
+# points, and its rear edge comes out as thick as the printer can make it.
+# The sizes are worked out from the formula of the profile (NACA Report 460),
+# with a rear edge of 0.4 to 1 mm.
+id = "car-wing-profile"
+group = "car"
+title = "Wing with a NACA profile, then tilted, then larger"
+covers = ["F-101", "F-102", "F-107"]
+
+[[round]]
+say = "Make the upper element of the car's front wing as a part of its own. It runs 230 mm from left to right and has the same section all the way: the profile NACA 6412 with a chord of 45 mm, upside down, so that it pushes the car down. Its nose points to the front and its chord lies level. The rear edge has to come out of the printer, so make it as thick as the printer needs there, and no thicker. The wing prints standing on one end."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [230, 45.1, 6.3]
+  tol_mm = 0.2
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 115
+  mm = [45.1, 6.3]
+  area_mm2 = 173.5
+  tol_mm = 0.2
+  tol_pct = 2
+
+  # Upside down it stands on its curved side, in front of the middle. The
+  # right way up, this cut runs from the nose to the rear edge, in two pieces.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 1
+  mm = [230, 20.6]
+  middle_mm = [115, 17.9]
+  tol_mm = 0.3
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The wing has to push harder. Tilt it by 8 degrees, with the rear edge up. The profile, the chord and the width stay."
+
+  # Tilted the other way it would be 8.8 mm high.
+  [[round.check]]
+  kind = "box"
+  mm = [230, 44.7, 10]
+  tol_mm = 0.2
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 20
+  mm = [44.7, 10]
+  area_mm2 = 173.5
+  tol_mm = 0.2
+  tol_pct = 2
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Now a larger one: a chord of 50 mm, and 240 mm wide. The profile and the tilt stay."
+
+  [[round.check]]
+  kind = "box"
+  mm = [240, 49.6, 11.1]
+  tol_mm = 0.2
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 220
+  mm = [49.6, 11.1]
+  area_mm2 = 213.4
+  tol_mm = 0.2
+  tol_pct = 2
+
+  [[round.check]]
+  kind = "checks_pass"
