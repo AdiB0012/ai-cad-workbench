@@ -430,7 +430,7 @@ fn no_worse(now: &Collision, was: &Collision) -> bool {
 
 /// The findings in a sentence each, the worst first.
 fn spelled_out(findings: &[&Collision]) -> String {
-    listed(findings, |one| sentence(one))
+    listed(findings, sentence)
 }
 
 /// What `sentence` says of each finding, and how many more there are.

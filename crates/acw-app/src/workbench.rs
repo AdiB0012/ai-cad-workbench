@@ -13103,6 +13103,75 @@ mod tests {
         assert_eq!(wb.snapshot().slices.history.undo, ["Hand edit"]);
     }
 
+    /// What the first message of a turn warns of (F-112): the first five
+    /// things that cannot be put in, the rest as a count, and what is open.
+    #[test]
+    fn the_summary_warns_of_what_cannot_be_put_in() {
+        use acw_tools::geometry::{AssemblyOrder, NoWay, NotCompared, Side, Unreachable};
+        let side = |place: &str, item: Option<&str>, body: &str| Side {
+            place: place.into(),
+            part: "clamp".into(),
+            item: item.map(Into::into),
+            body: Some(body.into()),
+            faces: vec!["base.end".into()],
+        };
+        let stuck = |n: usize| Unreachable {
+            kind: NoWay::Screw,
+            what: side(&format!("clamp_{n}"), Some("screws[a]"), "base"),
+            // Two bodies of one part are one thing in the way.
+            by: vec![side("tray", None, "base"), side("tray", None, "lid")],
+            way: None,
+            tool: None,
+        };
+        let open = |place: &str| NotCompared {
+            places: vec![place.into()],
+            message: "it does not rebuild".into(),
+        };
+        let warnings = |view: &AssemblyOrderView, collisions: &CollisionsView| {
+            with_order(json!({ "warnings": [] }), view, collisions)["warnings"].clone()
+        };
+
+        let mut collisions = CollisionsView {
+            state: CollisionsState::Checked,
+            ..CollisionsView::default()
+        };
+        let mut view = AssemblyOrderView {
+            state: OrderState::Checked,
+            order: AssemblyOrder::default(),
+        };
+        assert_eq!(warnings(&view, &collisions), json!([]));
+
+        view.order.findings = (1..=7).map(stuck).collect();
+        // The collisions name this one already.
+        collisions.found.not_compared = vec![open("wing")];
+        view.order.not_looked_at = vec![open("wing"), open("nose")];
+        let told = warnings(&view, &collisions);
+        assert_eq!(
+            told[0],
+            json!({ "code": "CANNOT_BE_PUT_IN", "kind": "screw",
+                    "what": { "place": "clamp_1", "item": "screws[a]" },
+                    "by": [{ "place": "tray" }] })
+        );
+        assert_eq!(told[4]["what"]["place"], "clamp_5");
+        assert_eq!(told[5]["more_count"], 2);
+        assert_eq!(told[6]["code"], "ASSEMBLY_NOT_LOOKED_AT");
+        assert_eq!(
+            (&told[6]["count"], &told[6]["places"]),
+            (&json!(1), &json!([["nose"]]))
+        );
+        assert_eq!(told.as_array().unwrap().len(), 7);
+
+        // While the collisions are compared, their own warning says so, and
+        // `check_collisions` answers both.
+        view = AssemblyOrderView {
+            state: OrderState::Checking,
+            order: AssemblyOrder::default(),
+        };
+        assert_eq!(warnings(&view, &collisions)[0]["code"], "ASSEMBLY_RUNNING");
+        collisions.state = CollisionsState::Checking;
+        assert_eq!(warnings(&view, &collisions), json!([]));
+    }
+
     #[test]
     fn a_command_made_on_an_older_model_is_refused() {
         let dir = TempDir::new().unwrap();

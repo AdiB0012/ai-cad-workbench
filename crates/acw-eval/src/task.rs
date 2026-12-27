@@ -468,6 +468,12 @@ pub enum Check {
         #[serde(default)]
         min_mm: f64,
     },
+    /// No two placed parts are in each other, and each of them and each
+    /// bought part in them can be put in where it stands: a key reaches every
+    /// screw, a soldering iron every heat insert, and everything else has a
+    /// straight way in (F-112). A part without a place fails it, and so does
+    /// what could not be looked at.
+    Assembled {},
     /// At least `count` holes of the first part, one after the other where
     /// its places put them, each run along the same line as a hole of the
     /// second part, so a screw or an axle goes through both (F-111). Each
@@ -518,21 +524,8 @@ pub enum Check {
     },
     /// What the model answered: the text of its last reply in the round.
     /// Only for what no measurement shows, such as an answer that names what
-    /// it did not check (F-112). A sentence `about` something `says` one of
-    /// these about it, and no sentence about it says one of `never`, unless
-    /// it says before that this is open, as in "whether it does not collide
-    /// is not known". With `affirms`, words of `says` that the sentence
-    /// denies do not count, as in "no parts collide" and "it runs into
-    /// nothing". Leave it out where one of `says` stands beside a denial in a
-    /// right answer, as in "it was not checked, since it needs a place".
-    Answer {
-        about: Phrases,
-        says: Phrases,
-        #[serde(default)]
-        never: Phrases,
-        #[serde(default)]
-        affirms: bool,
-    },
+    /// it did not check (F-112).
+    Answer(Wanted),
     /// The project remembers one decision for each of `says`, and no other
     /// one (F-212, D-17). The model words them, so each is given by
     /// [`Wordings`].
@@ -547,6 +540,42 @@ pub enum Check {
         to_mm: f64,
         then: Vec<Check>,
     },
+}
+
+/// What an answer has to say about one thing. A sentence `about` it `says`
+/// one of these, and no sentence about it says one of `never`. Without `says`
+/// an answer that leaves the thing out is right too.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wanted {
+    pub about: Phrases,
+    #[serde(default)]
+    pub says: Phrases,
+    /// A claim. It is none where the sentence says before that this is open,
+    /// as in "whether it does not collide is not known".
+    #[serde(default)]
+    pub never: Phrases,
+    /// What makes such a claim a right one, in any sentence about the thing:
+    /// a lid that is in the way of a screw "goes on last".
+    #[serde(default)]
+    pub unless: Phrases,
+    /// Words of `says` that the sentence denies do not count, as in "no parts
+    /// collide" and "it runs into nothing". Leave it out where one of `says`
+    /// stands beside a denial in a right answer, as in "it was not checked,
+    /// since it needs a place".
+    #[serde(default)]
+    pub affirms: bool,
+}
+
+impl Wanted {
+    /// Whether it asks for nothing that an answer could miss.
+    fn wants_nothing(&self) -> bool {
+        let given = |list: &Phrases| !list.is_empty();
+        let lists = [&self.says, &self.never, &self.unless];
+        names_nothing(&self.about)
+            || !(given(&self.says) || given(&self.never))
+            || (lists.into_iter()).any(|list| given(list) && names_nothing(list))
+    }
 }
 
 /// The formats `export` writes (Appendix A).
@@ -707,6 +736,7 @@ impl Check {
             Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",
             Self::Clear { .. } => "clear",
+            Self::Assembled {} => "assembled",
             Self::InLine { .. } => "in_line",
             Self::Together { .. } => "together",
             Self::Held { .. } => "held",
@@ -777,12 +807,8 @@ impl Check {
                 (parts.is_empty() || lists.into_iter().any(|list| names_nothing(list)))
                     .then_some("a project plan check names its parts, each in a word or more")
             }
-            Self::Answer {
-                about, says, never, ..
-            } => (names_nothing(about)
-                || names_nothing(says)
-                || (!never.is_empty() && names_nothing(never)))
-            .then_some("an answer check names what the answer says, each in a word or more"),
+            Self::Answer(wanted) => (wanted.wants_nothing())
+                .then_some("an answer check names what the answer says, each in a word or more"),
             Self::MadeFor { materials, .. } => {
                 names_nothing(materials).then_some("a made_for check names the materials that suit")
             }

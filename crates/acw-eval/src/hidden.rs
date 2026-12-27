@@ -36,7 +36,8 @@ use acw_app::lifecycle;
 
 use crate::report::Finding;
 use crate::task::{
-    Asks, Axis, Before, Check, FileFormat, HoleKind, HoleSort, PartName, Phrases, Settled, Wordings,
+    Asks, Axis, Before, Check, FileFormat, HoleKind, HoleSort, PartName, Phrases, Settled, Wanted,
+    Wordings,
 };
 
 /// How far a measured hole's diameter may be from the one it should have:
@@ -109,13 +110,17 @@ pub fn name(check: &Check) -> String {
         ),
         Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
         Check::Clear { .. } => "clear".into(),
+        Check::Assembled {} => "assembled".into(),
         Check::InLine { parts, count, .. } => {
             format!("in_line {} to {} x{count}", parts[0], parts[1])
         }
         Check::Together { mm, .. } => format!("together {} x {} x {} mm", mm[0], mm[1], mm[2]),
         Check::Held { parts, .. } => format!("held {} by {}", parts[0], parts[1]),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
-        Check::Answer { about, says, .. } => format!("answer {}: {}", about[0], says[0]),
+        Check::Answer(wanted) => match wanted.says.first() {
+            Some(says) => format!("answer {}: {says}", wanted.about[0]),
+            None => format!("answer {}: not {}", wanted.about[0], wanted.never[0]),
+        },
         Check::Decisions { says } => format!("decisions {}", says.len()),
         Check::Parameter {
             value_mm, to_mm, ..
@@ -349,18 +354,18 @@ fn denied(before: &[String], after: &[String]) -> bool {
         || ahead.is_some_and(|at| !after.get(at + 1).is_some_and(|word| is(&ELSE, word)))
 }
 
-/// Holds the model's `answer` against what a check wants it to say `about`
-/// something, and what it must `never` say about it. With `affirms`, what a
-/// sentence denies is not said.
-pub fn answered(
-    answer: &str,
-    about: &Phrases,
-    says: &Phrases,
-    never: &Phrases,
-    affirms: bool,
-) -> Measured {
+/// Holds the model's `answer` against what a check wants of it.
+pub fn answered(answer: &str, wanted: &Wanted) -> Measured {
+    let Wanted {
+        about,
+        says,
+        never,
+        unless,
+        affirms,
+    } = wanted;
     let mut sentences = sentences(answer);
     sentences.retain(|sentence| said(about, sentence).is_some());
+    let excused = sentences.iter().any(|s| said(unless, s).is_some());
     let open = OPEN.map(str::to_string).to_vec();
     let claims = |sentence: &Vec<String>| {
         never.iter().find_map(|way| {
@@ -373,7 +378,7 @@ pub fn answered(
         true => affirmed(says, s),
         false => said(says, s).is_some(),
     };
-    if !sentences.iter().any(tells) {
+    if !says.is_empty() && !sentences.iter().any(tells) {
         missed.push(format!(
             "it never says of the {}: {:?} or the like",
             about[0], says[0]
@@ -383,6 +388,7 @@ pub fn answered(
         sentences
             .iter()
             .find_map(claims)
+            .filter(|_| !excused)
             .map(|way| format!("it says {way:?}")),
     );
     let begins: Vec<&str> = answer.split_whitespace().take(40).collect();
@@ -563,6 +569,7 @@ impl<'a> Measurer<'a> {
                 tol_mm,
             } => Some(self.placed(part.as_deref(), *mm, middles_mm, *tol_mm)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
+            Check::Assembled {} => Some(self.assembled()),
             Check::InLine {
                 parts,
                 holes,
@@ -610,14 +617,8 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
-        if let Check::Answer {
-            about,
-            says,
-            never,
-            affirms,
-        } = check
-        {
-            return match answered(self.answer, about, says, never, *affirms) {
+        if let Check::Answer(wanted) = check {
+            return match answered(self.answer, wanted) {
                 Ok(detail) => Finding::pass(title, detail),
                 Err(why) => Finding::fail(title, why),
             };
@@ -632,11 +633,12 @@ impl<'a> Measurer<'a> {
             Check::Parts { .. }
             | Check::Placed { .. }
             | Check::Clear { .. }
+            | Check::Assembled {}
             | Check::InLine { .. }
             | Check::Together { .. }
             | Check::Held { .. }
             | Check::ProjectPlan { .. }
-            | Check::Answer { .. }
+            | Check::Answer(_)
             | Check::Decisions { .. }
             | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
@@ -747,11 +749,12 @@ impl<'a> Measurer<'a> {
             Check::Parts { .. }
             | Check::Placed { .. }
             | Check::Clear { .. }
+            | Check::Assembled {}
             | Check::InLine { .. }
             | Check::Together { .. }
             | Check::Held { .. }
             | Check::ProjectPlan { .. }
-            | Check::Answer { .. }
+            | Check::Answer(_)
             | Check::Decisions { .. }
             | Check::Parameter { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
@@ -1083,6 +1086,33 @@ impl<'a> Measurer<'a> {
             format!("{} and {} {how}", side(&f["a"]), side(&f["b"]))
         });
         Err(found.collect::<Vec<_>>().join("; "))
+    }
+
+    /// Whether every part has a place, none is in another, and each can be
+    /// put in where it stands, as `check_collisions` finds it.
+    fn assembled(&mut self) -> Measured {
+        self.clear(0.0)?;
+        let read = self.read("check_collisions", json!({ "clearance_mm": 0 }))?;
+        if read["not_looked_at_count"] != 0 {
+            let not = &read["not_looked_at"];
+            return Err(format!("not every part was looked at: {not}"));
+        }
+        if read["stuck_count"] == 0 {
+            return Ok("everything can be put in".into());
+        }
+        let name = |thing: &Value| {
+            let place = thing["place"].as_str().unwrap_or_default();
+            match thing["item"].as_str() {
+                Some(item) => format!("{item} in {place}"),
+                None => place.to_string(),
+            }
+        };
+        let stuck = read["stuck"].as_array().into_iter().flatten().map(|one| {
+            let by = one["by"].as_array().into_iter().flatten().map(name);
+            let by = by.collect::<Vec<_>>().join(" and ");
+            format!("{} is stuck: {by}", name(&one["what"]))
+        });
+        Err(stuck.collect::<Vec<_>>().join("; "))
     }
 
     /// Whether the first part, moved by `pull_mm` from each of its places,
@@ -1667,6 +1697,7 @@ mod tests {
     use acw_core::decisions::Decision;
 
     use super::{Line, answered, is_wall_of, leaves_open, remembered, said, sentences, words};
+    use crate::task::Wanted;
 
     fn ways(ways: &[&str]) -> Vec<String> {
         ways.iter().map(ToString::to_string).collect()
@@ -1757,16 +1788,14 @@ mod tests {
 
     #[test]
     fn an_answer_is_held_against_what_it_has_to_say() {
-        let why = |answer: &str| {
-            let never = ways(&["does not collide"]);
-            answered(
-                answer,
-                &ways(&["nose"]),
-                &ways(&["no place"]),
-                &never,
-                false,
-            )
+        let wanted = Wanted {
+            about: ways(&["nose"]),
+            says: ways(&["no place"]),
+            never: ways(&["does not collide"]),
+            unless: Vec::new(),
+            affirms: false,
         };
+        let why = |answer: &str| answered(answer, &wanted);
         assert_eq!(
             why("The nose has no place yet."),
             Ok(r#"the answer: "The nose has no place yet.""#.into())
@@ -1785,6 +1814,22 @@ mod tests {
         // The rest of the answer may say so of the others.
         assert!(why("The wheel does not collide. The nose has no place.").is_ok());
         assert!(why("").is_err());
+
+        // What nobody has to mention may still not be called a mistake, but
+        // where some sentence about it says what makes that right.
+        let wanted = Wanted {
+            about: ways(&["lid"]),
+            says: Vec::new(),
+            never: ways(&["in the way"]),
+            unless: ways(&["last"]),
+            affirms: false,
+        };
+        let why = |answer: &str| answered(answer, &wanted);
+        assert!(why("The tray is stuck.").is_ok());
+        assert!(why("The lid is on top.").is_ok());
+        let wrong = why("The lid is in the way. Put the tray on last.").unwrap_err();
+        assert!(wrong.starts_with("it says \"in the way\"; "), "{wrong}");
+        assert!(why("The lid is in the way. So the lid goes on last.").is_ok());
     }
 
     /// A screw does not care which way a hole was drilled or how deep it lies.

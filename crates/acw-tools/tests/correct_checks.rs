@@ -29,7 +29,8 @@ fn plan() -> SubmitPlanInput {
               "axis": "X", "min_mm": 149.9, "max_mm": 150.1 },
             { "id": "checks", "kind": "checks_pass", "part": "wishbone" },
             { "id": "fits", "kind": "fits_target", "part": "nose" },
-            { "id": "free", "kind": "no_collisions", "min_mm": 2 }
+            { "id": "free", "kind": "no_collisions", "min_mm": 2 },
+            { "id": "whole", "kind": "can_be_assembled" }
         ]
     }))
     .unwrap()
@@ -119,6 +120,7 @@ fn a_correction_follows_the_rules_of_a_plan() {
         ("front", json!({ "ref": "bore.wall" }), "does not belong"),
         // What collides does so whatever the plan says (F-112).
         ("free", json!({ "min_mm": 0 }), "move the parts"),
+        ("whole", json!({ "min_mm": 1 }), "cannot be put in"),
         // Nothing to correct: neither a range nor a face.
         ("checks", json!({ "min_mm": 1 }), "Only the user can accept"),
         ("fits", json!({ "max_mm": 256 }), "fix the part"),
