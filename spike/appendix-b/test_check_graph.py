@@ -700,6 +700,91 @@ def test_an_stl_says_its_unit_and_no_import_is_copied() -> None:
     assert any("is an import" in e for e in check(g).errors)
 
 
+def with_gear(**patch: Any) -> dict[str, Any]:
+    """The sample with a 48 pitch spur gear printed on its rail."""
+    gear = {
+        "bore": {"diameter": "5 mm", "fit": "sliding", "across_flat": "4.5 mm"},
+        "diametral_pitch": 48,
+        "id": "spur",
+        "intent": "i-0017",
+        "on": {"face": "rail.end"},
+        "operation": "add",
+        "teeth": 80,
+        "type": "gear",
+        "width": "6 mm",
+        **patch,
+    }
+    g = copy.deepcopy(SAMPLE)
+    g["features"].append({key: value for key, value in gear.items() if value is not None})
+    return g
+
+
+BOUGHT = {"bought": True, "operation": None, "bore": {"diameter": "3.17 mm"}, "teeth": 20}
+
+
+@pytest.mark.parametrize(
+    ("patch", "role", "made"),
+    [
+        ({}, "teeth", True),
+        ({}, "start", True),
+        ({}, "flat", True),
+        ({"bore": {"diameter": "5 mm"}}, "bore", True),
+        ({"bore": {"diameter": "5 mm"}}, "flat", False),
+        ({"bore": None}, "bore", False),
+        ({}, "side[a]", False),
+        (BOUGHT, "teeth", True),
+        (BOUGHT, "flat", False),
+    ],
+)
+def test_a_gear_names_its_faces(patch: dict[str, Any], role: str, made: bool) -> None:
+    # F-410
+    g = with_gear(**patch)
+    assert check(g).errors == []
+    g["aliases"]["seen"] = f"spur.{role}"
+    assert (check(g).errors == []) == made
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"operation": None},
+        {"operation": "cut"},
+        {"module": "0.5 mm"},
+        {"diametral_pitch": None},
+        {"teeth": None},
+        {**BOUGHT, "operation": "add"},
+        {**BOUGHT, "body": "main"},
+        {**BOUGHT, "bore": {"diameter": "3.17 mm", "fit": "sliding"}},
+    ],
+)
+def test_the_schema_refuses_a_gear_that_breaks_its_rules(patch: dict[str, Any]) -> None:
+    errors = check(with_gear(**patch)).errors
+    assert errors and all(e.startswith("schema:") for e in errors)
+
+
+def test_a_bought_gear_is_a_reference_and_no_gear_is_copied() -> None:
+    row = {"direction": {"axis": "X"}, "count": 2, "spacing": "50 mm"}
+    copied = {"features": ["spur"], "id": "row", "intent": "i-0019", "linear": row,
+              "type": "pattern"}
+    edges = [{"edge": ["spur.end", "spur.bore"], "id": "mouth"}]
+    broken = {"distance": "0.3 mm", "edges": edges, "id": "eased", "intent": "i-0019",
+              "type": "chamfer"}
+    for patch in ({}, BOUGHT):
+        g = with_gear(**patch)
+        g["features"].append(copied)
+        assert any("is a gear" in e for e in check(g).errors)
+        # Only a printed one is part of a body, which a feature can work on.
+        g = with_gear(**patch)
+        g["features"].append(broken)
+        assert (check(g).errors == []) == (patch == {})
+    correction = {"printer": "bambu-lab-p1s", "material": "pla", "per_side": "0.2 mm"}
+    for value in ("hole_shrink", "sliding"):
+        g = with_gear(fit_correction={**correction, "value": value})
+        assert (check(g).errors == []) == (value == "hole_shrink")
+    g = with_gear(bore=None, fit_correction={**correction, "value": "hole_shrink"})
+    assert any("without a bore" in e for e in check(g).errors)
+
+
 def test_a_hole_at_a_sketch_is_named_after_its_points() -> None:
     g = copy.deepcopy(SAMPLE)
     g["aliases"]["strap"] = "strap_holes[p_left].wall"

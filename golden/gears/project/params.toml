@@ -1,0 +1,7 @@
+schema_version = 1
+
+[parameters]
+face_w = "6 mm"
+pinion_t = "20"
+plate_t = "4 mm"
+spur_t = "4 * pinion_t"

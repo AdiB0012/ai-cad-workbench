@@ -95,11 +95,11 @@ fn no_new_place(accepted: &CheckResult, now: &CheckResult) -> bool {
 }
 
 fn no_worse(accepted: &CheckResult, now: &CheckResult) -> bool {
-    // A wall gets worse as it gets thinner and a text as it gets smaller, a
-    // hole or a bridge as it gets wider.
+    // A wall gets worse as it gets thinner, a text as it gets smaller and
+    // teeth as they get finer, a hole or a bridge as it gets wider.
     let thin = matches!(
         now.check,
-        Check::MinWall | Check::SmallestFeature | Check::TextSize
+        Check::MinWall | Check::SmallestFeature | Check::TextSize | Check::ToothSize
     );
     let length = |seen: &f64, now: &f64| {
         if thin {

@@ -32,6 +32,7 @@ use crate::error::Error;
 use crate::fit::{
     COUPON, Calibration, FitTable, MAX_CLEARANCE_MM, MAX_HOLE_SHRINK_MM, hole_compensation_mm,
 };
+use crate::gear::BoreSize;
 use crate::hole::{FitValue, HoleKind, HoleSize};
 use crate::joint::{DovetailSize, PinSize};
 use crate::snap::CatchSize;
@@ -118,6 +119,20 @@ impl FitBasis {
                     two_walls: true,
                 }
             }
+        }
+    }
+
+    /// What the bore of a gear for a metal shaft rests on (F-410).
+    pub fn bore(size: &BoreSize, table: &FitTable) -> Self {
+        let shrink = step(table.hole_shrink_at_mm(size.shaft_mm));
+        Self {
+            value: FitValue::HoleShrink,
+            from_table: true,
+            at_mm: size.shaft_mm,
+            per_side_mm: shrink,
+            loss_mm: shrink,
+            drawn_mm: size.diameter_mm,
+            two_walls: true,
         }
     }
 

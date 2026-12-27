@@ -80,7 +80,7 @@ from OCP.GeomAbs import (
     GeomAbs_SurfaceOfRevolution,
     GeomAbs_Torus,
 )
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.Standard import Standard_Failure
@@ -157,7 +157,7 @@ from acw_geometry.wall import fault as wall_fault
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
              "boolean", "pattern", "mirror", "hole", "standard_part", "component", "import", "pin",
-             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text")
+             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text", "gear")
 
 
 packed_class(Names)
@@ -212,6 +212,9 @@ class Body:
     # mm, by the name of those sides (ACW-99). The checks do not take a
     # letter's stroke for a wall, or its short side for an overhang.
     letter_sides: dict[str, float] = field(default_factory=dict)
+    # The names of the sides of its gears' teeth (F-410). A tooth is no wall:
+    # the core checks the size of the teeth by the numbers it drew them with.
+    teeth: list[str] = field(default_factory=list)
 
     def check(self, feature: str) -> None:
         """Check the body's shape, unless it passed already."""
@@ -1463,6 +1466,7 @@ def do_boolean(replay: Replay, f: dict[str, Any]) -> None:
     combine(replay, fid, body_name, f["operation"], tool.shape, tool.names, copyable=False)
     body = replay.body(body_name, fid)
     body.letter_sides.update(tool.letter_sides)
+    body.teeth.extend(tool.teeth)
     body.blends.extend(tool.blends)
 
 
@@ -3017,17 +3021,19 @@ def _no_letter(fid: str, char: str) -> RebuildError:
 
 def _piece(fid: str, frame: Frame, char: str, piece: dict[str, Any]) -> TopoDS_Face:
     """One piece of a letter as a flat face: its outline with its holes."""
-    maker = BRepBuilderAPI_MakeFace(frame.plane(), _loop(fid, frame, char, piece["outline"]), True)
+    what = f"letter {char!r}"
+    maker = BRepBuilderAPI_MakeFace(frame.plane(), _loop(fid, frame, piece["outline"], what), True)
     for hole in piece["holes"]:
-        maker.Add(_loop(fid, frame, char, hole))
+        maker.Add(_loop(fid, frame, hole, what))
     if not maker.IsDone():
         raise _no_letter(fid, char)
     return maker.Face()
 
 
-def _loop(fid: str, frame: Frame, char: str, loop: dict[str, Any]) -> TopoDS_Wire:
-    """An outline of a letter: lines, given by their end, and arcs, by a
-    point on them and their end, each from where the last one stopped."""
+def _loop(fid: str, frame: Frame, loop: dict[str, Any], what: str = "outline") -> TopoDS_Wire:
+    """An outline the core drew, of a letter or a gear: lines, given by their
+    end, and arcs, by a point on them and their end, each from where the last
+    one stopped. `what` names it where the kernel cannot make it."""
     wire = BRepBuilderAPI_MakeWire()
     at = start = frame.point(loop["from_mm"])
     curves = loop["curves"]
@@ -3039,14 +3045,14 @@ def _loop(fid: str, frame: Frame, char: str, loop: dict[str, Any]) -> TopoDS_Wir
         else:
             arc = GC_MakeArcOfCircle(at, frame.point(curve[:2]), to)
             if not arc.IsDone():
-                raise _no_letter(fid, char)
+                raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
             edge = BRepBuilderAPI_MakeEdge(arc.Value())
         if not edge.IsDone():
-            raise _no_letter(fid, char)
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
         wire.Add(edge.Edge())
         at = to
     if not wire.IsDone():
-        raise _no_letter(fid, char)
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
     return wire.Wire()
 
 
@@ -3121,6 +3127,77 @@ def _extent(faces: Sequence[TopoDS_Shape], way: gp_Dir) -> float:
     return box.CornerMax().Z() - box.CornerMin().Z()
 
 
+def do_gear(replay: Replay, f: dict[str, Any]) -> None:
+    """A spur gear, printed with a body or bought (F-410).
+
+    The core draws the outline of the teeth and sizes the bore, so nothing
+    here knows a tooth form (AD-04): `outline` is lines and arcs round the
+    gear's axis, and `bore` the diameter of its hole and, for a shaft with a
+    flat, the width across that flat. The gear stands on `on` as a component
+    does, and `reverse` builds it into the plane.
+
+    Its first face is `f.start`, the other `f.end`, the sides of its teeth
+    are all `f.teeth`, and the bore is `f.bore` with the flat `f.flat`. A
+    `bought` gear is a reference beside the bodies.
+    """
+    fid = f["id"]
+    base = _standing(replay, f["on"], fid)
+    normal = gp_Dir(*base.normal)
+    along = gp_Dir(*base.x).Rotated(gp_Ax1(gp_Pnt(*base.origin), normal),
+                                    math.radians(f.get("turn_deg", 0.0)))
+    across = normal.Crossed(along)
+    at = base.point(f["at_mm"]).Translated(gp_Vec(normal).Multiplied(f.get("offset_mm", 0.0)))
+    frame = Frame((at.X(), at.Y(), at.Z()), (along.X(), along.Y(), along.Z()),
+                  (across.X(), across.Y(), across.Z()), base.normal)
+    maker = BRepBuilderAPI_MakeFace(frame.plane(), _loop(fid, frame, f["outline"]), True)
+    if "bore" in f:
+        maker.Add(_bore(fid, frame, f["bore"]))
+    if not maker.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, "the kernel made no face of the gear")
+    face = maker.Face()
+    width = _length(f, "width_mm")
+    prism = BRepPrimAPI_MakePrism(face, direction(frame, -width if f.get("reverse", False) else width))
+    prism.Build()
+    if not prism.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, "the kernel made no gear")
+    solid = prism.Shape()
+    names = Names()
+    names.add(f"{fid}.start", [prism.FirstShape()])
+    names.add(f"{fid}.end", [prism.LastShape()])
+    teeth = BRepTools.OuterWire_s(face)
+    names.add(f"{fid}.teeth", [side for edge in _edges(teeth) for side in prism.Generated(edge)])
+    for wire in subshapes(face, TopAbs_WIRE):
+        if not wire.IsSame(teeth):
+            for edge in _edges(wire):
+                round_ = BRepAdaptor_Curve(edge).GetType() == GeomAbs_Circle
+                names.add(f"{fid}.{'bore' if round_ else 'flat'}", list(prism.Generated(edge)))
+    if f.get("bought", False):
+        _stand(replay, fid, [solid], names)
+        return
+    body = f.get("body", "main")
+    combine(replay, fid, body, f["operation"], solid, names, copyable=False)
+    replay.body(body, fid).teeth.append(f"{fid}.teeth")
+
+
+def _bore(fid: str, frame: Frame, bore: dict[str, Any]) -> TopoDS_Wire:
+    """The outline of a gear's bore: a circle, or for a shaft with a flat the
+    rest of one, closed by a line on the side of the frame's first axis. It
+    runs clockwise, as a hole's outline does."""
+    radius = _length(bore, "diameter_mm") / 2
+    across = bore.get("across_flat_mm")
+    if across is None:
+        axes = gp_Ax2(gp_Pnt(*frame.origin), gp_Dir(*frame.normal).Reversed(), gp_Dir(*frame.x))
+        edge = BRepBuilderAPI_MakeEdge(gp_Circ(axes, radius))
+        return BRepBuilderAPI_MakeWire(edge.Edge()).Wire()
+    flat = across - radius
+    if not 0 < flat < radius:
+        raise RebuildError("INVALID_INPUT", fid, "the flat of the bore lies between its middle "
+                           "and its wall")
+    half = math.sqrt(radius * radius - flat * flat)
+    return _loop(fid, frame, {
+        "from_mm": [flat, -half], "curves": [[-radius, 0.0, flat, half], [flat, -half]]})
+
+
 def _letters_kept(body: Body, letters: Letters, fid: str, what: str) -> None:
     """Notes the letters' sides on the body. Stops where an engraved letter
     lost its floor: the part is thinner there than the letter is deep, or
@@ -3158,6 +3235,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "snap_fit": do_snap_fit,
     "split_joint": do_split_joint,
     "text": do_text,
+    "gear": do_gear,
 }
 
 

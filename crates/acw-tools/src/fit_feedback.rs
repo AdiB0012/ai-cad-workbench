@@ -446,9 +446,18 @@ pub(crate) fn keeps_number(feature: &Value, path: &str) -> bool {
 /// that size goes.
 pub(crate) fn keep_correction(before: &Value, after: &mut Map<String, Value>) {
     let changed = |keys: &[&str]| keys.iter().any(|key| before.get(*key) != after.get(*key));
-    if changed(&FIT_DECIDED_BY) || (holds_at_any_size(before) && changed(&FIT_SIZED_BY)) {
+    let another_fit =
+        changed(&FIT_DECIDED_BY) || bore_fit(before.get("bore")) != bore_fit(after.get("bore"));
+    if another_fit || (holds_at_any_size(before) && changed(&FIT_SIZED_BY)) {
         after.remove(FIT_CORRECTION);
     }
+}
+
+/// How a gear sits on its shaft, which stands with its bore: `sliding`
+/// where the bore names no fit.
+fn bore_fit(bore: Option<&Value>) -> Option<&str> {
+    let bore = bore.filter(|bore| !bore.is_null())?;
+    Some(bore.get("fit").and_then(Value::as_str).unwrap_or("sliding"))
 }
 
 /// The holes, seats and joints of `part` whose correction waits: it was

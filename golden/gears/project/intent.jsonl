@@ -1,0 +1,11 @@
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"gear","id":"t1","part":"spur","schema_version":1,"text":"The spur gear of the ticket: 48 pitch, 80 teeth, on a shaft with a flat"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"holes","id":"t2","part":"spur","schema_version":1,"text":"Saves weight"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"web","id":"t3","part":"spur","schema_version":1,"text":"Five of them round the shaft"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"outline","id":"t4","part":"motor_mount","schema_version":1,"text":"The mount's outline with room for the pinion's shaft"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"plate","id":"t5","part":"motor_mount","schema_version":1,"text":"The mount itself"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"pinion","id":"t6","part":"motor_mount","schema_version":1,"text":"The motor's metal pinion"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"mark","id":"t7","part":"motor_mount","schema_version":1,"text":"A feature after the pinion"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"drum","id":"t8","part":"winch","schema_version":1,"text":"A module 1 gear with thinner teeth and no bore"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"small","id":"t9","part":"winch","schema_version":1,"text":"A smaller gear in one piece with it, undercut"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"seat","id":"t10","part":"winch","schema_version":1,"text":"Holds the crank"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"inward","id":"t11","part":"winch","schema_version":1,"text":"Another on the other side, built back towards the first"}

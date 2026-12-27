@@ -1,0 +1,61 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "bore": {
+        "across_flat": "4.5 mm",
+        "diameter": "5 mm",
+        "fit": "press"
+      },
+      "diametral_pitch": 48,
+      "id": "gear",
+      "intent": "t1",
+      "on": {
+        "plane": "XY"
+      },
+      "operation": "new",
+      "teeth": "spur_t",
+      "type": "gear",
+      "width": "face_w"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "12 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "through",
+      "diameter": "8 mm",
+      "id": "holes",
+      "intent": "t2",
+      "kind": "plain",
+      "on": {
+        "face": "gear.end"
+      },
+      "type": "hole"
+    },
+    {
+      "features": [
+        "holes"
+      ],
+      "id": "web",
+      "intent": "t3",
+      "polar": {
+        "axis": {
+          "axis": "Z"
+        },
+        "count": 5
+      },
+      "type": "pattern"
+    }
+  ],
+  "part": "spur",
+  "schema_version": 1
+}

@@ -108,6 +108,7 @@ import { MockChats } from './mock-chats';
 import { mockChanged, MockHistory, type MockPast } from './mock-history';
 import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
+import { mockGearMesh } from './mock-gears';
 import { mockBought, mockGist } from './mock-gist';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
@@ -320,7 +321,7 @@ function refusal(
 const refused = (...args: Parameters<typeof refusal>) => ({ model: null, result: refusal(...args).result });
 
 /** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_import', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_import', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch', 'add_gear'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [
@@ -343,6 +344,7 @@ const EDITS = [
   'report_fit',
   'propose_fit_correction',
   'add_joint',
+  'gear_mesh',
   'set_skeleton',
   'place_part',
   'set_clearance',
@@ -522,6 +524,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return setPrices(args, model, context);
     case 'add_joint':
       return addJoint(args, model);
+    case 'gear_mesh':
+      return gearMesh(args, model);
     case 'set_skeleton':
     case 'place_part':
       return layOut(tool, args, model);
@@ -621,6 +625,19 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model, k
 function nameRefusal(tool: string, model: Model, id: string, name: string): Proposed | null {
   const other = nameTaken(model.parts, id, name);
   return other && refusal(tool, 'INVALID_INPUT', `part "${other.id}" has this name already; pick another one`, { field: 'name' });
+}
+
+/** `gear_mesh` (F-410): the numbers as parameters, which an earlier call of the name left too. */
+function gearMesh(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'gear_mesh';
+  const made = mockGearMesh(args, model.parts, model.parameters);
+  if ('message' in made) return refusal(tool, 'INVALID_INPUT', made.message, { field: made.field });
+  const others = model.parameters.filter((p) => !(p.name in made.writes));
+  const written = Object.entries(made.writes).map(([name, expression]) => ({ name, expression, value: null, error: null, used_by: NO_USERS }));
+  return {
+    model: { ...model, parameters: evaluated([...others, ...written]) },
+    result: { ok: true, measure: made.measure, warnings: [], affected: [], moves: [], error: null },
+  };
 }
 
 /** `set_name`: what a part or a feature is called. Without a name it is called after its id again (D-03). */
@@ -3138,7 +3155,7 @@ export function createMockCore(
     const stagedBoxes = new Map<string, MockBox>();
     const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept, change.brought?.one_to);
     const compared = mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view());
-    const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted)
+    const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted, change.parameters)
       .filter(({ part }) => compared.parts.some((p) => p.part === part))
       .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] }));
     const weighed = change.parts.map((part) => ({ part, weight: compared.parts.find((p) => p.part === part.id)?.after?.weight ?? null }));
@@ -3228,7 +3245,7 @@ export function createMockCore(
     state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted).map((checks) => {
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted, state.parameters).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return {
         ...checks,

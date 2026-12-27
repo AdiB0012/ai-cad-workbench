@@ -162,6 +162,12 @@ fn sizes_of(kind: &str) -> &'static [(&'static str, &'static [&'static str])] {
             ("height_mm", &["outer", "wall"]),
             ("depth_mm", &["top", "floor"]),
         ],
+        "gear" => &[
+            ("tip_d_mm", &["teeth"]),
+            ("width_mm", &["end", "start"]),
+            ("bore.diameter_mm", &["bore"]),
+            ("bore.across_flat_mm", &["flat"]),
+        ],
         "standard_part" => &[
             ("nominal.length_mm", &["bottom"]),
             ("nominal.d_mm", &["shank", "bore", "outer"]),

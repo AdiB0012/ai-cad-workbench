@@ -1,16 +1,21 @@
 # A mount for an electric motor (ACW-150): an upright wall the motor is
-# screwed to by its front, and a foot under the motor with four screw holes.
+# screwed to by its front, and a foot under the motor with four slots for
+# its screws.
 #
 # The motor's axis runs along Y, and its body stands out toward -Y, over the
 # foot. The foot is wider than the motor, so a screwdriver reaches the
 # screws beside it. A rib at each end holds the wall square.
+#
+# The slots run across the shaft, so the motor slides to and from the gear
+# its pinion drives: that sets the play of the teeth and lets another pinion
+# go on (F-410).
 #
 # It prints lying on the back of the wall: the motor's holes are upright
 # then, and nothing hangs over.
 
 schema_version = 1
 id = "motor_mount"
-about = "Holds a motor by its front, with its shaft level: an upright wall, a foot with four screws and two ribs. The mounting holes come from the component library."
+about = "Holds a motor by its front, with its shaft level: an upright wall, a foot and two ribs. In the foot's slots the motor slides to set the gears. The mounting holes come from the component library."
 design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
 
 [[fields]]
@@ -45,6 +50,13 @@ id = "screw"
 ask.choice = { any = ["M3", "M4"], default = "M3" }
 why = { en = "The screws through the foot", de = "Die Schrauben durch den Fuß" }
 
+# A longer slot's top would span more than a printer bridges, as the mount
+# lies on its wall.
+[[fields]]
+id = "slide"
+ask.length = { min = 1.0, max = 6.0, default = 4.0, step = 0.5 }
+why = { en = "How far the motor slides in its slots, to set the play of the gears and to change the pinion", de = "Wie weit sich der Motor in seinen Langlöchern verschieben lässt, um das Spiel der Zahnräder einzustellen und das Ritzel zu wechseln" }
+
 [[sizes]]
 id = "motor_d"
 value = "{motor.diameter}"
@@ -62,8 +74,13 @@ why = { en = "How high the motor's axis is above the underside", de = "Wie hoch 
 
 [[sizes]]
 id = "width"
-value = "2 * ({round} + {screw.head} + 4 mm)"
-why = { en = "Room for a screw head and a rib on each side of the motor", de = "Platz für einen Schraubenkopf und eine Rippe auf jeder Seite des Motors" }
+value = "2 * ({round} + {slide} + {screw.head} + 4 mm)"
+why = { en = "Room for a slot, a screw head and a rib on each side of the motor", de = "Platz für ein Langloch, einen Schraubenkopf und eine Rippe auf jeder Seite des Motors" }
+
+[[sizes]]
+id = "slot_w"
+value = "{screw.d} + 2 * {fit.loose}"
+why = { en = "How wide the slots are, for the foot's screws in the loose fit of the fit table", de = "Wie breit die Langlöcher sind, für die Schrauben des Fußes in der Spielpassung der Passungstabelle" }
 
 [[sizes]]
 id = "rib_h"
@@ -185,21 +202,29 @@ diameter_mm = "={bore}"
 depth_mm = "through"
 
 [[steps]]
-tool = "add_hole"
+tool = "add_sketch"
 [steps.input]
 part = "{part}"
-id = "foot_screws"
-intent = { en = "Two screws on each side of the motor", de = "Zwei Schrauben auf jeder Seite des Motors" }
+id = "slot_outline"
+intent = { en = "Two slots on each side of the motor", de = "Zwei Langlöcher auf jeder Seite des Motors" }
 on = { face = "foot.end" }
-at = [
-  { id = "front_left", at_mm = ["=-({width} / 2 - 4 mm - {screw.head} / 2)", "=-({screw.head} / 2 + 2 mm)"] },
-  { id = "front_right", at_mm = ["={width} / 2 - 4 mm - {screw.head} / 2", "=-({screw.head} / 2 + 2 mm)"] },
-  { id = "back_left", at_mm = ["=-({width} / 2 - 4 mm - {screw.head} / 2)", "=-({foot} - {screw.head} / 2 - 1.5 mm)"] },
-  { id = "back_right", at_mm = ["={width} / 2 - 4 mm - {screw.head} / 2", "=-({foot} - {screw.head} / 2 - 1.5 mm)"] },
+entities = [
+  { id = "front_left", slot = { centre_mm = ["=-({round} + {screw.head} / 2 + {slide} / 2)", "=-({screw.head} / 2 + 2 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
+  { id = "front_right", slot = { centre_mm = ["={round} + {screw.head} / 2 + {slide} / 2", "=-({screw.head} / 2 + 2 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
+  { id = "back_left", slot = { centre_mm = ["=-({round} + {screw.head} / 2 + {slide} / 2)", "=-({foot} - {screw.head} / 2 - 1.5 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
+  { id = "back_right", slot = { centre_mm = ["={round} + {screw.head} / 2 + {slide} / 2", "=-({foot} - {screw.head} / 2 - 1.5 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
 ]
-kind = "clearance"
-size = "{screw}"
-depth_mm = "through"
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "slots"
+intent = { en = "The motor slides in them until the gears run free", de = "Der Motor lässt sich darin verschieben, bis die Zahnräder frei laufen" }
+profile = "slot_outline"
+distance_mm = "={wall}"
+direction = "reverse"
+operation = "cut"
 
 [[steps]]
 tool = "set_orientation"

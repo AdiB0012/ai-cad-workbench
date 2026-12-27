@@ -259,6 +259,17 @@ def test_a_snap_fit_takes_no_thickness() -> None:
     assert any("add_snap_fit: takes a raw thickness_mm" in p for p in check(d))
 
 
+def test_a_gear_names_its_shaft_and_no_hole() -> None:
+    # F-410: the rules engine makes the bore from the shaft's own diameter.
+    d = copy.deepcopy(DOC)
+    bore = tool(d, "add_gear")["input"]["properties"]["bore"]
+    bore["properties"]["hole_d_mm"] = {"type": "number"}
+    assert any("add_gear: takes a raw bore/hole_d_mm" in p for p in check(d))
+    d = copy.deepcopy(DOC)
+    tool(d, "gear_mesh")["input"]["properties"]["tip_d_mm"] = {"type": "number"}
+    assert any("gear_mesh: takes a raw tip_d_mm" in p for p in check(d))
+
+
 def test_a_fit_correction_takes_no_number() -> None:
     # F-904: the rules engine works a correction out from the user's report.
     assert not [p for p in check() if p.startswith("propose_fit_correction:")]

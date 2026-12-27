@@ -702,6 +702,15 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     });
     assert_eq!(failed(&result), ["hole clearance M3 x8"]);
 
+    // The axles as far apart as full teeth need, from the model's own
+    // arithmetic (F-410): the plate builds and prints, and the gears jam.
+    let result = planted.run(&mut h, "gear-pair", |a| {
+        let at = &mut input(a, "add_hole", Some("axles"))["at"];
+        at[0]["at_mm"] = json!([-15, 0]);
+        at[1]["at_mm"] = json!([15, 0]);
+    });
+    assert_eq!(failed(&result), ["hole plain 5 mm x2"]);
+
     // Two holes of different kinds, each right, but not where they belong.
     let result = planted.run(&mut h, "captive-nut-strap", |a| {
         input(a, "add_hole", Some("screw"))["at"][0]["at_mm"] = json!([10, 0]);

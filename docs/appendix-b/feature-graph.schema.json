@@ -754,7 +754,8 @@
             "dovetail",
             "snap_fit",
             "split_joint",
-            "text"
+            "text",
+            "gear"
           ]
         }
       },
@@ -1009,6 +1010,18 @@
           },
           "then": {
             "$ref": "#/$defs/text"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "gear"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/gear"
           }
         }
       ]
@@ -2484,6 +2497,152 @@
         },
         "angle": {
           "$ref": "#/$defs/quantity"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "gear": {
+      "description": "A spur gear (F-410, section 4.3): printed with its body, or bought and a reference beside the bodies. The rules engine draws its teeth and sizes its bore (AD-04).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "required": [
+              "bought"
+            ],
+            "properties": {
+              "bought": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "body"
+                  ]
+                },
+                {
+                  "required": [
+                    "operation"
+                  ]
+                },
+                {
+                  "required": [
+                    "fit_correction"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "bore": {
+                "not": {
+                  "required": [
+                    "fit"
+                  ]
+                }
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "operation"
+            ]
+          }
+        }
+      ],
+      "required": [
+        "on",
+        "teeth",
+        "width"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "module"
+          ]
+        },
+        {
+          "required": [
+            "diametral_pitch"
+          ]
+        }
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/plane_ref"
+        },
+        "at": {
+          "$ref": "#/$defs/point"
+        },
+        "turn": {
+          "$ref": "#/$defs/quantity"
+        },
+        "offset": {
+          "$ref": "#/$defs/quantity"
+        },
+        "reverse": {
+          "type": "boolean"
+        },
+        "teeth": {
+          "$ref": "#/$defs/count"
+        },
+        "module": {
+          "$ref": "#/$defs/quantity",
+          "description": "The pitch diameter over the teeth."
+        },
+        "diametral_pitch": {
+          "$ref": "#/$defs/count",
+          "description": "The teeth on each inch of the pitch diameter, such as 48."
+        },
+        "pressure_angle": {
+          "$ref": "#/$defs/quantity"
+        },
+        "width": {
+          "$ref": "#/$defs/quantity"
+        },
+        "bore": {
+          "description": "The hole for the shaft: the shaft's own diameter, and across its flat if it has one.",
+          "type": "object",
+          "required": [
+            "diameter"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "diameter": {
+              "$ref": "#/$defs/quantity"
+            },
+            "fit": {
+              "enum": [
+                "press",
+                "sliding",
+                "loose"
+              ]
+            },
+            "across_flat": {
+              "$ref": "#/$defs/quantity"
+            }
+          }
+        },
+        "backlash": {
+          "$ref": "#/$defs/quantity",
+          "description": "How much thinner than full its teeth are at the pitch circle."
+        },
+        "operation": {
+          "enum": [
+            "new",
+            "add"
+          ]
+        },
+        "bought": {
+          "type": "boolean"
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
         }
       },
       "unevaluatedProperties": false

@@ -30,6 +30,7 @@ pub mod envelope;
 pub mod error;
 pub mod explain;
 pub mod fit_feedback;
+mod gears;
 pub mod geometry;
 pub mod joints;
 pub mod log;

@@ -19,6 +19,7 @@ const KINDS: Record<string, [MessageKey, MessageKey]> = {
   dovetail_slot: ['fits.kind.dovetailSlots', 'fits.kind.dovetailSlot'],
   snap_catch: ['fits.kind.snapCatches', 'fits.kind.snapCatch'],
   split_joint: ['fits.kind.splitJoints', 'fits.kind.splitJoint'],
+  gear_bore: ['fits.kind.gearBores', 'fits.kind.gearBore'],
 };
 
 /** The kind of a flagged feature, a key of `KINDS`, or `null` for one the tab has no word for. */
@@ -29,6 +30,8 @@ function kindOf(feature: FeatureView): string | null {
   if (kind === 'dovetail') return 'dovetail_slot';
   if (kind === 'snap_fit') return 'snap_catch';
   if (kind === 'split_joint') return kind;
+  // F-410: a printed gear's bore for its shaft.
+  if (kind === 'gear') return 'gear_bore';
   return null;
 }
 
@@ -163,6 +166,8 @@ const SIZES: Record<string, MessageKey> = {
   extend_mm: 'fits.size.extend',
   gap_mm: 'fits.size.gap',
   thickness_mm: 'fits.size.thickness',
+  'bore.diameter_mm': 'fits.size.diameter',
+  'bore.across_flat_mm': 'fits.size.acrossFlat',
 };
 
 /** A size as the rules engine keeps it: to the micrometre, at least to 0.01 mm (NF-21). */
@@ -199,7 +204,7 @@ export function fitOrigin(source: string): 'default' | 'corrected' | 'calibrated
 }
 
 /** The kind of a joint, a key of `KINDS`, by the feature type a print's row names. */
-const JOINTS: Record<string, string> = { pin: 'pin_hole', alignment_pin: 'pin_hole', dovetail: 'dovetail_slot', snap_fit: 'snap_catch' };
+const JOINTS: Record<string, string> = { pin: 'pin_hole', alignment_pin: 'pin_hole', dovetail: 'dovetail_slot', snap_fit: 'snap_catch', gear: 'gear_bore' };
 
 /** What one row of a print's fits is, such as "heat-insert hole" (F-904). */
 export function fitKind(kind: string): string {

@@ -5064,7 +5064,8 @@ fn sized(
     state: &ProjectState,
     values: &Evaluation,
 ) -> Vec<FeatureView> {
-    const SIZED: [&str; 6] = [
+    const SIZED: [&str; 7] = [
+        "gear",
         "hole",
         "pin",
         "alignment_pin",
