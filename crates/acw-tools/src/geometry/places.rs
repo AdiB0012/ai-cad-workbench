@@ -26,6 +26,9 @@ use crate::core_executor::from_core;
 use crate::envelope::Moved;
 use crate::error::{ErrorCode, ToolError};
 
+/// The two corners of a box, the lower one first.
+pub(crate) type Corners = ([f64; 3], [f64; 3]);
+
 /// Where a placement puts its part, as far as the kept rebuilds say.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Placed {
@@ -211,7 +214,7 @@ impl Gate {
         &mut self,
         state: &ProjectState,
         id: &str,
-    ) -> Result<(Pose, Option<([f64; 3], [f64; 3])>), ToolError> {
+    ) -> Result<(Pose, Option<Corners>), ToolError> {
         let placement = state
             .placement(id)
             .ok_or_else(|| ToolError::invalid("place", format!("there is no place {id:?}")))?;
