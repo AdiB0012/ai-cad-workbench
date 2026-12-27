@@ -53,7 +53,7 @@ export function sideName({ place, part, item }: CollisionSide): string {
 }
 
 /** A length in mm, to 0.01 mm (NF-21). */
-function mm(value: number): string {
+export function mm(value: number): string {
   return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 }
 
@@ -111,7 +111,7 @@ export function clashSummary(view: CollisionsView): ClashSummary {
 const NAMED = 6;
 
 /** `names` in one line, such as "a, b and 3 more". */
-function listed(names: string[]): string {
+export function listed(names: string[]): string {
   const more = names.length - NAMED;
   return more <= 1 ? names.join(', ') : t('clash.more', { names: names.slice(0, NAMED).join(', '), count: more });
 }
@@ -123,7 +123,7 @@ export function touchLine({ touching }: CollisionsView): string | null {
 }
 
 /** The bodies `side` speaks of, as the view draws them. The bought parts of one feature are one body there. */
-function bodiesOf(stands: Stand[], { place, item }: CollisionSide): Stand[] {
+export function bodiesOf(stands: Stand[], { place, item }: CollisionSide): Stand[] {
   const at = stands.filter((s) => s.place === place && s.standard === (item !== null));
   return item === null ? at : at.filter(({ faces }) => faces.some((names) => names.some((name) => name.startsWith(`${item}.`))));
 }
@@ -164,18 +164,23 @@ export function clashDrawing(found: Collision, stands: Stand[], shape: ParsedMes
   };
 }
 
-/**
- * Shows a finding in the viewport, or ends it when it shows already: in
- * Assemble mode, where its parts stand, and with both of them in view.
- */
+/** Shows a collision in the viewport, or ends it when it shows already. */
 export function toggleClash(view: View, found: Collision): void {
-  const key = clashKey(found);
+  toggleFinding(view, clashKey(found), [found.a.part, found.b.part]);
+}
+
+/**
+ * Shows the finding `key` about `parts` in the viewport, or ends it when it
+ * shows already: in Assemble mode, where its parts stand, and with all of
+ * them in view.
+ */
+export function toggleFinding(view: View, key: string, parts: string[]): void {
   if (view.mode === 'assemble' && view.clash === key) {
     view.clash = null;
     return;
   }
   view.mode = 'assemble';
   view.apart = null;
-  view.setHidden([found.a.part, found.b.part], false);
+  view.setHidden(parts, false);
   view.clash = key;
 }

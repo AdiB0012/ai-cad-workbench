@@ -2,12 +2,14 @@
   // The assembly's own rows above the checks of its parts (spec section 7,
   // "Modes"): whether every part stands where the layout puts it, which
   // parts run into each other or come nearer than the user wants (F-112),
-  // and what the app cannot check yet, so that a green row is never taken
-  // for more than it says. Show marks a finding in the view. A finding holds
+  // what no key, no soldering iron and no straight way reaches (F-112), and
+  // what the app cannot check yet, so that a green row is never taken for
+  // more than it says. Show marks a finding in the view. A finding holds
   // no part's status: it is about where the parts stand. In the other modes
   // the rows stand here only while something is in the way.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
+  import { orderDetail, orderKey, orderLabel, orderSummary, toggleOrder } from '../lib/assembly-order';
   import { clashDetail, clashKey, clashLabel, clashSummary, sideName, toggleClash, touchLine } from '../lib/collisions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
@@ -32,6 +34,14 @@
   let all = $state(false);
   const findings = $derived(core.collisions.findings);
   const listed = $derived(all ? findings : findings.slice(0, FIRST));
+  const order = $derived(orderSummary(core.assemblyOrder));
+  const stuck = $derived(core.assemblyOrder.findings);
+  let allStuck = $state(false);
+  const listedStuck = $derived(allStuck ? stuck : stuck.slice(0, FIRST));
+  /** What the collisions could not look at either stands with them. */
+  const notLooked = $derived(
+    core.assemblyOrder.not_looked_at.filter(({ places }) => !core.collisions.not_compared.some((one) => one.places.join() === places.join())),
+  );
   let summaryRow = $state<HTMLElement>();
 
   const showId = (key: string) => `clash.show.${key}`;
@@ -56,6 +66,21 @@
         run: () => toggleClash(view, found),
       });
     });
+    for (const found of stuck) {
+      const key = orderKey(found);
+      removes.push(
+        actions.register({
+          id: showId(key),
+          label: () => 'checks.showFaces',
+          title: () => 'order.showTitle',
+          params: () => ({ what: sideName(found.what) }),
+          enabled: () => whyNotShown() === null,
+          why: whyNotShown,
+          pressed: () => view.mode === 'assemble' && view.clash === key,
+          run: () => toggleOrder(view, found),
+        }),
+      );
+    }
     removes.push(
       actions.register({
         id: 'clash.all',
@@ -63,6 +88,13 @@
         params: () => ({ count: String(core.collisions.findings.length) }),
         palette: false,
         run: () => (all = !all),
+      }),
+      actions.register({
+        id: 'order.all',
+        label: () => (allStuck ? 'clash.fewer' : 'clash.all'),
+        params: () => ({ count: String(core.assemblyOrder.findings.length) }),
+        palette: false,
+        run: () => (allStuck = !allStuck),
       }),
     );
     return () => removes.forEach((remove) => remove());
@@ -126,6 +158,37 @@
         <span class="status">{t('checks.status.pass')}</span>
       </li>
     {/if}
+  {/if}
+  {#if core.assemblyOrder.state !== 'nothing' && (view.mode === 'assemble' || stuck.length > 0)}
+    <li data-check="order" data-state={core.assemblyOrder.state} data-status={order.status}>
+      <span class={['badge', order.status]} aria-hidden="true"></span>
+      <span class="label">{t('order.title')}</span>
+      <span class="detail" role="status">{order.detail}</span>
+      {#if view.mode !== 'assemble'}<ActionButton id="layout.interference" variant="text">{t('clash.look')}</ActionButton>{/if}
+      <span class="status">{t(order.status === 'none' ? 'checks.status.notChecked' : `checks.status.${order.status}`)}</span>
+    </li>
+  {/if}
+  {#if view.mode === 'assemble'}
+    {#each listedStuck as found (orderKey(found))}
+      <li data-check="stuck" data-status="warn" tabindex="-1">
+        <span class="badge warn" aria-hidden="true"></span>
+        <span class="label">{orderLabel(found)}</span>
+        <span class="detail">{orderDetail(found)}</span>
+        <ActionButton id={showId(orderKey(found))} variant="text" />
+        <span class="status">{t('checks.status.warn')}</span>
+      </li>
+    {/each}
+    {#if stuck.length > FIRST}
+      <li><ActionButton id="order.all" variant="text" /></li>
+    {/if}
+    {#each notLooked as { places, message } (places.join())}
+      <li data-check="not_looked_at" data-status="not_checked">
+        <span class="badge none" aria-hidden="true"></span>
+        <span class="label">{t('order.notLooked')}</span>
+        <span class="detail">{t('clash.notComparedWhy', { places: places.join(', '), why: message })}</span>
+        <span class="status">{t('checks.status.notChecked')}</span>
+      </li>
+    {/each}
     <li data-check="later" data-status="not_checked">
       <span class="badge none" aria-hidden="true"></span>
       <span class="label">{t('assembly.later')}</span>

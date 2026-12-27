@@ -303,6 +303,19 @@ fn thirty_parts_are_compared_again_within_a_second() {
     car.run.stop();
 }
 
+/// What cannot be put in: its kind, its place, which bought part it is, and
+/// the places in its way.
+fn stuck(order: &Value) -> Vec<Value> {
+    let findings = order["findings"].as_array().unwrap().iter();
+    findings
+        .map(|one| {
+            let by = one["by"].as_array().unwrap().iter();
+            let by: Vec<&Value> = by.map(|by| &by["place"]).collect();
+            json!([one["kind"], one["what"]["place"], one["what"]["item"], by])
+        })
+        .collect()
+}
+
 /// ACW-159, "Done when": in a car with three planted mistakes exactly these
 /// three are found, and moving the battery tray away from the screw takes its
 /// finding away.
@@ -312,30 +325,46 @@ fn three_mistakes_in_a_car_are_found_and_no_others() {
     let dir = tempfile::tempdir().unwrap();
     let car = Assembly::new(dir.path());
     car_with_mistakes(&car);
-    let order = car.put_together();
     assert_eq!(car.compared()["findings"], json!([]));
-    assert_eq!(order["not_looked_at"], json!([]), "{order}");
-    let found: Vec<Value> = (order["findings"].as_array().unwrap().iter())
-        .map(|one| {
-            let by: Vec<&Value> = one["by"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|by| &by["place"])
-                .collect();
-            json!([one["kind"], one["what"]["place"], one["what"]["item"], by])
-        })
-        .collect();
+    let order = car.put_together();
     let screw = json!(["screw", "clamp", "screw[a]", ["tray"]]);
     let insert = json!(["insert", "bracket", "insert[a]", ["bracket"]]);
     let motor = json!(["part", "motor", null, ["pod"]]);
-    assert_eq!(found, [insert.clone(), screw, motor.clone()], "{order}");
-    let reach = &order["findings"][1]["tool"];
-    println!("ACW-159: {}", serde_json::to_string_pretty(&order).unwrap());
-    assert!(
-        (reach["free_mm"].as_f64().unwrap() - 13.35).abs() < 0.01,
-        "{reach}"
+    assert_eq!(
+        stuck(&order),
+        [insert.clone(), screw.clone(), motor.clone()],
+        "{order}"
     );
+    assert_eq!(order["not_looked_at"], json!([]), "{order}");
+    assert_eq!(
+        ["screw_count", "insert_count", "part_count"].map(|count| &order[count]),
+        [3, 3, 10]
+    );
+    // The head of the M3 button screw is 1.65 mm high (ISO 7380-1), on the
+    // clamp's top at 11 mm. The tray's deck begins at 26 mm.
+    let tool = &order["findings"][1]["tool"];
+    let near = |value: &Value, mm: f64| {
+        let got = value.as_f64().unwrap();
+        assert!((got - mm).abs() < 0.01, "{got}, not {mm}: {tool}");
+    };
+    near(&tool["free_mm"], 13.35);
+    for (i, mm) in [28.0, 0.0, 12.65].into_iter().enumerate() {
+        near(&tool["from_mm"][i], mm);
+    }
+    near(&tool["at_mm"][0], 28.0);
+    near(&tool["at_mm"][2], 27.0);
+
+    // 30 mm further on, the clamp is beside the tray and its screw is free.
+    // The clamp holds nothing then, which is no mistake of this kind.
+    car.place("tray", "tray", [30.0, 0.0, 6.0], [0.0; 3]);
+    let moved = car.put_together();
+    assert_eq!(stuck(&moved), [insert.clone(), motor.clone()], "{moved}");
+    // An undo finds it again, without a look at the shapes.
+    let revision = &car.run.slices()["project"]["revision"];
+    let undo = json!({ "based_on": revision });
+    car.run.invoke("edit_undo", undo).unwrap();
+    assert_eq!(stuck(&car.put_together()), [insert, screw, motor]);
+    car.run.stop();
 }
 
 /// ACW-152: on a cut through the middle of a hole, the window measures the

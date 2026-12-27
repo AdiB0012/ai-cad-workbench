@@ -421,7 +421,7 @@
 </script>
 
 <div class="issues" bind:this={root}>
-  {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length > 0}
+  {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length > 0 || core.assemblyOrder.findings.length > 0}
     <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
   {/if}
   {#if checks.length === 0}

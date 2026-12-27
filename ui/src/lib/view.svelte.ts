@@ -174,7 +174,8 @@ export class View {
    */
   problem = $state(false);
   /**
-   * The collision the viewport shows (F-112), by `clashKey`, or `null`: the
+   * The collision the viewport shows (F-112), by `clashKey`, or what cannot
+   * be put in, by `orderKey`, or `null`: the
    * two things see-through, what they share marked, and the rest faint. It
    * ends as the exploded view does: with its button, with another mode, and
    * when a change waits.

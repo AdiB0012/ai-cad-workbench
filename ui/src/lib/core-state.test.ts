@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { NO_ORDER } from './assembly-order';
 import { NO_COLLISIONS } from './collisions';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { noAnalysis } from './core/mock-analysis';
@@ -20,6 +21,7 @@ const EMPTY: Slices = {
   skeleton: [],
   places: [],
   collisions: NO_COLLISIONS,
+  assembly_order: NO_ORDER,
   plates: [],
   build_plates: { plates: [], parts: [], to_arrange: [] },
   plan: { items: [], questions: [], next: [], unplanned: [] },

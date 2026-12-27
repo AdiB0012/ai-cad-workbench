@@ -11,6 +11,7 @@ import type {
   ChatMessage,
   CheckName,
   ChatsView,
+  AssemblyOrderView,
   CollisionsView,
   ChatView,
   Commands,
@@ -82,6 +83,7 @@ import type {
   TreeSection,
   WindowInfo,
 } from './core';
+import { NO_ORDER } from './assembly-order';
 import { NO_COLLISIONS } from './collisions';
 import { locale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
@@ -124,6 +126,8 @@ export class CoreState {
   places = $state<PlaceView[]>([]);
   /** Which placed parts run into each other (F-112): the core's collisions slice. */
   collisions = $state<CollisionsView>(NO_COLLISIONS);
+  /** Whether the placed parts can be put together (F-112): the core's assembly_order slice. */
+  assemblyOrder = $state<AssemblyOrderView>(NO_ORDER);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
   /** Several parts on one plate (F-511): the core's build_plates slice. */
@@ -427,6 +431,7 @@ export class CoreState {
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
     if (set.collisions !== undefined) this.collisions = set.collisions;
+    if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.build_plates !== undefined) this.buildPlates = set.build_plates;
     if (set.analysis !== undefined) this.analysis = set.analysis;

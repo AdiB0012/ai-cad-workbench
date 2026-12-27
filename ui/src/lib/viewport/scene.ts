@@ -608,7 +608,7 @@ export class ViewportScene {
   frameClash(): void {
     const clash = this.clash.shown;
     if (!clash) return;
-    const spot = new Box3().setFromCenterAndSize(new Vector3(...clash.at), new Vector3().setScalar(2 * clash.reach));
+    const spot = clash.at ? new Box3().setFromCenterAndSize(new Vector3(...clash.at), new Vector3().setScalar(2 * clash.reach)) : new Box3();
     const [smaller = spot] = clash.things
       .map((keys) => this.boxOf(keys))
       .filter((box) => !box.isEmpty())

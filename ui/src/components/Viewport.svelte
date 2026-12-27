@@ -7,6 +7,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { checkName, facesNamed } from '../lib/checks';
   import { cutThing, thingsOf } from '../lib/cut-things';
+  import { orderDrawing, orderLine, orderShown } from '../lib/assembly-order';
   import { clashDrawing, clashLine, clashShown } from '../lib/collisions';
   import { madeBy } from '../lib/fits';
   import { findingAction, nameLabels, openFindings, ownLabels, ownTitle, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
@@ -608,15 +609,16 @@
   });
 
   /**
-   * The collision the view shows (F-112). It ends with the parts apart, in
-   * another mode, with a change that waits, and once the core compared the
-   * parts again and does not find it any more. While the core still compares
-   * them, it comes back when it is found again.
+   * The collision the view shows (F-112), or what cannot be put in. It ends
+   * with the parts apart, in another mode, with a change that waits, and once
+   * the core looked at the parts again and does not find it any more. While
+   * the core is still at it, it comes back when it is found again.
    */
   const clash = $derived(clashShown(core, view));
+  const unreached = $derived(orderShown(core, view));
   $effect(() => {
     if (view.clash === null) return;
-    const gone = clash === null && core.collisions.state !== 'checking';
+    const gone = clash === null && unreached === null && core.collisions.state !== 'checking' && core.assemblyOrder.state !== 'checking';
     if (gone || view.mode !== 'assemble' || drafted !== null || view.apart !== null) view.clash = null;
   });
   /** The mesh of what its two things share, by handle: `null` when it could not be read. */
@@ -639,13 +641,14 @@
   $effect(() => {
     void drawn;
     const current = scene;
-    const found = clash;
+    const [found, stuck] = [clash, unreached];
     const mesh = shared?.handle === sharedHandle ? (shared?.mesh ?? null) : null;
     if (!current) return;
     untrack(() => {
       if (view.clash === null) looked = null;
       // The mode's own bodies come once their meshes are there.
-      current.setClash(found && sceneMode === 'assemble' ? clashDrawing(found, shownStands(), mesh) : null);
+      const drawing = found ? clashDrawing(found, shownStands(), mesh) : stuck && orderDrawing(stuck, shownStands());
+      current.setClash(sceneMode === 'assemble' ? drawing : null);
       clashing = current.clashing;
       if (clashing && clashing.things > 0 && looked !== view.clash) {
         looked = view.clash;
@@ -1447,7 +1450,7 @@
   $effect(() => {
     void drawn;
     const selection = pickedRefs;
-    const unmarked = measuring || clash !== null;
+    const unmarked = measuring || clash !== null || unreached !== null;
     // In Analyze mode the picked part shows alone, so nothing has to say which it is.
     const pointed: Selected[] = buildPlate && view.pointed ? [{ part: view.pointed.part, kind: 'part', reference: null }] : [];
     const chosen = view.mode === 'analyze' ? selection.filter((s) => s.reference) : pointed.length > 0 ? pointed : selection;
@@ -1737,7 +1740,7 @@
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || mapLimit !== null || clash !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1842,6 +1845,11 @@
           {clashLine(clash)}
           {#if clash.kind === 'overlap' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
         </p>
+        <ActionButton id="clash.done" variant="text" tone="secondary" />
+      </div>
+    {:else if unreached}
+      <div class="clash" role="group" aria-label={t('order.view')} data-kind="close">
+        <p role="status">{orderLine(unreached)}</p>
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>
     {/if}
