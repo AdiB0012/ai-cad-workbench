@@ -86,10 +86,10 @@
     <section class="card sources" aria-labelledby="component-sources">
       <h4 id="component-sources">{t('components.sources')}</h4>
       <!-- A source is text: the window opens nothing from it (F-810). -->
-      {#each sources.cited as { source, groups } (source.url)}
+      {#each sources.cited as { key, title, source, groups } (key)}
         <p>
-          {source.title}<br />
-          <span class="note">{source.url}</span><br />
+          {title}<br />
+          {#if source.url}<span class="note">{source.url}</span><br />{/if}
           <span class="note">{t('components.sourceFor', { groups, checked: source.checked })}</span>
         </p>
       {/each}

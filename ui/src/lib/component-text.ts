@@ -1,9 +1,22 @@
 // How the window puts a component into words (F-400, F-402): its name, its
 // sizes in one line each, what they rest on, and which of them nobody has
 // confirmed.
-import { FIELDS, GROUPS, type GroupId } from './component-form';
-import type { ComponentDraft, ComponentFeature, ComponentHoles, ComponentSpec, Source, Unmeasured } from './core';
-import { locale, t } from './i18n/index.svelte';
+import { FACT_WORDS, factUnit, sourceTitle } from './component-files';
+import { CATEGORIES, FIELDS, GROUPS, type GroupId } from './component-form';
+import type {
+  ComponentCategory,
+  ComponentDraft,
+  ComponentFeature,
+  ComponentFilesView,
+  ComponentHoles,
+  ComponentSpec,
+  DatasheetPlace,
+  FileOffer,
+  MeasuredSide,
+  Source,
+  Unmeasured,
+} from './core';
+import { locale, t, type MessageKey } from './i18n/index.svelte';
 
 /** A component's name: its maker and model. */
 export function componentTitle(spec: Pick<ComponentDraft, 'maker' | 'model'>): string {
@@ -147,12 +160,72 @@ export function zoneLines({ keep_out }: ComponentDraft): { label: string; value:
   }));
 }
 
+/** What the source `key` is called: the maker's own files in the user's language, any other by its title. */
+export function titleOf(key: string, source: Source): string {
+  const own = sourceTitle(key);
+  return own ? t(own.key, own.params) : source.title;
+}
+
 /** What the values rest on: each source once with the groups that cite it, and the groups that cite none. */
-export function sourcesOf(spec: ComponentSpec): { cited: { source: Source; groups: string }[]; typed: string } {
+export function sourcesOf(spec: ComponentSpec): { cited: { key: string; title: string; source: Source; groups: string }[]; typed: string } {
   const names = (groups: readonly GroupId[]) => groups.map((g) => t(`components.group.${g}`)).join(', ');
   const cited = Object.entries(spec.sources ?? {}).map(([key, source]) => ({
+    key,
+    title: titleOf(key, source),
     source,
     groups: names(GROUPS.filter((g) => spec[g]?.cite?.includes(key))),
   }));
   return { cited, typed: names(GROUPS.filter((g) => spec[g] && !spec[g].cite?.length && !spec[g].measured)) };
+}
+
+// ---- The maker's files (F-403) -------------------------------------------------
+
+const withUnit = (value: number | string, unit: MessageKey | null) =>
+  typeof value === 'number' ? `${sizeNumber(value)}${unit === 'components.unit.degrees' ? '' : unit ? ' ' : ''}${unit ? t(unit) : ''}` : value;
+
+const isCategory = (word: number | string): word is ComponentCategory => CATEGORIES.includes(word as ComponentCategory);
+
+/** A value the files give for the form's field `name`, such as "14 mm" or "through the mount". */
+export function valueText(name: string, value: number | string): string {
+  if (name === 'category') return isCategory(value) ? t(`components.category.${value}`) : String(value);
+  const [group, key] = [name.split('.')[0]!, name.split('.').at(-1)!];
+  if (group === 'mount') return withUnit(value, key === 'count' ? null : key === 'first_deg' ? 'components.unit.degrees' : 'components.unit.mm');
+  const field = FIELDS[group as keyof typeof FIELDS]?.find((f) => f.key === key);
+  const choice = field?.options?.find((o) => o.value === value);
+  return choice ? t(choice.label) : withUnit(value, field?.unit ?? null);
+}
+
+/** The words of a datasheet that hold a value, with their page. */
+const quoteText = ({ page, quote }: DatasheetPlace) => t('components.files.fromPage', { page: String(page), quote });
+
+/** Where a value of the files stands, such as "3D model and page 2", or the page with its words when the datasheet alone has it. */
+export function originText({ measured, places }: FileOffer): string {
+  const pages = [...new Set(places.map((place) => place.page))].sort((a, b) => a - b);
+  if (pages.length === 0) return t(measured ? 'components.files.fromModel' : 'components.files.usual');
+  const list = new Intl.ListFormat(locale(), { type: 'conjunction' }).format(pages.map((page) => t('components.files.page', { page: String(page) })));
+  if (measured) return t('components.files.fromBoth', { pages: list });
+  return pages.length === 1 ? quoteText(places[0]!) : list;
+}
+
+/** Every place the datasheet says a value, with its words, one line each. */
+export const quotesOf = ({ places }: FileOffer): string =>
+  places.map(quoteText).join('\n');
+
+/** One side of a STEP file, by what sits on it, such as "4 holes, shaft". */
+export function sideText(side: MeasuredSide): string {
+  const holes = side.holes.reduce((sum, group) => sum + countOf(group as ComponentHoles), 0);
+  const about = [
+    holes === 0 ? t('components.files.sideNoHoles') : t(holes === 1 ? 'components.files.sideHole' : 'components.files.sideHoles', { count: String(holes) }),
+    ...(side.shaft?.side === 'mount' ? [t('components.files.sideShaft')] : []),
+  ];
+  return about.join(', ');
+}
+
+/** What the datasheet says and the form has no field for: each with its place. */
+export function looseLines(loose: ComponentFilesView['loose']): { label: string; value: string; place: string }[] {
+  return loose.map(({ fact, value, place }) => ({
+    label: FACT_WORDS[fact].map((key) => t(key)).join(', '),
+    value: fact === 'category' ? valueText('category', value) : withUnit(value, factUnit(fact)),
+    place: quoteText(place),
+  }));
 }

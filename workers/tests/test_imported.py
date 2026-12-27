@@ -386,8 +386,9 @@ def test_a_rebuild_that_goes_on_from_a_kept_state_still_has_it(plate_file: str) 
 def test_a_file_is_read_once_for_all_that_use_it(
         plate_file: str, monkeypatch: pytest.MonkeyPatch) -> None:
     reads = []
-    whole = imported._bytes
-    monkeypatch.setattr(imported, "_bytes", lambda file: reads.append(file) or whole(file))
+    whole = imported.bytes_of
+    monkeypatch.setattr(imported, "bytes_of",
+                        lambda file, kinds: reads.append(file) or whole(file, kinds))
     rebuild_part(part(feature(plate_file), feature(plate_file, "other", at_mm=[50.0, 0.0])))
     rebuild_part(part(feature(plate_file, at_mm=[5.0, 0.0])))
     assert reads == [plate_file]

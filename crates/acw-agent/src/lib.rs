@@ -63,9 +63,14 @@
 //! A conversation outlives the app (D-11): it says what its file does not
 //! hold yet, and comes back from that file with its marks on outside text
 //! ([`saved`]).
+//!
+//! Beside that conversation, and with nothing of it, a model reads the
+//! datasheet of a component the user wants in their library ([`datasheet`],
+//! F-403).
 
 pub mod context;
 pub mod correction;
+pub mod datasheet;
 pub mod language;
 pub mod look;
 pub mod memory;

@@ -16,6 +16,9 @@ dependencies = [
     # through build123d, with the same marker: Linux on ARM gets py-lib3mf,
     # which no installer of this app targets.
     "lib3mf==2.5.0; platform_machine != 'aarch64' or sys_platform != 'linux'",
+    # Reads the pages of a maker's datasheet (datasheet.py), Apache 2.0 and
+    # BSD 3-Clause, with PDFium inside.
+    "pypdfium2==5.16.1",
 ]
 
 [dependency-groups]

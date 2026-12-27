@@ -114,6 +114,7 @@ import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
 import { mockBought, mockGist } from './mock-gist';
+import { MockComponentFiles, type MockFiles, type MockReading } from './mock-component-files';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
@@ -1368,6 +1369,12 @@ export interface MockCore extends Core {
    * while it still slices, or why it gives none (F-510).
    */
   sliceAs(says: 'numbers' | 'waits' | NotSliced): void;
+  /** What the next picks and drops of a component's files hold, and what becomes of the next readings of its datasheet (F-403). */
+  componentFiles(picks: MockFiles, reading?: MockReading): void;
+  /** The user drags files over the window, takes them away, or drops them (F-403). */
+  drag(step: 'over' | 'away' | 'drop'): void;
+  /** A reading of a datasheet that waits ends (F-403). */
+  endDatasheet(how: MockReading): void;
   /** What the next picks of a file to import answer: the file as the core read it, `null` for a cancelled dialog, or why it cannot come in (F-700). */
   pickImport(file: PickedFile | null | Failure): void;
   /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
@@ -2388,6 +2395,7 @@ function emptySlices(): Slices {
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
     components: { ...new MockComponents().view(), editable: false },
+    component_files: new MockComponentFiles().view(),
     printers: { ...new MockPrinters().view(), editable: false },
     targets: { printers: [], materials: [] },
     checks: [],
@@ -2550,6 +2558,8 @@ export function createMockCore(
   const materials = new MockMaterials();
   /** The components; the same library keeps the user's (F-400). */
   const components = new MockComponents();
+  /** The maker's files of the component that is being added (F-403). */
+  const componentFiles = new MockComponentFiles();
   /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
   const printers = new MockPrinters();
   /** The slicers of this mocked computer and the user's pick (F-509). They belong to the app too. */
@@ -3378,6 +3388,7 @@ export function createMockCore(
     state.keys = structuredClone(keys);
     state.materials = materials.view();
     state.components = components.view();
+    state.component_files = componentFiles.view();
     if (state.project) state.targets = mockTargets(printers.view(), state.materials, modelNow());
     models = withCapabilities(models);
     state.models = structuredClone(models);
@@ -3513,6 +3524,7 @@ export function createMockCore(
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
       components: components.view(),
+      component_files: componentFiles.view(),
       printers: printers.view(),
       targets: mockTargets(printers.view(), materials.view(), project),
       checks: [],
@@ -4237,8 +4249,8 @@ export function createMockCore(
       slicing.keep(materials.view());
       return failure ? Promise.reject(failure) : applied();
     },
-    components_save: async ({ id, draft }) => {
-      const saved = components.save(id, draft);
+    components_save: async ({ id, draft, files_url }) => {
+      const saved = components.save(id, draft, componentFiles.view().fields, files_url);
       if (typeof saved !== 'string') return Promise.reject(saved);
       const { revision } = await applied();
       return { id: saved, revision };
@@ -4246,6 +4258,35 @@ export function createMockCore(
     components_remove: ({ id }) => {
       const failure = components.remove(id);
       return failure ? Promise.reject(failure) : applied();
+    },
+    component_files_open: ({ open }) => {
+      componentFiles.open(open);
+      return applied();
+    },
+    component_files_pick: async () => {
+      componentFiles.take();
+      await applied();
+      return null;
+    },
+    component_files_remove: ({ which }) => {
+      componentFiles.remove(which);
+      return applied();
+    },
+    component_files_side: ({ side }) => {
+      componentFiles.side(side);
+      return applied();
+    },
+    component_datasheet_read: async () => {
+      const failure = componentFiles.start(state.chat.model);
+      if (failure) return Promise.reject(failure);
+      const started = await applied();
+      componentFiles.ends();
+      publish();
+      return started;
+    },
+    component_datasheet_stop: () => {
+      componentFiles.stop();
+      return applied();
     },
     printers_scan: () => Promise.resolve(structuredClone(printers.slicers)),
     printers_import: async ({ slicer, preset }) => {
@@ -4823,6 +4864,18 @@ export function createMockCore(
     sliceAs(says) {
       slicing.waits = says === 'waits';
       slicing.fails = typeof says === 'string' ? null : says;
+      publish();
+    },
+    componentFiles(picks, reading = 'read') {
+      Object.assign(componentFiles, { picks, reading });
+    },
+    drag(step) {
+      componentFiles.over(step === 'over');
+      if (step === 'drop') componentFiles.take();
+      publish();
+    },
+    endDatasheet(how) {
+      componentFiles.ends(how);
       publish();
     },
     pickImport(file) {

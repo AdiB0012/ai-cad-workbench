@@ -13,13 +13,14 @@ import time
 from pathlib import Path
 
 # The cache folder of each kind of file, under the project (architecture,
-# "Files"): display meshes and exported files. Solids are kept in the app's
-# own cache folder only.
+# "Files"): display meshes and exported files. Solids and pictures of a
+# datasheet's pages are kept in the app's own cache folder only.
 MESH = "mesh"
 EXPORT = "export"
 BREP = "brep"
 CACHE = ".cache"
 IMPORT = "import"
+PAGE = "page"
 # The folder in a project that keeps its imported files (architecture,
 # "Files").
 REFERENCES = "references"
@@ -85,6 +86,11 @@ def mesh_folder(value: object) -> Path:
 def export_folder(value: object) -> Path:
     """The folder a request's `out_dir` names (see `cache_folder`)."""
     return cache_folder(value, EXPORT, "out_dir")
+
+
+def page_folder(value: object) -> Path:
+    """The folder a request's `picture_dir` names (see `cache_folder`)."""
+    return cache_folder(value, PAGE, "picture_dir")
 
 
 def brep_folder() -> Path | None:
