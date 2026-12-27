@@ -126,6 +126,7 @@ from acw_geometry.orient import Lost, Unsupported, orientations, orientations_re
 from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
 from acw_geometry.rebuild import _resolved as _report
 from acw_geometry.rounds import NotRound, across, across_edge, between_axes
+from acw_geometry.sections import Asked, NoSection, smooth_sections
 from acw_geometry.sketch import Frame, outward_normal
 
 # What `measure@1` can measure (Appendix A, `tools-v1.json`).
@@ -147,10 +148,14 @@ OUTLINE, INSIDE = "outline", "inside"
 MAX_POINTS = 100_000
 # How the holes of a feature meet the rest of the part.
 BESIDE = "beside"
+# Smooth sections of an imported file, for a body over it (F-704).
+SECTIONS = "sections"
 # How far a face's border may lie from the lines `outline` gives for it, in
 # mm, and how far each line may turn, in radians.
 OUTLINE_MM = 0.02
 OUTLINE_TURN = 0.2
+
+AXES = ("x", "y", "z")
 
 # How many references each measurement takes.
 REFS = {"distance": (2,), "angle": (2,), "radius": (1,), "bbox": (0, 1), "area": (0, 1),
@@ -241,6 +246,8 @@ def check(spec: Any) -> str | None:
         if set(spec) != {"what", "feature"} or not isinstance(spec["feature"], str):
             return "beside takes the id of one feature"
         return None
+    if isinstance(spec, dict) and spec.get("what") == SECTIONS:
+        return _check_sections(spec)
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
         return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES, ORIENTATIONS))}}}"
     if refused := _check_places(spec):
@@ -343,6 +350,50 @@ def _check_mounting(spec: dict[str, Any]) -> str | None:
     return None
 
 
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _check_sections(spec: dict[str, Any]) -> str | None:
+    """Why a `sections` query is not one, or None."""
+    lengths = {"from_mm", "to_mm", "every_mm", "detail_mm"}
+    yes_no = {"undercuts", "mirrored"}
+    if set(spec) - {"above_mm"} != {"what", "feature", "axis", "loose", *lengths, *yes_no}:
+        return ("sections takes feature, axis, from_mm, to_mm, loose, every_mm, detail_mm, "
+                "undercuts, mirrored and maybe above_mm")
+    if not isinstance(spec["feature"], str) or spec["axis"] not in AXES:
+        return "sections takes the id of one import and an axis: x, y or z"
+    if not all(_is_number(spec[name]) for name in {*lengths, *(spec.keys() & {"above_mm"})}):
+        return "a length of sections is a finite number in mm"
+    loose = spec["loose"]
+    if not all(isinstance(flag, bool) for flag in (spec["undercuts"], spec["mirrored"])) or not (
+            isinstance(loose, list) and len(loose) == 2
+            and all(isinstance(flag, bool) for flag in loose)):
+        return "undercuts and mirrored are true or false, and loose is two of them"
+    if spec["from_mm"] >= spec["to_mm"] or spec["every_mm"] <= 0 or spec["detail_mm"] <= 0:
+        return "sections run from a lower to a higher place, and their other lengths are above zero"
+    return None
+
+
+def _sections(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
+    """The smooth sections of an imported file, or why there are none: `none`
+    is `nothing` or `hangs` (`acw_geometry.sections`)."""
+    stands = state.imported.get(spec["feature"])
+    if stands is None:
+        raise QueryError("INVALID_INPUT", f"{spec['feature']!r} is no imported file of the part")
+    try:
+        triangles = stands.body().whole()
+    except Unreadable as err:
+        raise QueryError("INVALID_INPUT", str(err)) from err
+    asked = Asked(AXES.index(spec["axis"]), spec["from_mm"], spec["to_mm"], tuple(spec["loose"]),
+                  spec["every_mm"], spec["detail_mm"], spec.get("above_mm"), spec["undercuts"],
+                  spec["mirrored"])
+    try:
+        return smooth_sections(triangles, asked)
+    except NoSection as none:
+        return {"none": none.why, "at_mm": round(none.at_mm, 2)}
+
+
 def _mounting(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
     """How the part's bodies meet the component `spec` names."""
     if spec["component"] not in state.components:
@@ -363,6 +414,8 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         return {"mounting": _mounting(state, spec)}
     if what == BESIDE:
         return {"beside": _beside(state, spec["feature"])}
+    if what == SECTIONS:
+        return {"sections": _sections(state, spec)}
     if what == ORIENTATIONS:
         if not state.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to lay down")
