@@ -163,7 +163,7 @@ The Bambu Lab printer connection, through Bambu Connect or through MQTT and FTP 
 
 ## 4. Functional requirements
 
-The app has 117 functional requirements in nine areas. Each table gives every requirement a priority and a release.
+The app has 119 functional requirements in nine areas. Each table gives every requirement a priority and a release.
 
 ### 4.1 Project and modeling core
 
@@ -190,7 +190,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-118 | Interfaces between parts: a mating interface (outline, hole pattern, joint kind, fit) is defined once and applied to both parts, so the two sides cannot drift apart. | Must | R2 |
 | F-119 | Cross-part references: a feature may point at a skeleton element, an interface or a component's mounting interface by name, never at another part's raw faces. Before a change is applied, the app lists the parts it affects. | Must | R2 |
 | F-120 | Right-click menu: a right-click on a face, an edge, a feature or a part lists the actions that apply to it. Examples are fillet, chamfer, hole, shell, edit, suppress, delete and measure, and "Ask the AI" with the selection attached (F-110). A tool that adds a feature asks for its values in a short form, with the selection filled in. Each entry that changes the model is a registry tool the AI can call too. A change made from the menu can also be asked for in chat (F-201, F-902). | Must | R1 |
-| F-121 | Problem report: the user can save what a developer needs to find a bug as one file, after reading it, and passes it on themselves. The project comes along only when the user says so. The report holds no key, no printer's access code and no path with a user name, and conversations stay out of it, also when the project comes along. After a crash, the next start says so and offers the report. The app never sends it (NF-16). | Should | R1 |
+| F-121 | Problem report: the user can save what a developer needs to find a bug as one file, after reading it, and passes it on themselves. The project comes along only when the user says so. Keys, printers' access codes and user names in paths are taken out of it, as far as their shape or the words beside them tell. Conversations stay out, also when the project comes along. After a crash, the next start says so and offers the report. The app never sends it (NF-16). | Should | R1 |
 
 ### 4.2 AI agent and tools
 

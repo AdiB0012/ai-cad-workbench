@@ -57,7 +57,9 @@ const CALLS = `{"at":"2026-12-23T16:18:02Z","who":"user","did":"set_parameter@1"
 {"at":"2026-12-23T16:19:40Z","who":"assistant","did":"add_fillet@1","input":{"part":"motor_mount","radius":"1.5 mm","intent":"[24 characters]"},"ok":false,"error":{"code":"WORKER_CRASHED","message":"the geometry worker stopped"}}
 `;
 
+/** Far longer than the dialog, as a real log is. */
 const GEOMETRY = `2026-12-23T16:15:10Z geometry worker 0.1.0 starts, process 9120
+${Array.from({ length: 600 }, (_, n) => `  line ${n + 1} of what the kernel wrote`).join('\n')}
 2026-12-23T16:19:42Z geometry worker 0.1.0 starts, process 9312
 `;
 
