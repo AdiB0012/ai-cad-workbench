@@ -50,6 +50,8 @@ export function warningNote(warning: ToolWarning, { checks, parts }: Shown): Not
     }
     case 'LOFT_SWINGS':
       return say('warn', t('warning.loft.label'), t('warning.loft.text', names));
+    case 'TRAILING_EDGE_THIN':
+      return say('warn', t('warning.tail.label'), t('warning.tail.text', names));
     case 'GEAR_UNDERCUT':
       return say('warn', t('warning.undercut.label'), t('warning.undercut.text', names));
     case 'GEAR_CONTACT_LOW':

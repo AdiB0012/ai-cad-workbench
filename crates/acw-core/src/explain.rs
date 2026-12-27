@@ -9,11 +9,12 @@
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::snap::HookSize;
+use acw_rules::source::titles;
 use acw_rules::worked::{self, Row, Term, What, Worked};
 use acw_rules::{hole, standard};
 
 use crate::error::Error;
-use crate::fits::{FitPoint, FitSize, FitUse, Fits};
+use crate::fits::{FitPoint, FitSize, FitUse, Fits, TailUse};
 use crate::params::Evaluation;
 use crate::rebuild::part_build;
 use crate::state::ProjectState;
@@ -51,6 +52,8 @@ pub enum Rule {
     SplitJoint,
     /// The bore of a printed gear for its shaft (F-410).
     GearBore,
+    /// The tail of a wing in a sketch (F-101).
+    WingTail,
 }
 
 impl Rule {
@@ -66,6 +69,7 @@ impl Rule {
             Self::SnapHook => "snap_hook",
             Self::SplitJoint => "split_joint",
             Self::GearBore => "gear_bore",
+            Self::WingTail => "wing_tail",
         }
     }
 }
@@ -134,6 +138,7 @@ pub fn drawn(state: &ProjectState, id: &str, values: &Evaluation) -> Result<Vec<
         fit: None,
         hook: Some(arm.size.clone()),
     }));
+    all.extend(TailUse::sized(&built.tails).map(|tail| wing_tail(tail, &fits)));
     let order = |feature: &str| {
         let features = built.request["features"].as_array();
         features.and_then(|all| all.iter().position(|f| f["id"].as_str() == Some(feature)))
@@ -223,6 +228,32 @@ fn corrected_hole(point: &FitPoint, target: &str, source: String) -> Drawn {
             calibrated: true,
             own: true,
         }),
+        hook: None,
+    }
+}
+
+/// The tail of a wing that the design gives none: the thinnest wall that
+/// prints. It has no sum where the published tail is thicker, or the profile
+/// has no room for the wall.
+fn wing_tail(tail: &TailUse, fits: &Fits) -> Drawn {
+    let terms = match fits {
+        Fits::Table {
+            material, wall_mm, ..
+        } if tail.thickness_mm == *wall_mm => {
+            let wall = &material.min_wall;
+            let lines = f64::from(wall.perimeters);
+            let line = Term::new(What::LineWidth, lines, wall_mm / lines);
+            vec![line.from(titles(&material.sources, &wall.cite))]
+        }
+        _ => Vec::new(),
+    };
+    Drawn {
+        feature: tail.feature.clone(),
+        rule: Rule::WingTail,
+        standard: None,
+        numbers: vec![Worked::sum("trailing_edge_mm", tail.thickness_mm, terms)],
+        rows: Vec::new(),
+        fit: None,
         hook: None,
     }
 }

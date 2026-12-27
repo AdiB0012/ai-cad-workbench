@@ -26,6 +26,8 @@ pub enum Why {
     OutOfRange { least: String, most: String },
     /// A corner radius does not fit its rectangle; `largest` does, in mm.
     RadiusTooLarge { largest: String },
+    /// A wing's number is no NACA four-digit profile.
+    NotAProfile,
     /// The text is no value and no expression.
     NotReadable,
     /// The expression names a parameter that does not exist.

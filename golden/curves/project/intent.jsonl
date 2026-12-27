@@ -1,0 +1,4 @@
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"wing","id":"w1","part":"front_wing","schema_version":1,"text":"A front wing pushes the nose down"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"nose","id":"n1","part":"nose","schema_version":1,"text":"A nose that narrows without a corner"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"hollow","id":"n2","part":"nose","schema_version":1,"text":"An even wall, open where the nose meets the car"}
+{"at":"2026-12-27T00:00:00Z","author":"user","feature":"duct","id":"d1","part":"duct","schema_version":1,"text":"A cooling duct that bends without a kink"}

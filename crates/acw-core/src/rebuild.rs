@@ -28,7 +28,7 @@ use crate::assembly::Pose;
 use crate::component;
 use crate::error::Error;
 use crate::expr::parse;
-use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits};
+use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits, TailUse};
 use crate::graph::{
     self, AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation,
     Chamfer, Circle, CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail,
@@ -36,8 +36,8 @@ use crate::graph::{
     FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Import, InterfaceRef, Loft, MAIN_BODY,
     Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon,
     Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SlotRun,
-    SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
-    TextStyle, Up,
+    Smooth, SnapEnd, SnapFit, SplineEntity, SplitEnd, SplitJoint, SplitShape, StandardAt,
+    StandardPart, Sweep, Text, TextStyle, Up, Wing,
 };
 use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
 use crate::memo::Memo;
@@ -45,6 +45,7 @@ use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::reference::Format;
 use crate::shape::{self, Across, Curve};
+use crate::spline::{self, Spline};
 use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
@@ -52,6 +53,7 @@ use crate::why::Why;
 
 mod gear;
 
+use acw_rules::airfoil::Naca4;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::{self, FitValue};
@@ -194,6 +196,8 @@ pub struct Build {
     pub request: Value,
     pub fits: Vec<FitUse>,
     pub arms: Vec<ArmUse>,
+    /// The tails of the wings in its sketches (F-101).
+    pub tails: Vec<TailUse>,
     /// The holes, seats and joints a print of the part can be reported on
     /// (F-904), in the order of the features.
     pub points: Vec<FitPoint>,
@@ -298,6 +302,7 @@ pub fn build(
         request,
         fits: r.fit_uses,
         arms: r.arm_uses,
+        tails: r.tail_uses,
         points: r.fit_points,
         key: Memo::default(),
         shape: Memo::default(),
@@ -414,7 +419,7 @@ pub fn part_build(
         Fits::of_part(state, id)
     } else {
         Fits::Missing(format!(
-            "part {id:?} has no hole by kind, pin hole, dovetail slot, snap fit or split joint"
+            "part {id:?} has no hole by kind, pin hole, dovetail slot, snap fit, split joint or wing"
         ))
     };
     let built = Arc::new(build(
@@ -457,8 +462,8 @@ pub fn part_build(
 /// part's joint that keeps the fit's clearance, or from the target's
 /// material, which the table comes with: a snap fit's hook. A
 /// plain hole with a correction reads it too, for the printer and the
-/// material the correction holds for, and one with a bridge for the layer
-/// height.
+/// material the correction holds for, one with a bridge for the layer
+/// height, and a sketch with a wing for the thinnest wall.
 fn takes_fits(feature: &Feature) -> bool {
     match feature {
         Feature::Hole(h) => {
@@ -473,6 +478,10 @@ fn takes_fits(feature: &Feature) -> bool {
         Feature::SplitJoint(j) => j.shape.takes_fit(j.end) && !j.suppressed,
         // The bore of a printed gear grows by the hole shrink (F-410).
         Feature::Gear(g) => g.bore.is_some() && !g.bought && !g.suppressed,
+        // The tail of a wing goes by the thinnest wall that prints (F-101).
+        Feature::Sketch(s) => {
+            s.entities.iter().any(|e| matches!(e, Entity::Wing(_))) && !s.suppressed
+        }
         _ => false,
     }
 }
@@ -660,19 +669,20 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
-/// One side of shape `id` as the worker takes a line or an arc.
+/// One side of shape `id` as the worker takes a curve.
 fn drawn(id: &str, side: &shape::Side) -> Value {
     let name = match side.name.as_str() {
         "" => id.to_owned(),
         side => format!("{id}.{side}"),
     };
-    match side.curve {
+    match &side.curve {
         Curve::Line { from, to } => {
             json!({ "id": name, "line": { "from_mm": from, "to_mm": to } })
         }
         Curve::Arc { from, through, to } => {
             json!({ "id": name, "arc": { "from_mm": from, "through_mm": through, "to_mm": to } })
         }
+        Curve::Spline(spline) => json!({ "id": name, "spline": spline.to_request() }),
     }
 }
 
@@ -759,6 +769,11 @@ fn outline_json(outline: &lettering::Outline) -> Value {
         })
         .collect();
     json!({ "from_mm": outline.from, "curves": curves })
+}
+
+/// `mm` to the micrometre, as a message shows it.
+fn shown(mm: f64) -> f64 {
+    (mm * 1e3).round() / 1e3
 }
 
 /// `mm` to the nearest nanometre, far below what the kernel tells apart, so
@@ -965,6 +980,7 @@ struct Resolver<'g> {
     fit_uses: Vec<FitUse>,
     /// The snap-fit hooks sized from the target's material, in order.
     arm_uses: Vec<ArmUse>,
+    tail_uses: Vec<TailUse>,
     /// The holes, seats and joints a print can be reported on (F-904).
     fit_points: Vec<FitPoint>,
     /// The features resolved so far that place references and nothing else
@@ -998,6 +1014,7 @@ impl<'g> Resolver<'g> {
             fits,
             fit_uses: Vec::new(),
             arm_uses: Vec::new(),
+            tail_uses: Vec::new(),
             fit_points: Vec::new(),
             standard: BTreeSet::new(),
             pinned,
@@ -1283,8 +1300,8 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// Whether `sketch` has the curve `name`: a line, an arc or a circle by
-    /// its id, or a shape's side by `<shape>.<side>` (Appendix B, 5.1). The
+    /// Whether `sketch` has the curve `name`: a line, an arc, a circle or a
+    /// spline by its id, or a shape's side by `<shape>.<side>` (Appendix B, 5.1). The
     /// largest corner radius leaves out sides the name check cannot know
     /// of; the worker then makes no face of that name.
     fn has_curve(&self, sketch: &Sketch, name: &str) -> Result<(), String> {
@@ -1298,7 +1315,7 @@ impl<'g> Resolver<'g> {
             .find(|e| e.id() == id && !matches!(e, Entity::Point(_)));
         let Some(entity) = entity else {
             return Err(format!(
-                "sketch {:?} has no line, arc, circle or shape {id:?}",
+                "sketch {:?} has no line, arc, circle, spline or shape {id:?}",
                 sketch.id
             ));
         };
@@ -1326,6 +1343,7 @@ impl<'g> Resolver<'g> {
                 let sides = sides.chain(flat.then_some(shape::ROOF_FLAT));
                 ("circle with a roof", sides.map(str::to_owned).collect())
             }
+            Entity::Wing(_) => ("wing", shape::WING_SIDES.map(str::to_owned).into()),
             Entity::Outline(e) if self.outline_sides(&e.outline.interface).is_some() => {
                 let sides = self.outline_sides(&e.outline.interface).unwrap_or_default();
                 ("rectangle", sides.into_iter().map(str::to_owned).collect())
@@ -1334,12 +1352,13 @@ impl<'g> Resolver<'g> {
             | Entity::Arc(_)
             | Entity::Circle(_)
             | Entity::Point(_)
+            | Entity::Spline(_)
             | Entity::Outline(_) => {
                 return match side {
                     None => Ok(()),
                     Some(_) => Err(format!(
                         "{id:?} is one curve, so its face is side[{id}]; only a rectangle, a \
-                         slot or a polygon has sides of its own"
+                         slot, a polygon or a wing has sides of its own"
                     )),
                 };
             }
@@ -1371,7 +1390,7 @@ impl<'g> Resolver<'g> {
                 let sides = self.shape("", "", entity)?.ok()?;
                 match sides.iter().find(|s| s.name == side)?.curve {
                     Curve::Line { from, to } => Some([from, to]),
-                    Curve::Arc { .. } => None,
+                    Curve::Arc { .. } | Curve::Spline(_) => None,
                 }
             }
         }
@@ -2021,7 +2040,18 @@ impl<'g> Resolver<'g> {
                     "entities": self.outline(id, &at, &e.id, laid)?, "seat": seat(&laid.seat),
                 }));
             }
-            // The worker gets a shape as the lines and arcs it is made of.
+            if let Entity::Wing(e) = entity {
+                let field = format!("{field}.wing");
+                let (sides, tail) = self.wing(id, &field, &e.wing)?;
+                entities.extend(sides.iter().map(|side| drawn(&e.id, side)));
+                self.tail_uses.push(TailUse {
+                    feature: id.to_string(),
+                    wing: e.id.clone(),
+                    ..tail
+                });
+                continue;
+            }
+            // The worker gets a shape as the curves it is made of.
             if let Some(sides) = self.shape(id, &field, entity) {
                 entities.extend(sides?.iter().map(|side| drawn(entity.id(), side)));
                 continue;
@@ -2043,9 +2073,15 @@ impl<'g> Resolver<'g> {
                 Entity::Point(e) => json!({ "id": e.id, "point": {
                     "at_mm": self.point(id, &format!("{field}.point.at"), &e.point.at)?,
                 }}),
-                Entity::Rect(_) | Entity::Slot(_) | Entity::Polygon(_) | Entity::Outline(_) => {
-                    continue;
+                Entity::Spline(e) => {
+                    let curve = self.spline(id, &format!("{field}.spline"), e, &f.entities)?;
+                    json!({ "id": e.id, "spline": curve.to_request() })
                 }
+                Entity::Rect(_)
+                | Entity::Slot(_)
+                | Entity::Polygon(_)
+                | Entity::Wing(_)
+                | Entity::Outline(_) => continue,
             });
         }
         if entities.is_empty() {
@@ -2065,7 +2101,15 @@ impl<'g> Resolver<'g> {
         entity: &Entity,
     ) -> Option<Result<Vec<shape::Side>, Error>> {
         match entity {
-            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) | Entity::Outline(_) => None,
+            Entity::Line(_)
+            | Entity::Arc(_)
+            | Entity::Point(_)
+            | Entity::Spline(_)
+            | Entity::Outline(_) => None,
+            Entity::Wing(e) => {
+                let sides = self.wing(id, &format!("{field}.wing"), &e.wing);
+                Some(sides.map(|(sides, _)| sides))
+            }
             Entity::Circle(e) => {
                 let roof = e.circle.roof.as_ref()?;
                 Some(self.roofed(id, &format!("{field}.circle"), &e.circle, roof))
@@ -2225,7 +2269,6 @@ impl<'g> Resolver<'g> {
         shape::rect(place, length, width, radius).map_err(|shape::RadiusTooLarge { largest_mm }| {
             // Read to the micrometre, the largest one rounded down so that
             // it fits as the message gives it.
-            let shown = |mm: f64| (mm * 1e3).round() / 1e3;
             let largest = (largest_mm * 1e3 + 1e-6).floor() / 1e3;
             self.error(
                 id,
@@ -2316,6 +2359,262 @@ impl<'g> Resolver<'g> {
         Ok(shape::polygon(place, sides, across))
     }
 
+    /// A wing's profile as its sides, and its tail, which belongs to no
+    /// feature yet.
+    fn wing(&self, id: &str, field: &str, e: &Wing) -> Result<(Vec<shape::Side>, TailUse), Error> {
+        let at = format!("{field}.naca");
+        let profile = Naca4::of(&e.naca).map_err(|why| {
+            let message = format!("{:?}: {why}", e.naca);
+            self.slip(id, &at, message).because(Why::NotAProfile)
+        })?;
+        let nose = self.place(id, &format!("{field}.leading_edge"), &e.leading_edge)?;
+        let chord = self.positive(id, &format!("{field}.chord"), &e.chord)?;
+        let thickest = profile.thickest_tail() * chord;
+        let wall_mm = match self.fits {
+            Fits::Table { wall_mm, .. } => Some(*wall_mm),
+            Fits::Missing(_) => None,
+        };
+        let thickness_mm = match &e.trailing_edge {
+            // As thick as prints, unless that would make a tail that bulges.
+            None => wall_mm
+                .unwrap_or_default()
+                .max(profile.tail() * chord)
+                .min(thickest),
+            Some(source) => {
+                let at = format!("{field}.trailing_edge");
+                let given = self.positive(id, &at, source)?;
+                if given > thickest + 1e-9 {
+                    let most = ((thickest * 1e3 + 1e-6).floor() / 1e3).to_string();
+                    let message = format!(
+                        "a tail {} mm thick is too thick for a NACA {} with a chord of {} mm; it \
+                         takes {most} mm at most, half the profile's own thickness",
+                        shown(given),
+                        e.naca,
+                        shown(chord),
+                    );
+                    let sources = [source.as_str(), e.chord.as_str()];
+                    let least = "0".to_string();
+                    let refused = self.at_odds(id, &at, &sources, message);
+                    return Err(refused.because(Why::OutOfRange { least, most }));
+                }
+                given
+            }
+        };
+        let place = shape::Place::new(nose, self.shape_angle(id, field, e.angle.as_deref())?);
+        let tail = TailUse {
+            feature: String::new(),
+            wing: String::new(),
+            thickness_mm,
+            given: e.trailing_edge.is_some(),
+            wall_mm,
+        };
+        let sides = shape::wing(place, profile, chord, thickness_mm, e.flipped);
+        // A thick tail on a profile that bows out close to it folds a side
+        // over. No published profile does.
+        let folded = sides.iter().find(|side| match &side.curve {
+            Curve::Spline(curve) => curve.crosses_itself().is_some(),
+            Curve::Line { .. } | Curve::Arc { .. } => false,
+        });
+        if let Some(side) = folded {
+            let (at, mend) = if tail.given {
+                ("trailing_edge", "take a thinner tail")
+            } else {
+                (
+                    "chord",
+                    "take a longer chord or a profile that bows out less",
+                )
+            };
+            let message = format!(
+                "with a tail {} mm thick, the {} side of a NACA {} with a chord of {} mm crosses \
+                 itself; {mend}",
+                shown(thickness_mm),
+                side.name,
+                e.naca,
+                shown(chord),
+            );
+            let sources = e.trailing_edge.as_deref().into_iter().chain([&*e.chord]);
+            let sources: Vec<&str> = sources.collect();
+            return Err(self.at_odds(id, &format!("{field}.{at}"), &sources, message));
+        }
+        Ok((sides, tail))
+    }
+
+    /// A smooth curve through its points. `beside` holds the entities of its
+    /// sketch, for an end that carries on one of them.
+    fn spline(
+        &self,
+        id: &str,
+        field: &str,
+        entity: &SplineEntity,
+        beside: &[Entity],
+    ) -> Result<Spline, Error> {
+        let e = &entity.spline;
+        let at = format!("{field}.points");
+        let mut points = Vec::new();
+        for (i, point) in e.points.iter().enumerate() {
+            points.push(self.place(id, &format!("{at}[{i}]"), point)?);
+        }
+        let sources: Vec<&str> = e.points.iter().flatten().map(String::as_str).collect();
+        let ends = [&e.start_angle, &e.end_angle];
+        let carried = [Smooth::Start, Smooth::End].map(|end| {
+            e.smooth
+                .is_some_and(|smooth| [end, Smooth::Both].contains(&smooth))
+        });
+        if e.closed && (carried != [false; 2] || ends.iter().any(|end| end.is_some())) {
+            let why = "a closed curve has no ends, so it takes no start_angle, end_angle or smooth";
+            return Err(self.slip(id, field, why));
+        }
+        let names = ["start_angle", "end_angle"];
+        let mut ways = [None; 2];
+        for (i, angle) in ends.into_iter().enumerate() {
+            let at = format!("{field}.{}", names[i]);
+            ways[i] = match angle {
+                Some(_) if carried[i] => {
+                    let why = "smooth already says which way the curve runs at this end; give one \
+                               of the two";
+                    return Err(self.slip(id, &at, why));
+                }
+                Some(angle) => {
+                    let deg = self.quantity(id, &at, angle, Dimension::ANGLE)?;
+                    Some(shape::direction(deg))
+                }
+                None => None,
+            };
+        }
+        let least = if e.closed || (ways == [None; 2] && carried == [false; 2]) {
+            3
+        } else {
+            2
+        };
+        if points.len() < least || points.len() > spline::MOST_POINTS {
+            let most = spline::MOST_POINTS;
+            let why = format!(
+                "a smooth curve runs through 3 to {most} points, or through 2 when an end has a \
+                 direction; it has {}",
+                points.len()
+            );
+            return Err(self.slip(id, &at, why));
+        }
+        let round = e.closed.then_some((points.len() - 1, 0));
+        let pairs = (1..points.len()).map(|i| (i - 1, i)).chain(round);
+        for (a, b) in pairs {
+            if spline::same(points[a], points[b]) {
+                let why = if b == 0 {
+                    "its last point is its first; a closed curve comes back by itself, so leave \
+                     the last one out"
+                        .to_string()
+                } else {
+                    format!("points[{a}] and points[{b}] are one place")
+                };
+                return Err(self.at_odds(id, &format!("{at}[{}]", a.max(b)), &sources, why));
+            }
+        }
+        let last = points.len() - 1;
+        for (i, end) in [(0, points[0]), (1, points[last])] {
+            if carried[i] {
+                let way = self.carried_on(id, &format!("{field}.smooth"), entity, beside, end)?;
+                // It leaves its first point as the other curve would go on,
+                // and at its last one it goes on into the other.
+                let sign = if i == 0 { 1.0 } else { -1.0 };
+                ways[i] = Some(way.map(|c| sign * c));
+            }
+        }
+        let curve = if e.closed {
+            Spline::closed(&points)
+        } else {
+            Spline::open(&points, ways)
+        };
+        if let Some((a, b)) = curve.crosses_itself() {
+            let next = |i: usize| (i + 1) % points.len();
+            let why = format!(
+                "the curve crosses or touches itself: between points[{a}] and points[{}] it meets \
+                 the stretch between points[{b}] and points[{}]; list the points in the order the \
+                 curve runs, and put more of them where it turns",
+                next(a),
+                next(b),
+            );
+            return Err(self.at_odds(id, &at, &sources, why));
+        }
+        Ok(curve)
+    }
+
+    /// The way, one long, in which the line or the arc of a sketch that ends
+    /// at `end` would go on there.
+    fn carried_on(
+        &self,
+        id: &str,
+        field: &str,
+        entity: &SplineEntity,
+        beside: &[Entity],
+        end: [f64; 2],
+    ) -> Result<[f64; 2], Error> {
+        let mut found = Vec::new();
+        for (i, other) in beside.iter().enumerate() {
+            let place = |name: &str, point| self.place(id, &format!("entities[{i}].{name}"), point);
+            // Each of its two ends, with the way it would go on there.
+            let ends = match other {
+                Entity::Line(e) => {
+                    let from = place("line.from", &e.line.from)?;
+                    let to = place("line.to", &e.line.to)?;
+                    [
+                        (from, spline::toward(to, from)),
+                        (to, spline::toward(from, to)),
+                    ]
+                }
+                Entity::Arc(e) => {
+                    let from = place("arc.from", &e.arc.from)?;
+                    let through = place("arc.through", &e.arc.through)?;
+                    let to = place("arc.to", &e.arc.to)?;
+                    [
+                        (from, spline::out_of_arc(to, through, from)),
+                        (to, spline::out_of_arc(from, through, to)),
+                    ]
+                }
+                Entity::Spline(e) if e.id != entity.id && !e.spline.closed => {
+                    let [Some(first), Some(last)] =
+                        [e.spline.points.first(), e.spline.points.last()]
+                    else {
+                        continue;
+                    };
+                    let ends = [
+                        place("spline.points", first)?,
+                        place("spline.points", last)?,
+                    ];
+                    if ends.iter().any(|at| spline::same(*at, end)) {
+                        let why = format!(
+                            "it meets the spline {:?} there, and smooth carries on a line or an \
+                             arc; draw both as one spline, or give each its angle at this point",
+                            e.id
+                        );
+                        return Err(self.slip(id, field, why));
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            let here = ends.into_iter().filter(|(at, _)| spline::same(*at, end));
+            found.extend(here.filter_map(|(_, way)| way));
+        }
+        match found.as_slice() {
+            [way] => Ok(*way),
+            ways => Err(self.error(
+                id,
+                field,
+                format!(
+                    "{} at its end at ({}, {}) mm; smooth carries on the one line or arc of this \
+                     sketch that ends there",
+                    if ways.is_empty() {
+                        "no line or arc ends"
+                    } else {
+                        "more than one line or arc ends"
+                    },
+                    shown(end[0]),
+                    shown(end[1]),
+                ),
+            )),
+        }
+    }
+
     fn extrude(&mut self, f: &'g Extrude) -> Result<Value, Error> {
         let id = f.id.as_str();
         self.sketch_ref(id, "profile", &f.profile)?;
@@ -2386,16 +2685,18 @@ impl<'g> Resolver<'g> {
             Entity::Rect(_) => Some(("rectangle", e.id())),
             Entity::Slot(_) => Some(("slot", e.id())),
             Entity::Polygon(_) => Some(("polygon", e.id())),
+            Entity::Wing(_) => Some(("wing", e.id())),
             Entity::Outline(_) => Some(("interface's outline", e.id())),
-            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) => None,
+            Entity::Spline(s) if s.spline.closed => Some(("spline", e.id())),
+            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) | Entity::Spline(_) => None,
         });
         if let Some((what, closed)) = closed {
             return Err(self.error(
                 id,
                 "path",
                 format!(
-                    "path {:?} has {what} {closed:?}, which is closed; a path is open lines and \
-                     arcs",
+                    "path {:?} has {what} {closed:?}, which is closed; a path is open lines, \
+                     arcs and splines",
                     f.path
                 ),
             ));
@@ -2675,11 +2976,12 @@ impl<'g> Resolver<'g> {
         let sides = shape::roofed([0.0, 0.0], d, roof.shape, toward);
         let corner = |side: &shape::Side| {
             let role = if side.name.is_empty() { "wall" } else { "roof" };
-            match side.curve {
+            match &side.curve {
                 Curve::Line { from, .. } => json!({ "at_mm": from, "role": role }),
                 Curve::Arc { from, through, .. } => {
                     json!({ "at_mm": from, "via_mm": through, "role": role })
                 }
+                Curve::Spline(_) => Value::Null,
             }
         };
         Ok(sides.iter().map(corner).collect())
@@ -4351,8 +4653,14 @@ mod tests {
             ("s.end", "a sketch, which makes no faces"),
             ("plate.wall", "an extrude makes start, end and side"),
             ("plate[1].end", "an extrude makes start, end and side"),
-            ("plate.side[mid]", "no line, arc, circle or shape \"mid\""),
-            ("plate.side[z]", "no line, arc, circle or shape \"z\""),
+            (
+                "plate.side[mid]",
+                "no line, arc, circle, spline or shape \"mid\"",
+            ),
+            (
+                "plate.side[z]",
+                "no line, arc, circle, spline or shape \"z\"",
+            ),
         ] {
             let err = request(&graph(with(plate(), on_face(face))), &ok()).unwrap_err();
             let (feature, field, msg) = feature_error(err);
@@ -4653,7 +4961,7 @@ mod tests {
         .unwrap_err();
         let msg = feature_error(err).2;
         assert!(
-            msg.contains("sketch \"l1\" has no line, arc, circle or shape \"c2\""),
+            msg.contains("sketch \"l1\" has no line, arc, circle, spline or shape \"c2\""),
             "{msg}"
         );
 

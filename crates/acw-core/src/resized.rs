@@ -382,7 +382,8 @@ impl<'a> SizedPart<'a> {
             sizes.iter().filter_map(length).collect()
         };
         match entity {
-            Entity::Point(_) => Vec::new(),
+            // A spline has points, and none of them is a size of its own.
+            Entity::Point(_) | Entity::Spline(_) => Vec::new(),
             Entity::Line(_) => {
                 let length = point("from_mm").zip(point("to_mm"));
                 let length = length.map(|([ax, ay], [bx, by])| (bx - ax).hypot(by - ay));
@@ -442,6 +443,14 @@ impl<'a> SizedPart<'a> {
                     "across_corners_mm",
                     e.polygon.across_corners.as_deref(),
                     "s1",
+                ),
+            ]),
+            Entity::Wing(e) => shape(&[
+                ("chord_mm", Some(&e.wing.chord), "trailing"),
+                (
+                    "trailing_edge_mm",
+                    e.wing.trailing_edge.as_deref(),
+                    "trailing",
                 ),
             ]),
             Entity::Outline(e) => match self.outlines.get(&e.outline.interface) {

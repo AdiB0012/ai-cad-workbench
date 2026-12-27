@@ -16,7 +16,7 @@
 //! measurements come from that rebuild (Appendix A, 2.2), except a
 //! sketch's, which the core takes from the sketch itself ([`sketch`]).
 
-use acw_core::fits::{FitUse, Fits};
+use acw_core::fits::{FitUse, Fits, TailUse};
 use acw_core::graph::{SnapEnd, SnapUse};
 use acw_core::{ChangeSet, Intent, ProjectState, standard};
 use acw_rules::snap;
@@ -123,6 +123,48 @@ pub(crate) fn uncalibrated(part: &str, feature: &str, fit: &FitUse) -> Warning {
             fit.target,
             fit.why_open()
         ))
+}
+
+/// `TRAILING_EDGE_THIN` for each wing in the sketch `id` whose tail is thinner
+/// than the thinnest wall the part's target prints (F-101), as it is after
+/// `change`: a given one, or that of a wing too small for a thicker one.
+pub(crate) fn tail_warnings(
+    model: &ProjectState,
+    part: &str,
+    id: &str,
+    change: &ChangeSet,
+) -> Vec<Warning> {
+    let mut after = model.clone();
+    if after.apply(change).is_err() {
+        return Vec::new();
+    }
+    let values = after.params().evaluate();
+    let Ok(Some(build)) = acw_core::rebuild::part_build(&after, part, &values) else {
+        return Vec::new();
+    };
+    let thin = build.tails.iter().filter(|tail| tail.feature == id);
+    let warning = |tail: &TailUse| {
+        let wall = tail.too_thin_for()?;
+        let mend = if tail.given {
+            "leave trailing_edge_mm out to get that"
+        } else {
+            "the profile has no room for more; take a longer chord or a thicker profile"
+        };
+        let shown = |mm: f64| (mm * 1e3).round() / 1e3;
+        Some(
+            Warning::new("TRAILING_EDGE_THIN")
+                .in_part(part)
+                .at_feature(id)
+                .saying(format!(
+                    "the tail of wing {:?} is {} mm thick, and the thinnest wall that prints is \
+                     {} mm: {mend}",
+                    tail.wing,
+                    shown(tail.thickness_mm),
+                    shown(wall),
+                )),
+        )
+    };
+    thin.filter_map(warning).collect()
 }
 
 /// `add_pattern@1`: as [`feature`], and the number of copies, from the
@@ -509,6 +551,8 @@ pub fn add_sketch(
             ..Outcome::default()
         },
     };
+    let tails = tail_warnings(model, &added.part, &added.id, &added.change);
+    outcome.warnings.extend(tails);
     outcome.change = serde_json::to_value(&added.change).ok();
     outcome.affected = vec![added.part];
     Ok(outcome)
@@ -587,14 +631,17 @@ pub fn edit_sketch(
             record(part, id, intent.as_str(), ctx),
         );
     }
-    Ok(rebuilt(
+    let tails = tail_warnings(model, part, id, &change);
+    let mut outcome = rebuilt(
         Added {
             part: part.to_string(),
             id: id.to_string(),
             change,
         },
         true,
-    ))
+    );
+    outcome.warnings.extend(tails);
+    Ok(outcome)
 }
 
 /// The outcome of a change whose measurements the rebuild gives. With

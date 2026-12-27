@@ -107,6 +107,7 @@ from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.flat import plane_of
+from acw_geometry.freeform import area_of, volume_of, with_spline_sides
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.imported import ORIGINS, UP, Import, Stands, Unreadable
 from acw_geometry.kept import KEPT, keys
@@ -535,9 +536,7 @@ ON_AXIS_MM = 1e-7
 
 
 def _volume(shape: TopoDS_Shape) -> float:
-    props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, props)
-    return float(props.Mass())
+    return float(volume_of(shape).Mass())
 
 
 # Surface kinds as the reference report names them.
@@ -777,7 +776,7 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
             made = listed(prism.Generated(edge))
             if made:
                 names.add(f"{fid}.side[{eid}]", made)
-    tool = _compound(solids)
+    tool, names = with_spline_sides(_compound(solids), names)
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 
@@ -949,7 +948,7 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
             kept = bound(faces_of(made), present)
             if kept:
                 names.add(f"{fid}.side[{eid}]", kept)
-    tool = _compound(solids)
+    tool, names = with_spline_sides(_compound(solids), names)
     _check(tool, fid)
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
@@ -1079,7 +1078,7 @@ def do_sweep(replay: Replay, f: dict[str, Any]) -> None:
         names.add(f"{fid}.start", [builder.FirstShape()])
         names.add(f"{fid}.end", [builder.LastShape()])
         _name_sides(names, fid, builder, prof)
-    tool = _compound(solids)
+    tool, names = with_spline_sides(_compound(solids), names)
     _check(tool, fid)
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
@@ -3456,10 +3455,7 @@ def measure(shape: TopoDS_Shape) -> dict[str, Any]:
     the mass estimate needs (F-600): the centre and the inertia of the
     volume, and of the surface, each for a density of 1. The core weighs
     them with the material's density, the walls and the infill."""
-    volume = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, volume)
-    area = GProp_GProps()
-    BRepGProp.SurfaceProperties_s(shape, area)
+    volume, area = volume_of(shape), area_of(shape)
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, box, False, False)
     low, high = box.CornerMin(), box.CornerMax()

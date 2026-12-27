@@ -67,8 +67,8 @@ export function fieldPlace(path: string): string {
   const field = path.replace(/^set\./, '');
   const placed = layoutPlace(field);
   if (placed !== null) return placed;
-  const point = /^at\[(\d+)\]\./.exec(field)?.[1];
-  const along = /(?:^|\.)(?:at|centre|from|to|through)(?:_mm)?\[([012])\]$/.exec(field)?.[1];
+  const point = /^at\[(\d+)\]\.|\.points(?:_mm)?\[(\d+)\]/.exec(field)?.slice(1).find((n) => n !== undefined);
+  const along = /(?:^|\.)(?:(?:at|centre|from|to|through|leading_edge)(?:_mm)?|points(?:_mm)?\[\d+\])\[([012])\]$/.exec(field)?.[1];
   const name = fieldLabel(field) + (point === undefined ? '' : ` ${Number(point) + 1}`);
   return along === undefined ? name : `${name}, ${['X', 'Y', 'Z'][Number(along)]}`;
 }
@@ -159,6 +159,21 @@ function shape(kind: string, of: Record<string, InputValue>, part: string): stri
         ...more('across_corners_mm', 'property.shape.acrossCorners'),
         t('property.shape.centre', { at: at('centre_mm') }),
         ...more('angle_deg', 'property.shape.turned'),
+      );
+    case 'spline': {
+      const points = Array.isArray(of.points_mm) ? of.points_mm : [];
+      const count = { count: String(points.length) };
+      if (of.closed === true) return t('property.shape.splineClosed', count);
+      const ends = { from: describeOne('at_mm', points[0] ?? null, part), to: describeOne('at_mm', points.at(-1) ?? null, part) };
+      return text(t('property.shape.spline', count), t('property.shape.ends', ends), ...(of.smooth === undefined ? [] : [t(`property.shape.smooth.${of.smooth as 'start' | 'end' | 'both'}`)]));
+    }
+    case 'wing':
+      return text(
+        t('property.shape.wing', { naca: String(of.naca), chord: size('chord_mm') }),
+        t('property.shape.nose', { at: at('leading_edge_mm') }),
+        ...more('angle_deg', 'property.shape.turned'),
+        ...(of.flipped === true ? [t('property.shape.flipped')] : []),
+        ...more('trailing_edge_mm', 'property.shape.tail'),
       );
     default:
       return null;

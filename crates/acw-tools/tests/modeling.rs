@@ -804,9 +804,9 @@ fn sketched_plate_on(geometry: Box<dyn Geometry + Send>) -> CommandPath {
     path
 }
 
-/// [`sketched_plate`] on a project made for PLA on a P1S, its default
-/// target (F-800), so holes by kind have a fit table (F-503).
-fn sketched_plate_for_pla() -> CommandPath {
+/// [`project`] made for PLA on a P1S, its default target (F-800), so holes by
+/// kind have a fit table (F-503).
+fn project_for_pla() -> CommandPath {
     let mut model = state();
     let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     let user = Context::user();
@@ -814,12 +814,17 @@ fn sketched_plate_for_pla() -> CommandPath {
     let outcome = CoreExecutor.run(checked.call(), &user, &model).unwrap();
     let change: ChangeSet = serde_json::from_value(outcome.change.unwrap()).unwrap();
     model.apply(&change).unwrap();
-    let mut path = CommandPath::new(
+    CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
         Box::new(Kernel::default()),
         Transactions::new(model, 1),
-    );
+    )
+}
+
+/// [`sketched_plate`] in [`project_for_pla`].
+fn sketched_plate_for_pla() -> CommandPath {
+    let mut path = project_for_pla();
     assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
     assert!(
         hand(
@@ -879,6 +884,125 @@ fn edit_sketch_changes_entities_by_id() {
         entity_ids(&path),
         ["e_front", "e_right", "e_back", "e_left"]
     );
+}
+
+/// F-101: a wing is one entity, by the name of its profile and its sizes. A
+/// tail too thin to print is taken with a warning.
+#[test]
+fn a_wing_is_one_entity_by_its_name_and_sizes() {
+    let mut path = project_for_pla();
+    let wing = |patch: Value| {
+        let mut wing = json!({ "naca": "6412", "leading_edge_mm": [0, 0], "chord_mm": 45,
+                               "angle_deg": -8 });
+        let patch = patch.as_object().unwrap().clone();
+        wing.as_object_mut().unwrap().extend(patch);
+        json!({ "id": "w", "wing": wing })
+    };
+    let sketch = json!({
+        "part": "plate", "id": "profile", "intent": "The front wing's profile",
+        "on": { "plane": "YZ" }, "entities": [wing(json!({}))]
+    });
+    let added = hand(&mut path, "add_sketch", sketch);
+    assert!(added.ok, "{added:?}");
+    assert!(added.warnings.is_empty(), "{added:?}");
+    assert_eq!(added.measure["closed_loops"], json!(1));
+    // The published profile holds 0.0822 of the chord squared, and the
+    // thicker tail adds a little.
+    let share = added.measure["area_mm2"].as_f64().unwrap() / (45.0 * 45.0);
+    assert!((0.082..0.092).contains(&share), "{share}");
+    assert_eq!(
+        features(&path, "plate")[0]["entities"][0],
+        json!({ "id": "w", "wing": { "naca": "6412", "leading_edge": ["0 mm", "0 mm"],
+                "chord": "45 mm", "angle": "-8 deg" } })
+    );
+    let made = hand(
+        &mut path,
+        "add_extrude",
+        extrude("wing", "profile", json!(230), "new"),
+    );
+    let names = made.measure["faces_made"].as_array().unwrap();
+    for face in [
+        "wing.side[w.upper]",
+        "wing.side[w.lower]",
+        "wing.side[w.trailing]",
+    ] {
+        assert!(names.contains(&json!(face)), "{face} is not in {names:?}");
+    }
+
+    let thin = |answer: &Envelope| {
+        assert!(answer.ok, "{answer:?}");
+        let mut warnings = answer.warnings.iter();
+        let found = warnings.find(|w| w.code == "TRAILING_EDGE_THIN");
+        found.map(|w| (w.feature.clone().unwrap(), w.message.clone().unwrap()))
+    };
+    let edit = |patch: Value| {
+        json!({ "part": "plate", "id": "profile", "intent": "Another wing",
+                "upsert": [wing(patch)] })
+    };
+    let edited = hand(
+        &mut path,
+        "edit_sketch",
+        edit(json!({ "trailing_edge_mm": 0.5 })),
+    );
+    let (feature, said) = thin(&edited).unwrap();
+    assert_eq!(feature, "profile");
+    assert!(
+        said.contains("0.5 mm") && said.contains("0.84 mm"),
+        "{said}"
+    );
+    assert!(said.contains("leave trailing_edge_mm out"), "{said}");
+    let edited = hand(&mut path, "edit_sketch", edit(json!({ "chord_mm": 10 })));
+    let (_, said) = thin(&edited).unwrap();
+    assert!(
+        said.contains("0.6 mm") && said.contains("longer chord"),
+        "{said}"
+    );
+    let set = json!({ "part": "plate", "id": "profile",
+                      "set": { "entities": [wing(json!({ "trailing_edge_mm": 0.4 }))] } });
+    assert!(thin(&hand(&mut path, "set_feature", set)).is_some());
+    let set = json!({ "part": "plate", "id": "profile", "set": { "entities": [wing(json!({}))] } });
+    assert_eq!(thin(&hand(&mut path, "set_feature", set)), None);
+}
+
+/// F-101, F-102: a smooth curve goes through points that parameters may
+/// give, and carries on the line it leaves.
+#[test]
+fn a_smooth_curve_goes_through_its_points() {
+    let mut path = project(Box::new(Kernel::default()));
+    let line = |id: &str, from: Value, to: Value| json!({ "id": id, "line": { "from_mm": from, "to_mm": to } });
+    let sketch = json!({
+        "part": "plate", "id": "outline", "intent": "A plate with a round shoulder",
+        "on": { "plane": "XY" },
+        "entities": [
+            line("floor", json!([0, 0]), json!([30, 0])),
+            line("side", json!([30, 0]), json!([30, 10])),
+            { "id": "back", "spline": {
+                "points_mm": [[30, 10], [20, { "expr": "t * 4" }], [0, 20]],
+                "smooth": "start", "end_angle_deg": 180 } },
+            line("nose", json!([0, 20]), json!([0, 0]))
+        ]
+    });
+    let added = hand(&mut path, "add_sketch", sketch);
+    assert!(added.ok, "{added:?}");
+    assert_eq!(added.measure["closed_loops"], json!(1));
+    assert_eq!(
+        features(&path, "plate")[0]["entities"][2],
+        json!({ "id": "back", "spline": {
+            "points": [["30 mm", "10 mm"], ["20 mm", "t * 4"], ["0 mm", "20 mm"]],
+            "smooth": "start", "end_angle": "180 deg" } })
+    );
+    let plate = extrude("plate", "outline", json!(4), "new");
+    let made = hand(&mut path, "add_extrude", plate);
+    let names = made.measure["faces_made"].as_array().unwrap();
+    assert!(names.contains(&json!("plate.side[back]")), "{names:?}");
+    // The point moves with its parameter, also under another name.
+    let set = hand(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "t", "value": "4.5 mm" }),
+    );
+    assert!(set.ok, "{set:?}");
+    assert_eq!(set.measure["used_by"], json!(["plate/outline"]));
 }
 
 /// F-101: a rectangle, a slot and a polygon are one entity each, by their
