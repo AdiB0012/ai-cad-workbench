@@ -32,6 +32,10 @@ use crate::error::{ErrorCode, ToolError};
 /// that a change asks for waits for them.
 const BATCH: usize = 8;
 
+/// After how many questions that came to nothing, each asked alone, no more
+/// are asked for one caller.
+const GIVES_UP: usize = 8;
+
 /// The ways of the project that a part may go: up first, since most parts
 /// are put in from above.
 const COMMON: [[f64; 3]; 6] = [
@@ -177,6 +181,30 @@ pub(super) struct ApartQuestion {
 
 type Corners = ([f64; 3], [f64; 3]);
 
+/// Why the worker did not answer, for one caller: the gate keeps nothing of
+/// it.
+#[derive(Default)]
+struct Trouble {
+    /// By the question's key.
+    of: BTreeMap<String, ToolError>,
+    /// For every other question, once [`GIVES_UP`] of them failed: the worker
+    /// is gone, or the user pressed Stop, and the rest would fail alike.
+    rest: Option<ToolError>,
+}
+
+impl Trouble {
+    fn with(&mut self, key: &str, err: ToolError) {
+        if self.of.len() + 1 >= GIVES_UP {
+            self.rest = Some(err.clone());
+        }
+        self.of.insert(key.to_string(), err);
+    }
+
+    fn at(&self, key: &str) -> Option<&ToolError> {
+        self.of.get(key).or(self.rest.as_ref())
+    }
+}
+
 /// One thing in a part.
 struct Thing {
     /// Which bought part it is, or which body.
@@ -214,7 +242,58 @@ impl Gate {
         state: &ProjectState,
         left_out: &BTreeSet<String>,
     ) -> AssemblyOrder {
-        self.look_apart(state, left_out).order.clone()
+        self.look_apart(state, left_out, &Trouble::default())
+            .order
+            .clone()
+    }
+
+    /// [`Gate::assembly_order`] with everything looked at that can be: what
+    /// is not kept is worked out now, the collisions first. What the worker
+    /// had trouble with, or the user's Stop cut short, is named under
+    /// `not_looked_at` for this caller alone: whoever asks next asks again.
+    /// Where it kept the whole from being looked at, the order still `waits`.
+    pub fn taken_apart(&mut self, state: &ProjectState) -> AssemblyOrder {
+        let clearance_mm = state.clearance_mm();
+        let compared = self.collisions(state, clearance_mm, None, true);
+        // A rebuild that came to nothing just now is not waited for.
+        let left_out = self
+            .collisions(state, clearance_mm, None, false)
+            .waiting_parts;
+        let mut trouble = Trouble::default();
+        let looked = loop {
+            let looked = self.look_apart(state, &left_out, &trouble);
+            let Some((_, question, call)) = self.next_asks(&looked) else {
+                break looked;
+            };
+            let answer = self.geometry.apart(&call);
+            // What failed for several is asked again one by one.
+            if let Err(err) = self.keep_apart(&question, answer, false)
+                && let [key] = question.keys.as_slice()
+            {
+                trouble.with(key, err);
+            }
+        };
+        let mut order = looked.order.clone();
+        if order.waits {
+            // Two places that nobody could compare hold up the whole.
+            let why = (compared.not_compared.last())
+                .map(|one| format!("{}: {}", one.places.join(" and "), one.message));
+            order.not_looked_at = vec![NotCompared {
+                places: state.placements().map(|(at, _)| at.to_string()).collect(),
+                message: why.unwrap_or_else(|| "the parts could not be compared".into()),
+            }];
+            return order;
+        }
+        let of_left_out = |place: &String| {
+            let at = state.placement(place);
+            at.is_some_and(|at| order.left_out.contains(&at.part))
+        };
+        let missed: Vec<NotCompared> = (compared.not_compared.into_iter())
+            .filter(|one| one.places.iter().any(of_left_out))
+            .filter(|one| !order.not_looked_at.contains(one))
+            .collect();
+        order.not_looked_at.extend(missed);
+        order
     }
 
     /// What the worker is to be asked next about it. None when nothing is
@@ -224,7 +303,14 @@ impl Gate {
         state: &ProjectState,
         left_out: &BTreeSet<String>,
     ) -> Option<super::Question> {
-        let looked = self.look_apart(state, left_out);
+        let looked = self.look_apart(state, left_out, &Trouble::default());
+        let (part, question, call) = self.next_asks(&looked)?;
+        Some(super::Question::apart(&part, question, call))
+    }
+
+    /// The next questions that are open in `looked`, with the part the first
+    /// is about, and the call that asks them.
+    fn next_asks(&self, looked: &Looked) -> Option<(String, ApartQuestion, Value)> {
         let batch = (self.apart.answers).batch(&looked.open, |ask| ask.key.as_str(), BATCH);
         let first = batch.first()?;
         let mut parts = Map::new();
@@ -256,11 +342,8 @@ impl Gate {
             keys: batch.iter().map(|ask| ask.key.clone()).collect(),
             along: batch.iter().map(|ask| ask.along.is_some()).collect(),
         };
-        Some(super::Question::apart(
-            &looked.calls.get(&first.a)?.0,
-            question,
-            json!({ "parts": parts, "asks": asks }),
-        ))
+        let part = looked.calls.get(&first.a)?.0.clone();
+        Some((part, question, json!({ "parts": parts, "asks": asks })))
     }
 
     /// Asks the gate's own worker what [`Gate::assembly_question`] asks, and
@@ -289,15 +372,33 @@ impl Gate {
         question: &ApartQuestion,
         answer: Result<Value, ToolError>,
     ) -> Result<(), ToolError> {
+        self.keep_apart(question, answer, true)
+    }
+
+    /// Keeps the worker's answer to `question`
+    /// ([`super::answers::Answers::keep`]).
+    fn keep_apart(
+        &mut self,
+        question: &ApartQuestion,
+        answer: Result<Value, ToolError>,
+        keep_trouble: bool,
+    ) -> Result<(), ToolError> {
         let seen = answer.and_then(|answer| {
             apart::read(&answer, &question.along)
                 .map_err(|err| ToolError::new(ErrorCode::WorkerCrashed, err.to_string()))
         });
         self.apart.told += 1;
-        self.apart.answers.keep(&question.keys, seen, true)
+        self.apart.answers.keep(&question.keys, seen, keep_trouble)
     }
 
-    fn look_apart(&mut self, state: &ProjectState, left_out: &BTreeSet<String>) -> Arc<Looked> {
+    /// Takes the assembly apart as far as the answers go. What the worker
+    /// had `trouble` with is not asked again.
+    fn look_apart(
+        &mut self,
+        state: &ProjectState,
+        left_out: &BTreeSet<String>,
+        trouble: &Trouble,
+    ) -> Arc<Looked> {
         let collisions = self.collisions(state, state.clearance_mm(), None, false);
         let wanted = self.wanted_pairs(state, None, None, Run::Kept);
         let not_looked_at = wanted.not_compared;
@@ -323,7 +424,16 @@ impl Gate {
             .iter()
             .map(|(a, b)| json!([[a.place, a.item, a.body], [b.place, b.item, b.body]]))
             .collect();
-        let key = json!([stands, apart, not_looked_at, wanted.waiting_parts]).to_string();
+        let failed: Vec<&String> = trouble.of.keys().collect();
+        let key = json!([
+            stands,
+            apart,
+            not_looked_at,
+            wanted.waiting_parts,
+            failed,
+            trouble.rest.is_some()
+        ])
+        .to_string();
         if let Some((of, told, looked)) = &self.apart.last
             && *of == key
             && *told == self.apart.told
@@ -333,7 +443,8 @@ impl Gate {
         let taken: BTreeMap<&str, Taken> = (wanted.solids.iter())
             .map(|(digest, solid)| (digest.as_str(), Taken::of(solid)))
             .collect();
-        let mut look = Look::at(&wanted.standing, &taken, &overlaps, &mut self.apart.answers);
+        let answers = &mut self.apart.answers;
+        let mut look = Look::at(&wanted.standing, &taken, &overlaps, answers, trouble);
         let places = look.places();
         let items = look.items();
         let out = apart::take_apart(&items, &places, COMMON.len(), &mut look);
@@ -595,6 +706,7 @@ struct Look<'a> {
     /// Two things that are in each other already.
     overlaps: BTreeSet<(usize, usize)>,
     answers: &'a mut Answers<Seen>,
+    trouble: &'a Trouble,
     open: Vec<Ask>,
     /// The key of every question this took, open or not.
     asked: BTreeSet<String>,
@@ -608,6 +720,7 @@ impl<'a> Look<'a> {
         taken: &'a BTreeMap<&str, Taken>,
         overlaps: &[(&Side, &Side)],
         answers: &'a mut Answers<Seen>,
+        trouble: &'a Trouble,
     ) -> Self {
         let taken: Vec<&Taken> = (standing.iter())
             .filter_map(|at| taken.get(at.solid.as_str()))
@@ -625,6 +738,7 @@ impl<'a> Look<'a> {
             ways: COMMON.to_vec(),
             overlaps: BTreeSet::new(),
             answers,
+            trouble,
             open: Vec::new(),
             asked: BTreeSet::new(),
             failed: BTreeMap::new(),
@@ -784,8 +898,12 @@ impl<'a> Look<'a> {
         self.asked.insert(ask.key.clone());
         let said = match self.answers.get(&ask.key) {
             None => {
-                self.open.push(ask);
-                return None;
+                let Some(err) = self.trouble.at(&ask.key) else {
+                    self.open.push(ask);
+                    return None;
+                };
+                self.failed.insert((p, q), err.message.clone());
+                None
             }
             Some(Ok(seen)) => {
                 if let Some(why) = seen.failed() {

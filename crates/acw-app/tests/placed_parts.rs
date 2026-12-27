@@ -5,6 +5,8 @@
 //! of its section view, on one part and between two (ACW-152, F-109). And two
 //! parts that share an interface: their holes and outlines meet on the real
 //! shapes, before and after what they hang on changes (ACW-121, F-118, AC-19).
+//! And a car with three mistakes that nobody could put together: what the
+//! window shows of them (ACW-159), and what the assistant is told (ACW-232).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -18,8 +20,11 @@
 mod window;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_gateway::testing::{Script, Scripted};
+use acw_gateway::{ChatRequest, Part, Provider};
 use serde_json::{Value, json};
 use window::Run;
 
@@ -30,15 +35,20 @@ const PATIENCE: Duration = Duration::from_secs(180);
 /// of them moved (ACW-107, "Done when").
 const AGAIN: Duration = Duration::from_secs(1);
 
-/// The app without a model.
+/// The app with a project that has a skeleton.
 struct Assembly {
     run: Run,
 }
 
 impl Assembly {
+    /// Without a model.
     fn new(dir: &Path) -> Self {
+        Self::with(dir, None)
+    }
+
+    fn with(dir: &Path, model: Option<Arc<dyn Provider>>) -> Self {
         let assembly = Self {
-            run: window::start(dir, None),
+            run: window::start(dir, model),
         };
         assembly.edit(
             "set_skeleton",
@@ -372,6 +382,131 @@ fn three_mistakes_in_a_car_are_found_and_no_others() {
     let undo = json!({ "based_on": revision });
     car.run.invoke("edit_undo", undo).unwrap();
     assert_eq!(stuck(&car.put_together()), [insert, screw, motor]);
+    car.run.stop();
+}
+
+/// The text and the tool results of the last message of `request`.
+fn heard(request: &ChatRequest) -> Vec<&str> {
+    let parts = &request.messages.last().unwrap().parts;
+    let said = parts.iter().filter_map(|part| match part {
+        Part::Text(text) => Some(text.as_str()),
+        Part::ToolResult(result) => Some(result.content.as_str()),
+        _ => None,
+    });
+    said.collect()
+}
+
+/// ACW-232, "Done when": asked whether the car can be put together, the
+/// assistant reads the three planted mistakes and no other, and after a build
+/// that puts the tray over the screw that holds it, it reads which screw that
+/// is before its last message.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_assistant_is_told_which_screw_no_key_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(Scripted::new("scripted model", []));
+    let car = Assembly::with(dir.path(), Some(model.clone()));
+    car_with_mistakes(&car);
+    car.put_together();
+    let waits_for = |what: &Value| {
+        let began = Instant::now();
+        loop {
+            let chat = car.run.slices()["chat"].clone();
+            if chat["turn"].is_null() && chat["waiting"] == *what {
+                break chat;
+            }
+            assert!(began.elapsed() < PATIENCE, "{chat}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    model.push(Script::reply(&["Let me look."]).calling("check_collisions", json!({})));
+    model.push(Script::reply(&["No: three things cannot be put in."]));
+    let ask = json!({ "text": "Can the car be put together?" });
+    car.run.invoke("chat_send", ask).unwrap();
+    waits_for(&Value::Null);
+    let asked = model.requests();
+    assert_eq!(asked.len(), 2);
+    // The summary the turn starts with says so already.
+    let summary = heard(&asked[0]).concat();
+    assert_eq!(summary.matches("CANNOT_BE_PUT_IN").count(), 3, "{summary}");
+    let answer: Value = serde_json::from_str(heard(&asked[1])[0]).unwrap();
+    let told = &answer["measure"];
+    let what = |part: &str, item: &str| json!({ "place": part, "part": part, "item": item });
+    let by = |part: &str| json!([{ "place": part, "part": part }]);
+    let found = told["stuck"].as_array().unwrap();
+    assert_eq!(told["stuck_count"], 3, "{told}");
+    let sides: Vec<[&Value; 3]> = (found.iter())
+        .map(|one| [&one["kind"], &one["what"], &one["by"]])
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            [
+                &json!("insert"),
+                &what("bracket", "insert[a]"),
+                &by("bracket")
+            ],
+            [&json!("screw"), &what("clamp", "screw[a]"), &by("tray")],
+            [
+                &json!("part"),
+                &json!({ "place": "motor", "part": "motor" }),
+                &by("pod")
+            ],
+        ],
+        "{told}"
+    );
+    let free = found[1]["free_mm"].as_f64().unwrap();
+    assert!((free - 13.35).abs() < 0.01, "{told}");
+    assert_eq!(told["finding_count"], 0, "{told}");
+    assert_eq!(told["not_looked_at_count"], 0, "{told}");
+
+    // The user moves the tray away, and the assistant puts it back.
+    car.place("tray", "tray", [30.0, 0.0, 6.0], [0.0; 3]);
+    let home = json!({ "part": "tray", "place": "tray", "on": { "skeleton": "middle" },
+                       "offset_mm": [0, 0, 6] });
+    let plan = json!({
+        "summary": "The tray under its clamp", "steps": ["Move the tray"],
+        "assertions": [{ "id": "there", "kind": "position", "part": "tray", "axis": "X",
+                         "min_mm": 39, "max_mm": 41 }]
+    });
+    model.push(Script::reply(&["The plan."]).calling("submit_plan", plan));
+    model.push(Script::reply(&["Moving it."]).calling("place_part", home));
+    model.push(Script::reply(&["Moved."]));
+    model.push(Script::reply(&[
+        "Moved. No key reaches the clamp's screw a: the tray is over it.",
+    ]));
+    let ask = json!({ "text": "Put the tray under its clamp." });
+    car.run.invoke("chat_send", ask).unwrap();
+    let planned = waits_for(&json!("approval"));
+    let reply = &planned["plans"][0]["reply"];
+    let yes = json!({ "plan": reply, "edited": null });
+    car.run.invoke("chat_approve", yes).unwrap();
+    let built = waits_for(&json!("review"));
+    let checks = built["plans"][0]["verdict"]["checks"].as_array().unwrap();
+    let order = checks.iter().find(|c| c["id"] == "assembly.order").unwrap();
+    assert_eq!(order["status"], "warned", "{order}");
+    let why = "no key reaches screw[a] in clamp: tray is in the way after 13.35 mm, and the key \
+               needs ";
+    let detail = order["detail"].as_str().unwrap();
+    assert!(detail.starts_with(why), "{detail}");
+    // It was told of the one its build brought about, and of no other.
+    assert!(
+        !detail.contains("bracket") && !detail.contains("motor"),
+        "{detail}"
+    );
+    let asked = model.requests();
+    assert_eq!(asked.len(), 6, "one reply more, for the warning");
+    let verify = heard(&asked[5]).concat();
+    assert!(
+        verify.contains(&format!("assembly.order: warning ({detail})")),
+        "{verify}"
+    );
+    let last = built["messages"].as_array().unwrap().last().unwrap();
+    assert!(
+        last["text"].as_str().unwrap().contains("No key reaches"),
+        "{last}"
+    );
     car.run.stop();
 }
 

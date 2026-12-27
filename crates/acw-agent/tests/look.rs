@@ -1,5 +1,5 @@
 //! The assistant looks at pictures of what it built before it says done
-//! (F-206, ACW-110).
+//! (F-206, ACW-110), and hears what Verify only warns of (F-112, ACW-232).
 
 #![allow(clippy::unwrap_used)]
 
@@ -134,14 +134,28 @@ impl Host for App {
     }
 }
 
+/// What Verify says of the screw that no key reaches.
+const STUCK: &str = "no key reaches screw[a] in clamp: tray is in the way after 13.35 mm, and \
+                     the key needs 52 mm";
+
+/// The plate is as thick as planned or not. A build that is only warned of
+/// something has it thick enough, and a screw that no key reaches.
 fn verdict(status: Status) -> Verdict {
+    let warned = status == Status::Warned;
+    let thick = Check {
+        id: "thick".into(),
+        status: if warned { Status::Passed } else { status },
+        measured_mm: Some(4.5),
+        detail: None,
+    };
+    let order = warned.then(|| Check {
+        id: "assembly.order".into(),
+        status,
+        measured_mm: None,
+        detail: Some(STUCK.into()),
+    });
     Verdict {
-        checks: vec![Check {
-            id: "thick".into(),
-            status,
-            measured_mm: Some(4.5),
-            detail: None,
-        }],
+        checks: std::iter::once(thick).chain(order).collect(),
     }
 }
 
@@ -645,4 +659,116 @@ fn the_file_keeps_that_the_model_looked_and_no_picture() {
     assert!(old.reply(step("rib")));
     let line = old.chat.unsaved_step(AT).unwrap();
     assert!(!line.contains("looked") && !line.contains("taken_back"));
+}
+
+/// How many of the checks on the build's card only warn.
+fn warnings(build: &Build) -> usize {
+    let verdict = build.card().verdict.as_ref().unwrap();
+    verdict.count(Status::Warned)
+}
+
+/// The words of Verify's that ask the model to say what stays.
+const SAY_SO: &str = "Your last message tells the user of each warning that stays";
+
+/// A build with nobody to look at it, so that a warning is all the model hears.
+fn blind(verdicts: &[Status]) -> Build {
+    let mut build = Build::start_with(App::new(verdicts), |chat| chat.set_looks(false));
+    assert!(build.reply(step("rib")));
+    build
+}
+
+/// Done when (b) of ACW-232: the model's last message comes after it read
+/// which screw is stuck.
+#[test]
+fn a_warning_goes_back_once_so_that_the_last_message_says_so() {
+    let mut build = blind(&[Status::Warned]);
+    assert!(build.reply(done()), "the turn goes on with the warning");
+    let text = last_text(&build.request);
+    assert!(
+        text.contains(&format!("assembly.order: warning ({STUCK})")),
+        "{text}"
+    );
+    assert!(text.contains("1 of 2 hold."), "{text}");
+    assert!(text.contains(SAY_SO), "{text}");
+    assert!(!text.contains("Fix what failed"), "{text}");
+
+    // It leaves the build as it is: nothing is measured again.
+    assert!(!build.reply(replied(
+        "Built. No key reaches screw a: the tray is over it.",
+        &[]
+    )));
+    build.waits_with(1, None);
+    assert_eq!((build.app.measured, warnings(&build)), (1, 1));
+    assert_eq!(build.card().rounds, 1);
+}
+
+/// With pictures it reads of both at once, and that is one reply more, not
+/// two.
+#[test]
+fn a_warning_comes_with_the_pictures_where_there_are_some() {
+    let mut build = Build::start(App::new(&[Status::Warned]));
+    assert!(build.reply(step("rib")));
+    assert!(build.reply(done()));
+    assert_eq!(pictures(&build.request), 5);
+    let text = last_text(&build.request);
+    assert!(text.contains(STUCK) && text.contains(SAY_SO), "{text}");
+    assert!(!build.reply(done()));
+    build.waits_with(1, Some(true));
+    assert_eq!(warnings(&build), 1);
+}
+
+#[test]
+fn a_warning_that_the_model_mends_is_measured_again() {
+    let mut build = blind(&[Status::Warned, Status::Passed]);
+    assert!(build.reply(done()));
+    assert!(build.reply(step("a shorter tray")));
+    assert!(!build.reply(done()));
+    build.waits_with(2, None);
+    assert_eq!((build.app.measured, warnings(&build)), (2, 0));
+
+    // It tries, and the screw stays stuck: it hears so once more, and then the
+    // user decides.
+    let mut build = blind(&[Status::Warned; 3]);
+    for n in 0..2 {
+        assert!(build.reply(done()), "{n}");
+        assert!(last_text(&build.request).contains(SAY_SO), "{n}");
+        assert!(build.reply(step("another try")));
+    }
+    assert!(!build.reply(done()));
+    build.waits_with(3, None);
+    assert_eq!((build.app.measured, warnings(&build)), (3, 1));
+    assert!(build.app.went_back.is_empty());
+}
+
+/// AD-18: what Verify passed is not lost to a repair of a warning either.
+#[test]
+fn a_repair_of_a_warning_that_fails_a_check_is_taken_back() {
+    let failed = [Status::Failed; 3];
+    let mut build = blind(&[&[Status::Warned], &failed[..]].concat());
+    assert!(build.reply(done()));
+    assert!(build.reply(step("a worse rib")));
+    // The warning allows one more round, as a look does.
+    for _ in 0..2 {
+        assert!(build.reply(done()));
+        assert!(last_text(&build.request).contains("Fix what failed"));
+    }
+    assert!(!build.reply(done()));
+    build.waits_with(1, None);
+    assert_eq!(
+        (build.app.went_back.as_slice(), warnings(&build)),
+        (&[2][..], 1)
+    );
+    assert!(build.chat.entries().last().unwrap().taken_back);
+
+    // A stop in the middle of one, and one before it: the build stays.
+    for (change, back) in [(true, vec![2]), (false, vec![])] {
+        let mut build = blind(&[Status::Warned]);
+        assert!(build.reply(done()));
+        if change {
+            assert!(build.reply(step("half a repair")));
+        }
+        assert!(!build.reply(Outcome::Stopped(Cause::User)));
+        build.waits_with(1, None);
+        assert_eq!((build.app.went_back.clone(), warnings(&build)), (back, 1));
+    }
 }

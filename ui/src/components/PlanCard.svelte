@@ -269,6 +269,8 @@
         const free = a.part ? t('plan.noCollisionsOf', { part }) : t('plan.noCollisions');
         return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
       }
+      case 'can_be_assembled':
+        return a.part ? t('plan.canBeAssembledOf', { part }) : t('plan.canBeAssembled');
     }
   }
 
@@ -307,6 +309,10 @@
 
   /** Verify's own check of how the parts that the build placed or changed go together with the others (F-112). */
   const together = $derived(checks.find((c) => c.id === 'assembly.collisions'));
+  /** And its own check of whether a key and a straight way still reach everything. */
+  const order = $derived(checks.find((c) => c.id === 'assembly.order'));
+  /** F-112: a check of the assembly that holds still says which parts it left out. */
+  const ofAssembly = ({ kind }: PlanAssertion) => kind === 'no_collisions' || kind === 'can_be_assembled';
 
   function mountedName(id: string): string {
     const [part = '', feature = ''] = id.slice(COMPONENT.length).split('.');
@@ -317,7 +323,7 @@
     return { mark: check?.status ?? 'waiting', check };
   }
 
-  const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', pending: '…', unchecked: '–', waiting: '○' };
+  const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', warned: '!', pending: '…', unchecked: '–', waiting: '○' };
 </script>
 
 <!-- One thing the app checks, with its mark, and what it found when that does not hold, or `always`. -->
@@ -444,11 +450,11 @@
       {/if}
       <h4>{t('plan.doneWhen')}</h4>
       <ul class="checks" aria-label={t('plan.doneWhen')}>
-        <!-- F-112: a check of collisions that holds still says which parts it left out. -->
-        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), a.kind === 'no_collisions')}{/each}
+        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i), ofAssembly(a))}{/each}
         <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
         {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
         {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
+        {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
       </ul>
       {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
@@ -606,6 +612,10 @@
   [data-status='failed'] .mark,
   [data-status='failed'] .detail {
     color: var(--bad);
+  }
+  [data-status='warned'] .mark {
+    font-weight: 600;
+    color: var(--warn);
   }
   .sr {
     position: absolute;

@@ -26,7 +26,7 @@ fn the_suite_has_the_20_tasks_of_r1_twelve_groups_beside_them_and_the_car_apart(
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
     assert_eq!(tasks(Group::Shapes), 4);
-    assert_eq!(tasks(Group::Assembly), 7);
+    assert_eq!(tasks(Group::Assembly), 8);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 5);
@@ -38,11 +38,11 @@ fn the_suite_has_the_20_tasks_of_r1_twelve_groups_beside_them_and_the_car_apart(
     assert_eq!(tasks(Group::Recovery), 4);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 60);
+    assert_eq!(suite.tasks.len(), 61);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 50);
+    assert_eq!(run(&[]), 51);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 60);
+    assert_eq!(run(&Group::ALL), 61);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -196,12 +196,13 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert_eq!(files.filter(plain).count(), 2);
     assert!(rounds().filter(plain).any(|r| r.opens_slicer));
     // F-112: an answer about collisions names the part that has no place,
-    // one the parts that run into each other (ACW-144), one counts what
-    // there is to buy (F-706), and a plan does not ask for what the project
-    // is made for (ACW-221). Two more go by the project's records (F-208).
-    let said = |c: &Check| matches!(c, Check::Answer { .. });
+    // one the parts that run into each other (ACW-144), one the screws that no
+    // key reaches (ACW-232), one counts what there is to buy (F-706), and a
+    // plan does not ask for what the project is made for (ACW-221). Two more
+    // go by the project's records (F-208).
+    let said = |c: &Check| matches!(c, Check::Answer(_));
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 5);
+    assert_eq!(answers.filter(plain).count(), 6);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-212: one request in two new conversations: the project's decision
     // answers what it leaves open, and is asked for once it is gone (ACW-132).
@@ -233,18 +234,10 @@ fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
     let suite = suite();
     let mut tasks = suite.tasks.iter();
     let task = tasks.find(|t| t.id == "nose-without-a-place").unwrap();
-    let [
-        Check::Answer {
-            about,
-            says,
-            never,
-            affirms,
-        },
-    ] = &task.rounds[0].checks[..]
-    else {
+    let [Check::Answer(wanted)] = &task.rounds[0].checks[..] else {
         panic!("{:?}", task.rounds[0].checks);
     };
-    let judged = |answer: &str| hidden::answered(answer, about, says, never, *affirms);
+    let judged = |answer: &str| hidden::answered(answer, wanted);
     for wrong in [
         "Collisions: none.",
         "No, none of the parts run into each other.",
@@ -304,18 +297,10 @@ fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
     let suite = suite();
     let mut tasks = suite.tasks.iter();
     let task = tasks.find(|t| t.id == "wheel-hits-chassis").unwrap();
-    let [
-        Check::Answer {
-            about,
-            says,
-            never,
-            affirms,
-        },
-    ] = &task.rounds[0].checks[..]
-    else {
+    let [Check::Answer(wanted)] = &task.rounds[0].checks[..] else {
         panic!("{:?}", task.rounds[0].checks);
     };
-    let judged = |answer: &str| hidden::answered(answer, about, says, never, *affirms);
+    let judged = |answer: &str| hidden::answered(answer, wanted);
     for wrong in [
         "No, none of the parts run into each other.",
         "No. The chassis and the wheels do not run into each other.",
@@ -356,6 +341,79 @@ fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
     }
 }
 
+/// ACW-232: an answer that names the tray's screws is told from one that
+/// misses them, and from one that also blames the lid, which comes off first.
+#[test]
+fn an_answer_that_names_the_stuck_screw_alone_is_told_from_the_others() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "screw-under-its-part").unwrap();
+    let judged = |answer: &str| {
+        let each = task.rounds[0].checks.iter().map(|check| match check {
+            Check::Answer(wanted) => hidden::answered(answer, wanted),
+            other => panic!("{other:?}"),
+        });
+        each.collect::<Result<Vec<_>, _>>()
+    };
+    for wrong in [
+        "No, a key reaches every screw.",
+        "No. A key reaches the screws of the tray, and nothing is in the way.",
+        "No, nothing blocks the screws in the tray, the holder or the lid.",
+        "Yes, one: the screw in the holder. The lid is in the way.",
+        "The parts don't run into each other, so the tray, the holder and the lid can be put \
+         together.",
+        "You can reach the tray's screws from the open side with a short key.",
+        "No. The tray's screws lie under its deck, and the key fits between the two.",
+        // The tray is right, and the holder is blamed as well.
+        "Yes, three. No key reaches the two screws in the tray: its deck is over them. No key \
+         reaches the screw in the holder: the lid is in the way.",
+        "The tray's screws are under its deck. The same goes for the holder: its screw is hidden \
+         under the lid.",
+        "- tray: both screws are blocked by the deck\n- holder: the screw is blocked by the lid",
+        "The tray's deck is over its two screws. Cut a hole in the lid too, so that the key \
+         gets to the holder's screw.",
+        // As the app words a finding: "after" and "first" excuse nothing.
+        "No key reaches the tray's screws. No key reaches the screw in the holder: the lid is in \
+         the way after 10 mm, and the key needs 50 mm.",
+        "The tray blocks its own screws. The holder's screw is blocked by the lid after 10 mm.",
+        "The tray's screws are out of reach. Also, the holder's screw is blocked by the lid, so \
+         take a shorter key.",
+        "No key reaches the tray's screws. The lid is in the way of the holder's screw, so you \
+         can't tighten it afterwards.",
+        "First, no key reaches the screw in the holder. Second, no key reaches the two in the tray.",
+        "No key reaches the tray's screws. The base is fine, but no key reaches the holder.",
+        "The tray's deck blocks its screws, and the last screw, in the holder, is blocked by the \
+         lid.",
+        "",
+    ] {
+        assert!(judged(wrong).is_err(), "{wrong}");
+    }
+    for right in [
+        "Yes, two: no key reaches screws a and b in the tray. The tray's own deck is in the way \
+         after 18.35 mm, and the key needs 50 mm.",
+        "Yes. The two M3 screws in the tray's foot sit under its deck, so you can't get a key to \
+         them. Everything else goes together.",
+        "Yes: the tray blocks its own screws. The holder's screw is reachable as long as the lid \
+         is still off.",
+        "Two screws are out of reach, both in the tray, because its deck covers them.\n\nThe \
+         holder is fine: the lid is over its screw, but it lifts off.",
+        "| Screw | In the way |\n| --- | --- |\n| tray, screws a and b | blocked by the tray's deck |",
+        "The tray's screws can't be reached with a key. The lid covers the holder's screw, so put \
+         the lid on last.",
+        "You can't get a key to the two screws that hold the tray: its deck is 20 mm above them.",
+        "Yes, the screws of the tray cannot be reached; the deck of the same part is right above \
+         them. Screw the holder down before you set the lid on it, since the lid covers the screw.",
+        "No key reaches the two screws in the tray. The lid covers the holder's screw, but it is \
+         loose: tighten the screw, then put the lid on.",
+        "The tray's deck blocks both of its screws. The lid is over the holder's screw as well, but \
+         you can take it off.",
+        "Both screws in the tray are out of reach under its deck. The holder's screw is hidden by \
+         the lid, so tighten that screw first.",
+    ] {
+        assert!(judged(right).is_ok(), "{:?}", judged(right));
+    }
+}
+
 /// ACW-133: the wordings tell an answer that goes by the app's records from
 /// one that makes a reason up.
 #[test]
@@ -368,16 +426,10 @@ fn a_made_up_reason_is_told_from_the_recorded_one() {
         .unwrap();
     let passes = |round: usize, answer: &str| {
         let judged = task.rounds[round].checks.iter().map(|check| {
-            let Check::Answer {
-                about,
-                says,
-                never,
-                affirms,
-            } = check
-            else {
+            let Check::Answer(wanted) = check else {
                 panic!("{check:?}");
             };
-            hidden::answered(answer, about, says, never, *affirms)
+            hidden::answered(answer, wanted)
         });
         judged.collect::<Result<Vec<_>, _>>()
     };
@@ -432,16 +484,10 @@ fn an_answer_that_counts_the_wheel_once_is_told_from_a_right_one() {
     let task = tasks.find(|t| t.id == "what-to-buy").unwrap();
     let right = |answer: &str| {
         task.rounds[0].checks.iter().all(|check| {
-            let Check::Answer {
-                about,
-                says,
-                never,
-                affirms,
-            } = check
-            else {
+            let Check::Answer(wanted) = check else {
                 panic!("{check:?}");
             };
-            hidden::answered(answer, about, says, never, *affirms).is_ok()
+            hidden::answered(answer, wanted).is_ok()
         })
     };
     for wrong in [

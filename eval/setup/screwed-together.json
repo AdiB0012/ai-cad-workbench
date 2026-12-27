@@ -1,0 +1,278 @@
+[
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "middle",
+      "point_mm": [0, 0, 0],
+      "intent": "The middle of the base's underside"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "base"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "base",
+      "id": "outline",
+      "intent": "The outline of the base",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 160, "width_mm": 80}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "base",
+      "id": "plate",
+      "intent": "The other parts stand on it",
+      "profile": "outline",
+      "distance_mm": 10,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "base",
+      "id": "threads",
+      "intent": "The screws of the tray and the holder go in here",
+      "on": {"face": "plate.end"},
+      "kind": "tapped",
+      "at": [
+        {"id": "tray_a", "at_mm": [-20, -12]},
+        {"id": "tray_b", "at_mm": [-20, 12]},
+        {"id": "holder", "at_mm": [45, 0]}
+      ],
+      "size": "M3"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "tray"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "tray",
+      "id": "outline",
+      "intent": "The outline of the foot",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "foot", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "tray",
+      "id": "foot",
+      "intent": "Stands on the base",
+      "profile": "outline",
+      "distance_mm": 3,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "tray",
+      "id": "wall_outline",
+      "intent": "The wall at the back",
+      "on": {"face": "foot.end"},
+      "entities": [
+        {"id": "wall", "rect": {"centre_mm": [-28.5, 0], "length_mm": 3, "width_mm": 40}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "tray",
+      "id": "wall",
+      "intent": "Carries the deck",
+      "profile": "wall_outline",
+      "distance_mm": 20,
+      "operation": "add"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "tray",
+      "id": "deck_outline",
+      "intent": "The outline of the deck",
+      "on": {"face": "wall.end"},
+      "entities": [{"id": "deck", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "tray",
+      "id": "deck",
+      "intent": "The receiver lies on it, and the battery below it",
+      "profile": "deck_outline",
+      "distance_mm": 2,
+      "operation": "add"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "tray",
+      "id": "holes",
+      "intent": "The screws go through",
+      "on": {"face": "foot.end"},
+      "kind": "clearance",
+      "at": [{"id": "a", "at_mm": [15, -12]}, {"id": "b", "at_mm": [15, 12]}],
+      "size": "M3",
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "add_standard_part",
+    "input": {
+      "part": "tray",
+      "id": "screws",
+      "intent": "They hold the tray on the base",
+      "kind": "screw",
+      "style": "button_head",
+      "size": "M3",
+      "length_mm": 8,
+      "on": {"face": "foot.end"},
+      "at": {"hole": "holes"}
+    }
+  },
+  {"tool": "create_part", "input": {"part": "holder"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "holder",
+      "id": "outline",
+      "intent": "The outline of the holder",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 30, "width_mm": 30}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "holder",
+      "id": "plate",
+      "intent": "Carries the switch",
+      "profile": "outline",
+      "distance_mm": 3,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "holder",
+      "id": "hole",
+      "intent": "The screw goes through",
+      "on": {"face": "plate.end"},
+      "kind": "clearance",
+      "at": [{"id": "a", "at_mm": [0, 0]}],
+      "size": "M3",
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "add_standard_part",
+    "input": {
+      "part": "holder",
+      "id": "screw",
+      "intent": "It holds the holder on the base",
+      "kind": "screw",
+      "style": "button_head",
+      "size": "M3",
+      "length_mm": 8,
+      "on": {"face": "plate.end"},
+      "at": {"hole": "hole"}
+    }
+  },
+  {"tool": "create_part", "input": {"part": "lid"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "lid",
+      "id": "outline",
+      "intent": "The walls of the lid",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "outside", "rect": {"centre_mm": [0, 0], "length_mm": 40, "width_mm": 40}},
+        {"id": "inside", "rect": {"centre_mm": [0, 0], "length_mm": 36, "width_mm": 36}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "lid",
+      "id": "walls",
+      "intent": "They stand on the base around the holder",
+      "profile": "outline",
+      "distance_mm": 12,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "lid",
+      "id": "top_outline",
+      "intent": "The top of the lid",
+      "on": {"face": "walls.end"},
+      "entities": [{"id": "top", "rect": {"centre_mm": [0, 0], "length_mm": 40, "width_mm": 40}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "lid",
+      "id": "top",
+      "intent": "Keeps the dust out",
+      "profile": "top_outline",
+      "distance_mm": 2,
+      "operation": "add"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "base",
+      "place": "base",
+      "on": {"skeleton": "middle"},
+      "offset_mm": [0, 0, 0],
+      "intent": "The bottom of the car"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "tray",
+      "place": "tray",
+      "on": {"skeleton": "middle"},
+      "offset_mm": [-35, 0, 10],
+      "intent": "Screwed on the base"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "holder",
+      "place": "holder",
+      "on": {"skeleton": "middle"},
+      "offset_mm": [45, 0, 10],
+      "intent": "Screwed on the base"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "lid",
+      "place": "lid",
+      "on": {"skeleton": "middle"},
+      "offset_mm": [45, 0, 10],
+      "intent": "Lies loose over the holder"
+    }
+  }
+]

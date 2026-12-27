@@ -72,6 +72,12 @@ impl CorrectedCheck {
                  says: move the parts, or change them"
             ));
         }
+        if old.kind == AssertionKind::CanBeAssembled {
+            return Err(format!(
+                "{id} is a can_be_assembled check, and what cannot be put in cannot whatever the \
+                 plan says: move the parts, or change them"
+            ));
+        }
         if !old.kind.is_measured_in_mm() {
             return Err(format!(
                 "{id} is a {} check: it has no range and no face to correct, so fix the part. \
