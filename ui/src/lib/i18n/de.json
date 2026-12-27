@@ -725,6 +725,7 @@
   "preview.interfaceMiddle": "Schnittstelle: {name}, Mitte",
   "preview.interfaceHole": "Schnittstelle: {name}, Loch {hole}",
   "preview.also": "Betrifft auch {parts}.",
+  "preview.alsoShapeOnly": "Nur die Form ändert sich.",
   "preview.alsoReshaped": "Neue Form: {parts}.",
   "preview.alsoMoved": "Bewegt sich: {parts}.",
   "preview.assemble": "In Baugruppe öffnen",

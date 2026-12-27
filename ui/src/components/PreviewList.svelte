@@ -67,7 +67,7 @@
         <span class="dot" aria-hidden="true"></span>
         <p>
           <strong>{t('preview.also', { parts: also.parts.map((part) => partName(part)).join(', ') })}</strong>
-          {#if also.reshaped.length > 0}{t('preview.alsoReshaped', { parts: also.reshaped.map((part) => partName(part)).join(', ') })}{/if}
+          {#if !also.moved}{t('preview.alsoShapeOnly')}{:else if also.reshaped.length > 0}{t('preview.alsoReshaped', { parts: also.reshaped.map((part) => partName(part)).join(', ') })}{/if}
           {#if also.moved}{t('preview.alsoMoved', { parts: also.moved })}{/if}
           {#if view.mode !== 'assemble'}<ActionButton id="preview.assemble" variant="text" />{/if}
         </p>

@@ -73,7 +73,7 @@
               type="text"
               spellcheck="false"
               autocomplete="off"
-              title={mm}
+              title={/[a-z]/i.test(hole[axis]) ? hole[axis] : mm}
               aria-label={t('interface.holeAt', { hole: hole.id, axis: axis.toUpperCase() })}
               bind:value={hole[axis]}
             />
@@ -94,7 +94,7 @@
       </button>
     </div>
     {#if fields.holes.length > 0}
-      <div class="field">
+      <div class="wide">
         <label for="interface-joint">{t('interface.joint')}</label>
         <select id="interface-joint" bind:value={fields.joint}>
           <option value="screws">{t('interface.kind.screws')}</option>
@@ -106,7 +106,7 @@
           <label for="interface-size">{t('interface.size')}</label>
           <input id="interface-size" type="text" spellcheck="false" autocomplete="off" placeholder="M3" bind:value={fields.size} />
         </div>
-        <div class="field">
+        <div class="wide">
           <label for="interface-into">{t('interface.into')}</label>
           <select id="interface-into" bind:value={fields.into}>
             {#each INTO as into (into)}<option value={into}>{t(`option.${into}`)}</option>{/each}
@@ -153,8 +153,15 @@
     flex-direction: column;
     gap: 3px;
   }
-  .name {
+  .name,
+  .wide label {
     color: var(--muted);
+  }
+  /* What joins the parts, and what holds the screws, are long words. */
+  .wide {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
   .hole {
     display: flex;

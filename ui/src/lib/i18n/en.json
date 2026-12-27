@@ -725,6 +725,7 @@
   "preview.interfaceMiddle": "Interface: {name}, middle",
   "preview.interfaceHole": "Interface: {name}, hole {hole}",
   "preview.also": "Also affects {parts}.",
+  "preview.alsoShapeOnly": "Only the shape changes.",
   "preview.alsoReshaped": "New shape: {parts}.",
   "preview.alsoMoved": "Moves: {parts}.",
   "preview.assemble": "Open in Assemble",
