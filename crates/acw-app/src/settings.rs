@@ -6,9 +6,9 @@
 //! (F-206), the prices and monthly budgets the user set (F-305), the
 //! printer new projects start with (F-500), the first-run guide (NF-18),
 //! the slicer that opens the user's parts (F-509), what filament costs and
-//! whether parts are sliced in the background (F-510), and how the user left
-//! the window and its panels live here. No secret does: keys stay in the
-//! OS keychain (F-306).
+//! whether parts are sliced in the background (F-510), whether programs from
+//! outside may connect (F-310), and how the user left the window and its
+//! panels live here. No secret does: keys stay in the OS keychain (F-306).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -34,9 +34,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
 /// for the assistant's pictures, version 10 no folded sections, version 11
-/// no window and no panel sizes and version 12 no filament prices; each
-/// reads as version 13 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 13;
+/// no window and no panel sizes, version 12 no filament prices and version
+/// 13 no programs from outside; each reads as version 14 with the defaults
+/// of what it lacked.
+const SCHEMA_VERSION: u32 = 14;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +83,11 @@ pub struct AppSettings {
     /// version 13.
     #[serde(default, skip_serializing_if = "PrintingSettings::is_first")]
     pub printing: PrintingSettings,
+    /// Whether programs from outside, such as the user's Claude Code, may
+    /// connect and work in the app (F-310, NF-15). Off until the user turns
+    /// it on, and in files before version 14.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside_programs: bool,
 }
 
 /// What a print costs, and whether the slicer works its time out by itself
@@ -213,6 +219,7 @@ impl Default for AppSettings {
             panel: PanelSettings::default(),
             window: None,
             printing: PrintingSettings::default(),
+            outside_programs: false,
         }
     }
 }
@@ -237,6 +244,7 @@ impl AppSettings {
             && (v >= 11 || self.panel.closed.is_empty())
             && (v >= 12 || (self.panel.sizes.is_empty() && self.window.is_none()))
             && (v >= 13 || self.printing == PrintingSettings::default())
+            && (v >= 14 || !self.outside_programs)
     }
 }
 
@@ -822,7 +830,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 13,
+  "schema_version": 14,
   "local_only": true,
   "models": {
     "provider": null,
@@ -1219,7 +1227,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 13", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 14", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1302,6 +1310,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(load(dir.path()).unreadable, None);
+    }
+
+    /// NF-15: the switch is off by default, and a file without it is too.
+    #[test]
+    fn programs_connect_only_once_the_user_turned_it_on() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        assert!(!AppSettings::default().outside_programs);
+        let loaded = read(r#"{"schema_version": 13, "local_only": false}"#);
+        assert_eq!(loaded.unreadable, None);
+        assert!(!loaded.settings.outside_programs);
+        let on = AppSettings {
+            outside_programs: true,
+            ..loaded.settings
+        };
+        save(dir.path(), &on).unwrap();
+        assert!(load(dir.path()).settings.outside_programs);
+        // A version 13 file cannot say what only version 14 knows.
+        let text = r#"{"schema_version": 13, "local_only": false, "outside_programs": true}"#;
+        assert!(read(text).unreadable.is_some());
     }
 
     /// F-510: no price ships with the app, and it slices until the user says
@@ -1417,7 +1448,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 14, \"local_only\": false}",
+            "{\"schema_version\": 15, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

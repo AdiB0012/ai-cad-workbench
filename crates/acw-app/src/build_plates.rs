@@ -14,7 +14,7 @@ use acw_core::params::Evaluation;
 use acw_core::plates::PieceId;
 use acw_core::{Pose, ProjectState, rebuild, shopping};
 use acw_tools::geometry::{Blocked, PieceNow, PlateNow};
-use acw_tools::references::is_reference;
+use acw_tools::references::is_made;
 use serde::Serialize;
 
 use crate::plate::Plate;
@@ -212,8 +212,9 @@ pub fn view<'a>(
     let mut to_arrange = Vec::new();
     for part in parts {
         let id = part.id.as_str();
-        // Nothing of a file to design around is printed (F-704).
-        if state.target_of(id).is_none() || is_reference(state, id) {
+        // Nothing of a file to design around or of a bought component is
+        // printed (F-704, F-404).
+        if state.target_of(id).is_none() || !is_made(state, id) {
             continue;
         }
         let needed = needed.get(id).copied().unwrap_or(1);

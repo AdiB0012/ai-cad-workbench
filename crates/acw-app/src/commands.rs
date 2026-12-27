@@ -129,6 +129,9 @@ pub struct Bench {
     /// a problem report never waits for a command that hangs (F-121).
     keychain: Arc<Mutex<Option<acw_net::Keychain>>>,
     programs: crate::outside::Programs,
+    /// The programs from outside, kept apart so that their calls never wait
+    /// for a rebuild (F-310).
+    clients: Arc<crate::clients::Clients>,
     /// The timeline, kept apart so that reading it never waits for a
     /// rebuild (NF-05).
     timeline: crate::history::SharedTimeline,
@@ -199,6 +202,7 @@ impl Default for Bench {
         let shown = workbench.snapshot();
         let programs = workbench.programs();
         let timeline = workbench.timeline();
+        let clients = workbench.clients();
         Self {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
@@ -213,6 +217,7 @@ impl Default for Bench {
             control: Arc::new(Mutex::new(None)),
             keychain: Arc::new(Mutex::new(None)),
             programs,
+            clients,
             timeline,
             looking: Arc::default(),
         }
@@ -264,6 +269,11 @@ impl Bench {
     /// (F-306). Call it off the async runtime.
     pub fn keychain(&self) -> Option<acw_net::Keychain> {
         self.read(Workbench::keychain)
+    }
+
+    /// The programs from outside (F-310).
+    pub fn clients(&self) -> Arc<crate::clients::Clients> {
+        Arc::clone(&self.clients)
     }
 
     /// The keychain, without waiting for a command under way.
@@ -755,6 +765,7 @@ impl Bench {
         // must already be one a stop finds.
         self.let_go_of_replies(bench.chat_turn());
         self.follow_turn(app, &bench);
+        bench.tell_program();
         self.show(app, &mut bench);
         // Only now: the write waits for the disk, and the window must not
         // wait with it (NF-05).
@@ -1051,6 +1062,7 @@ impl Bench {
             // does not wait for a rebuild.
             control.stop(Cause::User);
         }
+        self.end_clients_for_good();
         // So does the check that runs: its worker would go on after the app.
         self.checker.end();
         // And the slicer, for the same reason.
@@ -1291,11 +1303,29 @@ impl Bench {
     /// Stops the AI turn under way, or the one that waits for a click, for
     /// the user (F-209, F-309).
     async fn stop_turn<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Applied, Failure> {
+        self.stop_whose(app, |_| true).await
+    }
+
+    /// Stops the turn under way if a program from outside gives its replies
+    /// (F-310), as the user's Stop does.
+    pub(crate) async fn stop_program<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+    ) -> Result<Applied, Failure> {
+        self.stop_whose(app, TurnControl::is_a_programs).await
+    }
+
+    async fn stop_whose<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        stops: impl FnOnce(&TurnControl) -> bool,
+    ) -> Result<Applied, Failure> {
         let control = self
             .control
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+            .clone()
+            .filter(|control| stops(control));
         self.halt(app, control, Cause::User).await
     }
 
@@ -1399,6 +1429,23 @@ impl Bench {
     /// under way.
     pub fn read<T>(&self, op: impl FnOnce(&Workbench) -> T) -> T {
         op(&self.workbench(Turn::Window))
+    }
+}
+
+/// A turn a program from outside begins (F-310): the workbench starts it, and
+/// it streams as any other.
+impl Bench {
+    pub(crate) fn start_program<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        start: impl FnOnce(&mut Workbench, &str) -> Result<(ChatTurn, u64), Failure>,
+    ) -> Result<u64, Failure> {
+        self.change_with(app, |wb, at| {
+            let (turn, call) = start(wb, at)?;
+            self.stream(app, turn);
+            Ok(call)
+        })
+        .map(|(call, _)| call)
     }
 }
 
@@ -2658,7 +2705,43 @@ pub async fn privacy_set_local_only<R: Runtime>(
     bench: State<'_, Bench>,
     on: bool,
 ) -> Result<Applied, Failure> {
-    in_background(app, bench, move |wb, _| wb.set_local_only(on)).await
+    // F-310: a program from outside sends what it reads to its own model.
+    let (follows, handle) = (bench.inner().clone(), app.clone());
+    let set = in_background(app, bench, move |wb, _| wb.set_local_only(on)).await;
+    follows.follow_clients(&handle).await?;
+    set
+}
+
+/// Turns the switch for programs from outside on or off, and keeps it in the
+/// app's settings file (F-310, NF-15). Off cuts off every program that is
+/// connected, before this answers.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn clients_set_on<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    on: bool,
+) -> Result<Applied, Failure> {
+    let (follows, handle) = (bench.inner().clone(), app.clone());
+    let set = in_background(app, bench, move |wb, _| wb.set_outside_programs(on)).await;
+    follows.follow_clients(&handle).await?;
+    set
+}
+
+/// What the user copies to connect Claude Code or Claude Desktop.
+#[tauri::command]
+pub fn clients_lines() -> Result<crate::clients::Lines, Failure> {
+    crate::clients::own_program().map(|program| crate::clients::lines(&program))
+}
+
+/// The server's address and its token, for a program that connects over
+/// HTTP. Only the user's click asks for it: the state never holds the token
+/// (NF-13).
+#[tauri::command]
+pub fn clients_way(bench: State<'_, Bench>) -> Result<crate::clients::Way, Failure> {
+    bench
+        .clients()
+        .way()
+        .ok_or_else(crate::clients::clients_off)
 }
 
 /// Picks the model the assistant talks to: `provider`'s adapter with

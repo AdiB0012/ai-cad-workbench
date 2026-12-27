@@ -21,6 +21,9 @@
 //! trust store checks certificates.
 //!
 //! API keys live in the OS keychain, reached through [`Keychain`] (F-306).
+//!
+//! [`line`] is the one connection that goes past the guard: it only reaches
+//! this computer, from the app's `--mcp` start to the app's own window.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -34,8 +37,9 @@ use rustls::NamedGroup;
 use tokio::sync::watch;
 
 pub mod keychain;
+pub mod line;
 
-pub use keychain::{Keychain, Secret};
+pub use keychain::{Keychain, Secret, Session};
 
 /// How many connections the log keeps. Older ones are dropped and counted,
 /// so a long session cannot grow the log, or each update of it, without

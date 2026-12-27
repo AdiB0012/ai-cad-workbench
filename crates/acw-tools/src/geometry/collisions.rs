@@ -94,6 +94,9 @@ pub enum Meets {
     /// free (F-404).
     KeepOut {
         zone: ZoneKind,
+        /// The zone by its place in the component's spec: two may be for the
+        /// same thing, such as cables at both ends.
+        number: usize,
         /// As for an overlap: what lies in the zone.
         volume_mm3: f64,
         size_mm: [f64; 3],
@@ -751,7 +754,8 @@ fn place_met(
                 Of::B => (sides[1], sides[0]),
             };
             // An answer that names a zone the spec does not have says nothing.
-            let Some(zone) = zone_of(owner.0, &owner.1.0, *zone) else {
+            let number = *zone;
+            let Some(zone) = zone_of(owner.0, &owner.1.0, number) else {
                 return;
             };
             out.findings.push(Collision {
@@ -759,6 +763,7 @@ fn place_met(
                 b: side(guest.0, guest.1, guest.2),
                 how: Meets::KeepOut {
                     zone,
+                    number,
                     volume_mm3: *volume_mm3,
                     size_mm: *size_mm,
                     deep_mm: *deep_mm,

@@ -3,7 +3,7 @@ import { createMockCore } from './core/mock';
 import { MOCK_FILES } from './core/mock-imports';
 import { CoreState } from './core-state.svelte';
 import { printGroups } from './print-prep';
-import { fileName, isReference, keptFiles, originText, ownParts, showsReference, sizeText } from './references';
+import { fileName, instead, isMade, isReference, keptFiles, notMadeTitle, originText, ownParts, sizeText } from './references';
 
 async function traced(): Promise<CoreState> {
   const core = new CoreState(createMockCore());
@@ -38,7 +38,7 @@ describe('the files the user brought in (F-700, F-709)', () => {
     ];
     expect((await core.editAll(bring, 'Import'))?.ok).toBe(true);
     const wheel = core.parts.find((part) => part.id === 'wheel')!;
-    expect([isReference(wheel), showsReference(wheel)]).toEqual([true, true]);
+    expect([isReference(wheel), isMade(wheel), instead(wheel), notMadeTitle(wheel)]).toEqual([true, false, 'reference.part', 'reference.partTitle']);
     expect(ownParts(core).map(({ id }) => id)).not.toContain('wheel');
     expect(printGroups(core.parts).flatMap(({ parts }) => parts.map(({ id }) => id))).not.toContain('wheel');
     expect(core.analysis.parts.map(({ part }) => part)).not.toContain('wheel');
@@ -47,9 +47,18 @@ describe('the files the user brought in (F-700, F-709)', () => {
     // The motor stands beside a mount that is printed.
     expect(isReference(core.parts.find((part) => part.id === 'motor_mount')!)).toBe(false);
     // A file that is missing says that instead, and a suppressed feature counts for nothing.
-    expect(showsReference({ ...wheel, lifecycle: { ...wheel.lifecycle, failed: true } })).toBe(false);
+    expect(instead({ ...wheel, lifecycle: { ...wheel.lifecycle, failed: true } })).toBeNull();
     const [tyre] = wheel.features;
     expect(isReference({ features: [tyre!, { ...tyre!, id: 'rim', kind: 'sketch', suppressed: true }] })).toBe(true);
     expect(isReference({ features: [{ ...tyre!, suppressed: true }] })).toBe(false);
+  });
+
+  it('say that a component standing in the project by itself is bought (F-404)', async () => {
+    const core = await traced();
+    const [mount] = core.parts;
+    expect([isMade(mount!), instead(mount!)]).toEqual([true, null]);
+    const battery = { ...mount!, id: 'battery', bought: true };
+    expect([isMade(battery), instead(battery), notMadeTitle(battery)]).toEqual([false, 'reference.bought', 'reference.boughtTitle']);
+    expect(printGroups([mount!, battery]).flatMap(({ parts }) => parts.map(({ id }) => id))).toEqual([mount!.id]);
   });
 });

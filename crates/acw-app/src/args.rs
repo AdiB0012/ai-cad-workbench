@@ -2,6 +2,10 @@
 
 use crate::Error;
 
+/// The argument that makes the app carry messages instead of opening its
+/// window ([`Options::mcp`]).
+pub const MCP: &str = "--mcp";
+
 /// What the command line asks for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Options {
@@ -14,6 +18,10 @@ pub struct Options {
     /// [`CheckReport`](crate::geometry::CheckReport) and exit. No window
     /// opens. CI runs it on every installed package (ACW-71).
     pub check_geometry: bool,
+    /// `--mcp`: carry MCP messages between standard input and output and the
+    /// app's window, for a program such as Claude Code that starts this
+    /// ([`crate::bridge`], F-310). No window opens.
+    pub mcp: bool,
 }
 
 impl Options {
@@ -29,10 +37,16 @@ impl Options {
             match arg.as_ref() {
                 "--smoke" => options.smoke = true,
                 "--check-geometry" => options.check_geometry = true,
+                MCP => options.mcp = true,
                 other => return Err(Error::UnknownArgument(other.to_owned())),
             }
         }
-        if options.smoke && options.check_geometry {
+        if [options.smoke, options.check_geometry, options.mcp]
+            .into_iter()
+            .filter(|on| *on)
+            .count()
+            > 1
+        {
             return Err(Error::ConflictingArguments);
         }
         Ok(options)
@@ -63,9 +77,16 @@ mod tests {
     }
 
     #[test]
-    fn smoke_and_check_geometry_do_not_mix() {
-        let err = Options::parse(["--smoke", "--check-geometry"]).unwrap_err();
-        assert!(matches!(err, Error::ConflictingArguments));
+    fn no_two_flags_mix() {
+        for two in [
+            ["--smoke", "--check-geometry"],
+            ["--mcp", "--smoke"],
+            ["--check-geometry", "--mcp"],
+        ] {
+            let err = Options::parse(two).unwrap_err();
+            assert!(matches!(err, Error::ConflictingArguments), "{two:?}");
+        }
+        assert!(Options::parse(["--mcp"]).unwrap().mcp);
     }
 
     #[test]

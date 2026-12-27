@@ -27,6 +27,13 @@ pub const SERVICE: &str = "AI CAD Workbench";
 /// 2560 bytes of UTF-16, and provider keys are far shorter.
 pub const MAX_KEY_CHARS: usize = 1024;
 
+/// The account of the ways into the app's MCP servers ([`Session`]).
+const SESSION: &str = "mcp-session";
+
+/// The most ways in it holds: one for each window of the app, and those of
+/// a window that crashed, until newer ones push them out.
+const MAX_SESSIONS: usize = 4;
+
 /// The most characters a provider's name may have.
 const MAX_PROVIDER_CHARS: usize = 64;
 
@@ -132,6 +139,67 @@ impl Keychain {
     pub fn remove(&self, provider: &str) -> Result<(), NetError> {
         self.store.delete(&account(provider)?)
     }
+
+    /// Files the way into an MCP server that runs from now on (F-310), in
+    /// front of those of the app's other windows.
+    pub fn save_session(&self, session: &Session) -> Result<(), NetError> {
+        let mut ways = self.sessions()?;
+        ways.retain(|way| way.port != session.port);
+        ways.insert(0, session.clone());
+        ways.truncate(MAX_SESSIONS);
+        self.keep_sessions(&ways)
+    }
+
+    /// The ways into the app's MCP servers, the newest first. The window of
+    /// one that crashed did not take its way out, so nobody may answer there.
+    pub fn sessions(&self) -> Result<Vec<Session>, NetError> {
+        let Some(text) = self.store.get(SESSION)? else {
+            return Ok(Vec::new());
+        };
+        // Nothing but the app writes here: what has another shape is no way.
+        let way = |text: &str| {
+            let (port, token) = text.split_once(':')?;
+            Some(Session {
+                port: port.parse().ok()?,
+                token: Secret::new(token).ok()?,
+            })
+        };
+        Ok(text.expose().split(',').filter_map(way).collect())
+    }
+
+    /// Takes out the way into the server on `port`, which has ended.
+    pub fn forget_session(&self, port: u16) -> Result<(), NetError> {
+        let mut ways = self.sessions()?;
+        ways.retain(|way| way.port != port);
+        if ways.is_empty() {
+            self.store.delete(SESSION)
+        } else {
+            self.keep_sessions(&ways)
+        }
+    }
+
+    fn keep_sessions(&self, ways: &[Session]) -> Result<(), NetError> {
+        let mut text = Zeroizing::new(String::new());
+        for way in ways {
+            if !text.is_empty() {
+                text.push(',');
+            }
+            text.push_str(&way.port.to_string());
+            text.push(':');
+            text.push_str(way.token.expose());
+        }
+        self.store.set(SESSION, &Secret::new(&text)?)
+    }
+}
+
+/// The way into the app's MCP server while it runs (F-310, NF-15): its port
+/// on this computer, and the token it asks for. The app keeps it where only
+/// this user's programs read it, so that its own `--mcp` start finds the
+/// app's window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub port: u16,
+    pub token: Secret,
 }
 
 /// The keychain account of a provider's key. A provider's name is 1 to 64
@@ -398,6 +466,41 @@ mod tests {
             assert_eq!(err.code(), "key_invalid", "{bad:?}");
         }
         assert!(Secret::new(&"k".repeat(MAX_KEY_CHARS)).is_ok());
+    }
+
+    /// Two windows of the app each let programs in: when one closes, the
+    /// other's way stays.
+    #[test]
+    fn the_way_into_a_server_is_kept_until_that_one_ends() {
+        let keys = Keychain::with_store(Arc::new(MemoryStore::default()));
+        let session = |port: u16| Session {
+            port,
+            token: Secret::new(&format!("token-of-{port}")).unwrap(),
+        };
+        let kept = || keys.sessions().unwrap();
+        assert_eq!(kept(), []);
+        keys.save_session(&session(4100)).unwrap();
+        assert_eq!(kept(), [session(4100)]);
+        assert!(!format!("{:?}", session(4100)).contains("token-of"));
+        keys.save_session(&session(4200)).unwrap();
+        assert_eq!(kept(), [session(4200), session(4100)]);
+        keys.forget_session(4200).unwrap();
+        assert_eq!(kept(), [session(4100)]);
+        keys.forget_session(4100).unwrap();
+        keys.forget_session(4100).unwrap();
+        assert_eq!(kept(), []);
+        assert!(!keys.store.has(SESSION).unwrap());
+        // Those of windows that crashed go as newer ones come.
+        for port in 1..=6 {
+            keys.save_session(&session(port)).unwrap();
+        }
+        assert_eq!(kept(), [6, 5, 4, 3].map(session));
+        keys.store
+            .set(SESSION, &Secret::new("no-port,4100:token-of-4100").unwrap())
+            .unwrap();
+        assert_eq!(kept(), [session(4100)]);
+        // No provider's key has its place.
+        assert!(keys.read(SESSION).is_err());
     }
 
     #[test]

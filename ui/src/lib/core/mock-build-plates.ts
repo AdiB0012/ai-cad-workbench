@@ -3,7 +3,7 @@
 // crates/acw-print/src/packing.rs: a part is one box, and the pieces go down
 // one after the other, the longest first. The core tries more orders, so it
 // may need a plate less.
-import { isReference } from '../references';
+import { isMade } from '../references';
 import type { MockBox } from './mock-mesh';
 import type { BuildPlatesView, BuildPlateView, OnPlate, PartView, PieceId, PlateArea, Pose, TargetView, Vec3 } from './types';
 
@@ -350,7 +350,7 @@ export function mockBuildPlates(
     };
   });
   const parts = laying.parts
-    .filter((part) => targetOf(laying, part.id) !== null && !isReference(part))
+    .filter((part) => targetOf(laying, part.id) !== null && isMade(part))
     .map((part) => {
       const needed = Math.max(1, stands.filter((id) => id === part.id).length);
       const good = part.prints.filter((print) => print.result === 'ok' && print.test_piece === null && !print.outdated).reduce((sum, print) => sum + (print.pieces ?? needed), 0);

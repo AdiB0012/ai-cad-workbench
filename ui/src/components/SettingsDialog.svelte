@@ -1,7 +1,8 @@
 <script lang="ts">
   // Settings (spec section 7): those of the open project
   // (ProjectSettings), then the app's: general, with the theme and the
-  // language; AI providers; printers and calibration; materials;
+  // language; AI providers; printers and calibration; materials; other
+  // programs that may work in the app (ProgramsSection, F-310);
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
   // F-300, F-313: the AI providers section sets up each way to reach a
@@ -33,6 +34,7 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import PrintersSection from './PrintersSection.svelte';
+  import ProgramsSection from './ProgramsSection.svelte';
   import ProjectSettings from './ProjectSettings.svelte';
   import SlicerSection from './SlicerSection.svelte';
 
@@ -507,6 +509,8 @@
           </div>
         {:else if section === 'materials'}
           <MaterialsSettings />
+        {:else if section === 'programs'}
+          <ProgramsSection />
         {:else if section === 'privacy'}
           <div class="choice" role="group" aria-labelledby="settings-local-only">
             <span id="settings-local-only">{t('privacy.localOnlyTitle')}</span>

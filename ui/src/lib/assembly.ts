@@ -50,8 +50,9 @@ export function unplaced(parts: PartView[], places: PlaceView[]): PartView[] {
 
 /** What an element is, such as `axis Y`. */
 export function elementKind({ kind, input }: ElementView, t: Translate): string {
-  const way = (input[kind] as { plane?: string; axis?: string } | undefined)?.[kind as 'plane' | 'axis'];
-  return kind === 'point' ? t('layout.kind.point') : t(`layout.kind.${kind}`, { way: way ?? '' });
+  if (kind === 'point' || kind === 'space') return t(`layout.kind.${kind}`);
+  const way = (input[kind] as { plane?: string; axis?: string } | undefined)?.[kind];
+  return t(`layout.kind.${kind}`, { way: way ?? '' });
 }
 
 /** The parts a change moves, each with its places unless one has the part's own name: `Chassis, Wheel (wheel_fl, wheel_fr)`. */
@@ -98,12 +99,16 @@ export interface ElementFields {
   offset: string;
   axis: string;
   at: string[];
+  /** The smallest corner of a space, and its largest (F-407). */
+  from: string[];
+  to: string[];
   intent: string;
 }
 
 export function elementFields(element: ElementView | null): ElementFields {
   const plane = element?.input.plane as Input | undefined;
   const axis = element?.input.axis as Input | undefined;
+  const space = element?.input.space as Input | undefined;
   return {
     name: element?.name ?? '',
     kind: element?.kind ?? 'axis',
@@ -111,6 +116,8 @@ export function elementFields(element: ElementView | null): ElementFields {
     offset: shown(plane?.offset_mm),
     axis: String(axis?.axis ?? 'Y'),
     at: three(axis?.through_mm ?? element?.input.point_mm),
+    from: three(space?.from_mm),
+    to: three(space?.to_mm),
     intent: '',
   };
 }
@@ -118,15 +125,17 @@ export function elementFields(element: ElementView | null): ElementFields {
 const intentOf = (text: string): { intent?: string } => (text.trim() === '' ? {} : { intent: text.trim() });
 
 /** The `set_skeleton` input for the form, or `null` while a field it needs is empty. */
-export function elementCall({ name, kind, plane, offset, axis, at, intent }: ElementFields): Input | null {
-  const values = kind === 'plane' ? [offset] : at;
+export function elementCall({ name, kind, plane, offset, axis, at, from, to, intent }: ElementFields): Input | null {
+  const values = kind === 'plane' ? [offset] : kind === 'space' ? [...from, ...to] : at;
   if (name.trim() === '' || values.some((v) => v.trim() === '')) return null;
   const what: Input =
     kind === 'plane'
       ? { plane: { plane, ...(quantity(offset) === 0 ? {} : { offset_mm: quantity(offset) }) } }
       : kind === 'axis'
         ? { axis: { axis, through_mm: at.map(quantity) } }
-        : { point_mm: at.map(quantity) };
+        : kind === 'space'
+          ? { space: { from_mm: from.map(quantity), to_mm: to.map(quantity) } }
+          : { point_mm: at.map(quantity) };
   return { name: name.trim(), ...what, ...intentOf(intent) };
 }
 

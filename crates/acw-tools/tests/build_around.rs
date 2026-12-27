@@ -12,6 +12,7 @@ use acw_core::rebuild::part_request;
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_tools::mass::Missing;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Check, Depth, Status};
 use acw_tools::{
@@ -248,6 +249,49 @@ fn one_call_puts_a_component_in_its_place() {
     let state = bench.state();
     assert!(state.part("motor").is_none() && state.component(MOTOR).is_none());
     assert_eq!(state.placements().count(), 0);
+}
+
+/// A differential turns with its axle, so it stands on an axis of the skeleton
+/// and lies along it, wherever the axle goes.
+#[test]
+fn a_round_component_lies_along_an_axle() {
+    let mut bench = Bench::new();
+    bench.done(
+        "set_skeleton",
+        json!({ "name": "rear_axle", "axis": { "axis": "Y",
+                "through_mm": [{ "expr": "-wheelbase / 2" }, 0, 32] } }),
+    );
+    let on_axle = json!({ "part": "differential", "component": OTHER, "anchor": { "axis": "Z" },
+                          "on": { "skeleton": "rear_axle" }, "offset_mm": [0, -25, 0] });
+    let bbox = bench.done("place_part", on_axle).measure["bbox_mm"].clone();
+    // 35.8 mm round the axle, and its 50 mm along it, half on each side.
+    for (corner, at) in [("min", [-117.9, -25.0, 14.1]), ("max", [-82.1, 25.0, 49.9])] {
+        for (i, at) in at.into_iter().enumerate() {
+            let off = bbox[corner][i].as_f64().unwrap() - at;
+            assert!(off.abs() < 1e-9, "{corner} {i}: {bbox}");
+        }
+    }
+    let longer = json!({ "name": "wheelbase", "value": "240 mm" });
+    assert_eq!(bench.done("set_parameter", longer).moves.len(), 1);
+}
+
+/// F-706: it is to buy, once for each place it stands at, and nobody prints
+/// it or lays it on a build plate.
+#[test]
+fn a_component_that_stands_by_itself_is_bought() {
+    let mut bench = Bench::new().with_chassis();
+    let list = acw_tools::shopping::of(bench.state(), &mut |_| Err(Missing::Empty));
+    let printed: Vec<&str> = list.printed.iter().map(|row| row.part.as_str()).collect();
+    assert_eq!(printed, ["chassis"]);
+    let bought: Vec<(bool, u32)> = (list.bought.iter())
+        .map(|row| (row.key.contains(MOTOR), row.count))
+        .collect();
+    assert_eq!(bought, [(true, 1)]);
+    let err = bench.refused(
+        "arrange_plates",
+        json!({ "pieces": [{ "part": "motor", "count": 1 }] }),
+    );
+    assert!(err.message.contains("nobody prints it"), "{}", err.message);
 }
 
 #[test]
@@ -596,7 +640,7 @@ fn a_plan_with_a_layout_that_does_not_read_names_the_field() {
 fn verify_holds_the_build_to_the_planned_places() {
     let mut bench = Bench::new();
     let plan: SubmitPlanInput = serde_json::from_value(plan(json!({}))).unwrap();
-    let mut said = |bench: &mut Bench, id: &str| {
+    let said = |bench: &mut Bench, id: &str| {
         let mut checks = bench.path.verify(&plan, Depth::Full, None).checks;
         checks.retain(|check| check.id == id);
         let check = checks.remove(0);

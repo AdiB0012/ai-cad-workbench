@@ -35,6 +35,7 @@ const EMPTY: Slices = {
   chat: emptyChat(null),
   chats: { items: [], current: null, save_error: null, foreign: false },
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
+  clients: { on: false, state: 'off', error: null, address: null, unkept: null, connected: [] },
   keys: { providers: [], error: null },
   models: defaultModels(),
   preview: null,
@@ -488,6 +489,7 @@ describe('core state', () => {
       taken_back: false,
       retry: null,
       model: 'm',
+      by: null,
     };
     const abilities = { images: true, tools: true, thinking: true };
     state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m', abilities), messages: [reply], turn: 7 } } });

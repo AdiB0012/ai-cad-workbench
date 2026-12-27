@@ -1,4 +1,5 @@
 import type {
+  CollisionsView,
   AlsoDiffers,
   ChangeSource,
   BodyMesh,
@@ -114,6 +115,7 @@ import { mockMachine, mockSuggestMaterial, type FilamentQuestion } from './mock-
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
+import { MockClients } from './mock-clients';
 import { mockChanged, MockHistory, type MockPast } from './mock-history';
 import { MockVersions, NO_VARIANTS, type MockVariants } from './mock-versions';
 import { mockExplain, mockWorked } from './mock-explain';
@@ -798,7 +800,7 @@ function createPart(args: Record<string, unknown>, model: Model): Proposed {
   const taken = nameRefusal('create_part', model, id, name);
   if (taken) return taken;
   const { made_for } = model;
-  const part: PartView = { id, name, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
+  const part: PartView = { id, name, bought: false, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
   return {
     model: { ...model, parts: [...model.parts, part] },
     result: { ok: true, measure: { part: id }, warnings: [], affected: [id], rebuilt: [], moves: [], error: null },
@@ -894,7 +896,7 @@ function addJoint(args: Record<string, unknown>, model: Model): Proposed {
   const loosePart: PartView[] =
     loose === null
       ? []
-      : [{ id: loose, name: readable(loose), made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
+      : [{ id: loose, name: readable(loose), bought: false, made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
   const count = typeof args.count === 'number' ? args.count : undefined;
   const calibrated = pieces.a.made_for?.target?.calibrated ?? false;
   return {
@@ -1446,6 +1448,8 @@ export interface MockCore extends Core {
   comparing(count: number): void;
   /** What cannot be put in where it stands, of the open project (F-112). */
   unreachable(findings: Unreachable[]): void;
+  /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
+  roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -1466,6 +1470,14 @@ export interface MockCore extends Core {
   pickImage(image: MockImage | null): void;
   /** The pictures the next builds have, or why they cannot be drawn; `null` for a plate's in place of each part's (F-206). */
   drawPictures(pictures: BuildPictures | Failure | null): void;
+  /** A program from outside connects, by the name the app shows it with (F-310). */
+  connectProgram(name: string): void;
+  /** It disconnects: a turn of it that runs fails, and a plan it leaves stays for the app's own model. */
+  leaveProgram(name: string): void;
+  /** It begins a piece of work in a conversation of its own: the next scripted reply is its first, and without one its turn waits for its next call. */
+  programBegins(name: string, task: string): void;
+  /** Why programs cannot connect, or why the keychain did not take the way in; neither with `{}`. */
+  failPrograms(why: { error?: string | null; unkept?: string | null }): void;
   /** Adds a connection to the log, as a request through the guard would (NF-17). */
   logConnection(connection: Omit<ConnectionView, 'open'> & { open?: boolean }): void;
   /** Ends the connections under way, as when their replies are read to the end. */
@@ -1688,6 +1700,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
+        bought: false,
         aliases: { top: 'base.end' },
         prints: [],
         fits_off: [],
@@ -1728,6 +1741,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1784,6 +1798,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1813,6 +1828,7 @@ export function mockProjects(): Record<string, MockProject> {
     made_for,
     weight: null,
     lifecycle: MOCK_MODELED,
+    bought: false,
     aliases: {},
     prints: [],
     fits_off: [],
@@ -1876,6 +1892,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for: petg,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1890,6 +1907,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for: petg,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1914,6 +1932,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1930,6 +1949,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1953,6 +1973,7 @@ export function mockProjects(): Record<string, MockProject> {
     made_for,
     lifecycle: MOCK_MODELED,
     weight: null,
+    bought: false,
     aliases: {},
     prints: [],
     fits_off: [],
@@ -1999,6 +2020,7 @@ export function mockProjects(): Record<string, MockProject> {
     made_for,
     lifecycle: MOCK_MODELED,
     weight: null,
+    bought: false,
     aliases: {},
     prints: [],
     fits_off: [],
@@ -2171,6 +2193,7 @@ export function mockProjects(): Record<string, MockProject> {
       made_for,
       lifecycle: MOCK_MODELED,
       weight: null,
+      bought: false,
       aliases: {},
       prints: [],
       fits_off: [],
@@ -2401,6 +2424,7 @@ export function mockProjects(): Record<string, MockProject> {
           made_for,
           lifecycle: MOCK_MODELED,
           weight: null,
+          bought: false,
           aliases: {},
           prints: [],
           fits_off: [],
@@ -2432,6 +2456,7 @@ export function mockProjects(): Record<string, MockProject> {
           made_for,
           lifecycle: MOCK_MODELED,
           weight: null,
+          bought: false,
           aliases: {},
           prints: [],
           fits_off: [],
@@ -2531,6 +2556,7 @@ function limitsInvalid(limits: Limits): string | null {
 export function emptyChat(model: string | null, abilities: ChatAbilities = mockAbilities(null)): Slices['chat'] {
   return {
     model,
+    program: null,
     messages: [],
     draft: [],
     turn: null,
@@ -2579,6 +2605,7 @@ function emptySlices(): Slices {
     chat: emptyChat(null),
     chats: { items: [], current: null, save_error: null, foreign: false },
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
+    clients: new MockClients().view(false, null),
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
     preview: null,
@@ -2736,6 +2763,11 @@ export function createMockCore(
   /** The first-run guide belongs to the app, and so does how long the first part takes in a test. */
   let firstRun: Slices['first_run'] = emptySlices().first_run;
   let firstTook: number | null = null;
+  /** The programs from outside, and the one that works in the conversation (F-310). */
+  const clients = new MockClients();
+  let guest: string | null = null;
+  /** The program that works in the conversation or waits for the user there. */
+  const atWork = () => (state.chat.turn !== null || state.chat.waiting !== null ? guest : null);
   /** Local-only mode and the log belong to the app, not to a project. */
   let privacy: Slices['privacy'] = { local_only: false, connections: [], dropped: 0, settings_error: null };
   /**
@@ -2851,6 +2883,8 @@ export function createMockCore(
   /** How many pairs of placed parts still wait to be compared (F-112). */
   let comparing = 0;
   let unreachable: Unreachable[] = [];
+  /** What a test says of the room components have (F-404, F-407). */
+  let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report, calibrated.get(`${printer} ${material}`));
@@ -2917,6 +2951,15 @@ export function createMockCore(
    * Answers a change of the app's settings as the core does once it took
    * effect: applied, or the failure that kept the file from saving it.
    */
+  /** Ends the work of the programs from outside, as the user's Stop does, and their connections (NF-15). */
+  function cutOffPrograms(): void {
+    clients.end();
+    if (guest === null) return;
+    const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
+    if (live) void answers.chat_stop({});
+    guest = null;
+  }
+
   function savedSettings(): Promise<Applied> {
     privacy = { ...privacy, settings_error: settingsFailure?.detail ?? null };
     if (!settingsFailure) return applied();
@@ -3083,7 +3126,8 @@ export function createMockCore(
       looked: [],
       taken_back: false,
       retry: null,
-      model,
+      model: guest ?? model,
+      by: null,
     };
   }
 
@@ -3473,6 +3517,10 @@ export function createMockCore(
     // F-112: the core compares the placed parts after a change; here at once, unless a test holds it.
     const compared = mockCollisions(state.places, boxes, layout.clearance_mm ?? null, meshFiles);
     state.collisions = comparing === 0 || compared.pair_count === 0 ? compared : { ...compared, state: 'checking', findings: [], waiting_count: Math.min(comparing, compared.pair_count) };
+    // The zones and the sizes come from the components' specs, which the mock does not place: a test says what the core found.
+    if (state.collisions.state === 'checked') {
+      state.collisions = { ...state.collisions, findings: [...state.collisions.findings, ...roomless.findings], no_room: roomless.no_room };
+    }
     // F-112: how the parts go together takes the real shapes, so a test says what comes of it.
     const looking = state.collisions.state === 'checking';
     const atPlace = state.places.filter((place) => place.pose);
@@ -3577,6 +3625,7 @@ export function createMockCore(
     state.chat = {
       ...state.chat,
       model,
+      program: atWork(),
       limits: { ...limits },
       looks,
       priced,
@@ -3594,6 +3643,7 @@ export function createMockCore(
       state.history = { ...state.history, stamp: timeline.stamp, reading: timeline.reading };
     }
     state.privacy = structuredClone(privacy);
+    state.clients = clients.view(privacy.local_only, atWork());
     state.keys = structuredClone(keys);
     state.materials = materials.view();
     state.components = components.view();
@@ -3730,6 +3780,7 @@ export function createMockCore(
       chat: { ...emptyChat(model, abilitiesNow()), draft: state.chat.draft },
       chats: chats.view(),
       privacy: structuredClone(privacy),
+      clients: clients.view(privacy.local_only, null),
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
@@ -4007,7 +4058,9 @@ export function createMockCore(
     chat_send: ({ text }) => {
       if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
       if (!state.project) return fail('no_project', 'no project is open');
-      if (!model) return fail('no_model', 'no model is connected');
+      // F-310: what the user says to a program that waits for them goes to it.
+      if (atWork() === null) guest = null;
+      if (!model && !guest) return fail('no_model', 'no model is connected');
       if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
       if (state.chat.waiting === 'review') return fail('review_waiting', "accept or reject the assistant's change first");
       if (state.chat.waiting === 'confirmation') {
@@ -4047,6 +4100,7 @@ export function createMockCore(
         taken_back: false,
         retry: null,
         model: null,
+        by: null,
       };
       state.chat = {
         ...state.chat,
@@ -4064,7 +4118,9 @@ export function createMockCore(
     },
     chat_answer: ({ answers }) => {
       if (!state.project) return fail('no_project', 'no project is open');
-      if (!model) return fail('no_model', 'no model is connected');
+      // F-310: what the user says to a program that waits for them goes to it.
+      if (atWork() === null) guest = null;
+      if (!model && !guest) return fail('no_model', 'no model is connected');
       if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
       const questions = state.chat.questions;
       if (!questions) return fail('no_questions', 'the assistant has asked no questions to answer');
@@ -4105,6 +4161,7 @@ export function createMockCore(
         taken_back: false,
         retry: null,
         model: null,
+        by: null,
       };
       state.chat = {
         ...state.chat,
@@ -4120,7 +4177,9 @@ export function createMockCore(
     },
     chat_approve: ({ plan, edited }) => {
       if (!state.project) return fail('no_project', 'no project is open');
-      if (!model) return fail('no_model', 'no model is connected');
+      // F-310: what the user says to a program that waits for them goes to it.
+      if (atWork() === null) guest = null;
+      if (!model && !guest) return fail('no_model', 'no model is connected');
       if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
       const card = state.chat.plans.at(-1);
       if (state.chat.waiting !== 'approval' || card?.reply !== plan || card.state !== 'proposed') {
@@ -4158,6 +4217,7 @@ export function createMockCore(
         taken_back: false,
         retry: null,
         model: null,
+        by: null,
       };
       staged = modelNow();
       state.chat = {
@@ -4494,8 +4554,21 @@ export function createMockCore(
     privacy_set_local_only: ({ on }) => {
       // On holds even unsaved; off waits for the file, as in the core.
       if (on || !settingsFailure) privacy = { ...privacy, local_only: on };
+      if (on) cutOffPrograms();
       return savedSettings();
     },
+    clients_set_on: ({ on }) => {
+      // As in the core, off holds even unsaved, and on waits for the file.
+      if (!on || !settingsFailure) clients.on = on;
+      if (!on) cutOffPrograms();
+      return savedSettings();
+    },
+    clients_lines: () =>
+      Promise.resolve({
+        claude_code: 'claude mcp add --scope user ai-cad-workbench "--" "/apps/AI CAD Workbench" --mcp',
+        claude_desktop: JSON.stringify({ mcpServers: { 'ai-cad-workbench': { command: '/apps/AI CAD Workbench', args: ['--mcp'] } } }, null, 2),
+      }),
+    clients_way: () => (state.clients.state === 'on' ? Promise.resolve(clients.way()) : fail('clients_off', 'no program can connect now')),
     keys_save: ({ provider, key }) => {
       const k = key.trim();
       if (k === '' || k.length > 1024 || !/^[\x21-\x7e]+$/.test(k)) {
@@ -5190,6 +5263,32 @@ export function createMockCore(
     drawPictures(pictures) {
       drawn = pictures;
     },
+    connectProgram(name) {
+      clients.connect(name);
+      publish();
+    },
+    leaveProgram(name) {
+      clients.leave(name);
+      if (guest === name) {
+        if (replying) endReply(replying.turn, 'failed', { code: 'program_left', detail: `${name} disconnected from the app` });
+        guest = null;
+      }
+      publish();
+    },
+    programBegins(name, task) {
+      guest = name;
+      const turn = chatIds + 1;
+      const asked: ChatMessage = { ...streaming(chatIds), role: 'user', text: task, state: 'done', model: null, by: name };
+      chatIds += 2;
+      state.chat = { ...emptyChat(model, abilitiesNow()), draft: state.chat.draft, messages: [asked, streaming(turn)], turn };
+      publish();
+      streamReply(turn, scripts.shift() ?? { pieces: [], end: 'hang' });
+    },
+    failPrograms({ error = null, unkept = null }) {
+      clients.error = error;
+      clients.unkept = unkept;
+      publish();
+    },
     logConnection(connection) {
       privacy = { ...privacy, connections: [...privacy.connections, { open: false, ...connection }] };
       publish();
@@ -5322,6 +5421,10 @@ export function createMockCore(
     },
     unreachable(findings) {
       unreachable = findings;
+      publish();
+    },
+    roomless(found) {
+      roomless = found;
       publish();
     },
     saveCouponAs(answer) {
