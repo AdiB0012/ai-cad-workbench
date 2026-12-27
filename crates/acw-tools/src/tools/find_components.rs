@@ -85,6 +85,9 @@ pub struct FoundComponent {
     pub holes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shaft: Option<String>,
+    /// The room it needs free around it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keeps_free: Vec<String>,
     /// The sizes nobody has checked on the real part yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_measured: Vec<String>,

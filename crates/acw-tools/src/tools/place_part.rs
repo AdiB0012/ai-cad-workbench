@@ -9,6 +9,7 @@ use std::borrow::Cow;
 
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_component::{ComponentId, ComponentMade};
 use crate::tools::set_skeleton::PLACING_ERRORS;
 use crate::types::*;
 
@@ -139,6 +140,11 @@ pub struct PlacePartInput {
     /// name is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
+    /// Make the part this bought component, to build around: it stands there
+    /// by itself, and add_hole of another part drills its mounting holes. A
+    /// part that is a component already becomes this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ComponentId>,
     /// What the part stands on. Leave it out to take the part out of this
     /// place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +182,7 @@ impl PlacePartInput {
 impl Validate for PlacePartInput {
     fn validate(&self) -> Result<(), Problem> {
         let given = [
+            ("component", self.component.is_some()),
             ("anchor", self.anchor.is_some()),
             ("offset_mm", self.offset_mm.is_some()),
             ("turn_deg", self.turn_deg.is_some()),
@@ -187,9 +194,17 @@ impl Validate for PlacePartInput {
             return Err(Problem::new(
                 "on",
                 format!(
-                    "{field} says how the part stands, but on, what it stands on, is missing; \
-                     give on, or leave everything but the part and the place out to remove it"
+                    "{field} says what stands there or how, but on, what it stands on, is \
+                     missing; give on, or leave everything but the part and the place out to remove it"
                 ),
+            ));
+        }
+        // Where its holes lie in another part has to follow without a rebuild.
+        if self.component.is_some() && matches!(self.anchor, Some(Anchor::Face(_))) {
+            return Err(Problem::new(
+                "anchor.face",
+                "a component stands by its origin, the middle of its mounting face, or by an \
+                 axis through it; leave anchor out and move it with offset_mm",
             ));
         }
         Ok(())
@@ -208,9 +223,12 @@ pub struct PlaceMeasure {
     pub origin_mm: Option<[f64; 3]>,
     /// The box around the part's box where it stands, in the project: the
     /// part's own box unless it is turned by other than right angles. None
-    /// for a part without a body.
+    /// for a part without a body, unless it is a component.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox_mm: Option<BBox>,
+    /// The component the call put there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ComponentMade>,
 }
 
 pub struct PlacePart;
@@ -224,8 +242,8 @@ impl Tool for PlacePart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
-        requirements: &["F-111", "F-117", "F-119"],
+        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). With component, the part is that bought component by itself, so its place is settled before anything is built around it (F-404). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+        requirements: &["F-111", "F-117", "F-119", "F-404", "F-407"],
         errors: &PLACING_ERRORS,
     };
     type Input = PlacePartInput;

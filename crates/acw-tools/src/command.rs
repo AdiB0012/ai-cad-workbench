@@ -576,6 +576,12 @@ impl CommandPath {
             .collisions(state, state.clearance_mm(), None, false)
     }
 
+    /// What of the committed model does not fit the space it stands in (F-407),
+    /// as far as the gate knows: see [`crate::spaces::no_room`].
+    pub fn no_room(&mut self) -> Vec<crate::spaces::NoRoom> {
+        crate::spaces::no_room(&mut self.gate, self.transactions.state())
+    }
+
     /// Compares some more pairs of parts of the committed model, and says
     /// whether any waited: see [`Gate::compare_next`].
     pub fn compare_next(&mut self) -> bool {

@@ -339,6 +339,36 @@ impl Placement {
     }
 }
 
+/// Where the part at the place `id` stands, without its rebuild, and what it
+/// stands on. A face of its own that holds it comes from the rebuild, which
+/// needs `what`, such as `interface "mount"`, first: the message says so.
+pub(crate) fn unbuilt(
+    state: &ProjectState,
+    values: &Evaluation,
+    id: &str,
+    what: &str,
+) -> Result<(Mount, Pose), String> {
+    let held = state
+        .placement(id)
+        .ok_or_else(|| format!("there is no place {id:?}"))?;
+    if let Some(face) = held.face() {
+        return Err(format!(
+            "{} is held at {id:?} by its own face {face:?}, whose place comes after the holes; \
+             hold it by its origin or one of its axes, so that the app knows where {what} lies \
+             in it",
+            held.part
+        ));
+    }
+    let mount = held
+        .mount(id, state, values)
+        .map_err(|err| err.to_string())?;
+    let anchor = held
+        .anchored(id, state, None)
+        .map_err(|err| err.to_string())?;
+    let pose = mount.on_its_base(&anchor);
+    Ok((mount, pose))
+}
+
 /// What a face name comes to in a rebuild.
 enum Found {
     None,
@@ -512,6 +542,17 @@ impl Pose {
             }
         }
         (lo, hi)
+    }
+
+    /// This place without the noise of the arithmetic, so that two things that
+    /// move together stand to each other with the same numbers as before
+    /// (AD-14, NF-09).
+    pub(crate) fn tidy(&self) -> Self {
+        let to = |digits: f64| move |c: f64| (c * digits).round() / digits + 0.0;
+        Self {
+            rotation: self.rotation.map(|row| row.map(to(1e12))),
+            move_mm: self.move_mm.map(to(1e9)),
+        }
     }
 
     /// Whether the part stands elsewhere, or otherwise turned, in `other`.

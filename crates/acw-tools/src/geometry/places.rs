@@ -231,7 +231,8 @@ impl Gate {
 
     /// Where the place `id` puts its part, and the corners of the part's box
     /// in the part's own space. A part without a body, or that does not
-    /// rebuild, has no box.
+    /// rebuild, has no box, but a component that stands by itself has its own
+    /// (F-404).
     pub(crate) fn stands_at(
         &mut self,
         state: &ProjectState,
@@ -242,6 +243,14 @@ impl Gate {
             .ok_or_else(|| ToolError::invalid("place", format!("there is no place {id:?}")))?;
         let layout = Layout::of(state);
         let pose = self.pose_of(&layout, id, placement)?;
+        if let Ok(spec) = acw_core::carried::spec_at(state, id) {
+            let takes = spec.takes();
+            let blocks = takes.iter().map(|(_, block)| block);
+            let as_it_is = Pose::AS_MODELED;
+            let reach = acw_checks::spaces::extent(blocks, as_it_is.rotation, as_it_is.move_mm);
+            let size = reach.map(|[x, y, z]| ([x[0], y[0], z[0]], [x[1], y[1], z[1]]));
+            return Ok((pose, size));
+        }
         let size = self
             .rebuilt_part(&layout, &placement.part)
             .ok()

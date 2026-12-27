@@ -5521,7 +5521,7 @@ const TOLD_COLLISIONS: usize = 5;
 
 /// The summary with the placed parts that run into each other or come too
 /// near among its warnings, the worst first, by the names of their places
-/// (F-112). `check_collisions@1` gives the rest, the result of a comparison
+/// (F-112), and with what does not fit the space it stands in (F-407). `check_collisions@1` gives the rest, the result of a comparison
 /// that still runs (NF-05), and why two parts could not be compared: without
 /// a word of these, the model would take them for free of each other. So it
 /// would the parts of `model` that have no place while others have one.
@@ -5537,6 +5537,11 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         });
         let (what, amount) = match finding.how {
             Meets::Overlap { volume_mm3, .. } => ("overlap_mm3", volume_mm3),
+            Meets::KeepOut { zone, deep_mm, .. } => {
+                warning["code"] = json!("IN_KEEP_OUT");
+                warning["zone"] = json!(zone);
+                ("deep_mm", deep_mm)
+            }
             Meets::Close { gap_mm, .. } => ("gap_mm", gap_mm),
         };
         warning[what] = json!((amount * 1000.0).round() / 1000.0);
@@ -5546,6 +5551,12 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         warnings.push(json!({
             "code": "PARTS_COLLIDE", "more_count": findings.len() - TOLD_COLLISIONS,
             "message": "check_collisions lists them"
+        }));
+    }
+    for found in collisions.no_room.iter().take(TOLD_COLLISIONS) {
+        warnings.push(json!({
+            "code": "NO_ROOM", "place": found.place, "space": found.space,
+            "message": acw_tools::spaces::sentence(found)
         }));
     }
     let unknown = &collisions.found.not_compared;
@@ -11562,6 +11573,7 @@ mod tests {
                 not_compared: (1..=7).map(unknown).collect(),
                 ..Collisions::default()
             },
+            ..CollisionsView::default()
         };
         let summary = with_collisions(json!({ "warnings": [] }), &view, &ProjectState::new());
         let places: Vec<_> = (1..=5)

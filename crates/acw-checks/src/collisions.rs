@@ -12,6 +12,9 @@
 //!   rules engine says how deep each of them may go ([`fits`], AD-04). What
 //!   lies deeper is a finding, such as a screw that is longer than its hole.
 //!   Two bought parts give way to each other nowhere.
+//! - **A keep-out zone** is room a component needs free, such as for its plug
+//!   (F-404). A body or another component that lies in one is a finding, though
+//!   the two do not touch.
 //! - **A gap** is a finding when it is less than the clearance the user asks
 //!   for. A bought part in a hole or a slot is that near by design, and so are
 //!   the teeth of two gears (F-410), so there it is none.
@@ -25,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+use crate::spaces::{Free, Of};
 
 /// How much of a bought part may lie past its fit in a printed part before
 /// it counts (mm³), as where Verify looks at the mount of a component: the
@@ -102,6 +106,25 @@ pub enum How {
         /// The shape of it, in the project's mesh cache.
         #[serde(default)]
         mesh: Option<String>,
+        /// How much room a component has at a body it runs into (F-407).
+        #[serde(default)]
+        room: Option<Free>,
+    },
+    /// One of them lies in the room the other, a component, keeps free.
+    KeepOut {
+        /// Which of the two keeps it free, and the zone by its place in the
+        /// component's spec.
+        of: Of,
+        zone: usize,
+        /// As for an overlap: what lies in the zone.
+        volume_mm3: f64,
+        at_mm: [f64; 3],
+        size_mm: [f64; 3],
+        deep_mm: f64,
+        a_faces: Vec<String>,
+        b_faces: Vec<String>,
+        #[serde(default)]
+        mesh: Option<String>,
     },
     Gap {
         /// 0 for two that touch, of which the worker says no more.
@@ -127,6 +150,8 @@ pub enum How {
 pub enum Counts {
     /// They run into each other.
     Overlap,
+    /// One is in the room the other keeps free.
+    KeepOut,
     /// They come nearer than the clearance.
     Close,
     /// They touch.
@@ -143,6 +168,7 @@ impl Met {
                 ..
             } if *past <= PAST_FIT_MM3 => Counts::Meant,
             How::Overlap { .. } => Counts::Overlap,
+            How::KeepOut { .. } => Counts::KeepOut,
             How::Gap { gap_mm: 0.0, .. } => Counts::Touch,
             How::Gap { held: true, .. } => Counts::Meant,
             How::Gap {
@@ -162,11 +188,21 @@ impl Met {
                 size_mm,
                 deep_mm,
                 past_fit_mm3,
+                room,
                 ..
             } => {
                 let sizes = size_mm.iter().chain([volume_mm3, deep_mm]);
-                place(at_mm) && sizes.chain(past_fit_mm3).all(length)
+                place(at_mm)
+                    && sizes.chain(past_fit_mm3).all(length)
+                    && room.iter().all(Free::sound)
             }
+            How::KeepOut {
+                volume_mm3,
+                at_mm,
+                size_mm,
+                deep_mm,
+                ..
+            } => place(at_mm) && size_mm.iter().chain([volume_mm3, deep_mm]).all(length),
             How::Gap {
                 gap_mm,
                 from_mm,
@@ -276,6 +312,12 @@ mod tests {
             (overlap(Value::Null), Counts::Overlap),
             (overlap(json!(3.0)), Counts::Overlap),
             (overlap(json!(0.0)), Counts::Meant),
+            (
+                json!({ "a": null, "b": "motor", "a_body": "main", "kind": "keep_out", "of": "b",
+                        "zone": 0, "volume_mm3": 40.0, "at_mm": [0, 0, 3], "size_mm": [5, 4, 2],
+                        "deep_mm": 2, "a_faces": ["rib.end"], "b_faces": [] }),
+                Counts::KeepOut,
+            ),
             (gap(0.3, false), Counts::Close),
             (gap(0.3, true), Counts::Meant),
             (teeth("pinion.teeth"), Counts::Meant),

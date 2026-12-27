@@ -75,7 +75,10 @@ pub fn set_feature(
         .ok_or_else(|| invalid("id", format!("part {part:?} has no feature {id:?}")))?;
 
     if let Some(set) = &input.set {
-        let edited = apply_set(part, &features[index], set)?;
+        let mut edited = apply_set(part, &features[index], set)?;
+        if set.contains_key("at") {
+            component::seated(&mut edited, features, model);
+        }
         features[index] = edited;
     }
     if let Some(suppressed) = input.suppressed
@@ -415,6 +418,12 @@ pub fn to_input(feature: &Value) -> Value {
             let (name, value) = input_field(key, value);
             out.insert(name, value);
         }
+    }
+    // The add tools name every component alike, in the part or by itself.
+    if let Some(at) = out.get_mut("at").and_then(Value::as_object_mut)
+        && let Some(place) = at.remove("placed")
+    {
+        at.insert("component".into(), place);
     }
     Value::Object(out)
 }

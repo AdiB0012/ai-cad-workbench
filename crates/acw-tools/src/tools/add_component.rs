@@ -107,6 +107,24 @@ pub struct MountHoles {
     pub diameter_mm: Option<f64>,
 }
 
+/// What the project knows of a component that a call put in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentMade {
+    pub name: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<MountHoles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shaft_d_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boss_d_mm: Option<f64>,
+    /// The room it needs free around it, in its own directions: it stands on
+    /// its mounting face, along +Z
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keeps_free: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentMeasure {
@@ -118,6 +136,8 @@ pub struct ComponentMeasure {
     pub shaft_d_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss_d_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keeps_free: Vec<String>,
     /// Names the feature made (Appendix B, 5.1)
     pub faces_made: Vec<String>,
 }
