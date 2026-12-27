@@ -5313,6 +5313,10 @@ mod tests {
         measure_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
         /// How many pairs of placed plates it compared (F-112).
         pairs: Arc<std::sync::Mutex<usize>>,
+        /// How many times it was asked how the plates come apart, and whether
+        /// they hold each other every way.
+        looks: Arc<std::sync::Mutex<u32>>,
+        locked: Arc<std::sync::Mutex<bool>>,
         /// The second worker, which writes the files for a slicer, if there
         /// is one (F-510).
         exports: Option<Arc<Exports>>,
@@ -5515,6 +5519,23 @@ mod tests {
                 })
                 .collect();
             Ok(serde_json::json!({ "pairs": compared }))
+        }
+
+        fn apart(&mut self, request: &Value) -> Result<Value, ToolError> {
+            *self.looks.lock().unwrap() += 1;
+            let locked = *self.locked.lock().unwrap();
+            let asks = request["asks"].as_array().unwrap().iter();
+            let seen: Vec<Value> = asks
+                .map(|ask| match ask.get("along") {
+                    Some(_) if locked => {
+                        serde_json::json!({ "found": [{ "a": null, "a_body": "main",
+                        "b": null, "b_body": "main", "stops_a": true, "stops_b": true }] })
+                    }
+                    Some(_) => serde_json::json!({ "found": [] }),
+                    None => serde_json::json!({ "reach": [], "holds": [] }),
+                })
+                .collect();
+            Ok(serde_json::json!({ "asks": seen }))
         }
 
         /// The plate's floor hangs over the plate's edge: a ledge. Its
@@ -10965,6 +10986,81 @@ mod tests {
         wb.publish();
         assert_eq!(wb.snapshot().slices.collisions, one);
         assert_eq!(*geometry.pairs.lock().unwrap(), 2);
+    }
+
+    /// F-112, F-708: whether the parts can be put together shows after their
+    /// collisions and the print checks, which the user waits for more. An
+    /// undo finds its answers again, and a part that does not rebuild is
+    /// named and not waited for.
+    #[test]
+    fn what_cannot_be_put_in_shows_last_and_an_undo_asks_nothing() {
+        use crate::assembly_order::OrderState;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.locked.lock().unwrap() = true;
+        let looks = || *geometry.looks.lock().unwrap();
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        let slice = |wb: &Workbench| wb.snapshot().slices.assembly_order;
+        assert_eq!(slice(&wb).state, OrderState::Nothing);
+        // One part by itself needs no way out.
+        placed(&mut wb);
+        run_checks(&mut wb);
+        let one = slice(&wb);
+        assert_eq!((one.state, one.order.part_count), (OrderState::Checked, 1));
+        assert_eq!(one.order.findings, []);
+
+        // A second one on its edge, as high as where the first one lies, and
+        // a thicker plate, so its checks run again.
+        let before = looks();
+        let checks = geometry.checks();
+        let second = json!({ "part": "plate", "place": "second", "on": { "skeleton": "deck" },
+                             "anchor": { "face": "body.start" }, "offset_mm": [12, 0, 10],
+                             "turn_deg": [0, 90, 0] });
+        assert!(clicked(&mut wb, "place_part", &second).ok);
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(slice(&wb).state, OrderState::Checking);
+        while geometry.checks() == checks {
+            assert_eq!(looks(), before, "the print checks come first");
+            assert!(wb.build_checks());
+        }
+        run_checks(&mut wb);
+        assert!(looks() > before);
+        let stuck = slice(&wb);
+        assert_eq!(stuck.state, OrderState::Checked);
+        let shown = json!(stuck);
+        assert_eq!(shown["findings"][0]["kind"], "part", "{shown}");
+        assert_eq!(shown["findings"][0]["tool"], Value::Null);
+        assert_eq!(shown["findings"].as_array().unwrap().len(), 1);
+
+        // The two undone and done again: every answer is there.
+        let asked = looks();
+        undo(&mut wb);
+        undo(&mut wb);
+        run_checks(&mut wb);
+        assert_eq!(slice(&wb), one);
+        for _ in 0..2 {
+            wb.redo(shown_revision(&wb), AT).unwrap();
+            wb.publish();
+        }
+        run_checks(&mut wb);
+        assert_eq!(slice(&wb), stuck);
+        assert_eq!(looks(), asked);
+
+        // What does not rebuild is not looked at, and says why.
+        *geometry.fail.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::KernelFailed,
+            "no solid",
+        ));
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        run_checks(&mut wb);
+        let broken = json!(slice(&wb));
+        assert_eq!(broken["state"], "checked", "{broken}");
+        assert_eq!(broken["not_looked_at"].as_array().unwrap().len(), 2);
     }
 
     fn origin(place: &PlaceView) -> Option<[f64; 3]> {
