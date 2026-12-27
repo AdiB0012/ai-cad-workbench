@@ -38,8 +38,10 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
             .map(|spec| {
                 let mut input_schema = catalogue::inlined_input(&catalogue, &spec.id())
                     .map_or_else(|| json!({ "type": "object" }), shortened);
-                if spec.name == EDIT_SKETCH {
-                    entities_as_added(&mut input_schema);
+                match spec.name {
+                    EDIT_SKETCH => entities_as_added(&mut input_schema),
+                    SUGGEST_MATERIAL => without_the_pickers_own(&mut input_schema),
+                    _ => {}
                 }
                 ToolDef {
                     // Providers take names without the version; a call by
@@ -66,10 +68,16 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
 });
 
 /// The tools that only read and that a build seldom asks: why a number is
-/// what it is (F-208), and the ready-made parts, which its plan has picked
-/// already (ACW-150). A build in a small window reaches them through
-/// [`USE_TOOL`], and a small window does without them in Clarify and Plan.
-pub(crate) const SELDOM: [&str; 3] = ["explain_value", "get_fit", "find_ready_parts"];
+/// what it is (F-208), and the ready-made parts and the filament that suits a
+/// part, which its plan has picked already (ACW-150, F-502). A build in a
+/// small window reaches them through [`USE_TOOL`], and a small window does
+/// without them in Clarify and Plan.
+pub(crate) const SELDOM: [&str; 4] = [
+    "explain_value",
+    "get_fit",
+    "find_ready_parts",
+    SUGGEST_MATERIAL,
+];
 
 /// The tools every build has besides those that read: they repair what is
 /// there, and start a part.
@@ -88,6 +96,7 @@ const ALWAYS: [&str; 7] = [
 const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
 
 const EDIT_SKETCH: &str = "edit_sketch";
+const SUGGEST_MATERIAL: &str = "suggest_material";
 
 /// The tool that reaches the tools a build's list leaves out. It is the
 /// assistant's own: the registry does not know it, and [`unwrapped`] puts
@@ -174,6 +183,17 @@ const FAR: u64 = 50;
 fn entities_as_added(schema: &mut Value) {
     if let Some(items) = schema.pointer_mut("/properties/upsert/items") {
         *items = json!({ "type": "object", "description": "An entity, as add_sketch takes it." });
+    }
+}
+
+/// The target picker asks `suggest_material` for the printer and the nozzle
+/// picked in it, before they are set. A model asks for a part, whose target
+/// says both, so it does not read these fields.
+fn without_the_pickers_own(schema: &mut Value) {
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        for own in ["printer", "nozzle_mm", "nozzle_material"] {
+            fields.remove(own);
+        }
     }
 }
 
@@ -545,6 +565,24 @@ mod tests {
                 assert_ne!(spec.risk, acw_tools::spec::Risk::NeverAi, "{name}");
             }
         }
+    }
+
+    /// The model asks which filament suits a part for the part's target. The
+    /// printer and the nozzle are the target picker's to name, and the
+    /// registry still takes them.
+    #[test]
+    fn a_model_does_not_read_what_only_the_target_picker_sends() {
+        let tools = offered(Phase::Plan);
+        let tool = tools.iter().find(|t| t.name == SUGGEST_MATERIAL).unwrap();
+        let fields = tool.input_schema["properties"].as_object().unwrap();
+        assert!(fields.keys().eq(["needs", "part", "temperature_c"]));
+        let picker = json!({ "needs": ["heat"], "printer": "bambu-lab-p1p", "nozzle_mm": 0.6 });
+        let user = Context::user();
+        assert!(
+            Registry::new()
+                .check(&user, SUGGEST_MATERIAL, &picker)
+                .is_ok()
+        );
     }
 
     /// The Anthropic API refuses a request whose tool has `allOf`, `anyOf`

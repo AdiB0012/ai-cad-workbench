@@ -32,21 +32,22 @@ const FREE: u64 = 6_000;
 /// first number is for what they send there, the second for every tool.
 /// Every tool of Act goes to a model whose request holds twice as much.
 const BUDGETS: [(Phase, u64, u64); 3] = [
-    (Phase::Clarify, 5_300, 6_550),
-    (Phase::Plan, 5_100, 6_400),
-    (Phase::Act, 20_400, 20_400),
+    (Phase::Clarify, 5_300, 6_800),
+    (Phase::Plan, 5_100, 6_620),
+    (Phase::Act, 20_650, 20_650),
 ];
 
 /// The tools a small window goes without: a project plan does not fit there
 /// either (F-901), the user adds what they decided by hand (F-212), and the
-/// window says why a value is what it is (F-208) and has a gallery of the
-/// ready-made parts (ACW-150).
-const FOR_LARGE: [&str; 5] = [
+/// window says why a value is what it is (F-208), has a gallery of the
+/// ready-made parts (ACW-150) and says which filament suits a part (F-502).
+const FOR_LARGE: [&str; 6] = [
     "propose_project_plan",
     "propose_decision",
     "explain_value",
     "get_fit",
     "find_ready_parts",
+    "suggest_material",
 ];
 
 fn for_small(mut tools: Vec<ToolDef>) -> Vec<ToolDef> {
@@ -86,8 +87,8 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     assert!(BUDGETS[0].1 < small && BUDGETS[1].1 < small);
 }
 
-/// A small window does without five tools of Clarify, and the window a local
-/// model builds in has them (F-901, F-212, F-208).
+/// A small window does without six tools of Clarify, and the window a local
+/// model builds in has them (F-901, F-212, F-208, F-502).
 #[test]
 fn a_small_window_leaves_out_what_the_user_has_in_the_window() {
     for (tokens, there) in [

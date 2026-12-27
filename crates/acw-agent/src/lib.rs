@@ -3465,13 +3465,15 @@ const PROPOSE_DECISION: &str = "propose_decision";
 /// project plan of some use (F-901), and what the user decided they add in
 /// the project panel there (F-212). The turn starts with it all the same.
 /// Why a value is what it is stands in the window without a model (F-208),
-/// and so does the gallery of ready-made parts (ACW-150).
-const FOR_LARGE: [&str; 5] = [
+/// and so do the gallery of ready-made parts (ACW-150) and the filaments that
+/// suit a part (F-502).
+const FOR_LARGE: [&str; 6] = [
     PROPOSE_PROJECT_PLAN,
     PROPOSE_DECISION,
     toolbox::SELDOM[0],
     toolbox::SELDOM[1],
     toolbox::SELDOM[2],
+    toolbox::SELDOM[3],
 ];
 
 /// What a call does to the model: the tool and its input, without the reason
