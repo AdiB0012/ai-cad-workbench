@@ -37,6 +37,7 @@ pub mod geometry;
 pub mod interfaces;
 pub mod joints;
 pub mod layouts;
+pub mod layout;
 pub mod log;
 pub mod mass;
 mod mounting;

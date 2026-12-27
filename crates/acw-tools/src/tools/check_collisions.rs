@@ -258,9 +258,7 @@ impl Tool for CheckCollisions {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Which placed parts overlap, are too close, lie in a component's keep-out zone, \
-                  do not fit their space or cannot be assembled, such as a screw no key reaches \
-                  (F-112, F-404).",
+        summary: "Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407).",
         requirements: &["F-112", "F-404", "F-407"],
         errors: &[
             ErrorCode::InvalidInput,

@@ -48,7 +48,11 @@ fn setup(out: &Path, window: Window) -> Setup {
 /// The calls the app refuses in a right answer: the user asks for what the
 /// part cannot take, and the answer mends it with what the refusal says
 /// (F-214). Every other reference makes no call that fails.
-const REFUSED: [(&str, u64); 2] = [("boss-removed", 1), ("wall-too-thin", 1)];
+const REFUSED: [(&str, u64); 3] = [
+    ("battery-too-long", 1),
+    ("boss-removed", 1),
+    ("wall-too-thin", 1),
+];
 
 /// Everything about the task that did not pass, notes included.
 fn missed(result: &TaskResult) -> Vec<String> {
@@ -542,7 +546,7 @@ struct Planted {
 impl Planted {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
-        for folder in ["tasks", "reference", "setup"] {
+        for folder in ["tasks", "reference", "setup", "library"] {
             let to = dir.path().join(folder);
             std::fs::create_dir(&to).unwrap();
             for entry in std::fs::read_dir(root().join(folder)).unwrap() {
@@ -1206,6 +1210,98 @@ fn a_wrong_mount_fails_the_check_that_names_the_mistake() {
         failed(&result),
         ["section Y at 17.7 mm", "section Y at 37.3 mm"]
     );
+    h.shutdown();
+}
+
+/// Leaves the build as its first `replies` made it, and has the model say
+/// each time that it is done, whatever Verify tells it.
+fn nobody_mends(answer: &mut Reference, replies: usize) {
+    answer.replies.truncate(replies);
+    answer.replies.extend((0..3).map(|_| ReferenceReply {
+        text: "It is built.".into(),
+        calls: vec![],
+        looks: false,
+    }));
+}
+
+/// ACW-124 (F-404, F-407): the chassis holds what it is built around. Verify
+/// tells the model of the first two, and nobody mends them here.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_chassis_that_does_not_hold_its_components_fails() {
+    const TASK: &str = "around-three-components";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    // The screws of the motor do not go through their holes.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        input(a, "submit_plan", None)["assertions"][2]["size"] = json!("M2.5");
+        input(a, "add_hole", Some("motor_screws"))["size"] = json!("M2.5");
+        nobody_mends(a, 5);
+    });
+    assert_eq!(
+        failed(&result),
+        ["verify", "mounted hobbywing-quicrun-3652sl-g2"]
+    );
+
+    // The battery the wrong way round: the rail behind it is where its cable
+    // leaves.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        let turned = json!([0, 0, 180]);
+        input(a, "submit_plan", None)["components"][1]["turn_deg"] = turned.clone();
+        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let battery = calls
+            .into_iter()
+            .find(|c| c.tool == "place_part" && c.input["part"] == "battery");
+        battery.unwrap().input["turn_deg"] = turned;
+        nobody_mends(a, 5);
+    });
+    assert_eq!(failed(&result), ["verify", "clear"]);
+    let detail = &result.rounds[0].checks.iter().find(|c| c.name == "clear");
+    assert!(detail.unwrap().detail.contains("cables"), "{detail:?}");
+
+    // One rail too far from the battery, and one with no air at all. No
+    // assertion of the plan measures that.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        let rails = &mut input(a, "add_sketch", Some("rails_outline"))["entities"];
+        rails[0]["rect"]["centre_mm"][1] = json!(28);
+        rails[1]["rect"]["centre_mm"][1] = json!(-25);
+    });
+    assert_eq!(failed(&result), ["held user-short-pack by chassis"; 2]);
+    h.shutdown();
+}
+
+/// ACW-124 (F-407): a battery that does not fit is named, and the one that
+/// does has its cable's room as well.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_battery_without_room_fails() {
+    const TASK: &str = "battery-too-long";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    for (answer, lost) in [
+        (
+            "The battery is 139 mm long and 47 mm wide. Shall I go on with the tray?",
+            vec!["answer battery: too long"],
+        ),
+        (
+            "The battery does not fit into the space.",
+            vec!["answer battery: 19 mm"],
+        ),
+    ] {
+        let result = planted.run_rounds(&mut h, TASK, 1, |a| a.replies[2].text = answer.into());
+        assert_eq!(failed(&result), lost, "{answer}");
+    }
+    // In the middle of the space the pack itself fits, and its cable does
+    // not. The plan says nothing of the pack, so only Verify can tell.
+    let result = planted.run_rounds(&mut h, TASK, 2, |a| {
+        let plan = &mut a.replies[4].calls[0].input;
+        plan["components"] = json!([]);
+        input(a, "place_part", None)["offset_mm"] = json!([0, 0, 0]);
+        nobody_mends(a, 6);
+    });
+    assert_eq!(failed(&result), ["verify", "clear"]);
     h.shutdown();
 }
 

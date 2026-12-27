@@ -527,11 +527,12 @@ pub(crate) fn listed<T>(findings: &[&T], sentence: impl Fn(&T) -> String) -> Str
     said.join("; ")
 }
 
-/// A thing by its name: a part by its place, a bought part with where it is.
+/// A thing by its name: a part by its place, a bought part with where it is. A
+/// component that stands by itself has its part's id, and goes by its place.
 pub(crate) fn who(side: &Side) -> String {
     match &side.item {
-        Some(item) => format!("{item} in {}", side.place),
-        None => side.place.clone(),
+        Some(item) if *item != side.part => format!("{item} in {}", side.place),
+        _ => side.place.clone(),
     }
 }
 

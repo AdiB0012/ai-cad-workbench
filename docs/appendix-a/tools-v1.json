@@ -661,6 +661,7 @@
         "F-307",
         "F-110",
         "F-117",
+        "F-413",
         "F-901"
       ],
       "input": {
@@ -737,6 +738,10 @@
             "additionalProperties": true,
             "description": "What the parts share where they meet (F-118): each interface by name, in one line with the parts that take a side.",
             "type": "object"
+          },
+          "layout": {
+            "type": "object",
+            "description": "The layout the project started from (F-413): `slots` for bought components, each with where it stands and the `component` in it, and the `rules` to keep. `outline` has the slots' names alone. None in a summary of one part, and in a project without a layout."
           }
         }
       },
@@ -2238,9 +2243,11 @@
         "worker",
         "rules"
       ],
-      "summary": "Which placed parts overlap, are too close, or cannot be assembled, such as a screw no key reaches (F-112).",
+      "summary": "Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407).",
       "requirements": [
-        "F-112"
+        "F-112",
+        "F-404",
+        "F-407"
       ],
       "input": {
         "type": "object",
@@ -2268,6 +2275,7 @@
           "findings",
           "finding_count",
           "touching_count",
+          "no_room_count",
           "not_compared_count",
           "not_placed_count",
           "stuck_count",
@@ -2285,122 +2293,162 @@
             "minimum": 0
           },
           "findings": {
-            "type": "array",
-            "description": "The overlaps, the largest first, then the gaps, the smallest first.",
+            "description": "The overlaps, the largest first, then what lies in a keep-out zone,\nthen the gaps, the smallest first.",
             "items": {
-              "type": "object",
-              "description": "Two things that do not go together. With one place on both sides, it is a bought part in the way of the part it is in, or of another one there.",
+              "additionalProperties": false,
+              "description": "Two things that do not go together. With one place on both sides, it is a\nbought part in the way of the part it is in, or of another one there.",
+              "properties": {
+                "a": {
+                  "additionalProperties": false,
+                  "description": "One of the two things that meet.",
+                  "properties": {
+                    "faces": {
+                      "description": "Its faces there, the one with the most to do with it first.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "item": {
+                      "description": "The bought part in it that meets the other, such as a screw; left out\nfor the printed part itself.",
+                      "type": "string"
+                    },
+                    "part": {
+                      "type": "string"
+                    },
+                    "place": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "place",
+                    "part",
+                    "faces"
+                  ],
+                  "type": "object"
+                },
+                "at_mm": {
+                  "description": "Where, in the project's space: the middle of the gap, or of the\noverlap's largest piece.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "b": {
+                  "additionalProperties": false,
+                  "description": "One of the two things that meet.",
+                  "properties": {
+                    "faces": {
+                      "description": "Its faces there, the one with the most to do with it first.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "item": {
+                      "description": "The bought part in it that meets the other, such as a screw; left out\nfor the printed part itself.",
+                      "type": "string"
+                    },
+                    "part": {
+                      "type": "string"
+                    },
+                    "place": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "place",
+                    "part",
+                    "faces"
+                  ],
+                  "type": "object"
+                },
+                "deep_mm": {
+                  "description": "How deep the one is in the other there.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "gap_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "has_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "kind": {
+                  "oneOf": [
+                    {
+                      "enum": [
+                        "overlap"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "const": "keep_out",
+                      "description": "`b` lies in the room that `a`, a component, keeps free.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "too_close",
+                      "description": "Apart, but nearer than the clearance.",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "move_mm": {
+                  "description": "A component that only stands wrong: how far to move it along the\nproject's X, Y and Z.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "needs_mm": {
+                  "description": "A component that is too long for what is free there: its length, and\nwhat there is.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "size_mm": {
+                  "description": "Length, width and height of that piece, the longest first.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "volume_mm3": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "zone": {
+                  "description": "What the keep-out zone is for.",
+                  "enum": [
+                    "cooling",
+                    "cables",
+                    "connector",
+                    "moving",
+                    null
+                  ],
+                  "type": "string"
+                }
+              },
               "required": [
                 "kind",
                 "a",
                 "b",
                 "at_mm"
               ],
-              "additionalProperties": false,
-              "properties": {
-                "a": {
-                  "type": "object",
-                  "description": "One of the two things that meet.",
-                  "required": [
-                    "place",
-                    "part",
-                    "faces"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "faces": {
-                      "type": "array",
-                      "description": "Its faces there, the one with the most to do with it first.",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "item": {
-                      "type": "string",
-                      "description": "The bought part in it that meets the other, such as a screw; left out for the printed part itself."
-                    },
-                    "part": {
-                      "type": "string"
-                    },
-                    "place": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "at_mm": {
-                  "type": "array",
-                  "description": "Where, in the project's space: the middle of the gap, or of the overlap's largest piece.",
-                  "items": {
-                    "type": "number"
-                  },
-                  "minItems": 3,
-                  "maxItems": 3
-                },
-                "b": {
-                  "type": "object",
-                  "description": "One of the two things that meet.",
-                  "required": [
-                    "place",
-                    "part",
-                    "faces"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "faces": {
-                      "type": "array",
-                      "description": "Its faces there, the one with the most to do with it first.",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "item": {
-                      "type": "string",
-                      "description": "The bought part in it that meets the other, such as a screw; left out for the printed part itself."
-                    },
-                    "part": {
-                      "type": "string"
-                    },
-                    "place": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "deep_mm": {
-                  "type": "number",
-                  "description": "How deep the one is in the other there."
-                },
-                "gap_mm": {
-                  "type": "number"
-                },
-                "kind": {
-                  "oneOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "overlap"
-                      ]
-                    },
-                    {
-                      "type": "string",
-                      "description": "Apart, but nearer than the clearance.",
-                      "const": "too_close"
-                    }
-                  ]
-                },
-                "size_mm": {
-                  "type": "array",
-                  "description": "Length, width and height of that piece, the longest first.",
-                  "items": {
-                    "type": "number"
-                  },
-                  "minItems": 3,
-                  "maxItems": 3
-                },
-                "volume_mm3": {
-                  "type": "number"
-                }
-              }
-            }
+              "type": "object"
+            },
+            "type": "array"
           },
           "not_compared": {
             "type": "array",
@@ -2581,6 +2629,93 @@
           "touching_count": {
             "type": "integer",
             "minimum": 0
+          },
+          "no_room": {
+            "description": "What does not fit the space it stands in.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A part that does not fit the space it stands in (F-407).",
+              "properties": {
+                "fits_turned": {
+                  "description": "One that is too long fits after a quarter turn about Z.",
+                  "type": "boolean"
+                },
+                "move_mm": {
+                  "description": "How far to move it, when it is not too long.",
+                  "items": {
+                    "format": "double",
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "part": {
+                  "type": "string"
+                },
+                "place": {
+                  "type": "string"
+                },
+                "space": {
+                  "type": "string"
+                },
+                "too_long": {
+                  "description": "Where it is longer than the space, the worst first.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "axis": {
+                        "enum": [
+                          "X",
+                          "Y",
+                          "Z"
+                        ],
+                        "type": "string"
+                      },
+                      "has_mm": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "needs_mm": {
+                        "format": "double",
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "axis",
+                      "needs_mm",
+                      "has_mm"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "zone": {
+                  "description": "The thing itself fits, and only the room it keeps free for this does\nnot.",
+                  "enum": [
+                    "cooling",
+                    "cables",
+                    "connector",
+                    "moving",
+                    null
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "place",
+                "part",
+                "space",
+                "fits_turned"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "no_room_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           }
         }
       },
@@ -2655,6 +2790,22 @@
               "kind": "too_close"
             }
           ],
+          "no_room": [
+            {
+              "fits_turned": false,
+              "part": "battery",
+              "place": "battery",
+              "space": "battery_bay",
+              "too_long": [
+                {
+                  "axis": "X",
+                  "has_mm": 120.0,
+                  "needs_mm": 139.0
+                }
+              ]
+            }
+          ],
+          "no_room_count": 1,
           "not_compared_count": 0,
           "not_looked_at_count": 0,
           "not_placed": [
@@ -2777,9 +2928,11 @@
       "executor": [
         "core"
       ],
-      "summary": "The plan card. The core measures its assertions (F-204, AD-18).",
+      "summary": "The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407).",
       "requirements": [
-        "F-204"
+        "F-204",
+        "F-404",
+        "F-407"
       ],
       "input": {
         "type": "object",
@@ -2929,6 +3082,91 @@
               }
             },
             "minItems": 1
+          },
+          "components": {
+            "description": "What is bought and built around.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at_mm": {
+                  "description": "The middle of its mounting face, in the project or from the middle of\nits space's floor.",
+                  "items": {
+                    "$ref": "#/$defs/length_mm"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "component": {
+                  "description": "An id from find_components",
+                  "type": "string"
+                },
+                "held_by": {
+                  "$ref": "#/$defs/id",
+                  "description": "The part it is screwed to."
+                },
+                "part": {
+                  "$ref": "#/$defs/id",
+                  "description": "Its part and its place, such as motor."
+                },
+                "space": {
+                  "$ref": "#/$defs/id",
+                  "description": "The space it stands on and has to fit in."
+                },
+                "turn_deg": {
+                  "description": "About X, then Y, then Z. Not turned, it stands on that face, up along\nZ.",
+                  "items": {
+                    "$ref": "#/$defs/angle_deg"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "part",
+                "component"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "spaces": {
+            "description": "Rooms of the skeleton, for components.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from_mm": {
+                  "description": "The smallest x, y and z.",
+                  "items": {
+                    "$ref": "#/$defs/length_mm"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "name": {
+                  "$ref": "#/$defs/id"
+                },
+                "to_mm": {
+                  "items": {
+                    "$ref": "#/$defs/length_mm"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "from_mm",
+                "to_mm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
           }
         }
       },
@@ -2946,7 +3184,8 @@
         }
       },
       "errors": [
-        "INVALID_INPUT"
+        "INVALID_INPUT",
+        "CHECK_FAILED"
       ],
       "example": {
         "input": {
@@ -3567,6 +3806,184 @@
         "measure": {
           "currency": "EUR",
           "priced_count": 1
+        }
+      }
+    },
+    {
+      "name": "start_layout",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "The user starts an empty project from a proven layout: its sizes, its skeleton, the slots for bought components, the interfaces, the rules and the open questions.",
+      "requirements": [
+        "F-413",
+        "F-411"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "enum": [
+              "en",
+              "de"
+            ],
+            "description": "The language of its texts. Default: en."
+          },
+          "layout": {
+            "$ref": "#/$defs/id",
+            "description": "Such as f1_pan_car."
+          }
+        },
+        "required": [
+          "layout"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What the project holds now.",
+        "properties": {
+          "element_count": {
+            "description": "Of the skeleton",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interface_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "layout": {
+            "type": "string"
+          },
+          "open_question_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parameter_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part_count": {
+            "description": "The parts of its plan, none of which exists yet",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rule_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slot_count": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "layout",
+          "parameter_count",
+          "element_count",
+          "slot_count",
+          "interface_count",
+          "rule_count",
+          "part_count",
+          "open_question_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "language": "en",
+          "layout": "f1_pan_car"
+        },
+        "measure": {
+          "element_count": 11,
+          "interface_count": 6,
+          "layout": "f1_pan_car",
+          "open_question_count": 8,
+          "parameter_count": 30,
+          "part_count": 13,
+          "rule_count": 8,
+          "slot_count": 5
+        }
+      }
+    },
+    {
+      "name": "set_layout_rule",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "summary": "Let go of a rule of the layout the project started from, or keep it again.",
+      "requirements": [
+        "F-413"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "description": "False lets go of it.",
+            "type": "boolean"
+          },
+          "rule": {
+            "$ref": "#/$defs/id"
+          },
+          "why": {
+            "description": "Why it goes.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "keep"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "type": "boolean"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "text": {
+            "description": "The rule in a sentence.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "text",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "keep": false,
+          "rule": "battery",
+          "why": "Two packs, one on each side, keep the middle free for a gearbox"
+        },
+        "measure": {
+          "kept": false,
+          "rule": "battery",
+          "text": "The battery lies lengthwise on the centre line, between the motor and the steering servo."
         }
       }
     },
@@ -5307,6 +5724,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The rules of the project's layout that use it."
           }
         }
       },
@@ -7616,10 +8040,11 @@
       "executor": [
         "core"
       ],
-      "summary": "Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it.",
+      "summary": "Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it.",
       "requirements": [
         "F-117",
         "F-119",
+        "F-407",
         "F-411"
       ],
       "input": {
@@ -7692,6 +8117,34 @@
           "intent": {
             "$ref": "#/$defs/intent",
             "description": "Why it is there, in one sentence (F-207)."
+          },
+          "space": {
+            "additionalProperties": false,
+            "description": "Make it a space, such as a battery's bay: what is placed on it stands\non the middle of its floor and has to fit in.",
+            "properties": {
+              "from_mm": {
+                "description": "The smallest x, y and z.",
+                "items": {
+                  "$ref": "#/$defs/length_mm"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "to_mm": {
+                "items": {
+                  "$ref": "#/$defs/length_mm"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "from_mm",
+              "to_mm"
+            ],
+            "type": "object"
           }
         }
       },
@@ -7707,21 +8160,25 @@
             "type": "string"
           },
           "kind": {
+            "description": "What it is now; none once it is removed.",
             "enum": [
               "plane",
               "axis",
-              "point"
+              "point",
+              "space",
+              null
             ],
-            "description": "What it is now; none once it is removed."
+            "type": "string"
           },
           "point_mm": {
-            "type": "array",
+            "description": "A point of it in the project, with every expression resolved: the\nmiddle of a space's floor.",
             "items": {
+              "format": "double",
               "type": "number"
             },
-            "minItems": 3,
             "maxItems": 3,
-            "description": "A point of it in the project, with every expression resolved."
+            "minItems": 3,
+            "type": "array"
           },
           "direction_unit": {
             "type": "array",
@@ -7744,6 +8201,16 @@
             "items": {
               "type": "string"
             },
+            "type": "array"
+          },
+          "size_mm": {
+            "description": "How long a space is along X, Y and Z.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
             "type": "array"
           }
         }
@@ -7803,11 +8270,13 @@
         "core",
         "worker"
       ],
-      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners.",
       "requirements": [
         "F-111",
         "F-117",
-        "F-119"
+        "F-119",
+        "F-404",
+        "F-407"
       ],
       "input": {
         "type": "object",
@@ -7910,6 +8379,10 @@
           "intent": {
             "$ref": "#/$defs/intent",
             "description": "Why it stands there, in one sentence (F-207)."
+          },
+          "component": {
+            "description": "Make the part this bought component and nothing else, to build around:\nadd_hole in another part drills for it.",
+            "type": "string"
           }
         }
       },
@@ -7938,7 +8411,73 @@
           },
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm",
-            "description": "The box around the part's box where it stands, in the project: the part's own box unless it is turned by other than right angles. None for a part without a body."
+            "description": "The box around the part's box where it stands, in the project: the\npart's own box unless it is turned by other than right angles. None\nfor a part without a body, unless it is a component."
+          },
+          "component": {
+            "additionalProperties": false,
+            "description": "The component the call put there.",
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "boss_d_mm": {
+                "format": "double",
+                "type": "number"
+              },
+              "holes": {
+                "items": {
+                  "additionalProperties": false,
+                  "description": "Mounting holes that take the same screw.",
+                  "properties": {
+                    "depth_mm": {
+                      "description": "A threaded hole: how deep a screw may go into the component",
+                      "format": "double",
+                      "type": "number"
+                    },
+                    "diameter_mm": {
+                      "description": "A plain hole through the component: how wide it is",
+                      "format": "double",
+                      "type": "number"
+                    },
+                    "ids": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "thread": {
+                      "description": "The screw, such as M3",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ids",
+                    "thread"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "keeps_free": {
+                "description": "The room it needs free around it, in its own directions: it stands on\nits mounting face, along +Z",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              },
+              "shaft_d_mm": {
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "name",
+              "body"
+            ],
+            "type": "object"
           }
         }
       },
@@ -13134,7 +13673,7 @@
         "core",
         "rules"
       ],
-      "summary": "Bought parts in the user's library, such as motors and batteries, with their sizes (F-400).",
+      "summary": "Bought parts in the user's library, with their sizes (F-400).",
       "requirements": [
         "F-400",
         "F-402"
@@ -13374,6 +13913,12 @@
           },
           "shaft_d_mm": {
             "type": "number"
+          },
+          "keeps_free": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

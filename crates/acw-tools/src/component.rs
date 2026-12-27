@@ -234,6 +234,10 @@ fn keeps_free(spec: &Spec) -> Vec<String> {
 /// own `features`, or else the place of one that stands in the project by
 /// itself (Appendix B, 5.3), which the add tools name alike. The rebuild
 /// request says so when what stands there is no component.
+///
+/// The holes for such a component may start on several posts of one height,
+/// whose ends have one name. The component says where each hole is, so the
+/// name takes them together unless the call says otherwise.
 pub(crate) fn seated(feature: &mut Value, features: &[Value], model: &ProjectState) {
     let Some(at) = feature.get_mut("at").and_then(Value::as_object_mut) else {
         return;
@@ -247,6 +251,11 @@ pub(crate) fn seated(feature: &mut Value, features: &[Value], model: &ProjectSta
         && let Some(place) = at.remove("component")
     {
         at.insert("placed".into(), place);
+        if let Some(on) = feature.get_mut("on").and_then(Value::as_object_mut)
+            && on.contains_key("face")
+        {
+            on.entry("expect").or_insert_with(|| json!("all"));
+        }
     }
 }
 

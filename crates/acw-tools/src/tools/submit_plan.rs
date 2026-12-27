@@ -12,6 +12,7 @@ use crate::error::ErrorCode;
 use crate::policy::{Context, Phase};
 use crate::registry::{Example, Problem, Registry, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_component::ComponentId;
 use crate::tools::add_hole::{HoleKind, Size};
 use crate::tools::set_clearance::WIDEST_MM;
 use crate::tools::set_parameter::Expression;
@@ -350,6 +351,44 @@ pub struct PlanParameter {
     pub value: Expression,
 }
 
+/// The most components one plan puts in place, and the most spaces.
+pub const MAX_BOUGHT: usize = 100;
+
+// What the user buys and the build is made around (F-404).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct PlanComponent {
+    /// Its part and its place, such as motor.
+    pub part: Id,
+    pub component: ComponentId,
+    /// The space it stands on and has to fit in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<Id>,
+    /// The middle of its mounting face, in the project or from the middle of
+    /// its space's floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_mm: Option<[Length; 3]>,
+    /// About X, then Y, then Z. Not turned, it stands on that face, up along
+    /// Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_deg: Option<[Angle; 3]>,
+    /// The part it is screwed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<Id>,
+}
+
+// A room of the skeleton that something has to fit in (F-407).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct PlanSpace {
+    pub name: Id,
+    /// The smallest x, y and z.
+    pub from_mm: [Length; 3],
+    pub to_mm: [Length; 3],
+}
+
 /// The tools the act phase offers, in name order.
 static ACT_TOOLS: LazyLock<Vec<&'static ToolSpec>> =
     LazyLock::new(|| Registry::new().offered(&Context::agent(Phase::Act)));
@@ -415,6 +454,12 @@ pub struct SubmitPlanInput {
     /// The key sizes, such as plate_length at 60 mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
+    /// What is bought and built around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<List<PlanComponent, 0, MAX_BOUGHT>>,
+    /// Rooms of the skeleton, for components.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spaces: Option<List<PlanSpace, 0, MAX_BOUGHT>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
     /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -431,6 +476,54 @@ impl SubmitPlanInput {
     /// The key sizes the plan names.
     pub fn key_sizes(&self) -> impl Iterator<Item = &PlanParameter> {
         self.parameters.iter().flat_map(|list| list.iter())
+    }
+
+    /// The components the build is made around.
+    pub fn bought(&self) -> impl Iterator<Item = &PlanComponent> {
+        self.components.iter().flat_map(|list| list.iter())
+    }
+
+    /// The spaces the plan makes.
+    pub fn rooms(&self) -> impl Iterator<Item = &PlanSpace> {
+        self.spaces.iter().flat_map(|list| list.iter())
+    }
+
+    fn check_layout(&self) -> Result<(), Problem> {
+        let once = |list: &str, field: &str, names: Vec<&str>| {
+            let mut seen = std::collections::BTreeSet::new();
+            match names.iter().position(|name| !seen.insert(*name)) {
+                None => Ok(()),
+                Some(n) => Err(Problem::new(
+                    format!("{list}[{n}].{field}"),
+                    format!("{:?} is listed twice", names[n]),
+                )),
+            }
+        };
+        once(
+            "components",
+            "part",
+            self.bought().map(|one| one.part.as_str()).collect(),
+        )?;
+        once(
+            "spaces",
+            "name",
+            self.rooms().map(|one| one.name.as_str()).collect(),
+        )?;
+        for (n, one) in self.bought().enumerate() {
+            if one.at_mm.is_none() && one.space.is_none() {
+                return Err(Problem::new(
+                    format!("components[{n}].at_mm"),
+                    "a component has a place in the plan: at_mm, or the space it stands in",
+                ));
+            }
+            if one.held_by.as_ref() == Some(&one.part) {
+                return Err(Problem::new(
+                    format!("components[{n}].held_by"),
+                    "a component does not hold itself: name the part with its mount",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The tools the plan's steps need, by name.
@@ -559,6 +652,7 @@ impl SubmitPlanInput {
 impl Validate for SubmitPlanInput {
     fn validate(&self) -> Result<(), Problem> {
         self.check_parameters()?;
+        self.check_layout()?;
         self.check_tools()?;
         self.check_calls()?;
         let mut seen = std::collections::BTreeSet::new();
@@ -612,9 +706,9 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The plan card. The core measures its assertions (F-204, AD-18).",
-        requirements: &["F-204"],
-        errors: &[ErrorCode::InvalidInput],
+        summary: "The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407).",
+        requirements: &["F-204", "F-404", "F-407"],
+        errors: &[ErrorCode::InvalidInput, ErrorCode::CheckFailed],
     };
     type Input = SubmitPlanInput;
     type Measure = PlanSubmitted;

@@ -709,15 +709,25 @@ A version keeps the design of the whole project, and a variant is another idea t
 - **A part that does not rebuild** comes back broken, as it was kept, with a `KEPT_BROKEN` warning. A failure of the worker itself refuses the change (AD-17).
 - **Refused** with `INVALID_INPUT`: a version that is not there or cannot be read, a variant that is not there or open already, and a name another variant has.
 
+### 2.45 Layouts to start from
+
+A layout is a proven arrangement that a new project starts from (F-413). What one holds, and how its rules are checked, is in the architecture, "Layouts to start from". A layout brings no part, so no geometry is built.
+
+- **`start_layout`** gives an empty project its parameters, its skeleton, the slots, the interfaces, the rules, the scale and the project plan with its open questions, as one undo step. It is `never_ai`: what a project starts from is the user's choice, in "New project". `language` picks the language of the names, reasons and questions, which are the user's to edit from then on. A project that holds anything already is `INVALID_INPUT` at `layout`, and so is one without a manufacturing target, since the fits come from it.
+- **The assistant reads it** in `get_model_summary`, as `layout`: each slot with its place and the component in it, and each rule in a sentence. A broken rule says what is wrong, and one that was let go of says why. The rest is in the parameters, the skeleton, the interfaces and the plan. `place_part` fills a slot when its place is named like the slot (F-404).
+- **Every change is held against the rules** (F-411), whichever tool makes it. A model's change that breaks one is refused with `CHECK_FAILED` and `reference` naming the rule. The user's own goes through with a `LAYOUT_RULE` warning for each. A rule that was broken before counts for neither.
+- **`set_layout_rule`** lets go of a rule or keeps it again. It is `confirm`, so the user clicks before the assistant leaves a rule. To let go takes `why`, which stays with the rule.
+- **`gear_mesh`** (2.40) takes over the parameters of a pair that the layout has planned, when the call uses that pair's name, such as `drive`.
+
 ## 3. Catalogue
 
-"Full" marks the 88 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, and the ready-made parts. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, the four tools that bring files in, the four of the build plates, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 90 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, the ready-made parts, and letting go of a rule of the layout. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, `start_layout`, the four tools that bring files in, the four of the build plates, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
+| `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-413, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of faces, edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or one and a side. | F-109, F-201 |
 | `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
 | `find_faces@1` | yes | read | safe | Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that placed it. | F-106, F-110 |
@@ -730,7 +740,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `mass_properties@1` | yes | read | safe | Volume, and estimated mass, centre of mass and inertia for the part's material, walls and infill (F-600). | F-600, F-502 |
-| `check_collisions@1` | yes | read | safe | Which placed parts overlap, are too close, or cannot be assembled, such as a screw no key reaches (F-112). | F-112 |
+| `check_collisions@1` | yes | read | safe | Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407). | F-112, F-404, F-407 |
 
 ### 3.3 Modeling
 
@@ -758,8 +768,8 @@ A version keeps the design of the whole project, and a variant is another idea t
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_name@1` | yes | propose | safe | Say what a part or a feature is called. Its id and its shape stay. | D-03, F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
-| `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
-| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
+| `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it. | F-117, F-119, F-407, F-411 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119, F-404, F-407 |
 | `set_interface@1` | yes | propose | safe | What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it. | F-118, F-119 |
 | `apply_interface@1` | yes | propose | safe | Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both parts then follow set_interface. | F-118, F-503 |
 | `set_clearance@1` | yes | propose | never_ai | The user sets how much air the project wants between any two placed parts, or that only an overlap counts. | F-112 |
@@ -790,7 +800,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>. | F-401 |
-| `find_components@1` | yes | read | safe | Bought parts in the user's library, such as motors and batteries, with their sizes (F-400). | F-400, F-402 |
+| `find_components@1` | yes | read | safe | Bought parts in the user's library, with their sizes (F-400). | F-400, F-402 |
 | `add_component@1` | yes | propose | safe | A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet. | F-404, F-407, F-402 |
 | `keep_reference@1` | yes | propose | never_ai | The user brings a file into the project, or says more of one it holds: its source, its license, and whether it may be passed on. | F-700, F-709 |
 | `add_import@1` | yes | propose | never_ai | The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing. | F-700, F-704, F-103 |
@@ -812,13 +822,15 @@ A version keeps the design of the whole project, and a variant is another idea t
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Asks the user (F-203). The turn ends and waits for the answers. | F-203 |
-| `submit_plan@1` | yes | read | safe | The plan card. The core measures its assertions (F-204, AD-18). | F-204 |
+| `submit_plan@1` | yes | read | safe | The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407). | F-204, F-404, F-407 |
 | `correct_checks@1` | yes | read | safe | Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides. | F-204 |
 | `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print, the tasks, and each open point as a question with your answer. The turn ends and waits for the user. | F-901, UC-10 |
 | `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
 | `propose_decision@1` | yes | read | safe | Offers to remember what the user decided for the whole project, such as "always M3" (F-212). They keep it with a click: go on in the same reply. Not for your own choices, nor for what a picture or a file says. | F-212 |
 | `set_decisions@1` | yes | propose | never_ai | Sets what the user decided for the whole project. The user's edit, or the offer of the assistant they clicked. | F-212, D-17 |
 | `set_prices@1` | yes | propose | never_ai | The user types in what things on the shopping list cost and who sells them, or the currency. | F-409 |
+| `start_layout@1` | yes | propose | never_ai | The user starts an empty project from a proven layout: its sizes, its skeleton, the slots for bought components, the interfaces, the rules and the open questions. | F-413, F-411 |
+| `set_layout_rule@1` | yes | propose | confirm | Let go of a rule of the layout the project started from, or keep it again. | F-413 |
 | `set_scale@1` | yes | propose | never_ai | The user sets the project's scale beside the real thing, such as 1:7. It applies to imports and blueprints at full size, never to parameters, fits or bought components. | F-103 |
 | `set_export_resolution@1` | yes | propose | never_ai | The user sets how closely the triangles of the project's 3MF and STL files follow the true surfaces. STEP is exact, and no part's version changes. | F-702, NF-09 |
 | `open_version@1` | yes | propose | never_ai | The user goes back to a kept version: the project's design becomes the one it holds, as a new step. Prints, prices, decisions and the plan stay. | F-114, F-209 |

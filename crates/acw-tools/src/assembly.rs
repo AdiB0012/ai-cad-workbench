@@ -424,7 +424,7 @@ pub fn place_input(placement: &Placement) -> Map<String, Value> {
 }
 
 /// The core's error on an element, at the input's own field.
-fn at_input(err: Error, element: &Element) -> ToolError {
+pub(crate) fn at_input(err: Error, element: &Element) -> ToolError {
     let field = match &err {
         Error::Skeleton { field, .. } => match element {
             Element::Plane { .. } => "plane.offset_mm".to_string(),
@@ -444,7 +444,7 @@ fn at_input(err: Error, element: &Element) -> ToolError {
 }
 
 /// The core's error on a placement, at the input's own field.
-fn at_place(err: Error) -> ToolError {
+pub(crate) fn at_place(err: Error) -> ToolError {
     let field = match &err {
         Error::Placement { field, .. } if field.starts_with("offset") => {
             with_unit("", field, "_mm")
