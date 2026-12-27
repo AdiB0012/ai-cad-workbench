@@ -82,6 +82,7 @@ def farthest_mm(shape: TopoDS_Shape) -> float:
     "profiles/hub",
     "profiles/intake",  # free-form
     "shells/nose",
+    "gears/spur",  # the flanks of teeth
 ])
 def test_the_mesh_keeps_to_the_distance_that_is_shown(name: str) -> None:
     request = golden(name)
@@ -96,11 +97,12 @@ def test_the_mesh_keeps_to_the_distance_that_is_shown(name: str) -> None:
     assert shown[0]["triangles"] > shown[1]["triangles"] > shown[2]["triangles"]
 
 
-def test_the_kernel_alone_would_stray_twice_as_far() -> None:
+def test_the_kernel_alone_would_stray_almost_twice_as_far() -> None:
     # Why a coarser mesh is measured: the kernel takes the distance as a wish.
+    # It strays by 0.094 mm on Windows and by a little over 0.1 on Linux.
     shape = body(golden("shapes/knob"))
     facets._mesh(shape, STANDARD)
-    assert farthest_mm(shape) > 2 * STANDARD.max_error_mm
+    assert farthest_mm(shape) > 1.8 * STANDARD.max_error_mm
     followed(shape, STANDARD)
     assert farthest_mm(shape) <= STANDARD.max_error_mm
 

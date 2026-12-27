@@ -13,6 +13,7 @@ pub mod add_component;
 pub mod add_dovetail;
 mod add_extrude;
 pub mod add_fillet;
+pub mod add_gear;
 mod add_hole;
 pub mod add_import;
 pub mod add_joint;
@@ -48,6 +49,7 @@ pub mod export_slicer_3mf;
 pub mod find_components;
 pub mod find_faces;
 pub mod find_ready_parts;
+pub mod gear_mesh;
 pub mod get_fit;
 mod get_model_summary;
 pub mod get_shopping_list;
@@ -218,6 +220,8 @@ catalogue! {
     AddDovetail => add_dovetail::AddDovetail,
     AddAlignmentPin => add_alignment_pin::AddAlignmentPin,
     AddSnapFit => add_snap_fit::AddSnapFit,
+    AddGear => add_gear::AddGear,
+    GearMesh => gear_mesh::GearMesh,
     SuggestJoints => suggest_joints::SuggestJoints,
     AddJoint => add_joint::AddJoint,
     GetFit => get_fit::GetFit,

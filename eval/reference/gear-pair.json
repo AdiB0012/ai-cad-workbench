@@ -1,0 +1,338 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Two gears of module 1 with 20 and 40 teeth, and a plate that holds their axles as far apart as the teeth need",
+            "steps": [
+              "A pinion with 20 teeth and a gear with 40, both 6 mm wide, with a bore for a 5 mm axle",
+              "The distance of the axles, worked out for the pair",
+              "An 80 x 40 x 5 mm plate with two 5 mm holes at that distance"
+            ],
+            "tools": [
+              "create_part",
+              "add_gear",
+              "gear_mesh",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "pinion_wide",
+                "kind": "size",
+                "part": "pinion",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "gear_wide",
+                "kind": "size",
+                "part": "gear",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "plate_long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "plate_wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "axles",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "axles",
+                "hole_kind": "plain"
+              },
+              {
+                "id": "checks_pinion",
+                "kind": "checks_pass",
+                "part": "pinion"
+              },
+              {
+                "id": "checks_gear",
+                "kind": "checks_pass",
+                "part": "gear"
+              },
+              {
+                "id": "checks_plate",
+                "kind": "checks_pass",
+                "part": "plate"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two gears, the distance of their axles, and the plate.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "pinion"
+          }
+        },
+        {
+          "tool": "add_gear",
+          "input": {
+            "part": "pinion",
+            "id": "wheel",
+            "intent": "The 20 teeth of the pinion",
+            "on": {
+              "plane": "XY"
+            },
+            "module_mm": 1,
+            "teeth": 20,
+            "width_mm": 6,
+            "bore": {
+              "diameter_mm": 5,
+              "fit": "sliding"
+            }
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "gear"
+          }
+        },
+        {
+          "tool": "add_gear",
+          "input": {
+            "part": "gear",
+            "id": "wheel",
+            "intent": "The 40 teeth of the gear",
+            "on": {
+              "plane": "XY"
+            },
+            "module_mm": 1,
+            "teeth": 40,
+            "width_mm": 6,
+            "bore": {
+              "diameter_mm": 5,
+              "fit": "sliding"
+            }
+          }
+        },
+        {
+          "tool": "gear_mesh",
+          "input": {
+            "name": "drive",
+            "pinion": {
+              "part": "pinion",
+              "id": "wheel"
+            },
+            "gear": {
+              "part": "gear",
+              "id": "wheel"
+            },
+            "intent": "How far apart the axles of the hand drive stand"
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "plate"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "plate",
+            "id": "outline",
+            "intent": "The outline of the plate",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [
+                    -40,
+                    -20
+                  ],
+                  "to_mm": [
+                    40,
+                    -20
+                  ]
+                }
+              },
+              {
+                "id": "right",
+                "line": {
+                  "from_mm": [
+                    40,
+                    -20
+                  ],
+                  "to_mm": [
+                    40,
+                    20
+                  ]
+                }
+              },
+              {
+                "id": "back",
+                "line": {
+                  "from_mm": [
+                    40,
+                    20
+                  ],
+                  "to_mm": [
+                    -40,
+                    20
+                  ]
+                }
+              },
+              {
+                "id": "left",
+                "line": {
+                  "from_mm": [
+                    -40,
+                    20
+                  ],
+                  "to_mm": [
+                    -40,
+                    -20
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "plate",
+            "id": "base",
+            "intent": "Holds the two axles",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "plate",
+            "id": "axles",
+            "intent": "The axles of the two gears",
+            "on": {
+              "face": "base.end"
+            },
+            "kind": "plain",
+            "diameter_mm": 5,
+            "depth_mm": "through",
+            "at": [
+              {
+                "id": "pinion",
+                "at_mm": [
+                  {
+                    "expr": "-drive_centre / 2"
+                  },
+                  0
+                ]
+              },
+              {
+                "id": "gear",
+                "at_mm": [
+                  {
+                    "expr": "drive_centre / 2"
+                  },
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both gears and the plate are built. The axles stand 30.27 mm apart: 30 mm for the teeth and a little more, so that they run with 0.2 mm of play."
+    },
+    {
+      "text": "The pinion takes 24 teeth, and the holes follow.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A pinion with 24 teeth, and the axles further apart to suit",
+            "steps": [
+              "Set the pinion's teeth to 24; the distance of the axles follows, and with it the holes in the plate"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "pinion_wide",
+                "kind": "size",
+                "part": "pinion",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "plate_long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "axles",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "axles",
+                "hole_kind": "plain"
+              },
+              {
+                "id": "checks_pinion",
+                "kind": "checks_pass",
+                "part": "pinion"
+              },
+              {
+                "id": "checks_plate",
+                "kind": "checks_pass",
+                "part": "plate"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The pinion's teeth.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "drive_pinion_teeth",
+            "value": "24"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The pinion has 24 teeth now, and the holes in the plate stand 32.27 mm apart."
+    }
+  ]
+}

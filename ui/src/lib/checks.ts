@@ -18,6 +18,7 @@ const NAMES: Record<CheckName, MessageKey> = {
   min_wall: 'checks.name.minWall',
   smallest_feature: 'checks.name.smallestFeature',
   text_size: 'checks.name.textSize',
+  tooth_size: 'checks.name.toothSize',
   sharp_corner: 'checks.name.sharpCorner',
   build_volume: 'checks.name.buildVolume',
 };
@@ -75,6 +76,7 @@ export interface Accepting {
 export function reasonExample(check: CheckName): MessageKey {
   if (check === 'min_wall') return 'checks.acceptExample.wall';
   if (check === 'text_size') return 'checks.acceptExample.text';
+  if (check === 'tooth_size') return 'checks.acceptExample.teeth';
   if (check === 'build_volume') return 'checks.acceptExample.zone';
   if (check === 'trapped_volume') return 'checks.acceptExample.trapped';
   return 'checks.acceptExample.supports';
@@ -225,6 +227,9 @@ export function resultLabel(result: CheckResult): string {
     if (result.check === 'text_size' && result.value_mm !== undefined) {
       return t('checks.label.textAt', { mm: mm(result.value_mm) });
     }
+    if (result.check === 'tooth_size' && result.value_mm !== undefined) {
+      return t('checks.label.toothAt', { mm: mm(result.value_mm) });
+    }
   }
   if (result.check === 'build_volume' && result.status === 'fail') {
     return t('checks.label.tooBig');
@@ -291,6 +296,13 @@ function textDetail(result: CheckResult): string {
   return t('checks.detail.textFaces', { ...words, faces: named(faces) });
 }
 
+/** The words of the check on fine teeth: their module, and from which one the nozzle draws them well (F-410). A gear always names its teeth. */
+function toothDetail(result: CheckResult): string {
+  if (result.value_mm === undefined || result.limit_mm === undefined) return t('checks.detail.toothNone');
+  const words = { value: mm(result.value_mm), limit: mm(result.limit_mm) };
+  return result.status === 'pass' ? t('checks.detail.toothPass', words) : t('checks.detail.toothFaces', { ...words, faces: named(result.faces ?? []) });
+}
+
 /** Why a check did not run, in the UI's language, with the core's reason. */
 export function notCheckedDetail(reason: string): string {
   return t('checks.detail.notChecked', { reason });
@@ -332,6 +344,9 @@ function measuredDetail(result: CheckResult): string {
   }
   if (result.check === 'text_size') {
     return textDetail(result);
+  }
+  if (result.check === 'tooth_size') {
+    return toothDetail(result);
   }
   if (result.check === 'build_volume') {
     return volumeDetail(result);

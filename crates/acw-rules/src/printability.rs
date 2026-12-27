@@ -6,8 +6,8 @@
 //! Every group of values cites its sources, as materials and printer
 //! profiles do. The minimum wall is the material's own (F-502); these
 //! rules say what hangs over too far, which faces are walls, how thin a
-//! detail and how small a text may be against the nozzle, which corners are
-//! sharp, and how the ways to lay a part down are scored
+//! detail, how small a text and how fine the teeth of a gear may be against
+//! the nozzle, which corners are sharp, and how the ways to lay a part down are scored
 //! ([`crate::orientation`]).
 
 use std::collections::BTreeMap;
@@ -39,6 +39,7 @@ pub struct Printability {
     pub smallest_feature: SmallestFeature,
     pub sharp_corner: SharpCorner,
     pub text: TextRules,
+    pub tooth: ToothRules,
     pub orientation: OrientationRules,
     #[serde(default)]
     pub sources: BTreeMap<String, Source>,
@@ -131,6 +132,15 @@ pub struct TextRules {
     pub cite: Vec<String>,
 }
 
+/// The finest teeth of a gear that print well (F-410).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToothRules {
+    /// The least module, in diameters of the target's nozzle.
+    pub module_nozzles: f64,
+    pub cite: Vec<String>,
+}
+
 impl Printability {
     /// Read and check the rules in `text`; `label` names the file in errors.
     pub fn parse(label: &str, text: &str) -> Result<Self, Error> {
@@ -208,10 +218,11 @@ impl Printability {
             )));
         }
         // No detail under half a nozzle can print, and one of ten nozzles
-        // is no detail.
-        for (name, value, least, most) in
-            [("text.detail_nozzles", self.text.detail_nozzles, 0.5, 10.0)]
-        {
+        // is no detail. A tooth is a module and a half thick.
+        for (name, value, least, most) in [
+            ("text.detail_nozzles", self.text.detail_nozzles, 0.5, 10.0),
+            ("tooth.module_nozzles", self.tooth.module_nozzles, 0.5, 10.0),
+        ] {
             if !(value.is_finite() && (least..=most).contains(&value)) {
                 return Err(invalid(format!(
                     "{name} must lie from {least} to {most}, not {value}"
@@ -240,6 +251,7 @@ impl Printability {
                     self.smallest_feature.cite.as_slice(),
                 ),
                 ("text".to_string(), self.text.cite.as_slice()),
+                ("tooth".to_string(), self.tooth.cite.as_slice()),
                 ("orientation".to_string(), self.orientation.cite.as_slice()),
             ],
         )
@@ -337,6 +349,16 @@ mod tests {
                 "{bad}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn a_tooth_goes_by_published_limits() {
+        let rules = builtin().unwrap();
+        // Module 1 with the usual nozzle of 0.4 mm.
+        assert!((rules.tooth.module_nozzles * 0.4 - 1.0).abs() < 1e-12);
+        assert_eq!(rules.tooth.cite.len(), 2);
+        let err = with("module_nozzles = 2.5", "module_nozzles = 0.0").unwrap_err();
+        assert!(err.to_string().contains("tooth.module_nozzles"), "{err}");
     }
 
     #[test]

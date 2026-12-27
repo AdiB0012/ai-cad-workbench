@@ -1,0 +1,86 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "plate",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "50 mm",
+            "width": "40 mm"
+          }
+        },
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "12 mm"
+          },
+          "id": "shaft"
+        }
+      ],
+      "id": "outline",
+      "intent": "t4",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "plate",
+      "intent": "t5",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "bore": {
+        "diameter": "3.17 mm"
+      },
+      "bought": true,
+      "diametral_pitch": 48,
+      "id": "pinion",
+      "intent": "t6",
+      "offset": "1 mm",
+      "on": {
+        "face": "plate.end"
+      },
+      "teeth": "pinion_t",
+      "turn": "9 deg",
+      "type": "gear",
+      "width": "8 mm"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "20 mm",
+            "15 mm"
+          ],
+          "id": "m"
+        }
+      ],
+      "depth": "through",
+      "diameter": "3 mm",
+      "id": "mark",
+      "intent": "t7",
+      "kind": "plain",
+      "on": {
+        "face": "plate.end"
+      },
+      "type": "hole"
+    }
+  ],
+  "part": "motor_mount",
+  "schema_version": 1
+}

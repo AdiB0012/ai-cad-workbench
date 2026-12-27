@@ -45,6 +45,9 @@ use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
 use crate::why::Why;
+
+mod gear;
+
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::{self, FitValue};
@@ -200,6 +203,7 @@ pub fn build(
             Feature::SnapFit(f) => r.snap_fit(f)?,
             Feature::SplitJoint(f) => r.split_joint(f)?,
             Feature::Text(f) => r.text(f)?,
+            Feature::Gear(f) => r.gear(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -365,6 +369,8 @@ fn takes_fits(feature: &Feature) -> bool {
         // A hook takes the material's strength, which comes with the table.
         Feature::SnapFit(s) => !s.suppressed,
         Feature::SplitJoint(j) => j.shape.takes_fit(j.end) && !j.suppressed,
+        // The bore of a printed gear grows by the hole shrink (F-410).
+        Feature::Gear(g) => g.bore.is_some() && !g.bought && !g.suppressed,
         _ => false,
     }
 }
@@ -437,13 +443,15 @@ pub fn version(request: &Value) -> String {
 }
 
 /// The ids of the features that place references and nothing else: standard
-/// parts, components and imported files, and the patterns and mirrors of nothing but them.
+/// parts, components, imported files and bought gears, and the patterns and
+/// mirrors of nothing but them.
 /// It reads the features of a graph as well as those of a request.
 pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
     let mut standard: BTreeSet<String> = BTreeSet::new();
     for feature in features {
         let only = match text(feature, "type") {
             Some("standard_part" | "component" | "import") => true,
+            Some("gear") => feature.get("bought").and_then(Value::as_bool) == Some(true),
             Some("pattern" | "mirror") => feature
                 .get("features")
                 .and_then(Value::as_array)
@@ -635,6 +643,20 @@ fn text_style(style: TextStyle) -> &'static str {
         TextStyle::Engraved => "engraved",
         TextStyle::Raised => "raised",
     }
+}
+
+/// An outline of lines and arcs as the worker gets it: a line by its end, an
+/// arc by a point on it and its end.
+fn outline_json(outline: &lettering::Outline) -> Value {
+    let curves: Vec<Value> = outline
+        .curves
+        .iter()
+        .map(|curve| match curve {
+            lettering::Curve::Line(to) => json!(to),
+            lettering::Curve::Arc([mx, my], [x, y]) => json!([mx, my, x, y]),
+        })
+        .collect();
+    json!({ "from_mm": outline.from, "curves": curves })
 }
 
 /// `mm` to the nearest nanometre, far below what the kernel tells apart, so
@@ -1121,6 +1143,7 @@ impl<'g> Resolver<'g> {
             Feature::SnapFit(f) => return self.snap_faces(f, name),
             Feature::SplitJoint(f) => return Self::split_faces(f, name),
             Feature::Text(f) => return Self::text_faces(f, name),
+            Feature::Gear(f) => return Self::gear_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -1490,18 +1513,20 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// Whether `name` is a face of a standard part, a component or an
-    /// imported file, or of a copy of one. They are references: they stand beside the bodies.
+    /// Whether `name` is a face of a standard part, a component, an
+    /// imported file or a bought gear, or of a copy of one. They are
+    /// references: they stand beside the bodies.
     fn is_standard(&self, name: &FaceName) -> bool {
         match &name.tail {
             Tail::Copy(inner) => self.is_standard(inner),
-            Tail::Role(_) => matches!(
-                self.index.get(name.feature.as_str()),
+            Tail::Role(_) => match self.index.get(name.feature.as_str()) {
                 Some((
                     _,
-                    Feature::StandardPart(_) | Feature::Component(_) | Feature::Import(_)
-                ))
-            ),
+                    Feature::StandardPart(_) | Feature::Component(_) | Feature::Import(_),
+                )) => true,
+                Some((_, Feature::Gear(gear))) => gear.bought,
+                _ => false,
+            },
         }
     }
 
@@ -2961,18 +2986,7 @@ impl<'g> Resolver<'g> {
             .map_err(|e| self.slip(id, "text", e.to_string()))?;
         let [cos, sin] = shape::direction(angle);
         let turned = |[x, y]: [f64; 2]| [to_nm(x * cos - y * sin), to_nm(x * sin + y * cos)];
-        let outline = |outline: &lettering::Outline| {
-            let outline = outline.moved(turned);
-            let curves: Vec<Value> = outline
-                .curves
-                .iter()
-                .map(|curve| match curve {
-                    lettering::Curve::Line(to) => json!(to),
-                    lettering::Curve::Arc([mx, my], [x, y]) => json!([mx, my, x, y]),
-                })
-                .collect();
-            json!({ "from_mm": outline.from, "curves": curves })
-        };
+        let outline = |outline: &lettering::Outline| outline_json(&outline.moved(turned));
         let letters: Vec<Value> = layout
             .letters
             .iter()
@@ -3479,6 +3493,16 @@ impl<'g> Resolver<'g> {
                     ),
                 ));
             }
+            if let Feature::Gear(_) = feature {
+                return Err(self.error(
+                    id,
+                    &field,
+                    format!(
+                        "{target:?} is a gear, which is not copied; place each one with a \
+                         feature of its own"
+                    ),
+                ));
+            }
             // References, which work on no body.
             if self.standard.contains(target.as_str()) {
                 continue;
@@ -3532,26 +3556,33 @@ impl<'g> Resolver<'g> {
     /// original included (Appendix A, `count`). A count too large to build
     /// in time meets the worker's time limit (`LIMIT_EXCEEDED`).
     fn count(&self, id: &str, field: &str, count: &Count) -> Result<u32, Error> {
+        let whole = self.whole_number(id, field, count)?;
+        if !(1.0..=f64::from(u32::MAX)).contains(&whole) {
+            let message =
+                format!("{whole} instances; a pattern makes one or more, the original included");
+            let value = whole.to_string();
+            return Err(self
+                .bad_count(id, field, count, message)
+                .because(Why::NotACount { value }));
+        }
+        // A whole number from 1 to u32::MAX fits a u32.
+        Ok(whole as u32)
+    }
+
+    /// The whole number a count gives, of any size and sign.
+    fn whole_number(&self, id: &str, field: &str, count: &Count) -> Result<f64, Error> {
         let n = match count {
             Count::Number(n) => f64::from(*n),
             Count::Expr(source) => self.quantity(id, field, source, Dimension::NONE)?,
         };
         let whole = n.round();
-        let refused = |message: String| {
-            let value = n.to_string();
-            self.bad_count(id, field, count, message)
-                .because(Why::NotACount { value })
-        };
         if (n - whole).abs() > WHOLE_EPS {
-            return Err(refused(format!("{n} is not a whole number")));
+            let value = n.to_string();
+            return Err(self
+                .bad_count(id, field, count, format!("{n} is not a whole number"))
+                .because(Why::NotACount { value }));
         }
-        if !(1.0..=f64::from(u32::MAX)).contains(&whole) {
-            return Err(refused(format!(
-                "{whole} instances; a pattern makes one or more, the original included"
-            )));
-        }
-        // A whole number from 1 to u32::MAX fits a u32.
-        Ok(whole as u32)
+        Ok(whole)
     }
 
     /// The error for a count out of its range.

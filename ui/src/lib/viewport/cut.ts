@@ -52,7 +52,7 @@ export const PART_COLORS = 8;
 export type CutColor = number | BoughtItem['kind'] | 'plain';
 
 /** The kinds of bought parts, each with a colour of its own. */
-export const BOUGHT_KINDS: BoughtItem['kind'][] = ['screw', 'nut', 'heat_insert', 'bearing', 'shaft', 'component'];
+export const BOUGHT_KINDS: BoughtItem['kind'][] = ['screw', 'nut', 'heat_insert', 'bearing', 'shaft', 'gear', 'component'];
 
 /** How a cut is filled. */
 export interface CutPaint {
@@ -178,7 +178,7 @@ export class CutLayer {
   private section: Section | null = null;
   private colors: CutColors = {
     parts: Array.from({ length: PART_COLORS }, () => '#12A594'),
-    bought: { screw: '#5B6472', nut: '#98A0AD', heat_insert: '#C9A227', bearing: '#4F7396', shaft: '#737C8A', component: '#8A8378' },
+    bought: { screw: '#5B6472', nut: '#98A0AD', heat_insert: '#C9A227', bearing: '#4F7396', shaft: '#737C8A', gear: '#8C6F4E', component: '#8A8378' },
     plain: '#9AA0AC',
     ghost: '#2563EB',
     line: '#2A2C33',

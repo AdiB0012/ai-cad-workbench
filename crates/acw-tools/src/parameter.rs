@@ -59,7 +59,7 @@ pub struct Users {
 
 impl Users {
     /// Each user in words, the features first.
-    fn named(&self) -> Vec<String> {
+    pub(crate) fn named(&self) -> Vec<String> {
         let of = |what: &'static str, names: &[String]| {
             names
                 .iter()
@@ -137,7 +137,7 @@ fn names_in(text: &str) -> BTreeSet<String> {
 }
 
 /// What uses the parameter `name` itself.
-fn users(model: &ProjectState, name: &str) -> Users {
+pub(crate) fn users(model: &ProjectState, name: &str) -> Users {
     all_users(model).remove(name).unwrap_or_default()
 }
 

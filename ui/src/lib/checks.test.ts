@@ -181,6 +181,21 @@ describe('the words for a check result (F-504)', () => {
     expect(t(reasonExample('text_size'))).toBe('Such as: nobody has to read it');
   });
 
+  it('says how fine the teeth of a gear are, and from which module they print well (F-410)', () => {
+    const fine: CheckResult = { check: 'tooth_size', status: 'warn', value_mm: 0.529167, limit_mm: 1, count: 1, faces: ['gear.teeth'] };
+    expect(checkName('tooth_size')).toBe('Tooth size');
+    expect(resultLabel(fine)).toBe('Teeth module 0.53');
+    expect(resultDetail(fine)).toBe(
+      'The teeth of gear.teeth are small for this nozzle: module 0.53. They may print rough or run into each other. Take module 1.00 or more, a finer nozzle, or a bought gear.',
+    );
+    const pass: CheckResult = { ...fine, status: 'pass', value_mm: 1.5, count: 0, faces: [] };
+    expect(resultLabel(pass)).toBe('Tooth size');
+    expect(resultDetail(pass)).toBe('The teeth have module 1.50; from module 1.00 they print well.');
+    // Asked for by name on a part without a gear.
+    expect(resultDetail({ check: 'tooth_size', status: 'pass', count: 0, faces: [] })).toBe('The part has no printed gear.');
+    expect(t(reasonExample('tooth_size'))).toBe('Such as: it only turns slowly');
+  });
+
   it('names six faces of a long list and counts the rest', () => {
     const faces = Array.from({ length: 9 }, (_, i) => `f${i}.end`);
     const island: CheckResult = { check: 'island', status: 'fail', count: 9, faces };

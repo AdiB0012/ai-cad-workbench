@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::component;
 use crate::graph::{
-    Count, CrossPartRef, Entity, Extrude, Feature, Hole, HoleAt, HoleKind, Mirror, Operation,
+    Count, CrossPartRef, Entity, Extrude, Feature, Gear, Hole, HoleAt, HoleKind, Mirror, Operation,
     Pattern, StandardAt, StandardKind, StandardPart, StandardStyle,
 };
 use crate::params::Evaluation;
@@ -63,9 +63,11 @@ pub enum Main {
 /// A bought part: a standard part by its size, or a component by its spec.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Item {
-    /// `screw`, `nut`, `heat_insert`, `bearing`, `shaft` or `component`.
+    /// `screw`, `nut`, `heat_insert`, `bearing`, `shaft`, `gear` or
+    /// `component`.
     pub kind: &'static str,
-    /// The size's name in the tables, such as `M3`, `M3x5.7` or `608`.
+    /// The size's name in the tables, such as `M3`, `M3x5.7` or `608`. A
+    /// gear's is its pitch, its teeth and its shaft: `48P 20T 5 mm`.
     pub size: Option<String>,
     /// The head or the shape, unless it is the usual one: a socket head, or
     /// a regular hexagon nut.
@@ -223,12 +225,13 @@ impl Item {
     /// Where it comes in the list: by kind, then the size as a number, so
     /// that M10 comes after M3.
     fn order(&self) -> (usize, f64, &str, &str, f64, &str, &str) {
-        const KINDS: [&str; 6] = [
+        const KINDS: [&str; 7] = [
             "heat_insert",
             "screw",
             "nut",
             "bearing",
             "shaft",
+            "gear",
             "component",
         ];
         let size = self.size.as_deref().unwrap_or_default();
@@ -337,6 +340,8 @@ impl<'a> Graph<'a> {
             }
             Feature::SplitJoint(f) => ("split_joint", None, counted(f.at.len())),
             Feature::Text(f) => ("text", mm(&f.height), None),
+            Feature::Gear(f) if f.bought => ("gear", Some(Main::Bought(self.gear(f))), None),
+            Feature::Gear(f) => ("gear", Some(Main::Size(self.gear_name(f))), None),
             other => (other.type_name(), None, None),
         };
         Gist { what, main, count }
@@ -484,6 +489,41 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// What a gear is called where RC gears are sold: its pitch and its
+    /// teeth, such as `48P 20T`, or `mod 0.5 20T`.
+    fn gear_name(&self, f: &Gear) -> String {
+        let count = |count: &Count| match count {
+            Count::Number(n) => Some(f64::from(*n)),
+            Count::Expr(source) => {
+                let n = self.values.resolve(source, Dimension::NONE).ok();
+                n.map(f64::round)
+            }
+        };
+        let pitch = f.diametral_pitch.as_ref().and_then(count);
+        let module = f.module.as_deref().and_then(|source| self.length(source));
+        let module = module.map(thousandths);
+        let pitch = match (pitch, module) {
+            (Some(pitch), _) => format!("{pitch}P"),
+            (None, Some(mm)) => format!("mod {mm}"),
+            (None, None) => "?".to_string(),
+        };
+        let teeth = count(&f.teeth).map_or_else(|| "?".to_string(), |n| n.to_string());
+        format!("{pitch} {teeth}T")
+    }
+
+    /// A bought gear, by its name and the shaft it is bored for.
+    fn gear(&self, f: &Gear) -> Item {
+        let shaft = f.bore.as_ref().and_then(|bore| self.length(&bore.diameter));
+        let shaft = shaft.map_or_else(String::new, |mm| format!(" {} mm", thousandths(mm)));
+        Item {
+            kind: "gear",
+            size: Some(format!("{}{shaft}", self.gear_name(f))),
+            style: None,
+            length_mm: None,
+            component: None,
+        }
+    }
+
     /// The holes of `f` whose screw goes into a thread of the component they
     /// are drilled at.
     fn ends_in_component(&self, f: &Hole) -> bool {
@@ -529,6 +569,10 @@ impl<'a> Graph<'a> {
                     let item = self.component(&f.component);
                     (Put::Bought { item, hole: None }, 1)
                 }
+                Feature::Gear(f) if f.bought => {
+                    let item = self.gear(f);
+                    (Put::Bought { item, hole: None }, 1)
+                }
                 Feature::Hole(f) if f.kind != HoleKind::Plain => {
                     let put = Put::Holes {
                         kind: f.kind,
@@ -563,7 +607,7 @@ impl<'a> Graph<'a> {
                 }
                 _ => continue,
             };
-            if !matches!(feature, Feature::Component(_)) {
+            if !matches!(feature, Feature::Component(_) | Feature::Gear(_)) {
                 adds.insert(common.id, BTreeMap::from([(placed.len(), count)]));
             }
             placed.push(Placed {
@@ -601,4 +645,10 @@ pub(crate) struct Placed {
 
 fn counted(n: usize) -> Option<u32> {
     u32::try_from(n).ok()
+}
+
+/// A length as a gear's name writes it: a module such as 0.529 mm has no
+/// round value.
+fn thousandths(mm: f64) -> f64 {
+    (mm * 1000.0).round() / 1000.0
 }

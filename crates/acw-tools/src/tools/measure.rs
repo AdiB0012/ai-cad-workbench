@@ -161,7 +161,7 @@ impl Tool for Measure {
         risk: Risk::Safe,
         executor: &[Runs::Worker],
         fit_critical: false,
-        summary: "Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side.",
+        summary: "Exact measurements of faces, edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or one and a side.",
         requirements: &["F-109", "F-201"],
         errors: &[
             ErrorCode::InvalidInput,

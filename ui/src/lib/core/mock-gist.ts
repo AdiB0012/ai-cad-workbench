@@ -6,7 +6,7 @@ import type { KeptComponents } from './mock-components';
 import type { Bought, BoughtItem, FeatureView, Gist, InputValue, ParameterView, PartView } from './types';
 
 /** How the core sorts the kinds. */
-const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'component'];
+const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'gear', 'component'];
 
 const HOLES: Record<string, Gist['what']> = {
   heat_insert: 'insert_hole',
@@ -42,12 +42,22 @@ function points(at: InputValue | undefined, part: PartView, kept: KeptComponents
   return component === undefined ? null : 1;
 }
 
+/** What a gear is called where gears are sold: its pitch or module, and its teeth (F-410). */
+function gearName(inputs: Group, parameters: ParameterView[]): string {
+  const [pitch, module, teeth] = [inputs.diametral_pitch, inputs.module_mm, inputs.teeth].map((value) => resolve(value, parameters));
+  return `${pitch != null ? `${pitch}P` : module != null ? `mod ${module}` : '?'} ${teeth ?? '?'}T`;
+}
+
 function itemOf({ kind, inputs }: FeatureView, parameters: ParameterView[], kept: KeptComponents): BoughtItem {
   if (kind === 'component') {
     const id = String(inputs.component);
     const spec = kept[id];
     const component = { id, maker: spec?.maker ?? '', model: spec?.model ?? id, category: spec?.category ?? null };
     return { kind, size: null, style: null, length_mm: null, component };
+  }
+  if (kind === 'gear') {
+    const shaft = resolve(group(inputs.bore).diameter_mm, parameters);
+    return { kind, size: `${gearName(inputs, parameters)}${shaft === null ? '' : ` ${shaft} mm`}`, style: null, length_mm: null, component: null };
   }
   const { size, style, length_mm } = inputs;
   return {
@@ -103,6 +113,8 @@ export function mockGist(feature: FeatureView, part: PartView, parameters: Param
       return { what: kind, main: { bought: itemOf(feature, parameters, kept) }, count: null };
     case 'standard_part':
       return { what: kind, main: { bought: itemOf(feature, parameters, kept) }, count: count() };
+    case 'gear':
+      return { what: kind, main: inputs.bought === true ? { bought: itemOf(feature, parameters, kept) } : { size: gearName(inputs, parameters) }, count: null };
     case 'pin':
       return { what: inputs.end === 'hole' ? 'pin_hole' : 'pin', main: across(size('diameter_mm')), count: count() };
     case 'alignment_pin':
@@ -127,8 +139,9 @@ export function mockBought(parts: PartView[], stands: string[], parameters: Para
     /** How many of each placed one a feature adds itself. */
     const adds = new Map<string, Map<number, number>>();
     for (const feature of part.features.filter((f) => !f.suppressed)) {
-      if (feature.kind === 'component' || feature.kind === 'standard_part') {
-        const count = feature.kind === 'component' ? 1 : (points(feature.inputs.at, part, kept) ?? 1);
+      const gear = feature.kind === 'gear' && feature.inputs.bought === true;
+      if (gear || feature.kind === 'component' || feature.kind === 'standard_part') {
+        const count = feature.kind !== 'standard_part' ? 1 : (points(feature.inputs.at, part, kept) ?? 1);
         if (feature.kind === 'standard_part') adds.set(feature.id, new Map([[placed.length, count]]));
         placed.push({ feature, count });
       } else if (feature.kind === 'pattern' || feature.kind === 'mirror') {

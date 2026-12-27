@@ -33,10 +33,10 @@ millimetre wide.
 
 These tolerances are the export at its finest. A project may ask for fewer
 triangles (`Resolution`, `followed`). The kernel takes the distance as a
-wish: on a rounding of a round rim it strays by twice as much. So a coarser
-mesh is measured (`stray_mm`), and made again with finer tolerances until it
-keeps to what was asked for and closes. The finest one is the last resort,
-as `open_faces` has found that it closes.
+wish: on a rounding of a round rim it strays by about twice as much. So a
+coarser mesh is measured (`stray_mm`), and made again with finer tolerances
+until it keeps to what was asked for and closes. The finest one is the last
+resort, as `open_faces` has found that it closes.
 """
 
 from __future__ import annotations
