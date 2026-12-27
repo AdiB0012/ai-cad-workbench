@@ -27,6 +27,9 @@
 //!   table to the diameters and depths a hole is drilled with.
 //! - [`joint`]: pins, alignment pins and dovetails (F-503), from a fit
 //!   class and the call's layout to the numbers of each end.
+//! - [`gear`]: spur gears and gear pairs (F-410), from a pitch and tooth
+//!   counts to the outline of the teeth, the centre distance and the slot a
+//!   motor mount needs.
 //! - [`slope`]: the ends of a lug, a glue tab and a dovetail that lean at 45
 //!   degrees, so that they print without support (F-504).
 //! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
@@ -60,6 +63,7 @@ pub mod edit;
 pub mod error;
 pub mod feedback;
 pub mod fit;
+pub mod gear;
 pub mod hole;
 pub mod joint;
 pub mod lettering;
