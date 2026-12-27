@@ -273,3 +273,39 @@ fn with_change(changes: &[Change], kept: &mut BTreeSet<usize>, at: usize, keep: 
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use acw_tools::FixAction;
+    use acw_tools::optimize::Change;
+
+    use super::with_change;
+
+    fn change(needs: &[usize]) -> Change {
+        Change {
+            label: String::new(),
+            action: FixAction::Foot { edges: 4, mm: 0.4 },
+            check: None,
+            needs: needs.to_vec(),
+            calls: Vec::new(),
+        }
+    }
+
+    /// The third change stands on the second, which stands on the first; the
+    /// fourth stands alone.
+    #[test]
+    fn a_tick_takes_what_it_needs_and_leaves_with_it() {
+        let changes = [change(&[]), change(&[0]), change(&[1]), change(&[])];
+        let mut kept: BTreeSet<usize> = (0..4).collect();
+        with_change(&changes, &mut kept, 0, false);
+        assert_eq!(kept, BTreeSet::from([3]));
+        with_change(&changes, &mut kept, 2, true);
+        assert_eq!(kept, BTreeSet::from([0, 1, 2, 3]));
+        with_change(&changes, &mut kept, 3, false);
+        assert_eq!(kept, BTreeSet::from([0, 1, 2]));
+        with_change(&changes, &mut kept, 1, false);
+        assert_eq!(kept, BTreeSet::from([0]));
+    }
+}

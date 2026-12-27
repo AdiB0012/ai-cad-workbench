@@ -302,7 +302,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // F-904, F-900, F-901, F-212, F-112, F-409, F-702, F-706, F-700, F-511,
     // F-513, F-114).
     let all = registry.entries().count();
-    assert_eq!(all, 88);
+    assert_eq!(all, 89);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 28);
     assert!(act.contains(&"correct_checks@1".to_string()));

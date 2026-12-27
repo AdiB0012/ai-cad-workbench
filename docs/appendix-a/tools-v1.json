@@ -644,6 +644,102 @@
           "description": "Laid on the plate the other way up, the piece needs no support for the joint, and no more than now for the rest"
         }
       }
+    },
+    "check_result": {
+      "description": "What one print check found.",
+      "type": "object",
+      "required": [
+        "check",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "enum": [
+            "overhang",
+            "horizontal_hole",
+            "bridge",
+            "island",
+            "trapped_volume",
+            "min_wall",
+            "smallest_feature",
+            "text_size",
+            "tooth_size",
+            "sharp_corner",
+            "build_volume"
+          ]
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "note",
+            "warn",
+            "fail"
+          ]
+        },
+        "value_mm": {
+          "type": "number"
+        },
+        "limit_mm": {
+          "type": "number"
+        },
+        "count": {
+          "type": "integer",
+          "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
+        },
+        "angle_deg": {
+          "type": "number",
+          "description": "overhang: the steepest overhang, from the vertical"
+        },
+        "limit_deg": {
+          "type": "number",
+          "description": "overhang: the limit, from the vertical"
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The faces past the limit, by name, sorted"
+        },
+        "unnamed_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many more faces are past the limit that no feature named; left out when there are none"
+        },
+        "excess_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as it lies; 0 along an axis that fits"
+        },
+        "size_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "build_volume: the box of the part as it lies, along X, Y and Z: X and Y on the plate, Z up"
+        },
+        "usable_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "build_volume: the usable volume of the target's printer along X, Y and Z"
+        },
+        "zones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
+        },
+        "turned": {
+          "type": "boolean",
+          "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+        }
+      }
     }
   },
   "tools": [
@@ -1159,7 +1255,7 @@
           "role": {
             "type": "string",
             "pattern": "^[a-z][a-z_]*$",
-            "description": "A role, such as end, side, wall or floor"
+            "description": "Such as end, side, wall or floor"
           },
           "surface": {
             "enum": [
@@ -11863,99 +11959,7 @@
             "type": "array",
             "description": "One result for each check that ran, in the order of the check list.",
             "items": {
-              "type": "object",
-              "required": [
-                "check",
-                "status"
-              ],
-              "additionalProperties": false,
-              "properties": {
-                "check": {
-                  "enum": [
-                    "overhang",
-                    "horizontal_hole",
-                    "bridge",
-                    "island",
-                    "trapped_volume",
-                    "min_wall",
-                    "smallest_feature",
-                    "text_size",
-                    "tooth_size",
-                    "sharp_corner",
-                    "build_volume"
-                  ]
-                },
-                "status": {
-                  "enum": [
-                    "pass",
-                    "note",
-                    "warn",
-                    "fail"
-                  ]
-                },
-                "value_mm": {
-                  "type": "number"
-                },
-                "limit_mm": {
-                  "type": "number"
-                },
-                "count": {
-                  "type": "integer",
-                  "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
-                },
-                "angle_deg": {
-                  "type": "number",
-                  "description": "overhang: the steepest overhang, from the vertical"
-                },
-                "limit_deg": {
-                  "type": "number",
-                  "description": "overhang: the limit, from the vertical"
-                },
-                "faces": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "The faces past the limit, by name, sorted"
-                },
-                "unnamed_count": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "description": "How many more faces are past the limit that no feature named; left out when there are none"
-                },
-                "excess_mm": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as it lies; 0 along an axis that fits"
-                },
-                "size_mm": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "build_volume: the box of the part as it lies, along X, Y and Z: X and Y on the plate, Z up"
-                },
-                "usable_mm": {
-                  "type": "array",
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "build_volume: the usable volume of the target's printer along X, Y and Z"
-                },
-                "zones": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
-                },
-                "turned": {
-                  "type": "boolean",
-                  "description": "build_volume: true when the box fits only turned a quarter turn about Z"
-                }
-              }
+              "$ref": "#/$defs/check_result"
             }
           },
           "not_checked": {
@@ -12243,7 +12247,7 @@
         "worker",
         "rules"
       ],
-      "summary": "The best ways to lay a part on the plate, scored (F-506). set_orientation takes a way by its face, else its up.",
+      "summary": "The best ways to lay a part on the plate, scored (F-506), for set_orientation: by face, else up.",
       "requirements": [
         "F-506"
       ],
@@ -12540,6 +12544,169 @@
         "measure": {
           "lies": "wing.end",
           "was": "+Z"
+        }
+      }
+    },
+    {
+      "name": "optimize_part",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "rules",
+        "core"
+      ],
+      "summary": "Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505, F-506).",
+      "requirements": [
+        "F-505",
+        "F-506"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "already_good",
+          "after",
+          "changes",
+          "findings"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "already_good": {
+            "type": "boolean",
+            "description": "It prints well as it is, so nothing changed."
+          },
+          "before": {
+            "type": "object",
+            "description": "How it scored; left out when it could not lie as it was laid.",
+            "required": [
+              "lies",
+              "score",
+              "support_mm3"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "lies": {
+                "type": "string",
+                "description": "The face on the plate, or the direction of the model that points up."
+              },
+              "score": {
+                "type": "number",
+                "description": "0 to 100, as score_orientations gives it"
+              },
+              "support_mm3": {
+                "type": "number"
+              }
+            }
+          },
+          "after": {
+            "type": "object",
+            "description": "How it scores now.",
+            "required": [
+              "lies",
+              "score",
+              "support_mm3"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "lies": {
+                "type": "string",
+                "description": "The face on the plate, or the direction of the model that points up."
+              },
+              "score": {
+                "type": "number",
+                "description": "0 to 100, as score_orientations gives it"
+              },
+              "support_mm3": {
+                "type": "number"
+              }
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "What the change does, in one sentence."
+                },
+                "check": {
+                  "$ref": "#/$defs/check_result/properties/check",
+                  "description": "The check whose finding it is for."
+                }
+              }
+            }
+          },
+          "left_alone": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What stays as it is, and why, such as a size other parts depend on."
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/check_result"
+            },
+            "description": "What the print checks still find."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "pump_holder"
+        },
+        "measure": {
+          "already_good": false,
+          "before": {
+            "lies": "+Z",
+            "score": 78.4,
+            "support_mm3": 512.0
+          },
+          "after": {
+            "lies": "foot.end",
+            "score": 91.2,
+            "support_mm3": 0.0
+          },
+          "changes": [
+            {
+              "label": "Give bore a teardrop top",
+              "check": "horizontal_hole"
+            },
+            {
+              "label": "Give the 4 edges the part stands on a chamfer of 0.4 mm"
+            }
+          ],
+          "left_alone": [
+            "rib_sketch's width stays 0.6 mm: cover depends on wall too"
+          ],
+          "findings": []
         }
       }
     },

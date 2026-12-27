@@ -76,6 +76,7 @@ impl Tool for OptimizePart {
         requirements: &["F-505", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,
+            ErrorCode::KernelFailed,
             ErrorCode::LimitExceeded,
             ErrorCode::WorkerCrashed,
             ErrorCode::CheckFailed,
@@ -86,11 +87,11 @@ impl Tool for OptimizePart {
 
     fn example() -> Example {
         Example {
-            input: json!({ "part": "motor_bracket" }),
+            input: json!({ "part": "pump_holder" }),
             measure: json!({
                 "already_good": false,
                 "before": { "lies": "+Z", "score": 78.4, "support_mm3": 512.0 },
-                "after": { "lies": "+Z", "score": 91.2, "support_mm3": 0.0 },
+                "after": { "lies": "foot.end", "score": 91.2, "support_mm3": 0.0 },
                 "changes": [
                     { "label": "Give bore a teardrop top", "check": "horizontal_hole" },
                     { "label": "Give the 4 edges the part stands on a chamfer of 0.4 mm" }
