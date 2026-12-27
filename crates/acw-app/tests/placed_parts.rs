@@ -88,6 +88,58 @@ impl Assembly {
         }
     }
 
+    /// How the parts go together, as the window shows it, once everything
+    /// was looked at.
+    fn put_together(&self) -> Value {
+        let began = Instant::now();
+        loop {
+            let shown = self.run.slices()["assembly_order"].clone();
+            if shown["state"] == "checked" {
+                return shown;
+            }
+            assert!(began.elapsed() < PATIENCE, "still looking: {shown}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Adds a block to `part`: a rectangle around `centre`, `size` long and
+    /// wide, extruded by `height` from the face `on`.
+    fn block(&self, part: &str, id: &str, on: &str, centre: [f64; 2], size: [f64; 2], height: f64) {
+        let outline = format!("{id}_outline");
+        self.edit(
+            "add_sketch",
+            json!({ "part": part, "id": outline, "intent": "Its outline", "on": { "face": on },
+                    "entities": rect(centre, size) }),
+        );
+        self.edit(
+            "add_extrude",
+            json!({ "part": part, "id": id, "intent": "A part of it", "profile": outline,
+                    "distance_mm": height, "operation": "add" }),
+        );
+    }
+
+    /// Adds a hole of `kind` to `part` at `at` on the face `on`.
+    fn hole(&self, part: &str, id: &str, on: &str, at: Value, kind: Value) {
+        let mut input = json!({ "part": part, "id": id, "intent": "A hole", "on": { "face": on },
+                                "at": at });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(kind.as_object().unwrap().clone());
+        self.edit("add_hole", input);
+    }
+
+    /// Puts a bought part into the holes `hole` of `part`.
+    fn bought(&self, part: &str, id: &str, on: &str, hole: &str, kind: Value) {
+        let mut input = json!({ "part": part, "id": id, "intent": "Bought", "on": { "face": on },
+                                "at": { "hole": hole } });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(kind.as_object().unwrap().clone());
+        self.edit("add_standard_part", input);
+    }
+
     /// Waits until every part's print checks have their results.
     fn printable(&self) {
         let began = Instant::now();
@@ -251,6 +303,41 @@ fn thirty_parts_are_compared_again_within_a_second() {
     car.run.stop();
 }
 
+/// ACW-159, "Done when": in a car with three planted mistakes exactly these
+/// three are found, and moving the battery tray away from the screw takes its
+/// finding away.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn three_mistakes_in_a_car_are_found_and_no_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    car_with_mistakes(&car);
+    let order = car.put_together();
+    assert_eq!(car.compared()["findings"], json!([]));
+    assert_eq!(order["not_looked_at"], json!([]), "{order}");
+    let found: Vec<Value> = (order["findings"].as_array().unwrap().iter())
+        .map(|one| {
+            let by: Vec<&Value> = one["by"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|by| &by["place"])
+                .collect();
+            json!([one["kind"], one["what"]["place"], one["what"]["item"], by])
+        })
+        .collect();
+    let screw = json!(["screw", "clamp", "screw[a]", ["tray"]]);
+    let insert = json!(["insert", "bracket", "insert[a]", ["bracket"]]);
+    let motor = json!(["part", "motor", null, ["pod"]]);
+    assert_eq!(found, [insert.clone(), screw, motor.clone()], "{order}");
+    let reach = &order["findings"][1]["tool"];
+    println!("ACW-159: {}", serde_json::to_string_pretty(&order).unwrap());
+    assert!(
+        (reach["free_mm"].as_f64().unwrap() - 13.35).abs() < 0.01,
+        "{reach}"
+    );
+}
+
 /// ACW-152: on a cut through the middle of a hole, the window measures the
 /// floor below it, the hole itself, and the air to a lid that stands turned
 /// over the block, all where the plane goes through them.
@@ -317,6 +404,108 @@ fn the_lines_of_a_cut_are_measured_on_the_real_shapes() {
     let nearest = f64::hypot(0.8, 0.3);
     near(&answer(both, "distance", walls), "distance_mm", nearest);
     car.run.stop();
+}
+
+fn rect(centre: [f64; 2], size: [f64; 2]) -> Value {
+    json!([{ "id": "r", "rect": { "centre_mm": centre, "length_mm": size[0], "width_mm": size[1] } }])
+}
+
+/// A tub under a lid, with three mistakes:
+///
+/// - a clamp holds the battery tray's rim down, and the tray's deck covers
+///   the clamp's screw;
+/// - a bracket has a roof over its own heat insert;
+/// - a motor is wider than the opening of the pod around it.
+///
+/// The rest is as it should be: the lid's screws go into the inserts of two
+/// posts, and a bearing sits in its seat.
+fn car_with_mistakes(car: &Assembly) {
+    let one = |x: f64, y: f64| json!([{ "id": "a", "at_mm": [x, y] }]);
+
+    car.part("tub", rect([0.0, 0.0], [200.0, 100.0]), 40.0);
+    car.edit(
+        "add_sketch",
+        json!({ "part": "tub", "id": "inside", "intent": "Room for the parts",
+                "on": { "face": "body.end" }, "entities": rect([0.0, 0.0], [190.0, 90.0]) }),
+    );
+    car.edit(
+        "add_extrude",
+        json!({ "part": "tub", "id": "room", "intent": "Room for the parts", "profile": "inside",
+                "distance_mm": 34, "direction": "reverse", "operation": "cut" }),
+    );
+    let thread = json!({ "kind": "plain", "diameter_mm": 2.6, "depth_mm": "through" });
+    car.hole("tub", "thread", "room.end", one(28.0, 0.0), thread);
+
+    car.part("tray", rect([50.0, 0.0], [20.0, 40.0]), 3.0);
+    car.block("tray", "wall", "body.end", [45.0, 0.0], [2.0, 40.0], 17.0);
+    car.block("tray", "deck", "wall.end", [40.0, 0.0], [40.0, 40.0], 2.0);
+
+    car.part("clamp", rect([28.0, 0.0], [16.0, 20.0]), 3.0);
+    car.block("clamp", "lip", "body.end", [31.5, 0.0], [23.0, 20.0], 2.0);
+    let m3 = json!({ "kind": "clearance", "size": "M3", "depth_mm": "through" });
+    car.hole("clamp", "hole", "lip.end", one(28.0, 0.0), m3.clone());
+    let screw = |length: f64| json!({ "kind": "screw", "style": "button_head", "size": "M3", "length_mm": length });
+    car.bought("clamp", "screw", "lip.end", "hole", screw(10.0));
+
+    let insert = json!({ "kind": "heat_insert", "size": "M3" });
+    car.part("bracket", rect([0.0, 0.0], [30.0, 20.0]), 10.0);
+    car.hole("bracket", "seat", "body.end", one(5.0, 0.0), insert.clone());
+    car.bought("bracket", "insert", "body.end", "seat", insert.clone());
+    car.block(
+        "bracket",
+        "wall",
+        "body.end",
+        [-13.0, 0.0],
+        [4.0, 20.0],
+        25.0,
+    );
+    car.block("bracket", "roof", "wall.end", [0.0, 0.0], [30.0, 20.0], 3.0);
+
+    car.part("pod", rect([0.0, 0.0], [30.0, 30.0]), 36.0);
+    let round = |d: f64| json!({ "kind": "plain", "diameter_mm": d, "depth_mm": 33 });
+    car.hole("pod", "room", "body.end", one(0.0, 0.0), round(22.0));
+    car.edit(
+        "add_sketch",
+        json!({ "part": "pod", "id": "rim", "intent": "Holds the motor in", "on": { "face": "body.end" },
+                "entities": [{ "id": "out", "circle": { "centre_mm": [0, 0], "d_mm": 28 } },
+                             { "id": "in", "circle": { "centre_mm": [0, 0], "d_mm": 12 } }] }),
+    );
+    car.edit(
+        "add_extrude",
+        json!({ "part": "pod", "id": "cap", "intent": "Holds the motor in", "profile": "rim",
+                "distance_mm": 3, "operation": "add" }),
+    );
+    let motor = json!([{ "id": "can", "circle": { "centre_mm": [0, 0], "d_mm": 20 } }]);
+    car.part("motor", motor, 30.0);
+
+    car.part("post", rect([0.0, 0.0], [12.0, 12.0]), 54.0);
+    car.hole("post", "seat", "body.end", one(0.0, 0.0), insert.clone());
+    car.bought("post", "insert", "body.end", "seat", insert);
+    car.part("lid", rect([0.0, 0.0], [200.0, 100.0]), 3.0);
+    let ends = json!([{ "id": "l", "at_mm": [-85, 30] }, { "id": "r", "at_mm": [85, -30] }]);
+    car.hole("lid", "holes", "body.end", ends, m3);
+    car.bought("lid", "screws", "body.end", "holes", screw(8.0));
+
+    car.part("upright", rect([0.0, 0.0], [30.0, 30.0]), 12.0);
+    let bearing = json!({ "kind": "bearing", "size": "608-2RS" });
+    let seat = json!({ "kind": "bearing_seat", "size": "608" });
+    car.hole("upright", "seat", "body.end", one(0.0, 0.0), seat);
+    car.bought("upright", "bearing", "body.end", "seat", bearing);
+
+    for (place, part, at) in [
+        ("tub", "tub", [0.0, 0.0, 0.0]),
+        ("tray", "tray", [0.0, 0.0, 6.0]),
+        ("clamp", "clamp", [0.0, 0.0, 6.0]),
+        ("bracket", "bracket", [-60.0, 0.0, 6.0]),
+        ("pod", "pod", [-20.0, 0.0, 6.0]),
+        ("motor", "motor", [-20.0, 0.0, 10.0]),
+        ("post_l", "post", [-85.0, 30.0, 6.0]),
+        ("post_r", "post", [85.0, -30.0, 6.0]),
+        ("lid", "lid", [0.0, 0.0, 60.0]),
+        ("upright", "upright", [-50.0, 30.0, 6.0]),
+    ] {
+        car.place(place, part, at, [0.0; 3]);
+    }
 }
 
 /// A floor of 300 x 100 x 8 mm with 16 screw holes and rounded edges.

@@ -25,6 +25,7 @@ use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::analysis::{Analysis, Built};
 use crate::assembly::{ElementView, PlaceView, Stood};
+use crate::assembly_order::AssemblyOrderView;
 use crate::build_plates::BuildPlatesView;
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
@@ -162,6 +163,9 @@ pub struct Slices {
     pub checks: Vec<crate::checks::PartChecksView>,
     /// Which placed parts run into each other or come too near (F-112).
     pub collisions: CollisionsView,
+    /// Whether the placed parts can be put together, and in which order
+    /// (F-112, F-708).
+    pub assembly_order: AssemblyOrderView,
     /// The files the project brought in, its blueprints and its scale
     /// (F-700, F-709, F-103).
     pub imports: ImportsView,
@@ -865,8 +869,10 @@ pub struct Workbench {
     remade: BTreeSet<String>,
     /// Each part's print checks, in the model's order (F-504).
     checks: Vec<crate::checks::PartChecksView>,
-    /// How the placed parts go together (F-112).
+    /// Which placed parts run into each other (F-112).
     collisions: CollisionsView,
+    /// Whether they can be put together, and how (F-112, F-708).
+    assembly_order: AssemblyOrderView,
     /// The files of `references.lock` that the project's folder lacks
     /// (F-709).
     missing: BTreeSet<String>,
@@ -1066,6 +1072,7 @@ impl Workbench {
             remade: BTreeSet::new(),
             checks: Vec::new(),
             collisions: CollisionsView::default(),
+            assembly_order: AssemblyOrderView::default(),
             missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
             selection: Vec::new(),
@@ -2214,6 +2221,7 @@ impl Workbench {
         self.remade.clear();
         self.checks.clear();
         self.collisions = CollisionsView::default();
+        self.assembly_order = AssemblyOrderView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -2458,6 +2466,7 @@ impl Workbench {
         self.remade.clear();
         self.checks.clear();
         self.collisions = CollisionsView::default();
+        self.assembly_order = AssemblyOrderView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -3900,6 +3909,7 @@ impl Workbench {
                     ),
                     checks: self.checks.clone(),
                     collisions: self.collisions.clone(),
+                    assembly_order: self.assembly_order.clone(),
                     imports: crate::imports::view(state, &self.missing),
                     slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
@@ -4245,40 +4255,27 @@ impl Workbench {
         }
     }
 
-    /// Bring the checks and collisions slices up to the model, from what the
-    /// gate kept, and so the checks of a change that waits for the user. Only
-    /// the part `run` names is checked or scored now (F-504, F-506).
+    /// Bring the checks, the collisions and the assembly order up to the
+    /// model, from what the gate kept, and so the checks of a change that
+    /// waits for the user. Only the part `run` names is checked or scored now
+    /// (F-504, F-506).
     fn update_checks(&mut self, run: Option<&crate::checks::Run>) {
-        // A rebuild the worker stopped says nothing about the part (F-906).
-        let failed = |parts: &[Viewed]| -> BTreeMap<String, Failure> {
-            parts
-                .iter()
-                .filter(|v| v.mesh.state == MeshState::Failed)
-                .map(|v| {
-                    let code = if v.broken {
-                        "not_built"
-                    } else {
-                        "rebuild_stopped"
-                    };
-                    let why = v.mesh.error.clone().unwrap_or_default();
-                    (v.mesh.part.clone(), Failure::new(code, why))
-                })
-                .collect()
-        };
-        let of_model = failed(&self.view);
+        let of_model = failed_parts(&self.view);
         let of_ghost = self.reviewing().then(|| {
             let mut both = of_model.clone();
             both.retain(|part, _| !self.ghost.iter().any(|v| v.mesh.part == *part));
-            both.extend(failed(&self.ghost));
+            both.extend(failed_parts(&self.ghost));
             both
         });
         self.checks.clear();
         self.ghost_checks.clear();
         self.collisions = CollisionsView::default();
+        self.assembly_order = AssemblyOrderView::default();
         let Phase::Open(open) = &mut self.phase else {
             return;
         };
         self.collisions = crate::collisions::view(&mut open.path, &of_model);
+        self.assembly_order = crate::assembly_order::view(&mut open.path, &of_model);
         // A catalog is replaced whole, so one whose writer panicked is still
         // whole.
         let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
@@ -4429,9 +4426,15 @@ impl Workbench {
 
     /// Whether two placed parts of the committed model wait to be compared,
     /// or a part for its checks or the scores of the ways to lay it down, or
-    /// a part of a waiting change for its checks.
+    /// a part of a waiting change for its checks, or the look at how the
+    /// parts go together for the worker.
     pub fn checks_waiting(&self) -> bool {
-        self.pairs_waiting() || self.waiting_check().is_some()
+        self.pairs_waiting() || self.waiting_check().is_some() || self.order_waiting()
+    }
+
+    /// Whether the worker is to be asked how the parts go together.
+    fn order_waiting(&self) -> bool {
+        self.assembly_order.order.open_count > 0
     }
 
     /// Whether pairs of placed parts wait to be compared.
@@ -4446,9 +4449,10 @@ impl Workbench {
     }
 
     /// The next step of the checks, which come once no part waits for its
-    /// meshes: first how the parts go together, which takes a moment for a
-    /// part that moved, then the print checks, last the files a slicer works
-    /// the print times out from (F-510). A geometry with a second
+    /// meshes: first which parts run into each other, which takes a moment
+    /// for a part that moved, then the print checks, then whether the parts
+    /// can be put together, last the files a slicer works the print times out
+    /// from (F-510). A geometry with a second
     /// worker is asked aside, while the window's commands go on (NF-05); any
     /// other checks here.
     pub fn next_check(&mut self) -> NextCheck {
@@ -4467,7 +4471,7 @@ impl Workbench {
             }
         }
         let Some(run) = self.waiting_check() else {
-            return self.next_slicer_file();
+            return self.next_order_step();
         };
         let Phase::Open(open) = &mut self.phase else {
             return NextCheck::Nothing;
@@ -4485,6 +4489,40 @@ impl Workbench {
         }
         self.update_checks(Some(&run));
         NextCheck::Done
+    }
+
+    /// The next question about how the parts go together, or else the next
+    /// file for a slicer.
+    fn next_order_step(&mut self) -> NextCheck {
+        if !self.order_waiting() {
+            return self.next_slicer_file();
+        }
+        let left_out = crate::assembly_order::left_out(&failed_parts(&self.view));
+        if let Phase::Open(open) = &mut self.phase
+            && let Some(aside) = open.path.aside()
+            && let Some(question) = open.path.assembly_question(&left_out)
+        {
+            return NextCheck::Ask(aside, Box::new(question));
+        }
+        if self.look_apart_next() {
+            NextCheck::Done
+        } else {
+            NextCheck::Nothing
+        }
+    }
+
+    /// Asks the worker that rebuilds how the parts go together, and says
+    /// whether there was anything to ask.
+    fn look_apart_next(&mut self) -> bool {
+        let left_out = crate::assembly_order::left_out(&failed_parts(&self.view));
+        let Phase::Open(open) = &mut self.phase else {
+            return false;
+        };
+        if !open.path.look_apart_next(&left_out) {
+            return false;
+        }
+        self.update_checks(None);
+        true
     }
 
     /// The next file for a slicer that the second worker is to write.
@@ -4538,15 +4576,16 @@ impl Workbench {
     }
 
     /// Compare some pairs of placed parts that wait, check the first part
-    /// whose checks wait, or score how it could lie on the plate, as a
-    /// command of its own (AD-16), and say whether there was one. The worker
+    /// whose checks wait, or score how it could lie on the plate, or look how
+    /// the parts go together, as a command of its own (AD-16), and say
+    /// whether there was one. The worker
     /// that rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
         if self.pairs_waiting() && self.compare_next() {
             return true;
         }
         let Some(run) = self.waiting_check() else {
-            return false;
+            return self.order_waiting() && self.look_apart_next();
         };
         self.update_checks(Some(&run));
         true
@@ -4934,6 +4973,24 @@ fn with_places(mut summary: Value, stood: &[Stood]) -> Value {
         }
     }
     summary
+}
+
+/// The parts whose rebuild came to nothing, and why.
+fn failed_parts(parts: &[Viewed]) -> BTreeMap<String, Failure> {
+    let failed = parts.iter().filter(|v| v.mesh.state == MeshState::Failed);
+    failed
+        .map(|v| {
+            // A rebuild the worker stopped says nothing about the part
+            // (F-906).
+            let code = if v.broken {
+                "not_built"
+            } else {
+                "rebuild_stopped"
+            };
+            let why = v.mesh.error.clone().unwrap_or_default();
+            (v.mesh.part.clone(), Failure::new(code, why))
+        })
+        .collect()
 }
 
 /// How many collisions the summary lists.

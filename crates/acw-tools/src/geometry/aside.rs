@@ -17,6 +17,7 @@ use acw_core::rebuild::{as_modeled, lies, version};
 use serde_json::Value;
 
 use super::Gate;
+use super::apart::ApartQuestion;
 use super::checks::{Failed, check_error, core_error};
 use super::collisions::PairsQuestion;
 use super::orientation::{self, ways_key};
@@ -44,6 +45,8 @@ pub enum Method {
     Query,
     /// As [`super::Geometry::collide`].
     Collide,
+    /// As [`super::Geometry::apart`].
+    Apart,
     /// As [`super::Geometry::export_for_slicer`], but the file stays in the
     /// project's cache.
     Export,
@@ -74,6 +77,8 @@ enum About {
     Ways { key: String, face: Option<String> },
     /// What these pairs of placed parts come to (F-112).
     Collisions(PairsQuestion),
+    /// What stands in the way when placed parts are taken apart (F-112).
+    Apart(ApartQuestion),
     /// The 3MF a slicer works the part's print time out from, kept under
     /// this key (F-510).
     SlicerFile(String),
@@ -132,6 +137,16 @@ impl Question {
         }
     }
 
+    /// What `call` asks about how some parts come apart, of which `part` is
+    /// the first.
+    pub(super) fn apart(part: &str, asks: ApartQuestion, call: Value) -> Self {
+        Self {
+            part: part.to_string(),
+            about: About::Apart(asks),
+            call,
+        }
+    }
+
     /// The file of the part of `request` for a slicer, with the worker's
     /// `print` field `layout`, kept under `key`.
     pub(super) fn slicer_file(part: &str, request: &Value, layout: &Value, key: &str) -> Self {
@@ -169,6 +184,7 @@ impl Question {
             About::Checks { .. } => Method::Check,
             About::Ways { .. } => Method::Query,
             About::Collisions(_) => Method::Collide,
+            About::Apart(_) => Method::Apart,
             About::SlicerFile(_) => Method::Export,
             About::PlateFile { .. } => Method::ExportPlate,
         }
@@ -192,6 +208,9 @@ impl Gate {
     pub fn still_asked(&mut self, state: &ProjectState, question: &Question) -> bool {
         if let About::Collisions(pairs) = &question.about {
             return self.still_asks_pairs(state, pairs);
+        }
+        if let About::Apart(asks) = &question.about {
+            return self.still_asks_apart(asks);
         }
         if let About::SlicerFile(key) = &question.about {
             return self
@@ -234,7 +253,10 @@ impl Gate {
                     && !matches!(self.ways.get(key), Some(Ok(_)))
             }
             // Answered above: neither asks for the part's limits.
-            About::Collisions(_) | About::SlicerFile(_) | About::PlateFile { .. } => false,
+            About::Collisions(_)
+            | About::Apart(_)
+            | About::SlicerFile(_)
+            | About::PlateFile { .. } => false,
         }
     }
 
@@ -247,6 +269,9 @@ impl Gate {
     ) -> Result<(), ToolError> {
         if let About::Collisions(pairs) = &question.about {
             return self.pairs_answered(pairs, answer);
+        }
+        if let About::Apart(asks) = &question.about {
+            return self.apart_answered(asks, answer);
         }
         if let About::PlateFile { key, .. } = &question.about {
             return self.file_answered(key, answer, |err| err);
@@ -297,7 +322,7 @@ impl Gate {
                 failed.map_or(Ok(()), Err)
             }
             About::SlicerFile(key) => self.file_answered(key, answer, |err| err.in_part(part)),
-            About::Collisions(_) | About::PlateFile { .. } => Ok(()),
+            About::Collisions(_) | About::Apart(_) | About::PlateFile { .. } => Ok(()),
         }
     }
 
