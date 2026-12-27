@@ -95,10 +95,8 @@ impl Tools {
         match at {
             Some(at) => {
                 let (_, result) = self.results.remove(at);
-                call.answer(Answer {
-                    content: result.content,
-                    is_error: result.is_error,
-                });
+                // Claude Code that no longer waits needs no answer.
+                let _ = call.answer(Answer::text(result.content, result.is_error));
             }
             None => self.waiting.push(call),
         }

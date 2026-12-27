@@ -21,6 +21,9 @@ hyper-util = { version = "0.1.22", features = ["tokio"] }
 # Already in the tree through acw-net (MIT); the body of a refusal.
 http-body-util = "0.1.5"
 serde_json = "1.0.157"
+# Already in the tree through acw-gateway (MIT or Apache 2.0); the protocol
+# takes images as base64.
+base64 = "0.23.1"
 # Already in the tree through acw-net (MIT or Apache 2.0); the token comes
 # from the system's random numbers.
 getrandom = "0.4.4"
@@ -29,4 +32,4 @@ tokio = { version = "1.54.2", features = ["macros", "net", "rt", "sync", "time"]
 zeroize = "1.9.2"
 
 [dev-dependencies]
-tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }
