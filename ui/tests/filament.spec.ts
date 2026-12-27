@@ -112,11 +112,11 @@ test('a temperature counts, one that is no number is named, and where none stand
   expect((await order(page))[0]).toBe('pa');
 });
 
-test('the command palette opens it for the part in view, for the keys alone', async ({ page }) => {
+test('the command palette opens it for the part that is open in the tree, for the keys alone', async ({ page }) => {
   await openPicker(page);
   await page.keyboard.press('Escape');
   await expect(picker(page)).toHaveCount(0);
-  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
+  // Nothing is selected.
   await page.keyboard.press('Control+K');
   await page.getByRole('combobox').fill('which filament');
   await page.keyboard.press('Enter');

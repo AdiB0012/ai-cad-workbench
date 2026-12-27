@@ -14,6 +14,7 @@
   import { kernelBroke } from '../lib/failure';
   import { partName, partNames } from '../lib/names.svelte';
   import { partShown } from '../lib/print-prep';
+  import { openedPart } from '../lib/project-tree';
   import { reasonText } from '../lib/refusal';
   import {
     chosen,
@@ -85,13 +86,13 @@
     start = { folder, targets };
   }
 
-  /** Shows the help with the filament, or hides it; opens the picker for the part in view first. */
+  /** Shows the help with the filament, or hides it; opens the picker first, for the part in view or the one the tree has open. */
   async function advise(): Promise<void> {
     if (subject) {
       advising = !advising;
       return;
     }
-    await open(partShown(core, view)?.id ?? null);
+    await open((partShown(core, view) ?? openedPart(core, view))?.id ?? null);
     advising = true;
     await tick();
     box?.querySelector<HTMLElement>('.needs input')?.focus();
