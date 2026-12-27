@@ -146,6 +146,12 @@
     margin: 0;
     padding: 0;
   }
+  /* A car has hundreds of them: the browser lays out only those in view,
+     and takes the others to be as high as they were last. */
+  li {
+    content-visibility: auto;
+    contain-intrinsic-height: auto 60px;
+  }
   li + li {
     border-top: 1px solid var(--divider);
   }

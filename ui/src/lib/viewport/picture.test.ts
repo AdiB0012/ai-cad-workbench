@@ -111,14 +111,15 @@ describe('the picture of a project (ACW-96)', () => {
     const colors = { model: '#fff', standardPart: '#888', modelEdge: '#000' };
     const [inView, elsewhere] = [parseMesh(boxMesh([0, 0, 0], [10, 10, 10])), parseMesh(boxMesh([0, 0, 0], [5, 5, 5]))];
     const body = (key: string, mesh: typeof inView) => ({ key, mesh, pose: null, waiting: false, standard: false });
-    const of = { faces: new BoxGeometry(10, 10, 10), sharp: new BufferGeometry(), smooth: new BufferGeometry() };
+    const lines = () => ({ geometry: new BufferGeometry(), segmentEdge: new Uint32Array(), reach: 0 });
+    const of = { faces: new BoxGeometry(10, 10, 10), sharp: lines(), smooth: lines() };
     const freed: unknown[] = [];
-    for (const geometry of Object.values(of)) geometry.addEventListener('dispose', () => freed.push(geometry));
+    for (const geometry of [of.faces, of.sharp.geometry, of.smooth.geometry]) geometry.addEventListener('dispose', () => freed.push(geometry));
 
     const { scene, dispose } = pictureScene([body('a', inView), body('b', elsewhere)], colors, new Map([[inView, of]]));
     const used: BufferGeometry[] = [];
     scene.traverse((object) => (object instanceof Mesh || object instanceof LineSegments) && used.push(object.geometry));
-    expect(used.slice(0, 3)).toEqual([of.faces, of.sharp, of.smooth]);
+    expect(used.slice(0, 3)).toEqual([of.faces, of.sharp.geometry, of.smooth.geometry]);
     expect(used).toHaveLength(6);
     const own = used.slice(3);
     for (const geometry of own) geometry.addEventListener('dispose', () => freed.push(geometry));

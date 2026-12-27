@@ -5,7 +5,7 @@
 // the boxes in larger ones. The geometry worker writes a mesh face by face,
 // so triangles that follow each other lie close together: runs of them make
 // good boxes without any sorting. The section view finds the triangles its
-// plane cuts in the same boxes.
+// plane cuts in the same boxes, and a click the face under the pointer.
 import type { ParsedMesh } from './mesh';
 
 export type Vec3 = [number, number, number];
@@ -79,6 +79,34 @@ export class Cover {
   }
 
   /**
+   * The first triangle that shows its outer side on the way from `from` along
+   * `way`, and at which share of the way it lies there, or `null` when none
+   * does before the share `reach`. `gone` is as for {@link crosses}.
+   */
+  first(from: Vec3, way: Vec3, reach: number, gone: (share: number) => boolean = () => false): { triangle: number; share: number } | null {
+    let found: { triangle: number; share: number } | null = null;
+    const look = (level: number, first: number, last: number): void => {
+      const boxes = this.levels[level]!;
+      for (let i = first; i < last; i += 1) {
+        // What lies behind the nearest one so far is not looked at.
+        if (!enters(boxes, 6 * i, from, way, found?.share ?? reach)) continue;
+        if (level > 0) {
+          look(level - 1, i * GROUP, Math.min((i + 1) * GROUP, this.levels[level - 1]!.length / 6));
+          continue;
+        }
+        const end = Math.min((i + 1) * RUN, this.mesh.triangles.length / 3);
+        for (let triangle = i * RUN; triangle < end; triangle += 1) {
+          const share = this.hit(triangle, from, way, true);
+          if (share > 0 && share < (found?.share ?? reach) && !gone(share)) found = { triangle, share };
+        }
+      }
+    };
+    const top = this.levels.length - 1;
+    look(top, 0, this.levels[top]!.length / 6);
+    return found;
+  }
+
+  /**
    * Calls `visit` with each triangle that has corners on both sides of the
    * plane across `normal` at `at`, and with how far each corner lies past it.
    * A corner on the plane counts as before it.
@@ -110,8 +138,8 @@ export class Cover {
     }
   }
 
-  /** At which share of the way it meets the triangle from either side, or -1 (Möller and Trumbore, 1997). */
-  private hit(triangle: number, from: Vec3, way: Vec3): number {
+  /** At which share of the way it meets the triangle, from either side or with `outer` from its outer side alone, or -1 (Möller and Trumbore, 1997). */
+  private hit(triangle: number, from: Vec3, way: Vec3, outer = false): number {
     const { positions: p, triangles } = this.mesh;
     const [a, b, c] = [3 * triangles[3 * triangle]!, 3 * triangles[3 * triangle + 1]!, 3 * triangles[3 * triangle + 2]!];
     const [ax, ay, az] = [p[a]!, p[a + 1]!, p[a + 2]!];
@@ -120,7 +148,7 @@ export class Cover {
     const [wx, wy, wz] = way;
     const [hx, hy, hz] = [wy * vz - wz * vy, wz * vx - wx * vz, wx * vy - wy * vx];
     const det = ux * hx + uy * hy + uz * hz;
-    if (det === 0) return -1;
+    if (outer ? det <= 0 : det === 0) return -1;
     const [sx, sy, sz] = [from[0] - ax, from[1] - ay, from[2] - az];
     const u = (sx * hx + sy * hy + sz * hz) / det;
     if (u < 0 || u > 1) return -1;
