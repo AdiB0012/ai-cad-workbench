@@ -11,6 +11,13 @@ when CI runs it.
     python tools/run_tests.py release --check
                                             only the checks below, and whether
                                             any layer of the set is not built yet
+    python tools/run_tests.py unit --quiet  one line for each suite; what a
+                                            suite prints goes to target/test-logs/,
+                                            and the end of it is shown when it fails
+
+In a cloud container (CLAUDE_CODE_REMOTE) it sets what the container needs,
+unless it is set: no debug information and no incremental builds, which would
+fill the disk, and the installed browser for the UI flows.
 
 Each suite has a kind: `rust` (cargo), `kernel` (cargo with the geometry
 worker's Python), `slicer` (with that and a real slicer), `python` (the
@@ -67,6 +74,19 @@ RUNTIME = ROOT / "target" / "python-runtime"
 STAMP = "staged-from.txt"
 # Set in the tests' environment once the worker's Python is checked.
 PYTHON_SET = "ACW_TEST_PYTHON_CHECKED"
+# Where --quiet puts what the suites print, and how much of it a failed suite
+# shows: its last lines, each cut to a width.
+LOGS = ROOT / "target" / "test-logs"
+SHOWN_LINES, SHOWN_WIDTH = 60, 300
+# What a cloud container needs. All test programs with debug information take
+# about 50 GB and fill its disk, which the linker reports as "signal 7 [Bus
+# error]"; without it they take 8 GB.
+CLOUD_ENV = {
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+}
+CLOUD_CHROMIUM = Path("/opt/pw-browsers/chromium")
 
 KINDS = ("rust", "kernel", "slicer", "python", "ui", "model")
 # The kinds that run with the geometry worker's Python.
@@ -91,7 +111,8 @@ UI_FLOWS = "ui-flows"
 #           runs them with both.
 #   live    a real model and its key; the weekly live check runs them
 #           (.github/workflows/live-models.yml, and the live layer below).
-#   manual  something only a person can give; they run by hand (memory.md).
+#   manual  something only a person can give; they run by hand (the run-tests
+#           skill in .claude/skills/ says how).
 IGNORED = {
     "rebuild": "kernel",
     "rebuild_time": "kernel",
@@ -146,7 +167,7 @@ CARGO_TEST = ("cargo", "test", "--workspace", "--locked")
 LAYERS: tuple[Layer, ...] = (
     Layer(
         "lint",
-        "Formatting, lints, the UI's type check and the Python lock file",
+        "Formatting, lints, the UI's type check, the Python lock file and the instructions for agents",
         COMMIT,
         extra=(
             ("rust-fmt", "rust", ROOT, ("cargo", "fmt", "--all", "--check")),
@@ -157,6 +178,8 @@ LAYERS: tuple[Layer, ...] = (
                 ("cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"),
             ),
             ("python-lock", "python", WORKERS, ("uv", "lock", "--check")),
+            # The instructions for agents: their size, and that what they name exists.
+            ("agent-rules", "python", ROOT, (sys.executable, "tools/check_rules.py")),
             ("ui-check", "ui", UI, ("npm", "run", "check")),
         ),
     ),
@@ -232,7 +255,7 @@ LAYERS: tuple[Layer, ...] = (
     ),
     # Suites of kind `model`: the release's evaluation job gives them the key.
     # A run costs money (eval/README.md), so it stops at an amount. AC-02's
-    # local model runs on the owner's computer (memory.md), not here.
+    # local model runs on the owner's computer, not here.
     Layer(
         "eval",
         "The agent evaluation suite with a frontier cloud model: at least 70% of its tasks pass (AC-01)",
@@ -449,8 +472,8 @@ def suites(layer: Layer, layers: Sequence[Layer], repo: Repo) -> list[Suite]:
         )
     for name, kind, folder, command in layer.extra:
         if name == UI_FLOWS and platform.system() == "Windows" and os.environ.get("ACW_CHROMIUM"):
-            # memory.md: with an installed Chrome, more than two windows at
-            # once time out while loading.
+            # With an installed Chrome, more than two windows at once time out
+            # while loading.
             command = (*command, "--", "--workers=2")
         out.append(Suite(layer.name, name, kind, folder, (command,)))
     order = {"rust": 0, "python": 1, "ui": 2, "kernel": 3, "slicer": 4, "model": 5}
@@ -531,12 +554,39 @@ def program(argv: Sequence[str]) -> list[str]:
     return [found or argv[0], *argv[1:]]
 
 
-def run_suite(suite: Suite, env: dict[str, str]) -> Result:
+def for_this_computer(env: dict[str, str]) -> dict[str, str]:
+    """`env`, in a cloud container with what CLOUD_ENV and the installed browser add."""
+    if env.get("CLAUDE_CODE_REMOTE") != "true":
+        return env
+    added = dict(CLOUD_ENV)
+    if CLOUD_CHROMIUM.exists():
+        added["ACW_CHROMIUM"] = str(CLOUD_CHROMIUM)
+    return {**added, **env}
+
+
+def run_to_log(command: Sequence[str], folder: Path, env: dict[str, str], log: Path) -> int:
+    """Runs `command` with its output in `log`, and shows the end of it when it fails."""
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "wb") as out:
+        code = subprocess.run(command, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
+    if code != 0:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        print(f"The last {SHOWN_LINES} of {len(lines)} lines in {log}:")
+        for line in lines[-SHOWN_LINES:]:
+            print(line[:SHOWN_WIDTH])
+    return code
+
+
+def run_suite(suite: Suite, env: dict[str, str], quiet: bool = False) -> Result:
     started = time.monotonic()
-    for command in suite.commands:
-        print(f"\n== {suite.layer} / {suite.name}: {' '.join(command)}", flush=True)
+    for number, command in enumerate(suite.commands):
         try:
-            code = subprocess.run(program(command), cwd=suite.folder, env=env).returncode
+            if quiet:
+                log = LOGS / f"{suite.name}{f'-{number + 1}' if number else ''}.log"
+                code = run_to_log(program(command), suite.folder, env, log)
+            else:
+                print(f"\n== {suite.layer} / {suite.name}: {' '.join(command)}", flush=True)
+                code = subprocess.run(program(command), cwd=suite.folder, env=env).returncode
         except FileNotFoundError:
             return Result(suite.layer, suite.name, "failed", time.monotonic() - started, f"{command[0]} not found")
         if code != 0:
@@ -616,6 +666,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--kind", default="", help=f"run only suites of these kinds: {', '.join(KINDS)}")
     parser.add_argument("--skip", default="", help="suites to leave out, by name, such as rust-fmt")
     parser.add_argument("--check", action="store_true", help="run no suite: check the layers and pending ones")
+    parser.add_argument("--quiet", action="store_true", help="what the suites print goes to target/test-logs/")
     args = parser.parse_args(argv)
 
     kinds = {k for k in args.kind.split(",") if k}
@@ -641,7 +692,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     results: list[Result] = []
     failed = False
-    env = dict(os.environ)
+    env = for_this_computer(dict(os.environ))
     for layer in layers:
         if is_pending(layer, repo):
             if kinds:
@@ -659,7 +710,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if (kinds and suite.kind not in kinds) or suite.name in skip:
                 continue
             ready = prepare(suite, env)
-            result = ready or run_suite(suite, env)
+            result = ready or run_suite(suite, env, args.quiet)
+            if args.quiet:
+                print(f"{result.layer} / {result.suite}: {result.status}, {result.seconds:.0f} s", flush=True)
             failed |= result.status == "failed"
             results.append(result)
 
