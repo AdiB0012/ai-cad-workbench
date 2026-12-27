@@ -38,6 +38,7 @@
 //! allows: [`acceptance`].
 
 pub mod acceptance;
+pub mod apart;
 pub mod collisions;
 pub mod explain;
 pub mod orientation;
