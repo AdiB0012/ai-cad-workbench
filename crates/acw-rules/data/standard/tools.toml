@@ -1,0 +1,94 @@
+# The hand tools an assembly needs room for (F-112): hexagon keys for the
+# sockets of the screws in screws.toml, and the soldering iron that melts a
+# heat insert into its hole.
+#
+# Every value is in mm.
+#
+# - A key goes by its width across flats, as the socket's hex_mm does.
+#   across_mm is its largest width across corners e, and arm_mm the length of
+#   its long arm l1 in the standard row. A long or a ball-ended key needs more
+#   room and a screwdriver for hexagon sockets does too, so a screw this key
+#   does not reach straight is out of reach for them as well.
+# - The iron's d_mm is the room its tip needs, the tips for inserts included,
+#   and length_mm how long the iron is with its tip, without the cord. The
+#   grip is wider, but no source gives its size, so the room asked for is the
+#   least there has to be.
+#
+# ISO sells its standards and publishes no free tables. The keys' values
+# stand on ISO's own sample pages, and a page that reproduces the table
+# agrees with them.
+
+schema_version = 1
+
+[keys."1.3"]
+hex_mm = 1.3
+across_mm = 1.42
+arm_mm = 41.0
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."1.5"]
+hex_mm = 1.5
+across_mm = 1.68
+arm_mm = 46.5
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."2"]
+hex_mm = 2.0
+across_mm = 2.25
+arm_mm = 52.0
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."2.5"]
+hex_mm = 2.5
+across_mm = 2.82
+arm_mm = 58.5
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."3"]
+hex_mm = 3.0
+across_mm = 3.39
+arm_mm = 66.0
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."4"]
+hex_mm = 4.0
+across_mm = 4.53
+arm_mm = 74.0
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."5"]
+hex_mm = 5.0
+across_mm = 5.67
+arm_mm = 85.0
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[keys."6"]
+hex_mm = 6.0
+across_mm = 6.81
+arm_mm = 96.0
+cite = ["iso-2936-sample", "fasten-iso-2936"]
+
+[iron]
+d_mm = 6.35
+length_mm = 217.0
+cite = ["virtjoule-insert-tips", "hakko-fx-888d"]
+
+[sources.iso-2936-sample]
+title = "ISO 2936:2014, sample pages with table 1 (iTeh Standards): e max, l1 standard"
+url = "https://cdn.standards.iteh.ai/samples/60231/7332b2e7eb6c448b9f8ca6c6ed518206/ISO-2936-2014.pdf"
+checked = "2026-12-27"
+
+[sources.fasten-iso-2936]
+title = "DIN ISO 2936, dimensions of hexagon socket screw keys (fasten.it): e max, L1 standard"
+url = "https://fasten.it/norms/norm/din_iso_2936"
+checked = "2026-12-27"
+
+[sources.virtjoule-insert-tips]
+title = "Hakko heat set insert tips M2 to M5 (Virtjoule): they reach in through a clearance of 1/4 inch"
+url = "https://www.tindie.com/products/virtjoule/hakko-heat-set-insert-tips-m2m25m3m4-and-m5/"
+checked = "2026-12-27"
+
+[sources.hakko-fx-888d]
+title = "Hakko FX-888D datasheet (Farnell): the FX-8801 iron's total length with a B tip, without the cord"
+url = "https://www.farnell.com/datasheets/2904606.pdf"
+checked = "2026-12-27"

@@ -28,6 +28,7 @@
 //!   in a workspace of its own ([`CommandPath::begin_recovery`]).
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use acw_checks::orientation::Way;
 use acw_checks::{Check, CheckResult};
@@ -537,6 +538,34 @@ impl CommandPath {
     /// committed model: see [`Gate::collisions_question`].
     pub fn collisions_question(&mut self) -> Option<crate::geometry::Question> {
         self.gate.collisions_question(self.transactions.state())
+    }
+
+    /// Whether the parts of the committed model can be put together, and in
+    /// which order (F-112, F-708), as far as the gate knows, without the
+    /// parts `left_out` that never rebuild: see [`Gate::assembly_order`].
+    pub fn assembly_order(
+        &mut self,
+        left_out: &BTreeSet<String>,
+    ) -> crate::geometry::AssemblyOrder {
+        self.gate
+            .assembly_order(self.transactions.state(), left_out)
+    }
+
+    /// Asks the worker the next about it, and says whether there was anything
+    /// to ask: see [`Gate::look_apart_next`].
+    pub fn look_apart_next(&mut self, left_out: &BTreeSet<String>) -> bool {
+        self.gate
+            .look_apart_next(self.transactions.state(), left_out)
+    }
+
+    /// What the worker is to be asked next about it: see
+    /// [`Gate::assembly_question`].
+    pub fn assembly_question(
+        &mut self,
+        left_out: &BTreeSet<String>,
+    ) -> Option<crate::geometry::Question> {
+        self.gate
+            .assembly_question(self.transactions.state(), left_out)
     }
 
     /// Who answers a [`crate::geometry::Question`] while the model is let go

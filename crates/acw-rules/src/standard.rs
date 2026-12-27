@@ -160,6 +160,30 @@ pub struct Bearing {
     pub cite: Vec<String>,
 }
 
+/// A hexagon key for the sockets of screws, ISO 2936.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    /// Its width across flats, as the socket's.
+    pub hex_mm: f64,
+    /// The largest width across corners.
+    pub across_mm: f64,
+    /// The length of the long arm.
+    pub arm_mm: f64,
+    pub cite: Vec<String>,
+}
+
+/// The soldering iron that melts heat inserts in, with the tip for them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Iron {
+    /// The room its tip needs across.
+    pub d_mm: f64,
+    /// The iron with its tip, without the cord.
+    pub length_mm: f64,
+    pub cite: Vec<String>,
+}
+
 /// A range of lengths, both ends included.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -225,7 +249,16 @@ struct Shafts {
     cite: Vec<String>,
 }
 
-/// Every standard part the app knows.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolFile {
+    schema_version: u32,
+    keys: BTreeMap<String, Key>,
+    iron: Iron,
+    sources: BTreeMap<String, Source>,
+}
+
+/// Every standard part the app knows, and the tools they are put in with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandardParts {
     screws: ScrewFile,
@@ -233,6 +266,7 @@ pub struct StandardParts {
     inserts: InsertFile,
     bearings: BearingFile,
     shafts: ShaftFile,
+    tools: ToolFile,
 }
 
 /// A size and the name the tables give it: `M3x5.7` for a lookup of `M3`.
@@ -418,6 +452,20 @@ impl StandardParts {
     }
 }
 
+/// The hand tools (F-112).
+impl StandardParts {
+    /// The key for a socket this wide across flats (mm). None for a size the
+    /// tables do not have.
+    pub fn key(&self, hex_mm: f64) -> Option<&Key> {
+        self.tools.keys.values().find(|k| same(k.hex_mm, hex_mm))
+    }
+
+    /// The iron a heat insert is melted in with.
+    pub fn iron(&self) -> &Iron {
+        &self.tools.iron
+    }
+}
+
 /// Every standard part that ships with the app, read and checked once
 /// (F-401). The files are part of the app, and the tests read each one, so
 /// an error here means a broken build.
@@ -431,6 +479,7 @@ pub fn builtin() -> Result<&'static StandardParts, Error> {
                 inserts: include_str!("../data/standard/inserts.toml"),
                 bearings: include_str!("../data/standard/bearings.toml"),
                 shafts: include_str!("../data/standard/shafts.toml"),
+                tools: include_str!("../data/standard/tools.toml"),
             })
         })
         .as_ref()
@@ -445,6 +494,7 @@ struct Texts<'a> {
     inserts: &'a str,
     bearings: &'a str,
     shafts: &'a str,
+    tools: &'a str,
 }
 
 /// The endings a shielded or sealed bearing's number has, and whether they
