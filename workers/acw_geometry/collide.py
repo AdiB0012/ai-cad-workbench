@@ -19,7 +19,7 @@ What is found of two items is one of these:
   tube they share, and not the width of its box. `a_faces` and `b_faces` name
   the faces of each item that lie in the other, the largest first. With a
   `mesh_dir` the shape of all pieces is written there as a display mesh.
-- `gap`: they do not, and come as near as `gap_mm`, at most the pair's
+- `gap`: they do not, and come as near as `gap_mm`, less than the pair's
   `clearance_mm`. `from_mm` and `to_mm` are the two points that come nearest,
   and `a_faces` and `b_faces` the faces these lie on. Two items that come
   within `TOUCH_MM`, or share a layer no thicker than that, touch: their gap
@@ -90,6 +90,11 @@ from acw_geometry.rebuild import Body, Replay, _shapes, replay
 # Two items this near each other touch (mm). The app shows lengths to a
 # hundredth, and a printer sets nothing finer (NF-21).
 TOUCH_MM = 0.01
+
+# A gap that lacks no more than this (mm) has the clearance asked for: the core
+# settles where a part stands to a millionth, and the kernel's numbers carry
+# noise far below that. Verify allows a size as much.
+ROUNDING_MM = 1e-6
 
 # How far a mesh that only sorts out may stray from the surface: this share
 # of the item's size, within these limits (mm), and by this angle (rad). The
@@ -354,8 +359,7 @@ def _compare(couples: list[tuple[Item, Item]], at: TopLoc_Location, clearance: f
 def _between(one: Item, other: Item, at: TopLoc_Location, clearance: float | None,
              folder: Path | None) -> dict[str, Any] | None:
     """How `one` and `other`, which stands at `at`, meet, or None when they
-    are further apart than `clearance`. Without one, only what they share
-    counts."""
+    are `clearance` apart or more. Without one, only what they share counts."""
     reach = max(clearance or 0.0, TOUCH_MM)
     there = other.box.Transformed(at.Transformation())
     if one.box.IsVoid() or there.IsVoid() or one.box.Distance(there) > reach:
@@ -624,8 +628,8 @@ def _group(faces: Iterable[TopoDS_Shape]) -> TopoDS_Shape:
 def _gap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
          near: tuple[list[TopoDS_Face], list[TopoDS_Face]] | None,
          clearance: float) -> dict[str, Any] | None:
-    """How near two items come that share no space, or None when that is
-    further than `clearance`."""
+    """How near two items come that share no space, or None when that is the
+    `clearance` or more."""
     ones, others = near if near is not None else (faces_of(one.shape), faces_of(moved))
     if not ones or not others:
         return None
@@ -635,7 +639,7 @@ def _gap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
     gap = dist.Value()
     if gap <= TOUCH_MM:
         return {"kind": "gap", "gap_mm": 0.0}
-    if gap > clearance:
+    if gap >= clearance - ROUNDING_MM:
         return None
     a, b = dist.PointOnShape1(1), dist.PointOnShape2(1)
     what: dict[str, Any] = {
