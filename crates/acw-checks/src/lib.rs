@@ -141,6 +141,13 @@ impl Check {
         matches!(self, Self::Overhang | Self::HorizontalHole | Self::Bridge)
     }
 
+    /// Whether a finding of it is a place that hangs over, so a slicer that
+    /// makes supports makes one there. The window's own list is `SUPPORT` in
+    /// `ui/src/lib/analyze.ts`.
+    pub fn hangs(self) -> bool {
+        self.needs_support() || matches!(self, Self::Island | Self::TrappedVolume)
+    }
+
     /// Whether the part of `request` has what the check is about: a part
     /// without a text has none that could be too small.
     pub fn applies_to(self, request: &Value) -> bool {

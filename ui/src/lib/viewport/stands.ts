@@ -3,12 +3,13 @@
 // each of its places, so one part may show several times; a part in no
 // place shows as modeled until it gets one, and a place the core could not
 // work out shows nothing (F-111). In Print prep one part shows alone, as it
-// lies on the plate it prints on (F-506). In Analyze mode one part shows
+// lies on the plate it prints on (F-506), or a plate with all its pieces
+// (F-511). In Analyze mode one part shows
 // alone, two stand side by side, or all of them stand in their places
 // (F-600). The core works the poses out: the window only draws there.
 import type { Subject } from '../analyze';
 import type { Mode } from '../modes';
-import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose, Vec3 } from '../core';
+import type { OnPlate, PartMesh, PieceId, PieceView, PlaceChange, PlaceView, Pose, Vec3 } from '../core';
 import type { LoadedBody } from './loader';
 import type { SceneBody } from './scene';
 
@@ -28,6 +29,8 @@ export interface Stand {
   faces: string[][];
   /** Bought parts shown for reference, all those of one feature (F-401). */
   standard: boolean;
+  /** The piece on a build plate it is a body of (F-511). */
+  piece?: PieceId;
 }
 
 /** Every body of `meshes` as the mode `mode` shows it. */
@@ -99,6 +102,17 @@ export function plateStands(meshes: PartMesh[], on: OnPlate | null): Stand[] {
   const mesh = meshes.find((m) => m.part === on?.part);
   if (!mesh || !on?.pose) return [];
   return at({ ...mesh, bodies: mesh.bodies.filter((body) => !body.standard_part) }, null, on.pose);
+}
+
+/** The bodies of the pieces on a build plate, each where it lies there (F-511). */
+export function pieceStands(meshes: PartMesh[], pieces: PieceView[]): Stand[] {
+  return pieces.flatMap(({ part, copy, pose }) => {
+    const mesh = meshes.find((m) => m.part === part);
+    if (!mesh || !pose) return [];
+    const piece = { part, copy };
+    const bodies = at({ ...mesh, bodies: mesh.bodies.filter((body) => !body.standard_part) }, null, pose);
+    return bodies.map((stand) => ({ ...stand, key: `piece|${part}|${copy}|${stand.handle}`, piece }));
+  });
 }
 
 /** `stands` moved by `by`, as bodies of their own: beside the part, or its other state, that shows as modeled. */

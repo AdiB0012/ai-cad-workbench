@@ -22,6 +22,8 @@ pub const BLUEPRINTS: &str = "blueprints.json";
 pub const DECISIONS: &str = "decisions.json";
 /// What the things on the shopping list cost, typed in by hand (F-409).
 pub const PRICES: &str = "prices.json";
+/// Which part lies where on which build plate (F-511).
+pub const PLATES: &str = "plates.json";
 pub const GITIGNORE: &str = ".gitignore";
 pub const GITATTRIBUTES: &str = ".gitattributes";
 

@@ -18,6 +18,8 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { writtenAt } from '../lib/intent';
+  import { piecesOf } from '../lib/plates';
+  import { typedPieces } from '../lib/print-actions';
   import { outdatedText, partOnPlate } from '../lib/print-prep';
   import { openedPart } from '../lib/project-tree';
   import { isReference } from '../lib/references';
@@ -54,6 +56,9 @@
 
   /** The form that records a print, open for the part shown. The window keeps it (F-903). */
   const recording = $derived(view.recording?.part === shown?.id ? view.recording : null);
+  /** How many pieces of the part the project needs: with more than one, the form asks how many were printed (F-511). */
+  const needed = $derived(shown ? (piecesOf(core, shown.id)?.needed ?? 1) : 1);
+  const miscounted = $derived(recording !== null && Number.isNaN(typedPieces(core, recording)));
   let form = $state<HTMLElement>();
 
   let list = $state<HTMLElement>();
@@ -119,7 +124,7 @@
           >
             <p class="head">
               <span class="dot" aria-hidden="true"></span>
-              <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}</span>
+              <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}{#if (print.pieces ?? 1) > 1}&nbsp;{t('plates.times', { count: print.pieces ?? 1 })}{/if}</span>
               <span class="when">{writtenAt(print.at)}</span>
               {#if print.outdated}
                 <span class="mark" title={t('prints.outdatedTitle')}>{t('prints.outdated')}</span>
@@ -150,6 +155,22 @@
           <label><input type="radio" name="print-result" value="ok" bind:group={recording.result} /> {t('prints.ok')}</label>
           <label><input type="radio" name="print-result" value="failed" bind:group={recording.result} /> {t('prints.failed')}</label>
         </fieldset>
+        {#if needed > 1}
+          <label class="field" for="print-pieces">{t('plates.count')}</label>
+          <input
+            id="print-pieces"
+            class="count"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            bind:value={recording.pieces}
+            aria-invalid={miscounted}
+            aria-describedby="print-pieces-hint"
+          />
+          <p class="hint" id="print-pieces-hint" class:wrong={miscounted}>
+            {miscounted ? t('plates.countWrong') : t('plates.countHint', { part: partName(shown.id), needed })}
+          </p>
+        {/if}
         <p class="hint">{t('prints.formHint')}</p>
         <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
         <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={recording.note}></textarea>
@@ -288,6 +309,22 @@
   }
   .optional {
     font-size: 11px;
+  }
+  .hint.wrong {
+    color: var(--bad);
+  }
+  .count {
+    width: 60px;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 4px 6px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+  }
+  .count[aria-invalid='true'] {
+    border-color: var(--bad);
   }
   textarea {
     width: 100%;

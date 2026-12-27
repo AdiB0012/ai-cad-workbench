@@ -3,13 +3,14 @@
 // what each print record says. The core derives a part's lifecycle and
 // which edit made a print outdated (AD-14, F-905); this file only sorts and
 // words them. Names of edits and parts show as text (F-810).
-import type { MadeFor, OnPlate, PartChecks, PartMesh, PartView, PrintView } from './core';
+import type { BuildPlateView, MadeFor, OnPlate, PartChecks, PartMesh, PartView, PrintView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { fitOrigin, fitsStep, listed } from './fits';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { featureName } from './names.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { showsOrientation } from './orientation';
+import { allOnPlates, holds, piecesOf, pickedPlate, plateHolding } from './plates';
 import { isReference } from './references';
 import type { View } from './view.svelte';
 
@@ -61,12 +62,39 @@ export function printGroups(parts: readonly PartView[]): PrintGroup[] {
 }
 
 /**
+ * The groups below the plates: a part whose pieces all lie on plates is in
+ * their list and leaves its own, unless the user has its fit to report or is
+ * done with it (F-511).
+ */
+export function groupsBesidePlates(core: CoreState): PrintGroup[] {
+  const stays = (part: PartView) => ['report', 'done'].includes(needOf(part)) || !allOnPlates(core, part.id);
+  return printGroups(core.parts.filter(stays));
+}
+
+/**
  * The part on the plate: the one in view, else the last one that was, else
- * the first of the list. The window never selects it by itself, since the
- * assistant reads the selection (F-110).
+ * the first of the list. On a plate the user opened that has none of them,
+ * it is the first one there. The window never selects it by itself, since
+ * the assistant reads the selection (F-110).
  */
 export function partOnPlate(core: CoreState, view: View): PartView | null {
-  return core.partInView ?? core.parts.find((part) => part.id === view.lastPart) ?? printGroups(core.parts)[0]?.parts[0] ?? null;
+  const wanted = core.partInView ?? core.parts.find((part) => part.id === view.lastPart) ?? null;
+  const plate = pickedPlate(core, view);
+  if (plate && !(wanted && holds(plate, wanted.id))) return core.parts.find((part) => part.id === plate.pieces[0]?.part) ?? wanted;
+  return wanted ?? printGroups(core.parts)[0]?.parts[0] ?? null;
+}
+
+/**
+ * The plate Print prep shows with all that lies on it (F-511): the one the
+ * user opened, else the first with the part they look at. `null` where that
+ * part shows alone: it lies on none, a change that waits shows against it, or
+ * the fit report asks about its holes, which the user clicks there.
+ */
+export function plateShown(core: CoreState, view: View): BuildPlateView | null {
+  if (view.mode !== 'print' || core.pendingChange !== null) return null;
+  const part = partOnPlate(core, view);
+  if (part === null || (view.showsFit && askedPrint(part) !== null)) return null;
+  return pickedPlate(core, view) ?? plateHolding(core, part.id);
 }
 
 /** The part the window speaks of: in Print prep the one on the plate, elsewhere the one in view. */
@@ -115,6 +143,18 @@ export function rowStatus(part: PartView): string {
       // The group says that the print is outdated.
       return lifecycleLabel({ ...part.lifecycle, outdated: false }, t);
   }
+}
+
+/** How many pieces of a printed part are still to come, such as "3 of 4 printed", or `null` when all are there. */
+export function piecesNote(core: CoreState, part: PartView): string | null {
+  const pieces = piecesOf(core, part.id);
+  if (pieces === null || pieces.printed === 0 || pieces.printed >= pieces.needed) return null;
+  return t('plates.printedOf', { printed: pieces.printed, needed: pieces.needed });
+}
+
+/** What a plate's list says at the end of a part's row: its status, or how much of it is printed already (F-511). */
+export function plateRowStatus(core: CoreState, part: PartView): string {
+  return piecesNote(core, part) ?? lifecycleLabel({ ...part.lifecycle, outdated: false }, t);
 }
 
 /** The line below a part's name, or `null` for none. */

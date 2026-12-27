@@ -188,10 +188,11 @@ fn the_users_click_records_the_version_and_the_target_it_was_printed_with() {
     // The measure names the version as file names do, by its first 8 digits.
     assert_eq!(
         envelope.measure,
-        json!({ "record": 1, "part": "plate", "version": &now[..8], "target": PLA, "result": "ok" })
-            .as_object()
-            .unwrap()
-            .clone()
+        json!({ "record": 1, "part": "plate", "version": &now[..8], "target": PLA, "result": "ok",
+                "piece_count": 1 })
+        .as_object()
+        .unwrap()
+        .clone()
     );
     assert_eq!(envelope.affected, ["plate"]);
 
@@ -202,6 +203,8 @@ fn the_users_click_records_the_version_and_the_target_it_was_printed_with() {
     assert_eq!(kept.target, PLA);
     assert_eq!(kept.result, PrintResult::Ok);
     assert_eq!(kept.note.as_deref(), Some("Slight stringing"));
+    // How many the project needs now, since that may change later (F-511).
+    assert_eq!(kept.pieces, Some(1));
     // The command path stamps the time; the tool has no clock (NF-09).
     assert_eq!(kept.at, LATER);
     // AD-13: the record holds every value targets.lock pins, not the name alone.

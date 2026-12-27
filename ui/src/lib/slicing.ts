@@ -3,7 +3,7 @@
 // there is none. The core runs the slicer and prices the filament; this only
 // formats what it sent. The app's own estimate of the mass stands beside it
 // (`lib/mass.ts`).
-import type { NotSliced, NotSlicedCode, PartSlicing, PriceOf, SlicedPart, SlicerApp } from './core';
+import type { NotSliced, NotSlicedCode, PartSlicing, PlateSlicing, PriceOf, SlicedPart, SlicerApp } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 
 /** The names of the slicers the app can run without a window. */
@@ -67,6 +67,16 @@ export function sliceLine(sliced: SlicedPart): string {
   ].join(' · ');
 }
 
+/** What a build plate takes to print, such as "3 h 12 min · 46.0 g PETG" (F-511). */
+export function plateFacts(sliced: SlicedPart, material: string): string {
+  const [grams, support] = [sliced.grams.toFixed(1), sliced.support_grams.toFixed(1)];
+  return [
+    printTime(sliced.time_s),
+    support === '0.0' ? t('slicing.plate.filament', { grams, material }) : t('slicing.plate.support', { grams, material, support }),
+    ...(sliced.cost ? [money(sliced.cost)] : []),
+  ].join(' · ');
+}
+
 /** The slicer and the layers it sliced with, such as "Bambu Studio · 0.20 mm layers". */
 export function slicedBy({ profile }: SlicedPart): string {
   return [slicerName(profile.slicer), t('slicing.layers', { height: profile.layer_height_mm.toFixed(2) })].join(' · ');
@@ -98,9 +108,17 @@ const REASONS: Record<NotSlicedCode, MessageKey> = {
   too_slow: 'slicing.no.too_slow',
 };
 
-/** Why a part has no print time. */
-export function whyNotSliced({ code, slicer }: NotSliced): string {
-  return t(REASONS[code], { slicer: slicer ?? t('slicer.program') });
+/** The reasons that are about a build plate and not a part (F-511). */
+const PLATE_REASONS: Partial<Record<NotSlicedCode, MessageKey>> = {
+  too_big: 'slicing.plate.too_big',
+  no_file: 'slicing.plate.no_file',
+  failed: 'slicing.plate.failed',
+};
+
+/** Why a part, or a build plate, has no print time. */
+export function whyNotSliced({ code, slicer }: NotSliced, of: 'part' | 'plate' = 'part'): string {
+  const reason = (of === 'plate' ? PLATE_REASONS[code] : undefined) ?? REASONS[code];
+  return t(reason, { slicer: slicer ?? t('slicer.program') });
 }
 
 /** Whether slicing again may end otherwise. A part that is too big stays so until it changes. */
@@ -108,10 +126,10 @@ export function mayWork({ code }: NotSliced): boolean {
   return code !== 'too_big';
 }
 
-/** What the window knows of a part's print time. */
+/** What the window knows of the print time of a part or a build plate. */
 export type SliceState = 'sliced' | 'failed' | 'waiting';
 
-export function sliceState(row: PartSlicing): SliceState {
+export function sliceState(row: PartSlicing | PlateSlicing): SliceState {
   if (row.sliced) return 'sliced';
   return row.not_sliced ? 'failed' : 'waiting';
 }

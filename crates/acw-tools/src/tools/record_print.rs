@@ -3,12 +3,13 @@
 
 use std::borrow::Cow;
 
+use acw_core::plates::MAX_PIECES;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Tool, Validate};
+use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
@@ -86,9 +87,24 @@ pub struct RecordPrintInput {
     pub result: PrintResult,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
+    /// How many pieces of the part it was. Default: all the project needs
+    /// now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 300))]
+    pub piece_count: Option<u32>,
 }
 
-impl Validate for RecordPrintInput {}
+impl Validate for RecordPrintInput {
+    fn validate(&self) -> Result<(), Problem> {
+        if self
+            .piece_count
+            .is_some_and(|n| n == 0 || n as usize > MAX_PIECES)
+        {
+            return Err(Problem::new("piece_count", format!("1 to {MAX_PIECES}")));
+        }
+        Ok(())
+    }
+}
 
 /// What `record_print@1` reports.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -103,6 +119,8 @@ pub struct PrintMeasure {
     /// The target the part was made for, by its name in targets.lock.
     pub target: String,
     pub result: PrintResult,
+    /// How many pieces it was.
+    pub piece_count: u32,
 }
 
 pub struct RecordPrint;
@@ -135,7 +153,8 @@ impl Tool for RecordPrint {
                 "part": "motor_mount",
                 "version": "1a2b3c4d",
                 "target": "p1s_pla",
-                "result": "ok"
+                "result": "ok",
+                "piece_count": 1
             }),
             warnings: vec![],
         }

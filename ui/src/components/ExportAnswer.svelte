@@ -1,25 +1,28 @@
 <script lang="ts">
-  // How a part's last export went (F-702, F-509), below the part's row in
-  // the project tree or in Print prep's list: the file's name, or why there
+  // How the last export of a part, or of a build plate (F-511), went (F-702,
+  // F-509), below its row in the project tree or in Print prep's list: the file's name, or why there
   // is none. For the slicer, it also says what the user picks there and
   // whether to turn supports on, since the file carries no slicer project. Where no slicer opened the file, it
   // offers to pick the slicer's program and to show the file in its folder.
   // The lines take the whole width of a row that wraps.
   import { getContext } from 'svelte';
-  import type { SlicerSettings } from '../lib/core';
+  import type { BuildPlateView, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { madeForLine } from '../lib/target';
+  import { piecesTooNear, plateKey } from '../lib/plates';
+  import { madeForLine, targetLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
-  let { part }: { part: string } = $props();
+  let { part = null, plate = null }: { part?: string | null; plate?: BuildPlateView | null } = $props();
 
   const core = getContext<CoreState>('core');
 
-  const running = $derived(core.exporting === part);
-  const exported = $derived(core.exported?.part === part ? core.exported.result : null);
-  const file = $derived(core.exportedFile(part));
+  /** Names what was exported, for the core's answer and for the buttons below it. */
+  const key = $derived(plate ? plateKey(plate.number) : (part ?? ''));
+  const running = $derived(core.exporting === key);
+  const exported = $derived(core.exported?.part === key ? core.exported.result : null);
+  const file = $derived(core.exportedFile(key));
   // F-509: the slicer that opened the file, by the name the core found, or
   // that none did; the core's reason, in English, is then the tooltip.
   const openedIn = $derived(file && typeof exported?.measure.slicer === 'string' ? exported.measure.slicer : null);
@@ -32,6 +35,7 @@
   // Names from the project's files show as text (F-810).
   const madeFor = $derived.by(() => {
     if (!file || typeof exported?.measure.made_for !== 'string') return null;
+    if (plate) return targetLine(plate.target, t);
     const made = core.parts.find((p) => p.id === part)?.made_for;
     return made?.target && made.name === exported.measure.target ? madeForLine(made, t) : exported.measure.made_for;
   });
@@ -43,6 +47,9 @@
   // modeled. The window words it; the core's reason, in English, is the
   // tooltip (NF-19).
   const misfit = $derived(file ? (exported?.warnings.find((w) => w.code === 'DOES_NOT_FIT') ?? null) : null);
+
+  // F-511: the slicer may move two pieces of a plate apart, or warn.
+  const near = $derived(file && exported ? piecesTooNear(exported.warnings) : null);
 
   /** The suggested settings in the user's language. */
   function settingsLine(s: SlicerSettings): string {
@@ -74,8 +81,8 @@
     </p>
   {/if}
   <div class="acts">
-    {#if notOpened}<ActionButton id={`slicer.pick.${part}`} variant="text" tone="primary" />{/if}
-    <ActionButton id={`export.show.${part}`} variant="text" tone={notOpened ? 'secondary' : undefined} />
+    {#if notOpened}<ActionButton id={`slicer.pick.${key}`} variant="text" tone="primary" />{/if}
+    <ActionButton id={`export.show.${key}`} variant="text" tone={notOpened ? 'secondary' : undefined} />
   </div>
   {#if madeFor}
     <p class="said">{t('export.madeFor', { target: madeFor })}</p>
@@ -88,6 +95,9 @@
   {/if}
   {#if misfit}
     <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
+  {/if}
+  {#if near}
+    <p class="said warns" title={near.message ?? undefined}>{t('plates.tooNear')}</p>
   {/if}
 {:else if exported}
   <div class="said"><EditResultLine result={exported} /></div>

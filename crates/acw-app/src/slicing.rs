@@ -1,9 +1,10 @@
-//! What a part takes to print, as the slicer works it out: time, filament,
-//! support and cost (F-510; architecture, "Print time and cost").
+//! What a part or a whole build plate takes to print, as the slicer works it
+//! out: time, filament, support and cost (F-510, F-511; architecture, "Print
+//! time and cost").
 //!
 //! The app runs the user's slicer without a window on the file of each part
-//! that prints, once the part's checks are done, and reads the numbers from
-//! the G-code. The slicer is a program of its own (NF-25), it gets a folder
+//! that prints, and of each plate, once the checks are done, and reads the
+//! numbers from the G-code. The slicer is a program of its own (NF-25), it gets a folder
 //! of its own to write to, and nothing here prints (F-810).
 //!
 //! This module holds three things: what the workbench keeps of it
@@ -17,19 +18,19 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use acw_checks::{Check, Kept, Status};
+use acw_checks::{Kept, Status};
 use acw_print::Target;
 use acw_print::open::Installed;
 use acw_print::slice::{Job, PART, Profile, Sliced, Unsuited};
 use acw_print::slicer::Places;
-use acw_tools::geometry::ToSlice;
+use acw_tools::geometry::{PlateNow, PlateToSlice, ToSlice};
 use acw_tools::shopping::PrintTimes;
 use serde::Serialize;
 
 use crate::checks::{ChecksState, Of, PartChecksView};
 use crate::settings::PrintingSettings;
 
-/// How long a slicer may take for a part. A plate full of supports takes a
+/// How long a slicer may take for a part or a plate. A plate full of supports takes a
 /// slow computer some minutes.
 pub const LIMIT: Duration = Duration::from_secs(300);
 
@@ -40,7 +41,7 @@ pub const QUIET: Duration = Duration::from_secs(1);
 /// How often a running slicer is looked at.
 const LOOK: Duration = Duration::from_millis(25);
 
-/// How many parts' results are kept.
+/// How many results are kept.
 const ROOM: usize = 256;
 
 /// The slicing slice.
@@ -56,23 +57,32 @@ pub struct SlicingView {
     /// order. A part that is made for nothing or does not rebuild is not
     /// among them, and no part is without a slicer.
     pub parts: Vec<PartSlicing>,
+    /// The build plates that a slicer slices, by number. A plate that cannot
+    /// be printed as it is is not among them.
+    pub plates: Vec<PlateSlicing>,
 }
 
 impl SlicingView {
-    /// What the window shows of `parts` with the user's settings.
-    pub fn new(printing: &PrintingSettings, parts: Vec<PartSlicing>) -> Self {
+    /// What the window shows of `parts` and `plates` with the user's
+    /// settings.
+    pub fn new(
+        printing: &PrintingSettings,
+        parts: Vec<PartSlicing>,
+        plates: Vec<PlateSlicing>,
+    ) -> Self {
         Self {
             on: printing.slices,
             currency: printing.currency.clone(),
             prices: printing.prices_per_kg.clone(),
             parts,
+            plates,
         }
     }
 }
 
 impl Default for SlicingView {
     fn default() -> Self {
-        Self::new(&PrintingSettings::default(), Vec::new())
+        Self::new(&PrintingSettings::default(), Vec::new(), Vec::new())
     }
 }
 
@@ -88,7 +98,17 @@ pub struct PartSlicing {
     pub not_sliced: Option<NotSliced>,
 }
 
-/// The numbers for a part, and what they were worked out with.
+/// What a slicer says of a build plate, as [`PartSlicing`] of a part.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlateSlicing {
+    pub plate: u32,
+    /// Whether it is sliced with support, since a part on it needs some.
+    pub supports: bool,
+    pub sliced: Option<SlicedView>,
+    pub not_sliced: Option<NotSliced>,
+}
+
+/// The numbers for a part or a plate, and what they were worked out with.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SlicedView {
     #[serde(flatten)]
@@ -147,13 +167,21 @@ pub struct Done {
     pub profile: Profile,
 }
 
-/// A part that is to be sliced.
+/// What a slicer is asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    Part(String),
+    /// The build plate with this number (F-511).
+    Plate(u32),
+}
+
+/// A part or a build plate that is to be sliced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Order {
-    pub part: String,
+    pub subject: Subject,
     /// Names the result: the file, the target and whether it gets support.
     pub key: String,
-    /// The part's 3MF in the project's cache, and the key the gate knows it
+    /// Its 3MF in the project's cache, and the key the gate knows it
     /// by ([`ToSlice::key`]).
     pub file: PathBuf,
     pub file_key: String,
@@ -161,14 +189,21 @@ pub struct Order {
     pub supports: bool,
 }
 
-/// A part of the model or of a waiting change, as far as its slicing goes.
+/// A part of the model or of a waiting change, or a plate of the model, as
+/// far as its slicing goes.
 #[derive(Debug, Clone, PartialEq)]
 struct Wanted {
     of: Of,
+    subject: Subject,
     supports: bool,
     key: String,
-    part: String,
     to_slice: ToSlice,
+}
+
+/// What the slicers said of a file so far. Both are `None` while it waits.
+struct Known {
+    sliced: Option<SlicedView>,
+    not_sliced: Option<NotSliced>,
 }
 
 /// What the workbench knows of the slicing.
@@ -178,12 +213,12 @@ pub struct Slicing {
     /// results are theirs.
     by: Vec<Installed>,
     kept: Kept<NotSliced, Done>,
-    /// The parts that can be sliced now, the one to slice first at the
-    /// front.
+    /// What can be sliced now, the one to slice first at the front.
     wanted: Vec<Wanted>,
     /// What the window shows of the model, and of a waiting change.
     model: Vec<PartSlicing>,
     ghost: Vec<PartSlicing>,
+    plates: Vec<PlateSlicing>,
     /// The key of each part's result, or `None` while its checks run. A part
     /// whose two keys differ is one the waiting change alters.
     keys: Vec<(Of, String, Option<String>)>,
@@ -196,6 +231,7 @@ impl Slicing {
         self.wanted.clear();
         self.model.clear();
         self.ghost.clear();
+        self.plates.clear();
         self.keys.clear();
     }
 
@@ -233,6 +269,41 @@ impl Slicing {
         }
     }
 
+    /// Brings the build `plates` of the model up to it. `to_slice` gives a
+    /// plate as the slicer gets it, or `None` while a rebuild or a check of
+    /// a part on it waits. It comes after the parts' [`Slicing::follow`].
+    pub fn follow_plates(
+        &mut self,
+        plates: &[PlateNow],
+        printing: &PrintingSettings,
+        mut to_slice: impl FnMut(u32) -> Option<PlateToSlice>,
+    ) {
+        for plate in plates.iter().filter(|plate| plate.is_printable()) {
+            let mut view = PlateSlicing {
+                plate: plate.number,
+                supports: plate.supports() == Some(true),
+                sliced: None,
+                not_sliced: None,
+            };
+            if let Some(ready) = to_slice(plate.number) {
+                view.supports = ready.supports;
+                let key = key(&ready.plate, ready.supports);
+                let subject = Subject::Plate(plate.number);
+                let known = self.known(
+                    Of::Saved,
+                    subject,
+                    key,
+                    ready.supports,
+                    ready.plate,
+                    printing,
+                );
+                view.sliced = known.sliced;
+                view.not_sliced = known.not_sliced;
+            }
+            self.plates.push(view);
+        }
+    }
+
     fn part(
         &mut self,
         of: Of,
@@ -257,46 +328,70 @@ impl Slicing {
             ChecksState::Checked => {}
         }
         let to_slice = to_slice(&checked.part)?;
-        // The target is part of the key with every value, since an update of
-        // a target keeps its name.
-        let target = serde_json::to_string(&to_slice.target).unwrap_or_default();
-        let key = format!("{} {} {target}", to_slice.key, view.supports);
+        let key = key(&to_slice, view.supports);
         self.keys
             .push((of, checked.part.clone(), Some(key.clone())));
+        let subject = Subject::Part(checked.part.clone());
+        let known = self.known(of, subject, key, view.supports, to_slice, printing);
+        view.sliced = known.sliced;
+        view.not_sliced = known.not_sliced;
+        Some(view)
+    }
+
+    /// What is known of `subject`, which is wanted from here on while nothing
+    /// is.
+    fn known(
+        &mut self,
+        of: Of,
+        subject: Subject,
+        key: String,
+        supports: bool,
+        to_slice: ToSlice,
+        printing: &PrintingSettings,
+    ) -> Known {
+        let not = |not_sliced| Known {
+            sliced: None,
+            not_sliced: Some(not_sliced),
+        };
         if !to_slice.fits {
-            view.not_sliced = Some(NotSliced::new("too_big", None, None));
-            return Some(view);
+            return not(NotSliced::new("too_big", None, None));
         }
         if let Some(Err(err)) = &to_slice.file {
             // The worker's own words may name a path (NF-13).
             let code = err.code.as_str().to_owned();
-            view.not_sliced = Some(NotSliced::new("no_file", None, Some(code)));
-            return Some(view);
+            return not(NotSliced::new("no_file", None, Some(code)));
         }
         match self.kept.get(&key) {
             Some(Ok(done)) => {
-                view.sliced = Some(SlicedView {
-                    cost: printing.cost(&to_slice.target.material.id, done.sliced.grams),
-                    sliced: done.sliced,
-                    profile: done.profile,
-                });
+                return Known {
+                    sliced: Some(SlicedView {
+                        cost: printing.cost(&to_slice.target.material.id, done.sliced.grams),
+                        sliced: done.sliced,
+                        profile: done.profile,
+                    }),
+                    not_sliced: None,
+                };
             }
-            Some(Err(why)) => view.not_sliced = Some(why),
+            Some(Err(why)) => return not(why),
             // A part a waiting change leaves alone is there already.
             None if self.wanted.iter().any(|w| w.key == key) => {}
             None => self.wanted.push(Wanted {
                 of,
-                supports: view.supports,
+                subject,
+                supports,
                 key,
-                part: checked.part.clone(),
                 to_slice,
             }),
         }
-        Some(view)
+        Known {
+            sliced: None,
+            not_sliced: None,
+        }
     }
 
     /// Puts what the user looks at first: the parts a waiting change adds or
-    /// alters, then the altered ones as they are, then the `selected` ones.
+    /// alters, then the altered ones as they are, then the `selected` ones,
+    /// then the build plates.
     pub fn sort(&mut self, selected: &[String]) {
         let keys = &self.keys;
         let key = |of: Of, part: &str| keys.iter().find(|k| k.0 == of && k.1 == part).map(|k| &k.2);
@@ -304,16 +399,12 @@ impl Slicing {
             let now = key(Of::Staged, part);
             now.is_some() && now != key(Of::Saved, part)
         };
-        self.wanted.sort_by_key(|w| {
-            if w.of == Of::Staged {
-                0
-            } else if altered(&w.part) {
-                1
-            } else if selected.contains(&w.part) {
-                2
-            } else {
-                3
-            }
+        self.wanted.sort_by_key(|w| match (&w.subject, w.of) {
+            (_, Of::Staged) => 0,
+            (Subject::Part(part), Of::Saved) if altered(part) => 1,
+            (Subject::Part(part), Of::Saved) if selected.contains(part) => 2,
+            (Subject::Plate(_), Of::Saved) => 3,
+            (Subject::Part(_), Of::Saved) => 4,
         });
     }
 
@@ -325,6 +416,11 @@ impl Slicing {
         }
     }
 
+    /// What the window shows of the build plates.
+    pub fn plates(&self) -> &[PlateSlicing] {
+        &self.plates
+    }
+
     /// How long one piece of each part of the committed model prints, in
     /// seconds, for the shopping list (F-706).
     pub fn times(&self) -> PrintTimes {
@@ -333,20 +429,20 @@ impl Slicing {
         self.model.iter().filter_map(timed).collect()
     }
 
-    /// The part whose file is to be written next.
-    pub fn wants_file(&self) -> Option<(Of, &str)> {
+    /// What the next file is to be written for.
+    pub fn wants_file(&self) -> Option<(Of, &Subject)> {
         let next = self.wanted.iter().find(|w| w.to_slice.file.is_none())?;
-        Some((next.of, &next.part))
+        Some((next.of, &next.subject))
     }
 
-    /// The part to slice next, whose file is in the folder `files`.
+    /// What to slice next, whose file is in the folder `files`.
     pub fn next(&self, files: &Path) -> Option<Order> {
         self.wanted.iter().find_map(|w| {
             let Some(Ok(file)) = &w.to_slice.file else {
                 return None;
             };
             Some(Order {
-                part: w.part.clone(),
+                subject: w.subject.clone(),
                 key: w.key.clone(),
                 file: files.join(file),
                 file_key: w.to_slice.key.clone(),
@@ -356,7 +452,7 @@ impl Slicing {
         })
     }
 
-    /// Whether a part's file is there and nobody sliced it yet.
+    /// Whether a file is there and nobody sliced it yet.
     pub fn is_ready(&self) -> bool {
         self.wanted
             .iter()
@@ -380,15 +476,20 @@ impl Slicing {
     }
 }
 
+/// What names the result of `to_slice`. The target is part of it with every
+/// value, since an update of a target keeps its name.
+fn key(to_slice: &ToSlice, supports: bool) -> String {
+    let target = serde_json::to_string(&to_slice.target).unwrap_or_default();
+    format!("{} {supports} {target}", to_slice.key)
+}
+
 /// Whether the part prints only with support: a check found a place that
-/// hangs over, whether or not the user accepted it. The window's own list is
-/// `SUPPORT` in `ui/src/lib/analyze.ts`.
+/// hangs over, whether or not the user accepted it.
 fn needs_support(checked: &PartChecksView) -> bool {
-    checked.results.iter().any(|result| {
-        let hangs = result.check.needs_support()
-            || matches!(result.check, Check::Island | Check::TrappedVolume);
-        hangs && matches!(result.status, Status::Warn | Status::Fail)
-    })
+    checked
+        .results
+        .iter()
+        .any(|result| result.check.hangs() && matches!(result.status, Status::Warn | Status::Fail))
 }
 
 /// How a command ended.
@@ -693,7 +794,7 @@ mod tests {
         let file = dir.join("wedge.3mf");
         std::fs::write(&file, "a 3MF").unwrap();
         Order {
-            part: "wedge".into(),
+            subject: Subject::Part("wedge".into()),
             key: "k".into(),
             file,
             file_key: "f".into(),
