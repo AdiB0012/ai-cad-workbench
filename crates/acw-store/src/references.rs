@@ -213,13 +213,13 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Whether `path` is a file, and no link to one.
-fn is_file(path: &Path) -> bool {
+pub(crate) fn is_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|there| there.is_file())
 }
 
 /// Whether `path` is a folder, and no link to one: a shared project could
 /// otherwise have the app take files out of another one.
-fn is_folder(path: &Path) -> bool {
+pub(crate) fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|there| there.is_dir())
 }
 

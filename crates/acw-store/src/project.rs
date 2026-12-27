@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use acw_core::{
     Blueprint, Decision, Element, Interface, Placement, Plates, Prices, ProjectPlan, ReferenceFile,
-    Resolution, assembly, blueprint, decisions, interface, plates, prices, project_plan, reference,
-    skeleton,
+    Resolution, Variants, assembly, blueprint, decisions, interface, plates, prices, project_plan,
+    reference, skeleton, variants,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -169,6 +169,15 @@ struct PricesFile {
 struct PlatesFile {
     schema_version: u32,
     plates: Plates,
+}
+
+/// `variants.json`: the project's variants, and which one is open (F-114).
+/// They are a field of their own, as the plan is in [`PlanFile`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VariantsFile {
+    schema_version: u32,
+    variants: Variants,
 }
 
 /// A project folder, opened.
@@ -414,8 +423,11 @@ impl Project {
             return Ok(());
         }
         // Before the lock, so no moment has a file git may take that nobody
-        // said may be passed on.
-        let listed = files.iter().map(|(file, record)| (file.as_str(), record));
+        // said may be passed on. A kept version's files lie there too, and
+        // what the project says of a file now counts more (F-114).
+        let mut there = crate::versions::references(&self.root);
+        there.extend(files.clone());
+        let listed = there.iter().map(|(file, record)| (file.as_str(), record));
         crate::references::write_ignore(&self.root, listed)?;
         let lock = ReferencesLock {
             schema_version: reference::SCHEMA_VERSION,
@@ -606,6 +618,28 @@ impl Project {
         write_atomic(&path, &to_json(&path, &file)?)
     }
 
+    /// The project's variants in `variants.json` (F-114). A project without
+    /// the file has none.
+    pub fn read_variants(&self) -> Result<Variants, Error> {
+        let path = self.root.join(layout::VARIANTS);
+        let file = read_versioned::<VariantsFile>(&path, variants::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.variants).unwrap_or_default())
+    }
+
+    /// Write `variants.json`, pretty and with sorted keys. A project gets the
+    /// file with its first variant.
+    pub fn write_variants(&self, variants: Variants) -> Result<(), Error> {
+        let path = self.root.join(layout::VARIANTS);
+        if variants.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = VariantsFile {
+            schema_version: variants::SCHEMA_VERSION,
+            variants,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
     /// Remove a part's feature graph and its generated script.
     pub fn remove_part(&self, id: &str) -> Result<(), Error> {
         let path = self.part_path(id)?;
@@ -699,7 +733,10 @@ impl Project {
 /// A JSON project file of schema version `supported`, or `None` when the
 /// project has no such file. The version comes first: a newer file may hold
 /// fields this app does not know (NF-22).
-fn read_versioned<T: DeserializeOwned>(path: &Path, supported: u32) -> Result<Option<T>, Error> {
+pub(crate) fn read_versioned<T: DeserializeOwned>(
+    path: &Path,
+    supported: u32,
+) -> Result<Option<T>, Error> {
     if !path.is_file() {
         return Ok(None);
     }

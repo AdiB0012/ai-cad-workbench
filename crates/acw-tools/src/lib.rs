@@ -65,6 +65,7 @@ pub mod timeline;
 pub mod tools;
 pub mod types;
 pub mod verify;
+pub mod versions;
 
 pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;
@@ -82,3 +83,4 @@ pub use story::{Asked, By, NoStory, SetBy, Story, Trace};
 pub use target::{LibraryExecutor, SharedCatalog};
 pub use timeline::{Past, Timeline};
 pub use tools::Call;
+pub use versions::{NoVersions, Versions};

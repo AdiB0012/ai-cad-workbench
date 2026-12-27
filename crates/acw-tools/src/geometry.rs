@@ -462,6 +462,58 @@ impl Gate {
         Ok((warnings, rebuilt))
     }
 
+    /// [`Gate::check`] for a change that brings a kept version back
+    /// (F-114). What the version holds was looked at when it was made, and
+    /// comparing it with what stands there now says nothing. A part that
+    /// fails comes back as it was kept, with a `KEPT_BROKEN` warning: else
+    /// nobody could go back to a project with such a part. Only trouble of
+    /// the worker's own refuses the change.
+    pub fn check_kept(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+    ) -> Result<(Vec<Warning>, Vec<String>), ToolError> {
+        self.make_room(after);
+        let values_before = before.params().evaluate();
+        let values_after = after.params().evaluate();
+        let mut warnings = Vec::new();
+        let mut rebuilt = Vec::new();
+        for id in after.part_ids() {
+            let was = Self::request(before, id, &values_before);
+            let failure = match Self::request(after, id, &values_after) {
+                Request::Absent => continue,
+                Request::Refused(err) => {
+                    if matches!(&was, Request::Refused(was) if was.message == err.message) {
+                        continue;
+                    }
+                    err
+                }
+                Request::Made(request) => {
+                    if matches!(&was, Request::Made(was) if request_key(was) == request_key(&request))
+                    {
+                        continue;
+                    }
+                    match self.rebuild(&request) {
+                        Ok(_) => {
+                            rebuilt.push(id.to_string());
+                            continue;
+                        }
+                        Err(err) if lasting(&err) => err,
+                        Err(mut err) => {
+                            err.part.get_or_insert_with(|| id.to_string());
+                            return Err(err);
+                        }
+                    }
+                }
+            };
+            rebuilt.push(id.to_string());
+            let mut warning = Warning::new("KEPT_BROKEN").in_part(id);
+            warning.feature.clone_from(&failure.feature);
+            warnings.push(warning.saying(failure.message.clone()));
+        }
+        Ok((warnings, rebuilt))
+    }
+
     /// What a feature's part measures after a change (Appendix A, 2.2):
     /// the part's volume and box over every body it holds, how the volume
     /// changed, and the names the change made for the feature, which the

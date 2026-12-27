@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use acw_core::prints::PrintRecord;
-use acw_tools::timeline::Page;
+use acw_tools::timeline::{KeptVersion, Page};
 use acw_tools::{Asked, Past, SetBy, Story, Timeline};
 
 /// The timeline of the open project; an empty one while none is open.
@@ -49,6 +49,8 @@ pub struct Unread {
     pub open: PathBuf,
     /// The print records the project held when it was opened.
     pub prints: Vec<PrintRecord>,
+    /// The versions the user kept in earlier sessions (F-114).
+    pub versions: Vec<KeptVersion>,
     pub timeline: SharedTimeline,
     /// Where the project's stamps start, which says whether the timeline is
     /// still this project's.
@@ -58,14 +60,16 @@ pub struct Unread {
 impl Unread {
     /// Whether there is nothing to read, as in a new project.
     pub fn is_empty(&self) -> bool {
-        self.prints.is_empty() && !Past::is_there(&self.project, &self.open)
+        self.prints.is_empty()
+            && self.versions.is_empty()
+            && !Past::is_there(&self.project, &self.open)
     }
 
     /// Reads them, which takes as long as the logs are, and puts them into
     /// the timeline. Says whether they went in: another project may have
     /// been opened meanwhile.
     pub fn read(self) -> bool {
-        let past = Past::read(&self.project, &self.open, &self.prints);
+        let past = Past::read(&self.project, &self.open, &self.prints, self.versions);
         let mut timeline = self.timeline.lock();
         let same = timeline.from() == self.from && timeline.is_reading();
         if same {

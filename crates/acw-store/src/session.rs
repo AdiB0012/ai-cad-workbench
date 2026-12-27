@@ -272,6 +272,8 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     layout_of(layout::PRICES, &prices)?;
     let plates = ChangeSet::default().set_plates(project.read_plates()?);
     layout_of(layout::PLATES, &plates)?;
+    let variants = ChangeSet::default().set_variants(project.read_variants()?);
+    layout_of(layout::VARIANTS, &variants)?;
     change = change
         .set_scale(project.manifest.scale)
         .set_export_resolution(project.manifest.export_resolution)
@@ -283,7 +285,8 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         .then(&plan)
         .then(&decisions)
         .then(&prices)
-        .then(&plates);
+        .then(&plates)
+        .then(&variants);
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
         for (i, line) in read_text(&intents)?.lines().enumerate() {
@@ -382,6 +385,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
     project.write_decisions(state.decisions().to_vec())?;
     project.write_prices(state.prices().clone())?;
     project.write_plates(state.plates().clone())?;
+    project.write_variants(state.variants().clone())?;
     project.save()?;
     let kept: Vec<&str> = state.part_ids().collect();
     for id in project.part_ids()? {

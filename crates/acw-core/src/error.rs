@@ -130,6 +130,10 @@ pub enum Error {
     BadPlates {
         reason: String,
     },
+    /// The variants of `variants.json` are not allowed (F-114).
+    BadVariants {
+        reason: String,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -297,6 +301,7 @@ impl fmt::Display for Error {
             }
             Self::BadPrices { reason } => write!(f, "the prices cannot be kept: {reason}"),
             Self::BadPlates { reason } => write!(f, "the plates cannot be kept: {reason}"),
+            Self::BadVariants { reason } => write!(f, "the variants cannot be kept: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

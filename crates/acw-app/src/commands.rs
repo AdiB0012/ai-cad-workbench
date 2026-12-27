@@ -2263,6 +2263,69 @@ pub async fn fix_dismiss<R: Runtime>(
     in_background(app, bench, |wb, at| wb.fix_dismiss(at)).await
 }
 
+/// Keeps the project's design as a version called `name` (F-114).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn version_keep<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    name: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.version_keep(&name, at)).await
+}
+
+/// Gives a kept version another name (F-114).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn version_rename<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+    name: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.version_rename(&id, &name)).await
+}
+
+/// Deletes a kept version, which no undo brings back: the window asked the
+/// user first (F-114, F-209).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn version_delete<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.version_delete(&id, at)).await
+}
+
+/// Holds a kept version against the project as a preview, in place of the
+/// one before (F-114, F-205).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn version_compare<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.version_compare(&id, at)).await
+}
+
+/// Closes the comparison: the project is as it was (F-114).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn version_back<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, at| wb.version_back(at)).await
+}
+
+/// Goes back to the version of the comparison, as one undo step named
+/// `label`, in the UI's language (F-114).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn version_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    label: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.version_accept(&label, at)).await
+}
+
 /// Closes the list of what the last change of target did (F-805).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn target_change_dismiss<R: Runtime>(

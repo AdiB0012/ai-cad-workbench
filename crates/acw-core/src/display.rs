@@ -133,7 +133,7 @@ pub fn taken<'m>(model: &'m ProjectState, part: &str, name: &str) -> Option<&'m 
 }
 
 /// A name as two of them are compared.
-fn folded(name: &str) -> String {
+pub fn folded(name: &str) -> String {
     let seen: String = name.chars().filter(|c| !joins(*c)).collect();
     seen.to_lowercase()
 }

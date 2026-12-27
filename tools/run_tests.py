@@ -130,6 +130,7 @@ IGNORED = {
     "message_after_accept": "kernel",
     "placed_parts": "kernel",
     "imported_files": "kernel",
+    "kept_versions": "kernel",
     "component_files": "kernel",
     "problem_report": "kernel",
     "shopping": "kernel",
@@ -205,9 +206,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "golden",
-        "Golden projects rebuild to the recorded solids, in the worker and through the core, placed parts are compared (F-112), imported files stand at their real size (F-700), and every ready-made part prints over the whole range of its form",
+        "Golden projects rebuild to the recorded solids, in the worker and through the core, placed parts are compared (F-112), imported files stand at their real size (F-700), a kept version exports the same file again (F-114), and every ready-made part prints over the whole range of its form",
         COMMIT,
-        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks", "print_fixes", "placed_parts", "imported_files", "component_files", "ready_parts"),
+        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks", "print_fixes", "placed_parts", "imported_files", "kept_versions", "component_files", "ready_parts"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(
