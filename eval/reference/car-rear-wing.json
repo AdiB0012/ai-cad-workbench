@@ -518,6 +518,66 @@
                 "id": "plate_checks",
                 "kind": "checks_pass",
                 "part": "endplate"
+              },
+              {
+                "id": "wing_at_x",
+                "kind": "position",
+                "part": "rear_wing",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "wing_at_y",
+                "kind": "position",
+                "part": "rear_wing",
+                "axis": "Y",
+                "min_mm": 219.95,
+                "max_mm": 220.05
+              },
+              {
+                "id": "wing_at_z",
+                "kind": "position",
+                "part": "rear_wing",
+                "axis": "Z",
+                "min_mm": 94.45,
+                "max_mm": 94.55
+              },
+              {
+                "id": "right_at_x",
+                "kind": "position",
+                "part": "endplate",
+                "place": "endplate_right",
+                "axis": "X",
+                "min_mm": 61.45,
+                "max_mm": 61.55
+              },
+              {
+                "id": "left_at_x",
+                "kind": "position",
+                "part": "endplate",
+                "place": "endplate_left",
+                "axis": "X",
+                "min_mm": -61.55,
+                "max_mm": -61.45
+              },
+              {
+                "id": "plates_at_y",
+                "kind": "position",
+                "part": "endplate",
+                "place": "endplate_right",
+                "axis": "Y",
+                "min_mm": 217.95,
+                "max_mm": 218.05
+              },
+              {
+                "id": "plates_at_z",
+                "kind": "position",
+                "part": "endplate",
+                "place": "endplate_right",
+                "axis": "Z",
+                "min_mm": 80.95,
+                "max_mm": 81.05
               }
             ],
             "call_count": 4

@@ -25,6 +25,8 @@ fn plan() -> SubmitPlanInput {
               "to": "wall.end", "min_mm": 0, "max_mm": 0.01 },
             { "id": "eye", "kind": "hole", "part": "wishbone", "feature": "eyes",
               "hole_kind": "plain", "min_mm": 3.15, "max_mm": 3.25 },
+            { "id": "front", "kind": "position", "part": "wheel", "place": "wheel_fl",
+              "axis": "X", "min_mm": 149.9, "max_mm": 150.1 },
             { "id": "checks", "kind": "checks_pass", "part": "wishbone" },
             { "id": "fits", "kind": "fits_target", "part": "nose" },
             { "id": "free", "kind": "no_collisions", "min_mm": 2 }
@@ -53,6 +55,12 @@ fn a_range_is_replaced_whole_and_the_rest_stays() {
     );
     let least = correct("length_x", json!({ "min_mm": 80.9 })).unwrap();
     assert_eq!(least.get("max_mm"), None);
+    // Where a part stands: only the range was wrong (ACW-186).
+    assert_eq!(
+        correct("front", json!({ "min_mm": -150.1, "max_mm": -149.9 })).unwrap(),
+        json!({ "id": "front", "kind": "position", "part": "wheel", "place": "wheel_fl",
+                "axis": "X", "min_mm": -150.1, "max_mm": -149.9 })
+    );
     let eye = correct("eye", json!({ "min_mm": 3.9, "max_mm": 4.1 })).unwrap();
     assert_eq!((&eye["min_mm"], &eye["max_mm"]), (&json!(3.9), &json!(4.1)));
 }
@@ -108,6 +116,7 @@ fn a_correction_follows_the_rules_of_a_plan() {
             json!({ "kind": "axis_distance" }),
             "only a clearance",
         ),
+        ("front", json!({ "ref": "bore.wall" }), "does not belong"),
         // What collides does so whatever the plan says (F-112).
         ("free", json!({ "min_mm": 0 }), "move the parts"),
         // Nothing to correct: neither a range nor a face.

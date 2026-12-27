@@ -38,6 +38,120 @@
                 "axis": "Z",
                 "min_mm": 24.95,
                 "max_mm": 25.05
+              },
+              {
+                "id": "fl_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_left",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "fl_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_left",
+                "axis": "Y",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "fr_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_right",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "fr_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_right",
+                "axis": "Y",
+                "min_mm": -80.05,
+                "max_mm": -79.95
+              },
+              {
+                "id": "rl_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_left",
+                "axis": "X",
+                "min_mm": -150.05,
+                "max_mm": -149.95
+              },
+              {
+                "id": "rl_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_left",
+                "axis": "Y",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "rr_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_right",
+                "axis": "X",
+                "min_mm": -150.05,
+                "max_mm": -149.95
+              },
+              {
+                "id": "rr_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_right",
+                "axis": "Y",
+                "min_mm": -80.05,
+                "max_mm": -79.95
+              },
+              {
+                "id": "front_axle_high",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_left",
+                "axis": "Z",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "rear_axle_high",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_left",
+                "axis": "Z",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "chassis_high",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "Z",
+                "min_mm": 21.95,
+                "max_mm": 22.05
+              },
+              {
+                "id": "nose_x",
+                "kind": "position",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "nose_high",
+                "kind": "position",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 21.95,
+                "max_mm": 22.05
               }
             ]
           }
@@ -174,6 +288,58 @@
                 "axis": "X",
                 "min_mm": 259.95,
                 "max_mm": 260.05
+              },
+              {
+                "id": "fl_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_left",
+                "axis": "X",
+                "min_mm": 159.95,
+                "max_mm": 160.05
+              },
+              {
+                "id": "fr_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_right",
+                "axis": "X",
+                "min_mm": 159.95,
+                "max_mm": 160.05
+              },
+              {
+                "id": "rl_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_left",
+                "axis": "X",
+                "min_mm": -160.05,
+                "max_mm": -159.95
+              },
+              {
+                "id": "rr_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_right",
+                "axis": "X",
+                "min_mm": -160.05,
+                "max_mm": -159.95
+              },
+              {
+                "id": "chassis_x",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "nose_x",
+                "kind": "position",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
               }
             ]
           }

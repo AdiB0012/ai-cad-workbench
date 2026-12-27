@@ -657,6 +657,8 @@
   "plan.checksPass": "{part}: die Druckprüfungen bestehen",
   "plan.fitsTarget": "{part}: passt auf seinen Drucker",
   "plan.axisDistance": "{part}: von der Mitte von {ref} bis {to}, {range}",
+  "plan.position": "{part}: Lage der Mitte entlang {axis}, {range}",
+  "plan.partAt": "{part} an {place}",
   "plan.faceOf": "{face} von {part}",
   "plan.component": "{component}: die Halterung passt dazu",
   "plan.noCollisions": "Keine zwei platzierten Teile stecken ineinander",
