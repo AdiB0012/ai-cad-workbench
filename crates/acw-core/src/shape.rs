@@ -1,6 +1,6 @@
 //! The shapes of a sketch: rectangles, slots and regular polygons, by their
 //! sizes (F-101; Appendix B, 4.2), and the outline of a round hole with a
-//! roof (F-505).
+//! roof (F-505). A wing's profile is one too, by its number and its chord.
 //!
 //! The file keeps a shape as one entity. The core draws it here as the lines
 //! and arcs the worker builds, so nobody works out a corner or the middle of
@@ -11,15 +11,18 @@
 //! size changes (F-106). A rectangle's and a slot's are those of a map with
 //! the shape's own first axis pointing east: `south`, `east`, `north` and
 //! `west`, and a rounded corner is `north_east` and so on. A polygon's are
-//! `s1`, `s2` and so on, from its first corner. The flat sides of a roof are
+//! `s1`, `s2` and so on, from its first corner. A wing has an `upper` and a
+//! `lower` side, and `trailing` is its flat tail. The flat sides of a roof are
 //! `left` and `right` of the way it points, and `flat` is the level one
 //! between them; its round side has no name of its own.
 
 use std::f64::consts::FRAC_1_SQRT_2;
 
+use acw_rules::airfoil::{Naca4, STEPS};
 use acw_rules::hole::ROOF_LEAN_DEG;
 
 use crate::graph::RoofShape;
+use crate::spline::Spline;
 
 /// A point in the sketch's frame, in mm.
 pub type P = [f64; 2];
@@ -49,11 +52,16 @@ pub const ROOF_SIDES: [&str; 2] = ["left", "right"];
 /// The level side of a flat roof, between the leaning ones.
 pub const ROOF_FLAT: &str = "flat";
 
-/// One line or arc of a shape, run counter-clockwise.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The sides of a wing. `upper` and `lower` are those of the published
+/// profile, also when it lies upside down.
+pub const WING_SIDES: [&str; 3] = ["upper", "lower", "trailing"];
+
+/// One line, arc or smooth curve of a shape, run counter-clockwise.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Curve {
     Line { from: P, to: P },
     Arc { from: P, through: P, to: P },
+    Spline(Spline),
 }
 
 /// One side of a shape, by its name.
@@ -286,6 +294,40 @@ pub fn polygon(place: Place, sides: u32, across: Across) -> Vec<Side> {
         .collect()
 }
 
+/// The profile of a wing `chord` long whose nose lies at the middle of
+/// `place` and whose chord runs along the shape's first axis, with a tail
+/// `tail` thick, or upside down when `flipped`. Its two sides are smooth
+/// curves that meet at the nose without a kink.
+pub fn wing(place: Place, profile: Naca4, chord: f64, tail: f64, flipped: bool) -> Vec<Side> {
+    let mut outline = profile.outline(tail / chord);
+    let mut names = ["upper", "lower"];
+    if flipped {
+        // Mirrored, the outline runs clockwise: turn it round.
+        outline.reverse();
+        names.reverse();
+    }
+    let up = if flipped { -chord } else { chord };
+    let points: Vec<P> = outline
+        .into_iter()
+        .map(|[x, y]| place.at([x * chord, y * up]))
+        .collect();
+    let (first, last) = (points[0], points[points.len() - 1]);
+    let halves = Spline::even_halves(&points, STEPS as usize);
+    let sides = names.into_iter().zip(halves);
+    let tail = Side {
+        name: "trailing".into(),
+        curve: Curve::Line {
+            from: last,
+            to: first,
+        },
+    };
+    let side = |(name, half): (&str, Spline)| Side {
+        name: name.to_owned(),
+        curve: Curve::Spline(half),
+    };
+    sides.map(side).chain([tail]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,8 +337,9 @@ mod tests {
     }
 
     fn ends(side: &Side) -> (P, P) {
-        match side.curve {
-            Curve::Line { from, to } | Curve::Arc { from, to, .. } => (from, to),
+        match &side.curve {
+            Curve::Line { from, to } | Curve::Arc { from, to, .. } => (*from, *to),
+            Curve::Spline(spline) => (spline.poles[0], spline.poles[spline.poles.len() - 1]),
         }
     }
 

@@ -109,12 +109,10 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.BRepGProp import BRepGProp
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.GCPnts import GCPnts_AbscissaPoint, GCPnts_TangentialDeflection
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Sphere
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
-from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE
 from OCP.TopLoc import TopLoc_Location
@@ -123,6 +121,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS
 from acw_geometry import cuts, finish, mounting, near
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
+from acw_geometry.freeform import area_of
 from acw_geometry.imported import Import, Unreadable, edge_through
 from acw_geometry.imported import moved as points_moved
 from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
@@ -781,10 +780,7 @@ def _area(faces: list[TopoDS_Face], ref: Ref | None) -> float:
         raise QueryError("INVALID_INPUT", "an edge has no area; name a face", ref.label)
     total = 0.0
     for face in faces:
-        # Each call starts the properties afresh: sum the faces one by one.
-        props = GProp_GProps()
-        BRepGProp.SurfaceProperties_s(face, props)
-        total += props.Mass()
+        total += area_of(face).Mass()
     return total
 
 

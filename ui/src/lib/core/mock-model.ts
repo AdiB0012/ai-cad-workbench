@@ -228,8 +228,8 @@ function around(entities: Drawn[], parameters: ParameterView[]): Outline | null 
 /** The first shape in a sketch's `entities`, or `null` when it is none the mocked core draws, or a size of it is missing. */
 export function outlineOf(entities: InputValue | undefined, parameters: ParameterView[]): Outline | null {
   const first = (Array.isArray(entities) ? entities[0] : undefined) as Record<string, Record<string, InputValue>> | undefined;
-  const { rect, circle, slot, polygon } = first ?? {};
-  const shape = rect ?? circle ?? slot ?? polygon;
+  const { rect, circle, slot, polygon, wing } = first ?? {};
+  const shape = rect ?? circle ?? slot ?? polygon ?? wing;
   if (!shape) {
     return first?.line || first?.arc ? around(entities as Drawn[], parameters) : null;
   }
@@ -264,6 +264,13 @@ export function outlineOf(entities: InputValue | undefined, parameters: Paramete
     const flats = of('across_flats_mm');
     const corners = flats === null ? of('across_corners_mm') : flats / Math.cos(Math.PI / sides);
     return sides < 3 ? null : made(corners, corners, (d) => (sides / 2) * (d / 2) ** 2 * Math.sin((2 * Math.PI) / sides));
+  }
+  if (wing) {
+    // About the box and the area of a profile that is not turned.
+    const [chord, thick] = [of('chord_mm'), Number(String(wing.naca).slice(2)) / 100];
+    const nose = at('leading_edge_mm');
+    const drawn = chord === null ? null : made(chord, chord * thick, (w, h) => 0.7 * w * h);
+    return drawn && { ...drawn, centre: [nose[0] + drawn.size[0] / 2, nose[1]] };
   }
   const d = of('d_mm');
   return made(d, d, () => Math.PI * ((d ?? 0) / 2) ** 2);

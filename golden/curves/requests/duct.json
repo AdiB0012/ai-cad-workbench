@@ -1,0 +1,122 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.0
+          },
+          "id": "outside"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 9.6
+          },
+          "id": "inside"
+        }
+      ],
+      "hash": "36f783594ed8e4a0deaf760f9b95a7593d4468478a8bc644bfa6eb2c44680fa7",
+      "id": "ring",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "inlet",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              20.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "bend",
+          "spline": {
+            "closed": false,
+            "knots": [
+              0.0,
+              4.569530940678824,
+              9.756750628926799,
+              14.326281569605623
+            ],
+            "poles_mm": [
+              [
+                20.0,
+                0.0
+              ],
+              [
+                26.9602043392737,
+                0.0
+              ],
+              [
+                41.667797795343624,
+                3.6277232074174703
+              ],
+              [
+                58.33220220465638,
+                26.372276792582532
+              ],
+              [
+                73.0397956607263,
+                30.0
+              ],
+              [
+                80.0,
+                30.0
+              ]
+            ]
+          }
+        },
+        {
+          "id": "outlet",
+          "line": {
+            "from_mm": [
+              80.0,
+              30.0
+            ],
+            "to_mm": [
+              95.0,
+              30.0
+            ]
+          }
+        }
+      ],
+      "hash": "270ccff2ea7990055a54fda994eab92f649ec0644ad8be9e0aa02c358167fa05",
+      "id": "way",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "hash": "42b6810b1b1b3b1f1e8c2d0af03880dc51437d3c96aad5a8bbf76cb7ea04922d",
+      "id": "duct",
+      "operation": "new",
+      "path": "way",
+      "profile": "ring",
+      "type": "sweep"
+    }
+  ],
+  "part": "duct"
+}

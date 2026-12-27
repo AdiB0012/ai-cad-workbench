@@ -55,6 +55,12 @@ describe('the shape form', () => {
     expect(shape({ shape: 'polygon', sides: '6', polygon_mm: '5.5', across: 'across_corners_mm' })).toEqual({
       polygon: { centre_mm, sides: 6, across_corners_mm: 5.5 },
     });
+    // A wing goes by the number of its profile, which stays as it is typed, and stands at its nose (F-101).
+    const wing: Partial<ShapeValues> = { shape: 'wing', naca: ' 0012 ', chord_mm: '45', centre_mm: ['5', '5'] };
+    expect(shape(wing)).toEqual({ wing: { naca: '0012', leading_edge_mm: centre_mm, chord_mm: 45 } });
+    expect(shape({ ...wing, angle_deg: '-8', flipped: true, trailing_edge_mm: 'w', leading_edge_mm: ['1', '2'] }, ['w'])).toEqual({
+      wing: { naca: '0012', leading_edge_mm: [1, 2], chord_mm: 45, angle_deg: -8, flipped: true, trailing_edge_mm: { expr: 'w' } },
+    });
   });
 
   it('sends nothing while a size, the centre, the distance, the name or the reason is missing', () => {
@@ -110,7 +116,7 @@ describe('the shape form', () => {
   });
 
   it('sends calls the schemas take, for every shape', () => {
-    const sizes: Partial<ShapeValues> = { length_mm: '60', width_mm: '4', corner_radius_mm: '1', d_mm: '8', between_centres_mm: '10', sides: '6', polygon_mm: 'w', from_mm: ['0', '25'], to_mm: ['w', '0'] };
+    const sizes: Partial<ShapeValues> = { length_mm: '60', width_mm: '4', corner_radius_mm: '1', d_mm: '8', between_centres_mm: '10', sides: '6', polygon_mm: 'w', from_mm: ['0', '25'], to_mm: ['w', '0'], naca: '6412', chord_mm: '45', flipped: true, trailing_edge_mm: '1' };
     for (const target of [PART, ON_FACE]) {
       for (const then of nextSteps(target.body)) {
         for (const [one, run] of [...SHAPES.map((one) => [one, 'around'] as const), ['slot', 'between'] as const]) {

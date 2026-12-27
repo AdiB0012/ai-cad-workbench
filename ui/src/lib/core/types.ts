@@ -3311,7 +3311,7 @@ export type Why =
   | { kind: 'not_a_choice'; choices: string[] }
   | { kind: 'bad_arguments'; function: string }
   | { kind: 'plate_full' | 'plate_locked'; plate: number }
-  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'fits_no_plate' };
+  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'fits_no_plate' | 'not_a_profile' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
 export interface EditResult {

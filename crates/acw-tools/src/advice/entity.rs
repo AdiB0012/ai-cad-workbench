@@ -97,6 +97,8 @@ fn usual(shape: &str, given: &Map<String, Value>) -> Option<Map<String, Value>> 
             json!({ "centre_mm": [0, 0], "sides": 6, "across_corners_mm": 10 })
         }
         "polygon" => json!({ "centre_mm": [0, 0], "sides": 6, "across_flats_mm": 10 }),
+        "spline" => json!({ "points_mm": [[0, 0], [20, 8], [40, 0]] }),
+        "wing" => json!({ "naca": "6412", "leading_edge_mm": [0, 0], "chord_mm": 45 }),
         _ => return None,
     };
     fields.as_object().cloned()
