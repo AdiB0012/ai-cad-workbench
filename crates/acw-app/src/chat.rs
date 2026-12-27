@@ -512,7 +512,7 @@ pub fn view(
     }
 }
 
-fn reached(reached: &Reached) -> ReachedView {
+pub(crate) fn reached(reached: &Reached) -> ReachedView {
     ReachedView {
         limit: match reached.limit {
             Limit::ToolCalls => "tool_calls",

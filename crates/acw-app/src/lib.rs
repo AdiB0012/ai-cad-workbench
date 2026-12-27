@@ -16,6 +16,7 @@ pub mod checks;
 pub mod clock;
 pub mod collisions;
 pub mod commands;
+pub mod component_files;
 pub mod component_note;
 pub mod components;
 pub mod costs;
@@ -166,6 +167,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .manage(printers::Slicers::default())
         .manage(problem_report::Reports::default())
         .manage(imports::Looker::default())
+        .on_window_event(component_files::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::ui_ready,
@@ -245,6 +247,12 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::materials_remove,
             commands::components_save,
             commands::components_remove,
+            commands::component_files_open,
+            commands::component_files_pick,
+            commands::component_files_remove,
+            commands::component_files_side,
+            commands::component_datasheet_read,
+            commands::component_datasheet_stop,
             commands::printers_scan,
             commands::printers_import,
             commands::printers_remove,

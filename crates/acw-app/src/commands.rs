@@ -614,7 +614,7 @@ impl Bench {
     /// what the app knows, so a server that does not answer holds up no
     /// message for long (NF-05). A detection that fails leaves the turn to
     /// what the app assumed.
-    async fn detect_before_turn<R: Runtime>(&self, app: &AppHandle<R>) {
+    pub(crate) async fn detect_before_turn<R: Runtime>(&self, app: &AppHandle<R>) {
         let detecting = self.detect_in_background(app);
         let _ = tokio::time::timeout(DETECT_WAIT, detecting).await;
     }
@@ -1396,7 +1396,7 @@ impl Bench {
 }
 
 /// Runs what may wait, for the workbench or the disk, off the async runtime.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     op: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Failure> {
     tauri::async_runtime::spawn_blocking(op)
@@ -2696,17 +2696,21 @@ pub struct ComponentSaved {
 
 /// Saves the user's spec of the component `id` in the library database, or
 /// adds a component without an id (F-402). The core decides which values
-/// still cite a source.
+/// still cite a source. `files_url` is where the files of a new component can
+/// be had, when the user filled it in from files (F-403).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn components_save<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     id: Option<String>,
     draft: acw_rules::component::edit::Draft,
+    files_url: Option<String>,
 ) -> Result<ComponentSaved, Failure> {
     let bench = bench.inner().clone();
     let (id, applied) = tauri::async_runtime::spawn_blocking(move || {
-        bench.change_with(&app, |wb, _| wb.component_save(id.as_deref(), draft))
+        bench.change_with(&app, |wb, at| {
+            wb.component_save(id.as_deref(), draft, files_url.as_deref(), at)
+        })
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))??;
@@ -2725,6 +2729,108 @@ pub async fn components_remove<R: Runtime>(
     id: String,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.component_remove(&id)).await
+}
+
+/// The form of a new component opened, or closed with `false`: while it is
+/// open, it takes the maker's files (F-403). The files of the form before are
+/// forgotten.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn component_files_open<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    open: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.component_files().open(open);
+        Ok(())
+    })
+    .await
+}
+
+/// The system's file picker for a component's STEP file, its datasheet or
+/// both, over the window (F-403). The core reads them, and the slice says
+/// what they hold; the window never names a path (F-810). `title` and
+/// `filter` come from the UI, in its language (NF-19).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn component_files_pick<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    looker: State<'_, crate::imports::Looker>,
+    title: String,
+    filter: String,
+) -> Result<(), Failure> {
+    use crate::component_files;
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, &component_files::EXTENSIONS)
+        .set_parent(&window);
+    let picked = blocking(move || {
+        let picked = picker.blocking_pick_files().unwrap_or_default();
+        let paths = picked.into_iter().map(|path| path.into_path());
+        paths
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| Failure::new("io", err.to_string()))
+    })
+    .await??;
+    if picked.is_empty() {
+        return Ok(());
+    }
+    component_files::take(&app, &bench, &looker, picked).await
+}
+
+/// Takes one of the files out of the form of a new component (F-403).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn component_files_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    which: crate::component_files::Which,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.component_files().remove(which);
+        Ok(())
+    })
+    .await
+}
+
+/// The user says which side of the STEP file's component is mounted (F-403).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn component_files_side<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    side: usize,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.component_files().choose_side(side);
+        Ok(())
+    })
+    .await
+}
+
+/// Has the assistant read the datasheet that waits: its pages go to the
+/// model's provider (F-403). The values come with the slice.
+#[tauri::command]
+pub async fn component_datasheet_read<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    let revision = crate::component_files::read(&app, &bench).await?;
+    Ok(Applied { revision })
+}
+
+/// Stops the assistant at the datasheet. What it found so far stays (F-309).
+#[tauri::command]
+pub async fn component_datasheet_stop<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.component_files().stop();
+        Ok(())
+    })
+    .await
 }
 
 /// Looks again for the slicers on this computer (F-509). The slicer slice

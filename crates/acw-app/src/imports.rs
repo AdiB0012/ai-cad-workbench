@@ -351,6 +351,8 @@ fn orientation(bytes: &[u8]) -> Option<u16> {
 #[derive(Default)]
 pub struct Looker {
     supervisor: OnceLock<Arc<Supervisor>>,
+    /// Held while a component's file is read (F-403).
+    pub(crate) alone: tokio::sync::Mutex<()>,
 }
 
 impl Looker {
@@ -361,34 +363,39 @@ impl Looker {
     }
 
     /// What the STEP or STL file `file`, which waits in the project at
-    /// `root`, holds. It is tried once: a file the kernel fails on would
-    /// stop every rebuild of a part that holds it.
+    /// `root`, holds.
     pub async fn look(&self, root: &Path, file: &str) -> Result<Model, Failure> {
+        let request = json!({ "file": file, "files_dirs": files_dirs(root) });
+        let found = self.ask(LOOK, request).await?;
+        model(&found).ok_or_else(|| {
+            Failure::new(
+                "import_broken",
+                "the worker did not say what the file holds",
+            )
+        })
+    }
+
+    /// The second worker's answer to `method`, one that reads a file the user
+    /// brought. It is tried once: a file the kernel fails on would stop every
+    /// rebuild of a part that holds it.
+    pub async fn ask(&self, method: &str, request: Value) -> Result<Value, Failure> {
         let supervisor = self.supervisor.get().ok_or_else(|| {
             Failure::new(
                 "no_geometry",
                 "the geometry worker did not start in this session",
             )
         })?;
-        let request = json!({ "file": file, "files_dirs": files_dirs(root) });
         let mut left = LOOKS;
         loop {
             left -= 1;
             ready(supervisor).await?;
             let answer = supervisor
-                .call_with_limit(CHECKS, LOOK, request.clone(), LOOK_LIMIT)
+                .call_with_limit(CHECKS, method, request.clone(), LOOK_LIMIT)
                 .await;
             match answer {
                 Err(WorkerError::Cancelled { .. }) if left > 0 => {}
                 Err(err) => return Err(refused(&err)),
-                Ok(found) => {
-                    return model(&found).ok_or_else(|| {
-                        Failure::new(
-                            "import_broken",
-                            "the worker did not say what the file holds",
-                        )
-                    });
-                }
+                Ok(found) => return Ok(found),
             }
         }
     }
@@ -436,6 +443,7 @@ fn refused(err: &WorkerError) -> Failure {
                 Some("large") => "import_faces",
                 Some("size") => "import_size",
                 Some("missing") => "import_unreadable",
+                Some("locked") => "import_locked",
                 Some(_) => "import_broken",
                 None => "no_geometry",
             };
@@ -606,6 +614,7 @@ mod tests {
             (says(json!("large")), "import_faces"),
             (says(json!("size")), "import_size"),
             (says(json!("missing")), "import_unreadable"),
+            (says(json!("locked")), "import_locked"),
             (says(json!("broken")), "import_broken"),
             (says(json!("something new")), "import_broken"),
             // The kernel did not load: nothing is wrong with the file.
