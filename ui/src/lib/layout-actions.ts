@@ -29,11 +29,13 @@ export function whyNotApart(core: CoreState, view: View): MessageKey | null {
 /** Registers the tool bar's buttons and the tabs of the panel on the right. */
 export function registerLayoutActions(actions: Actions, core: CoreState, view: View): void {
   const ready = () => core.project !== null && core.recovery === null;
+  const noProject = (): MessageKey | null => (core.project ? null : 'bar.noProject');
   actions.register({
     id: 'layout.addElement',
     label: () => 'layout.addElement',
     title: () => 'layout.addElementTitle',
     enabled: ready,
+    why: noProject,
     pressed: () => isOpen(view, { kind: 'element', name: null }),
     run: () => view.openLayout({ kind: 'element', name: null }),
   });
@@ -42,6 +44,7 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     label: () => 'layout.addPlace',
     title: () => 'layout.addPlaceTitle',
     enabled: () => ready() && core.parts.length > 0,
+    why: () => noProject() ?? (core.parts.length > 0 ? null : 'prep.whyNoPart'),
     run: () => view.openLayout({ kind: 'place', place: null, part: null, face: null }),
   });
   actions.register({
@@ -49,6 +52,7 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     label: () => 'layout.interface',
     title: () => 'layout.interfaceTitle',
     enabled: ready,
+    why: noProject,
     pressed: () => isOpen(view, { kind: 'interface', name: null }),
     run: () => view.openLayout({ kind: 'interface', name: null }),
   });
@@ -60,7 +64,7 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     title: () => 'layout.interferenceTitle',
     // The core compares the parts by itself: the button shows what it found.
     enabled: () => ready() && core.collisions.state !== 'nothing',
-    why: () => (core.project ? 'layout.interferenceWhy' : null),
+    why: () => noProject() ?? 'layout.interferenceWhy',
     run: () => {
       view.mode = 'assemble';
       view.show('collisions');
@@ -80,7 +84,7 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     title: () => 'layout.explodeTitle',
     // It also ends the exploded view, whatever is left in view.
     enabled: () => ready() && (view.apart !== null || whyNotApart(core, view) === null),
-    why: () => (core.project ? whyNotApart(core, view) : null),
+    why: () => noProject() ?? whyNotApart(core, view),
     pressed: () => view.apart !== null,
     run: () => {
       view.mode = 'assemble';

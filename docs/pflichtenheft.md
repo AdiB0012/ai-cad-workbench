@@ -547,10 +547,11 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 Tabs at the top switch between Design, Assemble, Print prep and Analyze. They are the workspace; the tab Plan beside them leads to the project plan. A mode changes the toolbar, which checks run and what the side panels show; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
 
-In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the parts with their results in Analyze, and later the studies. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep, in Assemble the inspector, which shows the inputs and the result of what is picked, or in Analyze the results. Two things hold in every mode:
+In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the parts with their results in Analyze, and later the studies. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep, in Assemble the inspector, which shows the inputs and the result of what is picked, or in Analyze the results. Three things hold in every mode:
 
 - The project tree, with each part's lifecycle status, stays in the left panel (F-900).
 - The AI panel stays beside the viewport. When an AI turn shows a preview, the AI panel comes to the front.
+- Each tool of the toolbar has an icon beside its name. Resting on it, or reaching it by keyboard, shows a small card with a picture of before and after and one plain sentence, so that a beginner can tell what it does. A tool that cannot be used yet says there what it needs first.
 
 ### Key interactions
 

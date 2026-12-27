@@ -1,6 +1,7 @@
 <script lang="ts">
   // A small isometric drawing (`lib/isometric.ts`): how a joint goes
-  // together (F-507), or how a piece of the fit coupon is tried (F-501).
+  // together (F-507), how a piece of the fit coupon is tried (F-501), or
+  // what a tool of a tool bar does.
   // Piece `a` shows in the accent colour, piece `b` in the model's. `texts`
   // are laid on it, such as the numbers on the coupon.
   import type { Picture } from '../lib/isometric';
@@ -40,6 +41,30 @@
   .metal {
     --solid: color-mix(in srgb, var(--standard-part) 85%, white);
   }
+  .bed {
+    --solid: color-mix(in srgb, var(--model) 38%, white);
+  }
+  .clash {
+    --solid: color-mix(in srgb, var(--bad) 82%, white);
+  }
+  .ghost {
+    --solid: color-mix(in srgb, var(--model) 78%, white);
+  }
+  .mild {
+    --solid: color-mix(in srgb, var(--overhang-2) 80%, white);
+  }
+  .steep {
+    --solid: color-mix(in srgb, var(--overhang-5) 90%, white);
+  }
+  .paper {
+    --solid: white;
+  }
+  .done {
+    --solid: color-mix(in srgb, var(--ok) 88%, black);
+  }
+  .ink {
+    --solid: color-mix(in srgb, var(--model) 20%, black);
+  }
   .face {
     fill: color-mix(in srgb, var(--solid) var(--light), black);
     /* Hides the hairline between the strips of a round face. */
@@ -58,9 +83,29 @@
     fill: var(--card);
     stroke: var(--card);
   }
+  .face.ghost {
+    fill-opacity: 0.3;
+    stroke-opacity: 0;
+  }
+  .line.ghost {
+    stroke: color-mix(in srgb, var(--model) 60%, var(--text));
+  }
   .line.arrow {
     stroke: var(--accent);
     stroke-width: 1.4;
+  }
+  .line.guide {
+    stroke: var(--accent);
+    stroke-width: 0.9;
+    stroke-dasharray: 2.4 2;
+  }
+  .line.tick {
+    stroke: white;
+    stroke-width: 1.8;
+  }
+  .line.ink {
+    stroke: var(--solid);
+    stroke-width: 1;
   }
   text {
     font-size: 6.5px;
