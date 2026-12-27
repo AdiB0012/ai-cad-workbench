@@ -2,7 +2,7 @@
   // The Ctrl+K command palette: every registered action, and the parts,
   // features and parameters of the open project, found by typing (spec
   // section 7, key interactions; NF-20). The header's search field opens it.
-  import { getContext, onMount } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
@@ -25,6 +25,19 @@
   const entries = $derived<Entry[]>(found.entries);
   const current = $derived<Entry | undefined>(entries[active]);
 
+  /**
+   * How many rows are drawn at first, and with each step further down. A car
+   * has thousands of actions, a few for each part and parameter: to draw all
+   * of them would hold the window whenever the palette opens (NF-05).
+   */
+  const ROWS = 200;
+  let drawn = $state(ROWS);
+
+  /** Draws more rows once the end of those drawn comes near. */
+  function onscroll({ currentTarget: at }: { currentTarget: HTMLElement }): void {
+    if (drawn < entries.length && at.scrollTop + 2 * at.clientHeight > at.scrollHeight) drawn += ROWS;
+  }
+
   /** Runs an entry: the palette closes first, so the action acts on the window. */
   function run(entry: Entry | undefined): void {
     if (!entry?.enabled) {
@@ -35,8 +48,12 @@
     else if (actions.run(entry.id)) followAction(view, entry.id);
   }
 
-  function move(to: number): void {
+  async function move(to: number): Promise<void> {
     active = Math.max(0, Math.min(entries.length - 1, to));
+    if (active >= drawn) {
+      drawn = active + ROWS;
+      await tick();
+    }
     list?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
@@ -50,7 +67,7 @@
     };
     const to = moves[event.key];
     if (to !== undefined) {
-      move(to);
+      void move(to);
     } else if (event.key === 'Enter') {
       run(current);
     } else {
@@ -69,7 +86,10 @@
     <input
       bind:this={input}
       bind:value={query}
-      oninput={() => (active = 0)}
+      oninput={() => {
+        active = 0;
+        drawn = ROWS;
+      }}
       {onkeydown}
       type="text"
       role="combobox"
@@ -83,8 +103,8 @@
       spellcheck="false"
     />
   </div>
-  <ul id="palette-list" role="listbox" aria-label={t('palette.results')} bind:this={list}>
-    {#each entries as entry, index (entry.id)}
+  <ul id="palette-list" role="listbox" aria-label={t('palette.results')} bind:this={list} {onscroll}>
+    {#each entries.slice(0, drawn) as entry, index (entry.id)}
       <!-- The input keeps the focus and takes the keys (aria-activedescendant);
            the options take clicks only. -->
       <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -94,6 +114,8 @@
         tabindex="-1"
         aria-selected={index === active}
         aria-disabled={!entry.enabled}
+        aria-posinset={index + 1}
+        aria-setsize={entries.length}
         data-action-id={'place' in entry ? undefined : entry.id}
         data-index={index}
         onclick={() => run(entry)}

@@ -472,6 +472,8 @@ class Import:
         except OSError as err:
             return {**self._described, "mesh_error": "the mesh could not be written: "
                     f"{err.strerror or type(err).__name__}"}
+        except MemoryError:
+            raise
         except Exception as err:  # noqa: BLE001 - a view never stops a rebuild
             return {**self._described,
                     "mesh_error": f"the mesh could not be made: {type(err).__name__}"}

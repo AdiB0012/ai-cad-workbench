@@ -149,6 +149,13 @@ def worker_bug(err: Exception) -> str:
     return f"the worker failed: {type(err).__name__}: {err}"
 
 
+def out_of_memory(id_: Any) -> dict[str, Any]:
+    """The reply of a worker that ran short of memory, maybe because of the
+    others beside it. That says nothing about the part (AD-12, NF-09)."""
+    data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
+    return error(id_, REBUILD_FAILED, data["message"], data)
+
+
 def _orientation_refused(params: dict[str, Any]) -> str | None:
     """Why the `orientation` of `params` is not one, or None. The kernel has
     loaded."""
@@ -195,6 +202,8 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": id_, "result": rebuild_part(params)}
     except RebuildError as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
+    except MemoryError:
+        return out_of_memory(id_)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
                 "message": worker_bug(err)}
@@ -222,6 +231,8 @@ def measure(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": id_, "result": query(params)}
     except (RebuildError, QueryError) as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
+    except MemoryError:
+        return out_of_memory(id_)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
                 "message": worker_bug(err)}
@@ -253,9 +264,7 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     except (RebuildError, QueryError) as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except MemoryError:
-        # The worker ran short, which says nothing about the part.
-        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
-        return error(id_, REBUILD_FAILED, data["message"], data)
+        return out_of_memory(id_)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
                 "message": worker_bug(err)}
@@ -291,9 +300,7 @@ def collisions(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     except QueryError as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except MemoryError:
-        # The worker ran short, which says nothing about the parts.
-        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
-        return error(id_, REBUILD_FAILED, data["message"], data)
+        return out_of_memory(id_)
     except OSError as err:
         # No path in the message: it may hold a user name (NF-13).
         data = {"code": "WORKER_CRASHED", "feature": None,
@@ -326,9 +333,7 @@ def ways_apart(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     except QueryError as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except MemoryError:
-        # The worker ran short, which says nothing about the parts.
-        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
-        return error(id_, REBUILD_FAILED, data["message"], data)
+        return out_of_memory(id_)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
                 "message": worker_bug(err)}

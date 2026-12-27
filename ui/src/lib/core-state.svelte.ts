@@ -1,7 +1,8 @@
 // The core's state as the window shows it (docs/architecture.md, "State in
 // the UI"). One rune per slice, fed only by the core's `state:patch` events
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
-// goes to the core, and the change comes back as a patch.
+// goes to the core, and the change comes back as a patch. A patch brings a
+// whole slice, so the slices are raw state: no part of one changes in place.
 import type {
   Applied,
   BuildPlatesView,
@@ -125,53 +126,53 @@ function isFailure(value: unknown): value is Failure {
 export class CoreState {
   /** The revision of the window's view that the slices below show. */
   revision = $state(0);
-  project = $state<ProjectInfo | null>(null);
-  parts = $state<PartView[]>([]);
-  parameters = $state<ParameterView[]>([]);
+  project = $state.raw<ProjectInfo | null>(null);
+  parts = $state.raw<PartView[]>([]);
+  parameters = $state.raw<ParameterView[]>([]);
   /** The bought parts of the whole project, each kind once (F-401, F-407): the core's bought slice. */
-  bought = $state<Bought[]>([]);
+  bought = $state.raw<Bought[]>([]);
   /** The project's named planes, axes and points (F-117): the core's skeleton slice. */
-  skeleton = $state<ElementView[]>([]);
+  skeleton = $state.raw<ElementView[]>([]);
   /** What parts share where they meet (F-118): the core's interfaces slice. */
-  interfaces = $state<InterfaceView[]>([]);
+  interfaces = $state.raw<InterfaceView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
-  places = $state<PlaceView[]>([]);
+  places = $state.raw<PlaceView[]>([]);
   /** Which placed parts run into each other (F-112): the core's collisions slice. */
-  collisions = $state<CollisionsView>(NO_COLLISIONS);
+  collisions = $state.raw<CollisionsView>(NO_COLLISIONS);
   /** Whether the placed parts can be put together (F-112): the core's assembly_order slice. */
-  assemblyOrder = $state<AssemblyOrderView>(NO_ORDER);
+  assemblyOrder = $state.raw<AssemblyOrderView>(NO_ORDER);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
-  plates = $state<OnPlate[]>([]);
+  plates = $state.raw<OnPlate[]>([]);
   /** Several parts on one plate (F-511): the core's build_plates slice. */
-  buildPlates = $state<BuildPlatesView>({ plates: [], parts: [], to_arrange: [] });
+  buildPlates = $state.raw<BuildPlatesView>({ plates: [], parts: [], to_arrange: [] });
   /** The parts' sizes and masses, and what they are together (F-600): the core's analysis slice. */
-  analysis = $state<Analysis>({ parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] });
+  analysis = $state.raw<Analysis>({ parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] });
   /** What to print and what to buy (F-706, F-409): the core's shopping slice. */
-  shopping = $state<ShoppingList>({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
+  shopping = $state.raw<ShoppingList>({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
   /** The project plan, with where each entry stands and what comes next (F-901): the core's plan slice. */
-  plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
+  plan = $state.raw<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
   /** What the user decided for the whole project (F-212): the core's decisions slice. */
   decisions = $state.raw<DecisionView[]>([]);
   /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103): the core's imports slice. */
   imports = $state.raw<ImportsView>({ one_to: 1, files: [], blueprints: [] });
-  history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
+  history = $state.raw<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
   /** The kept versions and the variants (F-114): the core's versions slice. */
-  versions = $state<VersionsView>({ variants: [], versions: [], comparing: null });
-  recovery = $state<RecoveryView | null>(null);
+  versions = $state.raw<VersionsView>({ variants: [], versions: [], comparing: null });
+  recovery = $state.raw<RecoveryView | null>(null);
   /** What the viewport draws: each part's meshes, or why it has none (F-109). */
-  meshes = $state<PartMesh[]>([]);
+  meshes = $state.raw<PartMesh[]>([]);
   /**
    * The faces, edges and parts the user selected, as the core named them
    * (F-110): the core's selection slice. Not the picked feature above,
    * which only says what the properties panel shows.
    */
-  selectedRefs = $state<Selected[]>([]);
+  selectedRefs = $state.raw<Selected[]>([]);
   /** Another object each time something is picked, also when it is selected already and the core has nothing new to say. */
   pickedLast = $state.raw<object>({});
   /** The assistant panel's conversation (F-200): the core's chat slice. */
-  chat = $state<ChatView>({
+  chat = $state.raw<ChatView>({
     model: null,
     messages: [],
     draft: [],
@@ -192,28 +193,28 @@ export class CoreState {
     abilities: { images: true, tools: true, thinking: false },
   });
   /** The project's conversations (D-11): the core's chats slice. */
-  chats = $state<ChatsView>({ items: [], current: null, save_error: null, foreign: false });
+  chats = $state.raw<ChatsView>({ items: [], current: null, save_error: null, foreign: false });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
-  privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
+  privacy = $state.raw<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /** What the assistant's replies cost, the budgets and the prices (F-305): the core's costs slice. */
-  costs = $state<CostsView>({
+  costs = $state.raw<CostsView>({
     month: null,
     providers: [],
     project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
     error: null,
   });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
-  keys = $state<KeysView>({ providers: [], error: null });
+  keys = $state.raw<KeysView>({ providers: [], error: null });
   /** Each part's print checks against its target (F-504, F-802): the core's checks slice. */
-  checks = $state<PartChecks[]>([]);
+  checks = $state.raw<PartChecks[]>([]);
   /** What the last change of target did, until the user closes the list (F-805): the core's target_change slice. */
-  targetChange = $state<TargetChangeView | null>(null);
+  targetChange = $state.raw<TargetChangeView | null>(null);
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
-  materials = $state<MaterialsView>({ materials: [], editable: false, error: null });
+  materials = $state.raw<MaterialsView>({ materials: [], editable: false, error: null });
   /** The built-in and imported printers, and the one new projects start with (F-500): the core's printers slice. */
-  printers = $state<PrintersView>({ printers: [], default: '', editable: false, error: null });
+  printers = $state.raw<PrintersView>({ printers: [], default: '', editable: false, error: null });
   /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
-  models = $state<ModelsView>({
+  models = $state.raw<ModelsView>({
     provider: null,
     anthropic: { model: '', capabilities: null },
     claude_code: { model: '', capabilities: null, looked: false, found: false, version: null, signed_in: null, error: null },
@@ -225,11 +226,11 @@ export class CoreState {
    * The change that waits for the user's Accept or Reject: what it alters,
    * and the ghost the viewport draws of it (F-205). The core's preview slice.
    */
-  pendingChange = $state<PreviewView | null>(null);
+  pendingChange = $state.raw<PreviewView | null>(null);
   /** How long the last rebuild took: the core's rebuild slice. */
-  rebuild = $state<RebuildView | null>(null);
+  rebuild = $state.raw<RebuildView | null>(null);
   /** The last failure, or the finding the user wants fixed, and the fixes the core found for it (F-214, F-505): the core's fixes slice. */
-  fixes = $state<FixesView | null>(null);
+  fixes = $state.raw<FixesView | null>(null);
   /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
   get fixPreviewed(): boolean {
     return this.fixes !== null && this.fixes.previewing !== null;
@@ -250,27 +251,27 @@ export class CoreState {
     return this.pendingChange !== null || this.fixPreviewed ? 'design.waiting' : null;
   }
   /** The component library (F-400, F-402): the core's components slice. */
-  components = $state<ComponentsView>({ components: [], editable: false, error: null });
+  components = $state.raw<ComponentsView>({ components: [], editable: false, error: null });
   /** The maker's files of the component that is being added (F-403): the core's component_files slice. */
-  componentFiles = $state<ComponentFilesView>({ open: false, over: false, step_file: null, datasheet: null, refused: null, fields: [], loose: [] });
+  componentFiles = $state.raw<ComponentFilesView>({ open: false, over: false, step_file: null, datasheet: null, refused: null, fields: [], loose: [] });
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
-  fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
+  fits = $state.raw<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
-  firstRun = $state<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
+  firstRun = $state.raw<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
-  slicer = $state<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
+  slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
-  slicing = $state<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null });
+  slicing = $state.raw<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null });
   /** How the run before this one ended, when it did not end as it should (F-121): the core's last_run slice. */
-  lastRun = $state<LastRunView | null>(null);
+  lastRun = $state.raw<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
-  recent = $state<RecentView>({ items: [], error: null });
+  recent = $state.raw<RecentView>({ items: [], error: null });
   /** How the user left the panels, for the window's start: the core's panel slice. */
-  panel = $state<PanelView>({ closed: [], sizes: {} });
+  panel = $state.raw<PanelView>({ closed: [], sizes: {} });
   /** The recent project that opens now: its drive may take some seconds to answer. */
   openingRecent = $state<string | null>(null);
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
-  targets = $state<TargetChoices>({ printers: [], materials: [] });
+  targets = $state.raw<TargetChoices>({ printers: [], materials: [] });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the

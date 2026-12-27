@@ -44,6 +44,7 @@ from OCP.TopAbs import TopAbs_FORWARD, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Vertex, TopoDS_Wire
 
+from acw_geometry.naming import listed
 from acw_geometry.stitch import TOLERANCE_MM, corner
 
 Floats = NDArray[np.float64]
@@ -123,6 +124,8 @@ def _by_kernel(wires: Sequence[TopoDS_Wire]) -> Matched | None:
     compatible = BRepFill_CompatibleWires(sequence)
     try:
         compatible.Perform(True)
+    except MemoryError:
+        raise
     except Exception:  # noqa: BLE001 - some profiles make it look up what it never stored
         return None
     if not compatible.IsDone():
@@ -135,7 +138,7 @@ def _by_kernel(wires: Sequence[TopoDS_Wire]) -> Matched | None:
         # An edge the kernel split has its pieces; one it kept is itself.
         source = next((edge for edge in edges_round(wires[0])
                        if any(piece.IsSame(one)
-                              for piece in list(compatible.GeneratedShapes(edge)) or [edge])), None)
+                              for piece in listed(compatible.GeneratedShapes(edge)) or [edge])), None)
         if source is None:
             return None
         sources.append(source)

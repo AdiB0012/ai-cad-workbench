@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { lineAt, open } from './app';
+import { lineAt, open, paletteActions } from './app';
 
 // The viewport draws each part's meshes as the core lists them (F-109,
 // AD-05). The mocked core makes each part a box and serves its bytes the way
@@ -444,26 +444,18 @@ test('with a project open, every button runs an action the palette lists (NF-20)
     }
     return ids;
   };
-  const palette = page.getByRole('dialog', { name: 'Command palette' });
-  const listedNow = async () => {
-    await page.keyboard.press('Control+K');
-    const ids = await palette.getByRole('option').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
-    await page.keyboard.press('Escape');
-    await expect(palette).toHaveCount(0);
-    return ids;
-  };
   // The selection's and the measure panel's buttons show only with something picked, and its sizes not while measuring.
   await clickAt(page, [30, 0, 4]);
   await expect(page.locator('[data-action="size.edit.base.distance_mm"]')).toBeVisible();
   const shown = new Set(await actionsOf());
-  const listed = new Set(await listedNow());
+  const listed = new Set(await paletteActions(page));
   await page.getByRole('button', { name: 'Measure' }).click();
   await clickAt(page, [30, 0, 4]);
   for (const id of await actionsOf()) shown.add(id);
   expect(shown).toContain('selection.part.motor_mount');
   expect(shown).toContain('measure.clear');
 
-  for (const id of await listedNow()) listed.add(id);
+  for (const id of await paletteActions(page)) listed.add(id);
   const notListed = new Set(['settings.close', 'palette.toggle', 'language.toggle']);
   // "Why?" of a check that passes is left out too (F-208): a car of thirty parts has hundreds.
   const passes = (id: string) => id.startsWith('checks.why.');

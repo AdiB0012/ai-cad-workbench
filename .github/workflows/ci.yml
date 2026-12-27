@@ -70,7 +70,7 @@ jobs:
         run: |
           set -eu -o pipefail
           python tools/run_tests.py $LAYERS --kind kernel,slicer 2>&1 | tee kernel.log
-          { echo "### Times through the core ($RUNNER_OS)"; echo; grep -E "^(NF-02|F-309|F-510)" kernel.log || true; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Times through the core ($RUNNER_OS)"; echo; grep -E "^(NF-02|NF-03|F-309|F-510)" kernel.log || true; } >> "$GITHUB_STEP_SUMMARY"
 
   ui:
     name: UI (${{ matrix.os }})

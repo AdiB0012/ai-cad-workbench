@@ -989,7 +989,7 @@ impl<'a> Measurer<'a> {
         let mut boxes = BTreeMap::new();
         for part in self.parts() {
             // The rebuild is kept, so the part's places wait for nothing.
-            self.path.shown(Some(&part));
+            self.path.shown(&[&part]);
             let corners = self
                 .box_of(&part, None)
                 .map_err(|e| format!("{part}: {e}"))?;
@@ -1212,7 +1212,7 @@ impl<'a> Measurer<'a> {
     /// The axes of round faces of a part, in the part's own space, as the
     /// worker gives them with the rebuild.
     fn axes(&mut self, part: &str, walls: &[String]) -> Result<Vec<Line>, String> {
-        let shown = self.path.shown(Some(part));
+        let shown = self.path.shown(&[part]);
         let rebuilt = shown.into_iter().find_map(|(id, shown)| match shown {
             Shown::Request {
                 outcome: Some(Ok(rebuilt)),

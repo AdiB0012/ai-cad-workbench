@@ -47,7 +47,7 @@ from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Shape, TopoDS_Wire
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.naming import BuilderHistory, FaceIndex, Names, bound, edges_of, faces_of
+from acw_geometry.naming import BuilderHistory, FaceIndex, Names, bound, edges_of, faces_of, listed
 
 # The radius of the flat on top of a button head, as a share of the hexagon's
 # width across flats. The flat holds the whole hexagon, whose corners lie
@@ -137,7 +137,7 @@ def _with_socket(part: Part, top: float, hex_mm: float, depth_mm: float) -> Part
     socket = Names()
     socket.add("socket", [tool.FirstShape()])
     for edge in edges_of(floor):
-        socket.add("socket", list(tool.Generated(edge)))
+        socket.add("socket", listed(tool.Generated(edge)))
     cut = BRepAlgoAPI_Cut(part.shape, tool.Shape())
     cut.Build()
     if not cut.IsDone():
@@ -199,7 +199,7 @@ def nut(n: dict[str, float]) -> Part:
     part.roles.add("bottom", [builder.FirstShape()])
     part.roles.add("top", [builder.LastShape()])
     for edge in edges_of(section):
-        part.roles.add("bore" if edge.IsSame(bore) else "flats", list(builder.Generated(edge)))
+        part.roles.add("bore" if edge.IsSame(bore) else "flats", listed(builder.Generated(edge)))
     part.roles.bind(part.shape)
     return part
 

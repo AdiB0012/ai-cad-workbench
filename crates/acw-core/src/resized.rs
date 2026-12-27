@@ -225,8 +225,8 @@ impl<'a> SizedPart<'a> {
     /// `None` for a part the model does not have, or whose graph the core
     /// refuses.
     pub fn of(state: &ProjectState, part: &str, values: &'a Evaluation) -> Option<Self> {
-        let request = part_build(state, part, values).ok()??.request;
-        let features = request.get("features")?.as_array()?;
+        let built = part_build(state, part, values).ok()??;
+        let features = built.request.get("features")?.as_array()?;
         let named = |f: &Value| Some((f.get("id")?.as_str()?.to_string(), f.clone()));
         let graph = PartGraph::deserialize(state.part(part)?).ok()?;
         let outline =

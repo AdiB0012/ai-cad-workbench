@@ -48,6 +48,7 @@
 //! - [`project_plan`]: the plan of a whole build, where its entries stand
 //!   and what comes next (F-901).
 //! - [`decisions`]: what the user decided for the whole project (F-212).
+//! - `memo`: what is worked out from the state and kept beside it (NF-03).
 //! - [`variants`]: other ideas for the same project, and what a kept version
 //!   holds of it (F-114).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
@@ -66,6 +67,7 @@ pub mod gist;
 pub mod graph;
 pub mod interface;
 pub mod lifecycle;
+mod memo;
 pub mod names;
 pub mod params;
 pub mod plates;

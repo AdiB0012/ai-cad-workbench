@@ -61,17 +61,20 @@ export function placeLabels(wanted: Wanted[], size: Point, taken: Rect[], middle
         const [cx, cy] = [spot[0] + x * (distance + inside), spot[1] + y * (distance + inside)];
         const box: Rect = { left: cx - width / 2, top: cy - height / 2, width, height };
         const own: [Point, Point] = [spot, [spot[0] + x * distance, spot[1] + y * distance]];
+        const room = wider(box, AIR);
+        // In a crowd a frame tries thousands of places, so what costs least comes first.
         const free =
           box.left >= EDGE &&
           box.top >= EDGE &&
           box.left + width <= size[0] - EDGE &&
           box.top + height <= size[1] - EDGE &&
-          !boxes.some((other) => overlap(box, other) || meets(own, other)) &&
-          !spots.some((other) => other !== spot && within(other, wider(box, AIR))) &&
-          !clear.some((point) => within(point, wider(box, AIR))) &&
+          !boxes.some((other) => overlap(box, other)) &&
+          !spots.some((other) => other !== spot && within(other, room)) &&
+          !clear.some((point) => within(point, room)) &&
+          !boxes.some((other) => meets(own, other)) &&
           !lines.some((line) => meets(line, box));
         if (!free) continue;
-        boxes.push(wider(box, AIR));
+        boxes.push(room);
         lines.push(own);
         return box;
       }
@@ -145,6 +148,9 @@ export function within([x, y]: Point, { left, top, width, height }: Rect): boole
 
 /** Whether the line from `a` to `b` runs through `box`. */
 function meets([a, b]: [Point, Point], box: Rect): boolean {
+  // Most lines are nowhere near.
+  if (Math.max(a[0], b[0]) <= box.left || Math.min(a[0], b[0]) >= box.left + box.width) return false;
+  if (Math.max(a[1], b[1]) <= box.top || Math.min(a[1], b[1]) >= box.top + box.height) return false;
   let [near, far] = [0, 1];
   for (const [start, along, low, high] of [
     [a[0], b[0] - a[0], box.left, box.left + box.width],

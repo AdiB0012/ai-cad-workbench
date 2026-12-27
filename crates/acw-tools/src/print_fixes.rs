@@ -330,7 +330,7 @@ impl FindingSearch {
             _ => &[],
         };
         let mut names = |state: &ProjectState| -> Result<BTreeSet<String>, ToolError> {
-            Ok(named(bench.rebuilt(state, &self.part)?.as_ref()))
+            Ok(named(bench.rebuilt(state, &self.part)?.as_deref()))
         };
         let after = names(&trial.state)?;
         Ok(names(&self.base)?
@@ -1160,6 +1160,8 @@ fn toward(normal: [f64; 3], up: [f64; 3]) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     /// A worker that crashes at the first question.
@@ -1178,7 +1180,7 @@ mod tests {
         ) -> Result<ProjectState, ToolError> {
             crashed()
         }
-        fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Value>, ToolError> {
+        fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Arc<Value>>, ToolError> {
             crashed()
         }
         fn query(&mut self, _: &ProjectState, _: &str, _: Value) -> Result<Value, ToolError> {

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_tools::geometry::GoOn;
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event, Geometry, MemoryLog,
     NoWorker, Phase, Registry, ReplayPolicy, Request, Shown, Sinks, ToolError, Unchecked,
@@ -646,7 +647,7 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
     let kernel = Kernel::default();
     let mut path = parts("4 mm", 2, Box::new(kernel.clone()));
     // Nothing was rebuilt yet: the view has requests and no results.
-    let shown = path.shown(None);
+    let shown = path.shown(&[]);
     assert_eq!(
         shown.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
         ["plate", "plate_1"]
@@ -658,7 +659,7 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
     );
     assert!(kernel.rebuilt().is_empty());
     // Asked to, it rebuilds one part, and keeps the result.
-    let shown = path.shown(Some("plate"));
+    let shown = path.shown(&["plate"]);
     assert!(matches!(
         &shown[0].1,
         Shown::Request {
@@ -669,7 +670,7 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
     assert!(matches!(&shown[1].1, Shown::Request { outcome: None, .. }));
     assert_eq!(kernel.rebuilt(), [4.0]);
     assert!(matches!(
-        &path.shown(None)[0].1,
+        &path.shown(&[])[0].1,
         Shown::Request {
             outcome: Some(Ok(_)),
             ..
@@ -679,7 +680,7 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
     // An edit's gate rebuilds are what the view reads next: no rebuild more.
     assert!(hand(&mut path, &set("t", "5 mm")).ok);
     let rebuilds = kernel.rebuilt().len();
-    assert!(path.shown(None).iter().all(|(_, s)| matches!(
+    assert!(path.shown(&[]).iter().all(|(_, s)| matches!(
         s,
         Shown::Request {
             outcome: Some(Ok(_)),
@@ -687,6 +688,108 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
         }
     )));
     assert_eq!(kernel.rebuilt().len(), rebuilds);
+}
+
+/// A geometry that rebuilds the parts it gets together in another order, as
+/// several workers may, and each of them whatever the others come to.
+struct SideBySide(Kernel);
+
+impl Geometry for SideBySide {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.0.rebuild_part(request)
+    }
+
+    fn rebuild_parts(
+        &mut self,
+        requests: &[&Value],
+        go_on: GoOn<'_>,
+    ) -> Vec<Option<Result<Value, ToolError>>> {
+        let mut answers: Vec<_> = requests.iter().map(|_| None).collect();
+        for (at, request) in requests.iter().enumerate().rev() {
+            let answer = self.0.rebuild_part(request);
+            go_on(at, answer.as_ref().err());
+            answers[at] = Some(answer);
+        }
+        answers
+    }
+}
+
+/// AD-12, NF-09: the answer to a change does not say how many workers
+/// rebuilt its parts, or which was done first.
+#[test]
+fn a_change_comes_to_the_same_when_its_parts_are_rebuilt_side_by_side() {
+    let one = |t: &str, to: &str, crash_at: &[f64], side_by_side: bool| {
+        let kernel = Kernel::default();
+        let geometry: Box<dyn Geometry + Send> = match side_by_side {
+            true => Box::new(SideBySide(kernel.clone())),
+            false => Box::new(kernel.clone()),
+        };
+        let mut path = parts(t, 5, geometry);
+        *kernel.crash_at.lock().unwrap() = crash_at.to_vec();
+        let answer = hand(&mut path, &set("t", to));
+        // Every rebuild counts once, whatever it came to.
+        let rebuilds = kernel.rebuilt();
+        assert!(rebuilds.len() <= 10, "{rebuilds:?}");
+        (answer, path.transactions().revision())
+    };
+    for (t, to, crash_at, ok) in [
+        ("4 mm", "5 mm", &[][..], true),
+        ("4 mm", "12 mm", &[], false),
+        // The parts failed before the change too.
+        ("12 mm", "11 mm", &[], true),
+        ("12 mm", "5 mm", &[], true),
+    ] {
+        let alone = one(t, to, crash_at, false);
+        assert_eq!(alone.0.ok, ok, "{t} to {to}: {:?}", alone.0.error);
+        assert_eq!(alone, one(t, to, crash_at, true), "{t} to {to}");
+    }
+    // The first part in the model's order is the one that is named, though
+    // another one was done first.
+    let (refused, _) = one("4 mm", "12 mm", &[], true);
+    assert_eq!(error(&refused).part.as_deref(), Some("plate"));
+    // The one crash is the last part's here, and it refuses the change.
+    let (refused, _) = one("4 mm", "5 mm", &[5.0], true);
+    assert_eq!(error(&refused).code, ErrorCode::WorkerCrashed);
+    assert_eq!(error(&refused).part.as_deref(), Some("plate_4"));
+}
+
+/// F-104: a change that is refused rebuilds no part after the one that
+/// refuses it, and a change that the core refuses for a part rebuilds none
+/// behind that part.
+#[test]
+fn a_refused_change_stops_at_its_first_part() {
+    let kernel = Kernel::default();
+    let mut path = parts("4 mm", 3, Box::new(kernel.clone()));
+    let before = [4.0; 3];
+    assert!(!hand(&mut path, &set("t", "12 mm")).ok);
+    assert_eq!(kernel.rebuilt(), [&before[..], &[12.0]].concat());
+    // The failure is kept, so asking again rebuilds nothing.
+    assert!(!hand(&mut path, &set("t", "12 mm")).ok);
+    assert_eq!(kernel.rebuilt().len(), 4);
+}
+
+/// A part takes a third of a second here, so two are begun within half a
+/// second. The commands behind the view wait for no more (NF-05).
+#[test]
+fn a_look_at_the_model_begins_with_no_other_part_after_half_a_second() {
+    struct Slow(Kernel);
+    impl Geometry for Slow {
+        fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+            std::thread::sleep(std::time::Duration::from_millis(330));
+            self.0.rebuild_part(request)
+        }
+    }
+    let kernel = Kernel::default();
+    let mut path = parts("4 mm", 3, Box::new(Slow(kernel.clone())));
+    let all = ["plate", "plate_1", "plate_2"];
+    let built = |path: &mut CommandPath| -> Vec<bool> {
+        let made =
+            |shown: &Shown| matches!(shown, Shown::Request { outcome, .. } if outcome.is_some());
+        path.shown(&all).iter().map(|(_, s)| made(s)).collect()
+    };
+    assert_eq!(built(&mut path), [true, true, false]);
+    assert_eq!(built(&mut path), [true, true, true]);
+    assert_eq!(kernel.rebuilt().len(), 3);
 }
 
 /// A project that opens with more parts than the gate keeps results for at
@@ -697,12 +800,12 @@ fn a_large_project_keeps_the_rebuild_of_every_part_it_opens_with() {
     let kernel = Kernel::default();
     let count = acw_tools::geometry::KEPT + 6;
     let mut path = parts("4 mm", count, Box::new(kernel.clone()));
-    let ids: Vec<String> = path.shown(None).into_iter().map(|(id, _)| id).collect();
+    let ids: Vec<String> = path.shown(&[]).into_iter().map(|(id, _)| id).collect();
     for id in &ids {
-        path.shown(Some(id));
+        path.shown(&[id]);
     }
     assert_eq!(kernel.rebuilt().len(), count);
-    let kept = path.shown(None);
+    let kept = path.shown(&[]);
     let built = |shown: &Shown| {
         matches!(
             shown,
@@ -719,21 +822,21 @@ fn a_large_project_keeps_the_rebuild_of_every_part_it_opens_with() {
 fn a_rebuild_the_view_lets_go_of_is_made_again() {
     let kernel = Kernel::default();
     let mut path = parts("4 mm", 1, Box::new(kernel.clone()));
-    let Shown::Request { key, .. } = path.shown(Some("plate"))[0].1.clone() else {
+    let Shown::Request { key, .. } = path.shown(&["plate"])[0].1.clone() else {
         panic!("the plate has a request");
     };
     assert_eq!(kernel.rebuilt(), [4.0]);
     path.forget_rebuild(&key);
     assert!(matches!(
-        &path.shown(None)[0].1,
+        &path.shown(&[])[0].1,
         Shown::Request { outcome: None, .. }
     ));
-    path.shown(Some("plate"));
+    path.shown(&["plate"]);
     assert_eq!(kernel.rebuilt(), [4.0, 4.0]);
     // A key the gate does not hold changes nothing.
     path.forget_rebuild("no such key");
     assert!(matches!(
-        &path.shown(None)[0].1,
+        &path.shown(&[])[0].1,
         Shown::Request {
             outcome: Some(Ok(_)),
             ..
@@ -756,7 +859,7 @@ fn the_view_shows_a_part_the_core_cannot_request_as_refused() {
         Box::new(Kernel::default()),
         Transactions::new(state, 1),
     );
-    match &path.shown(Some("plate"))[0].1 {
+    match &path.shown(&["plate"])[0].1 {
         Shown::Refused(err) => assert_eq!(err.code, ErrorCode::InvalidInput, "{err}"),
         other => panic!("{other:?}"),
     }

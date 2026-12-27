@@ -52,7 +52,7 @@ fn app(dir: &Path, model: &Arc<Scripted>) -> Run {
     std::fs::create_dir_all(&cache).unwrap();
     let mut spec = with_app_cache(worker_spec(PathBuf::from(python), None), &cache);
     spec.call_limit = Duration::from_secs(180);
-    let (supervisor, _) = session(spec, Halt::default());
+    let (supervisor, _) = session(spec, 1, Halt::default());
     let looker = app.state::<Looker>();
     looker.set(supervisor);
     looker.set_folder(cache.clone());

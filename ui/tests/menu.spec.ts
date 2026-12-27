@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { open, paletteActions } from './app';
 
 // The right-click menu (F-120, AC-23, NF-20): its entries for faces, edges,
 // features and parts, the short form of a tool, and the question before a
@@ -639,14 +639,7 @@ test('the menu stays closed for what cannot be selected, a drag and beside the m
 test('the palette lists the menu\'s entries for the selection (NF-20)', async ({ page }) => {
   await open(page);
   await openGearbox(page);
-  const palette = page.getByRole('dialog', { name: 'Command palette' });
-  const listed = async () => {
-    await page.keyboard.press('Control+K');
-    const ids = await palette.getByRole('option').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
-    await page.keyboard.press('Escape');
-    await expect(palette).toHaveCount(0);
-    return ids;
-  };
+  const listed = () => paletteActions(page);
   // Nothing selected: no entry for a selection.
   expect((await listed()).filter((id) => id.startsWith('selection.') && !id.startsWith('selection.part.'))).toEqual([
     'selection.clear',
@@ -665,7 +658,7 @@ test('the palette lists the menu\'s entries for the selection (NF-20)', async ({
 
   // An entry runs from there as from the menu.
   await page.keyboard.press('Control+K');
-  await palette.getByRole('combobox').fill('Fillet on the selection');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Fillet on the selection');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Fillet' }).getByLabel('Radius')).toBeFocused();
 });

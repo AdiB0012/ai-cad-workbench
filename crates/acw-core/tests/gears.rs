@@ -5,6 +5,8 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
 use acw_core::explain::{Rule, drawn};
 use acw_core::rebuild::{Build, part_build, version};
 use acw_core::resized::sizes;
@@ -79,7 +81,7 @@ fn state(features: &[Value], target: bool) -> ProjectState {
     state
 }
 
-fn build(state: &ProjectState) -> Result<Build, Error> {
+fn build(state: &ProjectState) -> Result<Arc<Build>, Error> {
     part_build(state, "wheel", &state.params().evaluate()).map(Option::unwrap)
 }
 
@@ -184,7 +186,7 @@ fn a_bought_gear_is_a_reference() {
     let printed = spur(json!({}));
     let on = json!({ "on": { "face": "g.end" }, "offset": "1 mm" });
     let both = state(&[printed.clone(), pinion(on.clone())], true);
-    let request = build(&both).unwrap().request;
+    let request = build(&both).unwrap().request.clone();
     let p = &request["features"][1];
     assert_eq!(p["bought"], json!(true));
     assert!(p.get("body").is_none() && p.get("operation").is_none());
@@ -193,7 +195,8 @@ fn a_bought_gear_is_a_reference() {
 
     let alone = build(&state(std::slice::from_ref(&printed), true))
         .unwrap()
-        .request;
+        .request
+        .clone();
     assert_eq!(version(&request), version(&alone));
     // A feature that works on one of its faces makes it count.
     let sketch = json!({ "type": "sketch", "id": "s", "intent": "i",

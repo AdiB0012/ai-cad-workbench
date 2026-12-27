@@ -402,7 +402,7 @@ fn too_tight_on_a_test_piece_corrects_the_part() {
     let drawn = |path: &CommandPath| {
         let model = state(path);
         let build = part_build(model, "mount", &model.params().evaluate());
-        let points = build.unwrap().unwrap().points;
+        let points = &build.unwrap().unwrap().points;
         let seat = points.iter().find(|p| p.feature == "seat").unwrap();
         (seat.basis.drawn_mm, seat.own)
     };

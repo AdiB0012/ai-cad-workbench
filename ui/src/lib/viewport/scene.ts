@@ -13,6 +13,7 @@ import {
   LineBasicMaterial,
   LineSegments,
   type Material,
+  type Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -42,13 +43,14 @@ import { shapeOf, type FaceShape } from './face-shape';
 import type { Point, Rect } from './label-places';
 import { pixelAt } from './label';
 import { MarkLayer, type Marks } from './marks';
-import { edgeLines, faceOf, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
+import { faceOf, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
 import { OverhangMap, type PrintWay } from './overhang';
 import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureImage, pictureScene, pictureTarget } from './picture';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { matrixOf, stand } from './pose';
 import { type Axis, clipPlane, hides, type Section, wayOf } from './section';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
+import { type ShapeEdges, Shapes } from './shapes';
 import { edgeSpots, faceSpots, type Spot } from './spots';
 import { TrailLayer } from './trails';
 import { directionOf, showing, viewOf, type StandardView } from './views';
@@ -126,6 +128,15 @@ const FACING = 0.005;
 /** How far in front of a point, in pixels on the screen, something counts as covering it. */
 const COVER_SLACK_PX = 1.5;
 
+/**
+ * How far the largest edge of a body must reach on the screen, in CSS
+ * pixels, for its sharp and its smooth lines to be drawn. The edges of a
+ * screw in a whole car would only darken it, and to draw the lines of a
+ * thousand of them would take more of each frame than all the rest (NF-01).
+ */
+const LEAST_SHARP_PX = 5;
+const LEAST_SMOOTH_PX = 12;
+
 /** How near to an edge, in CSS pixels, a click picks the edge and not the face. */
 const EDGE_PICK_PX = 5;
 
@@ -161,6 +172,10 @@ interface DrawnEdges {
   lines: LineSegments;
   /** The edge each segment of `lines` belongs to. */
   segmentEdge: Uint32Array;
+  /** How far the largest of them reaches, in mm. */
+  reach: number;
+  /** Whether the view draws them where they are large enough to be seen. */
+  wanted: boolean;
 }
 
 /** What the scene keeps of one body: its faces and its edges. */
@@ -177,6 +192,14 @@ interface Drawn {
   waiting: boolean;
   /** It shows standard parts. */
   standard: boolean;
+}
+
+/** A body in view near a line of sight. */
+interface NearBody {
+  key: string;
+  drawn: Drawn;
+  /** From the view into the mesh's own frame. */
+  back: Matrix4;
 }
 
 /** How see-through a body is while its part waits for a rebuild. */
@@ -266,6 +289,8 @@ export class ViewportScene {
   private frame = 0;
   /** What is drawn, by key. */
   private readonly bodies = new Map<string, Drawn>();
+  /** The shapes of the bodies, which those of one mesh share. */
+  private readonly shapes = new Shapes();
   // Shared by every body; their colours follow the theme.
   private readonly faces = new MeshStandardMaterial({
     roughness: 0.6,
@@ -371,6 +396,8 @@ export class ViewportScene {
   private readonly followers = new Set<() => void>();
   /** What hides a label's spot, by the mesh, made when the first label asks. */
   private readonly covers = new WeakMap<ParsedMesh, Cover>();
+  /** Where labels may point on the faces asked about, by the mesh. */
+  private readonly facesKnown = new WeakMap<ParsedMesh, Map<number, Spot[]>>();
   /** The scene places the camera now, so the move is not the user's. */
   private placing = false;
 
@@ -379,6 +406,10 @@ export class ViewportScene {
     this.renderer.setClearColor(new Color(0x000000), 0);
     // Sharp on high-DPI screens (NF-20).
     this.renderer.setPixelRatio(window.devicePixelRatio);
+
+    // The scene itself never moves. Left to work out its place, it would do
+    // so for every body in it, in every frame.
+    this.scene.matrixAutoUpdate = false;
 
     // CAD convention: Z points up, as in build123d.
     this.camera.up.set(0, 0, 1);
@@ -424,9 +455,7 @@ export class ViewportScene {
         this.clashMarks = this.clashMarks.filter(elsewhere);
         if (this.pulled && !elsewhere(this.pulled.mark)) this.pulled = null;
         this.scene.remove(drawn.group);
-        drawn.mesh.geometry.dispose();
-        drawn.sharp.lines.geometry.dispose();
-        drawn.smooth.lines.geometry.dispose();
+        this.shapes.leave(drawn.parsed);
         this.bodies.delete(key);
       }
     }
@@ -443,6 +472,8 @@ export class ViewportScene {
       drawn.standard = body.standard;
       this.dress(body.key, drawn);
     }
+    // Only now: a body that is new may have the mesh of one that went.
+    this.shapes.sweep();
     this.settle();
   }
 
@@ -513,7 +544,7 @@ export class ViewportScene {
     if (clash && !clash.things.some((keys) => keys.has(key))) {
       drawn.mesh.material = this.faintFaces;
       drawn.sharp.lines.material = this.faintEdges;
-      drawn.smooth.lines.visible = false;
+      drawn.smooth.wanted = false;
       drawn.group.visible = !this.hidden.has(key);
       return;
     }
@@ -532,7 +563,7 @@ export class ViewportScene {
     } else {
       drawn.smooth.lines.material = drawn.sharp.lines.material;
     }
-    drawn.smooth.lines.visible = this.smoothLines !== 'hidden';
+    drawn.smooth.wanted = this.smoothLines !== 'hidden';
     drawn.group.visible = !this.hidden.has(key);
   }
 
@@ -746,6 +777,11 @@ export class ViewportScene {
     return { bodies: shown.length, triangles, standardParts };
   }
 
+  /** How many things the graphics card was told to draw for the last frame, for tests: each costs time, however small it is (NF-01). */
+  get calls(): number {
+    return this.renderer.info.render.calls;
+  }
+
   /** Cuts the model, or shows it whole with `null`. */
   setSection(section: Section | null): void {
     const was = this.section !== null;
@@ -855,11 +891,12 @@ export class ViewportScene {
   pickCutLine(x: number, y: number): CutLineAt | null {
     if (!this.section) return null;
     this.camera.updateMatrixWorld();
-    const height = this.renderer.domElement.clientHeight;
+    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    const bodies = this.bodiesAt(x, y, EDGE_PICK_PX);
     let best: (CutLineAt & { distance: number }) | null = null;
     this.cutNow().lines((body, face, from, to) => {
-      const near = this.nearLine(x, y, from, to);
-      if (!near || (best && near.distance >= best.distance) || this.covered(near.point, height)) return;
+      const near = this.nearLine([x, y], from, to, [width, height]);
+      if (!near || (best && near.distance >= best.distance) || this.covered(near.point, height, bodies)) return;
       best = { body, face, at: near.point.toArray(), distance: near.distance };
     });
     // The closure sets it, which the compiler does not follow.
@@ -936,21 +973,38 @@ export class ViewportScene {
     if (clientWidth === 0 || clientHeight === 0) {
       return null;
     }
+    const near = this.bodiesAt(x, y);
+    const { origin, direction } = this.raycaster.ray;
+    return this.faceOn(near, origin, direction);
+  }
+
+  /** The bodies in view that a line of sight up to `slack` CSS pixels around the point `x`, `y` of the canvas may meet. It points the raycaster there. */
+  private bodiesAt(x: number, y: number, slack = 0): NearBody[] {
     this.aimRay(x, y);
-    const shown = this.shown();
-    const meshes = shown.map(([, d]) => d.mesh);
-    for (const hit of this.raycaster.intersectObjects(meshes, false)) {
-      if (this.section && hides(this.section, hit.point)) {
-        continue;
-      }
-      const drawn = shown.find(([, d]) => d.mesh === hit.object);
-      if (!drawn || hit.faceIndex === undefined || hit.faceIndex === null) {
-        continue;
-      }
-      const [body, { parsed }] = drawn;
-      return { body, face: faceOf(parsed.faceStart, hit.faceIndex), distance: hit.distance };
+    const { ray } = this.raycaster;
+    const pixel = slack * pixelAt(this.renderer.domElement.clientHeight, this.camera.fov);
+    const near: NearBody[] = [];
+    for (const [key, drawn] of this.shown()) {
+      const { center, radius } = drawn.mesh.geometry.boundingSphere!;
+      const middle = center.clone().applyMatrix4(drawn.group.matrixWorld);
+      // A pixel covers most at the far end of the body.
+      if (ray.distanceToPoint(middle) > radius + pixel * (middle.distanceTo(ray.origin) + radius)) continue;
+      near.push({ key, drawn, back: drawn.group.matrixWorld.clone().invert() });
     }
-    return null;
+    return near;
+  }
+
+  /** The nearest face of the bodies `near` that the section does not hide, from `eye` in the direction `way`, of length 1, up to `reach` mm away. */
+  private faceOn(near: NearBody[], eye: Vector3, way: Vector3, reach = Infinity): (FaceAt & { distance: number }) | null {
+    const { section } = this;
+    const gone = section ? (distance: number) => hides(section, eye.clone().addScaledVector(way, distance)) : undefined;
+    let nearest: (FaceAt & { distance: number }) | null = null;
+    for (const { key, drawn, back } of near) {
+      const from = eye.clone().applyMatrix4(back).toArray();
+      const hit = this.coverOf(drawn.parsed).first(from, way.clone().transformDirection(back).toArray(), nearest?.distance ?? reach, gone);
+      if (hit) nearest = { body: key, face: faceOf(drawn.parsed.faceStart, hit.triangle), distance: hit.share };
+    }
+    return nearest;
   }
 
   /**
@@ -958,7 +1012,7 @@ export class ViewportScene {
    * pixels, or `null`. An edge within a few pixels on the screen wins over
    * the face it bounds, at any depth, unless a face lies in front of it.
    * What the section view hides cannot be picked, nor can a hidden body or
-   * a line between smooth faces that the view does not draw.
+   * a line that the view does not draw.
    */
   pickEdgeOrFace(x: number, y: number): FaceAt | EdgeAt | null {
     const face = this.pick(x, y);
@@ -970,41 +1024,40 @@ export class ViewportScene {
     }
     const a = new Vector3();
     const b = new Vector3();
-    let best: { body: string; edge: number; distance: number } | null = null;
-    const edges = this.shown().flatMap(([body, { group, sharp, smooth }]) =>
-      [sharp, smooth].filter(({ lines }) => lines.visible).map((drawn) => ({ body, matrixWorld: group.matrixWorld, ...drawn })),
-    );
-    for (const { body, matrixWorld, lines, segmentEdge } of edges) {
-      const points = lines.geometry.getAttribute('position');
-      for (let segment = 0; 2 * segment + 1 < points.count; segment += 1) {
-        a.fromBufferAttribute(points, 2 * segment).applyMatrix4(matrixWorld);
-        b.fromBufferAttribute(points, 2 * segment + 1).applyMatrix4(matrixWorld);
-        const near = this.nearLine(x, y, a, b);
-        if (!near || (best && near.distance >= best.distance)) {
-          continue;
-        }
-        if ((this.section && hides(this.section, near.point)) || this.covered(near.point, height)) {
-          continue;
-        }
-        const edge = segmentEdge[segment];
-        if (edge !== undefined) {
-          best = { body, edge, distance: near.distance };
+    this.showLines();
+    const bodies = this.bodiesAt(x, y, EDGE_PICK_PX);
+    const lines: { body: Drawn; key: string; edge: number; point: Vector3; distance: number }[] = [];
+    for (const { key, drawn } of bodies) {
+      for (const { lines: drawnLines, segmentEdge } of [drawn.sharp, drawn.smooth]) {
+        if (!drawnLines.visible) continue;
+        const points = drawnLines.geometry.getAttribute('position');
+        for (let segment = 0; segment < segmentEdge.length; segment += 1) {
+          a.fromBufferAttribute(points, 2 * segment).applyMatrix4(drawn.group.matrixWorld);
+          b.fromBufferAttribute(points, 2 * segment + 1).applyMatrix4(drawn.group.matrixWorld);
+          const near = this.nearLine([x, y], a, b, [width, height]);
+          if (near) lines.push({ body: drawn, key, edge: segmentEdge[segment]!, ...near });
         }
       }
     }
+    // The nearest first: what covers a line is looked for until one shows.
+    lines.sort((one, other) => one.distance - other.distance);
+    const best = lines.find(({ point }) => !(this.section && hides(this.section, point)) && !this.covered(point, height, bodies));
     if (!best) {
       return face;
     }
-    const { edgeFaces } = this.bodies.get(best.body)!.parsed;
-    return { body: best.body, faces: [edgeFaces[2 * best.edge]!, edgeFaces[2 * best.edge + 1]!] };
+    const { edgeFaces } = best.body.parsed;
+    return { body: best.key, faces: [edgeFaces[2 * best.edge]!, edgeFaces[2 * best.edge + 1]!] };
   }
 
-  /** The point of the line from `a` to `b` next to the point `x`, `y` of the canvas, when it is within a few pixels of it on the screen. */
-  private nearLine(x: number, y: number, a: Vector3, b: Vector3): { point: Vector3; distance: number } | null {
-    const { clientWidth, clientHeight } = this.renderer.domElement;
+  /**
+   * The point of the line from `a` to `b` next to the point `x`, `y` of the
+   * canvas, when it is within a few pixels of it on the screen. `size` is the
+   * canvas's: to ask the page for it at every line would take most of a click.
+   */
+  private nearLine([x, y]: Px, a: Vector3, b: Vector3, [width, height]: Px): { point: Vector3; distance: number } | null {
     const onScreen = (v: Vector3): [number, number, number] => {
       const p = v.clone().project(this.camera);
-      return [((p.x + 1) / 2) * clientWidth, ((1 - p.y) / 2) * clientHeight, p.z];
+      return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height, p.z];
     };
     const [ax, ay, az] = onScreen(a);
     const [bx, by, bz] = onScreen(b);
@@ -1021,11 +1074,11 @@ export class ViewportScene {
   }
 
   /**
-   * Whether a face the section does not hide, or a filled cut, lies in front of `point`. An
+   * Whether a face of `bodies` the section does not hide, or a filled cut, lies in front of `point`. An
    * edge lies on its own faces, so a face counts only when it is nearer by
    * more than about a pixel and a half: a thin wall's far edge stays hidden.
    */
-  private covered(point: Vector3, height: number): boolean {
+  private covered(point: Vector3, height: number, bodies: NearBody[]): boolean {
     const eye = this.camera.position;
     const towards = point.clone().sub(eye);
     const depth = towards.length();
@@ -1033,12 +1086,7 @@ export class ViewportScene {
     if (this.behindCut(point, 1.5 * pixel)) {
       return true;
     }
-    this.raycaster.set(eye, towards.normalize());
-    const meshes = this.shown().map(([, d]) => d.mesh);
-    const nearest = this.raycaster
-      .intersectObjects(meshes, false)
-      .find((hit) => !this.section || !hides(this.section, hit.point));
-    return nearest !== undefined && nearest.distance < depth - 1.5 * pixel;
+    return this.faceOn(bodies, eye, towards.normalize(), depth - 1.5 * pixel) !== null;
   }
 
   /** The plane or the axis of a face where its body is drawn, or `null` for one that has neither. */
@@ -1202,9 +1250,18 @@ export class ViewportScene {
     if (!parsed) {
       return [];
     }
-    const spots = 'face' in place ? faceSpots(parsed, place.face.face) : edgeSpots(parsed, place.edge.a, place.edge.b);
     const face = 'face' in place ? place.face.face : null;
+    const spots = 'face' in place ? this.faceSpotsOf(parsed, place.face.face) : edgeSpots(parsed, place.edge.a, place.edge.b);
     return spots.map((spot) => ({ ...spot, ghost, body, face }));
+  }
+
+  /** The spots of a face, worked out once: each selection asks for those of every finding again. */
+  private faceSpotsOf(parsed: ParsedMesh, face: number): Spot[] {
+    const known = this.facesKnown.get(parsed) ?? new Map<number, Spot[]>();
+    this.facesKnown.set(parsed, known);
+    const spots = known.get(face) ?? faceSpots(parsed, face);
+    known.set(face, spots);
+    return spots;
   }
 
   /**
@@ -1395,22 +1452,15 @@ export class ViewportScene {
   }
 
   private draw(parsed: ParsedMesh): Drawn {
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(parsed.positions, 3));
-    geometry.setAttribute('normal', new BufferAttribute(parsed.normals, 3));
-    geometry.setIndex(new BufferAttribute(parsed.triangles, 1));
-    geometry.computeBoundingSphere();
-    const edges = (smooth: boolean): DrawnEdges => {
-      const { points, edges: segmentEdge } = edgeLines(parsed, smooth);
-      const lines = new BufferGeometry();
-      lines.setAttribute('position', new BufferAttribute(points, 3));
-      return { lines: new LineSegments(lines, this.edges), segmentEdge };
-    };
-    const [sharp, smooth] = [edges(false), edges(true)];
+    const shape = this.shapes.take(parsed);
+    const edges = ({ geometry, segmentEdge, reach }: ShapeEdges): DrawnEdges => ({ lines: new LineSegments(geometry, this.edges), segmentEdge, reach, wanted: true });
+    const [sharp, smooth] = [edges(shape.sharp), edges(shape.smooth)];
     smooth.lines.renderOrder = LIGHTER_ORDER;
     const group = new Group();
-    const mesh = new Mesh(geometry, this.faces);
+    const mesh = new Mesh(shape.faces, this.faces);
     group.add(mesh, sharp.lines, smooth.lines);
+    // They stand where the group does, so no frame works their places out.
+    for (const object of group.children) object.matrixAutoUpdate = false;
     return { group, mesh, sharp, smooth, parsed, pose: null, waiting: false, standard: false };
   }
 
@@ -1729,13 +1779,7 @@ export class ViewportScene {
     if (bodies.length === 0) {
       return null;
     }
-    const drawn = new Map(
-      [...this.bodies.values()].map(({ parsed, mesh, sharp, smooth }) => [
-        parsed,
-        { faces: mesh.geometry, sharp: sharp.lines.geometry, smooth: smooth.lines.geometry },
-      ]),
-    );
-    const { scene, camera, dispose } = pictureScene(bodies, this.colors, drawn);
+    const { scene, camera, dispose } = pictureScene(bodies, this.colors, this.shapes.all);
     const target = pictureTarget();
     try {
       this.renderer.setRenderTarget(target);
@@ -1770,6 +1814,20 @@ export class ViewportScene {
     for (const follow of this.followers) follow();
   }
 
+  /** Draws the lines of each body only where they are large enough on the screen to be seen as lines. */
+  private showLines(): void {
+    this.camera.updateMatrixWorld();
+    const pixel = pixelAt(this.renderer.domElement.clientHeight, this.camera.fov);
+    const middle = new Vector3();
+    for (const { group, mesh, sharp, smooth } of this.bodies.values()) {
+      const { center, radius } = mesh.geometry.boundingSphere!;
+      // One pixel, in mm, where the body is nearest: it may reach past the camera.
+      const mm = pixel * Math.max(middle.copy(center).applyMatrix4(group.matrixWorld).distanceTo(this.camera.position) - radius, 0);
+      sharp.lines.visible = sharp.wanted && sharp.reach >= LEAST_SHARP_PX * mm;
+      smooth.lines.visible = smooth.wanted && smooth.reach >= LEAST_SMOOTH_PX * mm;
+    }
+  }
+
   private requestRender(): void {
     if (this.frame !== 0) {
       return;
@@ -1777,6 +1835,7 @@ export class ViewportScene {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.cutNow();
+      this.showLines();
       this.renderer.render(this.scene, this.camera);
       this.drew();
     });

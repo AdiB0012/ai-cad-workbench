@@ -16,6 +16,7 @@
 //! call takes none, so no model can pick one (AD-04).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use acw_core::fits::FitPoint;
 use acw_core::prints::{self, FitReport, PrintRecord, Told};
@@ -61,7 +62,7 @@ pub fn fit_confirmed(model: &ProjectState, record: &PrintRecord, points: &[FitPo
 
 /// The rebuild request of `part` as `model` has it now, with its holes,
 /// seats and joints.
-fn built(model: &ProjectState, part: &str) -> Result<Build, ToolError> {
+fn built(model: &ProjectState, part: &str) -> Result<Arc<Build>, ToolError> {
     let invalid = |message: String| ToolError::invalid("part", message).in_part(part);
     match part_build(model, part, &model.params().evaluate()) {
         Ok(Some(build)) => Ok(build),
@@ -98,11 +99,11 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
         err.field = Some("record".into());
         err
     })?;
-    let now = acw_core::rebuild::version(&build.request);
+    let now = build.version();
     let shown: Vec<FitPoint> = build
         .points
         .iter()
-        .filter(|point| record.shows(point, &now))
+        .filter(|point| record.shows(point, now))
         .cloned()
         .collect();
 
@@ -118,7 +119,7 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
             ));
         }
         // The whole part's word: only where no feature could give it.
-        if record.is_outdated(Some(&now)) {
+        if record.is_outdated(Some(now)) {
             return Err(refuse(format!(
                 "part {part:?} has changed since print {id}, so the print does not show how it \
                  fits now"
@@ -218,7 +219,7 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
     };
     reported.fit = Some(report);
     measure.confirmed =
-        !record.is_outdated(Some(&now)) && fit_confirmed(model, &reported, &build.points);
+        !record.is_outdated(Some(now)) && fit_confirmed(model, &reported, &build.points);
     let mut outcome = Outcome::measured(&measure);
     let change = ChangeSet::default().add_print(id, reported);
     outcome.change = serde_json::to_value(&change).ok();
@@ -316,7 +317,7 @@ pub fn correction(
     let told = prints::told(
         model,
         part,
-        &acw_core::rebuild::version(&build.request),
+        build.version(),
         &build.points,
         &target.printer.id,
         target.material.fit_key(),
@@ -505,20 +506,25 @@ fn all_waiting(model: &ProjectState, part: &str) -> Vec<Waits> {
     let (Ok(build), Some((_, Ok(target)))) = (built(model, part), made_for(model, part)) else {
         return Vec::new();
     };
-    let version = acw_core::rebuild::version(&build.request);
     let (printer, material) = (&target.printer.id, target.material.fit_key());
-    let said: BTreeMap<String, (u64, Verdict)> =
-        prints::told(model, part, &version, &build.points, printer, material)
-            .into_iter()
-            .map(|told| (told.point.feature.clone(), (told.record, told.fit.fit)))
-            .collect();
+    let said: BTreeMap<String, (u64, Verdict)> = prints::told(
+        model,
+        part,
+        build.version(),
+        &build.points,
+        printer,
+        material,
+    )
+    .into_iter()
+    .map(|told| (told.point.feature.clone(), (told.record, told.fit.fit)))
+    .collect();
     build
         .points
-        .into_iter()
+        .iter()
         .filter(|point| point.waits_for_mm.is_some())
         .map(|point| Waits {
             said: said.get(&point.feature).copied(),
-            point,
+            point: point.clone(),
         })
         .collect()
 }
@@ -540,8 +546,9 @@ pub(crate) fn waits_now(before: &ProjectState, after: &ProjectState, part: &str)
     if waiting.is_empty() {
         return Vec::new();
     }
-    let was = built(before, part).map_or_else(|_| Vec::new(), |build| build.points);
-    let held = |feature: &str| was.iter().any(|p| p.feature == feature && p.own);
+    let was = built(before, part).ok();
+    let was = was.iter().flat_map(|build| &build.points);
+    let held = |feature: &str| was.clone().any(|p| p.feature == feature && p.own);
     waiting
         .iter()
         .filter(|waits| held(&waits.point.feature))

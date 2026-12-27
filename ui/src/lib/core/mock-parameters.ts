@@ -93,12 +93,16 @@ export const NO_USERS: Users = { features: [], parameters: [], elements: [], int
 /** The names in a parameter's expression. */
 const namesOf = (p: ParameterView) => namesIn({ expr: p.expression });
 
+/** The features that use a parameter, each with the names it uses. */
+const usingFeatures = (parts: PartView[]) =>
+  parts.flatMap((p) => p.features.map((f) => ({ at: `${p.id}/${f.id}`, names: namesIn(f.inputs) }))).filter(({ names }) => names.length > 0);
+
 /** What uses parameter `name` itself. */
-function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized): Users {
+function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized, features = usingFeatures(parts)): Users {
   const using = (all: Record<string, { input: InputValue }>) =>
     Object.keys(all).filter((id) => namesIn(all[id]!.input).includes(name)).sort();
   return {
-    features: parts.flatMap((p) => p.features.filter((f) => namesIn(f.inputs).includes(name)).map((f) => `${p.id}/${f.id}`)),
+    features: features.filter(({ names }) => names.includes(name)).map(({ at }) => at),
     parameters: parameters.filter((p) => namesOf(p).includes(name)).map((p) => p.name),
     elements: using(layout.skeleton),
     interfaces: using(layout.interfaces ?? {}),
@@ -108,9 +112,10 @@ function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized)
 
 /** The model with each feature's sizes and each parameter's users, as the core's slices carry them. */
 export function withSizes(model: Sized): Pick<Sized, 'parts' | 'parameters'> {
+  const features = usingFeatures(model.parts);
   return {
     parts: model.parts.map((p) => ({ ...p, features: p.features.map((f) => ({ ...f, sizes: mockSizes(f) })) })),
-    parameters: model.parameters.map((p) => ({ ...p, used_by: usersOf(p.name, model) })),
+    parameters: model.parameters.map((p) => ({ ...p, used_by: usersOf(p.name, model, features) })),
   };
 }
 

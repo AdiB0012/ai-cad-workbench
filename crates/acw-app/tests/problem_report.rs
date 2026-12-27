@@ -136,7 +136,7 @@ fn a_crash_of_the_worker_and_one_of_the_app_are_in_one_report() {
     spec.call_limit = Duration::from_secs(180);
     let bench = app.state::<Bench>();
     // The app's own wiring (geometry::start).
-    let (supervisor, make) = acw_app::geometry::session(spec, bench.worker_halt());
+    let (supervisor, make) = acw_app::geometry::session(spec, 1, bench.worker_halt());
     let problems = app.state::<Shell>().problems.clone();
     supervisor.on_failure(move |err, said| problems.worker_failed(err, said));
     app.state::<Reports>().set_worker(supervisor);

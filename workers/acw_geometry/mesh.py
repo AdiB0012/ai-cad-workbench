@@ -303,11 +303,8 @@ def write_file(data: bytes, folder: Path, suffix: str) -> str:
         _swept.add(folder)
     handle = hashlib.sha256(data).hexdigest()
     target = folder / f"{handle}{suffix}"
-    try:
-        if target.stat().st_size == len(data):
-            return handle
-    except FileNotFoundError:
-        pass
+    if _is_there(target, len(data)):
+        return handle
     fd, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
     try:
         with os.fdopen(fd, "wb") as out:
@@ -315,8 +312,22 @@ def write_file(data: bytes, folder: Path, suffix: str) -> str:
             out.flush()
             os.fsync(out.fileno())
         os.chmod(temporary, FILE_MODE)
-        os.replace(temporary, target)
+        try:
+            os.replace(temporary, target)
+        except PermissionError:
+            # Windows refuses it while another worker does the same for the
+            # same bytes, as for a screw that several parts have (AD-12).
+            if not _is_there(target, len(data)):
+                raise
+            Path(temporary).unlink(missing_ok=True)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
     return handle
+
+
+def _is_there(file: Path, size: int) -> bool:
+    try:
+        return file.stat().st_size == size
+    except FileNotFoundError:
+        return False
