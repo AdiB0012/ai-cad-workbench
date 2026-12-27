@@ -133,6 +133,7 @@ IGNORED = {
     "problem_report": "kernel",
     "shopping": "kernel",
     "build_plates": "kernel",
+    "print_test_piece": "kernel",
     "print_time": "slicer",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
@@ -237,9 +238,9 @@ LAYERS: tuple[Layer, ...] = (
     # parts of their own, since the reference project's parts wait on ACW-14.
     Layer(
         "feedback",
-        "The Print feedback flow of spec section 2, with one round of fit feedback (UC-09, F-904)",
+        "The Print feedback flow of spec section 2, with one round of fit feedback (UC-09, F-904), and a test piece of a bearing's seat and of a joint (F-513)",
         COMMIT,
-        rust=("feedback",),
+        rust=("feedback", "print_test_piece"),
     ),
     Layer(
         "secrets",

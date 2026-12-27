@@ -232,7 +232,12 @@ fn not_shown(points: &[FitPoint], record: &PrintRecord, feature: &str, id: u64) 
     match points.iter().find(|p| p.feature == feature) {
         Some(_) if record.test_piece && !record.drawn_mm.contains_key(feature) => format!(
             "print {id} is a test piece of {}, and {feature} is not on it",
-            record.drawn_mm.keys().cloned().collect::<Vec<_>>().join(", ")
+            record
+                .drawn_mm
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
         Some(_) if !record.drawn_mm.contains_key(feature) => format!(
             "print {id} is of another version of the part and holds no size for {feature}: \

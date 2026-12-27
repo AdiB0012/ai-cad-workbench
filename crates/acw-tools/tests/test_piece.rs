@@ -203,8 +203,16 @@ fn project() -> (CommandPath, Worker) {
     ok(&mut path, "set_target", target);
     slab(&mut path, "mount");
     for (id, at, how) in [
-        ("seat", [30, 20], json!({ "kind": "bearing_seat", "size": "608" })),
-        ("vent", [10, 30], json!({ "kind": "plain", "diameter_mm": 5 })),
+        (
+            "seat",
+            [30, 20],
+            json!({ "kind": "bearing_seat", "size": "608" }),
+        ),
+        (
+            "vent",
+            [10, 30],
+            json!({ "kind": "plain", "diameter_mm": 5 }),
+        ),
     ] {
         let mut input = json!({ "part": "mount", "id": id, "intent": "Why",
                                 "on": { "face": "body.end" }, "at": [{ "id": "a", "at_mm": at }] });
@@ -303,6 +311,7 @@ fn both_sides_of_a_joint_go_onto_one_plate() {
     assert_eq!(points, ["b", "b"], "the same place on both sides");
     let at = |i: usize| -> [f64; 2] {
         let piece = &asks.written[0]["parts"][i]["pieces"][0];
+        assert_eq!(piece["turn_deg"], 0, "a block lies as its part does");
         serde_json::from_value(piece["center_mm"].clone()).unwrap()
     };
     let (a, b) = (at(0), at(1));
@@ -353,11 +362,13 @@ fn the_user_picks_the_other_side() {
 #[test]
 fn what_shows_no_fit_is_refused() {
     let (mut path, worker) = project();
-    let refuse =
-        |path: &mut CommandPath, input: Value| refused(path, "export_test_piece", input);
+    let refuse = |path: &mut CommandPath, input: Value| refused(path, "export_test_piece", input);
     let (field, message) = refuse(&mut path, of("mount", "body"));
     assert_eq!(field, "feature");
-    assert!(message.starts_with("nothing of body shows a fit"), "{message}");
+    assert!(
+        message.starts_with("nothing of body shows a fit"),
+        "{message}"
+    );
     assert_eq!(refuse(&mut path, of("mount", "no_such")).0, "feature");
     assert_eq!(refuse(&mut path, of("nobody", "seat")).0, "part");
     assert!(worker.0.lock().unwrap().cut.is_empty());
@@ -368,11 +379,7 @@ fn what_shows_no_fit_is_refused() {
 #[test]
 fn a_side_of_another_material_is_left_out() {
     let (mut path, _) = project();
-    ok(
-        &mut path,
-        "delete_part",
-        json!({ "part": "hook_arm" }),
-    );
+    ok(&mut path, "delete_part", json!({ "part": "hook_arm" }));
     let petg = json!({ "part": "arm", "material": "petg" });
     ok(&mut path, "set_target", petg);
     let file = ok(&mut path, "export_test_piece", of("mount", "hinge"));

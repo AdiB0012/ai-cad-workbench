@@ -5,7 +5,7 @@ import { historyRows, open } from './app';
 // printed before the whole part. The mocked core finds what goes onto the
 // plate as crates/acw-tools/src/test_piece.rs does; cutting the block and
 // the way from the print to the correction have tests of their own
-// (workers/tests/test_cutout.py, crates/acw-app/tests/test_piece.rs).
+// (workers/tests/test_cutout.py, crates/acw-app/tests/print_test_piece.rs).
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const prints = (page: Page) => panel(page).getByRole('region', { name: 'Prints' });

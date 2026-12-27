@@ -284,17 +284,35 @@ mod tests {
                 ],
             ),
         ]);
-        assert_eq!(of(&state, "base", "rail_1"), [at("cover", "cut"), at("base", "own")]);
+        assert_eq!(
+            of(&state, "base", "rail_1"),
+            [at("cover", "cut"), at("base", "own")]
+        );
         // And from the slot back to its rails.
-        assert_eq!(of(&state, "cover", "cut"), [at("base", "rail_1"), at("cover", "other_rail")]);
+        assert_eq!(
+            of(&state, "cover", "cut"),
+            [at("base", "rail_1"), at("cover", "other_rail")]
+        );
         assert_eq!(of(&state, "cover", "gone"), []);
     }
 
     #[test]
     fn a_joint_the_app_made_knows_its_other_side_and_its_pin() {
         let state = model(&[
-            ("nose", vec![pin("j1_holes_a", "hole", "3 mm"), pin("j2_holes_a", "hole", "3 mm")]),
-            ("tub", vec![pin("j1_holes_b", "hole", "3 mm"), pin("dowel", "pin", "3 mm")]),
+            (
+                "nose",
+                vec![
+                    pin("j1_holes_a", "hole", "3 mm"),
+                    pin("j2_holes_a", "hole", "3 mm"),
+                ],
+            ),
+            (
+                "tub",
+                vec![
+                    pin("j1_holes_b", "hole", "3 mm"),
+                    pin("dowel", "pin", "3 mm"),
+                ],
+            ),
             ("j1_pin", vec![]),
         ]);
         // The hole of the same joint first, then the pins it might take.
@@ -302,7 +320,10 @@ mod tests {
             of(&state, "nose", "j1_holes_a"),
             [at("tub", "j1_holes_b"), at("tub", "dowel")]
         );
-        assert_eq!(holder(&state, &Side::new("nose", "j1_holes_a")).as_deref(), Some("j1_pin"));
+        assert_eq!(
+            holder(&state, &Side::new("nose", "j1_holes_a")).as_deref(),
+            Some("j1_pin")
+        );
         assert_eq!(holder(&state, &Side::new("nose", "j2_holes_a")), None);
         assert_eq!(holder(&state, &Side::new("tub", "dowel")), None);
     }
@@ -311,7 +332,10 @@ mod tests {
     fn the_places_of_a_joint_keep_their_numbers() {
         assert_eq!(other_name("lid_tail_2").as_deref(), Some("lid_slot_2"));
         assert_eq!(other_name("lid_slot_12").as_deref(), Some("lid_tail_12"));
-        assert_eq!(other_name("halves_slot_b3").as_deref(), Some("halves_slot_a3"));
+        assert_eq!(
+            other_name("halves_slot_b3").as_deref(),
+            Some("halves_slot_a3")
+        );
         assert_eq!(other_name("a_cone_holes").as_deref(), Some("a_cones"));
         assert_eq!(other_name("plug_socket").as_deref(), Some("plug_plug"));
         assert_eq!(other_name("socket"), None);

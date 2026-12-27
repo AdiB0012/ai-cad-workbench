@@ -40,12 +40,7 @@ impl SideRef {
 }
 
 /// The hole, seat or joint of a call, as the model names it.
-pub(crate) fn asked(
-    part: &Id,
-    feature: &Id,
-    point: Option<&Id>,
-    with: Option<&SideRef>,
-) -> Asked {
+pub(crate) fn asked(part: &Id, feature: &Id, point: Option<&Id>, with: Option<&SideRef>) -> Asked {
     Asked {
         side: Side::new(part.as_str(), feature.as_str()),
         point: point.map(|point| point.as_str().to_string()),

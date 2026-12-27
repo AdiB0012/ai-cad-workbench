@@ -3,17 +3,17 @@
 //! pieces").
 //!
 //! The worker cuts a block out of the part and says how large it is and
-//! whether it hangs over, as it does of a whole part. The packer lays the
-//! blocks beside each other, and `export_plate` writes them as it writes a
-//! build plate. A block is kept under what it is cut from, so asking again
-//! costs nothing.
+//! whether it hangs over, as it does of a whole part. The blocks lie beside
+//! each other, each as it lies in its part, and `export_plate` writes them as
+//! it writes a build plate. A block is kept under what it is cut from, so
+//! asking again costs nothing.
 
 use acw_checks::{Check, Status};
 use acw_core::rebuild::{lies, sha256_hex, version};
 use acw_core::test_piece::{self, Side};
 use acw_core::{ProjectState, display};
 use acw_print::Target;
-use acw_print::packing::Piece as Laid;
+use acw_print::packing::{APART_MM, Lying, Piece as Laid};
 use serde_json::{Value, json};
 
 use super::aside::Question;
@@ -43,9 +43,8 @@ pub struct Block {
     /// The worker's result for it, as of a part: its bodies with their
     /// meshes.
     pub built: Value,
-    /// Its middle, from the corner of the plate, and whether it is turned.
+    /// Its middle, from the corner of the plate.
     pub center_mm: [f64; 2],
-    pub turned: bool,
 }
 
 /// A test piece as its parts are now.
@@ -91,7 +90,10 @@ impl Gate {
         let mut blocks = Vec::new();
         let mut parts = Vec::new();
         let mut cut_from = Vec::new();
-        let sides = trial.sides.iter().map(|side| (side.part.as_str(), Some(side)));
+        let sides = trial
+            .sides
+            .iter()
+            .map(|side| (side.part.as_str(), Some(side)));
         let whole = trial.holder.iter().map(|part| (part.as_str(), None));
         for (part, side) in sides.chain(whole) {
             let request = self.wanted(state, part)?;
@@ -116,7 +118,6 @@ impl Gate {
                 supports: cut.supports,
                 built: cut.built,
                 center_mm: [0.0; 2],
-                turned: false,
             });
             parts.push(asks);
         }
@@ -284,15 +285,13 @@ impl Gate {
                 .collect(),
         });
         if let Some(other) = &piece.trial.left_out {
-            outcome.warnings.push(
-                Warning::new(LEFT_OUT)
-                    .in_part(&other.part)
-                    .saying(format!(
-                        "the other side, {} of part {:?}, is made for another printer or \
+            outcome
+                .warnings
+                .push(Warning::new(LEFT_OUT).in_part(&other.part).saying(format!(
+                    "the other side, {} of part {:?}, is made for another printer or \
                          material: print a test piece of it too",
-                        other.feature, other.part
-                    )),
-            );
+                    other.feature, other.part
+                )));
         }
         let mut parts: Vec<String> = piece.blocks.iter().map(|b| b.part.clone()).collect();
         parts.dedup();
@@ -350,28 +349,37 @@ impl Gate {
     }
 }
 
-/// Lays the blocks out beside each other on a plate of `target`.
+/// Lays the blocks out in a row in the middle of a plate of `target`, or
+/// from its corner on where the middle leaves one no place. None is turned:
+/// a printer is not equally exact along X and along Y, so a turned hole
+/// would not fit as the part's does.
 fn lay(target: &Target, blocks: &mut [Block]) -> Result<(), ToolError> {
     let usable = &target.printer.usable;
-    let pieces: Vec<Laid> = blocks
+    let length = blocks.iter().map(|b| b.size_mm[0] + APART_MM).sum::<f64>() - APART_MM;
+    let row = |from: f64, y: f64| {
+        let mut others: Vec<Lying> = Vec::new();
+        let mut from = from;
+        for block in &*blocks {
+            let [length, width, _] = block.size_mm;
+            let piece = Laid {
+                size_mm: [length, width],
+                supports: block.supports,
+            };
+            let center_mm = usable.nearest_free(&piece, &others, [from + length / 2.0, y])?;
+            others.push(Lying { piece, center_mm });
+            from += length + APART_MM;
+        }
+        Some(others)
+    };
+    let tall = blocks
         .iter()
-        .map(|block| Laid {
-            size_mm: [block.size_mm[0], block.size_mm[1]],
-            supports: block.supports,
-        })
-        .collect();
-    let packed = usable.pack(&pieces);
-    let tall = blocks.iter().any(|b| usable.fit(b.size_mm).excess_mm[2] > 0.0);
-    let [plate] = packed.plates.as_slice() else {
+        .any(|b| usable.fit(b.size_mm).excess_mm[2] > 0.0);
+    let laid = row((usable.x_mm - length) / 2.0, usable.y_mm / 2.0).or_else(|| row(0.0, 0.0));
+    let Some(laid) = laid.filter(|_| !tall) else {
         return Err(too_large(blocks));
     };
-    if tall || !packed.left.is_empty() {
-        return Err(too_large(blocks));
-    }
-    for spot in plate {
-        let block = &mut blocks[spot.piece];
-        block.center_mm = spot.center_mm;
-        block.turned = spot.turned;
+    for (block, laid) in blocks.iter_mut().zip(laid) {
+        block.center_mm = laid.center_mm;
     }
     Ok(())
 }
@@ -403,7 +411,7 @@ fn file_request(
             part["name"] = json!(called(state, &block.part, block.feature.as_deref()));
             part["pieces"] = json!([{
                 "center_mm": usable.in_slicer(block.center_mm),
-                "turn_deg": if block.turned { 90 } else { 0 },
+                "turn_deg": 0,
             }]);
             part
         })

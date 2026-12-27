@@ -21,9 +21,7 @@ use crate::error::ToolError;
 use crate::print_record::Print;
 use crate::target::made_for;
 use crate::tools::record_print::{Note, PrintResult};
-use crate::tools::record_test_piece::{
-    RecordTestPieceInput, TestPieceRecord, TestPieceRecorded,
-};
+use crate::tools::record_test_piece::{RecordTestPieceInput, TestPieceRecord, TestPieceRecorded};
 
 /// What a test piece is asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,15 +74,17 @@ pub fn trial(model: &ProjectState, asked: &Asked) -> Result<Trial, ToolError> {
             let found = build.map(|build| build.points).unwrap_or_default();
             points.insert(side.part.clone(), found);
         }
-        let point = points[&side.part].iter().find(|p| p.feature == side.feature);
+        let point = points[&side.part]
+            .iter()
+            .find(|p| p.feature == side.feature);
         Ok(point.map(|point| Tried {
             part: side.part.clone(),
             point: point.clone(),
         }))
     };
-    let graph = model.part(&side.part).ok_or_else(|| {
-        ToolError::invalid("part", format!("there is no part {:?}", side.part))
-    })?;
+    let graph = model
+        .part(&side.part)
+        .ok_or_else(|| ToolError::invalid("part", format!("there is no part {:?}", side.part)))?;
     if feature(graph, &side.feature).is_none() {
         return Err(ToolError::invalid(
             "feature",
@@ -148,10 +148,7 @@ pub fn trial(model: &ProjectState, asked: &Asked) -> Result<Trial, ToolError> {
 }
 
 /// The feature `id` in a part's graph.
-pub(crate) fn feature<'a>(
-    graph: &'a serde_json::Value,
-    id: &str,
-) -> Option<&'a serde_json::Value> {
+pub(crate) fn feature<'a>(graph: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
     let features = graph.get("features")?.as_array()?;
     features.iter().find(|f| f["id"] == id)
 }
