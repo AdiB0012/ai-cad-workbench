@@ -192,7 +192,7 @@ pub struct Slices {
     /// The slicer that opens the user's parts, and what else could (F-509).
     pub slicer: SlicerView,
     /// How the last run of the app ended, when it crashed or was ended
-    /// from outside, until the user closes the notice (NF-16).
+    /// from outside, until the user closes the notice (F-121).
     pub last_run: Option<LastRun>,
     /// The projects opened last, for the start page and the project menu.
     pub recent: RecentView,
@@ -973,7 +973,7 @@ pub struct Workbench {
     /// tools (F-509).
     programs: Programs,
     /// The app's own logs: the open project's calls go there in outline
-    /// (NF-16).
+    /// (F-121).
     problems: Problems,
     /// How the last run ended, until the user closes the notice.
     last_run: Option<LastRun>,
@@ -1912,7 +1912,7 @@ impl Workbench {
         }
     }
 
-    /// The app's own logs, and what they say of its last run (NF-16).
+    /// The app's own logs, and what they say of its last run (F-121).
     pub fn set_problems(&mut self, problems: Problems) {
         self.last_run = problems.last_run();
         self.problems = problems;

@@ -1,5 +1,5 @@
 // What goes wrong in the window, kept in the app's error log for a problem
-// report (NF-16): every command the core refuses, and every bug of the
+// report (F-121): every command the core refuses, and every bug of the
 // window's own code. The core takes out what is private (NF-13), and it
 // never hears a command's arguments, which may hold a key or a message.
 import type { Core, Failure } from './core/types';

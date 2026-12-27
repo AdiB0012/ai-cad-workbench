@@ -51,7 +51,7 @@
 //! D-11). What a line of one means is `acw-agent`'s business.
 //!
 //! The [`logs`] are files in the app's own log folder: they have a size
-//! limit, and a mark there tells a run of the app that crashed (NF-16).
+//! limit, and a mark there tells a run of the app that crashed (F-121).
 
 pub mod chats;
 pub mod error;

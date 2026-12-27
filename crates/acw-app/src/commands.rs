@@ -124,7 +124,7 @@ pub struct Bench {
     /// workbench so a stop never waits for a tool call (F-209).
     control: Arc<Mutex<Option<Arc<TurnControl>>>>,
     /// The keychain and the file manager, kept apart from the workbench so
-    /// a problem report never waits for a command that hangs (NF-16).
+    /// a problem report never waits for a command that hangs (F-121).
     keychain: Arc<Mutex<Option<acw_net::Keychain>>>,
     programs: crate::outside::Programs,
     /// The timeline, kept apart so that reading it never waits for a
@@ -286,7 +286,7 @@ impl Bench {
         }
     }
 
-    /// The app's own logs (NF-16), before the window starts: its first
+    /// The app's own logs (F-121), before the window starts: its first
     /// snapshot says how the last run ended.
     pub fn set_problems(&self, problems: crate::problems::Problems) {
         let mut bench = self
@@ -1898,7 +1898,7 @@ pub async fn export_show(bench: State<'_, Bench>, file: String) -> Result<(), Fa
 }
 
 /// Keeps an error of the window in the app's error log, for a problem
-/// report (NF-16): one it shows, or a bug in its own code. It answers
+/// report (F-121): one it shows, or a bug in its own code. It answers
 /// nothing, since nothing is to be done about it.
 #[tauri::command(rename_all = "snake_case")]
 pub fn problem_note(shell: State<'_, Shell>, text: String) {
@@ -1906,7 +1906,7 @@ pub fn problem_note(shell: State<'_, Shell>, text: String) {
 }
 
 /// Makes a problem report and shows it to the window: nothing is saved, and
-/// nothing is sent (NF-16). It does not wait for a command that hangs.
+/// nothing is sent (F-121). It does not wait for a command that hangs.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn problem_report<R: Runtime>(
     app: AppHandle<R>,
@@ -1964,7 +1964,7 @@ pub async fn problem_report_show(
         .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
-/// Closes the notice on how the last run of the app ended (NF-16).
+/// Closes the notice on how the last run of the app ended (F-121).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn problem_dismiss<R: Runtime>(
     app: AppHandle<R>,
