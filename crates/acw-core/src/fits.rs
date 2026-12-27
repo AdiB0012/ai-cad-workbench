@@ -50,6 +50,9 @@ pub enum Fits {
         layer_mm: f64,
         /// The diameter of the target's nozzle.
         nozzle_mm: f64,
+        /// The thinnest wall that prints: the perimeters the material needs,
+        /// as wide as the target's nozzle lays them (F-504).
+        wall_mm: f64,
     },
     /// Why the part has no fit table to use, as the end of a sentence:
     /// such as "part \"plate\" has no manufacturing target".
@@ -72,14 +75,22 @@ impl Fits {
             ));
         };
         match read_table(value) {
-            Ok((printer, table, material)) => Self::Table {
-                target: name.to_string(),
-                printer,
-                table,
-                material: Box::new(material),
-                layer_mm: hole::sacrificial_mm(layer_height(value), nozzle(value)),
-                nozzle_mm: nozzle(value),
-            },
+            Ok((printer, table, material)) => {
+                let nozzle_mm = nozzle(value);
+                let line_mm = print_default(value, "line_width_mm").unwrap_or(nozzle_mm);
+                Self::Table {
+                    target: name.to_string(),
+                    printer,
+                    table,
+                    layer_mm: hole::sacrificial_mm(
+                        print_default(value, "layer_height_mm"),
+                        nozzle_mm,
+                    ),
+                    nozzle_mm,
+                    wall_mm: material.min_wall_mm(line_mm).unwrap_or(line_mm),
+                    material: Box::new(material),
+                }
+            }
             Err(reason) => Self::Missing(format!(
                 "target {name:?} in targets.lock breaks a rule ({reason}); set_target sets it again"
             )),
@@ -98,9 +109,9 @@ fn nozzle(target: &Value) -> f64 {
         .unwrap_or(USUAL_MM)
 }
 
-/// The layer height the target's printer profile holds for its nozzle. An
-/// imported printer's holds none.
-fn layer_height(target: &Value) -> Option<f64> {
+/// The print setting `name` that the target's printer profile holds for its
+/// nozzle, in mm. An imported printer's holds none.
+fn print_default(target: &Value, name: &str) -> Option<f64> {
     let number = |v: &Value, key: &str| v.get(key).and_then(Value::as_f64);
     let nozzle = nozzle(target);
     target
@@ -108,7 +119,7 @@ fn layer_height(target: &Value) -> Option<f64> {
         .as_array()?
         .iter()
         .find(|d| number(d, "nozzle_mm") == Some(nozzle))
-        .and_then(|d| number(d, "layer_height_mm"))
+        .and_then(|d| number(d, name))
         .filter(|mm| *mm > 0.0)
 }
 
@@ -204,6 +215,29 @@ pub struct ArmUse {
     /// The feature's id.
     pub feature: String,
     pub size: HookSize,
+}
+
+/// The tail of a wing in a sketch (F-101). One that the design gives no
+/// thickness is as thick as the thinnest wall the target prints, so another
+/// target moves it (F-805).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TailUse {
+    /// The sketch's id.
+    pub feature: String,
+    /// The wing's id in it.
+    pub wing: String,
+    pub thickness_mm: f64,
+    /// Whether the design gives the thickness.
+    pub given: bool,
+    /// The thinnest wall that prints; none for a part without a target.
+    pub wall_mm: Option<f64>,
+}
+
+impl TailUse {
+    /// The thinnest wall that prints, when the tail is thinner.
+    pub fn too_thin_for(&self) -> Option<f64> {
+        self.wall_mm.filter(|wall| self.thickness_mm < wall - 1e-9)
+    }
 }
 
 /// A hole, a seat or a joint of a part the user can report on once the part
@@ -444,8 +478,12 @@ fn sized(state: &ProjectState) -> Vec<(String, Vec<Sized>)> {
                     let thickness = vec![("thickness_mm", arm.size.thickness_mm)];
                     (arm.feature.clone(), thickness)
                 }))
+                .chain(built.tails.iter().filter(|tail| !tail.given).map(|tail| {
+                    let thickness = vec![("trailing_edge_mm", tail.thickness_mm)];
+                    (tail.feature.clone(), thickness)
+                }))
                 .collect();
-            // Holes and arms, back in the order of the features.
+            // All of them, back in the order of the features.
             let order: Vec<&str> = built
                 .request
                 .get("features")

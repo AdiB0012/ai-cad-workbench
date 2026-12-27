@@ -32,6 +32,8 @@
 //! - [`gear`]: spur gears and gear pairs (F-410), from a pitch and tooth
 //!   counts to the outline of the teeth, the centre distance and the slot a
 //!   motor mount needs.
+//! - [`airfoil`]: a wing profile by its NACA number (F-101), from the four
+//!   digits to the points its outline runs through.
 //! - [`slope`]: the ends of a lug, a glue tab and a dovetail that lean at 45
 //!   degrees, so that they print without support (F-504).
 //! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
@@ -59,6 +61,7 @@
 //! live in the library database (`acw-store`), which keeps their TOML;
 //! this crate checks what it means.
 
+pub mod airfoil;
 pub mod catalog;
 pub mod component;
 pub mod edit;

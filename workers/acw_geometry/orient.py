@@ -62,13 +62,12 @@ from typing import Any
 import numpy as np
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepGProp import BRepGProp
 from OCP.gp import gp_Pln, gp_Trsf
-from OCP.GProp import GProp_GProps
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face
 
 from acw_geometry.flat import plane_of
+from acw_geometry.freeform import area_of, volume_of
 from acw_geometry.naming import Names
 from acw_geometry.rebuild import SAME_FACING_RAD, Body, Replay, _angle
 from acw_geometry.roofs import Hang, needing_support, roofs_of
@@ -321,8 +320,7 @@ class _Surface:
 
 def _spread(face: TopoDS_Face) -> tuple[float, Vec, tuple[float, float, float, float, float, float]]:
     """The area of `face`, its middle and its second moments about it."""
-    props = GProp_GProps()
-    BRepGProp.SurfaceProperties_s(face, props)
+    props = area_of(face)
     at = props.CentreOfMass()
     # The kernel gives the tensor of inertia: about X it holds yy + zz, and
     # beside the diagonal it holds the products with their sign turned.
@@ -402,9 +400,7 @@ def orientations(state: Replay, limits: Unsupported, face: str | None = None) ->
         found.append(_measured(surface, up, None, seat, around, corner[2], limits))
     volume = 0.0
     for body in bodies:
-        props = GProp_GProps()
-        BRepGProp.VolumeProperties_s(body.shape, props)
-        volume += props.Mass()
+        volume += volume_of(body.shape).Mass()
     return {"orientations": found, "volume_mm3": _rounded(volume),
             "size_mm": [_rounded(side) for side in size]}
 

@@ -74,6 +74,7 @@ pub mod resolution;
 pub mod shape;
 pub mod shopping;
 pub mod skeleton;
+pub mod spline;
 pub mod standard;
 pub mod state;
 pub mod transaction;

@@ -80,6 +80,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.component import pieces
 from acw_geometry.errors import RebuildError
+from acw_geometry.freeform import volume_of
 from acw_geometry.kept import keys
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.mounting import SLACK_MM
@@ -435,9 +436,7 @@ def _built(op: BRepAlgoAPI_BooleanOperation, one: TopoDS_Shape,
 
 def _solid(shape: TopoDS_Shape) -> GProp_GProps:
     """The volume of `shape` and its middle."""
-    props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, props)
-    return props
+    return volume_of(shape)
 
 
 def _area(shape: TopoDS_Shape) -> float:
