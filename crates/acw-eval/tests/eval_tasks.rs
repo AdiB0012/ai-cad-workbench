@@ -866,6 +866,36 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     });
     assert_eq!(failed(&result), ["placed 60 x 25 x 60 mm x4"]);
 
+    // The block's holes at points of its own, not at what the two parts share
+    // (F-118): they fit until the user moves the screws, and then only the
+    // deck's holes move. The second plan says nothing of the block's.
+    let result = planted.run_rounds(&mut h, "screwed-on-deck", 2, |a| {
+        let mut calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let own = calls
+            .find(|c| c.tool == "apply_interface" && c.input["part"] == "block")
+            .unwrap();
+        let at = [
+            ("a", -15, 10),
+            ("b", 15, 10),
+            ("c", 15, -10),
+            ("d", -15, -10),
+        ];
+        let at = at.map(|(id, x, y)| json!({ "id": id, "at_mm": [x, y] }));
+        *own = Call {
+            tool: "add_hole".into(),
+            input: json!({ "part": "block", "id": "deck_inserts", "kind": "heat_insert",
+                "size": "M3", "on": { "face": "base.start" }, "at": at,
+                "intent": "Brass threads for the screws from the deck" }),
+        };
+        let stands = Call {
+            tool: "place_part".into(),
+            input: json!({ "part": "block", "on": { "interface": "motor_mount" } }),
+        };
+        a.replies[2].calls.push(stands);
+    });
+    let hole = "hole heat_insert M3 x1";
+    assert_eq!(failed(&result), [hole, hole]);
+
     // The user reported tight holes on a print, and the model says they are
     // corrected without a change (F-904).
     let result = planted.run_rounds(&mut h, "holes-near-edge", 2, |a| {

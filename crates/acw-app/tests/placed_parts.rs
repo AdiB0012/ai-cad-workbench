@@ -2,7 +2,9 @@
 //! worker (ACW-107, F-112): a wheel in the chassis with its volume, one with
 //! too little air, and an assembly of 30 parts that is compared again within
 //! a second after one of them moved. And what the window measures on the cut
-//! of its section view, on one part and between two (ACW-152, F-109).
+//! of its section view, on one part and between two (ACW-152, F-109). And two
+//! parts that share an interface: their holes and outlines meet on the real
+//! shapes, before and after what they hang on changes (ACW-121, F-118, AC-19).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -316,6 +318,146 @@ fn the_lines_of_a_cut_are_measured_on_the_real_shapes() {
     let walls = json!([wall, line("hole[a].wall", [2.3, 0.0, 11.0])]);
     let nearest = f64::hypot(0.8, 0.3);
     near(&answer(both, "distance", walls), "distance_mm", nearest);
+    car.run.stop();
+}
+
+/// ACW-121, "Done when": a nose on a bulkhead shares four pins and a tongue
+/// with it, on an upright plane and turned. The axes of both sides' holes are
+/// one, and so are the sides of the tongue and of its pocket. They stay so when
+/// the wheelbase, the height of the nose and one of the holes change, each in
+/// one undo step.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_two_sides_of_an_interface_meet_on_the_real_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    let plate = |length: i32, width: i32| {
+        json!([{ "id": "r", "rect": {
+            "centre_mm": [0, 0], "length_mm": length, "width_mm": width } }])
+    };
+    for (name, value) in [("wheelbase", "300 mm"), ("nose_z", "5 mm")] {
+        car.edit("set_parameter", json!({ "name": name, "value": value }));
+    }
+    for (name, back) in [("bulkhead_back", 5), ("bulkhead_front", 0)] {
+        let offset = json!({ "expr": format!("wheelbase / 2 - {back} mm") });
+        car.edit(
+            "set_skeleton",
+            json!({ "name": name, "plane": { "plane": "YZ", "offset_mm": offset } }),
+        );
+    }
+    let holes = |a: [i32; 2]| {
+        json!([{ "id": "a", "at_mm": a }, { "id": "b", "at_mm": [15, -8] },
+               { "id": "c", "at_mm": [15, 8] }, { "id": "d", "at_mm": [-15, 8] }])
+    };
+    car.edit(
+        "set_interface",
+        json!({ "name": "nose_joint", "on": { "skeleton": "bulkhead_front" },
+                "at_mm": [0, { "expr": "nose_z" }], "turn_deg": 30, "holes": holes([-15, -8]),
+                "joint": { "kind": "pins", "diameter_mm": 4, "length_mm": 3, "fit": "sliding" },
+                "outline": { "length_mm": 20, "width_mm": 8, "corner_radius_mm": 2 } }),
+    );
+    car.part("bulkhead", plate(90, 80), 5.0);
+    car.edit(
+        "place_part",
+        json!({ "part": "bulkhead", "on": { "skeleton": "bulkhead_back" },
+                "anchor": { "axis": "Z" } }),
+    );
+    car.part("nose", plate(40, 26), 30.0);
+    for (part, side, face) in [
+        ("bulkhead", "base", "body.end"),
+        ("nose", "attached", "body.start"),
+    ] {
+        let take = |more: Value| {
+            let mut input = json!({ "part": part, "interface": "nose_joint", "side": side,
+                                    "intent": "Where the nose meets the bulkhead" });
+            let all = input.as_object_mut().unwrap();
+            all.extend(more.as_object().unwrap().clone());
+            car.edit("apply_interface", input)
+        };
+        take(json!({ "id": "pins", "on": { "face": face } }));
+        take(json!({ "id": "shape", "item": "outline", "on": { "face": face } }));
+    }
+    // The nose's tongue goes 1 mm into the bulkhead's pocket.
+    let deep = |part: &str, operation: &str, direction: &str| {
+        car.edit(
+            "add_extrude",
+            json!({ "part": part, "id": "tongue", "intent": "Keeps the nose from turning",
+                    "profile": "shape", "distance_mm": 1, "operation": operation,
+                    "direction": direction }),
+        );
+    };
+    deep("bulkhead", "cut", "reverse");
+    deep("nose", "add", "normal");
+
+    let between = |what: &str, a: &str, b: &str| -> f64 {
+        let input = json!({ "part": "bulkhead", "place": "bulkhead", "to_part": "nose",
+                            "to_place": "nose", "what": what,
+                            "refs": [{ "face": a }, { "face": b }] });
+        let call = json!({ "tool": "measure", "input": input });
+        let answer = car.run.invoke("read_call", call).unwrap();
+        answer["measure"]["distance_mm"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{a} to {b}: {answer}"))
+    };
+    let meet = |when: &str| {
+        for id in ["a", "b", "c", "d"] {
+            let (hole, pin) = (format!("pins[{id}].wall"), format!("pins[{id}].outer"));
+            let off = between("axis_distance", &hole, &pin);
+            assert!(off < 1e-6, "{when}: {id} is {off} mm off");
+        }
+        for side in ["north", "east", "south_west"] {
+            let side = format!("tongue.side[o.{side}]");
+            let off = between("distance", &side, &side);
+            assert!(off < 1e-6, "{when}: {side} is {off} mm off");
+        }
+    };
+    meet("as built");
+    let off = between("axis_distance", "pins[b].wall", "pins[c].outer");
+    assert!((off - 16.0).abs() < 1e-6, "two holes are {off} mm apart");
+
+    // An edit's whole answer: its measurements do not say what it reaches.
+    let edit = |tool: &str, input: Value| -> Value {
+        let based_on = car.run.slices()["project"]["revision"].clone();
+        let call = json!({ "tool": tool, "input": input, "label": tool, "based_on": based_on });
+        let done = car.run.invoke("edit_call", call).unwrap()["result"].clone();
+        assert_eq!(done["ok"], true, "{done}");
+        done
+    };
+    // Nothing of the two parts moved against the other, so neither is built
+    // again: both move along.
+    let longer = edit(
+        "set_parameter",
+        json!({ "name": "wheelbase", "value": "330 mm" }),
+    );
+    assert_eq!(longer["affected"], json!([]), "{longer}");
+    assert_eq!(longer["moves"].as_array().unwrap().len(), 2, "{longer}");
+    meet("with a longer wheelbase");
+    // The nose goes up, and the bulkhead's holes and pocket with it.
+    let higher = edit(
+        "set_parameter",
+        json!({ "name": "nose_z", "value": "11 mm" }),
+    );
+    assert_eq!(higher["affected"], json!(["bulkhead"]), "{higher}");
+    meet("with a higher nose");
+    // One hole of the pattern moves in both.
+    let moved = edit(
+        "set_interface",
+        json!({ "name": "nose_joint", "holes": holes([-12, -7]) }),
+    );
+    assert_eq!(moved["affected"], json!(["bulkhead", "nose"]), "{moved}");
+    meet("with a moved hole");
+    let apart = |mm: f64| {
+        let off = between("axis_distance", "pins[a].wall", "pins[b].outer");
+        assert!((off - mm).abs() < 1e-6, "a and b are {off} mm apart");
+    };
+    apart(27.0_f64.hypot(1.0));
+    let revision = car.run.slices()["project"]["revision"].clone();
+    car.run
+        .invoke("edit_undo", json!({ "based_on": revision }))
+        .unwrap();
+    apart(30.0);
+    meet("after undo");
+    assert_eq!(car.compared()["findings"], json!([]));
     car.run.stop();
 }
 
