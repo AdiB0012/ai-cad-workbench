@@ -28,6 +28,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use acw_app::pool;
+use acw_print::Catalog;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use window::Run;
@@ -54,6 +55,7 @@ impl Car {
         let folder = tempfile::tempdir().unwrap();
         let car = folder.path().join("car");
         make(&car, parts);
+        pin(&car);
         let run = window::launch_with(folder.path(), None, workers, |_| {});
         let began = Instant::now();
         run.invoke("project_open", json!({ "folder": car.to_str().unwrap() }))
@@ -109,6 +111,21 @@ fn make(folder: &Path, parts: usize) {
         .args(["--parts", &parts.to_string()])
         .status();
     assert!(made.unwrap().success());
+}
+
+/// Makes the car in `folder` for the first printer and material of the app,
+/// as "Made for" pins them. So its print checks run too, on the worker beside
+/// those that rebuild, as they do for a user.
+fn pin(folder: &Path) {
+    let catalog = Catalog::builtin().unwrap();
+    let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+    let target = catalog.resolve(&selection).unwrap();
+    let name = target.name();
+    let lock = json!({ "schema_version": 1, "targets": { &name: target } });
+    std::fs::write(folder.join("targets.lock"), lock.to_string()).unwrap();
+    let project = folder.join("project.toml");
+    let text = std::fs::read_to_string(&project).unwrap();
+    std::fs::write(project, format!("{text}target = {name:?}\n")).unwrap();
 }
 
 #[test]

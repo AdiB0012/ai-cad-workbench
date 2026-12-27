@@ -19,15 +19,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 AT = "2026-12-27T12:00:00Z"
-# A project made for a P1S and PLA: the car takes its printer and material,
-# with the version of their data, from it.
-PRINTER = Path(__file__).parents[1] / "golden/gears/project"
 # The parts stand in rows from the front axle to the rear one, side by side
 # and above each other.
 ROWS, COLUMNS, LAYERS = 10, 5, 4
@@ -375,14 +371,14 @@ def write(folder: Path, count: int) -> None:
     intents += [record(f"skeleton.{name}", "A row of the car") for name in elements]
     save("skeleton.json", {"schema_version": 1, "elements": elements})
     save("assembly.json", {"schema_version": 1, "placements": places})
-    shutil.copyfile(PRINTER / "targets.lock", folder / "targets.lock")
+    save("targets.lock", {"schema_version": 1, "targets": {}})
     (folder / "prints.jsonl").write_text("", encoding="utf-8")
     (folder / "intent.jsonl").write_text("".join(f"{line}\n" for line in intents), encoding="utf-8")
     (folder / "params.toml").write_text(
         "schema_version = 1\n\n[parameters]\n" + "".join(f'{k} = "{v}"\n' for k, v in sorted(params.items())),
         encoding="utf-8")
     (folder / "project.toml").write_text(
-        'schema_version = 1\nname = "Big car"\nunits = "mm"\nscale = 1.0\ntarget = "p1s_pla"\n', encoding="utf-8")
+        'schema_version = 1\nname = "Big car"\nunits = "mm"\nscale = 1.0\n', encoding="utf-8")
 
 
 def main() -> None:
