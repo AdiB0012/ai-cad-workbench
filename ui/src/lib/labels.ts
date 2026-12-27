@@ -1,13 +1,15 @@
 // What the viewport writes on the model (F-109; docs/architecture.md,
 // "Labels"): the name of each picked face and edge, how much each size of a
-// waiting change grows or shrinks (F-205), and a sign at each open warning
-// and failure (F-504). The core decides all of it. This file only words it
+// waiting change grows or shrinks (F-205), a sign at each open warning and
+// failure (F-504), and the sizes of what is picked, for a click to change
+// them (F-107). The core decides all of it. This file only words it
 // and says at which faces of the bodies in view it stands. Names come from
 // the model and show as text (F-810).
 import { facesNamed, resultLabel, statusName } from './checks';
 import type { CheckName, CheckResult, PartChecks, SizeChange } from './core';
-import { t } from './i18n/index.svelte';
-import { featureName, partName } from './names.svelte';
+import { draggable, ownSizeName, ownSizeText, type OwnSize } from './edit/own-size';
+import { t, type MessageKey } from './i18n/index.svelte';
+import { featureName, fullName, partName } from './names.svelte';
 import type { LabelKind } from './viewport/label-places';
 import type { EdgeRef, FaceRef } from './viewport/measure';
 import type { EdgesBetween, FaceAt, LabelPlace } from './viewport/scene';
@@ -23,6 +25,8 @@ export interface ViewLabel {
   places: LabelPlace[];
   /** What a click on a sign does, and what it says of the findings. */
   sign?: { status: 'warn' | 'fail'; action: string; title: string };
+  /** The size a click opens, and whether an arrow at its face drags it. */
+  own?: { size: OwnSize; action: string; title: string; drags: boolean };
 }
 
 /** A picked face or edge, or all that a feature made, and where it shows. */
@@ -46,6 +50,26 @@ export function nameLabels(picked: readonly Named[]): ViewLabel[] {
     kind: 'name',
     text: nameOf(part, reference),
     places: [...faces.map((face) => ({ ghost: false, face })), ...edges.map((edge) => ({ ghost: false, edge }))],
+  }));
+}
+
+/** The action that opens a size where it stands. */
+export const ownAction = ({ feature, name }: OwnSize): string => `size.edit.${feature}.${name}`;
+
+/** What a click on a size does: the texts of its action and of its button. */
+export const ownTitle = (size: OwnSize): [MessageKey, Record<string, string>] => [
+  size.field === null ? 'size.why' : 'size.edit',
+  { what: ownSizeName(size), feature: fullName(size.part, size.feature), value: ownSizeText(size, size.value) },
+];
+
+/** Each of `sizes` at its faces among the bodies `stands`, the picked one first. */
+export function ownLabels(sizes: readonly OwnSize[], stands: Stand[]): ViewLabel[] {
+  return sizes.map((size) => ({
+    id: size.id,
+    kind: 'own',
+    text: ownSizeText(size, size.value),
+    places: facesNamed(stands, size.part, size.faces).map((face) => ({ ghost: false, face })),
+    own: { size, action: ownAction(size), title: t(...ownTitle(size)), drags: draggable(size) },
   }));
 }
 

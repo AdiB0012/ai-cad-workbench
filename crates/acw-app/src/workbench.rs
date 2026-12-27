@@ -70,6 +70,7 @@ use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_tools::geometry::{Aside, Question};
 use acw_tools::mass::Weight;
+use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
@@ -2998,6 +2999,21 @@ impl Workbench {
             at,
         };
         Ok(path.read(request, log).into())
+    }
+
+    /// The sizes of what `reference` names in `part` of the committed model,
+    /// at the faces of the mesh in view, for the user to change them there
+    /// (ACW-151; F-107, F-109). None without an open project.
+    pub fn model_sizes(&self, part: &str, reference: &Value) -> Vec<ModelSize> {
+        let Phase::Open(open) = &self.phase else {
+            return Vec::new();
+        };
+        let state = open.path.transactions().state();
+        let bodies = self.view.iter().find(|v| v.mesh.part == part);
+        let bodies = bodies.into_iter().flat_map(|v| &v.mesh.bodies);
+        let names = bodies.flat_map(|body| &body.faces).flatten();
+        let values = state.params().evaluate();
+        sizes_at(state, part, &values, reference, names.map(String::as_str))
     }
 
     /// An export tool the user picked, such as `export`, on the committed

@@ -1,10 +1,12 @@
-//! The sizes a change alters, and the faces each one acts at (F-109, F-205).
+//! The sizes of a part's features and the faces each one acts at, and those
+//! a change alters (F-109, F-205).
 //!
-//! The viewport writes "+3.00 mm" beside the face a new thickness moves. The
-//! core works out both: the numbers are those of the two rebuild requests,
-//! with every parameter, fit and strength rule already in them, so a new
-//! target says the same here as in the list of what it changed (F-805), and
-//! no number comes from the window (AD-04).
+//! The viewport writes "+3.00 mm" beside the face a new thickness moves, and
+//! "7.00 mm" there once the feature is picked (ACW-151). The core works out
+//! both: the numbers are those of the rebuild requests, with every
+//! parameter, fit and strength rule already in them, so a new target says
+//! the same here as in the list of what it changed (F-805), and no number
+//! comes from the window (AD-04).
 //!
 //! A size is a length or an angle that says how large something is or how
 //! far apart things stand. A position, a turn and a count are none.
@@ -179,7 +181,11 @@ pub fn sizes(
     (before, was): (&ProjectState, &Evaluation),
     (after, now): (&ProjectState, &Evaluation),
 ) -> Vec<Resized> {
-    let (Some(was), Some(now)) = (Side::of(before, part, was), Side::of(after, part, now)) else {
+    let sides = (
+        SizedPart::of(before, part, was),
+        SizedPart::of(after, part, now),
+    );
+    let (Some(was), Some(now)) = sides else {
         return Vec::new();
     };
     let mut changed = Vec::new();
@@ -188,8 +194,8 @@ pub fn sizes(
         let Some((_, old)) = old.filter(|(_, old)| old["type"] == feature["type"]) else {
             continue;
         };
-        let measured = now.sizes(id, feature);
-        let earlier = was.sizes(id, old);
+        let measured = now.measured(id, feature);
+        let earlier = was.measured(id, old);
         changed.extend(measured.into_iter().filter_map(|size| {
             let was = earlier.iter().find(|e| e.size == size.size)?.now;
             ((size.now - was).abs() >= SHOWN).then_some(Resized { was, ..size })
@@ -198,16 +204,18 @@ pub fn sizes(
     changed
 }
 
-/// One side of the change: the part's features as the rebuild gets them, and
+/// A part as one model builds it: its features as the rebuild gets them, and
 /// as the file holds them, for the shapes and outlines the core draws itself.
-struct Side<'a> {
+pub struct SizedPart<'a> {
     features: Vec<(String, Value)>,
     graph: PartGraph,
     values: &'a Evaluation,
 }
 
-impl<'a> Side<'a> {
-    fn of(state: &ProjectState, part: &str, values: &'a Evaluation) -> Option<Self> {
+impl<'a> SizedPart<'a> {
+    /// `None` for a part the model does not have, or whose graph the core
+    /// refuses.
+    pub fn of(state: &ProjectState, part: &str, values: &'a Evaluation) -> Option<Self> {
         let request = part_build(state, part, values).ok()??.request;
         let features = request.get("features")?.as_array()?;
         let named = |f: &Value| Some((f.get("id")?.as_str()?.to_string(), f.clone()));
@@ -218,8 +226,57 @@ impl<'a> Side<'a> {
         })
     }
 
-    /// The sizes of feature `id`, each with `was` the same as `now`.
-    fn sizes(&self, id: &str, feature: &Value) -> Vec<Resized> {
+    /// Feature `id` as the rebuild request holds it. `None` for one that is
+    /// not built, such as a suppressed one.
+    pub fn request(&self, id: &str) -> Option<&Value> {
+        let (_, request) = self.features.iter().find(|(feature, _)| feature == id)?;
+        Some(request)
+    }
+
+    /// Every feature as the rebuild request holds it, in the order they are
+    /// built.
+    pub fn requests(&self) -> impl Iterator<Item = &Value> {
+        self.features.iter().map(|(_, request)| request)
+    }
+
+    /// Whether `other` builds feature `id`, and all before it, the same.
+    pub fn same_up_to(&self, other: &Self, id: &str) -> bool {
+        let at = self.features.iter().position(|(feature, _)| feature == id);
+        at.is_some_and(|at| self.features.get(..=at) == other.features.get(..=at))
+    }
+
+    /// Which of the features `a` and `b` is built later. `None` when one of
+    /// them is not built.
+    pub fn later<'n>(&self, a: &'n str, b: &'n str) -> Option<&'n str> {
+        let at = |id: &str| self.features.iter().position(|(feature, _)| feature == id);
+        Some(if at(b)? > at(a)? { b } else { a })
+    }
+
+    /// The sizes of feature `id` as it is built, each with `was` the same as
+    /// `now`: those of a sketch act at the faces made of it.
+    pub fn sizes(&self, id: &str) -> Vec<Resized> {
+        let request = self.request(id);
+        request.map_or_else(Vec::new, |request| self.measured(id, request))
+    }
+
+    /// The sketches whose shapes give feature `id` its size: its profile, or
+    /// the first and the last of a loft. Those between them shape its sides
+    /// too, but at no face of their own.
+    pub fn profiles(&self, id: &str) -> Vec<&str> {
+        let Some(request) = self.request(id) else {
+            return Vec::new();
+        };
+        let all = request["profiles"].as_array().into_iter().flatten();
+        let mut sketches: Vec<&str> = all.filter_map(Value::as_str).collect();
+        if sketches.len() > 2 {
+            sketches.drain(1..sketches.len() - 1);
+        }
+        sketches.extend(request["profile"].as_str());
+        sketches
+    }
+
+    /// The sizes of feature `id`, whose request is `feature`.
+    fn measured(&self, id: &str, feature: &Value) -> Vec<Resized> {
         let kind = feature["type"].as_str().unwrap_or_default();
         if kind == "sketch" {
             return self.sketch(id, feature);
