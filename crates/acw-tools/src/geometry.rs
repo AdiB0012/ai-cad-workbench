@@ -73,6 +73,7 @@ mod places;
 mod plates;
 mod slicing;
 pub mod swing;
+mod test_piece;
 
 pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
@@ -83,6 +84,7 @@ pub use places::Placed;
 pub use plates::{Blocked, Footprint, PieceNow, PlateNow, PlateToSlice};
 pub(crate) use plates::{lying, too_tall};
 pub use slicing::ToSlice;
+pub use test_piece::{Block, TestPiece};
 
 /// What the name of an exported file says of its part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +291,9 @@ pub struct Gate {
     /// The files the worker wrote for a slicer to work the print time out
     /// from, by name in the project's cache (F-510).
     files: acw_checks::Kept<checks::Failed, String>,
+    /// The blocks the worker cut out of parts for a test piece, by what they
+    /// are cut from (F-513).
+    cuts: acw_checks::Kept<checks::Failed, test_piece::Cut>,
     /// How long the parts print, for the file of the shopping list
     /// ([`Gate::set_print_times`]).
     pub(crate) times: crate::shopping::PrintTimes,
@@ -354,6 +359,7 @@ impl Gate {
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
             files: acw_checks::Kept::default(),
+            cuts: acw_checks::Kept::default(),
             times: crate::shopping::PrintTimes::new(),
             pairs: collisions::Pairs::default(),
             apart: apart::Dismantling::default(),

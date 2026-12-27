@@ -137,7 +137,7 @@
 
 {#if again}
   <div class="card done" role="status" data-testid="fit-corrected">
-    <p>{t('fitCorrect.again', { parts: listed(partNames(again.parts)) })}</p>
+    <p>{t(part.prints[0]?.test_piece ? 'fitCorrect.againTestPiece' : 'fitCorrect.again', { parts: listed(partNames(again.parts)) })}</p>
     {#if again.sizes.length > 0}
       <ul>
         {#each again.sizes as size (`${size.part} ${size.feature} ${size.size}`)}

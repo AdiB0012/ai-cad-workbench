@@ -1,8 +1,9 @@
 //! What a part takes to print, in the app with the real geometry worker and
 //! a real slicer (F-510): time, filament and support of a plate and of a
 //! table that needs support, what a thicker plate adds in the preview, and
-//! what an undo brings back. And a plate with several parts (F-511), whose
-//! pieces the slicer prints where the app put them.
+//! what an undo brings back. A plate with several parts (F-511), whose
+//! pieces the slicer prints where the app put them. And the test piece of a
+//! bearing's seat (F-513), which prints in minutes.
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do, and the program of Bambu Studio or OrcaSlicer in
@@ -433,5 +434,42 @@ fn a_real_slicer_prints_each_piece_where_the_app_put_it() {
         (&bar["at_mm"], &bar["turn_deg"]),
         (&json!([220.0, 200.0]), &json!(90))
     );
+    run.stop();
+}
+
+/// ACW-153, "Done when" (F-513): the block round the seat of a 608 bearing
+/// prints in under 20 minutes by the slicer's estimate, as the form shows
+/// it, and in a fraction of the part's own time. Once the form is closed,
+/// nothing slices it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON and a slicer in ACW_SLICER"]
+fn a_test_piece_of_a_bearings_seat_prints_in_under_twenty_minutes() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = start(dir.path(), None);
+    part(&run, "hub", &[(120.0, 80.0, 0.0, json!(16.0))]);
+    run.edit(
+        "add_hole",
+        json!({ "part": "hub", "id": "seat", "intent": "The wheel runs on a 608",
+                "on": { "face": "body_0.end" }, "kind": "bearing_seat", "size": "608",
+                "at": [{ "id": "a", "at_mm": [-45, 0] }] }),
+    );
+    let ask = |choice: Value| {
+        run.invoke("test_piece", json!({ "choice": choice }))
+            .unwrap()
+    };
+    let asked = ask(json!({ "part": "hub", "feature": "seat" }));
+    assert_eq!(asked["piece"]["error"], Value::Null, "{asked}");
+    let piece = sliced("the test piece", || {
+        run.slices()["slicing"]["test_piece"].clone()
+    });
+    println!("F-513 the block of a 608 seat: {}", piece["sliced"]);
+    let time = number(&piece, "time_s");
+    assert!((60.0..1200.0).contains(&time), "{time} s");
+    let whole = of(&run, "hub");
+    println!("F-513 its part: {}", whole["sliced"]);
+    assert!(number(&whole, "time_s") > 3.0 * time, "{whole}");
+
+    ask(Value::Null);
+    assert_eq!(run.slices()["slicing"]["test_piece"], Value::Null);
     run.stop();
 }

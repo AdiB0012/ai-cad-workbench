@@ -36,6 +36,7 @@ const print = (what: Partial<PrintView> = {}): PrintView => ({
   version: '428728d9',
   at: '2026-12-22T10:00:00Z',
   result: 'ok',
+  test_piece: null,
   pieces: null,
   note: null,
   target: 'default',

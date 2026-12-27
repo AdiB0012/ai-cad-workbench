@@ -453,9 +453,9 @@ pub(crate) fn too_tall(target: &Target, footprint: &Footprint) -> bool {
     fit.verdict == VolumeVerdict::TooBig && fit.excess_mm[2] > 0.0
 }
 
-/// A failure as `export_plate@1` reports it, in the codes its error list
+/// A failure as `export_plate@1` and `export_test_piece@1` report it, in the codes its error list
 /// has. The worker's sentence names the part.
-fn export_error(err: ToolError) -> ToolError {
+pub(super) fn export_error(err: ToolError) -> ToolError {
     let mut out = err;
     match out.code {
         ErrorCode::KernelFailed if out.feature.is_none() => out.code = ErrorCode::CheckFailed,

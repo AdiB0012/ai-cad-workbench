@@ -284,6 +284,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | F-510 | Slicer metrics through the command line: print time, filament grams, support volume, cost. | Should | R2 |
 | F-511 | Plate packing: arrange parts on build plates. The parts that are ready lie on as few plates as the app finds, as each prints, as often as the project needs them, one material per plate, clear of the exclusion zones and at the distance a slicer keeps. The user moves a part, puts it on another plate and locks a plate. Each plate goes to the slicer as one 3MF, and one record covers its print, with the parts that failed. | Could | R3 |
 | F-512 | Other processes: resin printing (drain holes, hollowing) and laser-cut DXF for flat parts. | Could | R4 |
+| F-513 | Test piece: for a hole, a seat or a joint, the app cuts a small block out of the part around it, to try the fit before the whole part is printed. The block prints like the part does there: the same walls, size and way to lie on the plate. Both sides of a joint go onto one plate. It opens in the slicer like a part, and what the user reports on it corrects the real part or the fit table (F-904). It is no part of the project: it is in no list, status or total. | Could | R2 |
 
 ### 4.6 Analysis and generative design
 

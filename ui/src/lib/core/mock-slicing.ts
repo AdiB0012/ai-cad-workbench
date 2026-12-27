@@ -4,7 +4,7 @@
 // The numbers follow the part's estimated mass, so a thicker wall takes
 // longer and weighs more; they are made up, the same each run.
 import { supportFor } from '../analyze';
-import type { BuildPlateView, Failure, MaterialsView, NotSliced, PartChecks, PartSlicing, PartView, PlateSlicing, SlicedPart, SlicerApp, SlicerInUse, SlicingView, TargetView, Weight } from './types';
+import type { BuildPlateView, Failure, MaterialsView, NotSliced, PartChecks, PartSlicing, PartView, PlateSlicing, SlicedPart, SlicerApp, SlicerInUse, SlicingView, TargetView, TestPieceSlicing, Weight } from './types';
 
 /** What every print takes before the first layer, and each gram after it, in seconds. */
 const START_S = 330;
@@ -41,12 +41,19 @@ export class MockSlicing {
     this.prices = Object.fromEntries(Object.entries(this.prices).filter(([id]) => materials.some((m) => m.id === id)));
   }
 
-  /** The slice for `parts`, each with its estimated mass, and for the build plates they lie on. */
-  view(parts: { part: PartView; weight: Weight | null }[], checks: PartChecks[], slicers: SlicerInUse, on: BuildPlateView[] = []): SlicingView {
+  /** The slice for `parts`, each with its estimated mass, for the build plates they lie on, and for the test piece whose form is open (F-513). */
+  view(parts: { part: PartView; weight: Weight | null }[], checks: PartChecks[], slicers: SlicerInUse, on: BuildPlateView[] = [], trying: { target: TargetView; mass_g: number } | null = null): SlicingView {
     const app = slicers.found.find((s) => s.name === slicers.in_use)?.app ?? slicers.found[0]?.app;
     const rows = this.on && app ? parts.flatMap(({ part, weight }) => this.row(part, weight, checks.find((c) => c.part === part.id), app)) : [];
     const plates = this.on && app ? on.filter((plate) => plate.printable).map((plate) => this.plate(plate, parts, app)) : [];
-    return { on: this.on, currency: this.currency, prices: { ...this.prices }, parts: rows, plates };
+    const test_piece = this.on && app && trying ? this.testPiece(trying, app) : null;
+    return { on: this.on, currency: this.currency, prices: { ...this.prices }, parts: rows, plates, test_piece };
+  }
+
+  private testPiece({ target, mass_g }: { target: TargetView; mass_g: number }, app: SlicerApp): TestPieceSlicing {
+    const waiting = { supports: false, sliced: null, not_sliced: null };
+    if (this.fails) return { ...waiting, not_sliced: structuredClone(this.fails) };
+    return this.waits ? waiting : { ...waiting, sliced: this.numbers(target, mass_g, false, app) };
   }
 
   /** What the slicer says of all pieces of a build plate together (F-511). */

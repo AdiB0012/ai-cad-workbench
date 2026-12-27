@@ -10,7 +10,8 @@
   // a parameter (F-102): then a slider changes it, and with it every number
   // in line with it. The core says which numbers those are, also inside the
   // lists. A bought component shows its name, and which of its sizes nobody
-  // has measured (F-414). The sizes the rules engine worked out, such as an
+  // has measured (F-414), and a hole or a joint can be printed as a test
+  // piece first (F-513). The sizes the rules engine worked out, such as an
   // insert's hole, stand below the inputs, and every value has a button that
   // asks why it is what it is (F-208).
   import { getContext, tick } from 'svelte';
@@ -28,6 +29,7 @@
   import { byline } from '../lib/intent';
   import { openedPart, openPart } from '../lib/project-tree';
   import { originText } from '../lib/references';
+  import { canTry } from '../lib/test-piece';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -266,6 +268,7 @@
       <ActionButton id="feature.suppress" variant="text" />
       <ActionButton id="feature.moveUp" variant="text" />
       <ActionButton id="feature.moveDown" variant="text" />
+      {#if canTry(selection.feature)}<ActionButton id="testPiece.picked" variant="text" />{/if}
     </div>
     {#if !selection.feature.settable}
       <p class="note">{t('properties.readOnly')}</p>

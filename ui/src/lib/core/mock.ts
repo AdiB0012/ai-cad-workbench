@@ -75,6 +75,8 @@ import type {
   Snapshot,
   TargetChoices,
   TargetView,
+  TestPieceChoice,
+  TestPieceView,
   ToolWarning,
   ToolError,
   Unreachable,
@@ -130,6 +132,7 @@ import { mockResolution, mockResolutionTag, mockSetResolution, MOCK_EXPORT_SIZES
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockArrange, mockBuildPlates, mockChangePlates, mockPlateKey, standing, type ChangePlates, type Laying, type MockBuildPlate } from './mock-build-plates';
 import { MockSlicing } from './mock-slicing';
+import { mockBlockMass, mockTestPiece, mockTrial } from './mock-test-piece';
 import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
@@ -367,6 +370,7 @@ const EDITS = [
   'arrange_plates',
   'change_plates',
   'record_plate',
+  'record_test_piece',
   'report_fit',
   'propose_fit_correction',
   'add_joint',
@@ -553,6 +557,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return changePlates(tool, args, model, context);
     case 'record_plate':
       return recordPlate(args, model, context);
+    case 'record_test_piece':
+      return recordTestPiece(args, model, context);
     case 'report_fit':
       return reportFit(args, model);
     case 'propose_fit_correction':
@@ -892,7 +898,9 @@ function withPrints(model: Model, defaultOf: DefaultOf): PartView[] {
     const points = pointsOf(part, model, defaultOf);
     const now = mockPartVersion(part, model.parameters, drawnSizes(points));
     const prints = part.prints.map((print) => {
-      const outdated = print.version !== now;
+      // F-513: a test piece shows a hole for as long as the hole is drawn at that size.
+      const drawn = model.feedback?.prints[print.id]?.drawn ?? {};
+      const outdated = print.test_piece === null ? print.version !== now : !points.some((p) => drawn[p.feature] === p.drawn_mm);
       return { ...print, outdated, outdated_by: outdated ? print.outdated_by : null };
     });
     return withFits({ ...part, prints }, points, model.feedback ?? noFeedback());
@@ -998,6 +1006,28 @@ function recordPlate(args: Record<string, unknown>, model: Model, context: EditC
     model: { ...now, plates, recorded: { plate: number, note: note ?? null } },
     result: { ok: true, measure: { plate: number, prints }, warnings: [], affected, rebuilt: [], moves: [], error: null },
   };
+}
+
+/** `record_test_piece` (F-513): a record for each part with a hole or a joint on the test piece, all in one undo step. */
+function recordTestPiece(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
+  const tool = 'record_test_piece';
+  const trial = mockTrial(args as unknown as TestPieceChoice, model.parts, (part) => pointsOf(part, model, context.defaultOf));
+  if ('why' in trial) return refusal(tool, 'INVALID_INPUT', trial.why, { field: trial.field });
+  let now = model;
+  const records: unknown[] = [];
+  for (const part of [...new Set(trial.tried.map((one) => one.part))]) {
+    const made = recordPrint({ part, result: 'ok', ...(args.note === undefined ? {} : { note: args.note }) }, now, context);
+    if (!made.model) return made;
+    const record = Number(made.result.measure.record);
+    const drawn = drawnSizes(trial.tried.filter((one) => one.part === part).map(({ point }) => point));
+    const features = Object.keys(drawn);
+    const parts = made.model.parts.map((p) => ({ ...p, prints: p.prints.map((print) => (print.id === record ? { ...print, test_piece: features, pieces: null } : print)) }));
+    const feedback = made.model.feedback ?? noFeedback();
+    now = { ...made.model, parts, feedback: { ...feedback, prints: { ...feedback.prints, [record]: { drawn, said: null } } } };
+    records.push({ record, part, features, version: made.result.measure.version, target: made.result.measure.target });
+  }
+  const affected = [...new Set(trial.tried.map((one) => one.part))];
+  return { model: now, result: { ok: true, measure: { records }, warnings: [], affected, rebuilt: [], moves: [], error: null } };
 }
 
 /** `report_fit` (F-904): what the user says of a print's holes, seats and joints. */
@@ -2493,7 +2523,7 @@ function emptySlices(): Slices {
     // test or the user opens it (see `firstStart`).
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
-    slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [] },
+    slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null },
     last_run: null,
     recent: { items: [], error: null },
     panel: { closed: [], sizes: {} },
@@ -2654,6 +2684,8 @@ export function createMockCore(
   const slicer = new MockSlicer();
   /** What a slicer says of the parts, and what filament costs (F-510). */
   const slicing = new MockSlicing();
+  /** What the form of a test piece shows (F-513). */
+  let trying: TestPieceChoice | null = null;
   /** The problem report, and how the last run of the app ended (NF-16). */
   const problems = new MockProblems();
   const recent = new MockRecent();
@@ -3452,7 +3484,7 @@ export function createMockCore(
     state.preview = change ? previewOf(change) : null;
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
-    state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates);
+    state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates, triedMass());
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
@@ -3752,6 +3784,12 @@ export function createMockCore(
       );
       const parts = [...new Set(prints.map(({ part }) => part))].map((part) => ({ part, features: [] }));
       timeline.step({ kind: 'plate', ...recorded, prints, at: RECORDED_AT, by, label, parts }, chat);
+      return;
+    }
+    const tried = now.parts.flatMap((part) => part.prints.filter(({ id }) => !known.has(id)).flatMap(({ note, test_piece }) => (test_piece ? [{ part: part.id, features: test_piece, note }] : [])));
+    if (tried[0]) {
+      const parts = tried.map(({ part, features }) => ({ part, features }));
+      timeline.step({ kind: 'test_piece', note: tried[0].note, at: RECORDED_AT, by, label, parts }, chat);
       return;
     }
     const print = now.parts.flatMap((part) => part.prints).find(({ id }) => !known.has(id));
@@ -4266,6 +4304,12 @@ export function createMockCore(
       looks = on;
       return savedSettings();
     },
+    test_piece: ({ choice }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      trying = choice;
+      publish();
+      return Promise.resolve({ revision, piece: choice && testPiece(choice) });
+    },
     build_pictures: () => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (state.chat.waiting !== 'review') {
@@ -4717,6 +4761,7 @@ export function createMockCore(
         return Promise.resolve({ ok: true, measure: { file, bytes: 7_412, row_count }, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
       }
       if (tool === 'export_plate') return exportPlate(input as { plate: number; open?: boolean });
+      if (tool === 'export_test_piece') return exportTestPiece(input as TestPieceChoice & { open?: boolean });
       const opens = tool === 'open_in_slicer';
       if (tool !== 'export' && tool !== 'export_slicer_3mf' && !opens) {
         return fail('not_an_export', `${tool} is not an export`);
@@ -4807,6 +4852,52 @@ export function createMockCore(
       return Promise.resolve({ result, preview: model && previewOf(model) });
     },
   };
+
+  /** The test piece of `choice` as the window shows it, or why there is none (F-513). */
+  function testPiece(choice: TestPieceChoice): TestPieceView {
+    const { defaultOf } = editContext();
+    const trial = mockTrial(choice, state.parts, (part) => pointsOf(part, modelNow(), defaultOf));
+    const target = state.parts.find((p) => p.id === choice.part)?.made_for?.target;
+    const none = { blocks: [], tries: [], others: [], left_out: null, made_for: null, supports: false };
+    if ('why' in trial) return { ...none, error: refusal('export_test_piece', 'INVALID_INPUT', trial.why, { field: trial.field }).result.error };
+    if (!target) return { ...none, error: refusal('export_test_piece', 'INVALID_INPUT', 'the part is made for no printer and material yet; set a target first (F-800)', { field: 'part' }).result.error };
+    return mockTestPiece(trial, [target.printer.name, `${target.nozzle_mm} mm nozzle`, target.material.name, target.plate.name].join(' · '));
+  }
+
+  /** What the test piece whose form is open is made for, and its mass, for the slicer. */
+  function triedMass(): { target: TargetView; mass_g: number } | null {
+    const target = state.parts.find((p) => p.id === trying?.part)?.made_for?.target;
+    const piece = trying && target ? testPiece(trying) : null;
+    return piece && target && piece.error === null ? { target, mass_g: mockBlockMass(piece) } : null;
+  }
+
+  /** `export_test_piece` (F-513): the blocks on one plate as a 3MF, opened in the slicer when asked. */
+  function exportTestPiece({ open: opens = false, ...choice }: TestPieceChoice & { open?: boolean }): Promise<EditResult> {
+    const tool = 'export_test_piece';
+    const piece = testPiece(choice);
+    if (piece.error) return Promise.resolve({ ok: false, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error: piece.error });
+    const opened = opens ? slicer.open() : null;
+    const by = opened && 'slicer' in opened ? opened.slicer : null;
+    const version = mockHandle(JSON.stringify(piece.tries)).slice(0, 8);
+    const measure = {
+      ...(by === null ? {} : { slicer: by }),
+      blocks: piece.blocks.map(({ part, feature, size_mm }) => ({ part, ...(feature === null ? {} : { feature }), size_mm })),
+      tries: piece.tries.map(({ part, feature }) => ({ part, feature })),
+      file: `exports/test-piece-${choice.feature}-${version}-print.3mf`,
+      version,
+      bytes: 21_480,
+      target: state.parts.find((p) => p.id === choice.part)!.made_for!.name,
+      made_for: piece.made_for,
+      settings: MOCK_SLICER_SETTINGS,
+    };
+    const warnings: ToolWarning[] = [];
+    if (piece.left_out) warnings.push({ code: 'OTHER_SIDE_LEFT_OUT', part: piece.left_out.part, feature: piece.left_out.feature, message: `${piece.left_out.feature} is made for another printer or material` });
+    if (opened && 'why' in opened) warnings.push({ code: 'SLICER_NOT_OPENED', message: `the file is written, but no slicer opened it: ${opened.why}` });
+    const parts = piece.blocks.map(({ part, feature }) => ({ part, features: feature === null ? [] : [feature] }));
+    timeline.exported({ kind: 'export', tool, format: null, file: measure.file, slicer: by, at: RECORDED_AT, parts });
+    publish();
+    return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), rebuilt: [], moves: [], error: null });
+  }
 
   /** `export_plate` (F-511): the plate's 3MF, opened in the slicer when asked. */
   function exportPlate({ plate: number, open: opens = false }: { plate: number; open?: boolean }): Promise<EditResult> {

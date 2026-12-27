@@ -73,12 +73,13 @@ use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
-use acw_tools::geometry::{Aside, PlateNow, Question};
+use acw_tools::geometry::{Aside, PlateNow, Question, TestPiece};
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
+use acw_tools::test_piece::Asked;
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
     Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
@@ -406,7 +407,7 @@ impl PartMesh {
     /// The meshes a rebuild result names (architecture, "Worker API"): its
     /// bodies, then its standard parts. One without a mesh says why in
     /// `error`, if the worker said.
-    fn built(part: String, result: &Value) -> Self {
+    pub(crate) fn built(part: String, result: &Value) -> Self {
         let mut bodies = Vec::new();
         let mut errors = Vec::new();
         for (key, standard_part) in [("bodies", false), ("standard_parts", true)] {
@@ -895,6 +896,8 @@ pub struct Workbench {
     missing: BTreeSet<String>,
     /// What the parts take to print (F-510).
     slicing: Slicing,
+    /// What the user has the form of a test piece open for (F-513).
+    trying: Option<Asked>,
     /// The build plates as their parts are now (F-511).
     laid_out: Vec<PlateNow>,
     /// What the last change of target did to the open project's parts
@@ -1086,6 +1089,7 @@ impl Workbench {
             ghost_stood: Vec::new(),
             ghost_checks: Vec::new(),
             slicing: Slicing::default(),
+            trying: None,
             laid_out: Vec::new(),
             failed: None,
             remade: BTreeSet::new(),
@@ -3966,6 +3970,7 @@ impl Workbench {
             &self.settings.printing,
             self.slicing.parts(Of::Saved).to_vec(),
             self.slicing.plates().to_vec(),
+            self.slicing.test_piece().cloned(),
         );
         slices.shopping = slices.shopping.timed(&self.slicing.times());
         slices.last_run = self.last_run.clone();
@@ -4460,6 +4465,7 @@ impl Workbench {
         self.slicing.use_slicers(self.programs.slicers());
         let printing = &self.settings.printing;
         let Phase::Open(open) = &mut self.phase else {
+            self.trying = None;
             return;
         };
         let path = &mut open.path;
@@ -4477,8 +4483,33 @@ impl Workbench {
             });
         self.slicing
             .follow_plates(&self.laid_out, printing, |plate| path.plate_to_slice(plate));
+        if let Some(asked) = &self.trying {
+            let to_slice = path.test_piece_to_slice(asked);
+            self.slicing.follow_test_piece(asked, printing, to_slice);
+        }
         let selected: Vec<String> = self.selection.iter().map(|s| s.part.clone()).collect();
         self.slicing.sort(&selected);
+    }
+
+    /// Cuts the test piece round what `choice` names, out of the committed
+    /// model (F-513), and keeps the choice for the slicer. The answer names
+    /// the project's folder, which has the blocks' meshes. `None` for no
+    /// choice.
+    #[allow(clippy::type_complexity)]
+    pub fn try_first(
+        &mut self,
+        choice: Option<crate::test_piece::Choice>,
+    ) -> Result<Option<Result<(PathBuf, TestPiece), ToolError>>, Failure> {
+        self.trying = None;
+        let Some(choice) = choice else {
+            return Ok(None);
+        };
+        let asked = Asked::from(choice);
+        let open = self.open_mut()?;
+        let cut = open.path.test_piece(&asked);
+        let root = open.root().to_path_buf();
+        self.trying = cut.is_ok().then_some(asked);
+        Ok(Some(cut.map(|piece| (root, piece))))
     }
 
     /// Bring the build plates up to the committed model: how large each
@@ -4700,6 +4731,7 @@ impl Workbench {
             (Subject::Part(part), Of::Saved) => open.path.slicer_file_question(part),
             (Subject::Part(part), Of::Staged) => open.path.staged_slicer_file_question(part),
             (Subject::Plate(number), _) => open.path.plate_file_question(*number),
+            (Subject::TestPiece(asked), _) => open.path.test_piece_file_question(asked),
         };
         match (open.path.aside(), question) {
             (Some(aside), Some(question)) => NextCheck::Ask(aside, Box::new(question)),
@@ -8160,6 +8192,7 @@ mod tests {
             sliced.push(match order.subject {
                 Subject::Part(part) => part,
                 Subject::Plate(number) => format!("plate {number}"),
+                Subject::TestPiece(asked) => format!("round {}", asked.side.feature),
             });
             wb.publish();
         }
@@ -8364,6 +8397,68 @@ mod tests {
         assert!(clicked(&mut wb, "record_plate", &json!({ "plate": 1 })).ok);
         assert_eq!(count(&wb), (2, 2, 0));
         assert_eq!((laid(&wb).plates, laid(&wb).to_arrange), (vec![], vec![]));
+    }
+
+    /// F-513, F-510: while the form of a test piece is open, the slicer works
+    /// out how long it prints. Its file and its print count for no part.
+    #[test]
+    fn a_test_piece_is_sliced_while_its_form_is_open() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let (geometry, _) = exporting();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = with_inserts(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        assert_eq!(slice_all(&mut wb), ["plate"]);
+        let choice = |feature: &str| -> Option<crate::test_piece::Choice> {
+            Some(serde_json::from_value(json!({ "part": "plate", "feature": feature })).unwrap())
+        };
+        let now = |wb: &Workbench| wb.snapshot().slices.slicing.test_piece;
+        assert_eq!(now(&wb), None);
+
+        // What shows no fit has no test piece.
+        let refused = wb.try_first(choice("body")).unwrap().unwrap().unwrap_err();
+        assert_eq!(refused.field.as_deref(), Some("feature"));
+        wb.publish();
+        assert_eq!(now(&wb), None);
+
+        let (root, piece) = wb.try_first(choice("inserts")).unwrap().unwrap().unwrap();
+        wb.publish();
+        let view = crate::test_piece::view(&root, &piece);
+        assert_eq!(view.blocks.len(), 1);
+        assert_eq!(view.tries[0].kind, "heat_insert");
+        assert_eq!(view.made_for, Some(piece.target.made_for()));
+        assert!(!view.supports);
+        let waits = now(&wb).unwrap();
+        assert_eq!((waits.sliced, waits.not_sliced), (None, None));
+        assert_eq!(slice_all(&mut wb), ["round inserts"]);
+        assert_eq!(now(&wb).unwrap().sliced.unwrap().sliced.time_s, 100);
+
+        // A part is ready for its print by its own file, and printed by its
+        // own print.
+        let before = lifecycle_of(&wb, "plate").status;
+        assert_eq!(before, Status::Checked);
+        let of = json!({ "part": "plate", "feature": "inserts" });
+        let file = wb
+            .export("export_test_piece", &of, "Test piece", true, AT)
+            .unwrap();
+        assert!(file.ok, "{:?}", file.error);
+        assert!(clicked(&mut wb, "record_test_piece", &of).ok);
+        assert_eq!(lifecycle_of(&wb, "plate").status, before);
+        let part = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(part.prints.len(), 1);
+        assert_eq!(part.prints[0].test_piece, Some(vec!["inserts".to_string()]));
+        assert!(part.prints[0].asks);
+        assert!(!part.prints[0].whole && !part.prints[0].outdated);
+
+        // The form is closed.
+        assert!(wb.try_first(None).unwrap().is_none());
+        wb.publish();
+        assert_eq!(now(&wb), None);
+        wb.try_first(choice("inserts")).unwrap();
+        wb.close().unwrap();
+        wb.publish();
+        assert_eq!(wb.trying, None);
     }
 
     /// F-511: a plate on which two pieces run into each other says which,
@@ -11393,9 +11488,8 @@ mod tests {
         result
     }
 
-    /// The plate with inserts, rebuilt with a body by `geometry`, printed,
-    /// and its inserts reported too tight.
-    fn too_tight(dir: &TempDir, geometry: Meshes) -> Workbench {
+    /// The plate with inserts, rebuilt with a body by `geometry`.
+    fn with_inserts(dir: &TempDir, geometry: Meshes) -> Workbench {
         let mut wb = inserts(dir);
         let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
         wb.close().unwrap();
@@ -11407,6 +11501,12 @@ mod tests {
         }));
         wb.open(&folder, AT).unwrap();
         wb.publish();
+        wb
+    }
+
+    /// That plate, printed, and its inserts reported too tight.
+    fn too_tight(dir: &TempDir, geometry: Meshes) -> Workbench {
+        let mut wb = with_inserts(dir, geometry);
         let print = serde_json::json!({ "part": "plate", "result": "ok" });
         assert!(clicked(&mut wb, "record_print", &print).ok);
         let tight = serde_json::json!({ "record": 1, "fits": [

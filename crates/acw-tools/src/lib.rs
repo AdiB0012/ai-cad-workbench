@@ -60,6 +60,7 @@ pub mod slicer;
 pub mod spec;
 pub mod story;
 pub mod target;
+pub mod test_piece;
 pub mod timeline;
 pub mod tools;
 pub mod types;

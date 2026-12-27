@@ -157,7 +157,7 @@
   );
 
   const icon = (entry: HistoryEntry) =>
-    entry.kind === 'print' || entry.kind === 'plate' ? 'printer' : entry.kind === 'change' ? 'edit' : entry.slicer === null ? 'export' : 'open';
+    entry.kind === 'change' ? 'edit' : entry.kind !== 'export' ? 'printer' : entry.slicer === null ? 'export' : 'open';
 
   /** The parts of `entry`: the first two by name, and how many more. */
   function where(entry: HistoryEntry): string {

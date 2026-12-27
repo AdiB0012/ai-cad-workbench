@@ -3520,7 +3520,11 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why
-    it cannot lie that way, which stops no rebuild (F-506)."""
+    it cannot lie that way, which stops no rebuild (F-506).
+
+    With a `cut`, the result describes the block it asks for in place of the
+    part: the bodies as they lie on the plate, and nothing beside them
+    (F-513, `cutout.py`)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
     _refuse_touching(state, params["features"])
@@ -3535,6 +3539,12 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
                 out[name].update(_mesh(body, folder))
         return out
 
+    if "cut" in params:
+        # cutout.py builds on this module.
+        from acw_geometry.cutout import cut_out  # noqa: PLC0415
+
+        return {"part": params["part"], "bodies": described(cut_out(state, params)),
+                "features": features, "references": list(state.references.values())}
     result = {"part": params["part"], "bodies": described(state.bodies), "features": features,
               "references": list(state.references.values())}
     if state.standard or state.imported:

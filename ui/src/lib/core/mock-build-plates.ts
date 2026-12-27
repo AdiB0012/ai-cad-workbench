@@ -353,7 +353,7 @@ export function mockBuildPlates(
     .filter((part) => targetOf(laying, part.id) !== null && !isReference(part))
     .map((part) => {
       const needed = Math.max(1, stands.filter((id) => id === part.id).length);
-      const good = part.prints.filter((print) => print.result === 'ok' && !print.outdated).reduce((sum, print) => sum + (print.pieces ?? needed), 0);
+      const good = part.prints.filter((print) => print.result === 'ok' && print.test_piece === null && !print.outdated).reduce((sum, print) => sum + (print.pieces ?? needed), 0);
       return { part: part.id, needed, printed: Math.min(needed, good), on_plates: pieces(part.id) };
     });
   const ready = (id: string) => !['planned', 'modeled'].includes(laying.parts.find((p) => p.id === id)!.lifecycle.status);

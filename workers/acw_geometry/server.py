@@ -45,7 +45,7 @@ from acw_geometry.cache import (
 )
 from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
 from acw_geometry.resolution import resolution_request
-from acw_geometry.slicer import plate_request, print_layout
+from acw_geometry.slicer import cut_request, plate_request, print_layout
 
 # JSON-RPC 2.0 error codes.
 PARSE_ERROR = -32700
@@ -159,6 +159,11 @@ def _orientation_refused(params: dict[str, Any]) -> str | None:
     return orientation_request(params["orientation"])
 
 
+def _cut_refused(params: dict[str, Any]) -> str | None:
+    """Why the `cut` of `params` is not one, or None (F-513)."""
+    return cut_request(params["cut"]) if "cut" in params else None
+
+
 def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to `rebuild_part`: the result, or the error that stopped it."""
     if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
@@ -183,7 +188,7 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
     from acw_geometry.rebuild import rebuild_part  # noqa: PLC0415 - after the kernel
 
-    refused = _orientation_refused(params)
+    refused = _orientation_refused(params) or _cut_refused(params)
     if refused:
         return error(id_, INVALID_PARAMS, refused)
     try:
@@ -239,7 +244,8 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
     from acw_geometry.query import QueryError  # noqa: PLC0415 - after the kernel
 
-    refused = check_request(params.get("checks")) or _orientation_refused(params)
+    refused = check_request(params.get("checks")) or _orientation_refused(params) \
+        or _cut_refused(params)
     if refused:
         return error(id_, INVALID_PARAMS, refused)
     try:
