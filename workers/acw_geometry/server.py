@@ -1,5 +1,6 @@
-"""The worker's message loop: `rebuild_part`, `query`, `check`, `collide`, `apart`,
-`export`, `export_plate`, `read_import`, `health` and `shutdown` (Worker API).
+"""The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
+`apart`, `export`, `export_plate`, `read_import`, `health` and `shutdown`
+(Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
