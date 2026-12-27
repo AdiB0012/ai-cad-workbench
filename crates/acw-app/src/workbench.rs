@@ -8302,7 +8302,7 @@ mod tests {
         assert_eq!(lifecycle_of(&wb, "plate").status, before);
         let part = wb.snapshot().slices.parts[0].clone();
         assert_eq!(part.prints.len(), 1);
-        assert_eq!(part.prints[0].test_piece, Some(vec!["holes".to_string()]));
+        assert_eq!(part.prints[0].test_piece, Some(vec!["inserts".to_string()]));
         assert!(part.prints[0].asks);
         assert!(!part.prints[0].whole && !part.prints[0].outdated);
 
