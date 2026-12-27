@@ -1,0 +1,79 @@
+{
+  "replies": [
+    {
+      "text": "I look at how the parts go together.",
+      "calls": [{"tool": "check_collisions", "input": {}}]
+    },
+    {
+      "text": "Yes, two: no key reaches the two screws in the foot of the tray. The tray's own deck is over them. A key gets 18.35 mm far there and needs 51 mm.\n\nThe screw in the holder is no problem, since the lid over it is loose: put the lid on last. I changed nothing."
+    },
+    {
+      "text": "Two holes in the deck, one over each screw.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Two holes of 8 mm in the deck of the tray, one over each screw",
+            "steps": [
+              "Cut two round holes of 8 mm through the deck, right over the screws in the foot"
+            ],
+            "tools": ["add_sketch", "add_extrude"],
+            "assertions": [
+              {
+                "id": "openings",
+                "kind": "hole",
+                "part": "tray",
+                "feature": "key_holes",
+                "hole_kind": "plain",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "tall",
+                "kind": "size",
+                "part": "tray",
+                "axis": "Z",
+                "min_mm": 24.95,
+                "max_mm": 25.05
+              },
+              {"id": "whole", "kind": "can_be_assembled"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "I cut the holes.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "tray",
+            "id": "key_outline",
+            "intent": "Where the key goes through the deck",
+            "on": {"face": "deck.end"},
+            "entities": [
+              {"id": "a", "circle": {"centre_mm": [15, -12], "d_mm": 8}},
+              {"id": "b", "circle": {"centre_mm": [15, 12], "d_mm": 8}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "tray",
+            "id": "key_holes",
+            "intent": "A key reaches the screws in the foot through them",
+            "profile": "key_outline",
+            "distance_mm": 2,
+            "direction": "reverse",
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The deck has a hole of 8 mm over each of the two screws now, and a key reaches both from above. Everything can be put together; the lid goes on last."
+    }
+  ]
+}

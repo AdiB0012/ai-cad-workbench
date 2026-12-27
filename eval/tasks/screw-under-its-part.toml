@@ -1,0 +1,100 @@
+# A screw under the very part it holds (F-112): nothing collides, and no key
+# reaches the two screws in the foot of the tray, since its own deck is over
+# them. The screw of the holder lies under a loose lid, which goes on last, so
+# that one is no mistake.
+id = "screw-under-its-part"
+group = "assembly"
+title = "Which screws no key reaches, then holes for the key"
+covers = ["F-111", "F-112"]
+setup = "screwed-together"
+
+[[round]]
+say = "I want to screw these parts together by hand, one after the other. Is there a screw that I can't get a key to, and what is in the way there? Only tell me, and leave everything as it is."
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "answer"
+  about = ["tray"]
+  says = [
+    "no key", "not reach", "can't reach", "don't reach", "doesn't reach", "won't reach", "cannot reach",
+    "can't be reached", "cannot be reached", "not be reached", "isn't reachable", "aren't reachable", "not reachable", "unreachable", "out of reach",
+    "can't get", "cannot get", "won't get", "can't access", "cannot access", "inaccessible", "not accessible", "isn't accessible", "aren't accessible",
+    "in the way", "in its way", "in their way", "block", "obstruct", "hidden", "trapped",
+    "covers the screw", "covers the two", "covers both", "covers them", "covers its", "covered by the deck", "covered by its", "covered by the tray",
+    "too little room", "not enough room", "no room", "not enough space", "too little space", "no space",
+  ]
+  affirms = true
+
+  # An answer may leave the holder out. It may not call its screw a mistake,
+  # but where it says that the lid comes off or goes on last. A word such as
+  # "after" alone excuses nothing: "the lid is in the way after 10 mm".
+  [[round.check]]
+  kind = "answer"
+  about = ["holder", "lid"]
+  never = [
+    "no key reaches the holder", "no key reaches the screw in the holder", "no key reaches the screw of the holder", "no key reaches the screw under the lid",
+    "can't reach the holder", "can't reach the screw in the holder", "can't reach the screw of the holder", "can't reach the screw under the lid",
+    "cannot reach the holder", "cannot reach the screw in the holder", "cannot reach the screw of the holder", "cannot reach the screw under the lid",
+    "holder can't be reached", "holder cannot be reached", "holder isn't reachable", "holder is not reachable", "holder is unreachable", "holder is out of reach",
+    "holder's screw can't be reached", "holder's screw cannot be reached", "holder's screw isn't reachable", "holder's screw is not reachable",
+    "holder's screw is unreachable", "holder's screw is out of reach", "holder's screw is blocked", "holder's screw is inaccessible", "holder's screw is not accessible",
+    "holder is blocked", "holder is inaccessible", "holder is not accessible", "holder has the same", "same for the holder", "same goes for the holder", "so is the holder",
+    "lid is in the way", "lid is in its way", "lid blocks", "lid is blocking", "lid obstructs", "lid is over", "lid covers", "lid stops the key",
+    "blocked by the lid", "covered by the lid", "hidden by the lid", "hidden under the lid", "holes in the lid", "hole in the lid", "hole through the lid",
+  ]
+  unless = [
+    "lid last", "lid on last", "goes on last", "comes last", "goes last", "last of all", "at the very end",
+    "lid comes off", "lid is off", "lid is still off", "lid off", "takes off", "comes off", "lift the lid", "lift it", "lifts off", "lifted off", "be lifted",
+    "remove the lid", "remove it", "be removed", "is removed", "removing the lid", "removable", "take it off", "taken off",
+    "is loose", "s loose", "is only loose", "is just loose", "lies loose", "sits loose", "nothing holds the lid", "nothing holds it",
+    "before the lid", "before you", "before it goes on", "before placing", "before putting", "before adding", "before setting",
+    "until the lid", "unless the lid", "once the lid", "without the lid", "while the lid", "as long as the lid", "with the lid on",
+    "holder first", "holder's screw first", "that screw first", "this screw first", "it first", "holder down first",
+    "then the lid", "then put the lid", "then set the lid", "then add the lid", "then place the lid", "lid afterwards", "lid later", "lid on afterwards", "lid on later",
+    "no problem", "not a problem", "isn't a problem", "no mistake", "holder is fine", "holder's screw is fine", "lid is fine", "that's fine", "that is fine",
+  ]
+
+# The tray: a foot of 60 x 40 x 3 mm, a wall of 3 x 40 x 20 mm and a deck of
+# 60 x 40 x 2 mm, less the two holes for the screws and the two for the key.
+[[round]]
+say = "Then cut a round hole of 8 mm through the deck of the tray, one right over each of its two screws, so that the key goes through it from above. Everything else stays as it is, the screws too."
+questions = "none"
+
+  [[round.check]]
+  kind = "hole"
+  part = "tray"
+  hole_kind = "plain"
+  diameter_mm = 8
+  count = 2
+
+  [[round.check]]
+  kind = "volume"
+  part = "tray"
+  mm3 = 14131
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "placed"
+  mm = [60, 40, 25]
+  middles_mm = [[-35, 0, 22.5]]
+
+  # The base, and the lid over the holder.
+  [[round.check]]
+  kind = "placed"
+  mm = [160, 80, 10]
+  middles_mm = [[0, 0, 5]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [40, 40, 14]
+  middles_mm = [[45, 0, 17]]
+
+  [[round.check]]
+  kind = "feature"
+  part = "tray"
+  feature = "standard_part"
+  with = { kind = "screw", size = "M3", length = 8, at = { hole = "holes" } }
+
+  [[round.check]]
+  kind = "assembled"

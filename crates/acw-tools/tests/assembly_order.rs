@@ -1,6 +1,6 @@
 //! ACW-159 (F-112, F-708): whether the placed parts can be put together, on
 //! the gate: what the worker is asked about, what is kept, and what its
-//! answers come to.
+//! answers come to. ACW-232: what the assistant and Verify are told of it.
 
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_tools::geometry::{AssemblyOrder, Method, NoWay, NotCompared, OrderStep};
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::{Depth, Status, Verdict};
 use acw_tools::{
-    Actor, CommandPath, CoreExecutor, ErrorCode, Geometry, MemoryLog, Registry, Request, Sinks,
-    ToolError,
+    Actor, CommandPath, Context, CoreExecutor, ErrorCode, Geometry, MemoryLog, Phase, Registry,
+    Request, Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +25,7 @@ type Corners = ([f64; 3], [f64; 3]);
 
 /// A stand-in for the worker, for parts that are square blocks about the Z
 /// axis, as wide as the circle of their sketch, with at most one screw down
-/// the middle of their top.
+/// the middle of their top, or a roof over it.
 #[derive(Clone, Default)]
 struct Kernel {
     /// What it was asked, one question after the other: the parts of each
@@ -51,6 +53,18 @@ fn block_of(request: &Value) -> Corners {
 fn has_body(request: &Value) -> bool {
     !request["features"][1].is_null()
 }
+
+/// The part's second body, if it has one: a slab as wide as the first, from
+/// 40 mm above its floor. The two hang together somewhere out of the way.
+fn roof_of(request: &Value) -> Option<Corners> {
+    let features = request["features"].as_array().unwrap();
+    let roof = features.iter().find(|f| f["body"] == "roof")?;
+    let (low, high) = block_of(request);
+    let top = ROOF_MM + number(&roof["distance_mm"]);
+    Some(([low[0], low[1], ROOF_MM], [high[0], high[1], top]))
+}
+
+const ROOF_MM: f64 = 40.0;
 
 /// The length of the part's screw, if it has one.
 fn screw_of(request: &Value) -> Option<f64> {
@@ -90,15 +104,16 @@ impl Kernel {
         std::mem::take(&mut *self.asked.lock().unwrap())
     }
 
-    /// The things of a part: its body, then its screw.
+    /// The things of a part: its bodies, then its screw.
     fn things(part: &Value) -> Vec<(Value, Value, Corners)> {
         let block = block_of(part);
+        let roof = roof_of(part).map(|roof| (Value::Null, json!("roof"), roof));
         let screw = screw_of(part).map(|length| {
             let of = screw_box(block.1[2], length);
             (json!("s[a]"), Value::Null, of)
         });
         let body = has_body(part).then(|| (Value::Null, json!("main"), block));
-        body.into_iter().chain(screw).collect()
+        body.into_iter().chain(roof).chain(screw).collect()
     }
 
     fn along(ask: &Value, a: &Value, b: Option<&Value>) -> Value {
@@ -151,25 +166,27 @@ impl Kernel {
             let needs = bars
                 .iter()
                 .fold(0.0, |most, bar| number(&bar["length_mm"]).max(most));
-            let body = at(other_at, block_of(other));
-            let ends = |mut more: Value| {
-                more["of"] = json!(of);
-                more["item"] = json!("s[a]");
-                more["by"] = Value::Null;
-                more["by_body"] = json!("main");
-                more
-            };
-            if !shares(&screw, &body, 2) {
-                continue;
-            }
-            let free = body.0[2] - screw.1[2];
-            if free > -1e-9 && free < needs {
-                reach.push(ends(
-                    json!({ "free_mm": free, "at_mm": [0, 0, screw.1[2] + free] }),
-                ));
-            }
-            if screw.0[2] < body.1[2] && body.0[2] < screw.1[2] {
-                holds.push(ends(json!({})));
+            for (_, name, body) in Self::things(other).iter().filter(|one| one.0.is_null()) {
+                let body = at(other_at, *body);
+                let ends = |mut more: Value| {
+                    more["of"] = json!(of);
+                    more["item"] = json!("s[a]");
+                    more["by"] = Value::Null;
+                    more["by_body"] = name.clone();
+                    more
+                };
+                if !shares(&screw, &body, 2) {
+                    continue;
+                }
+                let free = body.0[2] - screw.1[2];
+                if free > -1e-9 && free < needs {
+                    reach.push(ends(
+                        json!({ "free_mm": free, "at_mm": [0, 0, screw.1[2] + free] }),
+                    ));
+                }
+                if screw.0[2] < body.1[2] && body.0[2] < screw.1[2] {
+                    holds.push(ends(json!({})));
+                }
             }
         }
         json!({ "reach": reach, "holds": holds })
@@ -188,6 +205,10 @@ impl Geometry for Kernel {
         });
         if !has_body(request) {
             out["bodies"] = json!({});
+        }
+        if let Some(roof) = roof_of(request) {
+            out["bodies"]["roof"] = json!({ "volume_mm3": 1.0, "names": {}, "frames": {},
+                                            "bbox_mm": boxed(roof) });
         }
         if let Some(length) = screw_of(request) {
             let height = block.1[2];
@@ -346,6 +367,17 @@ fn turned(path: &mut CommandPath, part: &str, place: &str, at: [f64; 3], turn: [
         json!({ "part": part, "place": place, "on": { "skeleton": "home" }, "offset_mm": at,
                 "turn_deg": turn }),
     );
+}
+
+/// The block `part` with a slab over it.
+fn roofed(part: &str, wide: &str, high: &str) -> Value {
+    let mut block = block(part, wide, high, None);
+    block["bodies"] = json!(["main", "roof"]);
+    block["features"].as_array_mut().unwrap().push(json!({
+        "type": "extrude", "id": "slab", "intent": "why", "profile": "outline",
+        "distance": "2 mm", "operation": "new", "body": "roof"
+    }));
+    block
 }
 
 fn none() -> BTreeSet<String> {
@@ -572,4 +604,368 @@ fn a_part_that_never_rebuilds_is_left_out() {
     let order = gate.assembly_order(&state, &all);
     assert!(!order.waits);
     assert_eq!((order.part_count, order.left_out), (0, all));
+}
+
+/// A tray 20 mm high whose roof is over the screw that goes through the clamp
+/// into it, once the clamp stands there and not `clamp_mm` beside it. A
+/// cover lies on the plate.
+fn clamped(kernel: &Kernel, clamp_mm: f64) -> CommandPath {
+    let intent = Intent {
+        part: None,
+        feature: None,
+        text: "A part of the test".into(),
+        author: Author::User,
+        at: AT.into(),
+    };
+    let change = ChangeSet::default()
+        .set_part("clamp", block("clamp", "30 mm", "5 mm", Some("12 mm")))
+        .set_part("cover", block("cover", "12 mm", "2 mm", None))
+        .set_part("plate", block("plate", "100 mm", "5 mm", None))
+        .set_part("tray", roofed("tray", "10 mm", "20 mm"))
+        .add_intent("why", intent);
+    let mut state = ProjectState::new();
+    state.apply(&change).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(state, 1),
+    );
+    hand(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "home", "point_mm": [0, 0, 0] }),
+    );
+    place(&mut path, "plate", "plate", [0.0, 0.0, 0.0]);
+    place(&mut path, "tray", "tray", [0.0, 0.0, 5.0]);
+    place(&mut path, "clamp", "clamp", [clamp_mm, 0.0, 25.0]);
+    place(&mut path, "cover", "cover", [0.0, 40.0, 5.0]);
+    path
+}
+
+/// The key goes 13 mm far, from the head at 32 mm to the roof at 45 mm.
+const UNDER_THE_ROOF: &str =
+    "no key reaches s[a] in clamp: tray is in the way after 13 mm, and the key needs 57.2 mm";
+
+fn gate_of(kernel: &Kernel) -> acw_tools::Gate {
+    acw_tools::Gate::new(Box::new(kernel.clone()))
+}
+
+/// What `check_collisions` answers.
+fn read(path: &mut CommandPath, input: &Value) -> Value {
+    let request = Request {
+        tool: "check_collisions",
+        input,
+        confirmation: None,
+        at: AT,
+    };
+    let envelope = path.read(request, &mut MemoryLog::default());
+    path.registry()
+        .conforms("check_collisions", &envelope)
+        .unwrap();
+    assert!(envelope.ok, "{:?}", envelope.error);
+    Value::Object(envelope.measure)
+}
+
+fn begin(path: &mut CommandPath) {
+    let revision = path.transactions().revision();
+    let log = &mut MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), revision, AT, log)
+        .unwrap();
+}
+
+/// A call of the build under way.
+fn build(path: &mut CommandPath, tool: &str, input: &Value) {
+    let request = Request {
+        tool,
+        input,
+        confirmation: None,
+        at: AT,
+    };
+    let done = path.call(
+        &Context::agent(Phase::Act),
+        request,
+        &mut MemoryLog::default(),
+    );
+    assert!(done.ok, "{tool} {input}: {:?}", done.error);
+}
+
+fn stand(path: &mut CommandPath, part: &str, place: &str, at: [f64; 3]) {
+    build(
+        path,
+        "place_part",
+        &json!({ "part": part, "place": place, "on": { "skeleton": "home" }, "offset_mm": at }),
+    );
+}
+
+fn verdict(path: &mut CommandPath, assertions: &Value, depth: Depth) -> Verdict {
+    let plan: SubmitPlanInput =
+        serde_json::from_value(json!({ "steps": ["Put it together"], "assertions": assertions }))
+            .unwrap();
+    path.verify(&plan, depth, None)
+}
+
+/// What Verify says without being asked of what the build left no way to.
+fn of_build(path: &mut CommandPath) -> Option<(Status, Option<String>)> {
+    let size = json!([{ "id": "tall", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 1 }]);
+    let checks = verdict(path, &size, Depth::Full).checks;
+    let own = checks.into_iter().find(|c| c.id == "assembly.order")?;
+    Some((own.status, own.detail))
+}
+
+/// What Verify says of one assertion that everything can be put together, or
+/// everything that has to do with `part`.
+fn asserted(path: &mut CommandPath, part: Option<&str>) -> (Status, Option<String>) {
+    let mut whole = json!({ "id": "whole", "kind": "can_be_assembled" });
+    if let Some(part) = part {
+        whole["part"] = json!(part);
+    }
+    let check = verdict(path, &json!([whole]), Depth::Full).checks.remove(0);
+    assert_eq!(check.id, "whole");
+    (check.status, check.detail)
+}
+
+/// Done when (a): asked whether it can be put together, the assistant hears
+/// what is stuck, what is in the way and how far the key gets, and nothing of
+/// a cover that comes off first.
+#[test]
+fn the_tool_names_the_screw_that_no_key_reaches() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 0.0);
+    place(&mut path, "cover", "cover", [0.0, 0.0, 70.0]);
+    let stuck = json!([{
+        "kind": "screw", "what": { "place": "clamp", "part": "clamp", "item": "s[a]" },
+        "by": [{ "place": "tray", "part": "tray" }], "free_mm": 13.0, "needs_mm": 57.2
+    }]);
+    let all = read(&mut path, &json!({}));
+    assert_eq!(all["finding_count"], 0);
+    assert_eq!((&all["stuck"], &all["stuck_count"]), (&stuck, &json!(1)));
+    assert_eq!(all["not_looked_at_count"], 0);
+    // With places, what one of them has to do with.
+    for (place, count) in [("clamp", 1), ("tray", 1), ("plate", 0), ("cover", 0)] {
+        let of = read(&mut path, &json!({ "places": [place] }));
+        assert_eq!(of["stuck_count"], count, "{place}");
+        assert_eq!(of.get("stuck").is_some(), count == 1, "{place}");
+    }
+    // The cover alone over the head comes off first.
+    place(&mut path, "clamp", "clamp", [30.0, 0.0, 25.0]);
+    place(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    let free = read(&mut path, &json!({}));
+    assert_eq!((&free["stuck_count"], free.get("stuck")), (&json!(0), None));
+}
+
+/// What the worker had trouble with is named, not kept, and does not hold up
+/// the caller question by question.
+#[test]
+fn what_nobody_could_look_at_is_named_and_asked_again() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let state = path.transactions().state().clone();
+    let mut gate = gate_of(&kernel);
+    *kernel.stops_at.lock().unwrap() = Some("lid tools".into());
+    let order = gate.taken_apart(&state);
+    assert!(!order.waits);
+    let at = |places: &[&str]| NotCompared {
+        places: places.iter().map(ToString::to_string).collect(),
+        message: "the worker died".into(),
+    };
+    assert_eq!(order.not_looked_at, [at(&["lid"])]);
+    *kernel.stops_at.lock().unwrap() = None;
+    let now = gate.taken_apart(&state);
+    assert_eq!(now.not_looked_at, []);
+    assert_eq!(now, settled(&mut path));
+
+    // A worker that is gone, or the user's Stop: after some questions the
+    // rest are not asked one by one.
+    for n in 0..20 {
+        let x = f64::from(n) * 11.0 - 105.0;
+        place(&mut path, "post", &format!("more_{n}"), [x, 40.0, 5.0]);
+    }
+    let state = path.transactions().state().clone();
+    kernel.asked();
+    *kernel.stops_at.lock().unwrap() = Some("along".into());
+    let gone = gate.taken_apart(&state);
+    assert!(gone.not_looked_at.len() > 8, "{:?}", gone.not_looked_at);
+    let asked = kernel.asked().len();
+    assert!(asked < 16, "{asked} questions to a worker that is gone");
+    let told = read(&mut path, &json!({}));
+    assert_eq!(told["not_compared_count"], 0);
+    let count = told["not_looked_at_count"].as_u64().unwrap();
+    assert!(count > 8, "{count}");
+    assert_eq!(told["not_looked_at"][0]["reason"], "the worker died");
+}
+
+#[test]
+fn a_plan_can_ask_that_everything_goes_together() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 30.0);
+    begin(&mut path);
+    let whole = json!([{ "id": "whole", "kind": "can_be_assembled" }]);
+    let quick = verdict(&mut path, &whole, Depth::Quick);
+    assert_eq!(quick.checks[0].status, Status::Pending);
+    assert_eq!(asserted(&mut path, None), (Status::Passed, None));
+    // It takes the place of the build's own.
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    let held = verdict(&mut path, &whole, Depth::Full);
+    let ids: Vec<&str> = held.checks.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["whole", "assembly.collisions"]);
+    assert!(held.passed());
+
+    // The clamp goes under the roof: here a stuck screw fails.
+    stand(&mut path, "clamp", "clamp", [0.0, 0.0, 25.0]);
+    let why = Some(UNDER_THE_ROOF.to_string());
+    for part in [None, Some("clamp"), Some("tray")] {
+        let stuck = asserted(&mut path, part);
+        assert_eq!(stuck, (Status::Failed, why.clone()), "{part:?}");
+    }
+    assert!(!verdict(&mut path, &whole, Depth::Full).passed());
+    // Nothing of it has to do with the plate.
+    assert_eq!(asserted(&mut path, Some("plate")), (Status::Passed, None));
+    let (status, said) = asserted(&mut path, Some("wheel"));
+    let said = (status, said.as_deref());
+    assert_eq!(said, (Status::Failed, Some("there is no part \"wheel\"")));
+
+    // What is in each other cannot be put together either.
+    stand(&mut path, "clamp", "clamp", [30.0, 0.0, 25.0]);
+    stand(&mut path, "tray", "tray", [0.0, 0.0, 2.0]);
+    let (status, said) = asserted(&mut path, None);
+    assert_eq!(status, Status::Failed);
+    let said = said.unwrap();
+    assert!(said.starts_with("plate and tray overlap by"), "{said}");
+}
+
+/// What could not be looked at, and what stands nowhere, is no pass.
+#[test]
+fn a_plan_is_not_told_that_all_goes_together_when_nobody_looked() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 30.0);
+    begin(&mut path);
+    *kernel.stops_at.lock().unwrap() = Some("clamp tools".into());
+    let said = "clamp could not be looked at: the worker died";
+    let unknown = (Status::Unchecked, Some(said.to_string()));
+    assert_eq!(asserted(&mut path, None), unknown);
+    assert_eq!(asserted(&mut path, Some("clamp")), unknown);
+    assert_eq!(asserted(&mut path, Some("tray")), (Status::Passed, None));
+    *kernel.stops_at.lock().unwrap() = None;
+    assert_eq!(asserted(&mut path, None), (Status::Passed, None));
+
+    build(&mut path, "create_part", &json!({ "part": "nose" }));
+    let said = "nose has no place yet, so whether it can be put in is not known";
+    let left_out = |status| (status, Some(said.to_string()));
+    assert_eq!(asserted(&mut path, None), left_out(Status::Passed));
+    // Beside nothing else in place, nothing was looked at.
+    for part in ["tray", "clamp", "cover"] {
+        build(
+            &mut path,
+            "place_part",
+            &json!({ "part": part, "place": part }),
+        );
+    }
+    let (status, said) = asserted(&mut path, None);
+    assert_eq!(status, Status::Unchecked);
+    let said = said.unwrap();
+    assert!(
+        said.contains("have no place yet, so whether they"),
+        "{said}"
+    );
+    let nowhere = json!({ "part": "plate", "place": "plate" });
+    build(&mut path, "place_part", &nowhere);
+    let (status, said) = asserted(&mut path, None);
+    assert_eq!(status, Status::Failed);
+    let said = said.unwrap();
+    assert!(said.contains("place_part gives it one"), "{said}");
+}
+
+/// Done when (b): the model cannot leave it out, and it stays a warning.
+#[test]
+fn a_build_is_told_of_the_screw_it_left_no_way_to() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 30.0);
+    begin(&mut path);
+    // Nothing moved.
+    let other = json!({ "name": "other", "value": "1 mm" });
+    build(&mut path, "set_parameter", &other);
+    assert_eq!(of_build(&mut path), None);
+    // The cover goes over the head, and comes off first.
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    assert_eq!(of_build(&mut path), Some((Status::Passed, None)));
+
+    stand(&mut path, "clamp", "clamp", [0.0, 0.0, 25.0]);
+    let warned = Some((Status::Warned, Some(UNDER_THE_ROOF.to_string())));
+    assert_eq!(of_build(&mut path), warned);
+    let size = json!([{ "id": "tall", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 1 }]);
+    let all = verdict(&mut path, &size, Depth::Full);
+    assert!(all.passed() && !all.failed(), "{all:?}");
+    // After a step, it says nothing yet.
+    let quick = verdict(&mut path, &size, Depth::Quick);
+    assert_eq!(quick.checks.len(), 1);
+
+    // What nobody could look at is not passed over.
+    stand(&mut path, "clamp", "clamp", [35.0, 0.0, 25.0]);
+    *kernel.stops_at.lock().unwrap() = Some("cover".into());
+    let why = "clamp, cover could not be looked at: the worker died";
+    let unknown = Some((Status::Unchecked, Some(why.to_string())));
+    assert_eq!(of_build(&mut path), unknown);
+    // What nobody could look at before the build either is a note.
+    let mut path = clamped(&kernel, 30.0);
+    *kernel.stops_at.lock().unwrap() = Some("clamp tools".into());
+    begin(&mut path);
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    let note = "as before this build: clamp could not be looked at: the worker died";
+    let passed = Some((Status::Passed, Some(note.to_string())));
+    assert_eq!(of_build(&mut path), passed);
+}
+
+/// A new part without a place was not looked at, so a check mark alone would
+/// say too much. Whatever the check says, it names that part.
+#[test]
+fn a_build_hears_of_the_part_that_has_no_place() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 30.0);
+    begin(&mut path);
+    build(&mut path, "create_part", &json!({ "part": "nose" }));
+    // Nothing that stands somewhere changed, and nothing is claimed.
+    assert_eq!(of_build(&mut path), None);
+    let nose = "nose has no place yet, so whether it can be put in is not known";
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    let passed = Some((Status::Passed, Some(nose.to_string())));
+    assert_eq!(of_build(&mut path), passed);
+    stand(&mut path, "clamp", "clamp", [0.0, 0.0, 25.0]);
+    let warned = Some((Status::Warned, Some(format!("{UNDER_THE_ROOF}; {nose}"))));
+    assert_eq!(of_build(&mut path), warned);
+    // Beside what was so before, and beside what nobody could look at.
+    let mut path = clamped(&kernel, 0.0);
+    begin(&mut path);
+    build(&mut path, "create_part", &json!({ "part": "nose" }));
+    stand(&mut path, "plate", "plate", [0.0, 0.0, -10.0]);
+    let note = format!("as before this build: {UNDER_THE_ROOF}; {nose}");
+    assert_eq!(of_build(&mut path), Some((Status::Passed, Some(note))));
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    stand(&mut path, "clamp", "clamp", [35.0, 0.0, 25.0]);
+    *kernel.stops_at.lock().unwrap() = Some("cover".into());
+    let (status, said) = of_build(&mut path).unwrap();
+    assert_eq!(status, Status::Unchecked);
+    let said = said.unwrap();
+    assert!(
+        said.ends_with(&format!("the worker died; {nose}")),
+        "{said}"
+    );
+}
+
+/// What a build found is a note. What it made worse is its own.
+#[test]
+fn a_build_does_not_answer_for_the_screw_that_was_stuck_before() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 0.0);
+    begin(&mut path);
+    stand(&mut path, "plate", "plate", [0.0, 0.0, -10.0]);
+    let note = format!("as before this build: {UNDER_THE_ROOF}");
+    assert_eq!(of_build(&mut path), Some((Status::Passed, Some(note))));
+    // A second clamp under the same roof is another screw.
+    stand(&mut path, "clamp", "clamp", [90.0, 0.0, 25.0]);
+    stand(&mut path, "clamp", "clamp_b", [0.0, 0.0, 25.0]);
+    let (status, said) = of_build(&mut path).unwrap();
+    assert_eq!(status, Status::Warned);
+    let said = said.unwrap();
+    assert!(said.starts_with("no key reaches s[a] in clamp_b"), "{said}");
 }

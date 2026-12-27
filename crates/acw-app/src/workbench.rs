@@ -25,7 +25,7 @@ use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::analysis::{Analysis, Built};
 use crate::assembly::{ElementView, InterfaceView, PlaceView, Stood};
-use crate::assembly_order::AssemblyOrderView;
+use crate::assembly_order::{AssemblyOrderView, OrderState};
 use crate::build_plates::BuildPlatesView;
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
@@ -3781,13 +3781,15 @@ impl Workbench {
         // findings as the issues panel shows them. The context builder
         // takes the detail that fits the model's window.
         let (checks, collisions, stood) = (&self.checks, &self.collisions, &self.stood);
+        let order = &self.assembly_order;
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
             read.ok.then(|| {
                 let model = path.transactions().state();
                 let summary = inside_only(read.measure, model);
                 let summary = with_findings(summary, checks, detail == "features");
-                with_collisions(with_places(summary, stood), collisions, model)
+                let summary = with_collisions(with_places(summary, stood), collisions, model);
+                with_order(summary, order, collisions)
             })
         };
         let levels = (summary("features"), summary("outline"));
@@ -5475,6 +5477,61 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         warnings.push(json!({
             "code": "COLLISIONS_RUNNING",
             "message": "no result yet; if you need it, check_collisions gives it"
+        }));
+    }
+    summary
+}
+
+/// The summary with what cannot be put in where it stands among its warnings,
+/// and what is in its way (F-112), each by the name of its place, as
+/// [`with_collisions`] has the parts that run into each other. While the
+/// collisions are still compared, that one word covers this too.
+fn with_order(mut summary: Value, view: &AssemblyOrderView, collisions: &CollisionsView) -> Value {
+    use acw_tools::geometry::Side;
+    let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
+        return summary;
+    };
+    let named = |side: &Side| match &side.item {
+        Some(item) => json!({ "place": side.place, "item": item }),
+        None => json!({ "place": side.place }),
+    };
+    let findings = &view.order.findings;
+    for finding in findings.iter().take(TOLD_COLLISIONS) {
+        let mut by: Vec<Value> = Vec::new();
+        for one in finding.by.iter().map(named) {
+            if !by.contains(&one) {
+                by.push(one);
+            }
+        }
+        by.truncate(TOLD_COLLISIONS);
+        warnings.push(json!({
+            "code": "CANNOT_BE_PUT_IN", "kind": finding.kind, "what": named(&finding.what), "by": by
+        }));
+    }
+    if findings.len() > TOLD_COLLISIONS {
+        warnings.push(json!({
+            "code": "CANNOT_BE_PUT_IN", "more_count": findings.len() - TOLD_COLLISIONS,
+            "message": "check_collisions lists them"
+        }));
+    }
+    let known = &collisions.found.not_compared;
+    let not_looked_at = &view.order.not_looked_at;
+    let unknown: Vec<_> = (not_looked_at.iter())
+        .filter(|one| !known.contains(one))
+        .collect();
+    if !unknown.is_empty() {
+        let places: Vec<_> = unknown.iter().take(TOLD_COLLISIONS).collect();
+        warnings.push(json!({
+            "code": "ASSEMBLY_NOT_LOOKED_AT", "count": unknown.len(),
+            "places": places.iter().map(|one| &one.places).collect::<Vec<_>>(),
+            "message": "something may be stuck there; check_collisions says why"
+        }));
+    }
+    if view.state == OrderState::Checking && collisions.state != CollisionsState::Checking {
+        warnings.push(json!({
+            "code": "ASSEMBLY_RUNNING",
+            "message": "whether all can be put in is not known yet; if you need it, \
+                        check_collisions gives it"
         }));
     }
     summary
@@ -13380,6 +13437,75 @@ mod tests {
         assert_eq!(redone.base, undone.revision);
         assert_eq!(wb.snapshot().slices.parameters, shown.slices.parameters);
         assert_eq!(wb.snapshot().slices.history.undo, ["Hand edit"]);
+    }
+
+    /// What the first message of a turn warns of (F-112): the first five
+    /// things that cannot be put in, the rest as a count, and what is open.
+    #[test]
+    fn the_summary_warns_of_what_cannot_be_put_in() {
+        use acw_tools::geometry::{AssemblyOrder, NoWay, NotCompared, Side, Unreachable};
+        let side = |place: &str, item: Option<&str>, body: &str| Side {
+            place: place.into(),
+            part: "clamp".into(),
+            item: item.map(Into::into),
+            body: Some(body.into()),
+            faces: vec!["base.end".into()],
+        };
+        let stuck = |n: usize| Unreachable {
+            kind: NoWay::Screw,
+            what: side(&format!("clamp_{n}"), Some("screws[a]"), "base"),
+            // Two bodies of one part are one thing in the way.
+            by: vec![side("tray", None, "base"), side("tray", None, "lid")],
+            way: None,
+            tool: None,
+        };
+        let open = |place: &str| NotCompared {
+            places: vec![place.into()],
+            message: "it does not rebuild".into(),
+        };
+        let warnings = |view: &AssemblyOrderView, collisions: &CollisionsView| {
+            with_order(json!({ "warnings": [] }), view, collisions)["warnings"].clone()
+        };
+
+        let mut collisions = CollisionsView {
+            state: CollisionsState::Checked,
+            ..CollisionsView::default()
+        };
+        let mut view = AssemblyOrderView {
+            state: OrderState::Checked,
+            order: AssemblyOrder::default(),
+        };
+        assert_eq!(warnings(&view, &collisions), json!([]));
+
+        view.order.findings = (1..=7).map(stuck).collect();
+        // The collisions name this one already.
+        collisions.found.not_compared = vec![open("wing")];
+        view.order.not_looked_at = vec![open("wing"), open("nose")];
+        let told = warnings(&view, &collisions);
+        assert_eq!(
+            told[0],
+            json!({ "code": "CANNOT_BE_PUT_IN", "kind": "screw",
+                    "what": { "place": "clamp_1", "item": "screws[a]" },
+                    "by": [{ "place": "tray" }] })
+        );
+        assert_eq!(told[4]["what"]["place"], "clamp_5");
+        assert_eq!(told[5]["more_count"], 2);
+        assert_eq!(told[6]["code"], "ASSEMBLY_NOT_LOOKED_AT");
+        assert_eq!(
+            (&told[6]["count"], &told[6]["places"]),
+            (&json!(1), &json!([["nose"]]))
+        );
+        assert_eq!(told.as_array().unwrap().len(), 7);
+
+        // While the collisions are compared, their own warning says so, and
+        // `check_collisions` answers both.
+        view = AssemblyOrderView {
+            state: OrderState::Checking,
+            order: AssemblyOrder::default(),
+        };
+        assert_eq!(warnings(&view, &collisions)[0]["code"], "ASSEMBLY_RUNNING");
+        collisions.state = CollisionsState::Checking;
+        assert_eq!(warnings(&view, &collisions), json!([]));
     }
 
     #[test]

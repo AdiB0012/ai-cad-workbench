@@ -10,6 +10,9 @@
 //! **A part without a place is not free of the others.** Nothing is compared
 //! with it, so every answer names it: an answer that only says "none" reads
 //! as if it had been checked too.
+//!
+//! **What cannot be put in comes with the same answer** ([`crate::apart`]):
+//! whether a car can be built is one question to the user.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +34,7 @@ use crate::verify::{Check, Depth, Status, round};
 const OF_BUILD: &str = "assembly.collisions";
 
 /// How many findings a check spells out, and how many parts a sentence names.
-const SPELLED_OUT: usize = 5;
+pub(crate) const SPELLED_OUT: usize = 5;
 
 /// An overlap this much larger (mm³, and a share of it) or a gap this much
 /// smaller (mm) than before the build is worse, and not the kernel's noise.
@@ -52,15 +55,22 @@ pub fn not_placed(model: &ProjectState) -> Vec<&str> {
 /// What an answer about collisions says of the parts that stand nowhere, in
 /// words the model can repeat. None when every part has a place.
 fn left_out(model: &ProjectState) -> Option<String> {
+    let (who, one) = nowhere(model)?;
+    let rest = if one {
+        "so nothing was compared with it: whether it runs into another part is not known"
+    } else {
+        "so nothing was compared with them: whether they run into another part is not known"
+    };
+    Some(format!("{who}, {rest}"))
+}
+
+/// The parts that stand nowhere, as a sentence begins with them, and whether
+/// it is one alone. None when every part has a place.
+pub(crate) fn nowhere(model: &ProjectState) -> Option<(String, bool)> {
     let parts = not_placed(model);
     let who = match parts.as_slice() {
         [] => return None,
-        [one] => {
-            return Some(format!(
-                "{one} has no place yet, so nothing was compared with it: whether it runs into \
-                 another part is not known"
-            ));
-        }
+        [one] => return Some((format!("{one} has no place yet"), true)),
         [named @ .., last] if parts.len() <= SPELLED_OUT => {
             format!("{} and {last}", named.join(", "))
         }
@@ -70,14 +80,11 @@ fn left_out(model: &ProjectState) -> Option<String> {
             parts.len() - SPELLED_OUT
         ),
     };
-    Some(format!(
-        "{who} have no place yet, so nothing was compared with them: whether they run into \
-         another part is not known"
-    ))
+    Some((format!("{who} have no place yet"), false))
 }
 
 /// `check_collisions@1` on `model`: every pair that is near enough is
-/// compared now unless its answer is kept.
+/// compared now unless its answer is kept, and the assembly is taken apart.
 pub(crate) fn check_collisions(
     gate: &mut Gate,
     model: &ProjectState,
@@ -108,7 +115,10 @@ pub(crate) fn check_collisions(
     };
     let places = input.places.as_ref().map(|_| &asked);
     let found = gate.collisions(model, clearance_mm, places, true);
-    let mut outcome = Outcome::measured(&told(&found, &not_placed(model)));
+    let mut measure = told(&found, &not_placed(model));
+    let order = gate.taken_apart(model);
+    crate::apart::tell(&mut measure, &found, &order, model, places);
+    let mut outcome = Outcome::measured(&measure);
     outcome
         .warnings
         .extend(left_out(model).map(|why| Warning::new("PARTS_NOT_PLACED").saying(why)));
@@ -157,6 +167,10 @@ fn told(found: &Collisions, not_placed: &[&str]) -> CollisionsMeasure {
             .map(ToString::to_string)
             .collect(),
         not_placed_count: count(not_placed.len()),
+        stuck: Vec::new(),
+        stuck_count: 0,
+        not_looked_at: Vec::new(),
+        not_looked_at_count: 0,
     }
 }
 
@@ -213,38 +227,10 @@ pub(crate) fn asserted(
     depth: Depth,
 ) -> Check {
     let id = a.id.as_str();
-    let mut places = None;
-    if let Some(part) = &a.part {
-        let part = part.as_str();
-        if state.part(part).is_none() {
-            return Check::failed(id, None, format!("there is no part {part:?}"));
-        }
-        let of_part = |(place, at): (&str, &acw_core::Placement)| {
-            (at.part == part).then(|| place.to_string())
-        };
-        places = Some(
-            state
-                .placements()
-                .filter_map(of_part)
-                .collect::<BTreeSet<_>>(),
-        );
-    }
-    if places
-        .as_ref()
-        .map_or(state.placements().next().is_none(), BTreeSet::is_empty)
-    {
-        let who = a.part.as_ref().map_or("no part", |part| part.as_str());
-        let has = if a.part.is_some() {
-            "has no place"
-        } else {
-            "has a place"
-        };
-        return Check::failed(
-            id,
-            None,
-            format!("{who} {has} in the project: place_part gives it one"),
-        );
-    }
+    let places = match places_of(a, state) {
+        Ok(places) => places,
+        Err(check) => return check,
+    };
     if depth == Depth::Quick {
         let why = "the placed parts are compared once the build is done";
         return Check::new(id, Status::Pending, None, Some(why.into()));
@@ -257,34 +243,65 @@ pub(crate) fn asserted(
         .reduce(f64::max);
     let found = gate.collisions(state, clearance_mm, places.as_ref(), true);
     let left_out = left_out(state);
-    // With nothing else in place, nothing was compared. That is no pass
-    // while the parts it could run into have no place.
-    let others = state
-        .placements()
-        .filter(|(_, at)| a.part.as_ref().is_none_or(|part| at.part != part.as_str()))
-        .count();
-    let alone = others < if a.part.is_some() { 1 } else { 2 };
     let check = judged(
         id,
         &found.findings.iter().collect::<Vec<_>>(),
         &found.not_compared.iter().collect::<Vec<_>>(),
         left_out.clone(),
     );
-    if alone && check.status == Status::Passed && left_out.is_some() {
+    // With nothing else in place, nothing was compared. That is no pass
+    // while the parts it could run into have no place.
+    if stands_alone(a, state) && check.status == Status::Passed && left_out.is_some() {
         return Check::new(id, Status::Unchecked, None, left_out);
     }
     check
 }
 
-/// How the parts that the build from `before` to `state` placed, moved or
-/// changed go together with the others. None when there are none.
-pub(crate) fn of_build(
-    before: Option<&ProjectState>,
+/// The places that the assertion `a` is about, or None for all of them. The
+/// check it fails when its part, or every part, stands nowhere.
+pub(crate) fn places_of(
+    a: &Assertion,
+    state: &ProjectState,
+) -> Result<Option<BTreeSet<String>>, Check> {
+    let nowhere = |who: &str| {
+        let why = format!("{who} in the project: place_part gives it one");
+        Check::failed(a.id.as_str(), None, why)
+    };
+    let Some(part) = a.part.as_ref().map(|part| part.as_str()) else {
+        return match state.placements().next() {
+            Some(_) => Ok(None),
+            None => Err(nowhere("no part has a place")),
+        };
+    };
+    if state.part(part).is_none() {
+        let why = format!("there is no part {part:?}");
+        return Err(Check::failed(a.id.as_str(), None, why));
+    }
+    let places: BTreeSet<String> = (state.placements())
+        .filter(|(_, at)| at.part == part)
+        .map(|(place, _)| place.to_string())
+        .collect();
+    if places.is_empty() {
+        return Err(nowhere(&format!("{part} has no place")));
+    }
+    Ok(Some(places))
+}
+
+/// Whether nothing stands beside what the assertion `a` is about.
+pub(crate) fn stands_alone(a: &Assertion, state: &ProjectState) -> bool {
+    let others = (state.placements())
+        .filter(|(_, at)| a.part.as_ref().is_none_or(|part| at.part != part.as_str()))
+        .count();
+    others < if a.part.is_some() { 1 } else { 2 }
+}
+
+/// The places that the build from `before` to `state` added or moved, and
+/// those whose part it changed.
+pub(crate) fn touched(
+    before: &ProjectState,
     state: &ProjectState,
     gate: &mut Gate,
-) -> Option<Check> {
-    let before = before?;
-    state.placements().next()?;
+) -> BTreeSet<String> {
     let stood: BTreeMap<String, Placed> = gate.places(before).into_iter().collect();
     let mut changed: BTreeMap<&str, bool> = BTreeMap::new();
     let mut places = BTreeSet::new();
@@ -303,6 +320,19 @@ pub(crate) fn of_build(
             places.insert(place);
         }
     }
+    places
+}
+
+/// How the parts that the build from `before` to `state` placed, moved or
+/// changed go together with the others. None when there are none.
+pub(crate) fn of_build(
+    before: Option<&ProjectState>,
+    state: &ProjectState,
+    gate: &mut Gate,
+) -> Option<Check> {
+    let before = before?;
+    state.placements().next()?;
+    let places = touched(before, state, gate);
     // A part the build made or changed may have no place. Then it is left
     // out, and the model reads so before it writes of collisions.
     let places = if !places.is_empty() {
@@ -368,7 +398,7 @@ fn judged(
 }
 
 /// Two remarks in one line, or the one there is.
-fn both(first: Option<String>, second: Option<String>) -> Option<String> {
+pub(crate) fn both(first: Option<String>, second: Option<String>) -> Option<String> {
     match (first, second) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
         (first, second) => first.or(second),
@@ -400,6 +430,11 @@ fn no_worse(now: &Collision, was: &Collision) -> bool {
 
 /// The findings in a sentence each, the worst first.
 fn spelled_out(findings: &[&Collision]) -> String {
+    listed(findings, sentence)
+}
+
+/// What `sentence` says of each finding, and how many more there are.
+pub(crate) fn listed<T>(findings: &[&T], sentence: impl Fn(&T) -> String) -> String {
     let mut said: Vec<String> = findings
         .iter()
         .take(SPELLED_OUT)
@@ -415,11 +450,15 @@ fn spelled_out(findings: &[&Collision]) -> String {
     said.join("; ")
 }
 
-fn sentence(found: &Collision) -> String {
-    let who = |side: &Side| match &side.item {
+/// A thing by its name: a part by its place, a bought part with where it is.
+pub(crate) fn who(side: &Side) -> String {
+    match &side.item {
         Some(item) => format!("{item} in {}", side.place),
         None => side.place.clone(),
-    };
+    }
+}
+
+pub(crate) fn sentence(found: &Collision) -> String {
     let at = |at: [f64; 3]| {
         let [x, y, z] = at.map(round);
         format!("at {x}, {y}, {z}")

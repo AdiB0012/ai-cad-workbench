@@ -2944,6 +2944,8 @@ export function createMockCore(
   /** The kept versions of the open project, and its variants, which undo takes along (F-114). */
   const versions = new MockVersions<Model>({ key: designKey, onto: withDesign, also: alsoDiffers });
   let variants: MockVariants = NO_VARIANTS;
+  /** The plan whose build went back for a warning alone, while the build is as that found it. */
+  let warnedOf: number | null = null;
   /** The skeleton and the places of the open project (F-111, F-117). */
   let layout: MockLayout = NO_LAYOUT;
   let asSketched = false;
@@ -3203,6 +3205,7 @@ export function createMockCore(
     const changes = ended === 'done' && calls.some((c) => c.state === 'ok' && EDITS.includes(c.tool));
     let plans: ChatPlan[] = currentPlans().map((p) => (p === plan && changes && p.seen ? { ...p, seen: false } : p));
     const built = plans.find((p) => p.state === 'building');
+    if (changes) warnedOf = null;
     let looked: string[] = [];
     let waiting: Slices['chat']['waiting'] = asked ? 'answers' : null;
     let verdict: Verdict | null = null;
@@ -3228,8 +3231,8 @@ export function createMockCore(
       // A build that ends before Verify keeps nothing.
       staged = null;
       plans = plans.map((p) => (p === built ? { ...p, state: 'stopped', ended: turn } : p));
-    } else if (built?.seen && calls.length === 0) {
-      // F-206: it looked and left the build as it is, so the verdict stands.
+    } else if (built && (built.seen || built.reply === warnedOf) && calls.length === 0) {
+      // F-206: it looked, or read a warning (F-112), and left the build as it is, so the verdict stands.
       waiting = 'review';
       plans = plans.map((p) => (p === built ? { ...p, state: 'review', ended: turn } : p));
     } else if (built && calls.length === 0) {
@@ -3245,7 +3248,10 @@ export function createMockCore(
       const retry = failed && rounds < 3;
       if (!failed && looks && abilitiesNow().images) looked = script?.looks ?? [];
       const unchanged = script?.unchanged === true;
-      if (retry || looked.length > 0) next = chatIds++;
+      // A warning alone goes back once, so that the last message can name it.
+      const warned = !failed && looked.length === 0 && measured.some((c) => c.status === 'warned');
+      if (warned) warnedOf = built.reply;
+      if (retry || warned || looked.length > 0) next = chatIds++;
       else if (unchanged) staged = null;
       else waiting = 'review';
       const seen = looked.length > 0 || built.seen;

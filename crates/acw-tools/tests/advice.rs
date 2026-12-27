@@ -274,7 +274,8 @@ fn an_assertion_without_a_part_says_which_and_shows_one() {
         { "id": "length", "kind": "size", "axis": "X", "min_mm": 59.9, "max_mm": 60.1 },
         { "id": "holes", "kind": "hole", "part": "bracket", "feature": "holes" },
         { "id": "width", "kind": "size", "axis": "Y", "min_mm": 39.9, "max_mm": 40.1 },
-        { "id": "apart", "kind": "no_collisions" }
+        { "id": "apart", "kind": "no_collisions" },
+        { "id": "whole", "kind": "can_be_assembled" }
     ]));
     let err = refused(planned(&input));
     assert_eq!(err.field.as_deref(), Some("assertions[0].part"));
@@ -630,6 +631,8 @@ fn every_line_a_refusal_shows_is_a_right_one() {
         json!({ "id": "a", "kind": "fits_target", "part": "plate", "size": "M3" }),
         json!({ "id": "a", "kind": "no_collisions", "axis": "X" }),
         json!({ "id": "a", "kind": "no_collisions", "min_mm": -1 }),
+        json!({ "id": "a", "kind": "can_be_assembled", "min_mm": 1 }),
+        json!({ "id": "a", "kind": "can_be_assembled", "part": "plate", "axis": "X" }),
         json!({ "id": "a", "kind": "size", "part": "plate", "axis": "X", "size": "1e308" }),
         json!({ "id": "a", "kind": "size", "part": "plate", "axis": "X", "size": -4 }),
         json!({ "id": "é", "kind": "size", "part": "plate", "axis": "X", "size": "60" }),

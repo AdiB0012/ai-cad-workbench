@@ -299,8 +299,12 @@ pub const THINKING_MAX_TOKENS: u32 = 32_000;
 /// each of the model's fixes. A build still failing after the last one
 /// waits for the user with its verdict (architecture, "Agent phases":
 /// bounded retries). Each look the model took at the build allows one more,
-/// for what it repaired there (F-206).
+/// for what it repaired there (F-206), and so does each warning it heard.
 pub const MAX_VERIFY_ROUNDS: usize = 3;
+
+/// How often a build goes back to the model for nothing but a warning of
+/// Verify's: at first, and once more after a repair.
+pub const MAX_WARNINGS: usize = 2;
 
 /// The instructions before every conversation. They stay the same for
 /// every request of a phase, as its tools do, so a provider's prompt cache
@@ -350,14 +354,14 @@ If you have propose_project_plan, it comes before the steps below for a whole pr
 a car. Build a planned part under its id, by its note and the answers in get_model_summary.
 
 A request to build or change something goes in three steps:
-1. Clarify. Check the request against the model for missing or conflicting dimensions. If one \
-is missing or two conflict, call ask_questions once, with at most 3 focused questions, each \
-with your default. Then stop: the user answers. Else go on to the plan.
-2. Plan. Once the request is complete, or the user has answered, call submit_plan with the key \
-sizes, the steps, the tools and calls they need, and the assertions that prove the result. Use \
-the user's answers, and your defaults for the rest; do not ask again. An assertion may name \
-what your steps will make: choose readable ids now and keep them in the build. Then stop: the \
-user approves the plan, edited or not.
+1. Clarify. Check the request against the model. If a dimension is missing or two conflict, \
+call ask_questions once, with at most 3 focused questions, each with your default. Then stop: \
+the user answers.
+2. Plan. Else, or once the user has answered, call submit_plan with the key sizes, the steps, \
+the tools and calls they need, and the assertions that prove the result. Use the user's \
+answers, and your defaults for the rest; do not ask again. An assertion may name what your \
+steps will make: choose readable ids now and keep them in the build. Then stop: the user \
+approves the plan, edited or not.
 3. Act. Once the plan is approved, you get the tools to build it.
 
 A question about the model needs no plan: answer it. Nor does exporting a part as it is, or \
@@ -1126,7 +1130,7 @@ struct Fit {
 }
 
 /// The build as Verify passed it, while the model looks at its pictures and
-/// repairs what looks wrong (F-206).
+/// repairs what looks wrong (F-206), or answers what Verify warns of.
 #[derive(Debug, Clone, PartialEq)]
 struct Passed {
     verdict: Verdict,
@@ -1134,8 +1138,11 @@ struct Passed {
     corrections: Vec<Correction>,
     /// Where the staged workspace stood ([`Host::mark`]).
     mark: usize,
-    /// The model has answered the pictures, so it saw them.
+    /// The model has answered the pictures, so it saw them. So it has where
+    /// there were none.
     answered: bool,
+    /// What [`Plan::seen`] says of this build once the model has answered.
+    seen: Option<bool>,
     /// The model has changed the build since.
     changed: bool,
 }
@@ -1190,6 +1197,8 @@ pub struct Conversation {
     /// The pictures of the turn under way, or of the last one, by the reply
     /// Verify followed.
     pictures: BTreeMap<u64, Look>,
+    /// How often that turn went back to the model for a warning alone.
+    warnings: usize,
     /// The build as Verify passed it before the model's last look.
     passed: Option<Passed>,
     /// What the model in use can do (F-302).
@@ -1272,6 +1281,7 @@ impl Conversation {
             looks: true,
             turn_looks: true,
             pictures: BTreeMap::new(),
+            warnings: 0,
             passed: None,
             abilities: Abilities::default(),
             turn_abilities: Abilities::default(),
@@ -1904,6 +1914,7 @@ impl Conversation {
         self.turn_tries_again = self.tries_again;
         self.turn_looks = self.looks;
         self.pictures.clear();
+        self.warnings = 0;
         self.passed = None;
         self.fit = Fit::default();
         self.next_reply()
@@ -1945,9 +1956,9 @@ impl Conversation {
     ///
     /// Before a build that Verify passed waits for the user, the model
     /// looks at pictures of it (F-206). When it changes nothing, Verify's
-    /// word stands; when it repairs something, Verify measures again.
-    /// However the turn ends from then on, the build stays as Verify passed
-    /// it.
+    /// word stands; when it repairs something, Verify measures again. So it
+    /// goes with what Verify only warns of ([`MAX_WARNINGS`]). However the
+    /// turn ends from then on, the build stays as Verify passed it.
     ///
     /// A call that waits for the user's click pauses the turn: the reply's
     /// later calls wait with it until [`Conversation::confirm`] (F-209,
@@ -2444,8 +2455,8 @@ impl Conversation {
         };
         if self.passed.is_some() {
             return Err(
-                "The checks of this build are settled, and what you change after the pictures \
-                 has to keep the ones that passed. Repair the part, or leave it as it is."
+                "The checks of this build are settled, and what you change now has to keep the \
+                 ones that passed. Repair the part, or leave it as it is."
                     .into(),
             );
         }
@@ -2495,8 +2506,9 @@ impl Conversation {
     /// one goes back to the model while rounds are left and the turn is
     /// within its limits, but for one whose correction holds and waits for
     /// the user: the model has nothing left to do about it. A build that
-    /// passed goes back with its pictures (F-206), until the model leaves it
-    /// as it is. Then the change waits for the user's decision.
+    /// passed goes back with its pictures (F-206), or with what Verify warns
+    /// of, until the model leaves it as it is. Then the change waits for the
+    /// user's decision.
     fn verify_build(&mut self, id: u64, plan: &PlanInput, host: &mut impl Host) -> Finished {
         // The model looked at the build and left it as it is.
         if self.passed.as_ref().is_some_and(|passed| !passed.changed) {
@@ -2523,7 +2535,7 @@ impl Conversation {
             entry.verdict = Some(verdict.clone());
             entry.corrected = corrected;
         }
-        let rounds = MAX_VERIFY_ROUNDS + self.pictures.len();
+        let rounds = MAX_VERIFY_ROUNDS + self.pictures.len() + self.warnings;
         let Some(card) = self.building_mut() else {
             return Finished::Idle;
         };
@@ -2541,7 +2553,8 @@ impl Conversation {
         }
         if !failed
             && over.is_none()
-            && let Some((next, request)) = self.look(id, verdict, host)
+            && let Some((next, request)) =
+                (self.look(id, &verdict, host)).or_else(|| self.warn(&verdict, host))
         {
             return Finished::Next { id: next, request };
         }
@@ -2576,7 +2589,7 @@ impl Conversation {
     fn look(
         &mut self,
         id: u64,
-        verdict: Verdict,
+        verdict: &Verdict,
         host: &mut impl Host,
     ) -> Option<(u64, ChatRequest)> {
         if !self.turn_looks || !self.turn_abilities.images || self.pictures.len() >= MAX_LOOKS {
@@ -2591,15 +2604,10 @@ impl Conversation {
         let mark = host.mark();
         self.entry_mut(id)?.looked = look.names();
         self.pictures.insert(id, look);
-        let corrections = self
-            .building()
-            .map_or_else(Vec::new, |card| card.corrections.clone());
         self.passed = Some(Passed {
-            verdict,
-            corrections,
-            mark,
             answered: false,
-            changed: false,
+            seen: Some(true),
+            ..self.as_passed(verdict, mark)
         });
         match self.next_reply() {
             Some(next) if !self.fit.noted.contains(&id) => Some(next),
@@ -2608,6 +2616,39 @@ impl Conversation {
                 *self = before;
                 None
             }
+        }
+    }
+
+    /// Gives the model `verdict`, which holds nothing against the build but
+    /// warns of something, and answers its next reply: only the model's last
+    /// message says so in words the user reads. `None` when Verify warns of
+    /// nothing, the model heard of [`MAX_WARNINGS`], or another reply does not
+    /// fit its window. The conversation is then as it was.
+    fn warn(&mut self, verdict: &Verdict, host: &impl Host) -> Option<(u64, ChatRequest)> {
+        if verdict.count(Status::Warned) == 0 || self.warnings >= MAX_WARNINGS {
+            return None;
+        }
+        let before = self.clone();
+        self.warnings += 1;
+        self.passed = Some(self.as_passed(verdict, host.mark()));
+        let next = self.next_reply();
+        if next.is_none() {
+            *self = before;
+        }
+        next
+    }
+
+    /// The build under way as `verdict` passed it, with the staged workspace
+    /// at `mark`.
+    fn as_passed(&self, verdict: &Verdict, mark: usize) -> Passed {
+        let card = self.building();
+        Passed {
+            verdict: verdict.clone(),
+            corrections: card.map_or_else(Vec::new, |card| card.corrections.clone()),
+            mark,
+            answered: true,
+            seen: card.and_then(|card| card.seen),
+            changed: false,
         }
     }
 
@@ -2662,7 +2703,7 @@ impl Conversation {
             if let Some(card) = self.building_mut() {
                 card.verdict = Some(passed.verdict);
                 card.corrections = passed.corrections;
-                card.seen = Some(true);
+                card.seen = passed.seen;
             }
         }
         self.review(id, host);
@@ -3331,7 +3372,7 @@ impl Conversation {
                     let build = self.entries[..at].iter().rev();
                     let settled = build
                         .take_while(|e| e.approval.is_none())
-                        .any(|e| !e.looked.is_empty());
+                        .any(|e| !e.looked.is_empty() || e.verdict.as_ref().is_some_and(warns));
                     notes.push(Part::Text(verdict_text(
                         verdict,
                         &entry.corrected,
@@ -3737,16 +3778,29 @@ fn verdict_text(
     } else if to_fix && !taken_back && decides {
         text.push_str(" No fixes are left: the user decides on the change as it is.");
     }
+    if ended.is_none() && verdict.count(Status::Warned) > 0 {
+        text.push_str(
+            " A warning fails nothing. Mend it where your build is at fault, or leave the build as \
+             it is. Your last message tells the user of each warning that stays, and what is in \
+             the way.",
+        );
+    }
     if waits {
         text.push_str(" The user decides on your correction: there is nothing to do about it.");
     }
     text
 }
 
+/// Whether Verify holds nothing against a build but warns of something.
+fn warns(verdict: &Verdict) -> bool {
+    !verdict.failed() && verdict.count(Status::Warned) > 0
+}
+
 fn check_line(c: &Check) -> String {
     let status = match c.status {
         Status::Passed => "passed",
         Status::Failed => "failed",
+        Status::Warned => "warning",
         Status::Pending => "measured when the build is done",
         Status::Unchecked => "not checked",
     };
@@ -3860,7 +3914,7 @@ fn outcome_text(state: PlanState) -> Option<&'static str> {
 
 /// What the model hears when its repair after a look was not finished
 /// (F-206).
-const TAKEN_BACK: &str = "What you changed after you looked at the pictures was taken back: the \
+const TAKEN_BACK: &str = "What you changed after Verify had passed the build was taken back: the \
 build is as Verify passed it before.";
 
 /// The selection as the model reads it (F-110).
