@@ -148,6 +148,16 @@ impl Geometry for Kernel {
             .collect();
         Ok(json!({ "pairs": answers }))
     }
+
+    /// Nothing is in the way of anything: `assembly_order.rs` has the rest.
+    fn apart(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let asks = request["asks"].as_array().unwrap().iter();
+        let answers = asks.map(|ask| match ask["along"].is_null() {
+            true => json!({ "reach": [], "holds": [] }),
+            false => json!({ "found": [] }),
+        });
+        Ok(json!({ "asks": answers.collect::<Vec<_>>() }))
+    }
 }
 
 fn block(part: &str, wide: &str, high: &str) -> Value {
@@ -645,7 +655,8 @@ fn the_tool_lists_what_collides_with_its_places_and_faces() {
     assert_eq!(
         read(&mut path, json!({})),
         json!({ "findings": [overlap], "finding_count": 1, "touching": touching,
-                "touching_count": 1, "not_compared_count": 0, "not_placed_count": 0 })
+                "touching_count": 1, "not_compared_count": 0, "not_placed_count": 0,
+                "stuck_count": 0, "not_looked_at_count": 0 })
     );
     // The clearance of the call, for the places it names.
     let near = read(
@@ -778,7 +789,8 @@ fn stand(path: &mut CommandPath, part: &str, place: &str, at: [f64; 3]) {
     );
 }
 
-/// What Verify says of a build whose plan has these assertions.
+/// What Verify says of a build whose plan has these assertions, but for the
+/// build's own check of what cannot be put in (`assembly_order.rs`).
 fn verified(
     path: &mut CommandPath,
     assertions: Value,
@@ -791,6 +803,7 @@ fn verified(
     verdict
         .checks
         .into_iter()
+        .filter(|c| c.id != "assembly.order")
         .map(|c| (c.id, c.status, c.detail))
         .collect()
 }

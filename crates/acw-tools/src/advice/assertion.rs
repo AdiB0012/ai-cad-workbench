@@ -82,12 +82,14 @@ fn kind_of(sent: &Value) -> Option<AssertionKind> {
     serde_json::from_value(sent["kind"].clone()).ok()
 }
 
-/// The assertions that lack the field `name`. Only one kind does without a
-/// part.
+/// The assertions that lack the field `name`. Only those about the assembly do
+/// without a part.
 fn lacking(items: &[Value], name: &str) -> Vec<usize> {
     (0..items.len())
         .filter(|i| items[*i].get(name).is_none())
-        .filter(|i| name != "part" || kind_of(&items[*i]) != Some(AssertionKind::NoCollisions))
+        .filter(|i| {
+            name != "part" || !kind_of(&items[*i]).is_some_and(AssertionKind::is_of_assembly)
+        })
         .collect()
 }
 
@@ -124,7 +126,7 @@ fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Val
     let mut own = Vec::new();
     line.insert("id".into(), json!(own_id(kind, at, items)));
     line.insert("kind".into(), json!(kind));
-    if kind != AssertionKind::NoCollisions {
+    if !kind.is_of_assembly() {
         let named = |a: &Value| a["part"].as_str().and_then(id_like);
         let mut there = model.part_ids();
         let only = there.next().filter(|_| there.next().is_none());
@@ -184,9 +186,10 @@ fn usual(
             "ref": "holes[a].wall", "to": "holes[b].wall", "min_mm": 39.9, "max_mm": 40.1
         }),
         AssertionKind::Position => json!({ "axis": "X", "min_mm": 99.9, "max_mm": 100.1 }),
-        AssertionKind::ChecksPass | AssertionKind::FitsTarget | AssertionKind::NoCollisions => {
-            Value::Null
-        }
+        AssertionKind::ChecksPass
+        | AssertionKind::FitsTarget
+        | AssertionKind::NoCollisions
+        | AssertionKind::CanBeAssembled => Value::Null,
     };
     let mut usual = match usual {
         Value::Object(fields) => fields,

@@ -359,6 +359,58 @@ test('the plan card names the collisions it asks for, and the ones the app looke
   expect(errors).toEqual([]);
 });
 
+test('the plan card warns of a screw that no key reaches, and the last message names it (F-204, F-112)', async ({ page }) => {
+  const { errors } = await openCar(page);
+  const said = 'no key reaches screws[s1] in motor_mount: engine_cover is in the way after 32 mm, and the key needs 57.2 mm';
+  await page.evaluate((detail) => {
+    const input = {
+      summary: 'The cover on the car',
+      steps: ['Place the cover'],
+      assertions: [
+        { id: 'whole', kind: 'can_be_assembled' },
+        { id: 'mount', kind: 'can_be_assembled', part: 'motor_mount' },
+      ],
+    };
+    const core = window.__acwMockCore;
+    core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
+    core?.scriptReply({
+      pieces: ['Built.'],
+      verdict: {
+        checks: [
+          { id: 'whole', status: 'passed', measured_mm: null, detail: 'nose has no place yet, so whether it can be put in is not known' },
+          { id: 'mount', status: 'passed', measured_mm: null, detail: null },
+          { id: 'assembly.order', status: 'warned', measured_mm: null, detail },
+        ],
+      },
+    });
+    // A warning goes back to the model, which leaves the build as it is.
+    core?.scriptReply({ pieces: ['The cover is on. No key reaches the screw under it.'] });
+  }, said);
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await assistant.getByRole('tab', { name: 'Assistant' }).click();
+  const box = assistant.getByRole('textbox', { name: 'Message to the assistant' });
+  await box.fill('Put the cover on.');
+  await box.press('Enter');
+  const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
+  await plan.getByRole('button', { name: 'Approve and build' }).click();
+  await expect(plan).toContainText('Waits for your decision');
+  await expect(assistant).toContainText('No key reaches the screw under it.');
+  const checks = plan.getByRole('list', { name: 'Done when' }).getByRole('listitem');
+  await expect(checks).toHaveText([
+    /Holds\s*Everything can be put together, and a key reaches every screw\s*nose has no place yet, so whether it can be put in is not known/,
+    /Holds\s*Motor mount: can be put in, and a key reaches its screws/,
+    /Warning\s*Everything can be put together, and a key reaches every screw\s*no key reaches screws\[s1\] in motor_mount: engine_cover is in the way/,
+  ]);
+  await expect(checks.last()).toHaveAttribute('data-status', 'warned');
+  await expect(plan).toContainText('2 of 3 hold');
+  await expect(plan).not.toContainText('The app checked the build');
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Fertig, wenn' }).getByRole('listitem').last()).toContainText(
+    'Alles lässt sich zusammenbauen, und jede Schraube ist mit einem Schlüssel erreichbar',
+  );
+  expect(errors).toEqual([]);
+});
+
 test('the plan card says where parts stand, in both languages (F-204, F-111, NF-19)', async ({ page }) => {
   const { errors } = await openCar(page);
   const why = 'the middle of wheel_fr along Y is 80 mm; the plan wants -80.05 to -79.95 mm. Its box reaches from 67.5 to 92.5 mm there';

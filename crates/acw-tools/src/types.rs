@@ -1070,8 +1070,8 @@ pub enum Across {
     Corners(PositiveLength),
 }
 
-/// A regular polygon. Its sides are s1, s2 and so on, counter-clockwise from
-/// its first corner.
+/// A regular polygon. Its sides are s1, s2, ... counter-clockwise from its
+/// first corner.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline, transform = one_width)]
@@ -1119,7 +1119,7 @@ impl<'de> Deserialize<'de> for Polygon {
     }
 }
 
-/// A smooth curve through points, in order.
+/// A smooth curve through points.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -1128,7 +1128,7 @@ pub struct Spline {
     /// Back to its first point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<bool>,
-    /// The end that carries on the line or arc it meets, without a kink.
+    /// The end that carries on the line or arc it meets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<Smooth>,
     /// The way it runs there.
@@ -1181,8 +1181,8 @@ impl JsonSchema for Naca {
     }
 }
 
-/// A wing's profile by its NACA number, such as 6412. Its sides are upper,
-/// lower and trailing.
+/// A wing by its NACA number, such as 6412. Its sides are upper, lower and
+/// trailing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]

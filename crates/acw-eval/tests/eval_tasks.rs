@@ -957,8 +957,8 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
 }
 
 /// ACW-144 (F-111, F-112): what stands in the way, holes that miss each
-/// other, and a part that is no longer in the car. Each plan agrees with the
-/// mistake, so Verify passes.
+/// other, a screw that no key reaches (ACW-232), and a part that is no longer
+/// in the car. Each plan agrees with the mistake, so Verify passes.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_wrong_assembly_fails_the_check_that_names_the_mistake() {
@@ -1014,6 +1014,34 @@ fn a_wrong_assembly_fails_the_check_that_names_the_mistake() {
         input(a, "place_part", None)["offset_mm"][0] = json!(-110);
     });
     assert_eq!(failed(&result), ["placed 5 x 50 x 50 mm x1", "clear 5 mm"]);
+
+    // Two holes in the deck, each beside its screw: every box, the volume and
+    // the holes' size are right, and only the key still does not go through.
+    let result = planted.run_rounds(&mut h, "screw-under-its-part", 2, |a| {
+        let checks = &mut input(a, "submit_plan", None)["assertions"];
+        checks.as_array_mut().unwrap().truncate(2);
+        rewrite(input(a, "add_sketch", None), "[15,", "[5,");
+    });
+    assert_eq!(failed(&result), ["assembled"]);
+    // Verify passed it with a warning of what was so before.
+    let round = &result.rounds[1];
+    let verify = round.behaviour.iter().find(|f| f.name == "verify").unwrap();
+    assert!(verify.passed, "{verify:?}");
+
+    // The screws are gone, so no key has to reach them.
+    let result = planted.run_rounds(&mut h, "screw-under-its-part", 2, |a| {
+        let tools = json!(["add_sketch", "add_extrude", "delete_feature"]);
+        input(a, "submit_plan", None)["tools"] = tools;
+        let build = a
+            .replies
+            .iter_mut()
+            .find(|r| r.calls.iter().any(|c| c.tool == "add_extrude"));
+        build.unwrap().calls.push(Call {
+            tool: "delete_feature".into(),
+            input: json!({ "part": "tray", "id": "screws", "intent": "No key reaches them" }),
+        });
+    });
+    assert_eq!(failed(&result), ["feature standard_part x1"]);
 
     // The side pods are out of the wheels' way because they are out of the
     // car. Nothing is compared with a part that stands nowhere.

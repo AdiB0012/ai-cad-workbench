@@ -31,6 +31,7 @@ pub enum AssertionKind {
     ChecksPass,
     FitsTarget,
     NoCollisions,
+    CanBeAssembled,
 }
 
 impl AssertionKind {
@@ -44,6 +45,7 @@ impl AssertionKind {
             Self::ChecksPass => "checks_pass",
             Self::FitsTarget => "fits_target",
             Self::NoCollisions => "no_collisions",
+            Self::CanBeAssembled => "can_be_assembled",
         }
     }
 
@@ -51,8 +53,13 @@ impl AssertionKind {
     pub fn is_measured_in_mm(self) -> bool {
         !matches!(
             self,
-            Self::ChecksPass | Self::FitsTarget | Self::NoCollisions
+            Self::ChecksPass | Self::FitsTarget | Self::NoCollisions | Self::CanBeAssembled
         )
+    }
+
+    /// Whether it is about the assembly, so that it may name no part.
+    pub fn is_of_assembly(self) -> bool {
+        matches!(self, Self::NoCollisions | Self::CanBeAssembled)
     }
 
     /// Whether it measures from one face to another.
@@ -82,19 +89,20 @@ pub struct Assertion {
     /// sizes. axis_distance: as measure does, from the middle of the
     /// hole whose wall is `ref`.
     /// fits_target: the part fits its printer. checks_pass: no print
-    /// check fails or warns, so leave it out where an overhang is meant,
-    /// such as a snap hook's barb.
-    /// no_collisions: no placed part, or not `part`, overlaps another, or
-    /// comes nearer than min_mm.
+    /// check fails or warns: not where an overhang is meant, such as a
+    /// snap hook's barb.
+    /// no_collisions: no placed part, or not `part`, overlaps another or is
+    /// nearer than min_mm. can_be_assembled: each can be put in, and a key
+    /// reaches each screw.
     pub kind: AssertionKind,
-    // The part it is about. Only no_collisions does without.
+    // The part it is about. Only a kind about the assembly does without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
     // size: the axis of the part's box. position: the project's axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
-    /// hole: the add_hole, the add_extrude that cuts circles, or the
-    /// add_pin or add_alignment_pin with `end` hole.
+    /// hole: the add_hole, the add_extrude that cuts circles, or a pin with
+    /// `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
     /// hole: the one at this point or circle.
@@ -104,11 +112,11 @@ pub struct Assertion {
     /// `base` has `base.start` on its sketch's plane, `base.end` at its far
     /// end and `base.side[e]` for each curve `e`. A rect or slot `e` has
     /// `base.side[e.south]`, east, north and west, its length running east,
-    /// and `e.south_east` at a round corner; a polygon `e.s1`, `e.s2`, ...;
-    /// a wing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its
-    /// `.end`, or `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at
-    /// its point `a` and, unless it goes through, the floor `bolt[a].floor`,
-    /// a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`.
+    /// and `e.south_east` at a round corner; a polygon `e.s1` and so on; a
+    /// wing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its
+    /// `.end`, or `.start` when symmetric. A hole feature `bolt` has
+    /// `bolt[a].wall` at its point `a` and, unless it goes through, a floor
+    /// `bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     // clearance: the face to measure to.
@@ -155,10 +163,10 @@ impl Assertion {
     }
 
     /// An assertion Verify can measure, so it can fail (AD-18): every kind
-    /// names its part, but no_collisions may leave it out for all of them,
-    /// the fields it is checked by, and no others.
+    /// names its part, but one about the assembly may leave it out for all of
+    /// them, the fields it is checked by, and no others.
     pub(crate) fn measurable(&self) -> Result<(), (&'static str, String)> {
-        if self.part.is_none() && self.kind != AssertionKind::NoCollisions {
+        if self.part.is_none() && !self.kind.is_of_assembly() {
             return Err(("part", "an assertion names the part it is about".into()));
         }
         let bound = self.min_mm.is_some() || self.max_mm.is_some();
@@ -271,7 +279,9 @@ impl Assertion {
                 }
                 &["min_mm"]
             }
-            AssertionKind::ChecksPass | AssertionKind::FitsTarget => &[],
+            AssertionKind::ChecksPass
+            | AssertionKind::FitsTarget
+            | AssertionKind::CanBeAssembled => &[],
         };
         if let Some(field) = self.given().into_iter().find(|f| !takes.contains(f)) {
             return Err((
