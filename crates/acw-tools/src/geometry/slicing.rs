@@ -15,12 +15,13 @@ use super::aside::Question;
 use super::checks::Failed;
 use super::{Gate, Run};
 use crate::error::ToolError;
+use crate::resolution;
 
 /// A part as a slicer gets it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToSlice {
-    /// The part's version, how it lies, and what its target puts in the
-    /// file. A part with the same key gives the same file.
+    /// The part's version, how fine its triangles are, how it lies, and what
+    /// its target puts in the file. A part with the same key gives the same file.
     pub key: String,
     /// What it is made for.
     pub target: Target,
@@ -80,11 +81,12 @@ impl Gate {
         // A part without a body has no box, and nothing to print.
         let size = acw_checks::orientation::print_size(&rebuilt).ok()?;
         let (_, layout) = super::on_plate(state, part, &request, &rebuilt, &name, &target);
-        let key = format!("{} {} {layout}", version(&request), lies(&request));
+        let fine = resolution::tag(state.export_resolution());
+        let key = format!("{}{fine} {} {layout}", version(&request), lies(&request));
         let file = self.files.get(&key);
-        let question = file
-            .is_none()
-            .then(|| Question::slicer_file(part, &request, &layout, &key));
+        let question = file.is_none().then(|| {
+            Question::slicer_file(part, &request, &layout, state.export_resolution(), &key)
+        });
         let part = ToSlice {
             key,
             fits: target.printer.usable.fit(size).excess_mm == [0.0; 3],

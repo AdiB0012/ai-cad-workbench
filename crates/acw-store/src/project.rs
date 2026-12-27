@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Placement, Prices, ProjectPlan, ReferenceFile, assembly,
-    blueprint, decisions, prices, project_plan, reference, skeleton,
+    Blueprint, Decision, Element, Placement, Prices, ProjectPlan, ReferenceFile, Resolution,
+    assembly, blueprint, decisions, prices, project_plan, reference, skeleton,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,10 @@ pub struct Manifest {
     /// real size.
     #[serde(default = "one")]
     pub scale: f64,
+    /// How fine the project's 3MF and STL exports are (F-702). Left out at
+    /// the finest, where every project starts.
+    #[serde(default, skip_serializing_if = "is_finest")]
+    pub export_resolution: Resolution,
     /// The default manufacturing target, by its name in `targets.lock`
     /// (F-800). None until a target is chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,6 +43,12 @@ pub struct Manifest {
 
 fn one() -> f64 {
     1.0
+}
+
+/// A `skip_serializing_if`, which hands its field over by reference.
+#[expect(clippy::trivially_copy_pass_by_ref)]
+fn is_finest(resolution: &Resolution) -> bool {
+    *resolution == Resolution::Fine
 }
 
 /// `params.toml`: each parameter's expression as written (F-102). Whether an
@@ -185,6 +195,7 @@ impl Project {
                 name: name.to_string(),
                 units: "mm".into(),
                 scale: 1.0,
+                export_resolution: Resolution::Fine,
                 target: targets.keys().next().cloned(),
             },
             params: Params {

@@ -12,8 +12,8 @@
 
 use acw_checks::orientation::request as ways_request;
 use acw_checks::{Check, Kept, Limits};
-use acw_core::ProjectState;
 use acw_core::rebuild::{as_modeled, lies, version};
+use acw_core::{ProjectState, Resolution};
 use serde_json::Value;
 
 use super::Gate;
@@ -21,6 +21,7 @@ use super::checks::{Failed, check_error, core_error};
 use super::collisions::PairsQuestion;
 use super::orientation::{self, ways_key};
 use crate::error::{ErrorCode, ToolError};
+use crate::resolution::worker_field;
 
 /// Asks the geometry worker beside the model: on another worker than the
 /// one that rebuilds, so neither waits for the other.
@@ -128,12 +129,21 @@ impl Question {
         }
     }
 
-    /// The file of the part of `request` for a slicer, with the worker's
-    /// `print` field `layout`, kept under `key`.
-    pub(super) fn slicer_file(part: &str, request: &Value, layout: &Value, key: &str) -> Self {
+    /// The file of the part of `request` for a slicer at `resolution`, with
+    /// the worker's `print` field `layout`, kept under `key`.
+    pub(super) fn slicer_file(
+        part: &str,
+        request: &Value,
+        layout: &Value,
+        resolution: Resolution,
+        key: &str,
+    ) -> Self {
         let mut call = request.clone();
         if let Some(fields) = call.as_object_mut() {
             fields.insert("print".into(), layout.clone());
+            if let Some(resolution) = worker_field(resolution) {
+                fields.insert("resolution".into(), resolution);
+            }
         }
         Self {
             part: part.to_string(),

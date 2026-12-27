@@ -576,6 +576,32 @@ fn a_slicer_s_file_counts_for_its_version_and_target_only() {
     let other = path.to_slice("plate").unwrap();
     assert_eq!(other.file, None);
     assert_eq!(other.target.material.id, "petg");
+
+    // F-702: at another resolution it is another file, which the worker is
+    // asked for, and at the finest the question is as it always was.
+    let question = path.slicer_file_question("plate").unwrap();
+    assert!(question.call().get("resolution").is_none());
+    path.answered(&question, written("fine.3mf")).unwrap();
+    edit(
+        &mut path,
+        "set_export_resolution",
+        &json!({ "resolution": "standard" }),
+    );
+    let standard = path.to_slice("plate").unwrap();
+    assert_eq!(standard.file, None);
+    let question = path.slicer_file_question("plate").unwrap();
+    assert_eq!(
+        question.call()["resolution"],
+        json!({ "max_error_mm": 0.05, "max_turn_deg": 15.0 })
+    );
+    edit(
+        &mut path,
+        "set_export_resolution",
+        &json!({ "resolution": "fine" }),
+    );
+    assert!(!path.still_asked(&question));
+    let fine = path.to_slice("plate").unwrap();
+    assert_eq!(fine.file, Some(Ok("fine.3mf".into())));
 }
 
 /// F-510: a file that could not be written is asked for once, and again

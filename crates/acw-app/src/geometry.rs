@@ -25,7 +25,7 @@ use acw_store::{files, layout, references};
 use acw_tools::geometry::{Aside, FileLabel, Method, Question};
 use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
-use acw_tools::{ErrorCode, Geometry, ToolError};
+use acw_tools::{ErrorCode, Geometry, ToolError, resolution};
 use acw_workers::{Supervisor, WorkerError, WorkerSpec, rpc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -833,7 +833,8 @@ impl WorkerGeometry {
     /// `<name>-<version>.<extension>`, as `label` gives both. With `print`,
     /// the worker's field of that name, the file is the one for a slicer,
     /// `<name>-<version>-print.3mf`. A part that `request` turns has
-    /// [`laid_tag`] after the version.
+    /// [`laid_tag`] after the version, and triangles coarser than the finest
+    /// have [`resolution::tag`] after that.
     fn write_export(
         &mut self,
         request: &Value,
@@ -845,18 +846,34 @@ impl WorkerGeometry {
         let exports = exports_dir(root)?;
         let cache = layout::export_cache_dir(root);
         let mut params = export_params(request, extension, &cache)?;
-        if let (Some(print), Some(fields)) = (print, params.as_object_mut()) {
-            fields.insert("print".into(), print.clone());
+        let FileLabel {
+            name,
+            version,
+            resolution,
+        } = label;
+        // A STEP file holds the exact surfaces, so none is finer (F-702).
+        let meshed = extension != Format::Step.extension();
+        if let Some(fields) = params.as_object_mut() {
+            if let Some(print) = print {
+                fields.insert("print".into(), print.clone());
+            }
+            if meshed && let Some(resolution) = resolution::worker_field(*resolution) {
+                fields.insert("resolution".into(), resolution);
+            }
         }
         let result = self
             .call_method(EXPORT, params, Tries::Two)
             .map_err(|err| tool_error(&err))?;
         let cached = cache.join(named_file(&result, extension)?);
-        let FileLabel { name, version } = label;
         let laid = laid_tag(&lies(request));
+        let fine = if meshed {
+            resolution::tag(*resolution)
+        } else {
+            String::new()
+        };
         let stem = match print {
-            None => format!("{name}-{version}{laid}"),
-            Some(_) => format!("{name}-{version}{laid}-{}", export_slicer_3mf::SUFFIX),
+            None => format!("{name}-{version}{laid}{fine}"),
+            Some(_) => format!("{name}-{version}{laid}{fine}-{}", export_slicer_3mf::SUFFIX),
         };
         let (name, bytes) =
             place_export(&cached, &exports, &stem, extension).map_err(|err| unwritten(&err))?;

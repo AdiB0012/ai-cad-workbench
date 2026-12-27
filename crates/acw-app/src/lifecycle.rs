@@ -9,13 +9,14 @@
 
 use std::path::Path;
 
-use acw_core::ProjectState;
 use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Outcome, Print};
 use acw_core::params::Evaluation;
 use acw_core::prints::PrintResult;
 use acw_core::rebuild;
+use acw_core::{ProjectState, Resolution};
 use acw_store::layout;
 use acw_tools::fit_feedback;
+use acw_tools::resolution;
 use acw_tools::tools::export::laid_tag;
 use serde_json::Value;
 
@@ -50,8 +51,9 @@ pub fn exports(root: &Path) -> Vec<String> {
 /// The version digits in `file` when it is a slicer 3MF, and how the part
 /// lies in it, as [`laid_tag`] words it: the names `export_slicer_3mf`
 /// gives, `<name>-<digits>-print.3mf`, with the tag before `-print` for a
-/// part that was turned (F-506), and with `-<n>` after it when a slicer
-/// saved over the first. What the part was called then says nothing: it may
+/// part that was turned (F-506), with how fine its triangles are after the
+/// tag (F-702), and with `-<n>` at the end when a slicer saved over the
+/// first. A file counts at every resolution, since each holds the part. What the part was called then says nothing: it may
 /// have another name by now (D-03), and a version is of one part alone
 /// (AD-14). So the name is read from its end, which `export`'s plain
 /// `<name>-<digits>.3mf` does not match.
@@ -66,6 +68,12 @@ pub fn slicer_file(file: &str) -> Option<(&str, &str)> {
         _ => rest,
     };
     let rest = rest.strip_suffix(PRINT)?;
+    let rest = Resolution::ALL
+        .into_iter()
+        .map(resolution::tag)
+        .filter(|tag| !tag.is_empty())
+        .find_map(|tag| rest.strip_suffix(tag.as_str()))
+        .unwrap_or(rest);
     let at = rest.len().checked_sub(LAID_LEN);
     let (rest, laid) = match at.and_then(|at| rest.split_at_checked(at)) {
         Some((first, tag)) if tag.strip_prefix(LAID).is_some_and(hex) => (first, tag),
@@ -206,6 +214,12 @@ mod tests {
             "Bracket-0123abcd-print.3mf",
             "Bracket-89abcdef-print-2.3mf",
             "Träger - links-print-00000001-print.3mf",
+            // How fine the triangles are takes nothing from it (F-702).
+            "Bracket-00000002-standard-print.3mf",
+            "bracket-standard-00000003-coarse-print-2.3mf",
+            "bracket-00000004-fine-print.3mf",
+            "bracket-00000005-coarse.3mf",
+            "bracket-standard-print.3mf",
             "-0123abcd-print.3mf",
             "0123abcd-print.3mf",
             "print.3mf",
@@ -222,7 +236,9 @@ mod tests {
         ]);
         assert_eq!(
             prepared("", &files),
-            ["fedcba98", "0123abcd", "89abcdef", "00000001"]
+            [
+                "fedcba98", "0123abcd", "89abcdef", "00000001", "00000002", "00000003"
+            ]
         );
     }
 
@@ -241,8 +257,9 @@ mod tests {
             "wing-fedcba98-print.3mf".to_string(),
             "wing-fedcba98-laidxyz1-print.3mf".to_string(),
             "wing-fedcba98-laid01234-print.3mf".to_string(),
+            format!("wing-00000001{on_end}-standard-print.3mf"),
         ];
-        assert_eq!(prepared(&on_end, &files), ["0123abcd"]);
+        assert_eq!(prepared(&on_end, &files), ["0123abcd", "00000001"]);
         assert_eq!(prepared(&on_side, &files), ["89abcdef"]);
         assert_eq!(prepared("", &files), ["fedcba98"]);
         assert!(prepared(&laid_tag("up:-Z"), &files).is_empty());

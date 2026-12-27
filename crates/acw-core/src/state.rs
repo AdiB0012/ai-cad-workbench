@@ -30,6 +30,7 @@ use crate::prices::Prices;
 use crate::prints::PrintRecord;
 use crate::project_plan::ProjectPlan;
 use crate::reference::{ReferenceFile, SCALES};
+use crate::resolution::Resolution;
 use crate::skeleton::Element;
 
 /// Who wrote an intent record (D-09).
@@ -109,6 +110,10 @@ pub struct ChangeSet {
     /// real thing, when the change sets it: 1/7 for a 1:7 car (F-103).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
+    /// How fine the project's 3MF and STL exports are, when the change sets
+    /// it (F-702).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_resolution: Option<Resolution>,
     /// The files of `references.lock`, by their names in `references/`
     /// (F-700, F-709).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -180,6 +185,7 @@ impl ChangeSet {
             && self.clearance_mm.is_none()
             && self.plan.is_none()
             && self.scale.is_none()
+            && self.export_resolution.is_none()
             && self.references.is_empty()
             && self.blueprints.is_empty()
             && self.decisions.is_none()
@@ -291,6 +297,12 @@ impl ChangeSet {
         self
     }
 
+    /// Make the project's 3MF and STL exports this fine (F-702).
+    pub fn set_export_resolution(mut self, resolution: Resolution) -> Self {
+        self.export_resolution = Some(resolution);
+        self
+    }
+
     /// Keep what is known of the file `file` in `references/` (F-709).
     pub fn set_reference(mut self, file: &str, record: ReferenceFile) -> Self {
         self.references.insert(file.to_string(), Some(record));
@@ -357,6 +369,9 @@ impl ChangeSet {
         if later.scale.is_some() {
             self.scale = later.scale;
         }
+        if later.export_resolution.is_some() {
+            self.export_resolution = later.export_resolution;
+        }
         for (k, v) in &later.references {
             self.references.insert(k.clone(), v.clone());
         }
@@ -390,6 +405,7 @@ pub struct ProjectState {
     plan: ProjectPlan,
     /// None for a project as large as the real thing.
     scale: Option<f64>,
+    export_resolution: Resolution,
     references: BTreeMap<String, ReferenceFile>,
     blueprints: BTreeMap<String, Blueprint>,
     decisions: Vec<Decision>,
@@ -537,6 +553,12 @@ impl ProjectState {
     /// real thing (F-103): 1 unless the user set it.
     pub fn scale(&self) -> f64 {
         self.scale.unwrap_or(1.0)
+    }
+
+    /// How fine the project's 3MF and STL exports are (F-702): at the finest
+    /// unless the user picked another. No part's version holds it (AD-14).
+    pub fn export_resolution(&self) -> Resolution {
+        self.export_resolution
     }
 
     /// What `references.lock` holds of the file `file` (F-709).
@@ -729,6 +751,11 @@ impl ProjectState {
                 inverse.scale = Some(self.scale());
             }
         }
+        if let Some(resolution) = change.export_resolution
+            && resolution != self.export_resolution
+        {
+            inverse.export_resolution = Some(self.export_resolution);
+        }
         for (file, record) in &change.references {
             if let Some(reason) = record.as_ref().and_then(|record| record.problem(file)) {
                 return Err(Error::BadReference { reason });
@@ -849,6 +876,9 @@ impl ProjectState {
         if let Some(scale) = change.scale {
             self.scale = (scale != 1.0).then_some(scale);
         }
+        if let Some(resolution) = change.export_resolution {
+            self.export_resolution = resolution;
+        }
         for (file, record) in &change.references {
             match record {
                 Some(record) => self.references.insert(file.clone(), record.clone()),
@@ -902,6 +932,9 @@ impl ProjectState {
         }
         if self.scale != after.scale {
             change.scale = Some(after.scale());
+        }
+        if self.export_resolution != after.export_resolution {
+            change.export_resolution = Some(after.export_resolution);
         }
         diff_maps(&self.references, &after.references, &mut change.references);
         diff_maps(&self.blueprints, &after.blueprints, &mut change.blueprints);
