@@ -603,7 +603,7 @@ fn a_turn_starts_with_what_is_set_and_needs_no_question() {
 
 #[test]
 fn a_reply_that_reports_more_input_makes_the_next_estimate_larger() {
-    let window = 16_384;
+    let window = 20_000;
     let mut chat = with_window(Some(window));
     chat.set_model("anthropic/claude-sonnet-5-5");
     let mut host = Answering { size: 10 };

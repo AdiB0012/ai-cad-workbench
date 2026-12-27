@@ -621,10 +621,13 @@ impl Harness {
                     break;
                 }
                 Some("confirmation") => {
-                    let asked_for = round.opens_slicer
-                        && chat
-                            .confirming
-                            .is_some_and(|c| c.tool.split('@').next() == Some(OPEN_IN_SLICER));
+                    let asked_for =
+                        chat.confirming
+                            .is_some_and(|c| match c.tool.split('@').next() {
+                                Some(OPEN_IN_SLICER) => round.opens_slicer,
+                                Some(SET_TARGET) => round.takes_filament,
+                                _ => false,
+                            });
                     trace.declined += usize::from(!asked_for);
                     action = Action::Click(asked_for);
                 }
@@ -903,6 +906,10 @@ impl Harness {
 
 /// The tool that opens a part in the user's slicer.
 const OPEN_IN_SLICER: &str = "open_in_slicer";
+
+/// The call that changes what a part is made for, which waits for a click
+/// too.
+const SET_TARGET: &str = "set_target";
 
 /// Puts a stand-in for Bambu Studio in the run's `app` folder and notes the
 /// files `wb` starts it with, so that no run opens a program of the person

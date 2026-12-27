@@ -151,6 +151,12 @@ impl Executor for CoreExecutor {
             Call::ReportFit(input) => crate::fit_feedback::report_fit(input, model),
             // What a fit comes to, before a feature uses it (F-501, F-503).
             Call::GetFit(input) => crate::explain::get_fit(input, model),
+            // Which filament suits a part (F-502), of the built-in ones.
+            Call::SuggestMaterial(input) => {
+                let catalog =
+                    acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
+                crate::filament::suggest(input, model, &catalog)
+            }
             Call::ProposeFitCorrection(input) => {
                 let catalog =
                     acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;

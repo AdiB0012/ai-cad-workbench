@@ -13,6 +13,8 @@
   import { t } from '../lib/i18n/index.svelte';
   import { kernelBroke } from '../lib/failure';
   import { partName, partNames } from '../lib/names.svelte';
+  import { partShown } from '../lib/print-prep';
+  import { openedPart } from '../lib/project-tree';
   import { reasonText } from '../lib/refusal';
   import {
     chosen,
@@ -28,6 +30,7 @@
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import FilamentAdvice from './FilamentAdvice.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -44,6 +47,8 @@
   /** The part's own choices while "Same as the project" is ticked, for when it is not again. */
   let unfollowed: TargetPick | null = null;
   let sending = $state(false);
+  /** Whether it helps to choose the filament (F-502). */
+  let advising = $state(false);
   /** The core's refusal, or the warnings of a change that worked, until the next choice. */
   let answer = $state<EditResult | null>(null);
   /** The project and the targets the choices started from. */
@@ -81,6 +86,18 @@
     start = { folder, targets };
   }
 
+  /** Shows the help with the filament, or hides it; opens the picker first, for the part in view or the one the tree has open. */
+  async function advise(): Promise<void> {
+    if (subject) {
+      advising = !advising;
+      return;
+    }
+    await open((partShown(core, view) ?? openedPart(core, view))?.id ?? null);
+    advising = true;
+    await tick();
+    box?.querySelector<HTMLElement>('.needs input')?.focus();
+  }
+
   /** Opens the picker for a part, or for the project; again, closes it. */
   async function open(next: string | null): Promise<void> {
     // It opens at a line of the workspace, so the project plan gives way (F-901).
@@ -94,6 +111,7 @@
     }
     if (!within) anchor = lineFor(next);
     view.targetPicker = { part: next };
+    advising = false;
     restart();
     await tick();
     anchor?.scrollIntoView({ block: 'nearest' });
@@ -229,6 +247,13 @@
         }),
       ),
       actions.register({
+        id: 'target.advise',
+        label: () => 'target.advise',
+        pressed: () => subject !== null && advising,
+        enabled: () => core.project !== null,
+        run: () => void advise(),
+      }),
+      actions.register({
         id: 'target.apply',
         label: () => 'target.apply',
         title: () => 'target.applyTitle',
@@ -333,6 +358,7 @@
         {#if pick.material === ''}<option value="" disabled>{t('target.pick')}</option>{/if}
         {#each core.targets.materials as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
       </select>
+      <div class="advise"><ActionButton id="target.advise" variant="text" /></div>
       <label for="target-plate">{t('target.plate')}</label>
       <select
         id="target-plate"
@@ -343,6 +369,9 @@
         {#each printer?.plates ?? [] as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
       </select>
     </div>
+    {#if advising}
+      {#key part}<FilamentAdvice {part} {pick} onpick={(material) => choose({ material })} />{/key}
+    {/if}
     {#if followers.length > 0}
       <p class="note">{t('target.followers', { parts: partNames(followers).join(', ') })}</p>
     {/if}
@@ -427,7 +456,22 @@
     outline: 2px solid var(--accent);
     outline-offset: -1px;
   }
+  /* Under the list of materials it helps to choose from. */
+  .advise {
+    grid-column: 2;
+    margin: -4px 0 0 -6px;
+  }
+  .advise :global(.tb) {
+    padding: 2px 6px;
+    color: var(--accent);
+  }
+  /* The answer can be long, so what sets it stays in sight. */
   .buttons {
+    position: sticky;
+    bottom: -12px;
+    margin: 0 -12px -12px;
+    padding: 8px 12px 12px;
+    background: var(--card);
     display: flex;
     justify-content: flex-end;
     align-items: center;

@@ -29,6 +29,7 @@ pub mod edit;
 pub mod envelope;
 pub mod error;
 pub mod explain;
+pub mod filament;
 pub mod fit_feedback;
 mod gears;
 pub mod geometry;

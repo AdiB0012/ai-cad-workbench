@@ -1,5 +1,5 @@
 //! What a test piece tries, and its print record: `record_test_piece@1`
-//! (F-513; Appendix A, 2.41; architecture, "Test pieces").
+//! (F-513; Appendix A, 2.42; architecture, "Test pieces").
 //!
 //! A test piece is a block cut out of a part round one hole, seat or joint,
 //! printed before the whole part. The user reports on it as on any print

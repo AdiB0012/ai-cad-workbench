@@ -51,8 +51,9 @@ pub type SharedCatalog = Arc<RwLock<Catalog>>;
 
 /// The [`CoreExecutor`] with the app's library behind it: `set_target` pins
 /// the user's own materials and calibrations too, not only built-in data,
-/// `apply_calibration` moves a project to the user's calibrations, and
-/// `add_component` takes a component as the user measured it.
+/// `suggest_material` ranks them, `apply_calibration` moves a project to the
+/// user's calibrations, and `add_component` takes a component as the user
+/// measured it.
 pub struct LibraryExecutor {
     catalog: SharedCatalog,
 }
@@ -91,6 +92,10 @@ impl Executor for LibraryExecutor {
             Call::ProposeFitCorrection(input) => {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 crate::fit_feedback::propose_fit_correction(input, ctx, model, &catalog)
+            }
+            Call::SuggestMaterial(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::filament::suggest(input, model, &catalog)
             }
             Call::FindReadyParts(input) => crate::ready::find(input, model, &self.components()),
             // Its calls run here too, so a part made for the user's servo
@@ -428,7 +433,7 @@ fn values_for<'m>(model: &'m ProjectState, part: &str) -> Option<(&'m str, Optio
 }
 
 /// A choice that does not fit names the call's own field.
-fn refused(err: Error) -> ToolError {
+pub(crate) fn refused(err: Error) -> ToolError {
     match err {
         Error::Choice { field, message } => ToolError::invalid(field, message),
         other => ToolError::invalid("printer", other.to_string()),

@@ -14677,6 +14677,330 @@
       "risk": "safe",
       "summary": "Joints that fit where two pieces meet (F-507), with their strength and needs. One is recommended.",
       "version": 1
+    },
+    {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "needs": [
+            "heat",
+            "stiff"
+          ],
+          "part": "motor_mount"
+        },
+        "measure": {
+          "left_out": [
+            {
+              "material": "pa-cf",
+              "name": "PA-CF",
+              "why": [
+                "hard_nozzle"
+              ]
+            }
+          ],
+          "materials": [
+            {
+              "care": [
+                "closed_chamber",
+                "dry"
+              ],
+              "material": "asa",
+              "name": "ASA",
+              "reasons": [
+                {
+                  "grade": "good",
+                  "need": "heat",
+                  "softens_at_c": 100.0
+                },
+                {
+                  "grade": "fair",
+                  "need": "stiff",
+                  "stiffness_mpa": 1920.0
+                }
+              ],
+              "recommended": true
+            },
+            {
+              "material": "pla",
+              "name": "PLA",
+              "reasons": [
+                {
+                  "grade": "poor",
+                  "need": "heat",
+                  "softens_at_c": 57.0
+                },
+                {
+                  "grade": "good",
+                  "need": "stiff",
+                  "stiffness_mpa": 2750.0
+                }
+              ],
+              "recommended": false
+            }
+          ]
+        }
+      },
+      "executor": [
+        "rules"
+      ],
+      "fit_critical": false,
+      "group": "manufacturing",
+      "id": "suggest_material@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "needs": {
+            "description": "What it has to stand; stiff must not bend, flexible has to.",
+            "items": {
+              "enum": [
+                "heat",
+                "knocks",
+                "load",
+                "stiff",
+                "flexible",
+                "rubbing",
+                "sun",
+                "lightweight"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nozzle_material": {
+            "description": "Hardened steel or tungsten carbide for abrasive filaments.",
+            "enum": [
+              "stainless_steel",
+              "hardened_steel",
+              "brass",
+              "tungsten_carbide",
+              "unknown",
+              null
+            ],
+            "type": "string"
+          },
+          "nozzle_mm": {
+            "exclusiveMinimum": 0,
+            "format": "double",
+            "type": "number"
+          },
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "A part whose own target counts, not the project's."
+          },
+          "printer": {
+            "description": "Another printer than the target's, as the target picker asks before\nit is set.",
+            "type": "string"
+          },
+          "temperature_c": {
+            "description": "How hot it gets, only when the user says it.",
+            "exclusiveMinimum": 0,
+            "format": "double",
+            "maximum": 400,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "left_out": {
+            "items": {
+              "additionalProperties": false,
+              "description": "A filament the printer cannot print.",
+              "properties": {
+                "least_nozzle_mm": {
+                  "description": "The narrowest nozzle it prints from, when this one is narrower.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "material": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "why": {
+                  "items": {
+                    "description": "Why the printer cannot print a filament.",
+                    "oneOf": [
+                      {
+                        "const": "hard_nozzle",
+                        "description": "The nozzle is too soft: it takes hardened steel.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "wider_nozzle",
+                        "description": "The nozzle is narrower than `least_nozzle_mm`.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "closed_chamber",
+                        "description": "The printer has no closed chamber.",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "material",
+                "name",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "materials": {
+            "description": "The library's filaments, the best one first.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A filament the printer prints.",
+              "properties": {
+                "care": {
+                  "items": {
+                    "description": "Something to see to before a filament prints well.",
+                    "oneOf": [
+                      {
+                        "const": "closed_chamber",
+                        "description": "It prints in a closed chamber.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "dry",
+                        "description": "It has to be dried first.",
+                        "type": "string"
+                      },
+                      {
+                        "const": "hard_nozzle",
+                        "description": "It wears a soft nozzle down.",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "flexes": {
+                  "description": "It bends like rubber, which nobody asked for.",
+                  "type": "boolean"
+                },
+                "material": {
+                  "description": "The id, as set_target takes it.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reasons": {
+                  "description": "One for each need.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "How a filament stands one need, with the value that says so.",
+                    "properties": {
+                      "density_g_per_cm3": {
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "grade": {
+                        "description": "How well a filament stands a need.",
+                        "oneOf": [
+                          {
+                            "enum": [
+                              "good",
+                              "fair",
+                              "poor"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "const": "unknown",
+                            "description": "No maker publishes the value.",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "impact_kj_per_m2": {
+                        "description": "The impact strength of a bar without a notch, for knocks.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "need": {
+                        "enum": [
+                          "heat",
+                          "knocks",
+                          "load",
+                          "stiff",
+                          "flexible",
+                          "rubbing",
+                          "sun",
+                          "lightweight"
+                        ],
+                        "type": "string"
+                      },
+                      "softens_at_c": {
+                        "description": "The heat limit, for heat.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "stiffness_mpa": {
+                        "description": "The modulus along the layers, for stiff and flexible.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "strength_mpa": {
+                        "description": "The strength across the layers, for load.",
+                        "format": "double",
+                        "type": "number"
+                      },
+                      "wet_mpa": {
+                        "description": "The strength or stiffness once it took up water, where that costs it\na grade.",
+                        "format": "double",
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "need",
+                      "grade"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "recommended": {
+                  "description": "The one to take. None is recommended when none stands all of it.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "material",
+                "name",
+                "recommended",
+                "reasons"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "materials",
+          "left_out"
+        ],
+        "type": "object"
+      },
+      "name": "suggest_material",
+      "requirements": [
+        "F-502",
+        "F-800"
+      ],
+      "risk": "safe",
+      "summary": "Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why.",
+      "version": 1
     }
   ]
 }

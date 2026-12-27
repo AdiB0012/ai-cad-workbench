@@ -235,6 +235,28 @@ fn an_answer_that_calls_a_part_free_that_was_not_compared_fails() {
     h.shutdown();
 }
 
+/// ACW-155 (F-502): the user says what a part has to stand and names no
+/// filament. A model that asks nothing builds the plate for the project's
+/// PLA, which goes soft beside the motor, and the strip too stiff to bend.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_left_in_a_filament_that_does_not_suit_it_fails() {
+    right_answers_pass(Group::Materials);
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let result = planted.run(&mut h, "filament-by-need", |a| {
+        for reply in &mut a.replies {
+            reply.calls.retain(|call| call.tool != "set_target");
+        }
+    });
+    let missed = failed(&result);
+    assert_eq!(missed, ["made_for asa or abs or pa or petg"]);
+    let detail = &result.rounds[0].checks;
+    assert!(detail.iter().any(|c| c.detail.contains("made for pla")));
+    h.shutdown();
+}
+
 /// ACW-133 (F-208): why a hole is 4.4 mm wide and who set the block's height
 /// come from the app's records. A model that answers from memory makes up a
 /// reason, calls the number measured, or takes the user's size for its own.
