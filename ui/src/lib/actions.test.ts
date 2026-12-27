@@ -95,6 +95,7 @@ describe('shell actions', () => {
       'settings.section.materials',
       'settings.section.printers',
       'settings.section.privacy',
+      'settings.section.programs',
       'settings.section.project',
       'settings.section.providers',
       'theme.dark',

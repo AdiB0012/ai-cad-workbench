@@ -20,6 +20,9 @@
   // stay behind; without tools a note says the model only talks; a reply
   // under way says when its model thinks, and a reply that thinking cut off
   // with no text says so.
+  // F-310: a program from outside, such as the user's own Claude Code, can
+  // stand where the model does. A strip above the conversation says so, its
+  // messages carry its name, and what the user answers goes to it.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatRetry } from '../lib/core';
@@ -29,6 +32,7 @@
   import { failureMessage, t } from '../lib/i18n/index.svelte';
   import { featureName, partName, partNames } from '../lib/names.svelte';
   import { costWarnings, limitNote } from '../lib/costs';
+  import { answers as somebodyAnswers } from '../lib/programs';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
   import { turnWait } from '../lib/turn-wait';
@@ -38,6 +42,7 @@
   import ModelMenu from './ModelMenu.svelte';
   import OfferCard from './OfferCard.svelte';
   import PlanCard from './PlanCard.svelte';
+  import ProgramStrip from './ProgramStrip.svelte';
   import ProposalCard from './ProposalCard.svelte';
   import ReplyText from './ReplyText.svelte';
   import ReportLink from './ReportLink.svelte';
@@ -60,6 +65,8 @@
   const chat = $derived(core.chat);
   const warnings = $derived(costWarnings(core));
   const open = $derived(core.project !== null);
+  /** A model or a program from outside answers what the user says now. */
+  const answered = $derived(somebodyAnswers(chat));
   const replying = $derived(chat.turn !== null);
   const questions = $derived(chat.questions);
   /** The build's change waits for the user's decision: no message until then. */
@@ -155,7 +162,7 @@
         title: () => 'chat.sendTitle',
         enabled: () =>
           open &&
-          chat.model !== null &&
+          answered &&
           !replying &&
           !locked &&
           core.previewed === null &&
@@ -168,14 +175,14 @@
         id: 'chat.answer',
         label: () => 'chat.answer',
         title: () => 'chat.answerTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering && core.previewed === null,
+        enabled: () => questions !== null && answered && !replying && !answering && core.previewed === null,
         run: () => void answer(false),
       }),
       actions.register({
         id: 'chat.answerDefaults',
         label: () => 'chat.answerDefaults',
         title: () => 'chat.answerDefaultsTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering && core.previewed === null,
+        enabled: () => questions !== null && answered && !replying && !answering && core.previewed === null,
         run: () => void answer(true),
       }),
       actions.register({
@@ -227,7 +234,7 @@
       actions.register({
         id: 'chat.focus',
         label: () => 'chat.focus',
-        enabled: () => open && chat.model !== null,
+        enabled: () => open && answered,
         run: () => {
           view.showAssistant();
           // After the palette that ran it has closed and given its focus back.
@@ -374,14 +381,16 @@
    */
   function confirmText({ tool, input, why }: ChatConfirming): string {
     const part = (input as { part?: unknown } | null)?.part;
+    const who = chat.program ?? t('chat.confirmWho');
     if (tool.split('@')[0] === 'open_in_slicer' && typeof part === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(part)) {
       const name = partName(part);
       const shown = /^[\p{L}\p{N} _()-]+$/u.test(name) ? name : part;
       // A plain request opens the part as it is; a build has its own version.
       const building = chat.plans.at(-1)?.state === 'building';
-      return t(building ? 'chat.confirmSlicerBuild' : 'chat.confirmSlicer', { part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
+      return t(building ? 'chat.confirmSlicerBuild' : 'chat.confirmSlicer', { who, part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
     }
-    return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool });
+    if (why !== 'risky' && chat.program !== null) return t('chat.confirmProgram', { tool, who });
+    return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool, who });
   }
 
   /** Where a call failed, from the part to the face or edge it names. */
@@ -402,6 +411,7 @@
 </script>
 
 <div class="chat">
+  <ProgramStrip />
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
     {#each chat.messages as message (message.id)}
       <li class="message {message.role}" data-state={message.state}>
@@ -413,6 +423,9 @@
           </p>
         {:else if message.role === 'assistant'}
           <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.assistant')}</p>
+        {:else if message.by !== null}
+          <!-- F-310: a program from outside wrote it, not the user. -->
+          <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.fromProgram', { program: message.by })}</p>
         {:else}
           <span class="who">{t('chat.fromUser')}</span>
         {/if}
@@ -641,9 +654,9 @@
         bind:this={box}
         bind:value={text}
         rows="3"
-        placeholder={t('chat.placeholder')}
+        placeholder={chat.program === null ? t('chat.placeholder') : t('chat.placeholderProgram', { program: chat.program })}
         aria-label={t('chat.message')}
-        disabled={!open || chat.model === null || locked || core.previewed !== null || confirming !== null}
+        disabled={!open || !answered || locked || core.previewed !== null || confirming !== null}
         {onkeydown}
       ></textarea>
       <div class="row">

@@ -21,6 +21,7 @@
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import { featureName, fullName, partName } from '../lib/names.svelte';
+  import { answers } from '../lib/programs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
@@ -111,7 +112,7 @@
           approvable &&
           !busy &&
           chat.turn === null &&
-          chat.model !== null &&
+          answers(chat) &&
           core.previewed === null &&
           (!editing || (draft !== null && keepsRules(draft))),
         run: () => void approve(),
