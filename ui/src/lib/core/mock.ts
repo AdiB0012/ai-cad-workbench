@@ -63,6 +63,7 @@ import type {
   RebuildView,
   RecentItem,
   RecoveryView,
+  Resolution,
   SavedCoupon,
   SavedReport,
   SliceName,
@@ -116,6 +117,7 @@ import { mockTargetChange, retargeted, type ShownModel } from './mock-target-cha
 import { MockPrinters } from './mock-printers';
 import { MockProblems } from './mock-problems';
 import { MockRecent } from './mock-recent';
+import { mockResolution, mockResolutionTag, mockSetResolution, MOCK_EXPORT_SIZES } from './mock-resolution';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { MockSlicing } from './mock-slicing';
 import { mockPlates } from './mock-plate';
@@ -232,6 +234,8 @@ export interface MockProject {
   lacks?: string[];
   /** What the user noted about prices (F-409). */
   prices?: MockPrices;
+  /** How fine its 3MF and STL exports are, when not at the finest (F-702). */
+  resolution?: Resolution;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -262,6 +266,8 @@ interface Model {
   brought?: Brought;
   /** What the user noted about prices, as prices.json holds it (F-409). */
   prices?: MockPrices;
+  /** How fine its 3MF and STL exports are, when not at the finest (F-702). */
+  resolution?: Resolution;
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -337,6 +343,7 @@ const EDITS = [
   'set_blueprint',
   'set_scale',
   'set_prices',
+  'set_export_resolution',
   ...ADDS,
 ];
 
@@ -445,6 +452,13 @@ function setPrices(args: Record<string, unknown>, model: Model, { toBuy }: EditC
   return { model: { ...model, prices }, result: { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null } };
 }
 
+/** `set_export_resolution` (F-702): no part is another for it. */
+function setResolution(args: Record<string, unknown>, model: Model): Proposed {
+  const resolution = mockSetResolution(args);
+  if (!resolution) return refusal('set_export_resolution', 'INVALID_INPUT', 'a resolution is fine, standard or coarse', { field: 'resolution' });
+  return { model: { ...model, resolution }, result: { ok: true, measure: { resolution }, warnings: [], affected: [], moves: [], error: null } };
+}
+
 /** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32, 2.34, 2.35 and 2.37). */
 function runEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
@@ -493,6 +507,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return bring(tool, mockScale(args, model.brought ?? NOTHING_BROUGHT), model);
     case 'set_prices':
       return setPrices(args, model, context);
+    case 'set_export_resolution':
+      return setResolution(args, model);
     case 'add_joint':
       return addJoint(args, model);
     case 'set_skeleton':
@@ -3234,7 +3250,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought, resolution: state.project?.resolution.now };
   }
 
   function showModel(model: Model): void {
@@ -3250,7 +3266,9 @@ export function createMockCore(
     prices = model.prices ?? NO_PRICES;
     state.parts = model.parts;
     state.parameters = model.parameters;
-    if (state.project) state.project = { ...state.project, made_for: model.made_for };
+    if (state.project) {
+      state.project = { ...state.project, made_for: model.made_for, resolution: mockResolution(model.resolution ?? 'fine', model.made_for) };
+    }
   }
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
@@ -3290,6 +3308,7 @@ export function createMockCore(
         saved,
         save_error: null,
         made_for: structuredClone(project.made_for),
+        resolution: mockResolution(project.resolution ?? 'fine', project.made_for),
       },
       parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT, sizesOf),
       parameters: structuredClone(project.parameters),
@@ -4346,6 +4365,11 @@ export function createMockCore(
       const points = pointsOf(own, modelNow(), defaultOf);
       return Promise.resolve(mockSizes(own, reference, faces, state.parameters, (feature) => mockWorked(feature, points)));
     },
+    export_sizes: ({ part }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      const shown = state.meshes.some((m) => m.part === part && m.bodies.length > 0);
+      return shown ? Promise.resolve(structuredClone(MOCK_EXPORT_SIZES)) : fail('export_sizes', 'the part has no body to export');
+    },
     export_show: ({ file }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       return file.startsWith('exports/') ? Promise.resolve(null) : fail('not_an_exported_file', "it is not a file of the project's exports/");
@@ -4381,8 +4405,9 @@ export function createMockCore(
       const version = modelRevision.toString(16).padStart(8, '0');
       // D-03: the file is called as the part is.
       const { name } = state.parts.find((p) => p.id === part) as PartView;
+      const fine = mockResolutionTag(state.project.resolution.now, format ?? null);
       if (tool === 'export') {
-        const measure = { file: `exports/${name}-${version}.${format}`, version, bytes: 48_213 };
+        const measure = { file: `exports/${name}-${version}${fine}.${format}`, version, bytes: 48_213 };
         tellExport(tool, part, format ?? null, measure.file, null);
         publish();
         return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], moves: [], error: null });
@@ -4403,7 +4428,7 @@ export function createMockCore(
       const opened = opens ? slicer.open() : null;
       const measure = {
         ...(opened && 'slicer' in opened ? { slicer: opened.slicer } : {}),
-        file: `exports/${name}-${version}-print.3mf`,
+        file: `exports/${name}-${version}${fine}-print.3mf`,
         version,
         bytes: 48_213,
         target: made.name,

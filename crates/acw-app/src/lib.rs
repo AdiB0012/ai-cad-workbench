@@ -48,6 +48,7 @@ pub mod rebuild_time;
 pub mod recent;
 pub mod refusal;
 pub mod report;
+pub mod resolution;
 pub mod scrub;
 pub mod selection;
 pub mod settings;
@@ -165,6 +166,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .manage(printers::Slicers::default())
         .manage(problem_report::Reports::default())
         .manage(imports::Looker::default())
+        .manage(resolution::Sizes::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::ui_ready,
@@ -190,6 +192,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::fit_table_correct,
             commands::read_call,
             commands::model_sizes,
+            commands::export_sizes,
             commands::export_call,
             commands::export_show,
             commands::tools_list,

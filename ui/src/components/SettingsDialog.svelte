@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Settings (spec section 7): general, with the theme and the language; AI
-  // providers; printers and calibration; materials;
+  // Settings (spec section 7): those of the open project
+  // (ProjectSettings), then the app's: general, with the theme and the
+  // language; AI providers; printers and calibration; materials;
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
   // F-300, F-313: the AI providers section sets up each way to reach a
@@ -32,6 +33,7 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import PrintersSection from './PrintersSection.svelte';
+  import ProjectSettings from './ProjectSettings.svelte';
   import SlicerSection from './SlicerSection.svelte';
 
   const view = getContext<View>('view');
@@ -311,7 +313,10 @@
     <div class="body">
       <div class="side">
         <nav aria-label={t('settings.sections')}>
-          {#each SETTINGS_SECTIONS as item (item)}
+          <span class="group">{t('settings.group.project')}</span>
+          <ActionButton id="settings.section.project" variant="text" />
+          <span class="group">{t('settings.group.app')}</span>
+          {#each SETTINGS_SECTIONS.filter((item) => item !== 'project') as item (item)}
             <ActionButton id={`settings.section.${item}`} variant="text" />
           {/each}
         </nav>
@@ -320,7 +325,9 @@
       </div>
       <section aria-labelledby="settings-section-title">
         <h3 id="settings-section-title">{t(`settings.${section}`)}</h3>
-        {#if section === 'general'}
+        {#if section === 'project'}
+          <ProjectSettings />
+        {:else if section === 'general'}
           <div class="choice" role="group" aria-labelledby="settings-theme">
             <span id="settings-theme">{t('settings.general.theme')}</span>
             <div class="options">
@@ -589,6 +596,15 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .group {
+    padding: 2px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .group ~ .group {
+    margin-top: 10px;
   }
   .side :global(.tb) {
     justify-content: flex-start;

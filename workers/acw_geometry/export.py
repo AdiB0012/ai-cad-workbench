@@ -108,10 +108,10 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
                 layout: dict[str, Any] | None = None,
                 resolution: Resolution = FINEST) -> tuple[bytes, dict[str, int]]:
     """The file of `bodies` in `file_format`, meshed at `resolution`, and each
-    body's number of triangles. With `layout`, a checked `print` field, the 3MF is the one
-    for a slicer: placed on the plate, named as the core's metadata calls
-    the part, with that metadata. Raises `RebuildError` when a body does not mesh to a
-    closed, outward surface."""
+    body's number of triangles. With `layout`, a checked `print` field, the 3MF
+    is the one for a slicer: placed on the plate, named as the core's metadata
+    calls the part, with that metadata. Raises `RebuildError` when a body does
+    not mesh to a closed, outward surface."""
     wrapper = _wrapper()
     model = wrapper.CreateModel()
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
@@ -177,9 +177,8 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the features of `params`, write its bodies as one file in
     `params["format"]` to the folder `params["out_dir"]` names, and describe
     the file. A STEP file holds no triangles, so its result counts none.
-    With `params["print"]`, the 3MF is the one for a slicer (F-509).
-    `params["resolution"]` asks for fewer triangles, which a STEP file has none
-    of."""
+    With `params["print"]`, the 3MF is the one for a slicer (F-509), and with
+    `params["resolution"]`, a 3MF or STL holds fewer triangles (F-702)."""
     file_format = params["format"]
     folder: Path = export_folder(params["out_dir"])
     layout = print_layout(params["print"]) if "print" in params else None

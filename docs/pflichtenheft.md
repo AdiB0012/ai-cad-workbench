@@ -309,7 +309,7 @@ STEP is the exchange format for exact geometry, and 3MF is the format for printi
 | --- | --- | --- | --- |
 | F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). The user clicks the two points on the image and types how far apart they are. A blueprint has an opacity and can be locked. A file that is broken or too large gives a message and leaves the project as it was. | Must | R2 |
 | F-701 | Import 3MF, OBJ, DXF and SVG. | Should | R2 |
-| F-702 | Export STEP, STL and 3MF. | Must | R1 |
+| F-702 | Export STEP, STL and 3MF. The project pins how closely the triangles of STL and 3MF follow the true surfaces: within 0.01 mm, as every project starts, 0.05 mm or 0.1 mm. The app shows what a part comes to at each, as triangles and file size. | Must | R1 |
 | F-703 | Export DXF, SVG and glTF. | Should | R2 |
 | F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. It is seen, selected and measured, and a sketch or a part can stand on its flat faces. It is in no volume, no check and no export. A STEP file is brought in the same way. | Should | R2 |
 | F-705 | Drawing or photo as input: the AI reads a dimensioned sketch and proposes features. | Could | R3 |
@@ -604,7 +604,7 @@ A view of its own that takes almost the whole window (F-400, F-402). On the left
 
 ### Settings
 
-General, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log.
+The open project, with its name, its scale, what it is made for, the fit table that is pinned with it, what it remembers, and the export resolution (F-702). For the app: general, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log.
 
 ### First run
 
