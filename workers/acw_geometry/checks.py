@@ -101,6 +101,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Face
 
 from acw_geometry.corners import sharp_corners
+from acw_geometry.cutout import cut_out
 from acw_geometry.mesh import ANGULAR_RAD, deflection
 from acw_geometry.naming import edges_of, faces_of
 from acw_geometry.orient import Lost, laid
@@ -206,13 +207,15 @@ def check_request(spec: Any) -> str | None:
 
 
 def check(params: dict[str, Any]) -> dict[str, Any]:
-    """Replay the part of `params` and run the checks its `checks` names."""
+    """Replay the part of `params` and run the checks its `checks` names, on
+    the block its `cut` asks for when there is one (F-513)."""
     spec = params["checks"]
     state, _ = replay(params)
     if not state.bodies:
         raise QueryError("INVALID_INPUT", "the part has no body to check")
     try:
-        bodies = [body for _, body in sorted(laid(state, params.get("orientation")).items())]
+        lying = cut_out(state, params) if "cut" in params else laid(state, params.get("orientation"))
+        bodies = [body for _, body in sorted(lying.items())]
     except Lost as lost:
         raise QueryError(lost.code, lost.detail, lost.reference) from lost
     answer: dict[str, Any] = {"part": params["part"]}

@@ -20,7 +20,7 @@
   import { writtenAt } from '../lib/intent';
   import { piecesOf } from '../lib/plates';
   import { typedPieces } from '../lib/print-actions';
-  import { outdatedText, partOnPlate } from '../lib/print-prep';
+  import { outdatedText, partOnPlate, triedOn } from '../lib/print-prep';
   import { openedPart } from '../lib/project-tree';
   import { isReference } from '../lib/references';
   import { jumpTo } from '../lib/reveal';
@@ -45,8 +45,8 @@
   const view = getContext<View>('view');
 
   const shown = $derived(section ? openedPart(core, view) : partOnPlate(core, view));
-  /** The part has a print of its version now that the user can report on. */
-  const asked = $derived(shown?.prints.some((p) => p.asks && !p.outdated) ?? false);
+  /** The part itself has a print of its version now that the user can report on. */
+  const asked = $derived(shown?.prints.some((p) => p.asks && p.test_piece === null && !p.outdated) ?? false);
 
   /** What was said of a print, for a line below it: of the one the user reports on what has changed since, of any other all. */
   function said(print: PrintView): string[] {
@@ -124,7 +124,7 @@
           >
             <p class="head">
               <span class="dot" aria-hidden="true"></span>
-              <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}{#if (print.pieces ?? 1) > 1}&nbsp;{t('plates.times', { count: print.pieces ?? 1 })}{/if}</span>
+              <span class="result">{print.test_piece ? t('prints.testPiece', { features: triedOn(shown.id, print.test_piece) }) : t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}{#if (print.pieces ?? 1) > 1}&nbsp;{t('plates.times', { count: print.pieces ?? 1 })}{/if}</span>
               <span class="when">{writtenAt(print.at)}</span>
               {#if print.outdated}
                 <span class="mark" title={t('prints.outdatedTitle')}>{t('prints.outdated')}</span>
@@ -137,7 +137,7 @@
             {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
             {#if print.asks}
               <FitReport part={shown.id} {print} />
-            {:else if print.result === 'ok' && print.other_target && !print.outdated && !asked}
+            {:else if print.result === 'ok' && print.test_piece === null && print.other_target && !print.outdated && !asked}
               <!-- The part is printed, but the next step cannot be done on this print (F-906). -->
               <p class="what">{t('fitReport.otherTarget', { part: partName(shown.id) })}</p>
             {/if}
@@ -181,7 +181,11 @@
         </div>
       </div>
     {:else if !isReference(shown)}
-      <div class="buttons start"><ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" /></div>
+      <div class="buttons start">
+        <ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" />
+        <!-- A small print of one hole or joint, before the whole part (F-513). -->
+        <ActionButton id={`testPiece.of.${shown.id}`} variant="text" tone="secondary" />
+      </div>
     {/if}
   {/if}
 {/snippet}
@@ -347,6 +351,7 @@
     gap: 8px;
   }
   .buttons.start {
+    flex-wrap: wrap;
     justify-content: flex-start;
     margin-bottom: 8px;
   }

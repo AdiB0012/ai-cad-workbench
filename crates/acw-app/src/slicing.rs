@@ -25,6 +25,7 @@ use acw_print::slice::{Job, PART, Profile, Sliced, Unsuited};
 use acw_print::slicer::Places;
 use acw_tools::geometry::{PlateNow, PlateToSlice, ToSlice};
 use acw_tools::shopping::PrintTimes;
+use acw_tools::test_piece::Asked;
 use serde::Serialize;
 
 use crate::checks::{ChecksState, Of, PartChecksView};
@@ -60,15 +61,19 @@ pub struct SlicingView {
     /// The build plates that a slicer slices, by number. A plate that cannot
     /// be printed as it is is not among them.
     pub plates: Vec<PlateSlicing>,
+    /// The test piece whose form is open (F-513). `None` for none, and while
+    /// nothing slices it.
+    pub test_piece: Option<TestPieceSlicing>,
 }
 
 impl SlicingView {
-    /// What the window shows of `parts` and `plates` with the user's
-    /// settings.
+    /// What the window shows of `parts`, `plates` and `test_piece` with the
+    /// user's settings.
     pub fn new(
         printing: &PrintingSettings,
         parts: Vec<PartSlicing>,
         plates: Vec<PlateSlicing>,
+        test_piece: Option<TestPieceSlicing>,
     ) -> Self {
         Self {
             on: printing.slices,
@@ -76,13 +81,14 @@ impl SlicingView {
             prices: printing.prices_per_kg.clone(),
             parts,
             plates,
+            test_piece,
         }
     }
 }
 
 impl Default for SlicingView {
     fn default() -> Self {
-        Self::new(&PrintingSettings::default(), Vec::new(), Vec::new())
+        Self::new(&PrintingSettings::default(), Vec::new(), Vec::new(), None)
     }
 }
 
@@ -103,6 +109,15 @@ pub struct PartSlicing {
 pub struct PlateSlicing {
     pub plate: u32,
     /// Whether it is sliced with support, since a part on it needs some.
+    pub supports: bool,
+    pub sliced: Option<SlicedView>,
+    pub not_sliced: Option<NotSliced>,
+}
+
+/// What a slicer says of a test piece, as [`PartSlicing`] of a part.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TestPieceSlicing {
+    /// Whether it is sliced with support, since a block hangs over.
     pub supports: bool,
     pub sliced: Option<SlicedView>,
     pub not_sliced: Option<NotSliced>,
@@ -173,6 +188,8 @@ pub enum Subject {
     Part(String),
     /// The build plate with this number (F-511).
     Plate(u32),
+    /// The test piece whose form is open (F-513).
+    TestPiece(Asked),
 }
 
 /// A part or a build plate that is to be sliced.
@@ -219,6 +236,7 @@ pub struct Slicing {
     model: Vec<PartSlicing>,
     ghost: Vec<PartSlicing>,
     plates: Vec<PlateSlicing>,
+    test_piece: Option<TestPieceSlicing>,
     /// The key of each part's result, or `None` while its checks run. A part
     /// whose two keys differ is one the waiting change alters.
     keys: Vec<(Of, String, Option<String>)>,
@@ -232,6 +250,7 @@ impl Slicing {
         self.model.clear();
         self.ghost.clear();
         self.plates.clear();
+        self.test_piece = None;
         self.keys.clear();
     }
 
@@ -302,6 +321,27 @@ impl Slicing {
             }
             self.plates.push(view);
         }
+    }
+
+    /// Follows the test piece `asked` for, of which `to_slice` is what the
+    /// slicer gets, and whether it prints with supports.
+    pub fn follow_test_piece(
+        &mut self,
+        asked: &Asked,
+        printing: &PrintingSettings,
+        to_slice: Option<(ToSlice, bool)>,
+    ) {
+        let Some((to_slice, supports)) = to_slice else {
+            return;
+        };
+        let key = key(&to_slice, supports);
+        let subject = Subject::TestPiece(asked.clone());
+        let known = self.known(Of::Saved, subject, key, supports, to_slice, printing);
+        self.test_piece = Some(TestPieceSlicing {
+            supports,
+            sliced: known.sliced,
+            not_sliced: known.not_sliced,
+        });
     }
 
     fn part(
@@ -389,9 +429,9 @@ impl Slicing {
         }
     }
 
-    /// Puts what the user looks at first: the parts a waiting change adds or
-    /// alters, then the altered ones as they are, then the `selected` ones,
-    /// then the build plates.
+    /// Puts what the user looks at first: the test piece whose form is open
+    /// and the parts a waiting change adds or alters, then the altered ones
+    /// as they are, then the `selected` ones, then the build plates.
     pub fn sort(&mut self, selected: &[String]) {
         let keys = &self.keys;
         let key = |of: Of, part: &str| keys.iter().find(|k| k.0 == of && k.1 == part).map(|k| &k.2);
@@ -400,6 +440,7 @@ impl Slicing {
             now.is_some() && now != key(Of::Saved, part)
         };
         self.wanted.sort_by_key(|w| match (&w.subject, w.of) {
+            (Subject::TestPiece(_), _) => 0,
             (_, Of::Staged) => 0,
             (Subject::Part(part), Of::Saved) if altered(part) => 1,
             (Subject::Part(part), Of::Saved) if selected.contains(part) => 2,
@@ -419,6 +460,11 @@ impl Slicing {
     /// What the window shows of the build plates.
     pub fn plates(&self) -> &[PlateSlicing] {
         &self.plates
+    }
+
+    /// What the window shows of the test piece.
+    pub fn test_piece(&self) -> Option<&TestPieceSlicing> {
+        self.test_piece.as_ref()
     }
 
     /// How long one piece of each part of the committed model prints, in

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // How the last export of a part, or of a build plate (F-511), went (F-702,
+  // How the last export of a part, a build plate (F-511) or a test piece (F-513), went (F-702,
   // F-509), below its row in the project tree or in Print prep's list: the file's name, or why there
   // is none. For the slicer, it also says what the user picks there and
   // whether to turn supports on, since the file carries no slicer project. Where no slicer opened the file, it
@@ -14,7 +14,16 @@
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
-  let { part = null, plate = null }: { part?: string | null; plate?: BuildPlateView | null } = $props();
+  let {
+    part = null,
+    plate = null,
+    madeAs = part,
+  }: {
+    part?: string | null;
+    plate?: BuildPlateView | null;
+    /** The part whose printer and material it is made for. */
+    madeAs?: string | null;
+  } = $props();
 
   const core = getContext<CoreState>('core');
 
@@ -36,7 +45,7 @@
   const madeFor = $derived.by(() => {
     if (!file || typeof exported?.measure.made_for !== 'string') return null;
     if (plate) return targetLine(plate.target, t);
-    const made = core.parts.find((p) => p.id === part)?.made_for;
+    const made = core.parts.find((p) => p.id === madeAs)?.made_for;
     return made?.target && made.name === exported.measure.target ? madeForLine(made, t) : exported.measure.made_for;
   });
   const settings = $derived(file ? ((exported?.measure.settings as SlicerSettings | undefined) ?? null) : null);

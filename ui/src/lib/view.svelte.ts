@@ -67,10 +67,10 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * of a tool from the right-click menu, `joint` the picker of a joint between
  * two pieces (F-507), and `confirm` the question before a tool that needs
  * the user's OK (F-120, F-209). `library` is the component library, which
- * takes almost the whole window (F-400), and `ready` the gallery of
- * ready-made parts (ACW-150).
+ * takes almost the whole window (F-400), `ready` the gallery of ready-made
+ * parts (ACW-150), and `testPiece` the form of a test piece (F-513).
  */
-export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'testPiece' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of
@@ -157,6 +157,8 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
+  /** What the form of a test piece opens with (F-513): a part, and one of its holes or joints where the user pointed at one. */
+  tryFirst = $state<{ part: string; feature: string | null } | null>(null);
   /**
    * Whether the window shows the project's plan, its start page, and not the
    * workspace (F-901). What shows something in the view, in the project panel
@@ -480,6 +482,12 @@ export class View {
   openLibrary(component?: string): void {
     if (component !== undefined) this.component = component;
     this.dialog = 'library';
+  }
+
+  /** Opens the form of a test piece of `part` (F-513), for its hole or joint `feature` if given. */
+  openTestPiece(part: string, feature: string | null = null): void {
+    this.tryFirst = { part, feature };
+    this.dialog = 'testPiece';
   }
 
   /** Writes `text` into the message box of the open assistant panel. Nothing is sent. */

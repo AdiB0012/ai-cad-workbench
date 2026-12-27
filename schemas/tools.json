@@ -873,6 +873,23 @@
       ],
       "type": "object"
     },
+    "SideRef": {
+      "additionalProperties": false,
+      "description": "A hole, a seat or one side of a joint: a feature of a part.",
+      "properties": {
+        "feature": {
+          "$ref": "#/$defs/id"
+        },
+        "part": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "part",
+        "feature"
+      ],
+      "type": "object"
+    },
     "SizeMeasure": {
       "additionalProperties": false,
       "description": "One number a new fit table or a new target moved: of a hole by kind, a\njoint's female end, or a snap-fit hook's arm.",
@@ -1003,6 +1020,72 @@
         "kind",
         "what",
         "by"
+      ],
+      "type": "object"
+    },
+    "TestPieceBlock": {
+      "additionalProperties": false,
+      "description": "A block on the plate, or the loose pin or key that goes with it.",
+      "properties": {
+        "feature": {
+          "description": "What it is cut round. Left out for a pin or a key, which prints\nwhole.",
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "size_mm": {
+          "description": "Along X, Y and Z as it lies.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "part",
+        "size_mm"
+      ],
+      "type": "object"
+    },
+    "TestPieceRecord": {
+      "additionalProperties": false,
+      "description": "The record of a test piece for one part.",
+      "properties": {
+        "features": {
+          "description": "The holes, seats and pockets of the part that are on it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "part": {
+          "type": "string"
+        },
+        "record": {
+          "description": "The record's id in prints.jsonl, for report_fit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target": {
+          "description": "The target it was made for, by its name in targets.lock.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the part it was cut from: the first digits of its\ngeometry hash.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "record",
+        "part",
+        "features",
+        "version",
+        "target"
       ],
       "type": "object"
     },
@@ -9269,6 +9352,173 @@
       "version": 1
     },
     {
+      "effect": "io",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "feature": "axle_bearing",
+          "part": "upright"
+        },
+        "measure": {
+          "blocks": [
+            {
+              "feature": "axle_bearing",
+              "part": "upright",
+              "size_mm": [
+                32.1,
+                32.1,
+                10.0
+              ]
+            }
+          ],
+          "bytes": 61180,
+          "file": "exports/test-upright-axle_bearing-5d20c1ab-print.3mf",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "settings": {
+            "bottom_layer_count": 3,
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "sparse_infill_pct": 15.0,
+            "top_layer_count": 5,
+            "wall_count": 2
+          },
+          "target": "p1s_pla",
+          "triangles": 2140,
+          "tries": [
+            {
+              "feature": "axle_bearing",
+              "part": "upright"
+            }
+          ],
+          "version": "5d20c1ab",
+          "volume_mm3": 7280.4
+        }
+      },
+      "executor": [
+        "worker",
+        "core",
+        "program"
+      ],
+      "fit_critical": false,
+      "group": "export",
+      "id": "export_test_piece@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/id",
+            "description": "The hole, the seat or one side of the joint. The other side goes onto\nthe same plate."
+          },
+          "open": {
+            "description": "Opens the file in the user's slicer too, as open_in_slicer does.",
+            "type": "boolean"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "point": {
+            "$ref": "#/$defs/id",
+            "description": "Which place of the feature, for one with several. Default: its first."
+          },
+          "with": {
+            "$ref": "#/$defs/SideRef",
+            "description": "The other side of the joint, where several could be it. Default: the\none add_joint made with it, else one of the same size."
+          }
+        },
+        "required": [
+          "part",
+          "feature"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "description": "What lies on the plate.",
+            "items": {
+              "$ref": "#/$defs/TestPieceBlock"
+            },
+            "type": "array"
+          },
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The file, from the project folder.",
+            "type": "string"
+          },
+          "made_for": {
+            "description": "Printer, nozzle, material and plate: what to pick in the slicer.",
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/$defs/SlicerSettings",
+            "description": "The settings to pick in the slicer. Left out when the target pins none."
+          },
+          "slicer": {
+            "description": "The slicer the file was opened in. Left out when the call did not ask\nfor it, and with a SLICER_NOT_OPENED warning when none started.",
+            "type": "string"
+          },
+          "supports": {
+            "description": "true when a block hangs over: turn supports on in the slicer. Left\nout otherwise.",
+            "type": "boolean"
+          },
+          "target": {
+            "description": "The name of the target it is made for (F-800).",
+            "type": "string"
+          },
+          "triangles": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tries": {
+            "description": "What the print is reported on: the holes, seats and pockets on it.",
+            "items": {
+              "$ref": "#/$defs/SideRef"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The first digits of the hash of what lies on the plate.",
+            "type": "string"
+          },
+          "volume_mm3": {
+            "description": "Of all blocks together.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "blocks",
+          "tries",
+          "file",
+          "version",
+          "bytes",
+          "target",
+          "made_for"
+        ],
+        "type": "object"
+      },
+      "name": "export_test_piece",
+      "requirements": [
+        "F-513",
+        "F-509",
+        "F-800"
+      ],
+      "risk": "never_ai",
+      "summary": "A 3MF for a slicer in exports/ with a small block round one hole, seat or joint, as it prints in the part, to try the fit first (F-513).",
+      "version": 1
+    },
+    {
       "effect": "read",
       "errors": [
         "INVALID_INPUT"
@@ -12054,6 +12304,89 @@
       ],
       "risk": "never_ai",
       "summary": "The user marks a part version as printed, with target, material and result.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "feature": "axle_bearing",
+          "part": "upright"
+        },
+        "measure": {
+          "records": [
+            {
+              "features": [
+                "axle_bearing"
+              ],
+              "part": "upright",
+              "record": 3,
+              "target": "p1s_pla",
+              "version": "1a2b3c4d"
+            }
+          ]
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "record_test_piece@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "feature": {
+            "$ref": "#/$defs/id",
+            "description": "The hole, the seat or the side of the joint it was cut round."
+          },
+          "note": {
+            "$ref": "#/$defs/print_note"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "with": {
+            "$ref": "#/$defs/SideRef",
+            "description": "The other side of the joint that lay on the plate, as in\nexport_test_piece."
+          }
+        },
+        "required": [
+          "part",
+          "feature"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `record_test_piece@1` reports.",
+        "properties": {
+          "records": {
+            "description": "One for each part with a hole, a seat or a pocket on the test piece.",
+            "items": {
+              "$ref": "#/$defs/TestPieceRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "type": "object"
+      },
+      "name": "record_test_piece",
+      "requirements": [
+        "F-513",
+        "F-904",
+        "F-900"
+      ],
+      "risk": "never_ai",
+      "summary": "The user marks a test piece as printed, to report how it fits. It is no part of the project (F-513).",
       "version": 1
     },
     {

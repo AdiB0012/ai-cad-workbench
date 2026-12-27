@@ -196,10 +196,15 @@ def turned(body: Body, up: Vec) -> Body:
     names of its faces."""
     if up == AS_MODELED:
         return body
-    r = _rotation(up)
+    r = rotation(up)
     turn = gp_Trsf()
     turn.SetValues(*r[0], 0.0, *r[1], 0.0, *r[2], 0.0)
-    location = TopLoc_Location(turn)
+    return moved(body, turn)
+
+
+def moved(body: Body, trsf: gp_Trsf) -> Body:
+    """`body` moved by `trsf`, with the names of its faces."""
+    location = TopLoc_Location(trsf)
     shape = body.shape.Moved(location)
     names = Names()
     names.faces = {name: [TopoDS.Face(face.Moved(location)) for face in faces]
@@ -210,7 +215,7 @@ def turned(body: Body, up: Vec) -> Body:
     return Body(shape, names, letter_sides=body.letter_sides, teeth=body.teeth)
 
 
-def _rotation(up: Vec) -> tuple[Vec, Vec, Vec]:
+def rotation(up: Vec) -> tuple[Vec, Vec, Vec]:
     """The rows of the matrix that turns `up` to +Z the shortest way: exact
     for the axes, whose rows are ones and zeros."""
     x, y, z = up
@@ -388,7 +393,7 @@ def orientations(state: Replay, limits: Unsupported, face: str | None = None) ->
     for axis, up in AXES.items() if face is None else ():
         # The box of a part turned by quarters is its box as modeled, turned.
         lowest = min(_dot(low, up), _dot(high, up))
-        rows = _rotation(up)
+        rows = rotation(up)
         around = [abs(_dot(row, size)) for row in rows]
         found.append(_measured(surface, up, axis, _seat(surface, up, lowest), around,
                                lowest, limits))
@@ -436,7 +441,7 @@ def _foot(under: list[_Flat], up: Vec) -> float:
     if area <= 0.0:
         return 0.0
     # Two directions of the plate, and each face's middle along them.
-    along = _rotation(up)[:2]
+    along = rotation(up)[:2]
     places = [[_dot(flat.middle, way) for way in along] for flat in under]
     middle = [sum(flat.area * place[i] for flat, place in zip(under, places, strict=True)) / area
               for i in (0, 1)]
@@ -522,7 +527,7 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
     steep = (down > math.sin(math.radians(limits.hang.max_deg + ANGLE_SLACK_DEG))) & ~carried
     # A small hole, a short bridge or a narrow ledge hangs over too, but
     # prints by itself.
-    roofs = roofs_of(surface.skin.turned(_rotation(up)), lowest, limits.hang)
+    roofs = roofs_of(surface.skin.turned(rotation(up)), lowest, limits.hang)
     needing = needing_support(roofs, limits.max_d_mm, limits.max_span_mm)
     propped = np.zeros(len(steep), dtype=bool)
     for roof in needing:
@@ -564,7 +569,7 @@ def _support(surface: _Surface, up: Vec, down: np.ndarray, steep: np.ndarray,
     triangles meets one of them."""
     if not steep.any():
         return 0.0
-    rows = _rotation(up)
+    rows = rotation(up)
     x = _along(surface.corners, rows[0])
     y = _along(surface.corners, rows[1])
     z = _along(surface.corners, rows[2])

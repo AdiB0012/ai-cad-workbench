@@ -62,11 +62,39 @@ def _metadata(value: object, field: str) -> dict[str, str]:
     return dict(value)
 
 
+def cut_request(value: object) -> str | None:
+    """Why `value`, a request's `cut`, is not one, or None: the block round
+    the hole or joint `feature`, at its `point`, with `side_mm` beside it,
+    `under_mm` below it and `most_mm` of its length (F-513, `cutout.py`)."""
+    if not isinstance(value, dict) or not isinstance(value.get("feature"), str) \
+            or set(value) - {"feature", "point", "side_mm", "under_mm", "most_mm"}:
+        return "cut takes a feature, and point, side_mm, under_mm and most_mm"
+    if not isinstance(value.get("point", ""), str):
+        return "cut.point is the id of a point"
+    for key, least in (("side_mm", 0.0), ("under_mm", 0.0), ("most_mm", 1.0)):
+        length = value.get(key, least if key == "most_mm" else None)
+        if not isinstance(length, (int, float)) or isinstance(length, bool) \
+                or not math.isfinite(length) or length < least:
+            return f"cut.{key} is a length of at least {least:g} mm"
+    return None
+
+
+def piece_key(part: dict[str, Any]) -> tuple[str, ...]:
+    """What tells an entry of a plate's `parts` from the others: the part,
+    and for a block cut out of it the feature and its point."""
+    cut = part.get("cut")
+    if cut is None:
+        return (part["part"],)
+    return (part["part"], cut["feature"], cut.get("point", ""))
+
+
 def plate_request(params: object) -> None:
     """Raises `ValueError` with the reason unless `params` are those of an
     `export_plate`, as far as they concern the plate: `parts`, each part once
     with a `name` and its `pieces`, and `metadata`. A piece has a `center_mm`
-    and is turned by `turn_deg`, a quarter turn or several."""
+    and is turned by `turn_deg`, a quarter turn or several. With a `cut`, an
+    entry is a block of the part, so the part may be there for each of its
+    blocks."""
     if not isinstance(params, dict) or not isinstance(params.get("parts"), list) \
             or not params["parts"]:
         raise ValueError("export_plate takes parts, metadata and a folder")
@@ -77,9 +105,11 @@ def plate_request(params: object) -> None:
         if not isinstance(part, dict) or not isinstance(part.get("part"), str) \
                 or not isinstance(part.get("features"), list):
             raise ValueError(f"parts[{i}] takes a part id, a feature list, a name and pieces")
-        if part["part"] in seen:
+        if "cut" in part and (refused := cut_request(part["cut"])):
+            raise ValueError(f"parts[{i}].{refused}")
+        if piece_key(part) in seen:
             raise ValueError(f"parts[{i}]: {part['part']!r} is there twice")
-        seen.add(part["part"])
+        seen.add(piece_key(part))
         if not _is_text(part.get("name")):
             raise ValueError(f"parts[{i}].name is text of at most {MAX_TEXT} characters")
         pieces = part.get("pieces")

@@ -614,6 +614,7 @@ fn a_printed_plate_is_one_entry() {
         drawn_mm: Default::default(),
         fit: None,
         outdated_by: None,
+        test_piece: false,
     };
     let prints = [
         record("mount", PrintResult::Ok),
@@ -646,6 +647,44 @@ fn a_printed_plate_is_one_entry() {
     assert_eq!(shown["prints"][2]["pieces"], 3);
 }
 
+/// A test piece says so, also where only its record is left of it (F-513).
+#[test]
+fn a_test_piece_is_told_from_a_print_of_the_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::start(dir.path(), "2026-12-17T10:00:00Z", 0);
+    session.log.record(&edit(
+        "record_test_piece",
+        json!({ "part": "mount", "feature": "seat", "note": "Clean" }),
+        json!({ "ok": true, "change": { "prints": {} }, "affected": ["mount"],
+                "measure": { "records": [] } }),
+        Some(1),
+        1,
+    ));
+    let record = |n: u32| PrintRecord {
+        part: "mount".into(),
+        name: None,
+        version: "1a2b3c4d5e6f".into(),
+        target: "p1s_pla".into(),
+        pinned: json!({}),
+        result: PrintResult::Ok,
+        note: Some("Clean".into()),
+        at: at(n),
+        pieces: None,
+        drawn_mm: Default::default(),
+        fit: None,
+        outdated_by: None,
+        test_piece: true,
+    };
+    let entries = after_restart(dir.path(), &[record(1), record(2)]).entries;
+    let test_piece = What::TestPiece {
+        note: Some("Clean".into()),
+    };
+    let what: Vec<&What> = entries.iter().map(|e| &e.what).collect();
+    assert_eq!(what, [&test_piece, &test_piece]);
+    let shown = serde_json::to_value(&entries[0]).unwrap();
+    assert_eq!(shown["kind"], "test_piece");
+}
+
 #[test]
 fn a_print_without_its_log_stands_at_its_time() {
     let dir = tempfile::tempdir().unwrap();
@@ -673,6 +712,7 @@ fn a_print_without_its_log_stands_at_its_time() {
         drawn_mm: Default::default(),
         fit: None,
         outdated_by: None,
+        test_piece: false,
     };
     let prints = [
         record(2, PrintResult::Ok),

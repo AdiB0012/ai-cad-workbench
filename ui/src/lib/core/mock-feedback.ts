@@ -71,7 +71,9 @@ export function withFits(part: PartView, points: MockPoint[], feedback: MockFeed
   const prints = part.prints.map((print): PrintView => {
     const kept = feedback.prints[print.id];
     const other_target = !onTarget(part, print);
-    const shown = print.result === 'ok' && kept ? points.filter((p) => !print.outdated || kept.drawn[p.feature] === p.drawn_mm) : [];
+    // F-513: a test piece shows what was on it alone, as long as it is drawn at that size.
+    const same = (p: MockPoint) => kept?.drawn[p.feature] === p.drawn_mm;
+    const shown = print.result === 'ok' && kept ? points.filter((p) => (print.test_piece === null && !print.outdated) || same(p)) : [];
     const said = kept?.said ?? null;
     const fits = shown.map((p): FitRow => {
       const word = said?.[p.feature];
@@ -89,14 +91,21 @@ export function withFits(part: PartView, points: MockPoint[], feedback: MockFeed
     const past = Object.entries(said ?? {})
       .filter(([feature]) => !shown.some((p) => p.feature === feature))
       .map(([feature, word]): PastFit => ({ feature, ...word }));
-    const now = print.result === 'ok' && !print.outdated;
+    const now = print.result === 'ok' && print.test_piece === null && !print.outdated;
     const confirmed = now && !other_target && said !== null && fits.every((f) => (f.fit === null ? !f.sized : f.fit === 'fits'));
     return { ...print, asks: false, other_target, fits, past, whole: now && !points.some((p) => p.sized), confirmed };
   });
   // Newest first, so the first of each kind is the newest.
   const shows = prints.filter((p) => !p.other_target && (p.whole || p.fits.length > 0));
-  const asked = shows.find((p) => !p.outdated) ?? shows[0];
+  const own = shows.filter((p) => p.test_piece === null);
+  const asked = own.find((p) => !p.outdated) ?? own[0];
   if (asked) asked.asks = true;
+  // F-513: and the newest test piece of each hole or joint.
+  const tried = new Set<string>();
+  for (const print of shows.filter((p) => p.test_piece !== null)) {
+    print.asks = print.fits.some(({ feature }) => !tried.has(feature));
+    for (const { feature } of print.fits) tried.add(feature);
+  }
   return { ...part, prints, fits_off: told({ ...part, prints }).filter((t) => t.row.fit !== 'fits').map((t) => t.row.feature) };
 }
 

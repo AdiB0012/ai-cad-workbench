@@ -301,9 +301,9 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // F-109, F-903, F-904, F-900, F-901, F-212, F-112, F-409, F-702, F-706,
     // F-700, F-511).
     let all = registry.entries().count();
-    assert_eq!(all, 82);
+    assert_eq!(all, 84);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 22);
+    assert_eq!(act.len(), all - 24);
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
@@ -328,6 +328,8 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "change_plates",
         "record_plate",
         "export_plate",
+        "record_test_piece",
+        "export_test_piece",
     ] {
         assert!(!act.contains(&format!("{tool}@1")), "{tool}");
     }
@@ -349,7 +351,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 19);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 21);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

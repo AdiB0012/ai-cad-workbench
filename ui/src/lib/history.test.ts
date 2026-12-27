@@ -50,6 +50,10 @@ describe('the history list', () => {
       [entry(1, {}, { ...exported, format: 'step', file: 'exports/Lid.step' }), 'Exported as STEP', 'Lid.step'],
       [entry(1, {}, exported), 'Exported for the slicer', 'Motor mount-1f0c55d2-print.3mf'],
       [entry(1, {}, { ...exported, slicer: 'Bambu Studio', file: null }), 'Opened in Bambu Studio', ''],
+      // A test piece is no print of its part (F-513).
+      [entry(1, {}, { kind: 'test_piece', note: 'With PETG' }), 'Test piece printed', 'With PETG'],
+      [entry(1, {}, { ...exported, tool: 'export_test_piece' }), 'Exported a test piece for the slicer', 'Motor mount-1f0c55d2-print.3mf'],
+      [entry(1, {}, { ...exported, tool: 'export_test_piece', slicer: 'OrcaSlicer', file: null }), 'Opened a test piece in OrcaSlicer', ''],
     ];
     for (const [one, words, beside] of all) {
       expect(said(one)).toBe(words);
