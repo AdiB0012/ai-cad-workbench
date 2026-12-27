@@ -18,8 +18,10 @@ use std::time::{Duration, Instant};
 
 use acw_app::geometry::{session, worker_spec};
 use acw_app::imports::{self, Looker, Picked};
+use acw_app::resolution::{ExportSize, Sizes};
 use acw_app::turn::Halt;
 use acw_app::workbench::{EditCall, EditResult, MeshState, Slices, Workbench};
+use acw_core::Resolution;
 use acw_core::reference::Format;
 use acw_store::references;
 use common::golden;
@@ -79,6 +81,16 @@ impl App {
         app.wb.set_geometry(make);
         app.looker.set(supervisor);
         app.open_again();
+        app
+    }
+
+    /// With the real one and the golden project open.
+    fn with_golden() -> Self {
+        let mut app = Self::with_worker();
+        app.wb.close().unwrap();
+        app.root = app.root.with_file_name("golden");
+        common::copy_dir(&golden("imports"), &app.root);
+        app.wb.open(&app.root, AT).unwrap();
         app
     }
 
@@ -497,11 +509,7 @@ fn a_broken_file_gives_a_message_and_leaves_the_project_as_it_was() {
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_project_with_imports_opens_and_shows_them_at_its_scale() {
-    let mut app = App::with_worker();
-    app.wb.close().unwrap();
-    app.root = app.root.with_file_name("golden");
-    common::copy_dir(&golden("imports"), &app.root);
-    app.wb.open(&app.root, AT).unwrap();
+    let mut app = App::with_golden();
     let slices = app.settle();
     for mesh in &slices.meshes {
         assert_eq!(
@@ -548,4 +556,45 @@ fn a_project_with_imports_opens_and_shows_them_at_its_scale() {
     );
     let sheet = slices.imports.blueprints[0].sheet;
     assert!((sheet.place([700.0, 220.0])[0] - 360.0).abs() < 1e-9);
+}
+
+/// ACW-156 (F-702): what the settings say a part's files come to is what
+/// its exports then hold, also for a part that stands on an imported motor.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_sizes_the_settings_show_are_those_of_the_exports() {
+    let mut app = App::with_golden();
+    app.settle();
+    let sizes = Sizes::default();
+    let of = |app: &App, part: &str| -> Result<Vec<ExportSize>, &'static str> {
+        let (root, request) = app.wb.to_size(part).map_err(|failure| failure.code)?;
+        tauri::async_runtime::block_on(sizes.of(&app.looker, &root, &request))
+            .map_err(|failure| failure.code)
+    };
+    let shown = of(&app, "mount").unwrap();
+    assert_eq!(shown.len(), Resolution::ALL.len());
+    for size in &shown {
+        let done = app.edit(&[(
+            "set_export_resolution",
+            json!({ "resolution": size.id.name() }),
+        )]);
+        assert!(done.ok, "{:?}", done.error);
+        for (format, bytes) in [("3mf", size.bytes.three_mf), ("stl", size.bytes.stl)] {
+            let input = json!({ "part": "mount", "format": format });
+            let made = app
+                .wb
+                .export("export", &input, "Export", false, AT)
+                .unwrap();
+            assert!(made.ok, "{:?}", made.error);
+            assert_eq!(made.measure["triangles"], size.triangles, "{size:?}");
+            assert_eq!(made.measure["bytes"], bytes, "{size:?} {format}");
+        }
+        assert!(size.max_error_mm <= size.id.max_error_mm(), "{size:?}");
+    }
+    // Asked again, the answer is the kept one: the resolution in use is no
+    // part of the request.
+    assert_eq!(of(&app, "mount").unwrap(), shown);
+    // A part that is only a file has nothing to export.
+    assert_eq!(of(&app, "wheel"), Err("export_sizes"));
+    assert_eq!(of(&app, "nothing"), Err("export_sizes"));
 }

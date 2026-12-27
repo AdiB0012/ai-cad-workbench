@@ -20,6 +20,7 @@ use super::{FileLabel, Gate, Run, ToSlice};
 use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::references::license_warning;
+use crate::resolution;
 use crate::tools::export::VERSION_DIGITS;
 use crate::tools::export_plate::{ExportedPlate, TOO_NEAR};
 use crate::tools::export_slicer_3mf;
@@ -250,7 +251,8 @@ impl Gate {
     }
 
     /// The worker's `export_plate` request for `plate`: each part once, with
-    /// where its pieces lie, and the words of the file's metadata.
+    /// where its pieces lie, how fine the triangles are, and the words of the
+    /// file's metadata.
     fn plate_request(
         &self,
         state: &ProjectState,
@@ -285,7 +287,10 @@ impl Gate {
         let mut metadata = export_slicer_3mf::made_for(&plate.target_name, &plate.target);
         metadata.insert("name".into(), json!(format!("Plate {}", plate.number)));
         metadata.insert("version".into(), json!(plate.version));
-        let request = json!({ "parts": parts, "metadata": metadata });
+        let mut request = json!({ "parts": parts, "metadata": metadata });
+        if let Some(resolution) = resolution::worker_field(state.export_resolution()) {
+            request["resolution"] = resolution;
+        }
         Ok((request, metadata))
     }
 
@@ -327,6 +332,7 @@ impl Gate {
         let label = FileLabel {
             name: file_stem(number),
             version,
+            resolution: state.export_resolution(),
         };
         let exported = self
             .geometry
@@ -408,7 +414,8 @@ impl Gate {
         let supports = plate.supports()?;
         let version = plate.version.clone()?;
         let (request, metadata) = self.plate_request(state, &plate).ok()?;
-        let key = format!("{version} plate {}", Value::Object(metadata));
+        let fine = resolution::tag(state.export_resolution());
+        let key = format!("{version}{fine} plate {}", Value::Object(metadata));
         let file = self.files.get(&key);
         let question = file
             .is_none()

@@ -32,6 +32,8 @@
 //! - [`interface`]: what two parts share where they meet (F-118).
 //! - [`reference`]: the files a project refers to, with their source and
 //!   license (F-700, F-709).
+//! - [`resolution`]: how closely an export's triangles follow the surfaces
+//!   (F-702).
 //! - [`blueprint`]: images laid on a plane at true scale (F-704, F-103).
 //! - [`component`]: a bought component in a part, by its spec (F-407).
 //! - [`state`]: the project state in memory, and change sets with exact
@@ -68,6 +70,7 @@ pub mod project_plan;
 pub mod rebuild;
 pub mod reference;
 pub mod resized;
+pub mod resolution;
 pub mod shape;
 pub mod shopping;
 pub mod skeleton;
@@ -89,6 +92,7 @@ pub use prices::{Price, Prices};
 pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
 pub use project_plan::ProjectPlan;
 pub use reference::ReferenceFile;
+pub use resolution::Resolution;
 pub use skeleton::{Element, Frame};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};

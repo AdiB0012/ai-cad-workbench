@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Core, FixesView, RecentItem, RecoveryView } from './core';
 import { CoreState } from './core-state.svelte';
 import { createMockCore, emptyChat } from './core/mock';
+import { mockResolution } from './core/mock-resolution';
 import { parentName, recentNames, showsStart, switchHeld } from './recent';
 
 const item = (folder: string, name: string): RecentItem => ({
@@ -38,7 +39,7 @@ describe('the projects opened last (ACW-96)', () => {
     state.recovery = { name: 'wing' } as RecoveryView;
     expect(showsStart(state)).toBe(false);
     state.recovery = null;
-    state.project = { name: 'wing', folder: '/work/wing', revision: 0, saved: true, save_error: null, made_for: null };
+    state.project = { name: 'wing', folder: '/work/wing', revision: 0, saved: true, save_error: null, made_for: null, resolution: mockResolution('fine', null) };
     expect(showsStart(state)).toBe(false);
   });
 

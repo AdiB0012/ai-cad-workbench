@@ -205,9 +205,10 @@ impl acw_core::Journal for FileJournal {
     }
 }
 
-/// Read the project's state from its files: its scale, parameters, parts,
-/// targets, components, the files it brought in, its blueprints, skeleton,
-/// interfaces, placed parts and plan, intent records and print records.
+/// Read the project's state from its files: its scale and export
+/// resolution, parameters, parts, targets, components, the files it brought
+/// in, its blueprints, skeleton, interfaces, placed parts and plan, intent
+/// records and print records.
 pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     let mut change = ChangeSet::default();
     for (name, expression) in &project.params.parameters {
@@ -273,6 +274,7 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     layout_of(layout::PLATES, &plates)?;
     change = change
         .set_scale(project.manifest.scale)
+        .set_export_resolution(project.manifest.export_resolution)
         .then(&components)
         .then(&blueprints)
         .then(&skeleton)
@@ -332,6 +334,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
     };
     project.manifest.target = state.default_target().map(str::to_string);
     project.manifest.scale = state.scale();
+    project.manifest.export_resolution = state.export_resolution();
     project.write_targets(
         state
             .targets()

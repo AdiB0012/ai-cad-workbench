@@ -7,7 +7,7 @@
 
 use acw_core::graph::BasePlane;
 use acw_core::rebuild::{part_request, version};
-use acw_core::{Blueprint, ChangeSet, Error, Intent, ProjectState, ReferenceFile};
+use acw_core::{Blueprint, ChangeSet, Error, Intent, ProjectState, ReferenceFile, Resolution};
 use serde_json::{Value, json};
 
 const HASH: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
@@ -255,6 +255,7 @@ fn scale_files_and_blueprints_have_exact_inverses_and_journal_as_they_are() {
     moved.locked = true;
     let change = ChangeSet::default()
         .set_scale(1.0)
+        .set_export_resolution(Resolution::Coarse)
         .set_reference(&file("step"), record("step"))
         .set_blueprint("side", moved);
     let gone = ChangeSet::default()
@@ -278,7 +279,9 @@ fn scale_files_and_blueprints_have_exact_inverses_and_journal_as_they_are() {
     let both = first.clone().then(&gone);
     assert_eq!(both.blueprints["side"], None);
     assert_eq!(both.references[&file("png")], None);
-    assert_eq!(first.clone().then(&change).scale, Some(1.0));
+    let then = first.clone().then(&change);
+    assert_eq!(then.scale, Some(1.0));
+    assert_eq!(then.export_resolution, Some(Resolution::Coarse));
     assert_eq!(first.clone().then(&ChangeSet::default()), first);
 }
 

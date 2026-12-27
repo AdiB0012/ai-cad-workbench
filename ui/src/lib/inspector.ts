@@ -4,7 +4,7 @@
 // out every number (AD-04); this file finds what is picked and puts it into
 // the shape the panel draws. Joints, interfaces and gear pairs get their own
 // lines here once the core has them (ACW-122, ACW-121, ACW-97).
-import { elementFields, elementKind, placeFields, unplaced } from './assembly';
+import { elementFields, elementKind, onName, placeFields, standsOn, unplaced } from './assembly';
 import type { Bought, ElementView, InputValue, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { madeBy } from './fits';
@@ -79,8 +79,6 @@ function partLines(part: PartView): Line[] {
   ];
 }
 
-const onElement = (input: Record<string, InputValue>): string => String((input.on as { skeleton?: string } | undefined)?.skeleton ?? '');
-
 function placed(core: CoreState, place: PlaceView, part: PartView): Inspected {
   const fields = placeFields(place, part.id, place.place, null, '');
   const held = fields.held === 'face' ? fields.face : fields.held === 'origin' ? t('layout.heldOrigin') : t('layout.heldAxis', { axis: fields.held });
@@ -89,11 +87,11 @@ function placed(core: CoreState, place: PlaceView, part: PartView): Inspected {
     ...EMPTY,
     key: `place ${place.place}`,
     title: placeName(place.place, part.id),
-    subtitle: t(place.place === part.id ? 'inspector.placeOn' : 'inspector.placeOf', { part: partName(part.id), element: fields.on }),
+    subtitle: t(place.place === part.id ? 'inspector.placeOn' : 'inspector.placeOf', { part: partName(part.id), element: onName(fields.on) }),
     part: part.id,
     inputs: {
       lines: [
-        [t('layout.on'), fields.on],
+        [t('layout.on'), onName(fields.on)],
         [t('layout.held'), held],
         ...(fields.flip ? ([[t('layout.flip'), t('inspector.yes')]] as Line[]) : []),
         ...tripleLines('layout.offset', fields.offset, ' mm'),
@@ -111,7 +109,7 @@ function placed(core: CoreState, place: PlaceView, part: PartView): Inspected {
         ? {
             title: t('inspector.otherPlaces', { part: partName(part.id) }),
             columns: [t('inspector.place'), t('layout.on')],
-            rows: others.map((other) => [placeName(other.place, other.part), onElement(other.input)]),
+            rows: others.map((other) => [placeName(other.place, other.part), onName(standsOn(other.input))]),
           }
         : null,
     reason: place.intent?.text ?? null,
@@ -133,7 +131,7 @@ function loose(part: PartView): Inspected {
 
 function element(core: CoreState, one: ElementView): Inspected {
   const fields = elementFields(one);
-  const on = core.places.filter((place) => onElement(place.input) === one.name);
+  const on = core.places.filter((place) => standsOn(place.input) === one.name);
   const lines: Line[] =
     one.kind === 'plane'
       ? [[t('layout.along'), fields.plane], [t('layout.offset'), quantityText(fields.offset, ' mm')]]
@@ -164,6 +162,7 @@ function element(core: CoreState, one: ElementView): Inspected {
 function parameter({ name, expression, value, error, used_by }: ParameterView): Inspected {
   const users: string[][] = [
     ...used_by.elements.map((user) => [user, t('layout.skeleton')]),
+    ...used_by.interfaces.map((user) => [user, t('layout.interfaces')]),
     ...used_by.places.map((user) => [user, t('inspector.place')]),
     ...used_by.features.map((user) => [pathName(user), t('inspector.feature')]),
     ...used_by.parameters.map((user) => [user, t('inspector.parameterKind')]),

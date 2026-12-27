@@ -3575,6 +3575,74 @@
       }
     },
     {
+      "name": "set_export_resolution",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user sets how closely the triangles of the project's 3MF and STL files follow the true surfaces. STEP is exact, and no part's version changes.",
+      "requirements": [
+        "F-702",
+        "NF-09"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "resolution": {
+            "description": "Fine keeps within 0.01 mm of the surface, standard within 0.05 mm and coarse within 0.1 mm.",
+            "enum": [
+              "fine",
+              "standard",
+              "coarse"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "max_error_mm": {
+            "description": "The farthest a triangle may lie from the true surface.",
+            "type": "number"
+          },
+          "resolution": {
+            "description": "Fine keeps within 0.01 mm of the surface, standard within 0.05 mm and coarse within 0.1 mm.",
+            "enum": [
+              "fine",
+              "standard",
+              "coarse"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution",
+          "max_error_mm"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "resolution": "standard"
+        },
+        "measure": {
+          "max_error_mm": 0.05,
+          "resolution": "standard"
+        }
+      }
+    },
+    {
       "name": "create_part",
       "version": 1,
       "group": "project",

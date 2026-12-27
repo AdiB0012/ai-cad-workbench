@@ -1,5 +1,6 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`export`, `export_plate`, `read_import`, `health` and `shutdown` (Worker API).
+`export`, `export_plate`, `export_sizes`, `read_import`, `health` and
+`shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -36,6 +37,7 @@ from acw_geometry import __version__, frame
 from acw_geometry import cache
 from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder, set_files
 from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
+from acw_geometry.resolution import resolution_request
 from acw_geometry.slicer import plate_request, print_layout
 
 # JSON-RPC 2.0 error codes.
@@ -46,6 +48,9 @@ INVALID_PARAMS = -32602
 # A rebuild or a query that stopped: `data` holds the tool error code, the
 # feature and the reference (F-214).
 REBUILD_FAILED = -32000
+
+# The most resolutions one `export_sizes` works out.
+MAX_RESOLUTIONS = 8
 
 # Windows' STD_OUTPUT_HANDLE, (DWORD)-11.
 STD_OUTPUT_HANDLE = 0xFFFFFFF5
@@ -301,6 +306,8 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
             print_layout(params["print"])
             if params["format"] != "3mf":
                 raise ValueError("print takes the 3mf format")
+        if "resolution" in params:
+            resolution_request(params["resolution"])
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
     return _written(id_, params, kernel, [params], "export_part")
@@ -314,6 +321,8 @@ def export_plate(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         plate_request(params)
         # It names where this worker may write (architecture rule 7).
         export_folder(params.get("out_dir"))
+        if "resolution" in params:
+            resolution_request(params["resolution"])
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
     return _written(id_, params, kernel, params["parts"], "export_plate")
@@ -322,7 +331,7 @@ def export_plate(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
 def _written(id_: Any, params: dict[str, Any], kernel: Kernel, parts: list[dict[str, Any]],
              function: str) -> dict[str, Any]:
     """The reply with what the `function` of `export.py` made of `params`,
-    which hold `parts`."""
+    which hold `parts`: a file, or what files would come to."""
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
@@ -349,6 +358,23 @@ def _written(id_: Any, params: dict[str, Any], kernel: Kernel, parts: list[dict[
         data = {"code": "WORKER_CRASHED", "feature": None,
                 "message": worker_bug(err)}
         return error(id_, REBUILD_FAILED, data["message"], data)
+
+
+def sizes(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `export_sizes`: what the part comes to at each resolution
+    the call names (F-702), or the error that stopped it."""
+    if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
+            or not isinstance(params.get("features"), list):
+        return error(id_, INVALID_PARAMS, "export_sizes takes a part id, a feature list and resolutions")
+    asked = params.get("resolutions")
+    if not isinstance(asked, list) or not 1 <= len(asked) <= MAX_RESOLUTIONS:
+        return error(id_, INVALID_PARAMS, f"resolutions is a list of 1 to {MAX_RESOLUTIONS}")
+    try:
+        for value in asked:
+            resolution_request(value)
+    except ValueError as err:
+        return error(id_, INVALID_PARAMS, str(err))
+    return _written(id_, params, kernel, [params], "export_sizes")
 
 
 def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
@@ -403,6 +429,7 @@ def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]
         "collide": collisions,
         "export": export,
         "export_plate": export_plate,
+        "export_sizes": sizes,
         "read_import": look,
     }
     if method not in methods:

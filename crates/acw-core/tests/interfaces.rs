@@ -586,6 +586,14 @@ fn an_entry_says_what_is_wrong_with_it() {
             "not above zero",
         ),
         (
+            "corners",
+            json!({ "outline": { "rect": {
+                "length": "40 mm", "width": "30 mm", "corner_radius": "16 mm"
+            } } }),
+            "outline.rect.corner_radius",
+            "largest that fits",
+        ),
+        (
             "plane",
             json!({ "on": { "skeleton": "axle" } }),
             "on.skeleton",

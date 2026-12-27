@@ -37,8 +37,8 @@ export function typedValue(text: string, value: string | null): string {
 }
 
 /** Everything that uses a parameter, the features first. */
-export function usersOf({ features, parameters, elements, places }: Users): string[] {
-  return [...features.map(pathName), ...parameters, ...elements, ...places];
+export function usersOf({ features, parameters, elements, interfaces, places }: Users): string[] {
+  return [...features.map(pathName), ...parameters, ...elements, ...interfaces, ...places];
 }
 
 /** The word a name takes for a field, where the field's own would say too little. */

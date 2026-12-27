@@ -50,6 +50,7 @@ use crate::project_plan::ProjectPlanView;
 use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::refusal::Refusal;
+use crate::resolution::ResolutionView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
 use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView, Subject};
@@ -65,6 +66,7 @@ use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::Evaluation;
+use acw_core::rebuild::part_request;
 use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
@@ -202,6 +204,8 @@ pub struct ProjectInfo {
     /// The project's default target, which every part without its own
     /// follows (F-800). `None` while the project has none.
     pub made_for: Option<MadeFor>,
+    /// How fine its 3MF and STL exports are, and the choices (F-702).
+    pub resolution: ResolutionView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -3026,6 +3030,21 @@ impl Workbench {
         sizes_at(state, part, &values, reference, names.map(String::as_str))
     }
 
+    /// The `rebuild_part` request of `part` of the committed model, and the
+    /// project's folder: what the sizes of its files are worked out from
+    /// (F-702).
+    pub fn to_size(&self, part: &str) -> Result<(PathBuf, Value), Failure> {
+        let Phase::Open(open) = &self.phase else {
+            return Err(Failure::new("no_project", "no project is open"));
+        };
+        let state = open.path.transactions().state();
+        let none = crate::resolution::none;
+        let request = part_request(state, part, &state.params().evaluate())
+            .map_err(|err| none(err.to_string()))?
+            .ok_or_else(|| none(format!("there is no part {part:?}")))?;
+        Ok((open.root().to_path_buf(), request))
+    }
+
     /// An export tool the user picked, such as `export`, on the committed
     /// model (F-702). It writes to the project's `exports/` and changes
     /// nothing in the model, so it makes no undo step; the action log keeps
@@ -3848,6 +3867,7 @@ impl Workbench {
                         saved: !open.session.unsaved(transactions),
                         save_error: self.save_error.clone(),
                         made_for: crate::target::of_project(state),
+                        resolution: crate::resolution::view(state),
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
                     selection: self.selection.clone(),

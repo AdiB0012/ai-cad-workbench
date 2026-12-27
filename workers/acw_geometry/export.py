@@ -3,8 +3,8 @@ architecture, "Worker API").
 
 The worker replays the request's features, as `rebuild_part` does, and
 writes one file into the cache folder the request names: the exact solids
-for STEP, or each body meshed with the export tolerances for 3MF and STL
-(`facets.py`).
+for STEP, or each body meshed for 3MF and STL as closely as the request's
+`resolution` asks for, and at the finest without one (`facets.py`).
 Like a display mesh, the file is content-addressed: its name is the SHA-256
 of its bytes and the format's extension. JSON-RPC carries only that name;
 the core copies the file to where it belongs. The worker writes nothing
@@ -37,6 +37,9 @@ A STEP file (AP214, millimetres) holds the exact solids: the part as one
 product with a child for each body, named after them, so another CAD tool
 shows the same names. Its header carries a fixed time stamp instead of the
 clock's, so the same part gives the same bytes here too.
+
+`export_sizes` says what a part comes to at several resolutions, and writes
+nothing.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from __future__ import annotations
 import ctypes
 import io
 import itertools
+import math
 import os
 import re
 import uuid
@@ -56,10 +60,11 @@ from OCP.TopoDS import TopoDS_Shape
 
 from acw_geometry.cache import export_folder
 from acw_geometry.errors import RebuildError
-from acw_geometry.facets import WELD_DIGITS, triangles
+from acw_geometry.facets import MEASURED_SHARE, WELD_DIGITS, followed, stray_mm
 from acw_geometry.mesh import write_file
 from acw_geometry.orient import Lost, laid
 from acw_geometry.rebuild import measure, replay
+from acw_geometry.resolution import FINEST, Resolution, resolution_request
 from acw_geometry.slicer import plate_request, print_layout
 
 # The namespace of the UUIDs in a 3MF (RFC 4122, name-based).
@@ -76,6 +81,10 @@ STEP_TIME_STAMP = "1970-01-01T00:00:00"
 # the last file the process wrote. Numbered from 1 in each file, the same
 # part gives the same bytes in a warm worker as in a fresh one.
 _STEP_USAGE_ID = re.compile(rb"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+'")
+
+# A binary STL is a header and its count, then so many bytes a triangle.
+STL_HEAD_BYTES = 84
+STL_TRIANGLE_BYTES = 50
 
 
 def _wrapper() -> Any:
@@ -154,17 +163,18 @@ def _describe(model: Any, title: str, metadata: dict[str, str]) -> None:
 
 
 def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
-                layout: dict[str, Any] | None = None) -> tuple[bytes, dict[str, int]]:
-    """The file of `bodies` in `file_format`, and each body's number of
-    triangles. With `layout`, a checked `print` field, the 3MF is the one
-    for a slicer: placed on the plate, named as the core's metadata calls
-    the part, with that metadata. Raises `RebuildError` when a body does not mesh to a
-    closed, outward surface."""
+                layout: dict[str, Any] | None = None,
+                resolution: Resolution = FINEST) -> tuple[bytes, dict[str, int]]:
+    """The file of `bodies` in `file_format`, meshed at `resolution`, and each
+    body's number of triangles. With `layout`, a checked `print` field, the 3MF
+    is the one for a slicer: placed on the plate, named as the core's metadata
+    calls the part, with that metadata. Raises `RebuildError` when a body does
+    not mesh to a closed, outward surface."""
     wrapper = _wrapper()
     model = wrapper.CreateModel()
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
     counts: dict[str, int] = {}
-    meshes = {name: triangles(shape) for name, shape in sorted(bodies.items())}
+    meshes = {name: followed(shape, resolution) for name, shape in sorted(bodies.items())}
     called = part
     if layout is None:
         transform = wrapper.GetIdentityTransform()
@@ -188,10 +198,12 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
 
 
 def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
-                metadata: dict[str, str]) -> tuple[bytes, dict[str, int]]:
+                metadata: dict[str, str],
+                resolution: Resolution = FINEST) -> tuple[bytes, dict[str, int]]:
     """The 3MF of a plate: each of `parts` as `export_plate` names it, with
-    its bodies as they lie. Also each part's number of triangles, for one
-    piece. Raises `RebuildError` as `model_bytes` does, with the part."""
+    its bodies as they lie, meshed at `resolution`. Also each part's number of
+    triangles, for one piece. Raises `RebuildError` as `model_bytes` does,
+    with the part."""
     wrapper = _wrapper()
     model = wrapper.CreateModel()
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
@@ -199,7 +211,7 @@ def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
     counts: dict[str, int] = {}
     for spec, bodies in parts:
         part, called = spec["part"], spec["name"]
-        meshes = {name: triangles(shape) for name, shape in sorted(bodies.items())}
+        meshes = {name: followed(shape, resolution) for name, shape in sorted(bodies.items())}
         try:
             added = {name: _add_mesh(model, called if len(meshes) == 1 else f"{called} {name}",
                                      _uuid(part, "body", name), mesh, name)
@@ -256,11 +268,17 @@ def _laid_bodies(params: dict[str, Any]) -> dict[str, TopoDS_Shape]:
     return shapes
 
 
+def _resolution(params: dict[str, Any]) -> Resolution:
+    """How closely the triangles of the file of `params` follow the surfaces."""
+    return resolution_request(params["resolution"]) if "resolution" in params else FINEST
+
+
 def export_part(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the features of `params`, write its bodies as one file in
     `params["format"]` to the folder `params["out_dir"]` names, and describe
     the file. A STEP file holds no triangles, so its result counts none.
-    With `params["print"]`, the 3MF is the one for a slicer (F-509)."""
+    With `params["print"]`, the 3MF is the one for a slicer (F-509), and with
+    `params["resolution"]`, a 3MF or STL holds fewer triangles (F-702)."""
     file_format = params["format"]
     folder: Path = export_folder(params["out_dir"])
     layout = print_layout(params["print"]) if "print" in params else None
@@ -272,7 +290,7 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
         data = step_bytes(params["part"], shapes)
         counts = None
     else:
-        data, counts = model_bytes(params["part"], shapes, file_format, layout)
+        data, counts = model_bytes(params["part"], shapes, file_format, layout, _resolution(params))
     handle = write_file(data, folder, f".{file_format}")
     result: dict[str, Any] = {
         "part": params["part"],
@@ -290,8 +308,8 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
 
 def export_plate(params: dict[str, Any]) -> dict[str, Any]:
     """Write the parts of a plate, each piece where `params` puts it, as one
-    3MF for a slicer (F-511), and describe the file. A failure names the
-    part."""
+    3MF for a slicer (F-511), and describe the file. `params["resolution"]`
+    is as in `export_part`. A failure names the part."""
     folder: Path = export_folder(params["out_dir"])
     plate_request(params)
     parts = []
@@ -304,7 +322,7 @@ def export_plate(params: dict[str, Any]) -> dict[str, Any]:
                                reference=err.reference) from err
         volumes[spec["part"]] = sum(measure(shape)["volume_mm3"] for shape in shapes.values())
         parts.append((spec, shapes))
-    data, counts = plate_bytes(parts, params["metadata"])
+    data, counts = plate_bytes(parts, params["metadata"], _resolution(params))
     pieces = {spec["part"]: len(spec["pieces"]) for spec in params["parts"]}
     return {
         "format": "3mf",
@@ -313,3 +331,32 @@ def export_plate(params: dict[str, Any]) -> dict[str, Any]:
         "triangles": sum(counts[part] * n for part, n in pieces.items()),
         "volume_mm3": sum(volumes[part] * n for part, n in pieces.items()),
     }
+
+
+def export_sizes(params: dict[str, Any]) -> dict[str, Any]:
+    """What the part of `params` comes to at each of `params["resolutions"]`:
+    how far its mesh lies from the surfaces at most, its triangles, and the
+    bytes of its 3MF and its STL. Nothing is written."""
+    asked = [resolution_request(value) for value in params["resolutions"]]
+    state, _features = replay(params)
+    shapes = {name: body.shape for name, body in state.bodies.items()}
+    if not shapes:
+        raise RebuildError("INVALID_INPUT", None, "the part has no body to export")
+    sizes = []
+    for resolution in asked:
+        data, counts = model_bytes(params["part"], shapes, "3mf", None, resolution)
+        count = sum(counts.values())
+        sizes.append({
+            "max_error_mm": _at_most(resolution, max(map(stray_mm, shapes.values()))),
+            "triangles": count,
+            "bytes": {"3mf": len(data), "stl": STL_HEAD_BYTES + STL_TRIANGLE_BYTES * count},
+        })
+    return {"part": params["part"], "sizes": sizes}
+
+
+def _at_most(resolution: Resolution, stray: float) -> float:
+    """What the mesh of a part keeps to: what `resolution` asks for, or
+    `stray` and a little more where even the finest mesh does not. The kernel
+    misses its own tolerance there, or the shape's edges are no better."""
+    stray /= MEASURED_SHARE
+    return resolution.max_error_mm if stray <= resolution.max_error_mm else math.ceil(stray * 1000) / 1000
