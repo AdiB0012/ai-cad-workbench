@@ -62,6 +62,7 @@ pub mod migrate;
 pub mod project;
 pub mod references;
 pub mod session;
+pub mod waiting;
 
 pub use chats::{ChatFile, Listed};
 pub use error::Error;

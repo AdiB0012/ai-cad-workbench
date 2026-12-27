@@ -1,0 +1,1759 @@
+{
+  "back": {
+    "datasheet": null,
+    "fields": [
+      {
+        "name": "envelope.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 28.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 30.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.shape",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "cylinder"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.count",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 2.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 3.9
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.first_deg",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 45.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.kind",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "plain"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.layout",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "circle"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.pitch_circle_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 19.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "hole_mm": 3.9,
+        "name": "mount.s1-1-0.thread",
+        "offers": [],
+        "state": "open"
+      },
+      {
+        "name": "shaft.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 10.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 3.5
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 14.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.side",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "away"
+          }
+        ],
+        "state": "ready"
+      }
+    ],
+    "loose": [],
+    "open": true,
+    "over": false,
+    "refused": null,
+    "step_file": {
+      "error": null,
+      "name": "motor.step",
+      "side": 1,
+      "sides": [
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "boss": {
+            "diameter_mm": 8.0,
+            "height_mm": 2.0
+          },
+          "holes": [
+            {
+              "count": 4,
+              "d_mm": 2.5,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 16.0,
+              "through": false
+            }
+          ],
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "mount"
+          }
+        },
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "holes": [
+            {
+              "count": 2,
+              "d_mm": 3.9,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 19.0,
+              "through": false
+            }
+          ],
+          "odd_holes": 1,
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "away"
+          }
+        }
+      ],
+      "state": "read"
+    }
+  },
+  "back_read": {
+    "datasheet": {
+      "error": null,
+      "found": 17,
+      "limit": null,
+      "name": "motor.pdf",
+      "pages": 3,
+      "read_by": "Claude Sonnet 5.5",
+      "state": "read"
+    },
+    "fields": [
+      {
+        "name": "category",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "MW-2830 brushless motor"
+              }
+            ],
+            "value": "motor_brushless"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.current_a",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": true,
+                "page": 3,
+                "quote": "Continuous current 32 A"
+              }
+            ],
+            "value": 32.0
+          }
+        ],
+        "state": "check"
+      },
+      {
+        "name": "electrical.kv",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "3200 rpm/V"
+              }
+            ],
+            "value": 3200.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.max_voltage_v",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "2-3S LiPo"
+              }
+            ],
+            "value": 12.6
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.min_voltage_v",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "2-3S LiPo"
+              }
+            ],
+            "value": 7.4
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Body Ø28 x 30 mm"
+              }
+            ],
+            "value": 28.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Body Ø28 x 30 mm"
+              }
+            ],
+            "value": 30.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.shape",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "cylinder"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "maker",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "Musterwerk Datasheet"
+              }
+            ],
+            "value": "Musterwerk"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mass.g",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "78 g"
+              }
+            ],
+            "value": 78.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "model",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "MW-2830 brushless motor"
+              }
+            ],
+            "value": "MW-2830"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.count",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 2.0
+          },
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": 4.0
+          }
+        ],
+        "state": "differs"
+      },
+      {
+        "name": "mount.s1-1-0.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 3.9
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.first_deg",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 45.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.kind",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "plain"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.layout",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "circle"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-1-0.pitch_circle_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 19.0
+          },
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Pitch circle Ø16 mm"
+              }
+            ],
+            "value": 16.0
+          }
+        ],
+        "state": "differs"
+      },
+      {
+        "name": "mount.s1-1-0.thread",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": "M3"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Shaft Ø4 x 12.5 mm"
+              }
+            ],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 10.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 3.5
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 14.0
+          },
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Shaft Ø4 x 12.5 mm"
+              }
+            ],
+            "value": 12.5
+          }
+        ],
+        "state": "differs"
+      },
+      {
+        "name": "shaft.side",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "away"
+          }
+        ],
+        "state": "ready"
+      }
+    ],
+    "loose": [
+      {
+        "fact": "body_width",
+        "place": {
+          "from_picture": false,
+          "page": 2,
+          "quote": "With cables 41 mm wide"
+        },
+        "value": 41.0
+      },
+      {
+        "fact": "holes_depth",
+        "holes": 0,
+        "place": {
+          "from_picture": false,
+          "page": 2,
+          "quote": "Mounting holes 4 x M3, depth 5 mm"
+        },
+        "value": 5.0
+      }
+    ],
+    "open": true,
+    "over": false,
+    "refused": null,
+    "step_file": {
+      "error": null,
+      "name": "motor.step",
+      "side": 1,
+      "sides": [
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "boss": {
+            "diameter_mm": 8.0,
+            "height_mm": 2.0
+          },
+          "holes": [
+            {
+              "count": 4,
+              "d_mm": 2.5,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 16.0,
+              "through": false
+            }
+          ],
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "mount"
+          }
+        },
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "holes": [
+            {
+              "count": 2,
+              "d_mm": 3.9,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 19.0,
+              "through": false
+            }
+          ],
+          "odd_holes": 1,
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "away"
+          }
+        }
+      ],
+      "state": "read"
+    }
+  },
+  "measured": {
+    "datasheet": null,
+    "fields": [
+      {
+        "name": "boss.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 8.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "boss.height_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 2.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 28.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 30.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.shape",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "cylinder"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.count",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.depth_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 5.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.first_deg",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 45.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.kind",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "threaded"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.layout",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "circle"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.pitch_circle_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 16.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "hole_mm": 2.5,
+        "name": "mount.s1-0-0.thread",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "M3"
+          },
+          {
+            "measured": true,
+            "places": [],
+            "value": "M2.5"
+          }
+        ],
+        "state": "differs"
+      },
+      {
+        "name": "shaft.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 10.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 3.5
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 14.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.side",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "mount"
+          }
+        ],
+        "state": "ready"
+      }
+    ],
+    "loose": [],
+    "open": true,
+    "over": false,
+    "refused": null,
+    "step_file": {
+      "error": null,
+      "name": "motor.step",
+      "side": 0,
+      "sides": [
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "boss": {
+            "diameter_mm": 8.0,
+            "height_mm": 2.0
+          },
+          "holes": [
+            {
+              "count": 4,
+              "d_mm": 2.5,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 16.0,
+              "through": false
+            }
+          ],
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "mount"
+          }
+        },
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "holes": [
+            {
+              "count": 2,
+              "d_mm": 3.9,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 19.0,
+              "through": false
+            }
+          ],
+          "odd_holes": 1,
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "away"
+          }
+        }
+      ],
+      "state": "read"
+    }
+  },
+  "read": {
+    "datasheet": {
+      "error": null,
+      "found": 17,
+      "limit": null,
+      "name": "motor.pdf",
+      "pages": 3,
+      "read_by": "Claude Sonnet 5.5",
+      "state": "read"
+    },
+    "fields": [
+      {
+        "name": "boss.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 8.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "boss.height_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 2.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "category",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "MW-2830 brushless motor"
+              }
+            ],
+            "value": "motor_brushless"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.current_a",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": true,
+                "page": 3,
+                "quote": "Continuous current 32 A"
+              }
+            ],
+            "value": 32.0
+          }
+        ],
+        "state": "check"
+      },
+      {
+        "name": "electrical.kv",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "3200 rpm/V"
+              }
+            ],
+            "value": 3200.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.max_voltage_v",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "2-3S LiPo"
+              }
+            ],
+            "value": 12.6
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.min_voltage_v",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "2-3S LiPo"
+              }
+            ],
+            "value": 7.4
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Body Ø28 x 30 mm"
+              }
+            ],
+            "value": 28.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Body Ø28 x 30 mm"
+              }
+            ],
+            "value": 30.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.shape",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "cylinder"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "maker",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "Musterwerk Datasheet"
+              }
+            ],
+            "value": "Musterwerk"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mass.g",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "78 g"
+              }
+            ],
+            "value": 78.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "model",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "MW-2830 brushless motor"
+              }
+            ],
+            "value": "MW-2830"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.count",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.depth_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": 5.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.first_deg",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 45.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.kind",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "threaded"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.layout",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "circle"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.pitch_circle_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Pitch circle Ø16 mm"
+              }
+            ],
+            "value": 16.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.s1-0-0.thread",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": "M3"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.diameter_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Shaft Ø4 x 12.5 mm"
+              }
+            ],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 10.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.flat_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 3.5
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.length_mm",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": 14.0
+          },
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Shaft Ø4 x 12.5 mm"
+              }
+            ],
+            "value": 12.5
+          }
+        ],
+        "state": "differs"
+      },
+      {
+        "name": "shaft.side",
+        "offers": [
+          {
+            "measured": true,
+            "places": [],
+            "value": "mount"
+          }
+        ],
+        "state": "ready"
+      }
+    ],
+    "loose": [
+      {
+        "fact": "body_width",
+        "place": {
+          "from_picture": false,
+          "page": 2,
+          "quote": "With cables 41 mm wide"
+        },
+        "value": 41.0
+      }
+    ],
+    "open": true,
+    "over": false,
+    "refused": null,
+    "step_file": {
+      "error": null,
+      "name": "motor.step",
+      "side": 0,
+      "sides": [
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "boss": {
+            "diameter_mm": 8.0,
+            "height_mm": 2.0
+          },
+          "holes": [
+            {
+              "count": 4,
+              "d_mm": 2.5,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 16.0,
+              "through": false
+            }
+          ],
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "mount"
+          }
+        },
+        {
+          "body": {
+            "diameter_mm": 28.0,
+            "length_mm": 30.0,
+            "shape": "cylinder"
+          },
+          "holes": [
+            {
+              "count": 2,
+              "d_mm": 3.9,
+              "depth_mm": 5.0,
+              "first_deg": 45.0,
+              "pitch_circle_mm": 19.0,
+              "through": false
+            }
+          ],
+          "odd_holes": 1,
+          "shaft": {
+            "diameter_mm": 4.0,
+            "flat_length_mm": 10.0,
+            "flat_mm": 3.5,
+            "length_mm": 14.0,
+            "side": "away"
+          }
+        }
+      ],
+      "state": "read"
+    }
+  },
+  "read_alone": {
+    "datasheet": {
+      "error": null,
+      "found": 17,
+      "limit": null,
+      "name": "motor.pdf",
+      "pages": 3,
+      "read_by": "Claude Sonnet 5.5",
+      "state": "read"
+    },
+    "fields": [
+      {
+        "name": "category",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "MW-2830 brushless motor"
+              }
+            ],
+            "value": "motor_brushless"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.current_a",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": true,
+                "page": 3,
+                "quote": "Continuous current 32 A"
+              }
+            ],
+            "value": 32.0
+          }
+        ],
+        "state": "check"
+      },
+      {
+        "name": "electrical.kv",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "3200 rpm/V"
+              }
+            ],
+            "value": 3200.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.max_voltage_v",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "2-3S LiPo"
+              }
+            ],
+            "value": 12.6
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "electrical.min_voltage_v",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "2-3S LiPo"
+              }
+            ],
+            "value": 7.4
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.length_mm",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Body Ø28 x 30 mm"
+              }
+            ],
+            "value": 30.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.shape",
+        "offers": [
+          {
+            "measured": false,
+            "places": [],
+            "value": "box"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "envelope.width_mm",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "With cables 41 mm wide"
+              }
+            ],
+            "value": 41.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "maker",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "Musterwerk Datasheet"
+              }
+            ],
+            "value": "Musterwerk"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mass.g",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "78 g"
+              }
+            ],
+            "value": 78.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "model",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 1,
+                "quote": "MW-2830 brushless motor"
+              }
+            ],
+            "value": "MW-2830"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.d0.count",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.d0.depth_mm",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": 5.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.d0.kind",
+        "offers": [
+          {
+            "measured": false,
+            "places": [],
+            "value": "threaded"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.d0.layout",
+        "offers": [
+          {
+            "measured": false,
+            "places": [],
+            "value": "circle"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.d0.pitch_circle_mm",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Pitch circle Ø16 mm"
+              }
+            ],
+            "value": 16.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "mount.d0.thread",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Mounting holes 4 x M3, depth 5 mm"
+              }
+            ],
+            "value": "M3"
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.diameter_mm",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Shaft Ø4 x 12.5 mm"
+              }
+            ],
+            "value": 4.0
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.length_mm",
+        "offers": [
+          {
+            "measured": false,
+            "places": [
+              {
+                "from_picture": false,
+                "page": 2,
+                "quote": "Shaft Ø4 x 12.5 mm"
+              }
+            ],
+            "value": 12.5
+          }
+        ],
+        "state": "ready"
+      },
+      {
+        "name": "shaft.side",
+        "offers": [
+          {
+            "measured": false,
+            "places": [],
+            "value": "mount"
+          }
+        ],
+        "state": "ready"
+      }
+    ],
+    "loose": [
+      {
+        "fact": "body_diameter",
+        "place": {
+          "from_picture": false,
+          "page": 2,
+          "quote": "Body Ø28 x 30 mm"
+        },
+        "value": 28.0
+      }
+    ],
+    "open": true,
+    "over": false,
+    "refused": null,
+    "step_file": null
+  }
+}

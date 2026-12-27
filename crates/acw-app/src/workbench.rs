@@ -31,7 +31,8 @@ use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
 use crate::checks::{ChecksState, Of};
 use crate::collisions::{CollisionsState, CollisionsView};
-use crate::components::{Components, ComponentsView};
+use crate::component_files::{self, ComponentFilesView, Files};
+use crate::components::{Components, ComponentsView, FromFiles};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
 use crate::history::{SharedTimeline, Unread};
@@ -156,6 +157,8 @@ pub struct Slices {
     /// The component library: the built-in components, the user's edits and
     /// the ones the user added (F-400, F-402).
     pub components: ComponentsView,
+    /// The maker's files a new component is filled in from (F-403).
+    pub component_files: ComponentFilesView,
     /// What the assistant's replies cost, per provider and project, with
     /// the budgets and prices (F-305).
     pub costs: crate::costs::CostsView,
@@ -947,6 +950,8 @@ pub struct Workbench {
     printers: Printers,
     /// The components; the materials' library keeps the user's (F-400).
     components: Components,
+    /// The files of the component that is being added (F-403).
+    component_files: Files,
     /// Which decisions of a project are the user's own (F-212, NF-12).
     own: Own,
     /// What the assistant's replies cost (F-305).
@@ -1108,6 +1113,7 @@ impl Workbench {
             materials: Materials::new(),
             printers: Printers::new(),
             components: Components::new(),
+            component_files: Files::default(),
             own: Own::default(),
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
@@ -1588,14 +1594,153 @@ impl Workbench {
     /// Saves the user's `draft` for the component `id`, or as a new one
     /// without an id, and answers its id (F-402). A project that holds the
     /// component keeps the spec it pinned.
-    pub fn component_save(&mut self, id: Option<&str>, draft: Draft) -> Result<String, Failure> {
+    /// `files_url` is where the files of a new one can be had, when the form
+    /// has files (F-403).
+    pub fn component_save(
+        &mut self,
+        id: Option<&str>,
+        draft: Draft,
+        files_url: Option<&str>,
+        at: &str,
+    ) -> Result<String, Failure> {
         let library = self
             .materials
             .shared_library()
             .map_err(crate::components::unavailable)?;
-        let saved = self.components.save(library, id, draft);
+        let from = self.component_files.filled().map(|filled| FromFiles {
+            filled,
+            url: files_url.unwrap_or_default().trim(),
+            day: at.get(..10).unwrap_or(at),
+        });
+        let saved = self.components.save(library, id, draft, from.as_ref());
         self.restock();
         saved
+    }
+
+    /// The files of the component that is being added (F-403).
+    pub fn component_files(&mut self) -> &mut Files {
+        &mut self.component_files
+    }
+
+    /// The assistant starts to read the datasheet that waits, on the user's
+    /// model, limits and budget (F-403, F-209, F-305).
+    pub fn datasheet_start(&mut self, at: &str) -> Result<component_files::Start, Failure> {
+        let provider = self.another_provider()?;
+        let abilities = self.abilities();
+        if !abilities.tools {
+            return Err(Failure::new(
+                "component_no_tools",
+                format!("{} calls no tools", provider.model()),
+            ));
+        }
+        let budget = self.within_budget(at)?;
+        let models = &self.settings.models;
+        let loads = models
+            .provider
+            .filter(|_| crate::models::loads_first(models, &self.detected))
+            .map(|kind| ModelKey::of(models, kind));
+        let bill = Arc::new(Bill {
+            provider: models.provider.map_or("unknown", ProviderKind::name),
+            model: provider.model().to_owned(),
+            price: self.price,
+            project: self.project_folder().unwrap_or_default(),
+        });
+        let terms = acw_agent::datasheet::Terms {
+            abilities,
+            limits: self.chat.limits(),
+            price: self.price,
+            budget,
+            tries_again: provider.tries_again(),
+        };
+        let (id, pages, pictures) = self.component_files.start(provider.model())?;
+        Ok(component_files::Start {
+            id,
+            pages,
+            pictures,
+            provider,
+            terms,
+            bill,
+            loads,
+        })
+    }
+
+    /// The model in use, on a connection that no conversation has.
+    fn another_provider(&self) -> Result<Arc<dyn Provider>, Failure> {
+        let models = &self.settings.models;
+        let own = match &self.model_keychain {
+            Some(keychain) if models.provider.is_some() => {
+                let workdir = self.claude_code_dir();
+                let place = crate::models::ClaudeCodePlace {
+                    looked: self.claude_code.looked,
+                    program: self.claude_code.program.as_deref(),
+                    workdir: workdir.as_deref(),
+                };
+                crate::models::connect(models, &self.detected, self.net.as_ref(), keychain, place)?
+            }
+            // One the settings do not name, such as a test's.
+            _ => self.provider.clone(),
+        };
+        own.ok_or_else(|| Failure::new("no_model", "no model is connected"))
+    }
+
+    /// Its server has loaded the model `key`, or not, and says what it can do
+    /// (F-307). Answers what the reading goes by.
+    pub fn datasheet_loaded(
+        &mut self,
+        key: ModelKey,
+        answer: Result<acw_gateway::Detection, GatewayError>,
+    ) -> acw_gateway::Abilities {
+        // A server that lets nobody load a model may still answer.
+        if let Ok(detection) = answer {
+            self.take_detected(key, Ok(detection));
+        }
+        self.abilities()
+    }
+
+    /// The assistant replied while it reads the datasheet `id`: the tokens go
+    /// into the ledger, also after a stop (F-305), and the form gets what it
+    /// has `found` so far.
+    pub fn datasheet_replied(
+        &mut self,
+        id: u64,
+        bill: &Bill,
+        usage: acw_gateway::Usage,
+        found: Vec<acw_rules::component::reading::Found>,
+        at: &str,
+    ) {
+        self.record_usage(bill, usage, at);
+        self.component_files.found(id, found);
+    }
+
+    /// The assistant is done with the datasheet `id`.
+    pub fn datasheet_ended(&mut self, id: u64, end: acw_agent::datasheet::End) {
+        if let acw_agent::datasheet::End::Failed(err) = &end {
+            // The provider may quote the conversation in its answer.
+            let said = crate::scrub::unquoted(&err.to_string());
+            self.problems
+                .error(&format!("a datasheet was not read: {said}"));
+        }
+        self.component_files.ended(id, end);
+    }
+
+    /// The month's budget of the model in use, with what the month has cost.
+    /// F-305: a month whose budget is used up starts nothing that costs
+    /// money.
+    fn within_budget(&mut self, at: &str) -> Result<Option<acw_agent::Budget>, Failure> {
+        self.refresh_costs(at);
+        let budget = self.costs.budget(&self.settings.models, self.price);
+        if let Some(budget) = budget
+            && budget.used_usd >= budget.allowed_usd
+        {
+            return Err(Failure::new(
+                "budget_reached",
+                format!(
+                    "this month's replies cost {:.2} of {:.2} US dollars",
+                    budget.used_usd, budget.allowed_usd
+                ),
+            ));
+        }
+        Ok(budget)
     }
 
     /// Removes the user's edit of a built-in component, or a component the
@@ -3382,21 +3527,8 @@ impl Workbench {
         // (F-204, F-205), and so do a call that waits for a click (F-209)
         // and a fix under preview (F-214).
         self.nothing_waits()?;
-        // F-305: a month whose budget is used up starts no turn that costs
-        // money. A turn that runs stops at the budget as at a limit.
-        self.refresh_costs(at);
-        let budget = self.costs.budget(&self.settings.models, self.price);
-        if let Some(budget) = budget
-            && budget.used_usd >= budget.allowed_usd
-        {
-            return Err(Failure::new(
-                "budget_reached",
-                format!(
-                    "this month's replies cost {:.2} of {:.2} US dollars",
-                    budget.used_usd, budget.allowed_usd
-                ),
-            ));
-        }
+        // A turn that runs stops at the budget as at a limit.
+        let budget = self.within_budget(at)?;
         self.chat.set_budget(budget);
         let selection = self.selection.iter().map(to_agent).collect();
         // F-302: the turn goes by what the model in use can do.
@@ -3810,6 +3942,7 @@ impl Workbench {
         slices.materials = self.materials.view();
         slices.printers = self.printers.view(self.settings.printer.as_deref());
         slices.components = self.components.view();
+        slices.component_files = self.component_files.view();
         slices.models = crate::models::view(
             &self.settings.models,
             self.model_error.as_ref(),
@@ -3924,6 +4057,7 @@ impl Workbench {
                     materials: MaterialsView::default(),
                     printers: PrintersView::default(),
                     components: ComponentsView::default(),
+                    component_files: ComponentFilesView::default(),
                     preview: self.pending(open),
                     fixes: self.failed.as_ref().map(Failed::view),
                     fits: crate::calibration::FitsView::default(),

@@ -60,7 +60,7 @@ Floats = NDArray[np.float64]
 
 STEP, STL = "step", "stl"
 FORMATS = (STEP, STL)
-FILE = re.compile(r"[0-9a-f]{64}\.(step|stl)")
+FILE = re.compile(r"[0-9a-f]{64}\.([a-z]{3,4})")
 
 # The largest file that is read, in bytes, and the most faces a STEP file may
 # have. A motor of a maker has some thousand; 20,000 take about 15 s to read
@@ -83,7 +83,8 @@ KEEP_BYTES = 2 * MAX_BYTES
 class Unreadable(ValueError):
     """The file cannot be used; the text says why, without naming it. `why`
     says it in one word, from which the window makes the user's sentence:
-    `broken`, `empty`, `large` for too many faces, `size`, or `missing`."""
+    `broken`, `empty`, `large` for too many faces, `size`, `locked` for a
+    password, or `missing`."""
 
     def __init__(self, text: str, why: str = "broken") -> None:
         super().__init__(text)
@@ -127,7 +128,7 @@ def load(file: str, scale: float) -> Loaded:
     if known is not None:
         _loaded.move_to_end((file, scale))
         return known[1]
-    data = _bytes(file)
+    data = bytes_of(file, FORMATS)
     made = _read(data, file.rsplit(".", 1)[1], scale)
     _loaded[file, scale] = (len(data), made)
     while len(_loaded) > KEEP or (len(_loaded) > 1
@@ -136,10 +137,18 @@ def load(file: str, scale: float) -> Loaded:
     return made
 
 
-def _bytes(file: str) -> bytes:
-    """The bytes of `file`, which its name must match. A copy that is not what
-    its name says gives way to the next folder's: the user picked it again."""
-    if FILE.fullmatch(file) is None:
+def opened_step(file: str) -> Loaded:
+    """The STEP file named `file` at its own size, for who reads it once: it
+    is not kept in memory."""
+    return _read(bytes_of(file, (STEP,)), STEP, 1.0)
+
+
+def bytes_of(file: str, formats: tuple[str, ...]) -> bytes:
+    """The bytes of `file`, which its name must match and which has one of
+    `formats`. A copy that is not what its name says gives way to the next
+    folder's: the user picked it again."""
+    named = FILE.fullmatch(file)
+    if named is None or named[1] not in formats:
         raise Unreadable("the file is not named by its hash")
     paths = [folder / file for folder in cache.files()]
     if not paths:
