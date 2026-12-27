@@ -191,7 +191,7 @@ fn sized(
         fit: Some(Fit {
             target: used.target.clone(),
             source: used.fit_source.clone(),
-            calibrated: used.calibrated,
+            calibrated: used.is_calibrated(),
             own: used.own,
         }),
         hook: None,

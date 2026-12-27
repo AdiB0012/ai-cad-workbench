@@ -469,6 +469,7 @@ fn row(row: Row) -> FitRow {
         table_mm: row.table_mm,
         per_side_mm: row.per_side_mm,
         at_mm: row.at_mm,
+        not_measured: row.stand_in.map(|stand_in| name_of(&stand_in)),
         sources: row.sources,
     }
 }
@@ -529,6 +530,7 @@ pub fn get_fit(input: &GetFitInput, model: &ProjectState) -> Result<Outcome, Too
             (Some(sized.part), numbers, rows)
         }
     };
+    let uses: Vec<hole::FitValue> = rows.iter().map(|(value, _)| *value).collect();
     let rows: Result<Vec<Row>, _> = rows
         .into_iter()
         .map(|(value, at_mm)| worked::row(value, at_mm, table))
@@ -538,8 +540,8 @@ pub fn get_fit(input: &GetFitInput, model: &ProjectState) -> Result<Outcome, Too
         standard_part,
         numbers: numbers.into_iter().map(number).collect(),
         fits: rows.map_err(refused)?.into_iter().map(row).collect(),
-        fit_source: table.fit_source(),
-        calibrated: table.is_calibrated(),
+        fit_source: table.fit_source_of(&uses),
+        calibrated: uses.iter().all(|value| table.knows(*value)),
     });
     outcome.affected = vec![part.to_string()];
     outcome.quotes_outside_text = model

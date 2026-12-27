@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::fit::{self, Calibration, DefaultFits, FitClass, FitTable};
+use crate::fit::{self, DefaultFits, FitClass, FitTable, StandIn};
 use crate::gear::BoreSize;
 use crate::hole::{
     FitValue, HoleKind, HoleSize, SEAT_INTERFERENCE_MM, SEAT_SOURCES, TAPPED_ENGAGEMENT_D,
@@ -133,6 +133,9 @@ pub struct Row {
     /// The size the hole shrink is taken at. `None` for a clearance, which
     /// is the same at every size.
     pub at_mm: Option<f64>,
+    /// What stands in for the row in a calibrated table whose coupon has
+    /// not measured it.
+    pub stand_in: Option<StandIn>,
     /// Where a default was published, by title. Empty once the user's own
     /// print or coupon decides the row.
     pub sources: Vec<String>,
@@ -301,16 +304,18 @@ pub fn row(value: FitValue, at_mm: f64, table: &FitTable) -> Result<Row, Error> 
             value.mm(table)
         }),
         at_mm: shrinks.then(|| fine(at_mm)),
+        stand_in: table.not_measured.get(&value).copied(),
         sources: published(value, table)?,
     })
 }
 
 /// Where the default in the row `value` of `table` was published, by title.
-/// Empty for a table with the user's own values, and for a project that
+/// Empty for a row with the user's own value, and for a project that
 /// pinned an earlier default than the app ships now (AD-13): its value is not
 /// what the sources say today.
 fn published(value: FitValue, table: &FitTable) -> Result<Vec<String>, Error> {
-    if table.calibration == Calibration::Calibrated {
+    let own = table.is_calibrated() && table.not_measured.get(&value) != Some(&StandIn::Default);
+    if own {
         return Ok(Vec::new());
     }
     let Some(DefaultFits {

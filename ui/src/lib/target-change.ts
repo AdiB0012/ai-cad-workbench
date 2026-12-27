@@ -33,6 +33,7 @@ const FITS: Record<ReturnType<typeof fitOrigin>, [MessageKey, MessageKey]> = {
   default: ['change.fits.default', 'change.fits.otherDefault'],
   corrected: ['change.fits.corrected', 'change.fits.otherCorrected'],
   calibrated: ['change.fits.calibrated', 'change.fits.otherCalibrated'],
+  estimated: ['change.fits.calibrated', 'change.fits.otherCalibrated'],
 };
 
 /** What another fit table is, such as "default fits → your calibration", or "another calibration". */

@@ -38,7 +38,7 @@
   import { unmeasuredText } from '../lib/component-text';
   import type { CheckName, CheckResult, ComponentNote, EditResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { fitsDetail, fitsLabel, fitsStep, waitingDetail } from '../lib/fits';
+  import { fitsDetail, fitsLabel, fitsStep, openCalibrationOf, waitingDetail } from '../lib/fits';
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
@@ -138,6 +138,28 @@
         run: () => void apply(targets, ready_corrected ? t('fits.applyCorrected') : undefined),
       });
     });
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // A calibration that lacks a value: the click opens it at the piece of
+  // the coupon that measures it, for the row's printer and material.
+  type Waits = NonNullable<ReturnType<typeof openCalibrationOf>>;
+  const restId = ({ printer, material, piece }: Waits) => `fits.rest.${piece}.${printer}/${material}`;
+  $effect.pre(() => {
+    const waits = new Map(
+      core.checks
+        .filter(({ fits, made_for }) => fits !== null && fitsStep(fits, made_for) === 'rest')
+        .flatMap(({ fits }) => (fits && openCalibrationOf(fits)) ?? [])
+        .map((wait) => [restId(wait), wait] as const),
+    );
+    const removes = [...waits].map(([id, { printer, material, piece }]) =>
+      actions.register({
+        id,
+        label: () => `fits.rest.${piece}`,
+        title: () => `fits.restTitle.${piece}`,
+        run: () => view.openCalibration(printer, material, piece),
+      }),
+    );
     return () => removes.forEach((remove) => remove());
   });
 
@@ -477,12 +499,15 @@
             {/each}
             {#if part.fits}
               {@const step = fitsStep(part.fits, part.made_for)}
+              {@const waits = openCalibrationOf(part.fits)}
               <li data-check="fits" data-status="note" tabindex="-1">
                 <span class="badge none" aria-hidden="true"></span>
                 <span class="label">{fitsLabel(part.fits)}</span>
                 <span class="detail">{fitsDetail(part.fits, core.parts.find((p) => p.id === part.part), part.made_for)}</span>
                 {#if step === 'apply'}
                   <ActionButton id={applyId(part.fits)} variant="text" />
+                {:else if step === 'rest' && waits}
+                  <ActionButton id={restId(waits)} variant="text" />
                 {:else if step === 'coupon'}
                   <ActionButton id="fits.coupon" variant="text" />
                 {/if}

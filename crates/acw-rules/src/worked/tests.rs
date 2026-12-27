@@ -1,5 +1,5 @@
 use super::*;
-use crate::fit::{FitClass, builtin};
+use crate::fit::{Calibration, FitClass, builtin};
 use crate::hole::hole as sized;
 use crate::joint::{PinKind, pin as pin_size};
 use crate::snap::catch as catch_size;
@@ -109,7 +109,17 @@ fn a_row_of_the_users_own_has_no_published_source() {
     mine.calibration = Calibration::Calibrated;
     let loose = |table: &FitTable| row(FitValue::Loose, 3.0, table).unwrap();
     assert_eq!(loose(&mine).at_mm, None);
+    assert_eq!(loose(&mine).stand_in, None);
     assert!(loose(&mine).sources.is_empty());
+
+    // A calibration without the steel pin still cites the default hole
+    // shrink, and not one the peg has narrowed down (ACW-230).
+    for (stand_in, cited) in [(StandIn::Default, true), (StandIn::PegRoom, false)] {
+        mine.not_measured.insert(FitValue::HoleShrink, stand_in);
+        let shrink = row(FitValue::HoleShrink, 4.0, &mine).unwrap();
+        assert_eq!(shrink.stand_in, Some(stand_in));
+        assert_eq!(!shrink.sources.is_empty(), cited);
+    }
 
     // A corrected table keeps the sources of the rows it did not correct,
     // and a project that pinned another default does not cite today's.

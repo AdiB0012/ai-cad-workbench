@@ -16,6 +16,7 @@ import type {
   Explanation,
   FeatureView,
   FitTableView,
+  FitValue,
   HistoryEntry,
   InputValue,
   ParameterBehind,
@@ -41,7 +42,8 @@ export interface Records {
   /** The part's holes as they are drawn, and the table they are drawn with. */
   points: (part: PartView) => MockPoint[];
   table: (part: PartView) => FitTableView | undefined;
-  fitSource: (part: PartView) => string;
+  /** Where the values `uses` of the part's table come from. */
+  fitSource: (part: PartView, uses: FitValue[]) => string;
   /** The newest step in place that `wanted` picks; `null` when the history does not tell. */
   step: (wanted: (entry: HistoryEntry) => boolean) => HistoryEntry | null;
 }
@@ -141,14 +143,16 @@ export function mockExplain(question: WhyQuestion, records: Records): EditResult
     const recorded = recordedRule('heat_insert')!;
     const table = records.table(part);
     const [row] = recorded.fits ?? [];
+    const standIn = table?.not_measured.hole_shrink;
+    const open = standIn === 'peg_room' || standIn === 'default';
     Object.assign(measure, {
       numbers,
       rule: 'heat_insert',
       standard_part: point.size === 'M3' ? recorded.standard_part : point.size,
       made_for,
-      fits: row && table ? [{ ...row, table_mm: table.hole_shrink_mm, per_side_mm: Math.round(shrinkAt(table, point.bare) * 1000) / 1000, at_mm: point.bare }] : [],
-      fit_source: point.own ? 'fit_report:' : records.fitSource(part),
-      calibrated: target?.calibrated ?? false,
+      fits: row && table ? [{ ...row, table_mm: table.hole_shrink_mm, per_side_mm: Math.round(shrinkAt(table, point.bare) * 1000) / 1000, at_mm: point.bare, not_measured: standIn }] : [],
+      fit_source: point.own ? 'fit_report:' : records.fitSource(part, ['hole_shrink']),
+      calibrated: (target?.calibrated ?? false) && !open,
       corrected: point.own || undefined,
     });
   }

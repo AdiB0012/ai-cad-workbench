@@ -138,6 +138,12 @@ pub struct FitRow {
     pub per_side_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<f64>,
+    /// Set when the user's calibration has not measured the value:
+    /// between_holes (it lies between two holes of the coupon that were),
+    /// peg_room (no steel pin yet, so the room the printed peg needs) or
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_measured: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<String>,
 }

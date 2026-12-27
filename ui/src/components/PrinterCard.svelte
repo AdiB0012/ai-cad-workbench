@@ -44,6 +44,7 @@
     <div class="acts">
       <ActionButton id="prep.target" variant="text" />
       {#if table?.step === 'coupon'}<ActionButton id="prep.coupon" variant="text" />{/if}
+      {#if table?.step === 'rest'}<ActionButton id="prep.rest" variant="text" />{/if}
       {#if table?.step === 'apply'}<ActionButton id="prep.fits" variant="text" />{/if}
     </div>
   </section>
