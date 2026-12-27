@@ -191,6 +191,9 @@
     width: 22px;
     height: 22px;
   }
+  .line {
+    flex-wrap: wrap;
+  }
   .line input {
     flex: 1;
     min-width: 0;
@@ -209,8 +212,9 @@
   .line .btn {
     flex: none;
   }
+  /* A row of its own, so that a long name leaves the number its room. */
   .parameter {
-    max-width: 88px;
+    flex: 1 0 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
