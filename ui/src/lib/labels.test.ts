@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CheckResult, PartChecks, SizeChange } from './core';
 import { setLocale } from './i18n/index.svelte';
-import { findingAction, nameLabels, openFindings, signLabels, sizeLabels } from './labels';
+import type { OwnSize } from './edit/own-size';
+import { findingAction, nameLabels, openFindings, ownLabels, signLabels, sizeLabels } from './labels';
 import type { Stand } from './viewport/stands';
 
 const stand = (key: string, part: string, faces: string[][]): Stand => ({ key, handle: key, part, place: null, pose: null, faces, standard: false });
@@ -46,6 +47,19 @@ describe('sizeLabels', () => {
     const labels = sizeLabels([size(3, 'mm', ['base.end']), size(-0.5, 'mm', ['bore[n].wall']), size(12.345, 'deg', [])], [MOUNT, GEAR]);
     expect(labels.map((l) => l.text)).toEqual(['+3.00 mm', '−0.50 mm', '+12.35°']);
     expect(labels.map((l) => l.places)).toEqual([[{ ghost: true, face: { body: 'a', face: 1 } }], [{ ghost: true, face: { body: 'a', face: 3 } }], []]);
+  });
+});
+
+describe('ownLabels', () => {
+  it('stands at the faces of the saved model, and says what a click does', () => {
+    const size: OwnSize = { id: 'own:mount:bore:diameter_mm', part: 'mount', feature: 'bore', name: 'diameter_mm', value: 3, unit: 'mm', faces: ['bore[m].wall', 'bore[n].wall'], field: 'diameter_mm', moves: null, held: 3, parameter: null };
+    const [plain, worked, thick] = ownLabels([size, { ...size, field: null, held: null }, { ...size, name: 'distance_mm', faces: ['base.end'], field: 'distance_mm', moves: 1 }], [MOUNT, GEAR]);
+    expect(plain).toMatchObject({ kind: 'own', text: 'Ø 3.00 mm', own: { action: 'size.edit.bore.diameter_mm', title: 'Change Diameter of Mount · Bore: Ø 3.00 mm', drags: false } });
+    expect(plain!.places).toEqual([{ ghost: false, face: { body: 'a', face: 2 } }, { ghost: false, face: { body: 'a', face: 3 } }]);
+    expect(worked!.own!.title).toMatch(/^Why is /);
+    expect(thick!.own!.drags).toBe(true);
+    // The gear has a face of that name too, and is another part.
+    expect(thick!.places).toEqual([{ ghost: false, face: { body: 'a', face: 1 } }]);
   });
 });
 

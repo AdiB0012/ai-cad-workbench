@@ -107,6 +107,7 @@ import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
 import { mockChanged, MockHistory, type MockPast } from './mock-history';
 import { mockExplain, mockWorked } from './mock-explain';
+import { mockSizes } from './mock-sizes';
 import { mockBought, mockGist } from './mock-gist';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
@@ -4446,6 +4447,14 @@ export function createMockCore(
         });
       }
       return Promise.resolve(mockMeasure(input, boxes, state.places));
+    },
+    model_sizes: ({ part, reference }) => {
+      const [own, shown] = [state.parts.find((p) => p.id === part), state.meshes.find((m) => m.part === part)];
+      if (!own || !shown) return Promise.resolve([]);
+      const faces = shown.bodies.flatMap((body) => body.faces.flat());
+      const { defaultOf } = editContext();
+      const points = pointsOf(own, modelNow(), defaultOf);
+      return Promise.resolve(mockSizes(own, reference, faces, state.parameters, (feature) => mockWorked(feature, points)));
     },
     export_show: ({ file }) => {
       if (!state.project) return fail('no_project', 'no project is open');

@@ -140,8 +140,9 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   // The front wheel has the same mesh in the same place: the click is on the one that shows.
   await expect(selection(page).getByRole('listitem')).toHaveText([/^Wheel rear: hub\[c\]\.wall/]);
 
-  // The core heard of the two clicks on a part and a face, and of nothing else.
-  expect((await commands(page)).slice(before.length)).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
+  // The core heard of the two clicks on a part and a face, and of nothing else but the question for the face's sizes.
+  const heard = (await commands(page)).slice(before.length).filter((command) => command !== 'model_sizes');
+  expect(heard).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
   const now = await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
   expect(now?.slices.project).toEqual(saved?.slices.project);
   expect(now?.slices.parts).toEqual(saved?.slices.parts);

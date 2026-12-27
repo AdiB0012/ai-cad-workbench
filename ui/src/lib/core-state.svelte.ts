@@ -46,6 +46,7 @@ import type {
   MaterialValues,
   MenuTool,
   ModelProvider,
+  ModelSize,
   ModelsView,
   PartView,
   Patch,
@@ -1274,6 +1275,19 @@ export class CoreState {
         return null;
       }
     });
+  }
+
+  /**
+   * The sizes the view writes on the model beside what is picked (F-107).
+   * It changes nothing, so it skips the queue and fails quietly: the view
+   * then shows none.
+   */
+  async sizesOf(part: string, reference: NonNullable<Selected['reference']>): Promise<ModelSize[]> {
+    try {
+      return await this.core.invoke('model_sizes', { part, reference });
+    } catch {
+      return [];
+    }
   }
 
   /**

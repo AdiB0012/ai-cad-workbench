@@ -86,19 +86,44 @@ export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] 
   return rows;
 }
 
-/**
- * The `set` that gives `row` the value `value`. `set` takes whole fields
- * (Appendix A, 2.1), so a field of a group sends its group with that one
- * field changed.
- */
-export function setFor(
-  row: PropertyRow,
-  inputs: Record<string, InputValue>,
-  value: InputValue,
-): Record<string, InputValue> {
-  const group = inputs[row.field];
-  if (row.key === null || group === undefined || !isGroup(group)) {
-    return { [row.field]: value };
+/** The steps of a path into a feature's inputs: `entities[r].rect.length_mm` is `entities`, `[r]`, `rect` and `length_mm`. */
+const stepsTo = (path: string): string[] => path.split(/\.|(?=\[)/);
+
+/** The fields of a group; none for any other value. */
+const groupOf = (value: InputValue | undefined): { [key: string]: InputValue } => (value !== undefined && isGroup(value) ? value : {});
+
+/** Which entry of the list `items` the step `[…]` of a path names: by its id, or by its place. */
+function entryAt(items: InputValue[], step: string): number {
+  const name = step.slice(1, -1);
+  return /^\d+$/.test(name) ? Number(name) : items.findIndex((item) => groupOf(item).id === name);
+}
+
+/** The value at `path` in a feature's inputs, such as `on.offset_mm` or `entities[r].rect.length_mm`. */
+export function inputAt(inputs: Record<string, InputValue>, path: string): InputValue | undefined {
+  let value: InputValue | undefined = inputs;
+  for (const step of stepsTo(path)) {
+    if (step.startsWith('[')) value = Array.isArray(value) ? value[entryAt(value, step)] : undefined;
+    else value = groupOf(value)[step];
   }
-  return { [row.field]: { ...group, [row.key]: value } };
+  return value;
+}
+
+/**
+ * The `set` that gives the input at `path` the value `value`. `set` takes
+ * whole fields (Appendix A, 2.1), so a number inside a list sends its list
+ * with that one number changed.
+ */
+export function setAt(inputs: Record<string, InputValue>, path: string, value: InputValue): Record<string, InputValue> {
+  const put = (held: InputValue | undefined, [step, ...more]: string[]): InputValue => {
+    if (step === undefined) return value;
+    if (step.startsWith('[')) {
+      const items = Array.isArray(held) ? held : [];
+      const at = entryAt(items, step);
+      return items.map((item, i) => (i === at ? put(item, more) : item));
+    }
+    const group = groupOf(held);
+    return { ...group, [step]: put(group[step], more) };
+  };
+  const [field = path, ...more] = stepsTo(path);
+  return { [field]: put(inputs[field], more) };
 }

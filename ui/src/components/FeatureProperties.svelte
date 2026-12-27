@@ -20,7 +20,7 @@
   import type { EditResult, Size } from '../lib/core';
   import { describe, describeOne, fieldLabel, fieldUnit } from '../lib/edit/describe';
   import { numberName, sizeText } from '../lib/explain';
-  import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
+  import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setAt } from '../lib/edit/fields';
   import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
@@ -138,7 +138,8 @@
       actions.register({
         id: `feature.why.${id}`,
         label: () => 'why.askTitle',
-        params: () => ({ what, value }),
+        // Its button stays when the value changes, and names the new one.
+        params: () => ({ what, value: whys.find((one) => one.id === id)?.value ?? value }),
         pressed: () => answering === id,
         run: () => {
           const sel = selection;
@@ -186,7 +187,7 @@
     const label = t('edit.setFeature', { feature: name, field: fieldLabel(row.path), value: told });
     return core.edit(
       'set_feature',
-      { part: sel.part, id: sel.feature.id, set: setFor(row, sel.feature.inputs, value) },
+      { part: sel.part, id: sel.feature.id, set: setAt(sel.feature.inputs, row.path, value) },
       label,
     );
   }
