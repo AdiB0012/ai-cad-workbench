@@ -39,7 +39,7 @@ import { boughtPaint, CutLayer, partPaint, spanOf, type CutBody, type CutColors,
 import { GhostLayer } from './ghost';
 import { inTheWay, type StandingBody } from './hiding';
 import { shapeOf, type FaceShape } from './face-shape';
-import type { Point } from './label-places';
+import type { Point, Rect } from './label-places';
 import { pixelAt } from './label';
 import { MarkLayer, type Marks } from './marks';
 import { edgeLines, faceOf, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
@@ -116,6 +116,8 @@ export type LabelPlace = { ghost: boolean } & ({ face: FaceAt } | { edge: EdgesB
 export interface BodySpot extends Spot {
   ghost: boolean;
   body: string;
+  /** The face it lies on; `null` for a spot of an edge. */
+  face: number | null;
 }
 
 /** A face this far from edge-on, as the cosine of its angle, looks at the viewer: a bore does so all round, seen along its axis. */
@@ -322,6 +324,8 @@ export class ViewportScene {
   /** Picked lines around a cut, over its outline and over what is cut beside them. Not clipped: they lie on the plane that clips the rest. */
   private readonly pickedCuts = new LineMaterial({ linewidth: 3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -64 });
   private selectionMarks: Mark[] = [];
+  /** The face that is dragged, drawn where the drag has taken it (F-107). */
+  private pulled: { at: FaceAt; mark: Mark; normal: Vector3 } | null = null;
   private readonly raycaster = new Raycaster();
   /**
    * The ghost of a change that waits for the user's decision (F-205): the
@@ -416,6 +420,7 @@ export class ViewportScene {
         this.highlights = this.highlights.filter(elsewhere);
         this.selectionMarks = this.selectionMarks.filter(elsewhere);
         this.clashMarks = this.clashMarks.filter(elsewhere);
+        if (this.pulled && !elsewhere(this.pulled.mark)) this.pulled = null;
         this.scene.remove(drawn.group);
         drawn.mesh.geometry.dispose();
         drawn.sharp.lines.geometry.dispose();
@@ -1154,6 +1159,22 @@ export class ViewportScene {
     this.requestRender();
   }
 
+  /** Draws the face `at` once more, `by` mm along its normal: where a drag has taken it, until the ghost is there too. `null` draws none. */
+  setPulled(at: FaceAt | null, by = 0): void {
+    if (this.pulled && (at?.body !== this.pulled.at.body || at.face !== this.pulled.at.face)) {
+      dropMark(this.pulled.mark);
+      this.pulled = null;
+    }
+    if (at && !this.pulled) {
+      const mark = this.faceMark(at, this.selectedFaces);
+      const normal = this.spotsOn({ ghost: false, face: at })[0]?.normal;
+      if (!mark || !normal) return;
+      this.pulled = { at, mark, normal: new Vector3(...normal) };
+    }
+    this.pulled?.mark.position.copy(this.pulled.normal).multiplyScalar(by);
+    this.requestRender();
+  }
+
   /** The spots a label at `place` may point at, the best one first: none when its body is not there. */
   spotsOn(place: LabelPlace): BodySpot[] {
     const { ghost } = place;
@@ -1163,7 +1184,8 @@ export class ViewportScene {
       return [];
     }
     const spots = 'face' in place ? faceSpots(parsed, place.face.face) : edgeSpots(parsed, place.edge.a, place.edge.b);
-    return spots.map((spot) => ({ ...spot, ghost, body }));
+    const face = 'face' in place ? place.face.face : null;
+    return spots.map((spot) => ({ ...spot, ghost, body, face }));
   }
 
   /**
@@ -1234,10 +1256,36 @@ export class ViewportScene {
     );
   }
 
+  /** Where `spot` stands in the view, and which way its face looks there: `null` for a spot of an edge, and for a body that does not show. */
+  standsAt({ ghost, body, at, normal }: BodySpot): { point: Vec3; way: Vec3 } | null {
+    const own = this.placed(ghost, body);
+    if (!own || !normal) return null;
+    const { matrixWorld } = own.group;
+    return { point: new Vector3(...at).applyMatrix4(matrixWorld).toArray(), way: new Vector3(...normal).transformDirection(matrixWorld).toArray() };
+  }
+
+  /** How `way`, of length 1, runs on the screen from `point`: its angle there, and how much of it shows, from 0 for straight at the viewer to 1. */
+  runOnScreen(point: Vec3, way: Vec3): { angle: number; shows: number } {
+    const [x, y] = this.screenPoint(point);
+    // One millimetre is enough: only the angle counts, and how long it is beside one square to the view.
+    const [ax, ay] = this.screenPoint([point[0] + way[0], point[1] + way[1], point[2] + way[2]]);
+    return { angle: Math.atan2(ay - y, ax - x), shows: Math.hypot(ax - x, ay - y) * this.mmAt(point) };
+  }
+
   /** Where `spot` lies on the canvas, in CSS pixels, or `null` off it. */
   spotOnScreen({ ghost, body, at }: BodySpot): Point | null {
     const own = this.placed(ghost, body);
     return own && this.onCanvas(new Vector3(...at).applyMatrix4(own.group.matrixWorld));
+  }
+
+  /** The box on the canvas around the body `key` of the model, or `null` when it does not show. */
+  boxOnScreen(key: string): Rect | null {
+    const { min, max } = this.boxOf([key]);
+    if (min.x > max.x) return null;
+    const corners = Array.from({ length: 8 }, (_, i) => this.screenPoint([i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z]));
+    const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
+    const [left, top] = [Math.min(...xs), Math.min(...ys)];
+    return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
   }
 
   /** The middle of all in view on the canvas, in CSS pixels. Labels stand away from it. */

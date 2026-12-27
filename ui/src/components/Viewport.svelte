@@ -9,11 +9,14 @@
   import { cutThing, thingsOf } from '../lib/cut-things';
   import { clashDrawing, clashLine, clashShown } from '../lib/collisions';
   import { madeBy } from '../lib/fits';
-  import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
+  import { findingAction, nameLabels, openFindings, ownLabels, ownTitle, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
+  import { OnModel, type Picked as SizedPick } from '../lib/edit/on-model.svelte';
+  import { lockedBy } from '../lib/menu/design-bar';
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
   import type { SheetDrawing, SheetImage } from '../lib/viewport/blueprints';
   import { Framing } from '../lib/viewport/framing';
+  import type { Point } from '../lib/viewport/label-places';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
   import { parseMesh, SMOOTH_LINES, type ParsedMesh, type SmoothLines } from '../lib/viewport/mesh';
@@ -49,7 +52,7 @@
     type Ghost,
     type Stand,
   } from '../lib/viewport/stands';
-  import type { SelectTarget, Selected, Sheet, Vec3 } from '../lib/core';
+  import type { SelectTarget, Selected, Sheet, SizeChange, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
@@ -98,6 +101,10 @@
   let transparent = $state(false);
   let smoothLines = $state<SmoothLines>('lighter');
   let labelled = $state(true);
+  /** The sizes of what is picked, which a click changes where they stand (F-107). */
+  const onModel = new OnModel(core, menu);
+  /** Where the last click picked, while the view holds still: a second one there is for the model too, so no size may stand in its way. */
+  let clicked = $state.raw<Point | null>(null);
   /** The standard view the camera shows, or `null` once the user turned it (F-109). */
   let shownView = $state<StandardView | null>(null);
   /** Measuring: up to two picked faces or edges, and what the core measured on them (F-109). */
@@ -220,6 +227,7 @@
 
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
+    clicked = [x, y];
     const at = scene ? (scene.pickCutLine(x, y) ?? scene.pickEdgeOrFace(x, y)) : null;
     const target = at ? targetAt(at) : cutTarget(x, y);
     const sheet = target ? null : looseSheet(x, y);
@@ -233,12 +241,13 @@
     }
   }
 
-  /** Whether something the user can see is picked. In Analyze mode a picked feature is too: its part alone shows. */
-  const picksSomething = $derived(core.selectedRefs.length > 0 || (view.mode === 'analyze' && core.selection !== null));
+  /** Whether something the user can see is picked. In Analyze mode a picked feature is too: its part alone shows. So is one whose sizes show. */
+  const picksSomething = $derived(core.selectedRefs.length > 0 || (view.mode === 'analyze' && core.selection !== null) || onModel.sizes.length > 0);
 
-  /** Clears the selection. In Analyze mode all parts show then, so the feature picked in the project tree goes too. */
+  /** Clears the selection. In Analyze mode all parts show then, so the feature picked in the project tree goes too. Elsewhere only its sizes do: it stays picked there. */
   function letGo(): void {
     if (view.mode === 'analyze') core.dropPick();
+    core.latest = 'selection';
     if (core.selectedRefs.length > 0) void core.clearSelection();
   }
 
@@ -265,6 +274,7 @@
    * stays closed and the refusal shows as for a click.
    */
   async function menuAt(event: PointerEvent): Promise<void> {
+    clicked = [event.offsetX, event.offsetY];
     const at = scene?.pickEdgeOrFace(event.offsetX, event.offsetY);
     const { clientX, clientY } = event;
     const target = at && targetAt(at);
@@ -634,10 +644,13 @@
     // The forms of the right-click menu and of Assemble mode.
     if (menu.form !== null || view.layoutForm !== null) framing.begin();
   });
+  $effect.pre(() => {
+    if (onModel.active !== null) framing.begin();
+  });
   // An edit in a list, an undo and a redo have no such start. What a build,
   // a form or a preview did to the model counts from theirs.
   const underWay = $derived(
-    buildOf !== null || core.pendingChange !== null || previewedFix !== null || menu.bar !== null || menu.form !== null || view.layoutForm !== null,
+    buildOf !== null || core.pendingChange !== null || previewedFix !== null || menu.bar !== null || menu.form !== null || view.layoutForm !== null || onModel.active !== null,
   );
   let wasUnderWay = false;
   $effect.pre(() => {
@@ -830,6 +843,7 @@
     shownView = current.view;
     current.oncut = (bodies) => (cutting.through = bodies);
     current.onmove = (byUser) => {
+      clicked = null;
       shownView = current.view;
       before = null;
       if (byUser) {
@@ -914,14 +928,22 @@
         shortcut: 'Escape',
         // Only a selection the user can see is cleared; otherwise Escape
         // goes on, so nothing hidden changes.
-        // The key first ends what waits for a click: the cut's plane, then a joint.
-        enabled: () => cutting.placing || joining || (!measuring && picksSomething),
+        // The key first ends what waits for a click, the cut's plane and then a joint, and a size that is typed or dragged.
+        enabled: () => cutting.placing || joining || onModel.active !== null || (!measuring && picksSomething),
         passWhenDisabled: true,
         run: () => {
           if (cutting.placing) cutting.placing = false;
           else if (joining) menu.joint = null;
+          else if (onModel.active !== null) onModel.leave();
           else letGo();
         },
+      }),
+      actions.register({
+        id: 'size.leave',
+        label: () => 'form.cancel',
+        title: () => 'size.leave',
+        palette: false,
+        run: () => onModel.leave(),
       }),
       actions.register({
         id: 'joint.cancel',
@@ -1117,7 +1139,8 @@
       ghostUnloaded = loaded.failed;
       followShown(current);
       fitCompared(current);
-      frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held));
+      // The view must not move below a face that is being dragged.
+      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held));
       stepAside(current);
     });
   });
@@ -1373,10 +1396,54 @@
   // F-109: what the view writes on the model. A size of a waiting change
   // stands on the ghost, a name and a finding on the model as saved.
   const findings = $derived(openFindings(core.checks));
+
+  // F-107: the sizes of what is picked, for a click to change them. Not while
+  // a click or a form is about something else, nor beside a change that waits.
+  const sized = $derived.by((): SizedPick | null => {
+    const busy = measuring || joining || cutting.placing || menu.bar !== null || menu.form !== null;
+    if (view.mode !== 'design' || !labelled || busy || core.recovery !== null || lockedBy(core) === 'design.waiting') return null;
+    const { selection, selectedRefs } = core;
+    if (core.latest === 'feature' && selection) return { part: selection.part, reference: { feature: selection.feature.id } };
+    const [only, more] = selectedRefs;
+    return only?.reference && !more ? { part: only.part, reference: only.reference } : null;
+  });
+  $effect(() => {
+    const picked = sized;
+    // Their faces are those of the mesh in view, which comes after its revision.
+    void [core.project?.revision, core.meshes.find((m) => m.part === picked?.part)?.bodies];
+    untrack(() => void onModel.follow(picked));
+  });
+  $effect(() => () => onModel.leave());
+  /** What the view writes of them: the one that is typed or dragged alone. */
+  const ownSizes = $derived.by((): ViewLabel[] => {
+    void drawn;
+    const { active, sizes } = onModel;
+    return ownLabels(sizes.filter(({ id }) => active === null || id === active), shownStands()).filter(({ places }) => places.length > 0);
+  });
+  const noEdit = $derived(lockedBy(core));
+  // Each is an action, so the palette lists it (NF-20).
+  $effect.pre(() => {
+    const removes = ownSizes.flatMap(({ own }) =>
+      own
+        ? [
+            actions.register({
+              id: own.action,
+              label: () => ownTitle(own.size)[0],
+              params: () => ownTitle(own.size)[1],
+              enabled: () => noEdit === null,
+              why: () => noEdit,
+              run: () => onModel.edit(own.size.id),
+            }),
+          ]
+        : [],
+    );
+    return () => removes.forEach((remove) => remove());
+  });
   const labels = $derived.by((): ViewLabel[] => {
     void drawn;
     if (!labelled) return [];
-    const names = nameLabels(
+    // Beside a size that is typed or dragged the names would only be in the way.
+    const names = onModel.active !== null ? [] : nameLabels(
       measuring
         ? picks.flatMap(({ at, picked: { part, ref } }) => {
             const where = 'face' in at ? { faces: [at], edges: [] } : { faces: [], edges: [betweenFaces(at)] };
@@ -1386,9 +1453,11 @@
           pickedRefs.flatMap((selected) => (selected.reference ? [{ part: selected.part, reference: selected.reference, ...marks([selected]) }] : [])),
     );
     const hidden = hiddenParts();
-    const sizes = sizeLabels(drafted?.sizes ?? [], inGhost.filter((s) => !hidden.has(s.part)));
+    // The size that is typed or dragged says its new value itself.
+    const typed = ({ part, feature, size }: SizeChange) => onModel.sizes.some((own) => own.id === onModel.active && own.part === part && own.feature === feature && own.name === size);
+    const sizes = sizeLabels((drafted?.sizes ?? []).filter((size) => !typed(size)), inGhost.filter((s) => !hidden.has(s.part)));
     // A label needs a face in view: hidden parts have none.
-    return [...names, ...sizes, ...signLabels(findings, shownStands())].filter(({ places }) => places.length > 0);
+    return [...names, ...ownSizes, ...sizes, ...signLabels(findings, shownStands())].filter(({ places }) => places.length > 0);
   });
   // Each finding's sign is an action, so the palette lists it (NF-20).
   $effect.pre(() => {
@@ -1523,7 +1592,7 @@
   {#if webgl}
     {#if scene}
       <SectionHandle {scene} {cutting} />
-      <ViewLabels {scene} {labels} quiet={measuring || joining || cutting.placing} />
+      <ViewLabels {scene} {labels} {onModel} {clicked} locked={noEdit && t(noEdit)} quiet={measuring || joining || cutting.placing} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
         <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
         <ActionButton id="viewport.measure"><Icon name="measure" /></ActionButton>
@@ -1621,7 +1690,7 @@
     <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
     {#snippet legend()}
       {#if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
-        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : 'viewport.legendDraft')}</p>
+        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
       {/if}
     {/snippet}
     {#if !menu.bar}{@render legend()}{/if}

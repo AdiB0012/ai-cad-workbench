@@ -48,15 +48,6 @@
     return [x + (OUT * (x - mx)) / away, y + (OUT * (y - my)) / away];
   }
 
-  /** Where the plane's way runs on the screen from `point`: its direction there, and how much of it shows, from 0 to 1. */
-  function run(point: Vec3, way: Vec3): { angle: number; shows: number } {
-    const [x, y] = scene.screenPoint(point);
-    // One millimetre is enough: only the direction counts, and how long it is beside one square to the view.
-    const [ax, ay] = scene.screenPoint(point.map((c, i) => c + way[i]!) as Vec3);
-    const flat = Math.hypot(ax - x, ay - y);
-    return { angle: Math.atan2(ay - y, ax - x), shows: flat * scene.mmAt(point) };
-  }
-
   const free = ([x, y]: Point, taken: Rect[]): boolean =>
     x > ROOM && y > ROOM && x < layer.clientWidth - ROOM && y < layer.clientHeight - ROOM && !taken.some((rect) => within([x, y], { left: rect.left - ROOM, top: rect.top - ROOM, width: rect.width + 2 * ROOM, height: rect.height + 2 * ROOM }));
 
@@ -73,7 +64,7 @@
       spot = middles[0] ?? all.findIndex((_, i) => stands(i));
     }
     const point = all[Math.max(spot, 0)];
-    const { angle, shows } = point ? run(point, section.way) : { angle: 0, shows: 0 };
+    const { angle, shows } = point ? scene.runOnScreen(point, section.way) : { angle: 0, shows: 0 };
     const visible = drag !== null || (spot >= 0 && point !== undefined && shows >= LEAST);
     if (spot < 0) spot = 0;
     handle.style.visibility = visible ? 'visible' : 'hidden';

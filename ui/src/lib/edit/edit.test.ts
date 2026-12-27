@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { InputValue } from '../core/types';
 import { Coalescer } from './coalesce';
-import { fieldText, fieldValue, isScalar, propertyRows, setFor } from './fields';
+import { fieldText, fieldValue, inputAt, isScalar, propertyRows, setAt } from './fields';
 import { expressionAt, literal, sliderRange } from './slider';
 
 describe('slider', () => {
@@ -91,10 +92,30 @@ describe('property rows', () => {
     const count = rows.find((r) => r.path === 'polar.count');
     if (!count) throw new Error('no count row');
     expect(isScalar(count.value)).toBe(true);
-    expect(setFor(count, inputs, 8)).toEqual({ polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } });
-    const depth = rows.find((r) => r.path === 'depth_mm');
-    if (!depth) throw new Error('no depth row');
-    expect(setFor(depth, inputs, 3)).toEqual({ depth_mm: 3 });
+    expect(setAt(inputs, count.path, 8)).toEqual({ polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } });
+    expect(setAt(inputs, 'depth_mm', 3)).toEqual({ depth_mm: 3 });
+  });
+
+  it('a number inside a list is read by its path, and sends its whole list back', () => {
+    const inputs: Record<string, InputValue> = {
+      id: 'outline',
+      on: { plane: 'XY', offset_mm: 2 },
+      entities: [
+        { id: 'r', rect: { centre_mm: [0, 0], length_mm: 60, width_mm: { expr: 'w' } } },
+        { id: 'c', circle: { centre_mm: [5, 0], d_mm: 8 } },
+      ],
+    };
+    expect(inputAt(inputs, 'entities[r].rect.length_mm')).toBe(60);
+    expect(inputAt(inputs, 'entities[r].rect.width_mm')).toEqual({ expr: 'w' });
+    expect(inputAt(inputs, 'entities[1].circle.centre_mm[0]')).toBe(5);
+    expect(inputAt(inputs, 'on.offset_mm')).toBe(2);
+    expect(inputAt(inputs, 'entities[gone].circle.d_mm')).toBeUndefined();
+    expect(setAt(inputs, 'entities[c].circle.d_mm', 9)).toEqual({
+      entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 60, width_mm: { expr: 'w' } } }, { id: 'c', circle: { centre_mm: [5, 0], d_mm: 9 } }],
+    });
+    expect(setAt(inputs, 'on.offset_mm', { expr: 'gap' })).toEqual({ on: { plane: 'XY', offset_mm: { expr: 'gap' } } });
+    // The inputs in view stay as the core sent them.
+    expect(inputAt(inputs, 'entities[c].circle.d_mm')).toBe(8);
   });
 });
 

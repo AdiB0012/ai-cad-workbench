@@ -31,7 +31,8 @@ const sent = (page: Page, command: string) =>
 
 // The motor mount is 60 × 40 × 4 mm, at x 0 to 60 and y -20 to 20.
 const TOP: [number, number, number] = [30, 0, 4];
-const FRONT_EDGE: [number, number, number] = [30, -20, 4];
+// Beside its middle, which the size of a picked top covers (F-107).
+const FRONT_EDGE: [number, number, number] = [50, -20, 4];
 const RIGHT_EDGE: [number, number, number] = [60, 0, 4];
 /** What the menu offers to view the selected part among the others, with their keys (F-109). */
 const VIEW_ENTRIES = ['Show only this part I', 'Hide this part H'];
