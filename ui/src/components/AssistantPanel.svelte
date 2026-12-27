@@ -22,13 +22,13 @@
   // with no text says so.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatReached, ChatRetry } from '../lib/core';
+  import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatRetry } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { broke } from '../lib/failure';
   import { fixText } from '../lib/fixes';
-  import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
+  import { failureMessage, t } from '../lib/i18n/index.svelte';
   import { featureName, partName, partNames } from '../lib/names.svelte';
-  import { costWarnings } from '../lib/costs';
+  import { costWarnings, limitNote } from '../lib/costs';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
   import { turnWait } from '../lib/turn-wait';
@@ -362,16 +362,6 @@
     const next = chat.messages[chat.messages.findIndex((m) => m.id === message.id) + 1];
     const waits = next?.state === 'streaming' && core.textOf(next) === '';
     return t(waits ? 'chat.retried.busy' : 'chat.retried.wasBusy', { ...tries, seconds: wait_s.toString() });
-  }
-
-  /** What the turn's limit allowed, in the UI's language: a count, minutes, or US dollars. */
-  function limitNote(reached: ChatReached): string {
-    const money = reached.limit === 'cost' || reached.limit === 'budget';
-    const number = new Intl.NumberFormat(locale(), {
-      minimumFractionDigits: money ? 2 : 0,
-      maximumFractionDigits: money ? 2 : 0,
-    });
-    return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed), used: number.format(reached.used) });
   }
 
   /**

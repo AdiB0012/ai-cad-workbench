@@ -9,6 +9,7 @@ dependencies = [
  "acw-core",
  "acw-gateway",
  "acw-picture",
+ "acw-rules",
  "acw-tools",
  "serde",
  "serde_json",

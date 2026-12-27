@@ -32,6 +32,13 @@ cadquery_ocp_novtk.libs and, in the AppImage, also in usr/lib:
 - libjpeg-turbo. This software is based in part on the work of the Independent
   JPEG Group.
 
+In the reader of datasheets, the package pypdfium2 of the bundled Python, which
+carries the texts of its licenses:
+
+- PDFium holds FreeType, under the FreeType License, and libjpeg-turbo. What
+  stands above on both holds here too.
+  Source: https://github.com/pypdfium2-team/pypdfium2
+
 In the app itself, the letters it puts on parts
 (crates/acw-rules/data/lettering/letters.json):
 

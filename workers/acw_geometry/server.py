@@ -1,6 +1,6 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`apart`, `export`, `export_plate`, `export_sizes`, `read_import`, `health` and
-`shutdown` (Worker API).
+`apart`, `export`, `export_plate`, `export_sizes`, `read_import`,
+`measure_component`, `read_datasheet`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -35,7 +35,14 @@ from typing import Any, BinaryIO
 
 from acw_geometry import __version__, frame
 from acw_geometry import cache
-from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder, set_files
+from acw_geometry.cache import (
+    EXPORT_FORMATS,
+    brep_folder,
+    export_folder,
+    mesh_folder,
+    page_folder,
+    set_files,
+)
 from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
 from acw_geometry.resolution import resolution_request
 from acw_geometry.slicer import plate_request, print_layout
@@ -48,6 +55,9 @@ INVALID_PARAMS = -32602
 # A rebuild or a query that stopped: `data` holds the tool error code, the
 # feature and the reference (F-214).
 REBUILD_FAILED = -32000
+
+# How many pages of a datasheet one request draws.
+MAX_PICTURES = 8
 
 # The most resolutions one `export_sizes` works out.
 MAX_RESOLUTIONS = 8
@@ -419,16 +429,70 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
             folder = mesh_folder(params["mesh_dir"])
         except ValueError as err:
             return error(id_, INVALID_PARAMS, str(err))
+
+    def read() -> dict[str, Any]:
+        from acw_geometry.imported import look as opened  # noqa: PLC0415 - after the kernel
+
+        return opened(params, folder)
+
+    return _of_a_file(id_, kernel, read)
+
+
+def component(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `measure_component`: what a maker's STEP file says of a
+    bought component (F-403), or why it cannot be used."""
+    if not isinstance(params, dict) or not isinstance(params.get("file"), str):
+        return error(id_, INVALID_PARAMS, "measure_component takes a file")
+
+    def read() -> dict[str, Any]:
+        from acw_geometry import bought, imported  # noqa: PLC0415 - after the kernel
+
+        return bought.measure(imported.opened_step(params["file"]))
+
+    return _of_a_file(id_, kernel, read)
+
+
+def datasheet(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `read_datasheet`: the text of a PDF's pages, or some of
+    them as pictures (F-403), or why it cannot be used."""
+    if not isinstance(params, dict) or not isinstance(params.get("file"), str):
+        return error(id_, INVALID_PARAMS, "read_datasheet takes a file")
+    pictures = params.get("pictures")
+    if pictures is not None and not (
+            isinstance(pictures, list) and 0 < len(pictures) <= MAX_PICTURES
+            and all(type(n) is int and n >= 1 for n in pictures)):
+        return error(id_, INVALID_PARAMS,
+                     f"pictures is a list of 1 to {MAX_PICTURES} page numbers")
+    folder = None
+    if pictures is not None:
+        # It names where this worker may write (architecture rule 7).
+        try:
+            folder = page_folder(params.get("picture_dir"))
+        except ValueError as err:
+            return error(id_, INVALID_PARAMS, str(err))
+
+    def read() -> dict[str, Any]:
+        from acw_geometry import datasheet as sheets  # noqa: PLC0415 - after the kernel
+
+        if folder is None:
+            return sheets.pages(params["file"])
+        return {"pictures": sheets.drawn(params["file"], params["pictures"], folder)}
+
+    return _of_a_file(id_, kernel, read)
+
+
+def _of_a_file(id_: Any, kernel: Kernel, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """The reply with what `read` finds in a file of the user's, or why it
+    cannot be used."""
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
         data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
     from acw_geometry.imported import Unreadable  # noqa: PLC0415 - after the kernel
-    from acw_geometry.imported import look as read  # noqa: PLC0415 - after the kernel
 
     try:
-        return {"jsonrpc": "2.0", "id": id_, "result": read(params, folder)}
+        return {"jsonrpc": "2.0", "id": id_, "result": read()}
     except Unreadable as err:
         data = {"code": "INVALID_INPUT", "feature": None, "message": str(err), "why": err.why}
     except MemoryError:
@@ -437,7 +501,7 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     except OSError as err:
         # No path in the message: it may hold a user name (NF-13).
         data = {"code": "WORKER_CRASHED", "feature": None,
-                "message": f"a mesh could not be written: {err.strerror or type(err).__name__}"}
+                "message": f"what was read could not be written: {err.strerror or type(err).__name__}"}
     except Exception as err:  # noqa: BLE001 - the kernel fails on some broken files
         # What the kernel says may quote the file (NF-12): it goes to the log.
         worker_bug(err)
@@ -462,6 +526,8 @@ def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]
         "export_plate": export_plate,
         "export_sizes": sizes,
         "read_import": look,
+        "measure_component": component,
+        "read_datasheet": datasheet,
     }
     if method not in methods:
         return error(id_, METHOD_NOT_FOUND, f"method not found: {method}")

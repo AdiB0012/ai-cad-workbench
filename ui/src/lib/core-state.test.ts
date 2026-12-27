@@ -44,6 +44,7 @@ const EMPTY: Slices = {
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
   components: { components: [], editable: false, error: null },
+  component_files: { open: false, over: false, step_file: null, datasheet: null, refused: null, fields: [], loose: [] },
   imports: { one_to: 1, files: [], blueprints: [] },
   targets: { printers: [], materials: [] },
   checks: [],

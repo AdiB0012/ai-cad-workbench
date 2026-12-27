@@ -628,6 +628,8 @@ export interface Slices {
   printers: PrintersView;
   /** The component library: the built-in components, the user's edits and added ones (F-400). */
   components: ComponentsView;
+  /** The maker's files of the component that is being added (F-403). */
+  component_files: ComponentFilesView;
   /** What the open project and its parts can be made for (F-800). */
   targets: TargetChoices;
   /** Each part's print checks against its target, in the model's order (F-504, F-802). */
@@ -2294,6 +2296,117 @@ export interface ComponentsView {
   error: Failure | null;
 }
 
+/** A value of a component that a datasheet can hold, as the assistant names it (F-403). */
+export type ComponentFact =
+  | 'maker'
+  | 'model'
+  | 'category'
+  | 'body_diameter'
+  | 'body_length'
+  | 'body_width'
+  | 'body_height'
+  | 'body_below_mount'
+  | 'ears_length'
+  | 'ears_width'
+  | 'ears_thickness'
+  | 'boss_diameter'
+  | 'boss_height'
+  | 'shaft_diameter'
+  | 'shaft_length'
+  | 'shaft_offset'
+  | 'shaft_flat'
+  | 'shaft_flat_length'
+  | 'bore_diameter'
+  | 'holes_thread'
+  | 'holes_count'
+  | 'holes_circle'
+  | 'holes_spacing_x'
+  | 'holes_spacing_y'
+  | 'holes_depth'
+  | 'holes_diameter'
+  | 'weight'
+  | 'kv'
+  | 'voltage_min'
+  | 'voltage_max'
+  | 'voltage_nominal'
+  | 'current'
+  | 'capacity';
+
+/** Where a datasheet says a value: the words round it on that page. `from_picture`: the page has no text that holds them, so only the user can compare them. */
+export interface DatasheetPlace {
+  page: number;
+  quote: string;
+  from_picture?: boolean;
+}
+
+/** One value a field could have. One that was neither measured nor read is what such a component usually has. */
+export interface FileOffer {
+  value: number | string;
+  /** It was measured in the STEP file. */
+  measured: boolean;
+  /** Where the datasheet says it. */
+  places: DatasheetPlace[];
+}
+
+/**
+ * A field of a new component's form as its maker's files fill it in (F-403).
+ * `ready`: there is one value. `differs`: there are several, and the user
+ * picks. `check`: a model read the only one from a picture. `open`: neither
+ * file says it.
+ */
+export interface FileField {
+  /** As the form names it, such as `shaft.length_mm`. A row of holes is named by where it is from, such as `mount.s1-0-2.thread`. */
+  name: string;
+  state: 'ready' | 'differs' | 'check' | 'open';
+  offers: FileOffer[];
+  /** The hole a screw is asked for, while its size alone does not say which. */
+  hole_mm?: number;
+}
+
+/** One side a component could be mounted by, as measured in its STEP file: what tells the sides apart. */
+export interface MeasuredSide {
+  shaft?: { side: 'mount' | 'away' };
+  /** It has a shaft beside the line a spec can have one on. */
+  shaft_aside?: boolean;
+  holes: { count?: number; spacing_x_mm?: number; spacing_y_mm?: number }[];
+  /** Holes that lie in no pattern a spec can have. */
+  odd_holes?: number;
+}
+
+/** The slice of the maker's files of the component that is being added (F-403). The files stay where the user has them (F-709). */
+export interface ComponentFilesView {
+  /** The form of a new component is open and takes files. */
+  open: boolean;
+  /** The user holds files over the window. */
+  over: boolean;
+  step_file: {
+    name: string;
+    state: 'reading' | 'read' | 'failed';
+    error: Failure | null;
+    /** The likeliest first. */
+    sides: MeasuredSide[];
+    /** Which of them the fields are measured from. */
+    side: number;
+  } | null;
+  datasheet: {
+    name: string;
+    /** `closed`: it cannot be opened. `waiting`: for the user to have it read. */
+    state: 'opening' | 'closed' | 'waiting' | 'reading' | 'read' | 'stopped' | 'limit' | 'failed';
+    error: Failure | null;
+    pages: number;
+    /** The model that reads it, or read it last. */
+    read_by: string | null;
+    /** How many values were found in it. */
+    found: number;
+    limit: ChatReached | null;
+  } | null;
+  /** The last file that could not be taken. */
+  refused: { name: string; error: Failure } | null;
+  fields: FileField[];
+  /** What the datasheet says and no field takes. */
+  loose: { fact: ComponentFact; holes?: number; value: number | string; place: DatasheetPlace }[];
+}
+
 /** What `components_save` answers: the component's id and the revision that shows it. */
 export interface ComponentSaved extends Applied {
   id: string;
@@ -3408,8 +3521,23 @@ export interface Commands {
   materials_add: { args: { from: string; name: string }; result: MaterialAdded };
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   materials_remove: { args: { id: string }; result: Applied };
-  /** Saves the user's spec of a component, or adds one with the id `null`; the core decides which values still cite a source (F-402). */
-  components_save: { args: { id: string | null; draft: ComponentDraft }; result: ComponentSaved };
+  /**
+   * Saves the user's spec of a component, or adds one with the id `null`; the core decides which values still cite a
+   * source (F-402). `files_url` is where the files of a new component can be had, or empty (F-403).
+   */
+  components_save: { args: { id: string | null; draft: ComponentDraft; files_url?: string }; result: ComponentSaved };
+  /** The form of a new component opened, or closed: only an open one takes files, and a closed one forgets them (F-403). */
+  component_files_open: { args: { open: boolean }; result: Applied };
+  /** The system's file picker for a component's STEP file, its datasheet or both. The core reads them, and the slice says what they hold (F-403). */
+  component_files_pick: { args: { title: string; filter: string }; result: null };
+  /** Takes one of the files out of the form (F-403). */
+  component_files_remove: { args: { which: 'step_file' | 'datasheet' }; result: Applied };
+  /** The user says by which side of the STEP file's component it is mounted (F-403). */
+  component_files_side: { args: { side: number }; result: Applied };
+  /** Has the assistant read the datasheet: its pages go to the model (F-403). The values come with the slice. */
+  component_datasheet_read: { args: NoArgs; result: Applied };
+  /** Stops the assistant at the datasheet. What it found stays (F-309). */
+  component_datasheet_stop: { args: NoArgs; result: Applied };
   /** Removes the user's edit of a built-in component, or a component the user added (F-402). */
   components_remove: { args: { id: string }; result: Applied };
   /** The installed slicers and their printer presets; it changes nothing (F-500). */
@@ -3513,6 +3641,15 @@ export type ChangeCommand =
   | 'slicing_again'
   | 'filament_price_set'
   | 'problem_dismiss';
+
+/** The commands on the files of the component that is being added (F-403). */
+export type ComponentFileCommand =
+  | 'component_files_open'
+  | 'component_files_pick'
+  | 'component_files_remove'
+  | 'component_files_side'
+  | 'component_datasheet_read'
+  | 'component_datasheet_stop';
 
 export type CommandName = keyof Commands;
 

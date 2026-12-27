@@ -604,6 +604,8 @@ Each result names what it assumes and how exact it is (F-608). None of the four 
 
 A view of its own that takes almost the whole window (F-400, F-402). On the left stands the list by category, with a search. Beside it the picked component shows to be read: a large drawing with its main sizes, the sizes in words, what the user still has to measure, and where the values come from. The form with every value opens only when the user edits a component or adds one. One click puts the component into a part.
 
+A new component can be filled in from its maker's files (F-403). The user drops a STEP file, a datasheet or both on the form. The app measures the STEP file on this computer. A model reads the datasheet once the user clicks, and the app says before where its pages go. Each value shows whether it was measured or on which page it stands. Where the files differ, or a value was read from a picture, the field stays marked until the user picks. Nothing is in the library before the user saves, and the app does not keep the files (F-709).
+
 ### Settings
 
 The open project, with its name, its scale, what it is made for, the fit table that is pinned with it, what it remembers, and the export resolution (F-702). For the app: general, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log.

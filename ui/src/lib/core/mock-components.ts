@@ -4,6 +4,7 @@
 // The rest mirrors crates/acw-app/src/components.rs and the edit rule of
 // crates/acw-rules/src/component/edit.rs, so the UI can be tried and tested
 // without the app. It knows a few of the core's rules, enough to refuse.
+import { citedGroups } from '../component-files';
 import BUILT_IN_VIEW from './mock-components.json';
 import { newId, same } from './mock-materials';
 import type {
@@ -14,6 +15,7 @@ import type {
   ComponentsView,
   ComponentView,
   Failure,
+  FileField,
   FeatureView,
   PartView,
   Provenance,
@@ -65,6 +67,18 @@ function edited(id: string, from: ComponentSpec[], draft: ComponentDraft): Compo
   if (draft.price) spec.price = draft.price;
   if (Object.keys(sources).length > 0) spec.sources = sources;
   return spec;
+}
+
+/** Has each group of `spec` name the maker's files whose values are all theirs. */
+function cite(spec: ComponentSpec, fields: readonly FileField[], url: string): void {
+  for (const [name, keys] of Object.entries(citedGroups(spec, fields))) {
+    spec[name as ComponentSize]!.cite = keys;
+    for (const key of keys) {
+      const page = key.replace('datasheet-p', '');
+      const title = page === key ? "The maker's 3D model (STEP)" : `The maker's datasheet, page ${page}`;
+      spec.sources = { ...spec.sources, [key]: { title, url, checked: '2026-12-27' } };
+    }
+  }
 }
 
 function unmeasured(spec: ComponentSpec): Unmeasured[] {
@@ -125,8 +139,12 @@ export class MockComponents {
     return structuredClone({ components: this.entries(), editable: this.closed === null, error: this.closed });
   }
 
-  /** Saves the user's spec of `id`, or adds one without an id; answers its id, or why not. */
-  save(id: string | null, draft: ComponentDraft): string | Failure {
+  /**
+   * Saves the user's spec of `id`, or adds one without an id; answers its
+   * id, or why not. A new one names the maker's files that filled in
+   * `fields` as its source, with `url` (F-403).
+   */
+  save(id: string | null, draft: ComponentDraft, fields: readonly FileField[] = [], url = ''): string | Failure {
     if (this.closed) return this.unavailable(this.closed);
     const entries = this.entries();
     const entry = entries.find((e) => e.id === id);
@@ -135,6 +153,7 @@ export class MockComponents {
     const at = id ?? newId(titleOf(draft), (taken) => entries.some((e) => e.id === taken), 'component');
     const from = [entry?.spec, builtIn].filter((s): s is ComponentSpec => !!s);
     const spec = edited(at, from, structuredClone(draft));
+    if (id === null) cite(spec, fields, url);
     const bad = invalid(spec);
     if (bad) return { code: 'component_invalid', detail: `component ${at}: ${bad}` };
     if (builtIn && same(builtIn, spec)) {

@@ -3,6 +3,7 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
+  Applied,
   BuildPlatesView,
   Analysis,
   BuildPictures,
@@ -43,6 +44,8 @@ import type {
   LastRunView,
   Limits,
   ComponentDraft,
+  ComponentFileCommand,
+  ComponentFilesView,
   ComponentsView,
   DecisionView,
   MaterialsView,
@@ -226,6 +229,8 @@ export class CoreState {
   }
   /** The component library (F-400, F-402): the core's components slice. */
   components = $state<ComponentsView>({ components: [], editable: false, error: null });
+  /** The maker's files of the component that is being added (F-403): the core's component_files slice. */
+  componentFiles = $state<ComponentFilesView>({ open: false, over: false, step_file: null, datasheet: null, refused: null, fields: [], loose: [] });
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
@@ -309,6 +314,8 @@ export class CoreState {
   private told = 0;
   /** What the window asked the core to keep of the panels, one after another. */
   private keeping: Promise<unknown> = Promise.resolve();
+  /** The commands that open and close the form that takes a component's files, one after another. */
+  private filing: Promise<unknown> = Promise.resolve();
   /** Commands waiting for the patch of their change. */
   private waiting: { revision: number; arrived: () => void }[] = [];
 
@@ -460,6 +467,7 @@ export class CoreState {
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.materials !== undefined) this.materials = set.materials;
     if (set.components !== undefined) this.components = set.components;
+    if (set.component_files !== undefined) this.componentFiles = set.component_files;
     if (set.printers !== undefined) this.printers = set.printers;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
@@ -1183,14 +1191,38 @@ export class CoreState {
     return this.run('materials_remove', { id });
   }
 
-  /** Saves the user's spec of the component `id`, or adds one without an id (F-402). Resolves to its id, or `null`. */
-  async saveComponent(id: string | null, draft: ComponentDraft): Promise<string | null> {
+  /**
+   * Saves the user's spec of the component `id`, or adds one without an id
+   * (F-402). `filesUrl` is where a new one's files are from, or empty
+   * (F-403). Resolves to its id, or `null`.
+   */
+  async saveComponent(id: string | null, draft: ComponentDraft, filesUrl = ''): Promise<string | null> {
     this.changingComponent = true;
     try {
-      return (await this.change('components_save', { id, draft }))?.id ?? null;
+      return (await this.change('components_save', { id, draft, ...(filesUrl ? { files_url: filesUrl } : {}) }))?.id ?? null;
     } finally {
       this.changingComponent = false;
     }
+  }
+
+  /**
+   * Tells the core that the form of a new component opened or closed: an
+   * open one takes the files the user drops on the window (F-403). It skips
+   * the queue, where a rebuild may hold up what the user does next, and
+   * keeps an order of its own.
+   */
+  openComponentFiles(open: boolean): void {
+    this.filing = this.filing.then(() => this.fileCommand('component_files_open', { open }));
+  }
+
+  /**
+   * Sends what the user does with the files of a new component (F-403), and
+   * answers why the core refused it. What comes of it is in the slice. None
+   * of it touches the project, so it skips the queue too.
+   */
+  async fileCommand<C extends ComponentFileCommand>(command: C, args?: Commands[C]['args']): Promise<Failure | null> {
+    const answer = await this.answered<Applied | null>(this.core.invoke(command, args));
+    return answer !== null && 'code' in answer ? answer : null;
   }
 
   /** Removes the user's edit of a built-in component, or a component the user added (F-402). */

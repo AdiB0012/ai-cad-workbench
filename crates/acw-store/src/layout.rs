@@ -52,6 +52,9 @@ pub const EXPORT_CACHE: &str = "export";
 /// Inside `.cache/`: files the user picked and has not brought in yet, named
 /// as in `references/` (F-700).
 pub const IMPORT_CACHE: &str = "import";
+/// Inside the `.cache/` of the app's own cache folder: the pages of a
+/// datasheet as pictures, until the core has read them (F-403).
+pub const PAGE_CACHE: &str = "page";
 /// Inside `.acw/`: copies of files taken before a migration rewrote them.
 pub const BACKUP: &str = "backup";
 
