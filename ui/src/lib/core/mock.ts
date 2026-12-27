@@ -1027,7 +1027,7 @@ function recordTestPiece(args: Record<string, unknown>, model: Model, context: E
     records.push({ record, part, features, version: made.result.measure.version, target: made.result.measure.target });
   }
   const affected = [...new Set(trial.tried.map((one) => one.part))];
-  return { model: now, result: { ok: true, measure: { records }, warnings: [], affected, moves: [], error: null } };
+  return { model: now, result: { ok: true, measure: { records }, warnings: [], affected, rebuilt: [], moves: [], error: null } };
 }
 
 /** `report_fit` (F-904): what the user says of a print's holes, seats and joints. */
@@ -4875,7 +4875,7 @@ export function createMockCore(
   function exportTestPiece({ open: opens = false, ...choice }: TestPieceChoice & { open?: boolean }): Promise<EditResult> {
     const tool = 'export_test_piece';
     const piece = testPiece(choice);
-    if (piece.error) return Promise.resolve({ ok: false, measure: {}, warnings: [], affected: [], moves: [], error: piece.error });
+    if (piece.error) return Promise.resolve({ ok: false, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error: piece.error });
     const opened = opens ? slicer.open() : null;
     const by = opened && 'slicer' in opened ? opened.slicer : null;
     const version = mockHandle(JSON.stringify(piece.tries)).slice(0, 8);
@@ -4896,7 +4896,7 @@ export function createMockCore(
     const parts = piece.blocks.map(({ part, feature }) => ({ part, features: feature === null ? [] : [feature] }));
     timeline.exported({ kind: 'export', tool, format: null, file: measure.file, slicer: by, at: RECORDED_AT, parts });
     publish();
-    return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), moves: [], error: null });
+    return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), rebuilt: [], moves: [], error: null });
   }
 
   /** `export_plate` (F-511): the plate's 3MF, opened in the slicer when asked. */

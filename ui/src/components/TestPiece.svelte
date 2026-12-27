@@ -196,7 +196,7 @@
       {#if choices.length === 0}
         <p class="empty">{t('testPiece.whyNone')}</p>
       {:else if piece?.error}
-        <EditResultLine result={{ ok: false, measure: {}, warnings: [], affected: [], moves: [], error: piece.error }} />
+        <EditResultLine result={{ ok: false, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error: piece.error }} />
       {:else if piece}
         <div class="blocks">
           {#each piece.blocks as block (sideKey({ part: block.part, feature: block.feature ?? '' }))}
