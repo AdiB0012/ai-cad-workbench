@@ -122,6 +122,11 @@ pub struct AssemblyOrder {
     /// How it comes apart. To put it together is the same backwards. Complete
     /// only without a finding.
     pub steps: Vec<OrderStep>,
+    /// How many screws, heat inserts and parts were looked at, at every
+    /// place. A hole whose screw nobody drew is not among them.
+    pub screw_count: usize,
+    pub insert_count: usize,
+    pub part_count: usize,
     pub not_looked_at: Vec<NotCompared>,
     /// The parts it was told not to wait for that have no rebuild. The caller
     /// knows why.
@@ -697,7 +702,7 @@ impl<'a> Look<'a> {
         places
     }
 
-    /// The boxes of everything at the place `p`, or of its bodies alone.
+    /// The boxes of everything at the place `p`.
     fn boxes(&self, p: usize) -> Vec<Corners> {
         let pose = &self.standing[p].pose;
         let things = self.taken[p].things.iter();
@@ -866,9 +871,16 @@ impl<'a> Look<'a> {
                 way: self.ways[*way],
             },
         });
+        let count = |kind: Kind| {
+            let things = self.taken.iter().flat_map(|one| &one.things);
+            things.filter(|thing| thing.kind == kind).count()
+        };
         AssemblyOrder {
             findings: findings.collect(),
             steps: steps.collect(),
+            screw_count: count(Kind::Screw),
+            insert_count: count(Kind::Insert),
+            part_count: self.standing.len(),
             ..AssemblyOrder::default()
         }
     }
