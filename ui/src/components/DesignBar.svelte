@@ -56,13 +56,16 @@
     color: inherit;
   }
   /* A narrow view keeps the names, as the mockup shows them. The German ones
-     are longer: they stand closer, so that the window's first size has them in one row. */
+     are longer: they are smaller and stand closer, so that the window's first
+     size has them in one row, whatever font the system brings. */
   .bar:lang(de) :global(.tb) {
-    padding: 5px 3px;
+    padding: 5px 4px;
+    font-size: 12px;
   }
-  @container (min-width: 865px) {
+  @container (min-width: 880px) {
     .bar:lang(de) :global(.tb) {
       padding: 5px;
+      font-size: inherit;
     }
   }
   @container (min-width: 940px) {

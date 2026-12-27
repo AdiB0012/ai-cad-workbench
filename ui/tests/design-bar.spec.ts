@@ -601,5 +601,8 @@ test('the bar needs a project with a part, and fits the window in both languages
   await page.keyboard.press('3');
   await expect(page.locator('[data-action="viewport.views"]')).toHaveText('Ansicht: Rechts');
   await oneRow('Konstruktionswerkzeuge');
+  // The font is the system's, and DejaVu Sans is the widest one it may be.
+  await page.evaluate(() => document.body.style.setProperty('font-family', "'DejaVu Sans'"));
+  await oneRow('Konstruktionswerkzeuge');
   expect(errors).toEqual([]);
 });
