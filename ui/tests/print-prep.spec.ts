@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { expectReason, open, paletteActions } from './app';
 
 // Print prep (spec section 7, "Modes"; F-506, F-801, F-802, F-903 to F-906):
 // the list of parts by what they need, one part on the plate it prints on,
@@ -228,9 +228,9 @@ test('a hole clicked on the plate is found in the fit report (F-904)', async ({ 
 test('what cannot run is grey and says why, and an empty plate says so', async ({ page }) => {
   const { errors } = await openPrep(page, 'turned');
   await expect(tool(page, 'Split')).toBeDisabled();
-  await expect(tool(page, 'Split')).toHaveAttribute('title', 'Parts cannot be split for the printer yet.');
+  await expectReason(tool(page, 'Split'), 'Parts cannot be split for the printer yet.');
   await expect(tool(page, 'Report fit')).toBeDisabled();
-  await expect(tool(page, 'Report fit')).toHaveAttribute('title', 'Print the part and mark it as printed first.');
+  await expectReason(tool(page, 'Report fit'), 'Print the part and mark it as printed first.');
 
   // The face it lay on is gone (F-106): the plate is empty until it lies another way.
   await pick(page, 'motor_mount');
@@ -249,7 +249,7 @@ test('what cannot run is grey and says why, and an empty plate says so', async (
   await expect(canvas(page)).not.toHaveAttribute('data-plate');
   await expect(card(page)).toContainText('No target yet');
   await expect(tool(page, 'Plate')).toBeDisabled();
-  await expect(tool(page, 'Plate')).toHaveAttribute('title', 'The parts are made for no printer yet.');
+  await expectReason(tool(page, 'Plate'), 'The parts are made for no printer yet.');
   await offPlate(page).getByRole('button', { name: 'Change…' }).click();
   await expect(page.getByRole('dialog', { name: 'What Motor mount is made for' })).toBeVisible();
   expect(errors).toEqual([]);
@@ -452,11 +452,7 @@ test('the project tree is folded below the list, and every button is in the pale
   for (const id of ['prep.orient', 'prep.report', 'print.record.mount', 'export.slicer.mount', 'prep.part.lid', 'prep.showFit']) {
     expect(shown).toContain(id);
   }
-  await page.keyboard.press('Control+K');
-  const listed = await page
-    .getByRole('dialog', { name: 'Command palette' })
-    .getByRole('option')
-    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
+  const listed = await paletteActions(page);
   // The search field opens the palette itself; the others have another entry in it that does the same.
   const twins = new Set(['palette.toggle', 'language.toggle', 'prep.target', 'prep.coupon', 'prep.showAssistant']);
   // "Why?" of a check that passes is left out too (F-208): a car of thirty parts has hundreds.

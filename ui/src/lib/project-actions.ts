@@ -108,6 +108,7 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
       params: openParams,
       // A second click while the first writes the file would open it twice.
       enabled: () => state.exporting === null,
+      why: () => (state.exporting === null ? null : 'bar.exporting'),
       run: open,
     }),
     // The row offers it when no slicer opened the file: the pick, then the part in it.

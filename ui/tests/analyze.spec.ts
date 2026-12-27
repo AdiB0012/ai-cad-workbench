@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { open } from './app';
+import { expectReason, open } from './app';
 
 // Analyze mode (spec section 7, "Modes"; F-600, F-608): the mass, the centre
 // of mass, the overhang map and Compare, each for one part and for a
@@ -346,7 +346,7 @@ test('a change that waits shows before and after, side by side, until it is deci
 test('Strength is greyed out and says why, and the palette has every tool', async ({ page }) => {
   await openProject(page);
   await expect(tool(page, 'Strength')).toBeDisabled();
-  await expect(tool(page, 'Strength')).toHaveAttribute('title', 'The app cannot work out yet how much load a part holds.');
+  await expectReason(tool(page, 'Strength'), 'The app cannot work out yet how much load a part holds.');
   await mode(page, 'Design').click();
   await expect(bar(page)).toHaveCount(0);
   await page.keyboard.press('Control+k');

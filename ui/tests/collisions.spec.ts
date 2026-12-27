@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, steps } from './app';
+import { expectReason, open, steps } from './app';
 
 // Which placed parts run into each other or come too near (F-112): the
 // Interference button of Assemble mode, the rows of the Checks tab, the
@@ -308,7 +308,7 @@ test('without a place there is nothing to compare, and the button says so', asyn
     await expect(project(page).locator('[data-place]')).toHaveCount(left - 1);
   }
   await expect(tool(page, 'Interference')).toBeDisabled();
-  await expect(tool(page, 'Interference')).toHaveAttribute('title', 'Place the parts on the skeleton first.');
+  await expectReason(tool(page, 'Interference'), 'Place the parts on the skeleton first.');
   await expect(rowOf(page, 'collisions')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
