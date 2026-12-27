@@ -543,7 +543,8 @@ fn a_gear_s_bore_names_who_set_what_it_follows_from() {
         "bore": { "diameter_mm": 5, "across_flat_mm": 4.5, "fit": "sliding" } });
     let set = |set: Value| json!({ "part": "spur", "id": "gear", "set": set });
     let about = |field: &str| json!({ "part": "spur", "feature": "gear", "field": field });
-    let flat = |mm: f64| json!({ "bore": { "diameter_mm": 5, "across_flat_mm": mm, "fit": "sliding" } });
+    let flat =
+        |mm: f64| json!({ "bore": { "diameter_mm": 5, "across_flat_mm": mm, "fit": "sliding" } });
 
     let dir = tempfile::tempdir().unwrap();
     let mut session = Session::open(dir.path(), "a", start(), false);
