@@ -686,7 +686,7 @@ export interface Slices {
   slicer: SlicerInUse;
   /** What each part takes to print, as the slicer works it out, and what filament costs (F-510). */
   slicing: SlicingView;
-  /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (NF-16). */
+  /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (F-121). */
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
   recent: RecentView;
@@ -884,7 +884,7 @@ export interface RebuildView {
   with_start: boolean;
 }
 
-/** A run of the app that did not end as it should (NF-16). */
+/** A run of the app that did not end as it should (F-121). */
 export interface LastRunView {
   /** When it started, as RFC 3339 in UTC. */
   started: string;
@@ -892,7 +892,7 @@ export interface LastRunView {
   crashed: boolean;
 }
 
-/** What only the window knows about itself, for a problem report (NF-16). */
+/** What only the window knows about itself, for a problem report (F-121). */
 export interface WindowInfo {
   language: string;
   width: number;
@@ -903,7 +903,7 @@ export interface WindowInfo {
   graphics: string;
 }
 
-/** A problem report before it is saved: the core saves exactly these texts (NF-16). */
+/** A problem report before it is saved: the core saves exactly these texts (F-121). */
 export interface ReportView {
   /** The report's texts, whole, by their path in the zip file. */
   files: { name: string; text: string }[];
@@ -3621,15 +3621,15 @@ export interface Commands {
   slicing_again: { args: NoArgs; result: Applied };
   /** Keeps what a kilogram of `material` costs, or nothing with `null`, and the currency of every price (`material_unknown`, `price_invalid`, F-510). */
   filament_price_set: { args: { material: string; per_kg: number | null; currency: string }; result: Applied };
-  /** Keeps an error of the window in the app's error log (NF-16). */
+  /** Keeps an error of the window in the app's error log (F-121). */
   problem_note: { args: { text: string }; result: null };
-  /** Makes a problem report and shows it: nothing is saved, and nothing is sent (NF-16). */
+  /** Makes a problem report and shows it: nothing is saved, and nothing is sent (F-121). */
   problem_report: { args: { window: WindowInfo }; result: ReportView };
-  /** Saves the report shown last as one zip file in the system's save dialog, with the project's files if the user wants them in it; `null` when the user cancels (NF-16). */
+  /** Saves the report shown last as one zip file in the system's save dialog, with the project's files if the user wants them in it; `null` when the user cancels (F-121). */
   problem_report_save: { args: { title: string; filter: string; project: boolean }; result: SavedReport | null };
   /** Shows the report saved last in the system's file manager. */
   problem_report_show: { args: NoArgs; result: null };
-  /** Closes the notice on how the last run ended (NF-16). */
+  /** Closes the notice on how the last run ended (F-121). */
   problem_dismiss: { args: NoArgs; result: Applied };
 }
 

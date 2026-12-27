@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Below an error message: the way to a problem report (NF-16). Its text
+  // Below an error message: the way to a problem report (F-121). Its text
   // stands in line with the message's, and quieter.
   import ActionButton from './ActionButton.svelte';
 </script>

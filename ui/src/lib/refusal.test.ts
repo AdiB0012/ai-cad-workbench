@@ -99,7 +99,7 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
   });
 });
 
-describe('which failures offer a problem report (NF-16)', () => {
+describe('which failures offer a problem report (F-121)', () => {
   it('leaves out what the app refuses, such as a message over the budget', () => {
     expect(broke('budget_reached')).toBe(false);
     expect(broke('edit_refused')).toBe(false);

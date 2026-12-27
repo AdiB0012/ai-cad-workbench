@@ -1,5 +1,5 @@
 // Which failures mean that something broke, so that a problem report helps
-// (NF-16). What the app refuses, such as a message when the month's budget
+// (F-121). What the app refuses, such as a message when the month's budget
 // is used up, says what to do instead, and nothing is broken (F-900).
 
 import type { ToolError } from './core/types';

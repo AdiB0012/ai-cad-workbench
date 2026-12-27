@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { CommandName } from '../src/lib/core/types';
+import { MockProblems } from '../src/lib/core/mock-problems';
+import type { CommandName, WindowInfo } from '../src/lib/core/types';
 import { open } from './app';
 
-// The problem report (NF-16): the user reads it, decides whether the project
+// The problem report (F-121): the user reads it, decides whether the project
 // comes along and saves one file. It is in Settings, on error messages and
 // on the note after a crash. The texts are made up by the mocked core;
 // crates/acw-app/tests/secrets.rs and problem_report.rs test the real ones.
@@ -37,15 +38,19 @@ test('Settings saves a report that the user reads first, and nothing leaves the 
 
   // The window tells what only it knows.
   await expect(text(page)).toContainText('window 1440 x 900 at scale 1, language en');
-  const [asked] = (await sent(page, 'problem_report')) as { window: { graphics: string } }[];
+  const [asked] = (await sent(page, 'problem_report')) as { window: WindowInfo }[];
   expect(asked?.window.graphics).toContain('SwiftShader');
-  // Every text of the file can be read; nothing is saved meanwhile.
-  await dialog(page).getByRole('tab', { name: 'Errors' }).click();
-  await expect(text(page)).toContainText('blends.py", line 118 in fillet');
-  await dialog(page).getByRole('tab', { name: 'Last tool calls' }).click();
-  await expect(text(page)).toContainText('add_fillet@1');
-  await dialog(page).getByRole('tab', { name: 'Geometry worker' }).click();
-  await expect(text(page)).toContainText('geometry worker 0.1.0 starts');
+  // Every text of the file is there to the last sign, also one that is
+  // longer than the dialog; nothing is saved meanwhile (AC-24).
+  const { files } = new MockProblems().report(asked!.window, null);
+  const tabs = ['Overview', 'Errors', 'Last tool calls', 'Geometry worker'];
+  await expect(dialog(page).getByRole('tab')).toHaveText(tabs);
+  expect(files).toHaveLength(tabs.length);
+  for (const [index, name] of tabs.entries()) {
+    await dialog(page).getByRole('tab', { name, exact: true }).click();
+    await expect(text(page)).toHaveAccessibleName(name);
+    expect(await text(page).locator('pre').textContent()).toBe(files[index]?.text);
+  }
   expect(await sent(page, 'problem_report_save')).toEqual([]);
   // No project is open, so there is none to add.
   await expect(dialog(page).getByRole('checkbox')).toHaveCount(0);
@@ -75,7 +80,11 @@ test('the project comes along only when the user wants it', async ({ page }) => 
   await expect(add).not.toBeChecked();
   await expect(dialog(page)).toContainText('6 files, 21 KB. Conversations, logs, exports, pictures and models stay out.');
   await add.check();
-  await expect(dialog(page).getByRole('list', { name: "The project's files" }).getByRole('listitem')).toHaveCount(6);
+  // Each file that comes along is named (AC-24).
+  const [asked] = (await sent(page, 'problem_report')) as { window: WindowInfo }[];
+  const { project: part } = new MockProblems().report(asked!.window, 'gearbox');
+  expect(part?.files).toHaveLength(6);
+  await expect(dialog(page).getByRole('list', { name: "The project's files" }).getByRole('listitem')).toHaveText(part!.files);
   await expect(dialog(page)).toContainText('Not in it: reference/side_view.png');
 
   // The user closes the system's dialog: no file, and no word of one.
