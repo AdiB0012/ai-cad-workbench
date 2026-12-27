@@ -1,7 +1,5 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 26, 2026
-
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
 ## 0. Document information
@@ -9,7 +7,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.44, draft |
+| Document | Pflichtenheft, a living document. `git log -p` on this file is its history |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,385 +16,6 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
-
-### Changes in version 0.44
-
-Version 0.44 says what the build plates of F-511 are (ACW-177). It changes no priority and no release: F-511 stays a Could requirement of R3, and the owner's ticket builds it now. An agent worded it from the ticket; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-511: one material per plate, the slicer's distance, what the user can move and lock, one file per plate, and one record for a whole plate. |
-| Data and file formats | `plates.json` and the new D-19: a build plate. |
-
-### Changes in version 0.43
-
-Version 0.43 says how the user brings in a STEP file, an STL file or an image, and what the project keeps of it (ACW-98). It changes no priority and no release: F-103, F-700, F-704 and F-709 stay requirements of R2, and the owner's ticket builds them now. An agent worded it from the ticket; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| Modeling and geometry | F-103: what the scale applies to, and that parameters, fits and components stay as they are. |
-| Import, export and build documents | F-700, F-704 and F-709: how a blueprint gets its size, what an import is good for, and when the app warns of a license. |
-| Data and file formats | `references/`, `references.lock`, `blueprints.json` and the new D-18: a file the user brought in. |
-| User interface | Section 7: the project tree lists the files, and the tool bar of Design brings one in. |
-
-### Changes in version 0.42
-
-Version 0.42 says that the section view shows solid cuts (ACW-152). It adds no requirement ID and changes no priority or release. An agent worded it from the ticket; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: the section view fills what it cuts, in a colour for each part and each kind of bought part. Its plane goes on a face or through an axis too, and can be dragged. The lines of a cut can be measured. |
-
-### Changes in version 0.41
-
-Version 0.41 says where the shopping list of F-706 and the prices of F-409 are (ACW-129). It adds no requirement ID and changes no priority or release: F-409 stays a requirement of R3, and the owner's ticket builds it with F-706. An agent worded it from the ticket; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7, "Layout": the shopping list is a tab of the bottom area. |
-| Data and file formats | `prices.json`: what the user noted about prices. |
-
-### Changes in version 0.40
-
-Version 0.40 says what the project's memory holds and that only the user fills it (ACW-132). It adds no requirement ID, and F-212 keeps its priority and its release. An agent worded it from the ticket; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| AI agent and tools | F-212: the assistant offers to remember a decision, the user's click keeps it, every session starts with the list, and a request that goes against it is asked about. |
-| Data and file formats | `decisions.json` and the new D-17: what the user decided for the whole project. |
-| User interface | Section 7: the project tree lists the decisions. |
-
-### Changes in version 0.39
-
-Version 0.39 says that a preview always shows what is new (ACW-220). A new part inside an older one did not show, and neither did a part that grew out of the picture. It adds no requirement ID and changes no release. An agent worded it from the ticket, which came from the checks on the owner's computer; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| AI agent and tools | F-205: what a preview adds or changes shows also inside another part and beyond the edge of the picture, and Reject brings the view back. |
-| Modeling | F-109: the view also keeps a part in the picture that a change makes larger. |
-
-### Changes in version 0.38
-
-Version 0.38 says that the app opens as the user left it, and that no key reloads it (ACW-214). It adds no requirement ID and changes no release. An agent worded it from the ticket, which came from the checks on the owner's computer; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7, "Layout": the app remembers the sizes of the panels and where its window was. |
-
-### Changes in version 0.37
-
-Version 0.37 describes the start page of a project, as the UI mockups draw it (ACW-131, F-901, AC-20). It adds no requirement ID and changes no release. An agent worded it from the ticket and the mockups; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7: a project has two tabs, Plan and Workspace, and one with a plan opens on Plan. "Project plan" says what the page shows. The status bar names the month's cost there. |
-
-### Changes in version 0.36
-
-Version 0.36 says what Analyze mode shows before the strength check is there (ACW-120). It adds no requirement ID and changes no release: F-608 stays a requirement of R3, and mass, centre of mass, the overhang map and Compare follow it already. An agent worded it from the ticket and the mockups; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7: new, "Analyze mode". The results stand beside the AI panel. |
-
-### Changes in version 0.35
-
-Version 0.35 says what the project plan of F-901 looks like and how it is used (ACW-130). It adds no requirement ID and changes no release. The start page that opens with it stays as it was. An agent worded it from the ticket and from F-901; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7: new, "Project plan". The header has a button for it. |
-| Data and file formats | `plan.json` and D-16: the plan holds no status of a part, which is derived (F-900). It holds which tasks the user ticked off. |
-
-### Changes in version 0.34
-
-Version 0.34 says what the exploded view does and what stands beside the assistant in Assemble mode (ACW-128). It adds no requirement ID, and the exploded view stays in R2. An agent worded it from the ticket and the mockups; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: a slider moves the parts of an assembly apart, each along the way it comes off. The model stays as it is. |
-| User interface | Section 7, "Modes": in Assemble mode an inspector stands beside the AI panel. |
-
-### Changes in version 0.33
-
-Version 0.33 says how the project panel stays readable with many parts (ACW-117). It adds no requirement ID. An agent worded it from the ticket and the mockups; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7: the project tree has sections that fold, one line per part with the details of the selected one only, and the bought parts of the whole project with how many there are. |
-
-### Changes in version 0.32
-
-Version 0.32 takes the component library out of the settings (ACW-199). The owner said on 2026-12-24 that the settings are far too small for it, or that it needs another structure. It adds no requirement ID. The large view and the button in the header are an agent's answer to that; the owner can change them.
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7: the component library has a view of its own, opened from the header, and is no longer among the settings. Search finds a component. |
-
-### Changes in version 0.31
-
-Version 0.31 gives parts and features names that read well (ACW-116). It adds no requirement ID. An agent worded it from the ticket; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| Data objects | D-03, D-04: a part and a feature have a name beside the id. |
-| User interface | Section 7: the project tree shows the names and changes them. Search finds a part and a feature by its name and its id. |
-
-### Changes in version 0.30
-
-Version 0.30 takes the kept solids out of the project folder (ACW-115). It adds no requirement ID. An agent chose this, since a project from somewhere else could otherwise bring solids that its features do not make; the owner can change it.
-
-| Area | Change |
-| --- | --- |
-| Project folder | `.cache/` holds meshes and renders. The solids kept for the next rebuild lie in the app's own cache folder. |
-
-### Changes in version 0.29
-
-Version 0.29 moves F-505, the fixes for what the print checks find, from R2 to R1 (ACW-108). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-505 back.
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-505 is R1. It also names a flat top for a hole and turning the part, and says that only a fix that helps and brings no new finding is offered. |
-
-### Changes in version 0.28
-
-Version 0.28 says what can be measured (ACW-109). It adds no requirement ID.
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: edges, holes and pins are measured as well as faces, and so are the distance between two axes and the gap between two parts where they stand. Each value can be copied. |
-
-### Changes in version 0.27
-
-Version 0.27 lets the view write on the model, as the UI mockups draw it (ACW-118). It adds no requirement ID.
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: a picked face or edge shows its name, a waiting change shows by how much each size grows or shrinks, and each open warning or failure shows a sign at its face. A click on the sign opens its row in the checks. One setting hides them all. |
-
-### Changes in version 0.26
-
-Version 0.26 moves F-206, the assistant's look at pictures of what it built, from R2 to R1 (ACW-110). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-206 back.
-
-| Area | Change |
-| --- | --- |
-| AI agent and tools | F-206 is R1. It also says that the pictures come before the assistant says that it is done, that they cannot turn a failed check into a pass, that the user sees the same ones, and that a setting turns the look off. |
-
-### Changes in version 0.25
-
-Version 0.25 describes the header and the status bar, as the UI mockups draw them (ACW-119). It adds no requirement ID.
-
-| Area | Change |
-| --- | --- |
-| User interface | New in section 7: what the header and the status bar show. The command palette also finds parts, features and parameters. Each reply of the assistant names its model. |
-
-### Changes in version 0.24
-
-Version 0.24 says when the view moves by itself (ACW-190). In the app, the first preview of a large part was cut off until the user fitted the view.
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: the view shows all of a new part, and of a project that opens, by itself. It stays where the user put it. |
-
-### Changes in version 0.23
-
-Version 0.23 makes the lines between smoothly joined faces lighter than sharp edges (ACW-195). The owner read them as flaws in a model.
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: the border between two faces that meet without a crease is drawn lighter than a sharp edge. A setting of the view draws it like a sharp edge or hides it. |
-
-### Changes in version 0.22
-
-Version 0.22 describes the list of recent projects (ACW-96). It adds no requirement ID. The specification had nothing on how the user gets back to a project; the list comes from the app review the owner asked for on 2026-12-23, and the owner can change or drop it.
-
-| Area | Change |
-| --- | --- |
-| User interface | Without an open project, the window shows the projects opened last. The project's name at the top opens the same list. The project plan of F-901 stays in R2. |
-
-### Changes in version 0.21
-
-Version 0.21 records the owner's decision of 2026-12-23 that the user may accept a warning of a print check (ACW-101). Only warnings: a failure still blocks the part.
-
-| Area | Change |
-| --- | --- |
-| Workflow, part lifecycle and print feedback | F-900: an accepted warning no longer holds the part. It counts for that finding on that target alone, and only the user can accept it. The table says so for Checked. |
-
-### Changes in version 0.20
-
-Version 0.20 moves F-905, the reprint list, from R2 to R1 (ACW-102). It is part of Print prep mode, which the owner asked to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-905 back.
-
-| Area | Change |
-| --- | --- |
-| Workflow, part lifecycle and print feedback | F-905 is R1. The edit named is the first one after the print that changed the part. |
-
-### Changes in version 0.19
-
-Version 0.19 moves the other print checks of F-504 from R2 to R1 (ACW-100): horizontal holes, bridges, floating islands, trapped volumes and sharp inside corners. The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put these back.
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-504 is R1 as a whole. It also says which checks warn, which one fails and that a sharp corner is a note. |
-
-### Changes in version 0.18
-
-Version 0.18 records the owner's decision on the app's license (ACW-19, ACW-181).
-
-| Area | Change |
-| --- | --- |
-| Open decisions | The app is under Apache 2.0 with the Commons Clause, in place of Apache 2.0 alone. Everyone may use, change and share it; nobody else may sell it. |
-
-### Changes in version 0.17
-
-Version 0.17 moves F-506, how a part lies on the plate, from R2 to R1 (ACW-88). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-506 back.
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-506 is R1. It also says that the user picks the way a part lies, by a score or by a face, and that the checks and the file for the slicer use it. |
-
-### Changes in version 0.16
-
-Version 0.16 lets the user pick how the pieces of a split part are joined (ACW-112, at the owner's request of 2026-12-23).
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-507: twelve kinds of joint in place of four, picked from pictures. The app says which fit the cut, how strong each is, whether it comes apart and what it needs, and recommends one. |
-
-### Changes in version 0.15
-
-Version 0.15 adds two things to the viewport: standard views, and hiding parts (ACW-89).
-
-| Area | Change |
-| --- | --- |
-| Modeling | F-109: seven standard views from a menu and from keys. A part can be hidden, or shown alone. What is hidden belongs to the window, not to the model. |
-
-### Changes in version 0.14
-
-Version 0.14 records the owner's decision on the slicer handoff (ACW-58): the file stays a standard 3MF.
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-509: the 3MF places the part on its target's plate and records the target and the suggested settings. The user picks the printer, filament and print settings in the slicer, as the app shows them, since slicers apply those only from their own project files. A Bambu Studio project file was the other choice; it could break when Bambu Lab changes the format. |
-
-### Changes in version 0.13
-
-Version 0.13 records two owner decisions: a bearing seat follows published practice for a metal bearing in a printed part (ACW-56), and the owner's printer is a P1S.
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | Section 4.5: a bearing seat is the outer diameter plus the measured hole shrink, less a press interference from published practice. The press value is measured between printed parts, and a printed peg comes out larger than designed while a metal bearing does not. |
-| Assumptions, open decisions | The printer is a P1S. Whether an AMS is attached is still open. |
-
-### Changes in version 0.12
-
-Version 0.12 records the owner's decision that Claude on the user's plan calls the app's tools through the app's MCP server (ACW-83).
-
-| Area | Change |
-| --- | --- |
-| AI gateway | F-313: Claude on the user's plan calls the app's tools, under the same rules as with an API key. F-310: the part it needs, the MCP server for the Claude Code the app starts itself, moves from R3 to R1. Outside MCP clients stay in R3, with AC-10. |
-| Phases | Section 9: R1 includes the MCP server for the app's own Claude Code; R3 opens it to outside clients. |
-| Open decisions | How the app's tools reach Claude on the user's plan is decided and leaves section 11. |
-
-### Changes in version 0.11
-
-Version 0.11 records the owner's decision that a fit table also holds the hole shrink (ACW-54).
-
-| Area | Change |
-| --- | --- |
-| Manufacturing intelligence | F-501: calibration stores the hole shrink with the press, sliding and loose clearances. The fit-test coupon measures it with a steel pin. Heat-insert holes use it, as section 4.5 says. |
-| Glossary | Fit table: four values in mm per side. New entry: hole shrink. |
-
-### Changes in version 0.10
-
-Version 0.10 makes the material entity hold what F-502 asks for, and records the owner's decision on values no maker publishes (ACW-55).
-
-| Area | Change |
-| --- | --- |
-| Product data | D-08: a material holds its shrinkage too, as F-502 lists it. Shrinkage and the heat limit ship only where the maker publishes them; the user can add them. |
-
-### Changes in version 0.9
-
-Version 0.9 records the owner's request for panels the user can resize (ACW-37).
-
-| Area | Change |
-| --- | --- |
-| User interface | Section 7: the user resizes the side panels and the bottom panel by dragging their edge. |
-
-### Changes in version 0.8
-
-Version 0.8 records the owner's decision to use his own Claude plan in the app, through Claude Code, and his request for a simpler way to switch models (ACW-80).
-
-| Area | Change |
-| --- | --- |
-| AI gateway | F-313: Claude on the user's own Claude plan, through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Until the app's tools reach Claude Code, it only chats. Should, R1. |
-| Outside software and interfaces | Claude Code, detected on the machine and run as a separate program. |
-| User interface | Section 7: a small model menu above the button beside Send switches the model and where it runs (key interaction 10). The AI provider settings have one card for each way to reach a model. |
-| Open decisions | Whether release builds offer Claude on the user's plan, and how the app's tools reach it. |
-| Effort | The app has 117 functional requirements, 47 of them in R1. The effort estimate stays as it is until it is redone at the R1 gate. |
-
-### Changes in version 0.7
-
-Version 0.7 records the owner's decision to add a right-click menu, usable by hand and by the AI, to R1 (ACW-79).
-
-| Area | Change |
-| --- | --- |
-| Objectives | Editing by hand next to the chat includes the right-click menu: adding, editing, suppressing and deleting features. |
-| Modeling | F-120: a right-click on a face, an edge, a feature or a part opens a menu of the actions that apply to it. Features can be added, edited, suppressed and deleted by hand from it. Each entry that changes the model is a registry tool the AI can call too (F-902). Must, R1. |
-| User interface | Section 7 gains the right-click menu as key interaction 9. |
-| Acceptance | AC-23: features made from the menu match the same tool called by the AI, and the menu offers no tool a model may not call. |
-| Effort | The app has 116 functional requirements, 46 of them in R1. The effort estimate stays as it is until it is redone at the R1 gate. |
-
-### Changes in version 0.6
-
-Version 0.6 records the owner's request to move the theme switch into the settings.
-
-| Area | Change |
-| --- | --- |
-| User interface | The settings gain a general section, first in the list, with the theme and the language. The header has no theme switch; the status bar keeps a language switch (section 7, NF-19, ACW-73). |
-
-### Changes in version 0.5
-
-Version 0.5 records the owner's go-ahead for the UI.
-
-| Area | Change |
-| --- | --- |
-| Open decisions | The UI technology is decided: Tauri with a web viewport (Three.js), built after the UI mockups (ACW-19, section 11). |
-
-### Changes in version 0.4
-
-Version 0.4 follows a review of the UI mockups.
-
-| Area | Change |
-| --- | --- |
-| User interface | A mode also changes what the side panels show. The project tree with lifecycle status and the AI panel stay in every mode (section 7). |
-
-### Changes in version 0.3
-
-Version 0.3 fixes what a check of the repository against this document and the architecture found.
-
-| Area | Change |
-| --- | --- |
-| Consistency | F-210 limits script files to a temp folder, as NF-11 does. |
-| Product data | The project folder adds `targets.lock` and `.acw/`, following architecture version 0.2. |
-| R0 | The spike also decides the Python runtime and its lock tool. |
-| Wording | Section 4 no longer calls priority and release dropdowns; that held only for the review copy of this document. |
-
-### Changes in version 0.2
-
-Version 0.2 follows a review of version 0.1 from the user's side: a first session, a change that fails, a print that does not fit, and a build that runs over months.
-
-| Area | Change |
-| --- | --- |
-| Workflows | New section 4.9 and a workflow table in section 2: one part lifecycle, one command path, a project plan, print records and fit feedback. |
-| Assemblies | Parts meet through a shared skeleton and named interfaces (F-117 to F-119). |
-| Recovery | A failed change always comes with offered fixes and a way back (F-214). |
-| Mechanism knowledge | Gear mesh, vehicle layout and steering geometry move into tools and reference layouts (F-410 to F-413). |
-| First run | Default fit tables let the first part come before the calibration print (F-501, NF-18). |
-| Library content | A starter library covers the reference project (F-414). |
-| Release cut | R1 is the single-part loop. Moved to R2: F-103, F-206, F-700, F-803. Moved to R3: F-116, F-210, F-211, F-301, F-303, F-308, F-310, F-808, F-809, F-811. |
-| Effort | Section 9 has a new estimate, and it is redone at every gate from logged hours. |
-| Contradictions fixed | Bill of materials, drawings, assembly instructions, MCP server and camera carry the same release everywhere. |
-| Still open | The tool catalogue and the feature-graph schema are written in R0 (section 5). |
 
 ## 1. Objectives
 
@@ -1044,7 +663,7 @@ At 10–15 hours a week, with Claude writing most of the code, the first part th
 
 *Diagram: A printable F1 chassis lands after R2, about 12–17 months in (roadmap · 4 phases, 4 gates)*
 
-Each phase ends at a gate, and the next phase starts only when the gate's criteria pass (section 10). At 12.5 hours a week, R0 to R3 is roughly 890–1,310 hours (estimate).
+Each phase ends at a gate, and the next phase starts only when the gate's criteria pass (section 10). Windows is checked first: the Linux checks, such as the viewport, NF-01 and AC-06, wait until the owner has a Linux machine (ACW-30, ACW-45). At 12.5 hours a week, R0 to R3 is roughly 890–1,310 hours (estimate).
 
 | Phase | Outcome at the gate | Functional requirements | Effort (estimate) | Gate reached (estimate) |
 | --- | --- | --- | --- | --- |
@@ -1055,7 +674,7 @@ Each phase ends at a gate, and the next phase starts only when the gate's criter
 
 ### Basis of the estimate
 
-Version 0.1 placed 80 requirements before the end of R2, at about five months or roughly 270 hours. That is under 4 hours per requirement. Version 0.2 places 85 requirements before the end of R2 in 640–910 hours including the spike, about 7.5–11 hours each. R2 holds the hardest work: assemblies, references between parts, splitting with joints and the component library.
+Version 0.1 of this document placed 80 requirements before the end of R2, at about five months or roughly 270 hours. That is under 4 hours per requirement. Version 0.2 places 85 requirements before the end of R2 in 640–910 hours including the spike, about 7.5–11 hours each. R2 holds the hardest work: assemblies, references between parts, splitting with joints and the component library.
 
 The figures are still estimates. Hours are logged per phase. After R0 and after every gate, the remaining phases are estimated again from the hours actually spent. If time runs short, Should and Could items move to the next release together with their acceptance criteria. Must items do not move.
 
@@ -1180,7 +799,7 @@ All except the product name should be settled during the R0 spike.
 | Target hardware for local models | 16–24 GB VRAM class | Sets the bar for AC-02 |
 | 2D constraint solver for the sketch editor (F-108) | planegcs from FreeCAD | Comes from FreeCAD under LGPL; no solver is written in-house, and GPL code is never linked (NF-25) |
 | Reference layout for the F1 car (F-413) | Rear-motor pan car with a direct-drive rear axle | Fewest drivetrain parts for a first build; common in RC Formula cars |
-| Release cut of version 0.2 | R1 is the single-part loop; the moved items are listed in section 0 | Keeps every gate reachable. The owner can move items back in the tables |
+| Release cut | R1 is the single-part loop; the tables in sections 4 and 6 give each requirement its release | Keeps every gate reachable. The owner can move items back in the tables |
 | First UI language | English first, German translation files from day one | Most CAD terms and model training data are English |
 | Claude on the user's plan in release builds (F-313) | Only for the owner's own use; the API key stays the default for anyone else | AD-22 covers the owner's own use. Offering it to other people needs Anthropic's terms checked first |
 | Product name | Open | Needed before the first public release |

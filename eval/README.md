@@ -12,7 +12,7 @@ No model sees any of these files. Only the user's messages reach it.
 
 ## Run it
 
-The runner needs the geometry worker's Python: `ACW_PYTHON`, or the one in `target/python-runtime` (`memory.md`, "Session notes").
+The runner needs the geometry worker's Python: `ACW_PYTHON`, or the one in `target/python-runtime` (the run-tests skill, `.claude/skills/run-tests/SKILL.md`).
 
 ```bash
 cargo run -p acw-eval -- list

@@ -1,9 +1,13 @@
 ---
 paths:
-  - "crates/**/*"
-  - "workers/**/*"
-  - "schemas/**/*"
-  - "eval/**/*"
+  - "crates/acw-tools/**"
+  - "crates/acw-core/**"
+  - "crates/acw-agent/**"
+  - "crates/acw-gateway/**"
+  - "crates/acw-mcp/**"
+  - "workers/**"
+  - "schemas/**"
+  - "eval/**"
   - "docs/appendix-a-tools.md"
 ---
 
