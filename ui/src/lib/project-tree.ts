@@ -7,7 +7,7 @@ import { TREE_SECTIONS } from './core/types';
 import type { CoreState } from './core-state.svelte';
 import { boughtKey, boughtName, boughtWhere } from './gist';
 import { t, type MessageKey } from './i18n/index.svelte';
-import type { View } from './view.svelte';
+import { ABOVE_THE_TREE, type View } from './view.svelte';
 
 /** The part that is open in the project tree: the one last in view, else the first. */
 export function openedPart(core: CoreState, view: View): PartView | null {
@@ -71,21 +71,21 @@ export function sectionTitle(section: TreeSection): string {
  * comes into view.
  */
 export function registerTreeActions(actions: Actions, core: CoreState, view: View): void {
-  // Assemble mode lists the bought parts above the tree it folds away.
   const inSight = (section: TreeSection) =>
-    view.shows('project') === 'open' && (!view.treeFolded || (view.mode === 'assemble' && section === 'components'));
+    view.shows('project') === 'open' && (!view.treeFolded || (view.mode === 'assemble' && ABOVE_THE_TREE.includes(section)));
   for (const section of TREE_SECTIONS) {
     actions.register({
       id: `tree.section.${section}`,
       label: () => 'tree.fold',
       params: () => ({ section: sectionTitle(section) }),
       // Print prep has the prints beside the assistant. A project without
-      // imported files has no list of them, and one that started empty no layout.
+      // imported files has no list of them, and one that started empty no
+      // layout, which shows where the parts are made and put together.
       enabled: () =>
         core.project !== null &&
         (section !== 'prints' || view.mode !== 'print') &&
         (section !== 'imports' || core.imports.files.length > 0) &&
-        (section !== 'layout' || core.layout !== null),
+        (section !== 'layout' || (core.layout !== null && (view.mode === 'design' || view.mode === 'assemble'))),
       run: () => (view.closed.has(section) || !inSight(section) ? view.showTree(section) : view.fold(section, true)),
     });
   }

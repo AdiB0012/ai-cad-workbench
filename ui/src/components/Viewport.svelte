@@ -1147,6 +1147,8 @@
       shownFolder = project;
       if (opens) framing.open();
       const held = opens ? [] : heldBy(current);
+      // A component that is put in a place on the skeleton: the user looks at the whole there.
+      const placed = mode === 'assemble' ? core.parts.filter((part) => part.bought && core.places.some((place) => place.place === part.id)).map((part) => part.id) : [];
       current.setPlate(plate);
       // A piece that was dropped is drawn where the core put it from here on.
       if (drag === null) current.setDragged(NONE, null);
@@ -1170,7 +1172,7 @@
         framing.fitted();
       } else if (appears) current.fitPlate();
       fitCompared(current);
-      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held));
+      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held, placed));
       stepAside(current);
     });
   });

@@ -187,15 +187,15 @@
           <span>{slot.name}</span>
           {#if all.length === 0}<span class="note">{t('layouts.noneInLibrary')}</span>{/if}
         </span>
+        {#if all.length > 0}
+          <ActionButton id={`slot.fill.${slot.id}`} variant="text" tone="secondary">{t('layouts.fillShort')}<span class="to">: {slot.name}</span></ActionButton>
+        {/if}
       </div>
       {#if all.length > 0}
-        <div class="pick">
-          <select aria-label={t('layouts.choose', { slot: slot.name })} value={picked(slot)} disabled={locked !== null} onchange={(event) => (picks[slot.id] = event.currentTarget.value)}>
-            {#if picked(slot) === ''}<option value="">{t('layouts.chooseOne')}</option>{/if}
-            {#each all as one (one.id)}<option value={one.id}>{one.id === slot.proposed ? t('layouts.proposed', { name: one.name }) : one.name}</option>{/each}
-          </select>
-          <ActionButton id={`slot.fill.${slot.id}`} variant="text" tone="secondary">{t('layouts.fillShort')}</ActionButton>
-        </div>
+        <select aria-label={t('layouts.choose', { slot: slot.name })} title={nameOf(picked(slot))} value={picked(slot)} disabled={locked !== null} onchange={(event) => (picks[slot.id] = event.currentTarget.value)}>
+          {#if picked(slot) === ''}<option value="">{t('layouts.chooseOne')}</option>{/if}
+          {#each all as one (one.id)}<option value={one.id}>{one.id === slot.proposed ? t('layouts.proposed', { name: one.name }) : one.name}</option>{/each}
+        </select>
       {/if}
     {/if}
     {#if answer?.at === slot.id}<EditResultLine result={answer.result} layout />{/if}
@@ -248,23 +248,29 @@
 {/snippet}
 
 {#if layout}
-  <TreeSection section="layout" of={layout.name} count={layout.slots.length}>
-    <div class="rows" bind:this={rows}>
-      <h4 id="layout-slots">{t('layouts.slots')}</h4>
-      <ul aria-labelledby="layout-slots">{#each layout.slots as slot (slot.id)}{@render slotRow(slot)}{/each}</ul>
-      <h4 id="layout-rules">{t('layouts.rules')}</h4>
-      <ul aria-labelledby="layout-rules">{#each layout.rules as rule (rule.id)}{@render ruleRow(rule)}{/each}</ul>
-      {#if layout.sources.length > 0}
-        <details>
-          <summary>{t('layouts.sources')}</summary>
-          {#each layout.sources as source (source.url)}<p class="source">{source.title}<br /><span class="note">{source.url}</span></p>{/each}
-        </details>
-      {/if}
-    </div>
-  </TreeSection>
+  <div class="starting">
+    <TreeSection section="layout" of={layout.name} count={layout.slots.length}>
+      <div class="rows" bind:this={rows}>
+        <h4 id="layout-slots">{t('layouts.slots')}</h4>
+        <ul aria-labelledby="layout-slots">{#each layout.slots as slot (slot.id)}{@render slotRow(slot)}{/each}</ul>
+        <h4 id="layout-rules">{t('layouts.rules')}</h4>
+        <ul aria-labelledby="layout-rules">{#each layout.rules as rule (rule.id)}{@render ruleRow(rule)}{/each}</ul>
+        {#if layout.sources.length > 0}
+          <details>
+            <summary>{t('layouts.sources')}</summary>
+            {#each layout.sources as source (source.url)}<p class="source">{source.title}<br /><span class="note">{source.url}</span></p>{/each}
+          </details>
+        {/if}
+      </div>
+    </TreeSection>
+  </div>
 {/if}
 
 <style>
+  /* As the project tree below it, whose rows' own padding stands in for the panel's. */
+  .starting {
+    margin: 0 -6px 10px;
+  }
   .rows {
     padding: 4px 8px 0 22px;
   }
@@ -349,15 +355,25 @@
     color: var(--muted);
     text-decoration: line-through;
   }
-  .pick {
-    display: flex;
-    gap: 6px;
-    margin: 4px 0 2px 20px;
+  /* The buttons look alike: a screen reader hears whose each one is. */
+  .to {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .line :global(.btn) {
+    position: relative;
+    min-height: 22px;
+    padding: 1px 8px;
+    font-size: 12px;
   }
   select {
-    flex: 1;
-    min-width: 0;
+    width: calc(100% - 20px);
     height: 26px;
+    margin: 4px 0 2px 20px;
     border: 1px solid var(--input-border);
     border-radius: 6px;
     background: var(--card);

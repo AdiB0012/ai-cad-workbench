@@ -26,6 +26,7 @@
   import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
+  import StartingLayout from './components/StartingLayout.svelte';
   import ReadyGallery from './components/ReadyGallery.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -463,6 +464,8 @@
       icon="cube"
       foot={printing ? cardHeight + 16 : 0}
     >
+      <!-- One for both modes: what the user began in it stays when the mode changes. -->
+      {#if view.mode === 'design' || view.mode === 'assemble'}<StartingLayout />{/if}
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
       {#if view.mode === 'analyze'}<AnalyzePanel />{/if}
       <div class:prep={printing}>

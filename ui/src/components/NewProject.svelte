@@ -55,7 +55,10 @@
     making = false;
     // Whoever closes the folder picker again can pick something else here.
     failed = !made && core.failure !== null && core.failure !== before;
-    if (made) close();
+    if (!made) return;
+    close();
+    // Its planes, axes and places are to be seen there, and no part is.
+    if (layout) actions.run('mode.assemble');
   }
 
   $effect.pre(() => {

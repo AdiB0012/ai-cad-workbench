@@ -100,9 +100,10 @@ export class Framing {
   /**
    * The parts to frame now that the model shows `parts`; `building` says
    * whether some still wait for a rebuild, and `held` which ones the picture
-   * held whole until now.
+   * held whole until now. A new one among `placed` came to a place that the
+   * user looks at: where the picture holds it, the view stays.
    */
-  showModel(parts: Iterable<string>, building: boolean, whole: Whole, held: string[] = []): string[] {
+  showModel(parts: Iterable<string>, building: boolean, whole: Whole, held: string[] = [], placed: string[] = []): string[] {
     this.model = new Set(parts);
     for (const part of this.model) this.saved.add(part);
     if (this.opening) {
@@ -110,6 +111,7 @@ export class Framing {
       this.opening = building;
       return this.next([...this.model, ...this.drafted()], !this.placed, whole);
     }
+    for (const part of placed) if (this.model.has(part) && whole([part])) this.seen.add(part);
     // A part that comes back, as with an undo, has shown before. A shape made
     // by hand shows at once: there was no wait to move the view in.
     const first = [...this.model].filter((part) => !this.seen.has(part));

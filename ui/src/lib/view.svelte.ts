@@ -133,6 +133,8 @@ export interface PlateForm {
 }
 
 /** The sections of the settings dialog (spec section 7, "Settings"): the open project's, then the app's. */
+/** The sections Assemble mode shows above the project tree, which it folds away. */
+export const ABOVE_THE_TREE: readonly TreeSection[] = ['layout', 'components'];
 export const SETTINGS_SECTIONS = ['project', 'general', 'providers', 'printers', 'materials', 'programs', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -417,8 +419,7 @@ export class View {
 
   /** Opens the project panel with the project tree, which every mode but Design folds away, and with `section` of it. */
   showTree(section: TreeSection): void {
-    // Assemble mode lists the bought parts above the tree.
-    if (this.mode !== 'assemble' || section !== 'components') this.treeOpen = true;
+    if (this.mode !== 'assemble' || !ABOVE_THE_TREE.includes(section)) this.treeOpen = true;
     this.expand('project');
     this.fold(section, false);
   }
