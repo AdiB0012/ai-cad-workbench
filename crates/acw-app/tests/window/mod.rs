@@ -1,8 +1,8 @@
 //! The app's window for the tests that need the real geometry worker
 //! (`workflow.rs`, `feedback.rs`, `print_fixes.rs`,
-//! `message_after_accept.rs`, `placed_parts.rs` and `build_plates.rs`): the app on Tauri's mock runtime with the
-//! worker and a library, driven through its IPC commands as the UI drives
-//! them.
+//! `message_after_accept.rs`, `placed_parts.rs`, `build_plates.rs` and
+//! `assembly_time.rs`): the app on Tauri's mock runtime with the worker and a
+//! library, driven through its IPC commands as the UI drives them.
 
 // Each of these tests is a program of its own and uses a part of this one.
 #![allow(dead_code)]
@@ -15,6 +15,7 @@ use acw_app::calibration::Coupons;
 use acw_app::commands::Bench;
 use acw_app::geometry::{Exporter, with_app_cache, worker_spec};
 use acw_app::startup::StartClock;
+use acw_app::workbench::Workbench;
 use acw_app::{Options, Shell};
 use acw_gateway::Provider;
 use acw_workers::{Supervisor, WorkerSpec};
@@ -45,7 +46,7 @@ pub fn start_with(
     model: Option<Arc<dyn Provider>>,
     change: impl FnOnce(&mut WorkerSpec),
 ) -> Run {
-    let run = launch_with(dir, model, change);
+    let run = launch_with(dir, model, 1, change);
     run.create_project();
     run
 }
@@ -53,12 +54,15 @@ pub fn start_with(
 /// The app with `model` as the AI, if any, the real geometry worker, its
 /// settings in `dir/config` and a library in `dir/data`.
 pub fn launch(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
-    launch_with(dir, model, |_| {})
+    launch_with(dir, model, 1, |_| {})
 }
 
-fn launch_with(
+/// As [`launch`], with `workers` that rebuild parts side by side (AD-12), of
+/// a spec that `change` changed.
+pub fn launch_with(
     dir: &Path,
     model: Option<Arc<dyn Provider>>,
+    workers: usize,
     change: impl FnOnce(&mut WorkerSpec),
 ) -> Run {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
@@ -80,7 +84,7 @@ fn launch_with(
     spec.call_limit = Duration::from_secs(180);
     change(&mut spec);
     // The app's own wiring (geometry::start).
-    let (supervisor, make) = acw_app::geometry::session(spec, bench.worker_halt());
+    let (supervisor, make) = acw_app::geometry::session(spec, workers, bench.worker_halt());
     bench.set_geometry(make);
     app.state::<Coupons>()
         .set(Exporter::new(Arc::clone(&supervisor), Some(&app_cache)));
@@ -130,6 +134,24 @@ impl Run {
 
     pub fn slices(&self) -> Value {
         self.invoke("project_snapshot", json!({})).unwrap()["slices"].clone()
+    }
+
+    /// Waits until the view shows every part as it is now, and says how long
+    /// that took.
+    pub fn all_built(&self) -> Duration {
+        let began = Instant::now();
+        let bench = self.app.state::<Bench>();
+        while bench.read(Workbench::view_waiting) {
+            assert!(began.elapsed() < Duration::from_secs(600), "still building");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        began.elapsed()
+    }
+
+    /// The geometry workers that run now.
+    pub fn workers_running(&self) -> usize {
+        let running = |name: &&str| self.supervisor.status(name).is_some_and(|it| it.running);
+        self.supervisor.workers().filter(running).count()
     }
 
     fn wait_for_library(&self) {

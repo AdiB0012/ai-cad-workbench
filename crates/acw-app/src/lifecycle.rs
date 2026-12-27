@@ -109,13 +109,13 @@ pub fn of(
     on_prepared: bool,
 ) -> Lifecycle {
     let build = rebuild::part_build(state, part, values).ok().flatten();
-    let version = build.as_ref().map(|b| rebuild::version(&b.request));
+    let version = build.as_ref().map(|b| b.version());
     let laid = build
         .as_ref()
-        .map(|b| laid_tag(&rebuild::lies(&b.request)))
+        .map(|b| laid_tag(&b.lies()))
         .unwrap_or_default();
     let required = required(checks, build.as_ref().map(|b| &b.request));
-    let points = build.map(|b| b.points).unwrap_or_default();
+    let points = build.as_ref().map_or(&[][..], |b| &b.points);
     // A target that cannot be used gets no check results.
     let target = state
         .target_of(part)
@@ -123,7 +123,7 @@ pub fn of(
     // The checks slice holds only results for the version the part has now:
     // the gate keeps them by version and target, and the slice is read
     // again for every patch. Each was measured against the target it names.
-    let results: Vec<Check<'_>> = match (version.as_deref(), checks) {
+    let results: Vec<Check<'_>> = match (version, checks) {
         (Some(version), Some(view)) => view
             .made_for
             .as_ref()
@@ -155,15 +155,15 @@ pub fn of(
             version: &record.version,
             ok: record.result == PrintResult::Ok,
             on_target: fit_feedback::on_target(state, record),
-            fit_confirmed: fit_feedback::fit_confirmed(state, record, &points),
+            fit_confirmed: fit_feedback::fit_confirmed(state, record, points),
         })
         .collect();
     let mut prepared = prepared(&laid, files);
     if on_prepared {
-        prepared.extend(version.as_deref());
+        prepared.extend(version);
     }
     lifecycle::derive(&Facts {
-        version: version.as_deref(),
+        version,
         target,
         geometry,
         required: &required,

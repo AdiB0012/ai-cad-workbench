@@ -133,6 +133,7 @@ from acw_geometry.naming import (
     bound,
     edges_of,
     faces_of,
+    listed,
     subshapes,
     unique,
 )
@@ -628,7 +629,14 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
         tool_names.bind(tool)
         replay.bodies[body_name] = Body(tool, tool_names)
         return
-    body = replay.body(body_name, feature)
+    _boolean(replay.body(body_name, feature), feature, operation, [tool], tool_names)
+
+
+def _boolean(body: Body, feature: str, operation: str, tools: Sequence[TopoDS_Shape],
+             tool_names: Names) -> BRepAlgoAPI_BooleanOperation:
+    """Add, cut or intersect the tools into the body in one operation of the
+    kernel. The answer says what became of each face, before faces that lie
+    in one surface were merged."""
     makers: dict[str, Callable[[], BRepAlgoAPI_BooleanOperation]] = {
         "add": BRepAlgoAPI_Fuse, "cut": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common,
     }
@@ -639,8 +647,11 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
     # The solids of a tool may overlap, as two holes of one feature do whose
     # roofs meet. The kernel takes each argument to be sound in itself: in one
     # compound it would drop one of the two without a word.
-    solids = subshapes(tool, TopAbs_SOLID)
-    builder.SetTools(_shapes(solids if len(solids) > 1 else [tool]))
+    apart: list[TopoDS_Shape] = []
+    for tool in tools:
+        solids = subshapes(tool, TopAbs_SOLID)
+        apart += solids if len(solids) > 1 else [tool]
+    builder.SetTools(_shapes(apart))
     builder.Build()
     if not builder.IsDone():
         raise RebuildError("KERNEL_FAILED", feature, f"the {operation} failed in the kernel")
@@ -653,6 +664,7 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
     merged = unify.Shape()
     body.names.carry(ToolsHistory(unify.History()), merged, feature)
     body.shape = merged
+    return builder
 
 
 # ---- Feature types --------------------------------------------------------
@@ -761,7 +773,7 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
         for eid, edge in prof.edges.items():
             if hashes[eid] not in keys or not any(edge.IsSame(b) for b in bounds):
                 continue
-            made = list(prism.Generated(edge))
+            made = listed(prism.Generated(edge))
             if made:
                 names.add(f"{fid}.side[{eid}]", made)
     tool, names = with_spline_sides(_compound(solids), names)
@@ -781,7 +793,7 @@ def _edges(shape: TopoDS_Shape) -> list[TopoDS_Edge]:
 def _name_sides(names: Names, fid: str, builder: Any, prof: Profile) -> None:
     """One side face per sketch curve, from what the operation generated from it."""
     for eid, edge in prof.edges.items():
-        made = list(builder.Generated(edge))
+        made = listed(builder.Generated(edge))
         if made:
             names.add(f"{fid}.side[{eid}]", made)
 
@@ -1133,7 +1145,7 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
     made: dict[str, list[TopoDS_Shape]] = {ref["id"]: [] for ref in f["edges"]}
     for chain, rid in sorted(owner.items()):
         for j in range(1, builder.NbEdges(chain) + 1):
-            made[rid].extend(g for g in builder.Generated(builder.Edge(chain, j))
+            made[rid].extend(g for g in listed(builder.Generated(builder.Edge(chain, j)))
                              if g.ShapeType() == TopAbs_FACE)
     body.names.carry(BuilderHistory(builder), result, fid)
     present = FaceIndex(result)
@@ -1295,13 +1307,15 @@ def _kernel_shell(shape: TopoDS_Shape, opened: Sequence[TopoDS_Face], wall: floa
         builder.MakeThickSolidByJoin(shape, _shapes(opened), wall, 1e-3, BRepOffset_Skin, False,
                                      False, join)
         builder.Build()
+    except MemoryError:
+        raise
     except Exception as err:  # noqa: BLE001 - the kernel's exceptions share no class
         raise NoWall("the shell failed in the kernel") from err
     if not builder.IsDone():
         raise NoWall("the shell failed in the kernel")
 
     def offsets(face: TopoDS_Shape) -> list[TopoDS_Shape]:
-        return [g for g in builder.Generated(face) if g.ShapeType() == TopAbs_FACE]
+        return [g for g in listed(builder.Generated(face)) if g.ShapeType() == TopAbs_FACE]
 
     return _Shell(builder.Shape(), offsets, BuilderHistory(builder))
 
@@ -2257,36 +2271,176 @@ def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
     return items
 
 
-def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
-           trsf: gp_Trsf, prefix: str) -> None:
-    """Add or cut a moved copy of each item, named `<prefix>/<name>`. A copy
-    of a standard part stands beside the bodies as its original does."""
-    placed: list[Anchor] = []
-    for item in items:
-        mover = BRepBuilderAPI_Transform(item.shape, trsf, True)
+# Copies closer to each other than this are placed one after the other (mm).
+CLEAR_MM = 0.01
+
+
+class _Copy:
+    """A moved copy of what a feature added, cut or placed, whose names are
+    `<prefix>/<name>`."""
+
+    def __init__(self, item: Copyable, trsf: gp_Trsf, prefix: str) -> None:
+        self.item = item
+        self.trsf = trsf
+        self.prefix = prefix
+        self.mover = BRepBuilderAPI_Transform(item.shape, trsf, True)
+        self.shape = self.mover.Shape()
+        self.anchors = [Anchor(f"{prefix}/{a.label}", a.point.Transformed(trsf),
+                               a.normal.Transformed(trsf),
+                               None if a.floor is None else f"{prefix}/{a.floor}",
+                               None if a.pocket is None else f"{prefix}/{a.pocket}", a.kind,
+                               a.follows, a.radius, a.steps_mm)
+                        for a in item.anchors]
+        self._boxes: list[Bnd_Box] | None = None
+
+    def names(self) -> Names:
+        """The names of its faces, for an operation to carry on."""
         names = Names()
-        for name, faces in item.names.items():
-            names.add(f"{prefix}/{name}", [mover.ModifiedShape(face) for face in faces])
-        names.pieces = {f"{prefix}/{name}": count for name, count in item.pieces.items()}
+        for name, faces in self.item.names.items():
+            names.add(f"{self.prefix}/{name}", [self.mover.ModifiedShape(face) for face in faces])
+        names.pieces = {f"{self.prefix}/{name}": count for name, count in self.item.pieces.items()}
+        return names
+
+    @property
+    def bridges(self) -> bool:
+        """Whether it is the layer over a hole's floor, which rests on what
+        stands around it."""
+        return self.item.operation == "add" and any(
+            name.endswith(".bridge") for name in self.item.names)
+
+    def meets(self, other: _Copy) -> bool:
+        """Whether the two may touch each other, by the boxes round their
+        solids."""
+        return any(not box.IsOut(its) for box in self.boxes() for its in other.boxes())
+
+    def boxes(self) -> list[Bnd_Box]:
+        if self._boxes is None:
+            self._boxes = []
+            for solid in subshapes(self.shape, TopAbs_SOLID):
+                box = Bnd_Box()
+                BRepBndLib.Add_s(solid, box)
+                box.Enlarge(CLEAR_MM / 2)
+                self._boxes.append(box)
+        return self._boxes
+
+
+def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
+           moves: list[tuple[gp_Trsf, str]]) -> None:
+    """Add or cut a moved copy of each item for every move, in order. A copy
+    of a standard part stands beside the bodies as its original does.
+
+    Every operation of the kernel goes through the whole body, and a car has
+    thousands of copies. So those that keep clear of each other go in
+    together, which makes the same body (NF-03).
+    """
+    copies = [[_Copy(item, trsf, prefix) for item in items] for trsf, prefix in moves]
+    if not _placed_together(replay, fid, body_name, [copy for move in copies for copy in move]):
+        for move in copies:
+            _place_in_turn(replay, fid, body_name, move)
+
+
+def _placed_together(replay: Replay, fid: str, body_name: str, copies: list[_Copy]) -> bool:
+    """Places the copies with as few operations as it can, unless something
+    about one of them is not plain. The body is as it was then: placed one
+    after the other, each copy gets its own look, and its own error."""
+    solid = [copy for copy in copies if copy.item.operation != "reference"]
+    if any(copy.item.letters is not None or copy.bridges for copy in solid):
+        return False
+    groups = _clear_groups(solid)
+    if len(groups) == len(solid):
+        return False
+    body = replay.body(body_name, fid)
+    shape, names = body.shape, body.names
+    body.names = Names()
+    body.names.faces, body.names.lost = dict(names.faces), dict(names.lost)
+    body.names.pieces = dict(names.pieces)
+    try:
+        together = all(_place_group(body, fid, group) for group in groups)
+    except RebuildError:
+        together = False
+    if not together:
+        body.shape, body.names = shape, names
+        return False
+    for copy in copies:
+        if copy.item.operation == "reference":
+            _stand(replay, fid, [copy.shape], copy.names())
+        else:
+            made = copy.names()
+            replay.copies.append(Copyable(fid, copy.shape, made.faces, copy.item.operation,
+                                          copy.anchors, pieces=made.pieces))
+    return True
+
+
+def _clear_groups(copies: list[_Copy]) -> list[list[_Copy]]:
+    """The copies in groups that each add or cut, and whose copies keep clear
+    of each other. A copy goes no earlier than behind the last group with one
+    it may touch, so what lies at one place is made in the order of the
+    list."""
+    groups: list[list[_Copy]] = []
+    for copy in copies:
+        first = 1 + max((i for i, group in enumerate(groups)
+                         if any(copy.meets(other) for other in group)), default=-1)
+        for group in groups[first:]:
+            if group[0].item.operation == copy.item.operation:
+                group.append(copy)
+                break
+        else:
+            groups.append([copy])
+    return groups
+
+
+def _place_group(body: Body, fid: str, group: list[_Copy]) -> bool:
+    """Adds or cuts copies that keep clear of each other. False when one does
+    not land on the body as it has to (Appendix B, 5.4)."""
+    solids = len(subshapes(body.shape, TopAbs_SOLID))
+    cuts = []
+    for copy in group:
+        landed = [_lands(body.shape, anchor) for anchor in copy.anchors if not anchor.follows]
+        if None in landed:
+            return False
+        if not copy.anchors or "in" in landed:
+            cuts.append(copy)
+    names = Names()
+    for copy in group:
+        names.absorb(copy.names())
+    before = faces_of(body.shape)
+    operation = group[0].item.operation
+    history = BuilderHistory(_boolean(body, fid, operation, [copy.shape for copy in group], names))
+    if operation == "add":
+        # In a body of one solid, a copy that lies apart is a second one.
+        if solids != 1 or len(subshapes(body.shape, TopAbs_SOLID)) != 1:
+            return False
+    else:
+        # A copy that cuts leaves a face of its own where the body was solid.
+        # One that only touches the body leaves faces the body had.
+        old = ShapeSet(image for face in before for image in history.modified(face) or [face])
+        for copy in cuts:
+            images = (image for face in faces_of(copy.shape) if not history.removed(face)
+                      for image in history.modified(face) or [face])
+            if all(old.find(image) is not None for image in images):
+                return False
+    _floors_kept(body, [anchor for copy in group for anchor in copy.anchors], fid)
+    return True
+
+
+def _place_in_turn(replay: Replay, fid: str, body_name: str, copies: list[_Copy]) -> None:
+    """Adds or cuts the copies of one move, one after the other."""
+    placed: list[Anchor] = []
+    for copy in copies:
+        item, prefix, anchors = copy.item, copy.prefix, copy.anchors
         if item.operation == "reference":
-            _stand(replay, fid, [mover.Shape()], names)
+            _stand(replay, fid, [copy.shape], copy.names())
             continue
-        anchors = [Anchor(f"{prefix}/{a.label}", a.point.Transformed(trsf),
-                          a.normal.Transformed(trsf),
-                          None if a.floor is None else f"{prefix}/{a.floor}",
-                          None if a.pocket is None else f"{prefix}/{a.pocket}", a.kind,
-                          a.follows, a.radius, a.steps_mm)
-                   for a in item.anchors]
         placed += anchors
         body = replay.body(body_name, fid)
         letters = None
         if item.letters is not None:
-            if trsf.IsNegative():
+            if copy.trsf.IsNegative():
                 raise RebuildError(
                     "INVALID_INPUT", fid,
                     f"nobody could read the mirror image of the text {item.letters.text!r}; "
                     "give the other side a text of its own")
-            letters = item.letters.moved(trsf, prefix)
+            letters = item.letters.moved(copy.trsf, prefix)
             _copy_on_face(fid, f"copy {prefix} of the text {letters.text!r}", letters, body,
                           body_name)
         # A copy that only covers holes already there, or follows a cut of
@@ -2303,10 +2457,12 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                     f"copy {anchor.label} lands at {_at(anchor.point)}, outside every face "
                     f"of body {body_name!r} that faces its way")
             covers = covers and landed == "around"
-        if item.operation == "add" and any(name.endswith(".bridge") for name in item.names):
+        if copy.bridges:
             _closed_round(body, fid, [anchor.label for anchor in anchors])
-        solids, volume = len(subshapes(body.shape, TopAbs_SOLID)), _volume(body.shape)
-        combine(replay, fid, body_name, item.operation, mover.Shape(), names, anchors=anchors)
+        must_cut = item.operation == "cut" and not covers
+        solids = len(subshapes(body.shape, TopAbs_SOLID))
+        volume = _volume(body.shape) if must_cut else 0.0
+        combine(replay, fid, body_name, item.operation, copy.shape, copy.names(), anchors=anchors)
         body = replay.body(body_name, fid)
         # Appendix B, 5.4: a copy lands on the body. One that adds must join
         # it, and one that cuts must cut it.
@@ -2315,7 +2471,7 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                 "INVALID_INPUT", fid,
                 f"copy {prefix} of {item.feature!r} lies apart from body {body_name!r}; "
                 "it would add a loose solid")
-        if item.operation == "cut" and not covers and volume - _volume(body.shape) <= CUT_MM3:
+        if must_cut and volume - _volume(body.shape) <= CUT_MM3:
             raise RebuildError(
                 "INVALID_INPUT", fid,
                 f"copy {prefix} of {item.feature!r} cuts nothing from body {body_name!r}; "
@@ -2361,8 +2517,8 @@ def do_pattern(replay: Replay, f: dict[str, Any]) -> None:
         raise RebuildError("INVALID_INPUT", fid,
                            f"a pattern makes one or more instances, not {count!r}")
     items = _copied(replay, f["features"], fid)
-    for i in range(1, count):
-        _place(replay, fid, body_name, items, placed(i), f"{fid}[{i}]")
+    _place(replay, fid, body_name, items,
+           [(placed(i), f"{fid}[{i}]") for i in range(1, count)])
 
 
 def do_mirror(replay: Replay, f: dict[str, Any]) -> None:
@@ -2379,7 +2535,7 @@ def do_mirror(replay: Replay, f: dict[str, Any]) -> None:
     trsf = gp_Trsf()
     trsf.SetMirror(gp_Ax2(gp_Pnt(*frame.origin), gp_Dir(*frame.normal)))
     items = _copied(replay, f["features"], fid)
-    _place(replay, fid, f.get("body", "main"), items, trsf, f"{fid}[1]")
+    _place(replay, fid, f.get("body", "main"), items, [(trsf, f"{fid}[1]")])
 
 
 # The ends of a pin joint, and of a dovetail (F-503). The core sends each
@@ -2642,7 +2798,7 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     names.add(f"{fid}.start", [prism.FirstShape()])
     names.add(f"{fid}.end", [prism.LastShape()])
     for edge, (_, role) in zip(edges, corners, strict=True):
-        made = list(prism.Generated(edge))
+        made = listed(prism.Generated(edge))
         if role is not None and made:
             names.add(f"{fid}.{role}", made)
     solid = prism.Shape()
@@ -2685,7 +2841,7 @@ def _prism(fid: str, what: str, outline: Sequence[tuple[gp_Pnt, gp_Pnt | None, s
     faces: dict[str, list[TopoDS_Face]] = {"start": [prism.FirstShape()],
                                            "end": [prism.LastShape()]}
     for edge, (_, _, role) in zip(edges, outline, strict=True):
-        made_faces = list(prism.Generated(edge))
+        made_faces = listed(prism.Generated(edge))
         if role is not None and made_faces:
             faces.setdefault(role, []).extend(made_faces)
     return prism.Shape(), faces
@@ -3201,12 +3357,13 @@ def do_gear(replay: Replay, f: dict[str, Any]) -> None:
     names.add(f"{fid}.start", [prism.FirstShape()])
     names.add(f"{fid}.end", [prism.LastShape()])
     teeth = BRepTools.OuterWire_s(face)
-    names.add(f"{fid}.teeth", [side for edge in _edges(teeth) for side in prism.Generated(edge)])
+    names.add(f"{fid}.teeth",
+              [side for edge in _edges(teeth) for side in listed(prism.Generated(edge))])
     for wire in subshapes(face, TopAbs_WIRE):
         if not wire.IsSame(teeth):
             for edge in _edges(wire):
                 round_ = BRepAdaptor_Curve(edge).GetType() == GeomAbs_Circle
-                names.add(f"{fid}.{'bore' if round_ else 'flat'}", list(prism.Generated(edge)))
+                names.add(f"{fid}.{'bore' if round_ else 'flat'}", listed(prism.Generated(edge)))
     if f.get("bought", False):
         _stand(replay, fid, [solid], names)
         return
@@ -3445,7 +3602,7 @@ def _build(state: Replay, i: int, f: Any) -> None:
             body.check(fid)
         if kind != "sketch":
             state.settle(fid)
-    except RebuildError:
+    except (RebuildError, MemoryError):  # Too little memory is no fault of the feature.
         raise
     except KeyError as err:
         raise RebuildError("INVALID_INPUT", fid, f"the request lacks {err}") from err
@@ -3468,6 +3625,8 @@ def _mesh(body: Body, folder: Path) -> dict[str, Any]:
         handle = write(mesh, folder)
     except OSError as err:
         return {"mesh_error": f"the mesh could not be written: {err.strerror or type(err).__name__}"}
+    except MemoryError:
+        raise
     except Exception as err:  # noqa: BLE001 - a view never stops a rebuild
         return {"mesh_error": f"the mesh could not be made: {type(err).__name__}"}
     return {"mesh": {
@@ -3495,7 +3654,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     `mesh_dir`, each body's display mesh is written there and the body gains
     its handle and the names of its faces in the mesh's order. A mesh is a
     view, so one that cannot be made or written leaves `mesh_error` in its
-    place and the rebuild still counts (AD-17).
+    place and the rebuild still counts (AD-17). Too little memory is a
+    `MemoryError` wherever it shows: it says nothing about the part.
 
     Standard parts are no bodies of the part: `standard_parts` describes
     them the same way, under the feature that placed them, when there are

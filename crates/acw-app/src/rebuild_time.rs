@@ -4,7 +4,8 @@
 //! same output (NF-09).
 //!
 //! One reading holds what one change cost: every part it had rebuilt, their
-//! times added up. A project that opens is one reading too, though its parts
+//! times added up. Parts that several workers rebuild side by side count as
+//! long as the user waits for them together. A project that opens is one reading too, though its parts
 //! are built one after another. What does not make the model on screen is
 //! left out: a rebuild that failed, the variants Verify and the search for
 //! fixes try, and a call that was refused. A change that needs no rebuild,
@@ -14,7 +15,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use acw_tools::geometry::{Aside, FileLabel};
+use acw_tools::geometry::{Aside, FileLabel, GoOn};
 use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{Geometry, ToolError};
 use serde::Serialize;
@@ -117,7 +118,8 @@ impl Meter {
         })
     }
 
-    fn add(&self, part: &str, took: Duration, starts: u32) {
+    /// Counts parts that were rebuilt within `took`.
+    fn add(&self, parts: &[&Value], took: Duration, starts: u32) {
         let mut state = self.state();
         let with_start = starts > state.starts;
         state.starts = starts;
@@ -128,7 +130,12 @@ impl Meter {
             with_start: false,
         });
         reading.took += took;
-        reading.parts.insert(part.to_string());
+        let names = parts
+            .iter()
+            .map(|request| request.get("part").and_then(Value::as_str));
+        reading
+            .parts
+            .extend(names.map(|name| name.unwrap_or_default().to_owned()));
         reading.with_start |= with_start;
         state.reading = Some(reading);
     }
@@ -151,10 +158,37 @@ impl Geometry for Timed {
         let began = (self.meter.clock)();
         let result = self.geometry.rebuild_part(request)?;
         let took = (self.meter.clock)().saturating_sub(began);
-        let part = request.get("part").and_then(Value::as_str);
-        self.meter
-            .add(part.unwrap_or_default(), took, self.geometry.starts());
+        self.meter.add(&[request], took, self.geometry.starts());
         Ok(result)
+    }
+
+    /// The time runs until the last part that rebuilt is done.
+    fn rebuild_parts(
+        &mut self,
+        requests: &[&Value],
+        go_on: GoOn<'_>,
+    ) -> Vec<Option<Result<Value, ToolError>>> {
+        let began = (self.meter.clock)();
+        let last = Mutex::new(began);
+        let answers = self.geometry.rebuild_parts(requests, &|at, err| {
+            if err.is_none() {
+                let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+                *last = (*last).max((self.meter.clock)());
+            }
+            go_on(at, err)
+        });
+        let rebuilt: Vec<&Value> = requests
+            .iter()
+            .zip(&answers)
+            .filter(|(_, answer)| matches!(answer, Some(Ok(_))))
+            .map(|(request, _)| *request)
+            .collect();
+        if !rebuilt.is_empty() {
+            let last = last.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let took = last.saturating_sub(began);
+            self.meter.add(&rebuilt, took, self.geometry.starts());
+        }
+        answers
     }
 
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {

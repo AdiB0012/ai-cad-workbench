@@ -2274,6 +2274,31 @@ export function mockProjects(): Record<string, MockProject> {
     checks: { front_wing: overhangs, motor_mount: overhangs },
     plan: F1_PLAN,
   };
+  // As large as a project gets (NF-07): 200 parts of 25 features each, 5 of them bought parts, with a finding on each part.
+  const wholeCar = (): MockProject => {
+    const count = 200;
+    const more = Array.from({ length: 23 }, (_, i) => {
+      const at_mm = [(i % 6) * 11 - 27, Math.floor(i / 6) * 11 - 18];
+      return i < 5
+        ? feature(`screw_${i}`, 'standard_part', { kind: 'screw', size: 'M3', length_mm: 6 + 2 * i, on: { face: 'body.end' }, at: [{ id: 's', at_mm }] }, 'Holds the part')
+        : feature(`hole_${i}`, 'hole', { face: 'body.end', kind: 'plain', diameter_mm: 3.4, depth_mm: 'through', at: [{ id: 'a', at_mm }] }, 'Saves weight');
+    });
+    const ids = Array.from({ length: count }, (_, i) => `part_${i + 1}`);
+    return {
+      name: 'whole-car',
+      made_for,
+      asSketched: true,
+      // Six in a row are 540 mm wide, so the rows go on as a long car does.
+      parts: ids.map((id, i) => carPart(id, i, more)),
+      parameters: ids.flatMap((id) => [
+        { name: `${id}_t`, expression: '8 mm', value: '8.00 mm', error: null, used_by: NO_USERS },
+        { name: `${id}_l`, expression: '70 mm', value: '70.00 mm', error: null, used_by: NO_USERS },
+      ]),
+      history: { undo: [], redo: [] },
+      before: {},
+      checks: Object.fromEntries(ids.map((id) => [id, [{ check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['body.side[front]'] }]])),
+    };
+  };
   // A project with a life before today (F-213): a print that failed, the
   // changes after it and the print that fits, and a part that was deleted.
   const whole = (part: string) => [{ part, features: [] }];
@@ -2307,6 +2332,10 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/planned-car': { ...racer, name: 'planned-car', parts: racer.parts.slice(0, 3), layout: undefined, plan: CAR_PLAN },
     // A car half done: parts at every step of their lifecycle, and the plan for the rest (F-901).
     '/projects/rc-f1': rcF1,
+    // Made only when a test opens it.
+    get '/projects/whole-car'() {
+      return wholeCar();
+    },
     // The user decided some things for all of it, and one came from somebody else (F-212, NF-12).
     '/projects/decided': { ...racer, name: 'decided', parts: racer.parts.slice(0, 3), layout: undefined, decisions: DECIDED, unconfirmed: [2] },
     // A car's side view to design along, and a motor beside its mount (F-700, F-704).

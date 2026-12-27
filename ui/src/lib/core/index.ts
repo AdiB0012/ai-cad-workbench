@@ -14,6 +14,8 @@ declare global {
     __acwScene?: {
       /** Tells what stands over the canvas that a frame was drawn. */
       drew(): void;
+      /** How many things the graphics card was told to draw for the last frame. */
+      readonly calls: number;
       screenPoint(at: [number, number, number]): [number, number];
       extent(axis: 'x' | 'y' | 'z'): [number, number] | null;
       pickEdgeOrFace(x: number, y: number): { body: string; face: number } | { body: string; faces: [number, number] } | null;

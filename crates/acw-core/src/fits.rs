@@ -375,7 +375,7 @@ pub fn uses(state: &ProjectState) -> Vec<(String, Vec<FitUse>)> {
         .part_ids()
         .filter_map(|id| {
             let built = crate::rebuild::part_build(state, id, &values).ok()??;
-            (!built.fits.is_empty()).then(|| (id.to_string(), built.fits))
+            (!built.fits.is_empty()).then(|| (id.to_string(), built.fits.clone()))
         })
         .collect()
 }

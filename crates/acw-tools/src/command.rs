@@ -29,6 +29,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use acw_checks::orientation::Way;
 use acw_checks::{Check, CheckResult};
@@ -41,7 +42,7 @@ use crate::edit::position;
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::explain::explain_value;
-use crate::geometry::{Gate, Geometry, NoWorker, Placed, Shown};
+use crate::geometry::{Enough, Gate, Geometry, NoWorker, Placed, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_fixes::{self, FindingSearch};
@@ -173,7 +174,11 @@ impl Bench for Trials<'_> {
         Ok(after)
     }
 
-    fn rebuilt(&mut self, state: &ProjectState, part: &str) -> Result<Option<Value>, ToolError> {
+    fn rebuilt(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+    ) -> Result<Option<Arc<Value>>, ToolError> {
         self.gate.rebuilt(state, part)
     }
 
@@ -447,20 +452,36 @@ impl CommandPath {
     }
 
     /// Each part of the committed model as the viewport shows it (F-109):
-    /// see [`Gate::shown`]. Only the part `build` names may be rebuilt.
-    pub fn shown(&mut self, build: Option<&str>) -> Vec<(String, Shown)> {
-        self.gate.shown(self.transactions.state(), build)
+    /// see [`Gate::shown`]. Only the parts `build` names may be rebuilt.
+    pub fn shown(&mut self, build: &[&str]) -> Vec<(String, Shown)> {
+        self.shown_until(build, &|| false)
+    }
+
+    /// As [`CommandPath::shown`], and begins with no other of the parts once
+    /// `enough` says so.
+    pub fn shown_until(&mut self, build: &[&str], enough: Enough<'_>) -> Vec<(String, Shown)> {
+        self.gate.shown(self.transactions.state(), build, enough)
     }
 
     /// Each part of the staged workspace as the viewport's ghost shows it
     /// (F-205), like [`CommandPath::shown`]. `None` while no workspace is
     /// open. The parts a call changed were rebuilt when it was staged, so
     /// their results are kept.
-    pub fn staged_shown(&mut self, build: Option<&str>) -> Option<Vec<(String, Shown)>> {
+    pub fn staged_shown(&mut self, build: &[&str]) -> Option<Vec<(String, Shown)>> {
+        self.staged_shown_until(build, &|| false)
+    }
+
+    /// As [`CommandPath::staged_shown`], and begins with no other of the
+    /// parts once `enough` says so.
+    pub fn staged_shown_until(
+        &mut self,
+        build: &[&str],
+        enough: Enough<'_>,
+    ) -> Option<Vec<(String, Shown)>> {
         if !self.transactions.is_staging() {
             return None;
         }
-        Some(self.gate.shown(self.transactions.view(), build))
+        Some(self.gate.shown(self.transactions.view(), build, enough))
     }
 
     /// Where the parts of the committed model stand (F-111): see
@@ -1007,7 +1028,7 @@ impl CommandPath {
             }
         }
         let previewed = Previewed {
-            shown: self.gate.shown(&model, None),
+            shown: self.gate.shown(&model, &[], &|| false),
             placed: self.gate.places(&model),
             model,
         };
