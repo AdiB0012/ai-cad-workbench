@@ -1,5 +1,5 @@
 //! A problem report: one zip file with what a developer needs to find a
-//! bug, which the user reads first and saves themselves (NF-16). Nothing
+//! bug, which the user reads first and saves themselves (F-121). Nothing
 //! here sends anything, and nothing here goes online.
 //!
 //! [`Reports::prepare`] collects the texts, takes out what is private

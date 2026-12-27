@@ -1,4 +1,4 @@
-//! ACW-158, "Done when" (NF-16): a crash of the geometry worker and one of
+//! AC-24 (F-121): a crash of the geometry worker and one of
 //! the app are both in a problem report, with the place in the code.
 //!
 //! The app that crashes is this test's own program, started once more: it

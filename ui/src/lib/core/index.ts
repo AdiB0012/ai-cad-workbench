@@ -46,8 +46,8 @@ function pickCore(): Core {
 
 const noted = withNotes(pickCore());
 
-/** The core the UI talks to: the app's, or the mocked one in a plain browser. What it refuses goes into the app's error log (NF-16). */
+/** The core the UI talks to: the app's, or the mocked one in a plain browser. What it refuses goes into the app's error log (F-121). */
 export const core: Core = noted.core;
 
-/** Keeps an error of the window in the app's error log, for a problem report (NF-16). */
+/** Keeps an error of the window in the app's error log, for a problem report (F-121). */
 export const noteProblem = noted.note;

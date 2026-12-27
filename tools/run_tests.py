@@ -213,7 +213,7 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "crash",
-        "Autosave, journal, worker restarts and stops: no committed edit is lost (NF-08), and a crash is in the problem report (NF-16)",
+        "Autosave, journal, worker restarts and stops: no committed edit is lost (NF-08), and a crash is in the problem report (F-121)",
         COMMIT,
         rust=("session", "transactions", "supervisor", "stop", "problem_report"),
     ),

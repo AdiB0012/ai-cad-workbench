@@ -243,7 +243,7 @@ export class CoreState {
   slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
   slicing = $state.raw<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null });
-  /** How the run before this one ended, when it did not end as it should (NF-16): the core's last_run slice. */
+  /** How the run before this one ended, when it did not end as it should (F-121): the core's last_run slice. */
   lastRun = $state.raw<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
   recent = $state.raw<RecentView>({ items: [], error: null });
@@ -1492,7 +1492,7 @@ export class CoreState {
   }
 
   /**
-   * Makes a problem report for the window to show (NF-16), or says why there
+   * Makes a problem report for the window to show (F-121), or says why there
    * is none. A report is asked for when something is wrong, so it skips the
    * queue, where a command may hang, and leaves `failure` alone.
    */
@@ -1500,7 +1500,7 @@ export class CoreState {
     return this.answered(this.core.invoke('problem_report', { window }));
   }
 
-  /** Saves the report shown last where the user picks, in the system's save dialog; `null` when they cancel (NF-16). */
+  /** Saves the report shown last where the user picks, in the system's save dialog; `null` when they cancel (F-121). */
   saveProblemReport(title: string, filter: string, project: boolean): Promise<SavedReport | null | Failure> {
     return this.answered(this.core.invoke('problem_report_save', { title, filter, project }));
   }
@@ -1510,7 +1510,7 @@ export class CoreState {
     return this.answered(this.core.invoke('problem_report_show'));
   }
 
-  /** Closes the notice on how the last run ended (NF-16). */
+  /** Closes the notice on how the last run ended (F-121). */
   dismissLastRun(): Promise<boolean> {
     return this.run('problem_dismiss');
   }

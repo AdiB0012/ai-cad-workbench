@@ -148,7 +148,7 @@ export function registerShellActions(actions: Actions, view: View): void {
     run: () => view.openLibrary(),
     enabled: () => view.dialog !== 'library',
   });
-  // NF-16: from the palette, from Settings and from every error message.
+  // F-121: from the palette, from Settings and from every error message.
   actions.register({
     id: 'problem.open',
     label: () => 'problem.open',
