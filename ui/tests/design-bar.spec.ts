@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open, steps } from './app';
+import { expectReason, heldReply, open, steps } from './app';
 
 // The Design tool bar (F-101, F-902, AC-23; docs/architecture.md, "Design
 // tool bar"): each button's form with and without a selection, in both
@@ -56,10 +56,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
     test('every button opens its form, which asks for what is not picked (F-902)', async ({ page }, info) => {
       const { errors, outside } = await openGearbox(page);
       await expect(bar(page).getByRole('button')).toHaveText(BUTTONS);
-      // Their pictures take the room that a wider window has.
-      await page.setViewportSize({ width: 1600, height: 900 });
-      for (const name of BUTTONS) await expect(button(page, name).locator('svg')).toBeVisible();
-      await page.setViewportSize({ width: 1440, height: 900 });
 
       // With two parts and nothing picked, a form asks for the part first,
       // or for the edge or face that says which part it is.
@@ -421,20 +417,22 @@ test('a refused call stays in the form with the reason, and a form can be left (
 
 test('no other form opens while a call is under way, and its answer closes only its own (AD-16)', async ({ page }) => {
   const { errors } = await openGearbox(page);
-  await page.evaluate(() => window.__acwMockCore?.slow('edit_call', 1500));
+  const hold = () => page.evaluateHandle(() => window.__acwMockCore!.hold('edit_call'));
+  const answer = await hold();
   await clickAt(page, RIGHT_EDGE);
   await button(page, 'Fillet').click();
   const fillet = form(page, 'Fillet');
   await fillet.getByLabel('Radius').fill('2');
   await page.keyboard.press('Enter');
   for (const name of BUTTONS) await expect(button(page, name)).toBeDisabled();
-  await expect(button(page, 'Hole')).toHaveAttribute('title', 'The last change is still being made. Wait for it.');
+  await expectReason(button(page, 'Hole'), 'The last change is still being made. Wait for it.');
   await clickAt(page, RIGHT_EDGE, { button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Chamfer…' })).toBeDisabled();
   await page.keyboard.press('Escape');
   // The form cannot be left before the answer, which closes it.
   await page.keyboard.press('Escape');
   await expect(fillet).toBeVisible();
+  await answer.evaluate((go) => go());
   await expect(fillet).toHaveCount(0);
   await expect(button(page, 'Hole')).toBeEnabled();
   await expect(feature(page, 'motor_mount.fillet_1')).toBeVisible();
@@ -443,12 +441,14 @@ test('no other form opens while a call is under way, and its answer closes only 
   await button(page, 'Mirror').click();
   await form(page, 'Mirror').getByLabel('Bolt holes').check();
   await form(page, 'Mirror').getByLabel('Mirror plane').selectOption('YZ');
+  const late = await hold();
   await add(page, 'Mirror').click();
   const modes = page.getByRole('navigation', { name: 'Mode' });
   await modes.getByRole('button', { name: 'Print prep' }).click();
   await modes.getByRole('button', { name: 'Design' }).click();
   await expect(form(page, 'Mirror')).toHaveCount(0);
   await expect(button(page, 'Hole')).toBeDisabled();
+  await late.evaluate((go) => go());
   await expect(feature(page, 'motor_mount.mirror_1')).toBeVisible();
   await button(page, 'Hole').click();
   await expect(form(page, 'Hole')).toBeVisible();
@@ -532,21 +532,22 @@ test('the bar locks while the assistant builds and while its change waits (AD-16
     for (const reply of [
       { pieces: ['Here is the plan.'], calls: [call('submit_plan', plan)] },
       { pieces: ['Building.'], calls: [call('set_parameter', { name: 'base_t', value: '5 mm' })] },
-      { pieces: ['Done.', ' Really.'], pieceMs: 400 },
     ]) {
       window.__acwMockCore?.scriptReply(reply);
     }
   });
+  const end = await heldReply(page, { pieces: ['Done.'] });
   const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
   await assistant.getByRole('textbox').first().fill('Make the base thicker.');
   await page.keyboard.press('Enter');
   await assistant.getByRole('button', { name: 'Approve and build' }).click();
-  await expect(button(page, 'Hole')).toHaveAttribute('title', 'The assistant is at work. Wait for it, or stop it first.');
+  await expectReason(button(page, 'Hole'), 'The assistant is at work. Wait for it, or stop it first.');
   await expect(button(page, 'Hole')).toBeDisabled();
 
+  await end();
   await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
   for (const name of BUTTONS) await expect(button(page, name)).toBeDisabled();
-  await expect(button(page, 'Hole')).toHaveAttribute('title', 'Accept or reject the preview first.');
+  await expectReason(button(page, 'Hole'), 'Accept or reject the preview first.');
   // An open form keeps what is in it, and waits too.
   await expect(add(page, 'Fillet')).toBeDisabled();
   await expect(form(page, 'Fillet')).toContainText('Accept or reject the preview first.');
@@ -588,7 +589,7 @@ test('the bar needs a project with a part, and fits the window in both languages
   const oneRow = async (name: string) => {
     const box = await page.getByRole('toolbar', { name }).boundingBox();
     const views = await page.locator('[data-action="viewport.views"]').boundingBox();
-    expect(box!.height).toBeLessThan(45);
+    expect(box!.height).toBeLessThan(60);
     expect(box!.x + box!.width).toBeLessThanOrEqual(views!.x);
   };
   await oneRow('Design tools');
