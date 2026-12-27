@@ -87,6 +87,9 @@ pub enum Group {
     /// Parts whose filament the user leaves open, and says what they have to
     /// stand (F-502).
     Materials,
+    /// A part that is right but prints badly as it lies: the best way to lay
+    /// it down, with the changes it still needs then (F-505, F-506).
+    Optimizing,
     /// Requests that fail as they are asked: a radius the part cannot take, a
     /// face that goes away under a hole, a part longer than the printer, a
     /// size that contradicts the library (F-203, F-214, F-507).
@@ -98,7 +101,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -113,6 +116,7 @@ impl Group {
         Self::Memory,
         Self::Reasons,
         Self::Materials,
+        Self::Optimizing,
         Self::Recovery,
         Self::Car,
     ];
@@ -139,6 +143,7 @@ impl Group {
             Self::Memory => "memory",
             Self::Reasons => "reasons",
             Self::Materials => "materials",
+            Self::Optimizing => "optimizing",
             Self::Recovery => "recovery",
             Self::Car => "car",
         }

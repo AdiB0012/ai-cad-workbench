@@ -21,6 +21,8 @@ export const REFUSED = [
   'no_fix',
   'no_failure',
   'fix_waiting',
+  'optimize_waiting',
+  'no_optimization',
   'version_waiting',
   'version_name',
   'version_held',

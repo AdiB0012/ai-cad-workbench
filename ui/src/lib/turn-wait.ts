@@ -6,15 +6,16 @@ import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 
-type Known = Pick<CoreState, 'telling' | 'meshes' | 'pendingChange' | 'fixes'>;
+type Known = Pick<CoreState, 'telling' | 'meshes' | 'pendingChange' | 'fixes' | 'optimize'>;
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
 /** The wait in words, or `null` when nothing waits. */
-export function turnWait({ telling, meshes, pendingChange, fixes }: Known, t: Translate): string | null {
+export function turnWait({ telling, meshes, pendingChange, fixes, optimize }: Known, t: Translate): string | null {
   if (telling === null) return null;
   // The core rebuilds the model's parts in this order, then the preview's.
   const rebuilding = [...meshes, ...(pendingChange?.meshes ?? [])].find((mesh) => mesh.state === 'building');
   if (rebuilding) return t('chat.waits.part', { part: partName(rebuilding.part) });
   if (telling === 'queued') return t('chat.waits.change');
+  if (optimize?.searching) return t('chat.waits.optimize', { part: partName(optimize.part) });
   return t(fixes?.searching ? 'chat.waits.fixes' : 'chat.waits.other');
 }

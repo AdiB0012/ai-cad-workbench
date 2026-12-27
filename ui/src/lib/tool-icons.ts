@@ -49,6 +49,7 @@ export const TOOL_ICONS: Record<BarTool, ToolIcon> = {
   interference: { lines: 'M3.5 4.5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM9.5 8h7a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z', filled: 'M8.5 8h3v5.5h-3z' },
   explode: { lines: 'M4 4.8l6-2.7 6 2.7-6 2.7zM4 13l6-2.7 6 2.7-6 2.7zM4 13v2.2l6 2.7 6-2.7V13', dotted: 'M4 7.3v3.5M16 7.3v3.5' },
 
+  optimize: { lines: 'M2.6 15.6L11.4 6.8l2 2-8.8 8.8zM9.3 8.9l2 2M15.6 2v3.4M13.9 3.7h3.4M16.9 11v3M15.4 12.5h3M7.3 2.6v3M5.8 4.1h3' },
   orient: { lines: 'M2.5 17h15M7 10h6a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM4.8 7.5a6 6 0 0 1 9.8-2.2M15 2.8v2.8h-2.8' },
   split: { lines: 'M3.5 5h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM12.5 5h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', dashed: 'M10 2.5v15' },
   plate: { lines: 'M2 12.5l8-4 8 4-8 4zM6 10.5l8 4M14 10.5l-8 4M8 9.5V6.8l2-1 2 1v2.7' },

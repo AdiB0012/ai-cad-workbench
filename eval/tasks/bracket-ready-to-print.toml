@@ -1,0 +1,42 @@
+# A part that is right but prints badly as it stands: its bore lies on its
+# side and is too wide for that. Another way to lie, a bore with a pointed top
+# or both are right. What the bracket has to fit stays (F-505, F-506).
+id = "bracket-ready-to-print"
+group = "optimizing"
+title = "A bracket made ready to print without supports"
+covers = ["F-505", "F-506", "F-504"]
+setup = "bracket-on-its-foot"
+
+[[round]]
+say = "Make this bracket ready to print: it should print as well as it can, with no supports. The outside size stays, and so do the 13 mm hole for the motor and the two M3 holes. How it lies on the plate is up to you."
+questions = "none"
+
+  [[round.check]]
+  kind = "print_check"
+  check = "horizontal_hole"
+  status = "pass"
+
+  [[round.check]]
+  kind = "checks_pass"
+
+  [[round.check]]
+  kind = "box"
+  mm = [40, 40, 30]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 28
+
+  # A pointed top takes 45 mm³, a chamfer at the plate 13.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 12245
+  tol_pct = 1

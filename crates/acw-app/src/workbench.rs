@@ -41,6 +41,7 @@ use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::memory::{DecisionView, Own};
 use crate::models::{ModelKey, ModelsView};
+use crate::optimize::{OptimizeView, Optimizing, Pick, Picked};
 use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
 use crate::plate::OnPlate;
 use crate::preview::{Measured, PreviewView, Side};
@@ -85,8 +86,8 @@ use acw_tools::spec::{Effect, Group};
 use acw_tools::test_piece::Asked;
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
-    Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
-    Timeline, ToolError, Warning,
+    FixCall, Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown,
+    Sinks, Timeline, ToolError, Warning,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -152,6 +153,9 @@ pub struct Slices {
     /// fixed, and the fixes the core found for it (F-214, F-505). `None`
     /// when there is neither, or the user is done with it.
     pub fixes: Option<FixesView>,
+    /// The best way to print a part with every change it needs, while the
+    /// user looks at it (F-505, F-506). `None` without one.
+    pub optimize: Option<OptimizeView>,
     /// The fit table of each printer and material, default or calibrated,
     /// and the coupon the calibration wizard prints (F-501).
     pub fits: crate::calibration::FitsView,
@@ -959,6 +963,9 @@ pub struct Workbench {
     /// The failure whose fixes the user is offered (F-214). It is about
     /// one revision of the open project's model.
     failed: Option<Failed>,
+    /// The way to print a part best that the user looks at, or that is still
+    /// searched for (F-505, F-506). It is about one revision too.
+    optimizing: Option<Optimizing>,
     /// The kept versions of the open project (F-114).
     kept: Kept,
     /// The rebuilds let go of because their mesh files were gone from the
@@ -1189,6 +1196,7 @@ impl Workbench {
             trying: None,
             laid_out: Vec::new(),
             failed: None,
+            optimizing: None,
             kept: Kept::default(),
             remade: BTreeSet::new(),
             checks: Vec::new(),
@@ -2355,13 +2363,20 @@ impl Workbench {
     }
 
     /// Whether nothing holds the staged workspace: no turn, no change and no
-    /// call of the assistant, and no fix under preview (F-214).
+    /// call of the assistant, and no fix or optimization under preview
+    /// (F-214, F-505).
     fn nothing_waits(&self) -> Result<(), Failure> {
         self.conversation_is_free()?;
         if self.failed.as_ref().and_then(Failed::previewing).is_some() {
             return Err(Failure::new(
                 "fix_waiting",
                 "apply the previewed fix, or go back to the last good state first",
+            ));
+        }
+        if self.optimizing.as_ref().is_some_and(Optimizing::previewing) {
+            return Err(Failure::new(
+                "optimize_waiting",
+                "apply the previewed optimization, or discard it first",
             ));
         }
         self.nothing_compared()
@@ -2500,6 +2515,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.optimizing = None;
         self.kept = Kept::default();
         self.meter.reset();
         // The images attached to the next message stay, as its text does.
@@ -2748,6 +2764,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.optimizing = None;
         self.kept = Kept::default();
         self.leave_conversations();
         Ok(())
@@ -2911,6 +2928,7 @@ impl Workbench {
             self.failed = path
                 .take_search()
                 .map(|search| Failed::new(search, Some(label.to_string()), based_on));
+            self.optimizing = None;
         }
         // F-212: what this edit adds or words anew is the user's.
         self.own.add(&anew, self.materials.shared_library());
@@ -3015,6 +3033,7 @@ impl Workbench {
             .ok_or_else(|| Failure::new("no_failure", format!("part {part:?} rebuilds")))?;
         let revision = path.transactions().revision();
         self.failed = Some(Failed::new(search, None, revision));
+        self.optimizing = None;
         Ok(())
     }
 
@@ -3045,6 +3064,7 @@ impl Workbench {
             })?;
         let revision = path.transactions().revision();
         self.failed = Some(Failed::finding(search, revision, at));
+        self.optimizing = None;
         Ok(())
     }
 
@@ -3058,6 +3078,16 @@ impl Workbench {
             .and_then(|failed| failed.calls(index))
             .ok_or_else(no_fix)?;
         self.fix_back(at)?;
+        self.stage(&calls, at)?;
+        if let Some(failed) = &mut self.failed {
+            failed.preview(Some(index));
+        }
+        Ok(())
+    }
+
+    /// Runs `calls` in a staged workspace of their own, for a preview. When
+    /// one fails, nothing is staged.
+    fn stage(&mut self, calls: &[FixCall], at: &str) -> Result<(), Failure> {
         let meter = self.meter.clone();
         let Open { path, log, .. } = self.open_mut()?;
         let revision = path.transactions().revision();
@@ -3079,9 +3109,6 @@ impl Workbench {
         if let Some(err) = stopped {
             let _ = path.reject(&Context::user(), at, log);
             return Err(Failure::new("fix_failed", err.to_string()));
-        }
-        if let Some(failed) = &mut self.failed {
-            failed.preview(Some(index));
         }
         Ok(())
     }
@@ -3111,6 +3138,13 @@ impl Workbench {
         if self.failed.as_ref().and_then(Failed::previewing).is_none() {
             return Err(no_fix());
         }
+        self.accept_staged(label, at)?;
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Commits the staged workspace as one undo step named `label`.
+    fn accept_staged(&mut self, label: &str, at: &str) -> Result<(), Failure> {
         let Open {
             session, path, log, ..
         } = self.open_mut()?;
@@ -3120,7 +3154,6 @@ impl Workbench {
         };
         path.accept(&Context::user(), label, at, &mut sinks)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        self.failed = None;
         Ok(())
     }
 
@@ -3129,6 +3162,104 @@ impl Workbench {
     pub fn fix_dismiss(&mut self, at: &str) -> Result<(), Failure> {
         self.fix_back(at)?;
         self.failed = None;
+        Ok(())
+    }
+
+    /// Looks for the best way to print `part`, with every change it needs
+    /// (F-505, F-506). Once found it shows as a preview by itself.
+    pub fn optimize_start(&mut self, part: &str, at: &str) -> Result<(), Failure> {
+        self.nothing_waits()?;
+        let Open { path, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        if !path.transactions().state().part_ids().any(|id| id == part) {
+            return Err(Failure::new(
+                "part_gone",
+                format!("there is no part {part:?}"),
+            ));
+        }
+        let search = path.optimization(part);
+        let revision = path.transactions().revision();
+        self.optimizing = Some(Optimizing::new(search, revision, at));
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Previews the way to lie at `index`, with the changes picked for it.
+    pub fn optimize_way(&mut self, index: usize, at: &str) -> Result<(), Failure> {
+        self.optimize_pick(Pick::Way(index), at)
+    }
+
+    /// Takes the change at `index` into the preview with what it needs, or
+    /// leaves it out with what needs it.
+    pub fn optimize_change(&mut self, index: usize, keep: bool, at: &str) -> Result<(), Failure> {
+        self.optimize_pick(Pick::Change(index, keep), at)
+    }
+
+    /// Stages what `pick` makes of the choice. When it does not work out, what
+    /// showed before shows again.
+    fn optimize_pick(&mut self, pick: Pick, at: &str) -> Result<(), Failure> {
+        let Some(optimizing) = &self.optimizing else {
+            return Err(no_optimization());
+        };
+        let before = optimizing.picked().clone();
+        let after = optimizing.with(pick).ok_or_else(no_optimization)?;
+        let shown = optimizing.previewing();
+        let done = self.optimize_show(after, at);
+        if done.is_err() && shown {
+            // The first trouble is the one to tell of.
+            let _ = self.optimize_show(before, at);
+        }
+        done
+    }
+
+    /// Stages `picked` in place of what is staged now.
+    fn optimize_show(&mut self, picked: Picked, at: &str) -> Result<(), Failure> {
+        self.optimize_hide(at)?;
+        let calls = self.optimizing.as_ref().map(|o| o.calls_of(&picked));
+        let calls = calls.ok_or_else(no_optimization)?;
+        if !calls.is_empty() {
+            self.stage(&calls, at)?;
+        }
+        if let Some(optimizing) = &mut self.optimizing {
+            optimizing.show(picked);
+        }
+        Ok(())
+    }
+
+    /// Takes the preview of the optimization away.
+    fn optimize_hide(&mut self, at: &str) -> Result<(), Failure> {
+        let Some(optimizing) = self.optimizing.as_mut().filter(|o| o.previewing()) else {
+            return Ok(());
+        };
+        optimizing.hide();
+        let Open { path, log, .. } = self.open_mut()?;
+        path.reject(&Context::user(), at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        Ok(())
+    }
+
+    /// The user takes what the optimization previews: it commits as one undo
+    /// step named `label`, in the UI's language (F-205). A refused commit
+    /// leaves the preview waiting.
+    pub fn optimize_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
+        if !self.optimizing.as_ref().is_some_and(Optimizing::previewing) {
+            return Err(no_optimization());
+        }
+        self.accept_staged(label, at)?;
+        self.optimizing = None;
+        Ok(())
+    }
+
+    /// The user is done with the optimization: its preview goes, and the
+    /// model stays as it is.
+    pub fn optimize_dismiss(&mut self, at: &str) -> Result<(), Failure> {
+        self.optimize_hide(at)?;
+        self.optimizing = None;
         Ok(())
     }
 
@@ -3153,11 +3284,12 @@ impl Workbench {
     }
 
     /// Whether the staged workspace holds a change that waits for the user:
-    /// a build's, or a fix's (F-205, F-214), or a kept version held against
-    /// the project (F-114).
+    /// a build's, a fix's or an optimization's (F-205, F-214, F-505), or a
+    /// kept version held against the project (F-114).
     fn reviewing(&self) -> bool {
         self.chat.waiting() == Some(Waiting::Review)
             || self.failed.as_ref().and_then(Failed::previewing).is_some()
+            || self.optimizing.as_ref().is_some_and(Optimizing::previewing)
             || self.kept.comparing().is_some()
     }
 
@@ -3266,6 +3398,7 @@ impl Workbench {
         }
         self.kept.compare(None);
         self.failed = None;
+        self.optimizing = None;
         self.look_for_files();
         Ok(())
     }
@@ -3400,6 +3533,7 @@ impl Workbench {
         // them waits as a preview.
         if !path.transactions().is_staging() {
             self.failed = None;
+            self.optimizing = None;
         }
         if !answers.iter().any(refused) {
             self.no_longer_missing(&brought);
@@ -4098,6 +4232,7 @@ impl Workbench {
             Ok((id, request)) => {
                 // The turn may change what the fixes are for (F-214).
                 self.failed = None;
+                self.optimizing = None;
                 let control = TurnControl::of(self.halt.clone(), kind.is_none());
                 let bill = Arc::new(Bill {
                     provider: adapter,
@@ -4564,6 +4699,7 @@ impl Workbench {
                     component_files: ComponentFilesView::default(),
                     preview: self.pending(open),
                     fixes: self.failed.as_ref().map(Failed::view),
+                    optimize: self.optimizing.as_ref().map(Optimizing::view),
                     fits: crate::calibration::FitsView::default(),
                     costs: crate::costs::CostsView::default(),
                     targets: TargetChoices::of(
@@ -4736,6 +4872,10 @@ impl Workbench {
             .failed
             .take()
             .filter(|failed| Some(failed.revision()) == revision);
+        self.optimizing = self
+            .optimizing
+            .take()
+            .filter(|optimizing| Some(optimizing.revision()) == revision);
         self.check_targets_again();
         self.update_view(Build::Nothing);
         self.update_checks(None);
@@ -5301,7 +5441,12 @@ impl Workbench {
     /// Whether a part of the model or of the ghost waits for the rebuild
     /// that makes its meshes, or the search for fixes has more to try.
     pub fn view_waiting(&self) -> bool {
-        self.parts_waiting() || self.failed.as_ref().is_some_and(Failed::is_searching)
+        self.parts_waiting()
+            || self.failed.as_ref().is_some_and(Failed::is_searching)
+            || self
+                .optimizing
+                .as_ref()
+                .is_some_and(Optimizing::is_searching)
     }
 
     /// Whether a part of the model or of the ghost waits for its rebuild.
@@ -5352,6 +5497,20 @@ impl Workbench {
                 && let Some(failed) = &mut self.failed
             {
                 failed.not_opened(err.detail);
+            }
+        } else if let Phase::Open(open) = &mut self.phase
+            && let Some(optimizing) = self.optimizing.as_mut().filter(|o| o.is_searching())
+        {
+            let ended = self
+                .meter
+                .unless(|_| true, || optimizing.step(&mut open.path));
+            let picked = optimizing.picked().clone();
+            // As a finding's first fix, the best way shows by itself.
+            if let Some(at) = ended
+                && let Err(err) = self.optimize_show(picked, &at)
+                && let Some(optimizing) = &mut self.optimizing
+            {
+                optimizing.not_opened(err.detail);
             }
         } else {
             return false;
@@ -5837,6 +5996,10 @@ fn no_fix() -> Failure {
     Failure::new("no_fix", "there is no such fix")
 }
 
+fn no_optimization() -> Failure {
+    Failure::new("no_optimization", "there is nothing of that kind to pick")
+}
+
 fn agent_failure(err: acw_agent::AgentError) -> Failure {
     Failure::new(err.code(), err.to_string())
 }
@@ -6003,6 +6166,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         models,
         preview,
         fixes,
+        optimize,
         fits,
         materials,
         printers,

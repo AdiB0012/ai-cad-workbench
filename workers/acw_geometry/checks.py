@@ -77,7 +77,6 @@ clicks (F-110). Every list is sorted, so the same part gives the same answer
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
@@ -100,10 +99,10 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Face
 
-from acw_geometry.corners import sharp_corners
+from acw_geometry.corners import FITTED, LOADS, rounded_off, sharp_corners
 from acw_geometry.cutout import cut_out
 from acw_geometry.mesh import ANGULAR_RAD, deflection
-from acw_geometry.naming import edges_of, faces_of
+from acw_geometry.naming import edges_of, faces_of, name_of
 from acw_geometry.orient import Lost, laid
 from acw_geometry.query import QueryError
 from acw_geometry.rebuild import Body, replay
@@ -120,8 +119,6 @@ MIN_WALL = "min_wall"
 SMALLEST_FEATURE = "smallest_feature"
 WALL_CHECKS = (MIN_WALL, SMALLEST_FEATURE)
 HANGING = {OVERHANG, HORIZONTAL_HOLE, BRIDGE, ISLAND, TRAPPED_VOLUME}
-# The axes of the model a load runs along, by the names the core gives them.
-LOADS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 # The limits that say what hangs over, and what holds it.
 HANG = ("max_deg", "max_ledge_mm", "max_rim_mm", "min_gap_mm")
 # The checks this worker build runs, and the limits each takes.
@@ -136,8 +133,6 @@ CHECKS: dict[str, tuple[str, ...]] = {
     SMALLEST_FEATURE: ("min_mm", "max_lean_deg"),
 }
 
-# The features whose size is a fit: their corners stay as they are.
-FITTED = ("hole", "pin", "alignment_pin", "dovetail", "snap_fit", "split_joint")
 # A normal counts as leaning too far for a wall only past this, as its length
 # seen from above.
 LEAN_SLACK = 1e-9
@@ -252,7 +247,7 @@ class _Named:
         unnamed = 0
         for number in sorted(set(faces)):
             held = self._skin.faces[number]
-            name = name_of(self._bodies[held.body], held.face, self._counts[held.body])
+            name = name_of(self._bodies[held.body].names, held.face, self._counts[held.body])
             if name is None:
                 unnamed += 1
             else:
@@ -307,17 +302,8 @@ def corners(bodies: list[Body], fitted: set[str], load: str, max_turn_deg: float
     """The sharp inside corners of `bodies` across the axis `load`. The
     faces that the features `fitted` made keep theirs, and so do letters."""
     skin = skin_of(bodies)
-    kept = {i for i, held in enumerate(skin.faces)
-            if held.juts_mm > 0.0
-            or any(_made_by(name) in fitted for name in bodies[held.body].names.names_of(held.face))}
-    pairs = sharp_corners(skin, LOADS[load], max_turn_deg, kept)
+    pairs = sharp_corners(skin, LOADS[load], max_turn_deg, rounded_off(bodies, skin, fitted))
     return {"count": len(pairs), **_Named(bodies, skin).listed(f for pair in pairs for f in pair)}
-
-
-def _made_by(name: str) -> str:
-    """The feature that first made the face `name`: a copy's name ends in the
-    name of the face it copies (Appendix B, 5.1)."""
-    return re.split(r"[\[.]", name.rsplit("/", 1)[-1], maxsplit=1)[0]
 
 
 # One measured ray: the wall's thickness there, and the faces it started
@@ -345,7 +331,7 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     rays: list[Ray] = []
     for b, body, faces, walls in meshed:
         counts = body.names.counts()
-        names = [name_of(body, face, counts) for face in faces]
+        names = [name_of(body.names, face, counts) for face in faces]
         facing_min = math.cos(math.radians(CORNER_DEG))
         # The surface of each face a ray leaves through, by its index.
         exits: dict[int, tuple[BRepAdaptor_Surface, float]] = {}
@@ -680,15 +666,6 @@ def _area(a: XYZ, b: XYZ, c: XYZ) -> float:
     ac = [c[k] - a[k] for k in range(3)]
     cross = (ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0])
     return math.hypot(*cross) / 2.0
-
-
-def name_of(body: Body, face: TopoDS_Face, counts: dict[str, int]) -> str | None:
-    """The name a finding lists `face` by: the one the fewest faces carry,
-    the first in name order among equals; None when it has none."""
-    names = body.names.names_of(face)
-    if not names:
-        return None
-    return min(names, key=lambda n: (counts.get(n, 0), n))
 
 
 def _lowest(body: Body) -> float:

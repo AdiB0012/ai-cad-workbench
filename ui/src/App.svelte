@@ -19,6 +19,8 @@
   import JointPicker from './components/JointPicker.svelte';
   import LastRunNotice from './components/LastRunNotice.svelte';
   import Notice from './components/Notice.svelte';
+  import OptimizePanel from './components/OptimizePanel.svelte';
+  import OptimizeWaits from './components/OptimizeWaits.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
@@ -52,6 +54,7 @@
   import { registerPlanActions, registerPlanRows } from './lib/plan-actions';
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
   import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
+  import { registerOptimizeActions, registerOptimizeRows } from './lib/optimize-actions';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -84,6 +87,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerOptimizeActions(actions, coreState, view);
   registerPlateActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
   registerPlanActions(actions, coreState, view);
@@ -113,6 +117,9 @@
 
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // And "Optimize for printing" of each part (F-505, F-506).
+  $effect.pre(() => registerOptimizeRows(actions, coreState, view));
 
   // And the test pieces of holes and joints (F-513).
   $effect.pre(() => registerTestPieceActions(actions, coreState, view));
@@ -190,7 +197,7 @@
   const inspecting = $derived(view.showsInspector && coreState.project !== null);
   const resulting = $derived(view.showsResults && coreState.project !== null);
   /** The conversation is behind another tab. */
-  const chatBehind = $derived(view.showsFit || inspecting || resulting);
+  const chatBehind = $derived(view.showsFit || view.showsOptimize || inspecting || resulting);
   $effect.pre(() => {
     const { mode } = view;
     if (mode !== 'assemble' && mode !== 'analyze') return;
@@ -203,7 +210,7 @@
   /** The tabs of the panel on the right, in the modes that have more there than the assistant. */
   const SIDE_TABS: Partial<Record<ModeId, { label: MessageKey; tabs: string[] }>> = {
     assemble: { label: 'inspector.tabs', tabs: ['layout.showInspector', 'layout.showAssistant'] },
-    print: { label: 'prep.tabs', tabs: ['prep.showFit', 'prep.showAssistant'] },
+    print: { label: 'prep.tabs', tabs: ['prep.showOptimize', 'prep.showFit', 'prep.showAssistant'] },
     analyze: { label: 'analyze.tabs', tabs: ['analyze.showResults', 'analyze.showAssistant'] },
   };
   const tabbed = $derived(coreState.project === null || planning ? undefined : SIDE_TABS[view.mode]);
@@ -298,6 +305,7 @@
   $effect.pre(() => {
     void plan;
     void coreState.fixes?.previewing;
+    void coreState.optimize?.previewing;
     void pointedAt;
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });
@@ -486,6 +494,8 @@
         <div class="fixes version" style:--below={`${belowHeight}px`}><CompareCard version={coreState.compared} /></div>
       {:else if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
+      {:else if coreState.optimize?.previewing && !view.showsOptimize}
+        <div class="fixes"><OptimizeWaits part={coreState.optimize.part} /></div>
       {/if}
     </main>
     <SidePanel
@@ -502,6 +512,7 @@
       <!-- The conversation stays while another tab shows, with what the user typed. -->
       <div class="chat" hidden={chatBehind}><AssistantPanel /></div>
       {#if view.showsFit && printsIn === 'side'}<div class="fit" role="tabpanel"><PartPrints /></div>{/if}
+      {#if view.showsOptimize && coreState.project}<div class="fit" role="tabpanel"><OptimizePanel /></div>{/if}
       {#if inspecting}<div class="fit" role="tabpanel"><Inspector /></div>{/if}
       {#if resulting}<div class="fit" role="tabpanel"><AnalyzeResults /></div>{/if}
     </SidePanel>

@@ -45,7 +45,7 @@ use acw_checks::{Check, CheckResult, Status};
 use acw_core::ProjectState;
 use acw_core::graph::RoofShape;
 use acw_core::names::{FaceName, Role, Tail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::edit::{START, to_input};
@@ -121,8 +121,30 @@ pub struct FindingSearch {
     waiting: VecDeque<Next>,
     trial: Option<Trial>,
     found: Vec<(Kind, Fix)>,
+    /// How many fixes are enough.
+    most: usize,
+    /// Only fixes of the part's shape are looked for, and none of a size that
+    /// other parts depend on. Those are in `shared`.
+    shape_only: bool,
+    shared: Vec<Shared>,
     /// Why it ended before it had tried everything.
     stopped: Option<ToolError>,
+}
+
+/// A size that a fix would change if no other part depended on it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Shared {
+    /// The feature, or the sketch, that has it.
+    pub feature: String,
+    /// Which of its numbers it is, as [`Size::field`] says it.
+    pub field: &'static str,
+    pub mm: f64,
+    /// The expression it is, such as the parameter `wall`.
+    pub expression: String,
+    /// The other parts that go by it.
+    pub parts: Vec<String>,
+    /// Whether the places of the parts do.
+    pub layout: bool,
 }
 
 /// How a hole meets the rest of the part, as the worker's `beside` says it.
@@ -214,7 +236,26 @@ impl FindingSearch {
             waiting: VecDeque::from([Next::Look]),
             trial: None,
             found: Vec::new(),
+            most: MAX_FIXES,
+            shape_only: false,
+            shared: Vec::new(),
             stopped: None,
+        })
+    }
+
+    /// The search for the first fix that changes the part's shape and nothing
+    /// that another part depends on, for a part that already lies as it will
+    /// print.
+    pub(crate) fn of_shape(
+        base: ProjectState,
+        part: &str,
+        check: Check,
+        before: Vec<CheckResult>,
+    ) -> Option<Self> {
+        Self::new(base, part, check, before).map(|search| Self {
+            most: 1,
+            shape_only: true,
+            ..search
         })
     }
 
@@ -232,6 +273,17 @@ impl FindingSearch {
         self.found.iter().map(|(_, fix)| fix.clone()).collect()
     }
 
+    /// Takes back the fix that was found, since it would disturb something
+    /// outside the part, and looks for the next one.
+    pub(crate) fn refuse(&mut self) {
+        self.found.clear();
+    }
+
+    /// The sizes left alone because other parts depend on them.
+    pub(crate) fn shared(&self) -> &[Shared] {
+        &self.shared
+    }
+
     /// Why the search ended before it had tried everything: the worker
     /// crashed, or took too long.
     pub fn stopped(&self) -> Option<&ToolError> {
@@ -240,7 +292,7 @@ impl FindingSearch {
 
     /// Whether there is something left to try.
     pub fn is_searching(&self) -> bool {
-        self.trial.is_some() || (self.found.len() < MAX_FIXES && !self.waiting.is_empty())
+        self.trial.is_some() || (self.found.len() < self.most && !self.waiting.is_empty())
     }
 
     /// Runs the next call of the candidate being tried, checks the part after
@@ -322,24 +374,13 @@ impl FindingSearch {
     }
 
     /// Whether the part has every face it had, but for those of the fillets
-    /// the fix replaces. A wall that grows over a gap, or a hole that another
-    /// one swallows, is nothing a print check would miss.
+    /// the fix replaces.
     fn takes_nothing(&self, bench: &mut dyn Bench, trial: &Trial) -> Result<bool, ToolError> {
         let replaced: &[String] = match &trial.candidate.action {
             FixAction::Chamfer { fillets } => fillets,
             _ => &[],
         };
-        let mut names = |state: &ProjectState| -> Result<BTreeSet<String>, ToolError> {
-            Ok(named(bench.rebuilt(state, &self.part)?.as_deref()))
-        };
-        let after = names(&trial.state)?;
-        Ok(names(&self.base)?
-            .difference(&after)
-            // A shell's inner face holds the name of the one it lies behind.
-            .all(|name| {
-                name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .any(|word| replaced.iter().any(|fillet| fillet == word))
-            }))
+        keeps_faces(bench, &self.part, &self.base, &trial.state, replaced)
     }
 
     /// Whether the roofs of a fix stay inside the part, at every hole and at
@@ -385,8 +426,11 @@ impl FindingSearch {
             action,
             calls,
         } = candidate;
-        self.waiting
-            .retain(|next| !matches!(next, Next::Try(other) if other.kind == kind));
+        // Whoever asked for the first one may still refuse it.
+        if self.most > 1 {
+            self.waiting
+                .retain(|next| !matches!(next, Next::Try(other) if other.kind == kind));
+        }
         let fix = Fix {
             label: label(&action, None),
             action,
@@ -435,7 +479,7 @@ impl FindingSearch {
         candidates.sort_by_key(|c| c.kind);
         self.waiting = candidates.into_iter().map(Next::Try).collect();
         // A text and a tooth are as small whichever way they lie.
-        if !matches!(self.finding.check, Check::TextSize | Check::ToothSize) {
+        if !self.shape_only && !matches!(self.finding.check, Check::TextSize | Check::ToothSize) {
             self.waiting.push_back(Next::Ways);
         }
         Ok(())
@@ -682,7 +726,8 @@ impl FindingSearch {
             call.set("edges", json!(kept));
             calls.push(call);
             (
-                self.free_id(&format!("{}_chamfer", blend.fillet))?,
+                self.numbers()
+                    .free_id(&format!("{}_chamfer", blend.fillet))?,
                 blend.fillet.as_str(),
             )
         };
@@ -748,20 +793,6 @@ impl FindingSearch {
             .map(|intent| intent.text.clone())
             .filter(|text| (3..=300).contains(&text.chars().count()))
             .unwrap_or_else(|| "Prints without support, as a fillet there would not".into())
-    }
-
-    /// `wanted`, or `wanted_2` and so on when the part has that name.
-    fn free_id(&self, wanted: &str) -> Option<String> {
-        let graph = self.base.part(&self.part)?;
-        let bodies = graph.get("bodies").and_then(Value::as_array);
-        let taken = |id: &str| {
-            position(self.features(), id).is_some()
-                || graph.get("aliases").is_some_and(|a| a.get(id).is_some())
-                || bodies.is_some_and(|b| b.iter().any(|body| body.as_str() == Some(id)))
-        };
-        std::iter::once(wanted.to_string())
-            .chain((2..100).map(|n| format!("{wanted}_{n}")))
-            .find(|id| !taken(id))
     }
 
     // ---- Bridges -----------------------------------------------------------
@@ -889,7 +920,7 @@ impl FindingSearch {
     /// Thin walls as thick as the material and the nozzle need them, where
     /// one number is the wall's thickness, or a text as high as it must be to
     /// be read.
-    fn thicker(&self, faces: &[FaceName]) -> Vec<Candidate> {
+    fn thicker(&mut self, faces: &[FaceName]) -> Vec<Candidate> {
         let Some(measured) = self.finding.value_mm else {
             return Vec::new();
         };
@@ -911,6 +942,9 @@ impl FindingSearch {
                     numbers.push(number);
                 }
             }
+        }
+        if self.shape_only {
+            numbers.retain(|number| self.is_own(number, measured));
         }
         let owners: BTreeSet<String> = numbers
             .iter()
@@ -942,6 +976,30 @@ impl FindingSearch {
                 calls: self.size_calls(sizes)?,
             })
         })
+    }
+
+    /// Whether no other part depends on `number`, the size that measures
+    /// `measured` mm. One that others go by is kept in `shared`.
+    fn is_own(&mut self, number: &Number, measured: f64) -> bool {
+        let (parts, layout) = self.numbers().others(number);
+        if parts.is_empty() && !layout {
+            return true;
+        }
+        let mm = self.numbers().length(&number.source);
+        if let Some(mm) = mm.filter(|mm| (mm - measured).abs() <= SAME_MM) {
+            let shared = Shared {
+                feature: number.owner.clone(),
+                field: number.field,
+                mm,
+                expression: number.source.trim().to_string(),
+                parts,
+                layout,
+            };
+            if !self.shared.contains(&shared) {
+                self.shared.push(shared);
+            }
+        }
+        false
     }
 
     /// The numbers that may be the thickness of the wall `face` belongs to, or
@@ -1015,21 +1073,13 @@ impl FindingSearch {
             .filter(|way| steep.is_none_or(|limit| way.overhang_deg <= limit + SAME_DEG))
             .take(WAYS)
             .filter_map(|way| {
-                let mut input = json!({ "part": self.part });
-                match (&way.face, &way.up) {
-                    (Some(face), _) => input["face"] = json!(face),
-                    (None, up) => input["up"] = json!(up.as_ref()?),
-                }
                 Some(Candidate {
                     kind: Kind::Turn,
                     action: FixAction::Turn {
                         face: way.face.clone(),
                         up: way.up.clone(),
                     },
-                    calls: vec![FixCall {
-                        tool: "set_orientation".into(),
-                        input,
-                    }],
+                    calls: vec![lay(&self.part, way)?],
                 })
             })
             .collect()
@@ -1063,6 +1113,43 @@ struct Blend {
 struct Closed {
     hole: String,
     after: Option<String>,
+}
+
+/// Whether `part` has in `after` every face it had in `before`, but for those
+/// of the features `replaced`. A wall that grows over a gap, or a hole that
+/// another one swallows, is nothing a print check would miss.
+pub(crate) fn keeps_faces(
+    bench: &mut dyn Bench,
+    part: &str,
+    before: &ProjectState,
+    after: &ProjectState,
+    replaced: &[String],
+) -> Result<bool, ToolError> {
+    let mut names = |state: &ProjectState| -> Result<BTreeSet<String>, ToolError> {
+        Ok(named(bench.rebuilt(state, part)?.as_deref()))
+    };
+    let after = names(after)?;
+    Ok(names(before)?
+        .difference(&after)
+        // A shell's inner face holds the name of the one it lies behind.
+        .all(|name| {
+            name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|word| replaced.iter().any(|fillet| fillet == word))
+        }))
+}
+
+/// The call that lays `part` the way `way` does. `None` for a way that has
+/// neither a face nor an axis to name.
+pub(crate) fn lay(part: &str, way: &Way) -> Option<FixCall> {
+    let mut input = json!({ "part": part });
+    match (&way.face, &way.up) {
+        (Some(face), _) => input["face"] = json!(face),
+        (None, up) => input["up"] = json!(up.as_ref()?),
+    }
+    Some(FixCall {
+        tool: "set_orientation".into(),
+        input,
+    })
 }
 
 /// One candidate for all of `items`, then one for each of the first
