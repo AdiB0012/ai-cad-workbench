@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Source {
     pub title: String,
+    /// Where it can be had. Empty for a file the user has and no address is
+    /// known of, which a component of their own may cite (F-403).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
     /// The day the values were last compared with the source, as
     /// `YYYY-MM-DD`.
@@ -48,6 +51,18 @@ pub fn check_citations(
     sources: &BTreeMap<String, Source>,
     citations: &[(String, &[String])],
 ) -> Result<(), String> {
+    if let Some((key, _)) = sources.iter().find(|(_, s)| s.url.is_empty()) {
+        return Err(format!("source {key:?} needs an https:// address"));
+    }
+    check_listed(sources, citations)
+}
+
+/// [`check_citations`] for a component of the user's, whose source may be a
+/// file without an address.
+pub fn check_listed(
+    sources: &BTreeMap<String, Source>,
+    citations: &[(String, &[String])],
+) -> Result<(), String> {
     for (key, s) in sources {
         if !is_word_list(key, '-') {
             return Err(format!(
@@ -57,7 +72,8 @@ pub fn check_citations(
         if s.title.trim().is_empty() {
             return Err(format!("source {key:?} has no title"));
         }
-        if !s.url.starts_with("https://") || s.url.len() <= "https://".len() {
+        if !s.url.is_empty() && (!s.url.starts_with("https://") || s.url.len() <= "https://".len())
+        {
             return Err(format!("source {key:?} needs an https:// address"));
         }
         if !is_date(&s.checked) {

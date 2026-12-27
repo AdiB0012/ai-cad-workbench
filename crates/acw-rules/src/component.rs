@@ -26,7 +26,8 @@
 //! The built-in components ship as TOML files in `data/components/`, each
 //! with the sizes its maker publishes, and hold no file of the maker
 //! (F-709). The user's own are rows of the library database
-//! ([`catalog`]); [`edit`] decides which values still cite a source.
+//! ([`catalog`]); [`edit`] decides which values still cite a source, and
+//! [`reading`] fills one in from the maker's own files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
@@ -34,10 +35,11 @@ use std::fmt::Display;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::Error;
-use crate::source::{Source, check_citations, is_word_list};
+use crate::source::{Source, check_listed, is_word_list};
 
 pub mod catalog;
 pub mod edit;
+pub mod reading;
 pub mod solid;
 
 /// The version of the spec layout this crate reads.
@@ -693,10 +695,13 @@ impl Component {
     }
 
     /// Check the rules a built-in spec keeps: those of
-    /// [`Component::validate_edited`], and that every group of values
-    /// cites a source or is measured.
+    /// [`Component::validate_edited`], that every group of values cites a
+    /// source or is measured, and that every source has an address.
     pub fn validate(&self) -> Result<(), Error> {
         self.validate_edited()?;
+        if let Some((key, _)) = self.sources.iter().find(|(_, s)| s.url.is_empty()) {
+            return Err(self.invalid(format!("source {key:?} needs an https:// address")));
+        }
         match self
             .provenance()
             .iter()
@@ -722,7 +727,8 @@ impl Component {
     ///   screw, threaded or plain, every hole lies in the body or the
     ///   ears, and no two holes share a place;
     /// - a size listed as unknown is not in the spec as well;
-    /// - every cited source is listed, and every listed one is cited.
+    /// - every cited source is listed, and every listed one is cited. A
+    ///   source without an address is a file the user has.
     pub fn validate_edited(&self) -> Result<(), Error> {
         self.check().map_err(|message| self.invalid(message))
     }
@@ -786,7 +792,7 @@ impl Component {
             .filter(|(_, _, cite)| !cite.is_empty())
             .map(|(group, _, cite)| (group.to_string(), cite))
             .collect();
-        check_citations(&self.sources, &cited)
+        check_listed(&self.sources, &cited)
     }
 
     fn check_unknown(&self) -> Result<(), String> {
