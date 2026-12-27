@@ -84,7 +84,7 @@ impl App {
         let mut spec = worker_spec(PathBuf::from(python), None);
         // The first rebuild waits for the kernel to load.
         spec.call_limit = Duration::from_secs(180);
-        let (_, make) = session(spec, Halt::default());
+        let (_, make) = session(spec, 1, Halt::default());
         let mut wb = Workbench::new();
         wb.set_geometry(make);
         Self::with(wb)

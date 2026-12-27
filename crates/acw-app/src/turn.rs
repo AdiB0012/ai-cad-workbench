@@ -82,7 +82,7 @@ impl Halt {
     }
 
     /// Stops the running call, and every call until [`Halt::release`].
-    fn hold(&self) {
+    pub(crate) fn hold(&self) {
         self.0.held.send_replace(true);
         let cancel = self
             .0

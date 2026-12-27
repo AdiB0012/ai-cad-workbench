@@ -130,17 +130,26 @@ export interface EdgeLines {
  * closes a cylinder, is left out of both: it is no line the part has.
  */
 export function edgeLines(mesh: ParsedMesh, smooth: boolean): EdgeLines {
-  const points: number[] = [];
-  const edges: number[] = [];
-  for (let i = 0; i + 1 < mesh.edgeStart.length; i += 1) {
-    const seam = mesh.edgeFaces[2 * i] === mesh.edgeFaces[2 * i + 1];
-    if (seam || (mesh.edgeSmooth[i] === 1) !== smooth) {
-      continue;
-    }
-    for (let k = mesh.edgeStart[i]!; k + 1 < mesh.edgeStart[i + 1]!; k += 1) {
-      points.push(...mesh.edgePoints.subarray(3 * k, 3 * k + 6));
-      edges.push(i);
+  const { edgeFaces, edgePoints, edgeSmooth, edgeStart } = mesh;
+  const drawn: number[] = [];
+  let segments = 0;
+  for (let i = 0; i + 1 < edgeStart.length; i += 1) {
+    const seam = edgeFaces[2 * i] === edgeFaces[2 * i + 1];
+    if (!seam && (edgeSmooth[i] === 1) === smooth) {
+      drawn.push(i);
+      segments += Math.max(edgeStart[i + 1]! - edgeStart[i]! - 1, 0);
     }
   }
-  return { points: Float32Array.from(points), edges: Uint32Array.from(edges) };
+  // Written into arrays of their size at once: a car has some 100,000 segments.
+  const points = new Float32Array(6 * segments);
+  const edges = new Uint32Array(segments);
+  let at = 0;
+  for (const i of drawn) {
+    for (let k = edgeStart[i]!; k + 1 < edgeStart[i + 1]!; k += 1) {
+      for (let c = 0; c < 6; c += 1) points[6 * at + c] = edgePoints[3 * k + c]!;
+      edges[at] = i;
+      at += 1;
+    }
+  }
+  return { points, edges };
 }

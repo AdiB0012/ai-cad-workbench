@@ -66,6 +66,23 @@ test('a new parameter gets a name of its own and a slider', async ({ page }) => 
   expect(errors).toEqual([]);
 });
 
+test('the row of a parameter leaves room for the focus ring of its fields', async ({ page }) => {
+  await openGearbox(page);
+  const row = parameter(page, 'base_t');
+  await row.getByRole('textbox').first().focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  // The browser draws nothing outside a row that it lays out only when it is in view.
+  const room = await row.getByRole('textbox').first().evaluate((field) => {
+    const { outlineWidth, outlineOffset } = getComputedStyle(field);
+    const [at, clip] = [field.getBoundingClientRect(), field.closest('li')!.getBoundingClientRect()];
+    const ring = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+    return { ring, least: Math.min(at.left - clip.left, clip.right - at.right, at.top - clip.top, clip.bottom - at.bottom) };
+  });
+  expect(room.ring).toBeGreaterThan(0);
+  expect(room.least).toBeGreaterThanOrEqual(room.ring);
+});
+
 test('a parameter says what uses it, and only one nothing uses can be deleted', async ({ page }) => {
   await openGearbox(page);
   const base = parameter(page, 'base_t');

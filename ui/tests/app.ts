@@ -96,3 +96,20 @@ export const steps = (page: Page): Locator => said(historyRows(page));
 
 /** The steps the History tab marks as undone. */
 export const undone = (page: Page): Locator => said(historyRows(page).filter({ hasText: 'undone' }));
+
+/** The ids of all actions the palette lists now. It draws more rows on the way down. */
+export async function paletteActions(page: Page): Promise<string[]> {
+  await page.keyboard.press('Control+K');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  const rows = palette.getByRole('option');
+  const all = Number(await rows.first().getAttribute('aria-setsize'));
+  while ((await rows.count()) < all) {
+    const drawn = await rows.count();
+    await rows.last().scrollIntoViewIfNeeded();
+    await expect.poll(() => rows.count()).toBeGreaterThan(drawn);
+  }
+  const ids = await rows.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
+  await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  return ids;
+}

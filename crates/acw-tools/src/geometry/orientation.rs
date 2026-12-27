@@ -8,10 +8,12 @@
 //! limits: laying the part down, or giving it another material, only scores
 //! again.
 
+use std::sync::Arc;
+
 use acw_checks::Limits;
 use acw_checks::orientation::{Lost, Way, Ways, lost, request as ways_request, scored};
 use acw_core::ProjectState;
-use acw_core::rebuild::{as_modeled, request_key, version};
+use acw_core::rebuild::Build;
 use serde_json::{Value, json};
 
 use super::aside::Question;
@@ -94,14 +96,14 @@ impl Gate {
         let limits = Limits::of(&target, load, rules);
         let mut out = PartOrientations {
             target: target_name,
-            version: version(&request),
+            version: request.version().to_owned(),
             ways: None,
             lost: None,
             failed: None,
         };
         let key = ways_key(&request, &limits, None);
         let rebuilt = if run == Run::Kept {
-            match self.kept(&request_key(&request)) {
+            match self.kept(request.key()) {
                 Some(rebuilt) => rebuilt,
                 None => {
                     return match self.ways.get(&key) {
@@ -132,7 +134,7 @@ impl Gate {
         };
         // The worker measures the largest faces. A part that lies on another
         // one has that way measured too, so it can be compared.
-        let on = face_of(&request).filter(|_| out.lost.is_none() && !ways.hold(&rebuilt));
+        let on = face_of(&request.request).filter(|_| out.lost.is_none() && !ways.hold(&rebuilt));
         if let Some(face) = on {
             match self.ways(part, &request, &limits, Some(face), run) {
                 Ok(Found::Ways(more)) => ways = ways.with(more),
@@ -153,7 +155,7 @@ impl Gate {
     fn ways(
         &mut self,
         part: &str,
-        request: &Value,
+        request: &Build,
         limits: &Limits,
         face: Option<&str>,
         run: Run,
@@ -189,22 +191,21 @@ impl Gate {
         &mut self,
         state: &ProjectState,
         part: &str,
-        request: Value,
+        request: Arc<Build>,
         wanted: Option<Orientation>,
-    ) -> Result<Value, ToolError> {
+    ) -> Result<Arc<Build>, ToolError> {
         let mut request = request;
         match wanted {
-            Some(Orientation::AsModeled) => return Ok(as_modeled(&request)),
+            Some(Orientation::AsModeled) => return Ok(Arc::new(request.laid(None))),
             Some(Orientation::Best) if !laid_down::is_chosen(state, part) => {
                 let ways = self.part_orientations(state, part, true)?.ways()?;
                 request = match ways.first() {
                     Some(way) if !way.as_modeled() => {
-                        let mut laid = as_modeled(&request);
-                        laid["orientation"] = match (&way.face, &way.up) {
+                        let orientation = match (&way.face, &way.up) {
                             (Some(face), _) => json!({ "face": face }),
                             (None, up) => json!({ "up": up }),
                         };
-                        laid
+                        Arc::new(request.laid(Some(orientation)))
                     }
                     _ => request,
                 };
@@ -272,8 +273,8 @@ pub(super) fn face_of(request: &Value) -> Option<&str> {
 
 /// What the ways of the part of `request` are kept under, or the one way
 /// that lays it on `face`.
-pub(super) fn ways_key(request: &Value, limits: &Limits, face: Option<&str>) -> String {
-    format!("{} {}", version(request), ways_request(limits, face))
+pub(super) fn ways_key(request: &Build, limits: &Limits, face: Option<&str>) -> String {
+    format!("{} {}", request.version(), ways_request(limits, face))
 }
 
 /// Why `part` is neither checked nor written: it cannot lie as it was laid.

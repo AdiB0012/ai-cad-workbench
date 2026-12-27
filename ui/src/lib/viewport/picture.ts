@@ -3,8 +3,6 @@
 // on a see-through ground, so it fits the light and the dark theme.
 import {
   Box3,
-  BufferAttribute,
-  BufferGeometry,
   DirectionalLight,
   Group,
   HemisphereLight,
@@ -19,9 +17,10 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import type { PartMesh, PlaceView } from '../core';
-import { edgeLines, LIGHTER_SHARE, type ParsedMesh } from './mesh';
+import { LIGHTER_SHARE, type ParsedMesh } from './mesh';
 import { stand } from './pose';
 import type { SceneBody } from './scene';
+import { type Shape, Shapes } from './shapes';
 import { standsOf, type Stand } from './stands';
 import { directionOf } from './views';
 
@@ -87,13 +86,6 @@ export function pictureEye(box: Box3, direction: Vector3, fov: number, aspect: n
     .addScaledVector(direction, away);
 }
 
-/** What the view has on the GPU of a mesh: its faces, its sharp edges and its smooth ones. */
-export interface DrawnMesh {
-  faces: BufferGeometry;
-  sharp: BufferGeometry;
-  smooth: BufferGeometry;
-}
-
 /**
  * A scene of `bodies` alone, lit as the viewport's, and the camera that looks
  * at them. A mesh that `drawn` has is taken from there: making a large one
@@ -103,7 +95,7 @@ export interface DrawnMesh {
 export function pictureScene(
   bodies: SceneBody[],
   colors: PictureColors,
-  drawn: ReadonlyMap<ParsedMesh, DrawnMesh> = new Map(),
+  drawn: ReadonlyMap<ParsedMesh, Shape> = new Map(),
 ): { scene: Scene; camera: PerspectiveCamera; dispose: () => void } {
   const scene = new Scene();
   const faces = new MeshStandardMaterial({
@@ -119,24 +111,13 @@ export function pictureScene(
   const lines = new LineBasicMaterial({ color: colors.modelEdge });
   // Lighter whatever the view's setting is, so the same model gives the same picture.
   const lighter = new LineBasicMaterial({ color: colors.modelEdge, transparent: true, opacity: LIGHTER_SHARE });
-  const geometries: BufferGeometry[] = [];
-  const geometry = (position: Float32Array): BufferGeometry => {
-    const made = new BufferGeometry().setAttribute('position', new BufferAttribute(position, 3));
-    geometries.push(made);
-    return made;
-  };
-  const make = (mesh: ParsedMesh): DrawnMesh => {
-    const solid = geometry(mesh.positions);
-    solid.setAttribute('normal', new BufferAttribute(mesh.normals, 3));
-    solid.setIndex(new BufferAttribute(mesh.triangles, 1));
-    return { faces: solid, sharp: geometry(edgeLines(mesh, false).points), smooth: geometry(edgeLines(mesh, true).points) };
-  };
+  const own = new Shapes();
   const box = new Box3();
   for (const body of bodies) {
-    const of = drawn.get(body.mesh) ?? make(body.mesh);
+    const of = drawn.get(body.mesh) ?? own.take(body.mesh);
     const mesh = new Mesh(of.faces, body.standard ? standard : faces);
     const group = new Group();
-    group.add(mesh, new LineSegments(of.sharp, lines), new LineSegments(of.smooth, lighter));
+    group.add(mesh, new LineSegments(of.sharp.geometry, lines), new LineSegments(of.smooth.geometry, lighter));
     stand(group, body.pose);
     scene.add(group);
     box.expandByObject(mesh);
@@ -160,7 +141,7 @@ export function pictureScene(
     scene,
     camera,
     dispose: () => {
-      for (const made of geometries) made.dispose();
+      own.dispose();
       for (const material of [faces, standard, lines, lighter]) material.dispose();
     },
   };

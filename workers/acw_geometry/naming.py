@@ -23,6 +23,7 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_ShapeEnum
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.collections import List_TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
 
@@ -66,6 +67,20 @@ class ShapeSet:
         self._buckets.setdefault(hash(shape), []).append(len(self.items))
         self.items.append(shape)
         return True
+
+
+def listed(shapes: List_TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The members of a list of the kernel. A loop over one ends with an
+    exception in C++, which takes 0.2 ms, and a part's names ask for hundreds
+    of lists, nearly all of them this short (NF-02)."""
+    count = shapes.Size()
+    if count == 0:
+        return []
+    if count == 1:
+        return [shapes.First()]
+    if count == 2:
+        return [shapes.First(), shapes.Last()]
+    return list(shapes)
 
 
 def subshapes(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> list[TopoDS_Shape]:
@@ -163,7 +178,7 @@ class BuilderHistory:
         self.builder = builder
 
     def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
-        return list(self.builder.Modified(shape))  # type: ignore[attr-defined]
+        return listed(self.builder.Modified(shape))  # type: ignore[attr-defined]
 
     def removed(self, shape: TopoDS_Shape) -> bool:
         return bool(self.builder.IsDeleted(shape))  # type: ignore[attr-defined]
@@ -178,7 +193,7 @@ class ToolsHistory:
         self.history = history
 
     def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
-        return list(self.history.Modified(shape))
+        return listed(self.history.Modified(shape))
 
     def removed(self, shape: TopoDS_Shape) -> bool:
         return bool(self.history.IsRemoved(shape))

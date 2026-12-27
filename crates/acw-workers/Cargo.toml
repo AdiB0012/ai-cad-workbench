@@ -15,6 +15,11 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["fs", "io-std", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
 
+[target.'cfg(unix)'.dependencies]
+# As in acw-app: a worker in the background gives way to the other programs
+# (NF-03). Safe calls only: the workspace forbids unsafe code.
+rustix = { version = "1.1.6", features = ["process"] }
+
 [[bin]]
 # A worker that does no geometry: it answers health, echoes, sleeps,
 # crashes and misbehaves on request, so the supervisor can be tested

@@ -7,7 +7,6 @@
 //! the model is free ([`super::Aside`]), after the part's checks.
 
 use acw_core::ProjectState;
-use acw_core::rebuild::{lies, request_key, version};
 use acw_print::Target;
 use serde_json::Value;
 
@@ -72,7 +71,7 @@ impl Gate {
         let request = self.wanted(state, part).ok()?;
         let (name, target) = Self::target_of(state, part).ok()?;
         let rebuilt = match run {
-            Run::Kept => self.kept(&request_key(&request))?,
+            Run::Kept => self.kept(request.key())?,
             Run::Rebuild | Run::All => self.rebuild(&request),
         }
         .ok()?;
@@ -83,10 +82,16 @@ impl Gate {
         let size = acw_checks::orientation::print_size(&rebuilt).ok()?;
         let (_, layout) = super::on_plate(state, part, &request, &rebuilt, &name, &target);
         let fine = resolution::tag(state.export_resolution());
-        let key = format!("{}{fine} {} {layout}", version(&request), lies(&request));
+        let key = format!("{}{fine} {} {layout}", request.version(), request.lies());
         let file = self.files.get(&key);
         let question = file.is_none().then(|| {
-            Question::slicer_file(part, &request, &layout, state.export_resolution(), &key)
+            Question::slicer_file(
+                part,
+                &request.request,
+                &layout,
+                state.export_resolution(),
+                &key,
+            )
         });
         let part = ToSlice {
             key,

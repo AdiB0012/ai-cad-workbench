@@ -71,7 +71,7 @@ pub fn trial(model: &ProjectState, asked: &Asked) -> Result<Trial, ToolError> {
                 )
                 .in_part(&side.part)
             })?;
-            let found = build.map(|build| build.points).unwrap_or_default();
+            let found = build.map(|build| build.points.clone()).unwrap_or_default();
             points.insert(side.part.clone(), found);
         }
         let point = points[&side.part]

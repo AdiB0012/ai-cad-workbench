@@ -100,7 +100,7 @@ impl Gate {
     /// The rebuild request of the part that `field` of the call names.
     fn asked_for(layout: &Layout<'_>, part: &str, field: &str) -> Result<Value, ToolError> {
         match Self::request(layout.state, part, &layout.values) {
-            Request::Made(request) => Ok(request),
+            Request::Made(build) => Ok(build.request.clone()),
             Request::Absent => Err(ToolError::invalid(
                 field,
                 format!("there is no part {part:?}"),

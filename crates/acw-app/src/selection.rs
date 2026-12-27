@@ -359,7 +359,8 @@ mod tests {
                 faces: names(faces),
                 edges: edges.to_vec(),
                 open: false,
-            }],
+            }]
+            .into(),
             error: None,
         }]
     }
@@ -587,7 +588,8 @@ mod tests {
                 faces: names(faces),
                 edges: Vec::new(),
                 open: false,
-            }],
+            }]
+            .into(),
             error: None,
         };
         let meshes = [

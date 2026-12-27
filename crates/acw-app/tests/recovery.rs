@@ -56,7 +56,7 @@ fn hand(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
 /// The solids of `part` as the committed model rebuilds it, or None when it
 /// does not.
 fn solids(path: &mut CommandPath, part: &str) -> Option<u64> {
-    path.shown(Some(part)).into_iter().find_map(|(id, shown)| {
+    path.shown(&[part]).into_iter().find_map(|(id, shown)| {
         let Shown::Request {
             outcome: Some(Ok(built)),
             ..

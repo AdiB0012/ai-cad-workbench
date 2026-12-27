@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use serde::Deserialize as _;
 use serde_json::{Value, json};
@@ -39,6 +40,7 @@ use crate::graph::{
     StandardPart, Sweep, Text, TextStyle, Up, Wing,
 };
 use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
+use crate::memo::Memo;
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::reference::Format;
@@ -199,6 +201,50 @@ pub struct Build {
     /// The holes, seats and joints a print of the part can be reported on
     /// (F-904), in the order of the features.
     pub points: Vec<FitPoint>,
+    key: Memo<String>,
+    shape: Memo<String>,
+    version: Memo<String>,
+}
+
+impl Build {
+    /// The [`request_key`] of its request.
+    pub fn key(&self) -> &str {
+        self.key.get(|| request_key(&self.request))
+    }
+
+    /// The [`shape_key`] of its request.
+    pub fn shape(&self) -> &str {
+        self.shape.get(|| shape_key(&self.request))
+    }
+
+    /// How it lies on the plate, as [`lies`] says it.
+    pub fn lies(&self) -> String {
+        lies(&self.request)
+    }
+
+    /// The same part with `orientation` as its request's, so that it lies on
+    /// the plate in another way. None is the part as modeled.
+    pub fn laid(&self, orientation: Option<Value>) -> Self {
+        let mut request = as_modeled(&self.request);
+        if let Some(orientation) = orientation {
+            request[ORIENTATION] = orientation;
+        }
+        Self {
+            request,
+            fits: self.fits.clone(),
+            arms: self.arms.clone(),
+            tails: self.tails.clone(),
+            points: self.points.clone(),
+            key: Memo::default(),
+            shape: Memo::default(),
+            version: Memo::default(),
+        }
+    }
+
+    /// The part's [`version`].
+    pub fn version(&self) -> &str {
+        self.version.get(|| version(&self.request))
+    }
 }
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
@@ -259,6 +305,9 @@ pub fn build(
         arms: r.arm_uses,
         tails: r.tail_uses,
         points: r.fit_points,
+        key: Memo::default(),
+        shape: Memo::default(),
+        version: Memo::default(),
     })
 }
 
@@ -335,17 +384,25 @@ pub fn part_request(
     id: &str,
     values: &Evaluation,
 ) -> Result<Option<Value>, Error> {
-    Ok(part_build(state, id, values)?.map(|b| b.request))
+    Ok(part_build(state, id, values)?.map(|b| b.request.clone()))
 }
 
 /// As [`part_request`], with the holes whose numbers came from the part's
 /// fit table: the fit table of the target the part is made for, as
 /// `targets.lock` pins it (AD-13).
+///
+/// The state keeps the build until a change alters it, so asking again costs
+/// nothing (NF-03). An error is not kept.
 pub fn part_build(
     state: &ProjectState,
     id: &str,
     values: &Evaluation,
-) -> Result<Option<Build>, Error> {
+) -> Result<Option<Arc<Build>>, Error> {
+    // A build with other values than the state's own is nobody's to keep.
+    let own = std::ptr::eq(values, state.params().evaluate().as_ref());
+    if own && let Some(build) = state.builds().get(id) {
+        return Ok(Some(build));
+    }
     let Some(graph) = state.part(id) else {
         return Ok(None);
     };
@@ -366,7 +423,12 @@ pub fn part_build(
             "part {id:?} has no hole by kind, pin hole, dovetail slot, snap fit, split joint or wing"
         ))
     };
-    let built = build(&graph, values, &fits, &pinned(state, values, id, &graph))?;
+    let built = Arc::new(build(
+        &graph,
+        values,
+        &fits,
+        &pinned(state, values, id, &graph),
+    )?);
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
     // missing record.
     for feature in &graph.features {
@@ -385,6 +447,13 @@ pub fn part_build(
                 why: None,
             });
         }
+    }
+    if own {
+        let intents = graph.features.iter().map(|f| f.common().intent.to_owned());
+        let meets = !interface::named_in(&graph).is_empty();
+        state
+            .builds()
+            .keep(id, built.clone(), intents.collect(), meets);
     }
     Ok(Some(built))
 }
@@ -577,7 +646,7 @@ pub fn part_version(
     id: &str,
     values: &Evaluation,
 ) -> Result<Option<String>, Error> {
-    Ok(part_request(state, id, values)?.map(|request| version(&request)))
+    Ok(part_build(state, id, values)?.map(|built| built.version().to_owned()))
 }
 
 /// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
@@ -4337,7 +4406,7 @@ mod tests {
     use super::*;
     use crate::params::ParameterSet;
 
-    fn values(pairs: &[(&str, &str)]) -> Evaluation {
+    fn values(pairs: &[(&str, &str)]) -> Arc<Evaluation> {
         let mut set = ParameterSet::new();
         for (name, source) in pairs {
             set.set(name, source).unwrap();
@@ -4345,7 +4414,7 @@ mod tests {
         set.evaluate()
     }
 
-    fn ok() -> Evaluation {
+    fn ok() -> Arc<Evaluation> {
         values(&[("w", "40 mm"), ("t", "3 mm")])
     }
 

@@ -31,7 +31,7 @@ from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.TopoDS import TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.naming import BuilderHistory, edges_of
+from acw_geometry.naming import BuilderHistory, edges_of, listed
 from acw_geometry.standard import Part
 
 # How far a tool that cuts a hole reaches out of the face it starts in (mm).
@@ -73,7 +73,7 @@ def _box(size: list[float], low: float, high: float,
     part.roles.add(bottom, [maker.FirstShape()])
     part.roles.add(top, [maker.LastShape()])
     for name, edge in zip(SIDES, edges_of(floor), strict=True):
-        part.roles.add(side(name), list(maker.Generated(edge)))
+        part.roles.add(side(name), listed(maker.Generated(edge)))
     part.roles.bind(part.shape)
     return part
 

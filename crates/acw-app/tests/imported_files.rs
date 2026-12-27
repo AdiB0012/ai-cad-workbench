@@ -76,7 +76,7 @@ impl App {
         let mut spec = worker_spec(PathBuf::from(python), None);
         // The first rebuild waits for the kernel to load.
         spec.call_limit = Duration::from_secs(180);
-        let (supervisor, make) = session(spec, Halt::default());
+        let (supervisor, make) = session(spec, 1, Halt::default());
         let mut app = Self::new();
         app.wb.set_geometry(make);
         app.looker.set(supervisor);

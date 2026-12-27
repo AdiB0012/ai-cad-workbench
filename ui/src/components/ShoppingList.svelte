@@ -8,6 +8,7 @@
   import type { PrintedRow, ShoppingRow } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { boughtWhere } from '../lib/gist';
+  import { Gradual } from '../lib/gradual.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { MAX_SUPPLIER_CHARS, SHOPPING_LIST, currencies, money, notedOf, sum, typedPack, typedPrice, typedSupplier, type Noted } from '../lib/prices';
@@ -21,6 +22,7 @@
   const core = getContext<CoreState>('core');
 
   const list = $derived(core.shopping);
+  const printed = new Gradual(() => list.printed.length);
   const groups = $derived(groupsOf(list));
   const unpriced = $derived(unpricedText(list));
   const notes = $derived(notesOf(list, core.slicing.parts));
@@ -85,7 +87,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each list.printed as row (row.part)}
+        {#each list.printed.slice(0, printed.drawn) as row (row.part)}
           <tr data-part={row.part}>
             <th scope="row"><ActionButton id={`shopping.part.${row.part}`} variant="text">{partName(row.part)}</ActionButton></th>
             <td class="num">{row.count}</td>
