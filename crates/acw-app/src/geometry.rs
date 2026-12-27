@@ -1664,9 +1664,10 @@ mod tests {
         geometry.rebuild_parts(&parts.iter().collect::<Vec<_>>(), &|_, _| true)
     }
 
-    /// AD-12, NF-09: a part that fails, one that kills every worker and one
-    /// that kills only the first that has it come to the same with one worker
-    /// and with four, in the order they were asked for.
+    /// AD-12, NF-09: a part that fails, one that kills every worker, and one
+    /// that only the first worker with it dies at or runs out of memory at,
+    /// come to the same with one worker and with four, in the order they were
+    /// asked for.
     #[test]
     fn four_workers_give_what_one_gives() {
         let answers = |workers: usize| {
@@ -1676,9 +1677,9 @@ mod tests {
             let mut parts = slow_parts(24, 40, &seen_in);
             parts[5]["features"] = json!([{ "id": "plate" }, { "id": "bad" }]);
             parts[11]["features"] = json!([{ "id": "plate" }, { "id": "boom" }, { "id": "rib" }]);
-            for at in [2, 17] {
-                let file = dir.path().join(format!("once-{at}"));
-                parts[at]["once"] = Value::from(file.to_str().unwrap());
+            for (at, how) in [(2, "once"), (8, "short"), (17, "once"), (19, "short")] {
+                let file = dir.path().join(format!("{how}-{at}"));
+                parts[at][how] = Value::from(file.to_str().unwrap());
             }
             let (_supervisor, mut geometry, _) = fake_pool(workers);
             let answers = all(&mut geometry, &parts);
@@ -1687,7 +1688,7 @@ mod tests {
         let (one, (alone, parts)) = answers(1);
         let (four, (together, _)) = answers(4);
         assert_eq!(one, four);
-        // One that fails is not tried again, one whose worker dies is.
+        // One that fails is not tried again, one whose worker had trouble is.
         let tries = |part: &str| parts.iter().filter(|seen| *seen == part).count();
         assert_eq!(["part_1", "part_2", "part_5"].map(tries), [1, 2, 1]);
         // A worker that dies comes back as another process.

@@ -147,8 +147,11 @@
     padding: 0;
   }
   /* A car has hundreds of them: the browser lays out only those in view,
-     and takes the others to be as high as they were last. */
+     and takes the others to be as high as they were last. Nothing shows
+     outside such a row, so it is wider by the focus ring of its fields. */
   li {
+    margin: 0 -4px;
+    padding: 0 4px;
     content-visibility: auto;
     contain-intrinsic-height: auto 60px;
   }

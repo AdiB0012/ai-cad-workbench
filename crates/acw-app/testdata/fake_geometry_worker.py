@@ -21,7 +21,9 @@ A test of several workers (AD-12) adds to the request:
 
 - `sleep_ms`: how long the rebuild takes.
 - `once`: a file. The first worker that gets the part makes it and dies, as
-  one does that runs out of memory because of the others.
+  one does that the system ends because the others took the memory.
+- `short`: as `once`, but the worker lives and answers that it ran out of
+  memory.
 - `seen`: a folder that gets a file `<process>-<part>` for each rebuild.
 """
 
@@ -70,6 +72,14 @@ def kernel(mode: str, answer: int) -> dict[str, str]:
     return {"kernel": "ready"}
 
 
+def first(file: str | None) -> bool:
+    """Whether no worker made `file` before. This one makes it."""
+    if file is None or os.path.exists(file):
+        return False
+    with open(file, "w", encoding="utf-8"):
+        return True
+
+
 def rebuild(message: dict[str, Any]) -> dict[str, Any]:
     """The answer to `rebuild_part`, or no answer at all."""
     params = message["params"]
@@ -77,10 +87,13 @@ def rebuild(message: dict[str, Any]) -> dict[str, Any]:
         with open(os.path.join(params["seen"], f"{os.getpid()}-{params['part']}"), "w", encoding="utf-8"):
             pass
     time.sleep(params.get("sleep_ms", 0) / 1000)
-    if "once" in params and not os.path.exists(params["once"]):
-        with open(params["once"], "w", encoding="utf-8"):
-            pass
+    if first(params.get("once")):
         os._exit(3)
+    if first(params.get("short")):
+        return {"jsonrpc": "2.0", "id": message["id"],
+                "error": {"code": -32000, "message": "the worker ran out of memory",
+                          "data": {"code": "WORKER_CRASHED", "feature": None,
+                                   "message": "the worker ran out of memory"}}}
     made = []
     for feature in params["features"]:
         if feature["id"] == "boom":

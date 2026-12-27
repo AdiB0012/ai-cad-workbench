@@ -280,6 +280,8 @@ def _swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> Swin
     fails stops no loft (AD-17): it says why in the log."""
     try:
         return worst_swing(surfaces, at)
+    except MemoryError:
+        raise
     except Exception as err:  # noqa: BLE001 - a measure never stops a loft
         traceback.print_exception(err)
         return None

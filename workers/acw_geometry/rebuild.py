@@ -1296,6 +1296,8 @@ def _kernel_shell(shape: TopoDS_Shape, opened: Sequence[TopoDS_Face], wall: floa
         builder.MakeThickSolidByJoin(shape, _shapes(opened), wall, 1e-3, BRepOffset_Skin, False,
                                      False, join)
         builder.Build()
+    except MemoryError:
+        raise
     except Exception as err:  # noqa: BLE001 - the kernel's exceptions share no class
         raise NoWall("the shell failed in the kernel") from err
     if not builder.IsDone():
@@ -3449,7 +3451,7 @@ def _build(state: Replay, i: int, f: Any) -> None:
             body.check(fid)
         if kind != "sketch":
             state.settle(fid)
-    except RebuildError:
+    except (RebuildError, MemoryError):  # Too little memory is no fault of the feature.
         raise
     except KeyError as err:
         raise RebuildError("INVALID_INPUT", fid, f"the request lacks {err}") from err
@@ -3472,6 +3474,8 @@ def _mesh(body: Body, folder: Path) -> dict[str, Any]:
         handle = write(mesh, folder)
     except OSError as err:
         return {"mesh_error": f"the mesh could not be written: {err.strerror or type(err).__name__}"}
+    except MemoryError:
+        raise
     except Exception as err:  # noqa: BLE001 - a view never stops a rebuild
         return {"mesh_error": f"the mesh could not be made: {type(err).__name__}"}
     return {"mesh": {
@@ -3499,7 +3503,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     `mesh_dir`, each body's display mesh is written there and the body gains
     its handle and the names of its faces in the mesh's order. A mesh is a
     view, so one that cannot be made or written leaves `mesh_error` in its
-    place and the rebuild still counts (AD-17).
+    place and the rebuild still counts (AD-17). Too little memory is a
+    `MemoryError` wherever it shows: it says nothing about the part.
 
     Standard parts are no bodies of the part: `standard_parts` describes
     them the same way, under the feature that placed them, when there are

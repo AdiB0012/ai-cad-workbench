@@ -16,10 +16,10 @@ from typing import Any
 import numpy as np
 import pytest
 
-from acw_geometry import server
+from acw_geometry import rebuild, server
 from acw_geometry.cache import STALE_PART_S, mesh_folder, sweep
 from acw_geometry.mesh import (
-    FILE_MODE, LINEAR_FLOOR_MM, LINEAR_SHARE, deflection, tessellate, write,
+    FILE_MODE, LINEAR_FLOOR_MM, LINEAR_SHARE, deflection, tessellate, write, write_file,
 )
 from acw_geometry.rebuild import rebuild_part, replay
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_Sewing
@@ -337,6 +337,45 @@ def test_a_mesh_that_cannot_be_written_does_not_stop_the_rebuild(tmp_path: Path)
     assert body["mesh_error"].startswith("the mesh could not be written")
     assert str(tmp_path) not in body["mesh_error"]
     assert body["volume_mm3"] == pytest.approx(60 * 40 * 6)
+
+
+@pytest.mark.parametrize("short", ["tessellate", "HANDLERS"])
+def test_too_little_memory_is_no_fault_of_the_part(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short: str) -> None:
+    """AD-12, NF-09: the core asks again when nothing runs beside it, and
+    keeps neither a failure of the part nor a body without its mesh."""
+    def ran_out(*_: Any) -> None:
+        raise MemoryError
+
+    ask = plate(project(tmp_path))
+    with monkeypatch.context() as patched:
+        if short == "HANDLERS":
+            patched.setitem(rebuild.HANDLERS, "extrude", ran_out)
+        else:
+            patched.setattr(rebuild, short, ran_out)
+        data = server.rebuild(1, ask, ready_kernel())["error"]["data"]
+    assert (data["code"], data["feature"]) == ("WORKER_CRASHED", None)
+    assert "mesh" in server.rebuild(2, ask, ready_kernel())["result"]["bodies"]["main"]
+
+
+def test_two_workers_may_write_the_same_mesh_at_once(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, other = project(tmp_path), b"the same bytes"
+
+    def refused(_temporary: str, target: Path) -> None:
+        """As on Windows, while the other worker's file takes the name."""
+        if other:
+            target.write_bytes(other)
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(os, "replace", refused)
+    handle = write_file(other, folder, ".bin")
+    assert [file.name for file in folder.iterdir()] == [f"{handle}.bin"]
+    # A folder that takes no file is still a failure.
+    other = b""
+    with pytest.raises(PermissionError):
+        write_file(b"others", folder, ".bin")
+    assert [file.name for file in folder.iterdir()] == [f"{handle}.bin"]
 
 
 def test_a_short_file_under_a_handle_is_written_again(tmp_path: Path) -> None:

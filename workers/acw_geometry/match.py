@@ -123,6 +123,8 @@ def _by_kernel(wires: Sequence[TopoDS_Wire]) -> Matched | None:
     compatible = BRepFill_CompatibleWires(sequence)
     try:
         compatible.Perform(True)
+    except MemoryError:
+        raise
     except Exception:  # noqa: BLE001 - some profiles make it look up what it never stored
         return None
     if not compatible.IsDone():

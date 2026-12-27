@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use acw_tools::ToolError;
 use acw_tools::geometry::GoOn;
+use acw_tools::{ErrorCode, ToolError};
 use acw_workers::{Supervisor, WorkerError, WorkerSpec};
 use serde_json::{Value, json};
 
@@ -173,6 +173,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether `err` is what came of the part: its own error, or the user's
+/// stop. A worker in trouble says nothing about the part, whether it died or
+/// lived to say that its memory ran out.
+fn counts(err: &WorkerError) -> bool {
+    match err {
+        WorkerError::Rpc { .. } => tool_error(err).code != ErrorCode::WorkerCrashed,
+        WorkerError::Cancelled { .. } | WorkerError::Stopped { .. } => true,
+        _ => false,
+    }
+}
+
 /// Rebuilds the parts of `requests` as [`Geometry::rebuild_parts`] says.
 /// `once` rebuilds a part on the worker it names, without another try.
 /// `again` gives the second try to one that a worker failed at, on the first
@@ -192,12 +203,7 @@ pub(crate) fn rebuild(
         while let Some(at) = line.take() {
             match once(worker, line.requests[at]) {
                 Ok(result) => line.put(at, Ok(result)),
-                // The part's own error, or the user's stop.
-                Err(
-                    err @ (WorkerError::Rpc { .. }
-                    | WorkerError::Cancelled { .. }
-                    | WorkerError::Stopped { .. }),
-                ) => line.put(at, Err(tool_error(&err))),
+                Err(err) if counts(&err) => line.put(at, Err(tool_error(&err))),
                 Err(_) => {
                     lock(&line.failed).push(at);
                     // A helper in trouble leaves the rest to the others.
