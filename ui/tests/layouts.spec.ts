@@ -125,6 +125,15 @@ test('a size that breaks a rule goes through, and says so beside the rule', asyn
   await expect(rule(page, 'width')).toContainText('may be at most');
   await expect(rule(page, 'width').getByRole('img', { name: 'Does not hold' })).toBeVisible();
 
+  // The checks of the assembly say so too, and lead there.
+  const row = page.locator('[data-check="layout"]');
+  await expect(row).toContainText('Does not hold: The wheels stay within the width of the car.');
+  await expect(page.locator('[data-check="later"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Print prep', exact: true }).click();
+  await page.getByRole('tab', { name: 'Checks' }).click();
+  await row.getByRole('button', { name: 'Show…' }).click();
+  await expect(rule(page, 'width')).toBeFocused();
+
   // Letting go of it asks why, and shows the reason.
   await rule(page, 'width').getByRole('button', { name: /Let go of the rule/ }).click();
   const form = rule(page, 'width').getByRole('form', { name: 'Let go of the rule' });

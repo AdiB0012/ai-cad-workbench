@@ -1,0 +1,22 @@
+[
+  {"tool": "start_layout", "input": {"layout": "f1_pan_car", "language": "en"}},
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "motor",
+      "component": "mabuchi-rs-540sh",
+      "on": {"skeleton": "motor_axis"},
+      "anchor": {"axis": "Z"},
+      "flip": true,
+      "offset_mm": [0, {"expr": "motor_l / 2"}, 0]
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "battery",
+      "component": "gens-ace-redline-2s-5000",
+      "on": {"skeleton": "battery_bay"}
+    }
+  }
+]

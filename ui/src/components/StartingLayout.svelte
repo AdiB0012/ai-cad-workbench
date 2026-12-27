@@ -6,13 +6,14 @@
   // go of a rule and says why, and can take it up again. A project may come
   // from elsewhere, so its texts show as text (NF-12). A project that
   // started empty has no such section.
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, RuleView, SlotView } from '../lib/core';
   import { componentTitle } from '../lib/component-text';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
+  import { jumpTo } from '../lib/reveal';
   import { candidates, fillCall, missText, WHY_CHARS } from '../lib/starting-layout';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -55,6 +56,14 @@
   $effect.pre(() => {
     if (leaving !== null && ruleNow(leaving.rule)?.left !== null) leaving = null;
     if (answer !== null && !slotNow(answer.at) && !ruleNow(answer.at)) answer = null;
+  });
+
+  // The row of the checks asks for the rules: the first broken one, or the first.
+  $effect(() => {
+    if (view.reveal !== 'rules' || !rows) return;
+    const row = rows.querySelector<HTMLElement>('[data-state="missed"]') ?? rows.querySelector<HTMLElement>('[data-rule]');
+    untrack(() => (view.reveal = null));
+    if (row) void tick().then(() => jumpTo(row));
   });
 
   async function send(at: string, tool: string, input: Record<string, unknown>, label: string, confirmed = false): Promise<boolean> {
@@ -203,7 +212,7 @@
 {/snippet}
 
 {#snippet ruleRow(rule: RuleView)}
-  <li data-rule={rule.id} data-state={rule.left !== null ? 'left' : rule.miss ? 'missed' : 'holds'}>
+  <li data-rule={rule.id} tabindex="-1" data-state={rule.left !== null ? 'left' : rule.miss ? 'missed' : 'holds'}>
     <div class="line">
       {#if rule.left !== null}
         <span class="mark"><Icon name="unlock" size={12} /></span>

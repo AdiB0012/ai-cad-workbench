@@ -26,7 +26,7 @@ fn the_suite_has_the_20_tasks_of_r1_twelve_groups_beside_them_and_the_car_apart(
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
     assert_eq!(tasks(Group::Shapes), 4);
-    assert_eq!(tasks(Group::Assembly), 8);
+    assert_eq!(tasks(Group::Assembly), 9);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 7);
@@ -38,11 +38,11 @@ fn the_suite_has_the_20_tasks_of_r1_twelve_groups_beside_them_and_the_car_apart(
     assert_eq!(tasks(Group::Recovery), 4);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 64);
+    assert_eq!(suite.tasks.len(), 65);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 53);
+    assert_eq!(run(&[]), 54);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 64);
+    assert_eq!(run(&Group::ALL), 65);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -218,6 +218,11 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(gone.forgets && gone.questions == Questions::Asked && !gone.open.is_empty());
     // F-901: the plan of a whole project, proposed and then changed.
     assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
+    // F-413: a project that started from a layout keeps its rules, but for
+    // the one that the user lets go of.
+    let layout = |c: &Check| matches!(c, Check::Layout { .. });
+    let layouts: Vec<_> = rounds().filter(|r| r.checks.iter().any(layout)).collect();
+    assert!(layouts.iter().any(|r| r.leaves_rule) && layouts.iter().any(|r| !r.leaves_rule));
     // F-102: a key size is a parameter, and changing it changes what
     // belongs to it.
     assert!(

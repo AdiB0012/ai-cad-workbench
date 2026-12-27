@@ -17,9 +17,7 @@ pub const WHY: usize = acw_core::layout::MAX_TEXT_CHARS;
 #[serde(deny_unknown_fields)]
 pub struct SetLayoutRuleInput {
     pub rule: Id,
-    /// False lets go of it.
     pub keep: bool,
-    /// Why it goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<Text<1, WHY>>,
 }
@@ -55,7 +53,7 @@ impl Tool for SetLayoutRule {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Let go of a rule of the layout the project started from, or keep it again.",
+        summary: "Let go of a layout rule, with why, or keep it again.",
         requirements: &["F-413"],
         errors: &[ErrorCode::InvalidInput],
     };

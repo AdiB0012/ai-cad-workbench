@@ -50,7 +50,8 @@ export type AnalyzeTool = (typeof ANALYZE_TOOLS)[number];
  * is a part's checks in the issues panel, one row of them with `check`, or
  * one of its print records; or the list of what the last change of target
  * did, above the checks (F-805), or which placed parts run into each other
- * (F-112). From the search, a feature or a parameter in the project tree.
+ * (F-112), or the rules of the project's layout, in the project panel
+ * (F-413). From the search, a feature or a parameter in the project tree.
  */
 export type Reveal =
   | { part: string; check: ChecksRow | null }
@@ -58,7 +59,8 @@ export type Reveal =
   | { part: string; feature: string }
   | { parameter: string }
   | 'targetChange'
-  | 'collisions';
+  | 'collisions'
+  | 'rules';
 /** A row of a part's checks: a check, how the part lies on the plate (F-506), or its fit table (F-501). */
 export type ChecksRow = CheckName | 'orientation' | 'fits';
 /**
@@ -388,6 +390,10 @@ export class View {
     if (typeof reveal !== 'string' && 'part' in reveal) this.setHidden([reveal.part], false);
     if (typeof reveal !== 'string' && 'print' in reveal) {
       this.showPrints();
+    } else if (reveal === 'rules') {
+      this.planOpen = false;
+      if (this.mode !== 'design') this.mode = 'assemble';
+      this.showTree('layout');
     } else if (typeof reveal !== 'string' && !('check' in reveal)) {
       this.showTree('parameter' in reveal ? 'parameters' : 'features');
     } else {

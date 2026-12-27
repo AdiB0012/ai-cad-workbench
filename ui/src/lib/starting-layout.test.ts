@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ComponentView, LayoutOffer } from './core';
+import type { ComponentView, LayoutOffer, RuleView } from './core';
 import { createMockCore } from './core/mock';
 import { CoreState } from './core-state.svelte';
 import { setLocale } from './i18n/index.svelte';
-import { candidates, fillCall, missText, pictureOf } from './starting-layout';
+import { candidates, fillCall, missText, pictureOf, rulesCheck } from './starting-layout';
 
 afterEach(() => setLocale('en'));
 
@@ -32,6 +32,15 @@ describe('what a rule misses', () => {
     setLocale('de');
     expect(missText({ why: 'out', is_mm: 210, most_mm: 200 }, slots)).toBe('Es sind 210,00 mm, und es dürfen höchstens 200,00 mm sein.');
   });
+});
+
+it('the row of the checks names the rule that does not hold, or counts', () => {
+  const rule = (id: string, more: Partial<RuleView> = {}): RuleView => ({ id, text: `Rule ${id}.`, miss: null, left: null, ...more });
+  const miss = { why: 'elsewhere', slot: 'motor' } as const;
+  expect(rulesCheck({ rules: [rule('a'), rule('b')] })).toEqual({ status: 'pass', detail: 'All 2 rules hold' });
+  expect(rulesCheck({ rules: [rule('a'), rule('b', { left: 'Why not' })] })).toEqual({ status: 'pass', detail: '1 of 2 rules hold. The project let go of the others.' });
+  expect(rulesCheck({ rules: [rule('a'), rule('b', { miss })] })).toEqual({ status: 'warn', detail: 'Does not hold: Rule b.' });
+  expect(rulesCheck({ rules: [rule('a', { miss }), rule('b', { miss })] })).toEqual({ status: 'warn', detail: '2 of 2 rules do not hold' });
 });
 
 it('the picture of a layout shows it from above, with the left of the car on top', () => {

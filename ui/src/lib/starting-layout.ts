@@ -2,7 +2,7 @@
 // to start from"): its slots for bought components and its rules, as the
 // project panel words them, and the picture of a layout that the dialog for
 // a new project offers. The core decides whether a rule holds.
-import type { ComponentView, EditCall, LayoutOffer, LayoutShape, RuleMiss, SlotView } from './core';
+import type { ComponentView, EditCall, LayoutOffer, LayoutShape, LayoutView, RuleMiss, SlotView } from './core';
 import { componentTitle } from './component-text';
 import { mm } from './collisions';
 import { t } from './i18n/index.svelte';
@@ -26,6 +26,15 @@ export function candidates(slot: Pick<SlotView, 'kinds' | 'proposed'>, library: 
 /** The call that puts `component` in `slot`. */
 export function fillCall(slot: Pick<SlotView, 'input'>, component: string): EditCall {
   return { tool: 'place_part', input: { ...slot.input, component } };
+}
+
+/** Whether the rules hold, in the row of the assembly's checks (F-411). One that the project let go of holds nothing. */
+export function rulesCheck({ rules }: Pick<LayoutView, 'rules'>): { status: 'pass' | 'warn'; detail: string } {
+  const [missed, held] = [rules.filter((rule) => rule.miss !== null), rules.filter((rule) => rule.miss === null && rule.left === null)];
+  const count = String(rules.length);
+  if (missed.length === 1) return { status: 'warn', detail: t('layouts.oneMissed', { rule: missed[0]!.text }) };
+  if (missed.length > 1) return { status: 'warn', detail: t('layouts.someMissed', { missed: String(missed.length), count }) };
+  return { status: 'pass', detail: held.length === rules.length ? t('layouts.allHold', { count }) : t('layouts.someHold', { held: String(held.length), count }) };
 }
 
 /** What a rule misses, in a sentence. */

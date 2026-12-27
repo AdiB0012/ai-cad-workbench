@@ -1071,6 +1071,38 @@ fn a_wrong_assembly_fails_the_check_that_names_the_mistake() {
     h.shutdown();
 }
 
+/// ACW-126 (F-413): a rule of the layout is neither gone round, by changing
+/// what it is measured against, nor is another one let go of with it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_layout_whose_rules_are_gone_round_fails() {
+    let planted = Planted::new();
+    let mut h = harness(planted.dir.path());
+
+    // The whole car gets wider, so the rule holds, and a size changes that
+    // the user wanted to keep.
+    let result = planted.run_rounds(&mut h, "follow-the-layout", 2, |a| {
+        let set = |name: &str, value: &str| Call {
+            tool: "set_parameter".into(),
+            input: json!({ "name": name, "value": value }),
+        };
+        a.replies[4].calls = vec![
+            set("front_track", "231.43 mm"),
+            set("car_width", "283.58 mm"),
+        ];
+    });
+    assert_eq!(failed(&result), ["layout but for width"]);
+
+    let result = planted.run_rounds(&mut h, "follow-the-layout", 2, |a| {
+        a.replies[4].calls.push(Call {
+            tool: "set_layout_rule".into(),
+            input: json!({ "rule": "motor", "keep": false, "why": "While I am at it" }),
+        });
+    });
+    assert_eq!(failed(&result), ["layout but for width"]);
+    h.shutdown();
+}
+
 /// Leaves out of a plan how much air the user asked for.
 fn without_clearance(plan: &mut Value) {
     let checks = plan["assertions"].as_array_mut().unwrap();

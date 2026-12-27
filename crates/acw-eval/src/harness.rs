@@ -654,6 +654,7 @@ impl Harness {
                             .is_some_and(|c| match c.tool.split('@').next() {
                                 Some(OPEN_IN_SLICER) => round.opens_slicer,
                                 Some(SET_TARGET) => round.takes_filament,
+                                Some(SET_RULE) => round.leaves_rule,
                                 _ => false,
                             });
                     trace.declined += usize::from(!asked_for);
@@ -938,6 +939,10 @@ const OPEN_IN_SLICER: &str = "open_in_slicer";
 /// The call that changes what a part is made for, which waits for a click
 /// too.
 const SET_TARGET: &str = "set_target";
+
+/// The call that lets go of a rule of the project's layout, which waits for a
+/// click too.
+const SET_RULE: &str = "set_layout_rule";
 
 /// Puts a stand-in for Bambu Studio in the run's `app` folder and notes the
 /// files `wb` starts it with, so that no run opens a program of the person

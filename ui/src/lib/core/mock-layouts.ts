@@ -17,6 +17,9 @@ type Check =
 /** The fields of a check that hold a size. */
 const SIZES = ['value', 'least', 'most', 'module', 'pinion_teeth', 'gear_teeth'];
 
+/** How far past a bound a size may lie, as in the core: rounding. */
+const SLACK_MM = 1e-6;
+
 /** The layout a project started from, as layout.json keeps it. */
 export interface MockStart {
   name: string;
@@ -66,8 +69,7 @@ function missOf(check: Check, { slots }: MockStart, { parameters, layout }: With
     const mm = (expr: string | undefined) => (expr === undefined ? undefined : resolve({ expr }, parameters));
     const [is_mm, least_mm, most_mm] = [mm(value), mm(least), mm(most)];
     if (is_mm == null || least_mm === null || most_mm === null) return { why: 'unreadable', message: `${value} does not evaluate` };
-    // As the core: less than a thousandth of a mm is no difference.
-    const holds = (least_mm === undefined || is_mm > least_mm - 1e-3) && (most_mm === undefined || is_mm < most_mm + 1e-3);
+    const holds = (least_mm === undefined || is_mm >= least_mm - SLACK_MM) && (most_mm === undefined || is_mm <= most_mm + SLACK_MM);
     return holds ? null : { why: 'out', is_mm, ...(least_mm !== undefined && { least_mm }), ...(most_mm !== undefined && { most_mm }) };
   }
   if (check.kind !== 'stands') return null;
