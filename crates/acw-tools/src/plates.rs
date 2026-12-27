@@ -15,6 +15,7 @@
 
 use std::collections::BTreeMap;
 
+use acw_core::carried::carried;
 use acw_core::plates::{BuildPlate, MAX_PIECES, MAX_PLATES, Piece, PieceId};
 use acw_core::{ChangeSet, Plates, ProjectState, Why};
 use acw_print::Target;
@@ -89,6 +90,10 @@ fn laying(gate: &mut Gate, model: &ProjectState, part: &str) -> Result<Laying, T
         let message = format!(
             "{part:?} only holds a file to design around, and nothing of that is printed (F-704)"
         );
+        return Err(ToolError::invalid("part", message).in_part(part));
+    }
+    if carried(model, part).is_some() {
+        let message = format!("{part:?} is a bought component, and nobody prints it (F-404)");
         return Err(ToolError::invalid("part", message).in_part(part));
     }
     let (target_name, target) = Gate::target_of(model, part)?;

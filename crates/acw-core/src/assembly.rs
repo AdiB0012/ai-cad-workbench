@@ -251,6 +251,7 @@ impl Placement {
                     kind: FrameKind::Plane,
                     point: [0.0; 3],
                     direction: Some(along(BaseAxis::Z)),
+                    size: None,
                 };
                 (interface.pose, level)
             }
@@ -296,6 +297,7 @@ impl Placement {
                     kind: FrameKind::Point,
                     point: [0.0; 3],
                     direction: None,
+                    size: None,
                 });
             }
             Some(Anchor::Axis(AxisAnchor { axis })) => {
@@ -303,6 +305,7 @@ impl Placement {
                     kind: FrameKind::Axis,
                     point: [0.0; 3],
                     direction: Some(along(*axis)),
+                    size: None,
                 });
             }
             Some(Anchor::Face(FaceAnchor { face })) => face,
@@ -857,6 +860,7 @@ mod tests {
             kind: FrameKind::Plane,
             point: [40.0, 0.0, 0.0],
             direction: Some([1.0, 0.0, 0.0]),
+            size: None,
         });
         close(pose.apply([40.0, 1.0, 2.0]), [100.0, -1.0, 2.0]);
         close(pose.apply([0.0, 0.0, 0.0]), [140.0, 0.0, 0.0]);

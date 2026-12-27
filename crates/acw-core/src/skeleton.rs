@@ -86,6 +86,10 @@ pub struct Frame {
     /// space have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<[f64; 3]>,
+    /// How long a space is along X, Y and Z, for whoever draws it. Nothing
+    /// else has a size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 3]>,
 }
 
 /// The unit vector of a base axis.
@@ -195,17 +199,20 @@ impl Element {
                     // Adding zero turns a negative zero into a plain one.
                     point: facing.map(|c| c * away + 0.0),
                     direction: Some(facing),
+                    size: None,
                 }
             }
             Self::Axis { axis, through } => Frame {
                 kind: FrameKind::Axis,
                 point: numbers(name, "through", through, values)?,
                 direction: Some(along(*axis)),
+                size: None,
             },
             Self::Point { at } => Frame {
                 kind: FrameKind::Point,
                 point: numbers(name, "at", at, values)?,
                 direction: None,
+                size: None,
             },
             Self::Space { .. } => {
                 let [from, to] = self.room(name, values)?.unwrap_or_default();
@@ -213,6 +220,7 @@ impl Element {
                     kind: FrameKind::Space,
                     point: [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0, from[2]],
                     direction: None,
+                    size: Some(std::array::from_fn(|i| to[i] - from[i])),
                 }
             }
         })

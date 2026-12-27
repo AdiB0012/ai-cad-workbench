@@ -249,6 +249,10 @@ pub struct PartView {
     /// The features the user's prints show not to fit as they are drawn
     /// now, so `propose_fit_correction` has something to correct (F-904).
     pub fits_off: Vec<String>,
+    /// Whether it is a bought component that stands in the project by itself
+    /// (F-404): the window shows it as bought, and nobody prints, checks or
+    /// plans it.
+    pub bought: bool,
 }
 
 impl PartView {
@@ -4421,6 +4425,7 @@ impl Workbench {
                     features: features.clone(),
                     prints: printed.prints,
                     fits_off: printed.off,
+                    bought: acw_core::carried::carried(state, id).is_some(),
                 }
             })
             .collect()
@@ -11673,7 +11678,7 @@ mod tests {
                 "a": { "place": "plate", "part": "plate", "item": null, "body": null, "faces": ["body.end"] },
                 "b": { "place": "second", "part": "plate", "item": null, "body": null, "faces": ["body.start"] },
                 "kind": "overlap", "volume_mm3": 400.0, "size_mm": [20.0, 20.0, 1.0], "deep_mm": 1.0,
-                "at_mm": [12.0, 0.0, 54.0],
+                "at_mm": [12.0, 0.0, 54.0], "remedy": null,
                 "shape": { "mesh": "0f", "pose": {
                     "rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                     "move_mm": [12.0, 0.0, 50.0] } }
