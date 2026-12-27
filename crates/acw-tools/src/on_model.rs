@@ -18,7 +18,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::edit::{field_at, to_input};
-use crate::sketch::{is_hole, shape_of};
+use crate::moves;
+use crate::sketch::shape_of;
 
 /// How many sizes stand beside a picked feature at most: more would cover
 /// the model. A click on a side of a sketch shows that shape's alone.
@@ -46,10 +47,11 @@ pub struct ModelSize {
     /// `entities[outline].rect.width_mm`. `None` for a size the rules engine
     /// worked out.
     pub field: Option<String>,
-    /// How far such a face moves along its own outward normal when the size
-    /// grows by 1 mm, below zero when it moves into the material's side it
-    /// looks away from, as the floor of a hole does. `None` where the size
-    /// moves no flat face, or not straight.
+    /// How far the first of them moves along its own outward normal when the
+    /// size grows by 1 mm, below zero when it moves into the material's side
+    /// it looks away from, as the floor of a hole does. A size that is a
+    /// parameter grows with all that uses it. `None` where the size moves no
+    /// flat face, or not straight.
     pub moves: Option<f64>,
 }
 
@@ -100,10 +102,15 @@ pub fn sizes_at<'n>(
             });
             let faces = pick.first(size.faces(own));
             let first = faces.first().and_then(|name| FaceName::parse(name).ok());
-            let moves = match (&field, first) {
-                (Some(_), Some(face)) => moves(&sized, &size, inner(&face)),
-                _ => None,
-            };
+            let moves = field.as_deref().zip(first).and_then(|(field, face)| {
+                let alone = moves::alone(&sized, &size, inner(&face))?;
+                match parameter_of(graph, field, state) {
+                    Some(name) => {
+                        moves::with_parameter(state, part, (&sized, values), &name, &face)
+                    }
+                    None => Some(alone),
+                }
+            });
             shown.push(ModelSize {
                 feature: size.feature,
                 name: size.size,
@@ -270,55 +277,10 @@ fn field_of(graph: &Value, size: &Resized, values: &Evaluation) -> Option<String
     ((number - size.now).abs() < SAME).then_some(path)
 }
 
-/// How far `face` moves along its outward normal for each millimetre `size`
-/// grows. A face of a cut or a hole looks into it, so it moves the other way
-/// than the same face of a body does.
-fn moves(part: &SizedPart, size: &Resized, face: &FaceName) -> Option<f64> {
-    let request = part.request(&face.feature)?;
-    let Tail::Role(role) = &face.tail else {
-        return None;
-    };
-    let kind = request["type"].as_str()?;
-    if size.feature == face.feature {
-        return match (kind, size.size.as_str(), role) {
-            ("extrude", "distance_mm", Role::Start | Role::End) => {
-                let way = if request["operation"] == "cut" {
-                    -1.0
-                } else {
-                    1.0
-                };
-                match (request["direction"].as_str(), role) {
-                    (Some("symmetric"), _) => Some(way / 2.0),
-                    (_, Role::End) => Some(way),
-                    _ => None,
-                }
-            }
-            ("hole", "depth_mm", Role::Floor | Role::Seat) => Some(-1.0),
-            ("pin" | "alignment_pin", "length_mm", Role::Top) => Some(1.0),
-            ("pin" | "alignment_pin", "length_mm", Role::Floor) => Some(-1.0),
-            ("dovetail" | "text", "depth_mm", Role::Top) => Some(1.0),
-            ("dovetail" | "text", "depth_mm", Role::Floor) => Some(-1.0),
-            // An outward wall grows round the shape: its inside stays.
-            ("shell", "thickness_mm", Role::Inner(_)) if request["direction"] != "outward" => {
-                Some(1.0)
-            }
-            _ => None,
-        };
-    }
-    // A shape grows round its middle, so each of two sides takes half.
-    let Role::Side(curve) = role else {
-        return None;
-    };
-    let (shape, side) = curve.split_once('.')?;
-    let (of, name) = size.size.split_once('.')?;
-    let flat = matches!(
-        (name, side),
-        ("length_mm", "east") | ("width_mm", "north") | ("across_flats_mm", "s1")
-    );
-    if kind != "extrude" || of != shape || !flat {
-        return None;
-    }
-    let hollow = is_hole(part.request(&size.feature)?, curve)?;
-    let cut = request["operation"] == "cut";
-    Some(if hollow == cut { 0.5 } else { -0.5 })
+/// The parameter that is all `field` of `graph` says. A new value goes to it
+/// unless the user says otherwise.
+fn parameter_of(graph: &Value, field: &str, state: &ProjectState) -> Option<String> {
+    let input = to_input(graph);
+    let source = field_at(&input, field)?.get("expr")?.as_str()?.trim();
+    state.params().source(source).map(|_| source.to_string())
 }

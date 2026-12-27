@@ -108,6 +108,10 @@ describe('a drag', () => {
     expect(draggedTo(plate, 3)).toBe(7);
     expect(draggedTo(plate, -50)).toBe(0.5);
     expect(draggedTo(cut, -1)).toBe(5);
+    // The floor of an engraving, 0.4 mm deep: dragged towards the face it gets no deeper.
+    const shallow = { value: 0.4, moves: -1 };
+    expect(draggedTo(shallow, 0.3)).toBe(0.4);
+    expect(draggedTo(shallow, -0.3)).toBe(0.5);
     // One side of a shape that grows round its middle takes half of what it grows.
     expect(draggedTo(side, 5)).toBe(70);
   });

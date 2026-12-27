@@ -35,6 +35,7 @@ pub mod joints;
 pub mod log;
 pub mod mass;
 mod mounting;
+mod moves;
 pub mod naming;
 mod numbers;
 pub mod on_model;

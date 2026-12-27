@@ -233,6 +233,18 @@ impl<'a> SizedPart<'a> {
         Some(request)
     }
 
+    /// Every feature as the rebuild request holds it, in the order they are
+    /// built.
+    pub fn requests(&self) -> impl Iterator<Item = &Value> {
+        self.features.iter().map(|(_, request)| request)
+    }
+
+    /// Whether `other` builds feature `id`, and all before it, the same.
+    pub fn same_up_to(&self, other: &Self, id: &str) -> bool {
+        let at = self.features.iter().position(|(feature, _)| feature == id);
+        at.is_some_and(|at| self.features.get(..=at) == other.features.get(..=at))
+    }
+
     /// Which of the features `a` and `b` is built later. `None` when one of
     /// them is not built.
     pub fn later<'n>(&self, a: &'n str, b: &'n str) -> Option<&'n str> {

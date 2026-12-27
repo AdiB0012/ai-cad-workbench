@@ -5,10 +5,12 @@
 // edit.
 import type { EditResult, ModelSize, Selected, Vec3 } from '../core/types';
 import type { CoreState } from '../core-state.svelte';
+import { kernelBroke } from '../failure';
 import type { EditMenu } from '../menu/edit-menu.svelte';
+import { refusalText } from '../refusal';
 import type { FaceAt } from '../viewport/scene';
 import { Coalescer } from './coalesce';
-import { draggedTo, ownSize, sizeCall, type OwnSize } from './own-size';
+import { draggedTo, ownSize, sizeCall, type LabelledCall, type OwnSize } from './own-size';
 
 /** What the sizes are of: the one thing that is picked. */
 export interface Picked {
@@ -64,12 +66,14 @@ export class OnModel {
   /**
    * Shows the sizes of `picked` as the core has them now; `null` shows none.
    * Something else picked, or a change of the model from elsewhere, ends
-   * what is typed or dragged.
+   * what is typed or dragged. Another pick does so also while the value is
+   * on its way: its own sizes show at once.
    */
   async follow(picked: Picked | null): Promise<void> {
     const same = JSON.stringify(picked) === JSON.stringify(this.picked);
-    if (!same || this.revision !== this.began) this.leave();
+    if (this.revision !== this.began) this.leave();
     if (!same) {
+      this.drop();
       this.picked = picked;
       this.answered = [];
     }
@@ -127,10 +131,8 @@ export class OnModel {
       return;
     }
     this.live.drop();
-    this.sending = true;
-    const result = await this.core.edit(call.tool, call.input, call.label);
-    this.sending = false;
-    if (result?.ok) this.keep(drag.size, value);
+    const result = await this.send(drag.size, call, value);
+    if (this.drag !== drag) return;
     this.drag = null;
     this.menu.draft = null;
     if (result && !result.ok) {
@@ -139,14 +141,33 @@ export class OnModel {
     }
   }
 
-  /** Shows the new value of `size` until the core has said it again. */
-  keep(size: OwnSize, value: number): void {
-    this.answered = this.answered.map((one) => (one.feature === size.feature && one.name === size.name ? { ...one, value } : one));
+  /**
+   * Sends `call`, which gives `size` the number `value`, as one undo step.
+   * Its size shows the number until the core has said it again. A refusal is
+   * for the field to show; when the user went on to something else meanwhile,
+   * the app's notice says it.
+   */
+  async send(size: OwnSize, call: LabelledCall, value: number | null): Promise<EditResult | null> {
+    const at = this.drag ?? this.open;
+    this.sending = true;
+    const result = await this.core.edit(call.tool, call.input, call.label);
+    this.sending = false;
+    if (result?.ok && value !== null) {
+      this.answered = this.answered.map((one) => (one.feature === size.feature && one.name === size.name ? { ...one, value } : one));
+    }
+    if (result?.error && at !== (this.drag ?? this.open)) {
+      this.core.failure = { code: kernelBroke(result.error) ? 'refused' : 'edit_refused', detail: refusalText(result.error) };
+    }
+    return result;
   }
 
   /** Lets go of what is typed or dragged, and changes nothing. A value on its way to be kept is not called back. */
   leave(): void {
-    if (this.sending || this.active === null) return;
+    if (!this.sending) this.drop();
+  }
+
+  private drop(): void {
+    if (this.active === null) return;
     this.live.drop();
     this.open = null;
     this.drag = null;

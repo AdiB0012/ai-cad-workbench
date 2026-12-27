@@ -98,16 +98,16 @@
   async function keep(): Promise<void> {
     if (!call) return;
     const value = isNumber(text) ? Number(text.trim().replace(',', '.')) : null;
-    onModel.sending = true;
-    const result = await core.edit(call.tool, call.input, call.label);
-    onModel.sending = false;
+    const result = await onModel.send(size, call, value);
+    if (gone) return;
     if (result?.ok) {
-      if (value !== null) onModel.keep(size, value);
-      if (!gone) onclose();
+      onclose();
       return;
     }
     menu.draft = null;
     answer = result;
+    // Nothing answered, so the next Enter asks again.
+    if (result === null) asked = null;
   }
 
   // Of an answer that is no refusal, the ghost says what changes: only its notes are left to tell.

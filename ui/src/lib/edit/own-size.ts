@@ -101,9 +101,13 @@ export function draggable({ moves, unit, held, parameter }: OwnSize): boolean {
   return parameter ? parameter.error === null && literal(parameter.expression)?.unit === 'mm' : typeof held === 'number';
 }
 
-/** The value of `size` once its face was dragged by `by` mm along its normal: the next step of half a millimetre, or as it was. */
+/**
+ * The value of `size` once its face was dragged by `by` mm along its normal:
+ * the next step of half a millimetre, or as it was. A size that is smaller
+ * than a step goes no further down.
+ */
 export function draggedTo({ value, moves }: Pick<OwnSize, 'value' | 'moves'>, by: number): number {
   const wanted = value + by / (moves ?? 1);
   if (Math.abs(wanted - value) < DRAG_STEP_MM / 2) return value;
-  return Math.max(DRAG_STEP_MM, Math.round(wanted / DRAG_STEP_MM) * DRAG_STEP_MM);
+  return Math.max(Math.min(value, DRAG_STEP_MM), Math.round(wanted / DRAG_STEP_MM) * DRAG_STEP_MM);
 }

@@ -406,3 +406,137 @@ fn a_shells_wall_grows_into_the_hollow() {
     assert_eq!(wall("inward"), (names[1].to_string(), Some(1.0)));
     assert_eq!(wall("outward"), (names[1].to_string(), None));
 }
+
+/// A part of `features` with the parameters `a` of 20 mm and `half`, which
+/// is half of it.
+fn by_parameter(features: Value) -> ProjectState {
+    let mut state = part(features);
+    let change = ChangeSet::default()
+        .set_parameter("a", "20 mm")
+        .set_parameter("half", "a / 2");
+    state.apply(&change).unwrap();
+    state
+}
+
+/// What the size `name` at `face` moves, for a drag that changes `a`.
+fn moved(state: &ProjectState, face: &str, name: &str) -> Option<f64> {
+    let sizes = at(state, json!({ "face": face }), &[face]);
+    let size = sizes.iter().find(|size| size.name == name);
+    size.unwrap_or_else(|| panic!("no {name} in {sizes:?}"))
+        .moves
+}
+
+fn drawn(id: &str, on: Value, entities: Value) -> Value {
+    json!({ "type": "sketch", "id": id, "on": on, "entities": entities })
+}
+
+fn swept(id: &str, profile: &str, distance: &str, operation: &str) -> Value {
+    json!({ "type": "extrude", "id": id, "profile": profile, "distance": distance,
+            "operation": operation })
+}
+
+/// A parameter can move the middle of a shape too, so its sides go as far as
+/// the shape is drawn, not half as far as it grows.
+#[test]
+fn a_parameter_that_places_a_shape_too_moves_its_side_as_far_as_it_goes() {
+    let side = |centre: &str, side: &str, name: &str| {
+        let shape = json!([rect("r", [centre, "0 mm"], "a", "a")]);
+        let state = by_parameter(json!([
+            drawn("s", json!({ "plane": "XY" }), shape),
+            swept("x", "s", "a", "new"),
+        ]));
+        moved(&state, &format!("x.side[r.{side}]"), &format!("r.{name}"))
+    };
+    let east = |centre: &str| side(centre, "east", "length_mm");
+    assert_eq!(east("0 mm"), Some(0.5));
+    assert_eq!(east("-7 mm"), Some(0.5));
+    // Drawn from its west side, and from its east side.
+    assert_eq!(east("a / 2"), Some(1.0));
+    assert_eq!(east("half"), Some(1.0));
+    assert_eq!(east("-a / 2"), None);
+    assert_eq!(east("-a"), Some(-0.5));
+    // The middle goes along the other side only.
+    assert_eq!(side("a / 2", "north", "width_mm"), Some(0.5));
+}
+
+/// A face goes with what its feature stands on, when that takes the same
+/// parameter.
+#[test]
+fn a_parameter_carries_a_face_with_what_it_stands_on() {
+    let square =
+        |on: Value, id: &str| drawn(id, on, json!([rect("r", ["0 mm", "0 mm"], "9 mm", "9 mm")]));
+    let on = |face: &str| json!({ "face": face });
+    let block = |offset: &str, thick: &str, more: &[Value]| {
+        let mut features = vec![
+            square(json!({ "plane": "XY", "offset": offset }), "s"),
+            swept("x", "s", thick, "new"),
+        ];
+        features.extend_from_slice(more);
+        by_parameter(Value::Array(features))
+    };
+    let top = |state: &ProjectState, face: &str| moved(state, face, "distance_mm");
+    assert_eq!(top(&block("2 mm", "a", &[]), "x.end"), Some(1.0));
+    assert_eq!(top(&block("a", "a", &[]), "x.end"), Some(2.0));
+    assert_eq!(top(&block("-a", "a", &[]), "x.end"), None);
+
+    let boss = [square(on("x.end"), "t"), swept("y", "t", "a", "add")];
+    assert_eq!(top(&block("0 mm", "4 mm", &boss), "y.end"), Some(1.0));
+    assert_eq!(top(&block("0 mm", "a", &boss), "y.end"), Some(2.0));
+    // Its underside faces down, so it goes the other way.
+    let below = [square(on("x.start"), "t"), swept("y", "t", "a", "add")];
+    assert_eq!(top(&block("a", "4 mm", &below), "y.end"), None);
+    // A pocket's floor stays where it is when the part grows as fast.
+    let mut pocket = swept("y", "t", "a", "cut");
+    pocket["direction"] = json!("reverse");
+    let pocket = [square(on("x.end"), "t"), pocket];
+    assert_eq!(top(&block("0 mm", "a + 5 mm", &pocket), "y.end"), None);
+    assert_eq!(top(&block("0 mm", "40 mm", &pocket), "y.end"), Some(-1.0));
+
+    let drilled = |thick: &str| {
+        let hole = json!({ "type": "hole", "id": "h", "on": { "face": "x.end" }, "kind": "plain",
+            "diameter": "3 mm", "depth": "a", "at": [{ "id": "a", "at": ["0 mm", "0 mm"] }] });
+        moved(&block("0 mm", thick, &[hole]), "h[a].floor", "depth_mm")
+    };
+    assert_eq!(drilled("40 mm"), Some(-1.0));
+    assert_eq!(drilled("3 * a"), Some(2.0));
+}
+
+/// The inside of a wall goes with its outside, and a wall that grows outward
+/// takes the faces before it along: only the kernel knows how far.
+#[test]
+fn a_parameter_of_a_wall_moves_its_inside() {
+    let tub = |thick: &str, direction: &str| {
+        by_parameter(json!([
+            drawn("s", json!({ "plane": "XY" }), json!([rect("r", ["0 mm", "0 mm"], "90 mm", "90 mm")])),
+            swept("x", "s", thick, "new"),
+            { "type": "shell", "id": "w", "open": [{ "face": "x.end" }], "thickness": "a",
+              "direction": direction },
+        ]))
+    };
+    let floor = |state: &ProjectState| moved(state, "w.inner[x.start]", "thickness_mm");
+    assert_eq!(floor(&tub("80 mm", "inward")), Some(1.0));
+    assert_eq!(floor(&tub("4 * a", "inward")), Some(1.0));
+    assert_eq!(moved(&tub("a", "outward"), "x.start", "distance_mm"), None);
+    assert_eq!(moved(&tub("a", "outward"), "x.end", "distance_mm"), None);
+}
+
+/// A copy goes as its original does, unless the copies move as well.
+#[test]
+fn a_parameter_moves_a_copy_only_when_the_copies_stay_apart() {
+    let row = |spacing: &str| {
+        let state = by_parameter(json!([
+            drawn("s", json!({ "plane": "XY" }), json!([rect("r", ["0 mm", "0 mm"], "90 mm", "90 mm")])),
+            swept("x", "s", "8 mm", "new"),
+            drawn("t", json!({ "face": "x.end" }), json!([rect("r", ["0 mm", "0 mm"], "9 mm", "9 mm")])),
+            swept("y", "t", "a", "add"),
+            { "type": "pattern", "id": "row", "features": ["y"],
+              "linear": { "direction": { "axis": "X" }, "count": 2, "spacing": spacing } },
+        ]));
+        let copy = json!({ "face": "row[1]/y.end" });
+        let sizes = at(&state, copy, &["y.end", "row[1]/y.end"]);
+        assert_eq!(sizes[0].faces, ["row[1]/y.end"]);
+        sizes[0].moves
+    };
+    assert_eq!(row("30 mm"), Some(1.0));
+    assert_eq!(row("a"), None);
+}

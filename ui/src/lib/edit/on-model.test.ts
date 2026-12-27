@@ -6,7 +6,7 @@ import type { EditMenu } from '../menu/edit-menu.svelte';
 import { OnModel, type Drag } from './on-model.svelte';
 
 const OK = { ok: true, error: null } as unknown as EditResult;
-const REFUSED = { ok: false, error: { code: 'INVALID_INPUT' } } as unknown as EditResult;
+const REFUSED = { ok: false, error: { code: 'INVALID_INPUT', part: 'plate', feature: 'base', message: 'too thick' } } as unknown as EditResult;
 const THICKNESS: ModelSize = { feature: 'base', name: 'distance_mm', value: 4, unit: 'mm', faces: ['base.end'], field: 'distance_mm', moves: 1 };
 const FACE = { part: 'plate', reference: { face: 'base.end' } };
 const ID = 'own:plate:base:distance_mm';
@@ -17,6 +17,7 @@ function stage() {
   const edits: { input: Record<string, unknown>; answer: (result: EditResult | null) => void }[] = [];
   const core = {
     project: { revision: 1 },
+    failure: null as { code: string; detail: string } | null,
     parts: [{ id: 'plate', features: [{ id: 'base', inputs: { distance_mm: 4 } }] }],
     parameters: [],
     sizes: [THICKNESS],
@@ -122,7 +123,7 @@ describe('OnModel', () => {
   });
 
   it('opens the field with the value and the reason when the core refuses the end of a drag', async () => {
-    const { onModel, asked, edits, grab } = stage();
+    const { onModel, core, asked, edits, grab } = stage();
     await onModel.follow(FACE);
     grab();
     onModel.pull(6);
@@ -135,5 +136,46 @@ describe('OnModel', () => {
     await ended;
     expect(onModel.drag).toBeNull();
     expect(onModel.open).toEqual({ id: ID, tried: { text: '10', result: REFUSED } });
+    expect(core.failure).toBeNull();
+  });
+
+  const TOP = { part: 'plate', reference: { feature: 'top' } };
+  /** The sizes of `TOP`, once something else than a face of `base` is picked. */
+  const topToo = (core: ReturnType<typeof stage>['core']) => {
+    core.parts[0]!.features.push({ id: 'top', inputs: { distance_mm: 2 } });
+    core.sizes = [{ ...THICKNESS, feature: 'top', value: 2 }];
+  };
+
+  it('shows another pick at once while the end of a drag is on its way, and says a refusal in the notice', async () => {
+    const { onModel, core, edits, menu, grab } = stage();
+    await onModel.follow(FACE);
+    grab();
+    onModel.pull(6);
+    const ended = onModel.release();
+    topToo(core);
+    await onModel.follow(TOP);
+    expect([onModel.active, onModel.sizes.map((size) => size.id)]).toEqual([null, ['own:plate:top:distance_mm']]);
+    edits[0]!.answer(REFUSED);
+    await ended;
+    expect([onModel.active, onModel.open, menu.draft]).toEqual([null, null, null]);
+    expect(core.failure?.code).toBe('edit_refused');
+    expect(core.failure?.detail).toContain('Plate · Base');
+  });
+
+  it('does the same for a typed value, and says nothing when it was kept', async () => {
+    const { onModel, core, edits } = stage();
+    await onModel.follow(FACE);
+    const [size] = onModel.sizes;
+    const call = { tool: 'set_feature', input: { set: { distance_mm: 7 } }, label: '' };
+    topToo(core);
+    for (const [answer, code] of [[OK, undefined], [REFUSED, 'edit_refused']] as const) {
+      await onModel.follow(FACE);
+      onModel.edit(ID);
+      const sent = onModel.send(size!, call, 7);
+      await onModel.follow(TOP);
+      edits.at(-1)!.answer(answer);
+      expect(await sent).toBe(answer);
+      expect([onModel.active, onModel.sending, onModel.sizes[0]!.value, core.failure?.code]).toEqual([null, false, 2, code]);
+    }
   });
 });

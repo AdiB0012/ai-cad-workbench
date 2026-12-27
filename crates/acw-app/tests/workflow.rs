@@ -1245,3 +1245,91 @@ fn a_plate_and_a_hole_get_new_sizes_on_the_model() {
     );
     run.stop();
 }
+
+/// A drag on a parameter's size changes all that uses the parameter
+/// (ACW-151; F-107). So a face that it also places, or carries along, goes
+/// as far as the core says: a side of a bar that is drawn from its other
+/// end, a block on a plate as thick as it, and the floor of a hole in it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_parameter_moves_a_face_as_far_as_the_core_says() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    let part = "bar";
+    let feature = |tool: &str, id: &str, mut input: Value| {
+        input["part"] = json!(part);
+        input["id"] = json!(id);
+        input["intent"] = json!("A bar to drag");
+        run.edit(tool, input);
+    };
+    let set = |name: &str, mm: f64| {
+        run.edit(
+            "set_parameter",
+            json!({ "name": name, "value": format!("{mm} mm") }),
+        );
+    };
+    let from_its_end = |on: Value, length: Value, width: f64| {
+        json!({ "on": on, "entities": [{ "id": "r", "rect": {
+            "centre_mm": [{ "expr": "long / 2" }, 0], "length_mm": length, "width_mm": width } }] })
+    };
+    let thick = json!({ "expr": "thick" });
+    run.edit("create_part", json!({ "part": part }));
+    set("long", 20.0);
+    set("thick", 6.0);
+    feature(
+        "add_sketch",
+        "outline",
+        from_its_end(json!({ "plane": "XY" }), json!({ "expr": "long" }), 12.0),
+    );
+    feature(
+        "add_extrude",
+        "base",
+        json!({ "profile": "outline", "distance_mm": thick, "operation": "new" }),
+    );
+    feature(
+        "add_sketch",
+        "square",
+        from_its_end(json!({ "face": "base.end" }), json!(8), 8.0),
+    );
+    feature(
+        "add_extrude",
+        "block",
+        json!({ "profile": "square", "distance_mm": thick, "operation": "add" }),
+    );
+    feature(
+        "add_hole",
+        "bore",
+        json!({ "on": { "face": "block.end" }, "kind": "plain", "diameter_mm": 3, "depth_mm": thick,
+                "at": [{ "id": "a", "at_mm": [{ "expr": "long / 2" }, 0] }] }),
+    );
+    // Where a face stands that looks along X (0) or up (2).
+    let stands = |face: &str, axis: usize| {
+        let ask = json!({ "part": part, "what": "bbox", "refs": [{ "face": face }] });
+        let call = json!({ "tool": "measure", "input": ask });
+        let box_mm = run.invoke("read_call", call).unwrap()["measure"]["bbox_mm"].clone();
+        let [low, high] = ["min", "max"].map(|end| box_mm[end][axis].as_f64().unwrap());
+        assert!(high - low < 1e-3, "{face} is flat: {box_mm}");
+        high
+    };
+    for (face, size, axis, name, to, wanted) in [
+        ("base.side[r.east]", "r.length_mm", 0, "long", 23.0, 1.0),
+        ("base.end", "distance_mm", 2, "thick", 7.0, 1.0),
+        ("block.end", "distance_mm", 2, "thick", 8.0, 2.0),
+        ("bore[a].floor", "depth_mm", 2, "thick", 9.0, 1.0),
+    ] {
+        let asked = json!({ "part": part, "reference": { "face": face } });
+        let sizes = run.invoke("model_sizes", asked).unwrap();
+        let sizes = sizes.as_array().unwrap();
+        let shown = sizes.iter().find(|shown| shown["name"] == size).unwrap();
+        assert_eq!(shown["faces"][0], face);
+        assert_eq!(shown["moves"], json!(wanted), "{face}");
+        let (was, value) = (stands(face, axis), shown["value"].as_f64().unwrap());
+        set(name, to);
+        let went = stands(face, axis) - was;
+        assert!(
+            (went - wanted * (to - value)).abs() < 1e-3,
+            "{face} went {went} mm from {value} to {to}"
+        );
+    }
+    run.stop();
+}
