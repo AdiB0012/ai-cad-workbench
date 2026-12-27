@@ -1,6 +1,7 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
+import type { Piece } from './calibration';
 import type { CheckName, EditResult, PanelId, TreeSection } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
@@ -228,10 +229,11 @@ export class View {
    */
   request = $state<string | null>(null);
   /**
-   * The printer and material whose calibration the first-run guide asks to
-   * start. The calibration section takes it and clears it.
+   * The printer and material whose calibration the first-run guide or a note
+   * in Checks asks to start, and the one piece of the coupon it is for when
+   * the others were tried. The calibration section takes it and clears it.
    */
-  calibrate = $state<{ printer: string; material: string } | null>(null);
+  calibrate = $state<{ printer: string; material: string; piece?: Piece } | null>(null);
   /** The material whose price Print prep asks for (F-510). The materials section takes it and clears it. */
   priceOf = $state<string | null>(null);
 
@@ -454,9 +456,9 @@ export class View {
     this.request = text;
   }
 
-  /** Opens the calibration of `printer` with `material` in the settings (F-501). */
-  openCalibration(printer: string, material: string): void {
-    this.calibrate = { printer, material };
+  /** Opens the calibration of `printer` with `material` in the settings, for one `piece` of the coupon or all (F-501). */
+  openCalibration(printer: string, material: string, piece?: Piece): void {
+    this.calibrate = { printer, material, piece };
     this.openSettings('printers');
   }
 

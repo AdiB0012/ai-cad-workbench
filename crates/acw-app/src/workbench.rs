@@ -1673,21 +1673,24 @@ impl Workbench {
     }
 
     /// The fit table a coupon report gives for one of the printers and a
-    /// built-in material (F-501). It changes nothing.
+    /// built-in material (F-501), with what the pair's last calibration
+    /// measured where the report says nothing. It changes nothing.
     pub fn preview_calibration(
         &self,
         printer: &str,
         material: &str,
         report: &acw_rules::fit::CouponReport,
     ) -> Result<acw_rules::fit::FitTable, Failure> {
-        crate::calibration::preview(&self.printers.readable(), printer, material, report)
+        let printers = self.printers.readable();
+        crate::calibration::preview(&printers, &self.calibrated, printer, material, report)
     }
 
     /// Calibrates a printer and a built-in material from the user's coupon
     /// report (F-501): the library keeps the table the rules engine gives,
-    /// and it replaces the default in the fits slice. `calibration_invalid`
-    /// says why a report is refused; `library_unavailable` that the table
-    /// cannot be kept, and then nothing changes.
+    /// and it replaces the default in the fits slice. A code that starts
+    /// with `calibration_` says why a report is refused;
+    /// `library_unavailable` that the table cannot be kept, and then nothing
+    /// changes.
     pub fn calibrate(
         &mut self,
         printer: &str,
@@ -9801,8 +9804,12 @@ mod tests {
         assert!(!default_target(&wb).fit_table.is_calibrated());
 
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
         assert!(!default_target(&wb).fit_table.is_calibrated());
@@ -9954,8 +9961,12 @@ mod tests {
         assert!(!refused.ok);
 
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
         wb.publish();
@@ -10181,8 +10192,12 @@ mod tests {
         run_checks(&mut wb);
 
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
         wb.publish();
@@ -11237,8 +11252,12 @@ mod tests {
         // A calibration is the imported printer's own (F-501).
         use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate(&id, "pla", &report).unwrap();
         let fresh = retarget(&mut wb, serde_json::json!({ "refresh": true }));

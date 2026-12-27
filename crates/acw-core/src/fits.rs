@@ -156,18 +156,43 @@ pub struct FitUse {
     pub feature: String,
     /// The target whose table it used, by its name in `targets.lock`.
     pub target: String,
-    /// Where the numbers came from, such as `default:bambu-lab-p1s/pla`, or
-    /// `fit_report:bambu-lab-p1s/pla` for a feature with a correction of its
-    /// own (F-904).
+    /// Where the numbers came from, such as `default:bambu-lab-p1s/pla`,
+    /// `estimated:bambu-lab-p1s/pla` for a value the user's calibration has
+    /// not measured yet, or `fit_report:bambu-lab-p1s/pla` for a feature
+    /// with a correction of its own (F-904).
     pub fit_source: String,
-    /// Whether the numbers were measured on the user's printer: the table
-    /// was, or the user's print gave the feature its own correction. A hole
-    /// on a default table is flagged (F-501).
-    pub calibrated: bool,
+    /// The values the numbers use that the user's printer has not shown:
+    /// neither the coupon, nor a print that corrected this feature.
+    pub open: Vec<FitValue>,
+    /// The target's table is a calibration, so `open` is only what the
+    /// coupon has not measured yet.
+    pub on_calibration: bool,
     /// A correction of its own decides its fit, not the table (F-904).
     pub own: bool,
     /// The numbers, and the values of the table they used.
     pub size: FitSize,
+}
+
+impl FitUse {
+    /// Whether the numbers rest on the user's own printer. A feature whose
+    /// numbers do not is flagged (F-501).
+    pub fn is_calibrated(&self) -> bool {
+        self.open.is_empty()
+    }
+
+    /// Why they do not, as the end of a sentence about the feature's
+    /// target, such as "whose fit table is a default, not measured on the
+    /// user's printer".
+    pub fn why_open(&self) -> String {
+        if !self.on_calibration {
+            return "whose fit table is a default, not measured on the user's printer".into();
+        }
+        let values: Vec<&str> = self.open.iter().map(|value| value.words()).collect();
+        format!(
+            "whose calibration has not measured the {} yet",
+            values.join(" and the ")
+        )
+    }
 }
 
 /// A snap fit's hook, whose arm is as thick as the target's material lets it

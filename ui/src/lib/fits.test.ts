@@ -12,6 +12,7 @@ import {
   fitsDetail,
   fitsLabel,
   fitsStep,
+  openCalibrationOf,
   partSizeLine,
   saidLine,
   sizeLine,
@@ -64,6 +65,7 @@ const TABLE: FitTableView = {
   sliding_mm: 0.25,
   loose_mm: 0.4,
   hole_shrink_mm: 0.186,
+  not_measured: {},
   sources: [],
   unreadable: null,
 };
@@ -112,8 +114,9 @@ describe('the flag on default fits (F-501)', () => {
       fit_source: 'default:bambu-lab-p1s/petg',
       material: 'PETG',
       calibrated: false,
+      open: [],
       ready: [],
-    ready_corrected: false,
+      ready_corrected: false,
     });
     expect(mockFitFlag(LID, project(LID), LIBRARY)?.ready).toEqual([PETG.name]);
     // A part with no fit-table number, or with no target, is never flagged.
@@ -202,6 +205,7 @@ describe('the flag on default fits (F-501)', () => {
       fit_source: 'default:bambu-lab-p1s/petg',
       material: 'PETG',
       calibrated: false,
+      open: [],
       ready: [],
       ready_corrected: false,
     };
@@ -235,6 +239,41 @@ describe('the flag on default fits (F-501)', () => {
     );
   });
 
+  it('flags the features whose value the calibration has not measured yet, and offers that piece of the coupon', () => {
+    const pegOnly: FitTableView = { ...CALIBRATED, hole_shrink_mm: 0.05, not_measured: { hole_shrink: 'peg_room' } };
+    const made: MadeFor = { ...PETG, target: { ...PETG.target!, calibrated: true } };
+    // The pin's hole takes the sliding clearance, which the peg measured.
+    const both = part('lid', [...LID.features, feature('pegs', 'pin', { end: 'hole', diameter_mm: 4, at: [CORNERS[0]!] })], made);
+    const kept: Library = { calibrated: new Map([['bambu-lab-p1s petg', pegOnly]]), materials: MATERIALS };
+    const model = { ...project(both), pins: { [PETG.name]: pegOnly } };
+    const flag = mockFitFlag(both, model, kept)!;
+    expect(flag).toMatchObject({ features: ['inserts'], open: ['hole_shrink'], fit_source: 'estimated:bambu-lab-p1s/petg', calibrated: false, ready: [] });
+    expect(fitsLabel(flag)).toBe('Fit not measured yet');
+    expect(fitsStep(flag, made)).toBe('rest');
+    expect(openCalibrationOf(flag)).toEqual({ printer: 'bambu-lab-p1s', material: 'petg', piece: 'steel' });
+    expect(fitsDetail(flag, both, made)).toBe(
+      'Heat-insert holes need a value that your PETG calibration has not measured yet. Try a steel pin in the holes of the coupon to measure it.',
+    );
+    // With the steel pin's row in the library the part moves to it, with all its fits.
+    const full: Library = { ...kept, calibrated: new Map([['bambu-lab-p1s petg', CALIBRATED]]) };
+    const ready = mockFitFlag(both, model, full)!;
+    expect(ready).toMatchObject({ features: ['inserts', 'pegs'], open: ['hole_shrink'], ready: [PETG.name] });
+    expect(fitsLabel(ready)).toBe('Different calibration');
+    expect(fitsStep(ready, made)).toBe('apply');
+    expect(fitsDetail(ready, both, made)).toBe(
+      'Heat-insert holes and pin hole use another PETG calibration than the one in Settings. You can move to the one in Settings.',
+    );
+    // The project does not go back to a calibration that measured less.
+    expect(mockFitFlag(both, { ...model, pins: { [PETG.name]: CALIBRATED } }, kept)).toBeNull();
+    // The steel pin came first, so the clearances are open.
+    const clearances: FitFlag = { ...flag, features: ['pegs'], open: ['sliding'] };
+    expect(openCalibrationOf(clearances)?.piece).toBe('peg');
+    expect(fitsDetail(clearances, both, made)).toBe(
+      'Pin hole needs a value that your PETG calibration has not measured yet. Try the printed peg in the holes of the coupon to measure it.',
+    );
+    expect(openCalibrationOf({ ...flag, open: [] })).toBeNull();
+  });
+
   it('lists each changed number to the micrometre', () => {
     const size = { part: 'lid', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.2 };
     expect(sizeLine(size)).toBe('Inserts in Lid: Ø 4.404 → 4.20 mm');
@@ -257,6 +296,7 @@ describe('fit feedback in words (F-904)', () => {
       fit_source: 'corrected:bambu-lab-p1s/petg',
       material: 'PETG',
       calibrated: false,
+      open: [],
       ready: [],
       ready_corrected: false,
     };
@@ -268,10 +308,12 @@ describe('fit feedback in words (F-904)', () => {
     const back = { ...flag, fit_source: 'default:bambu-lab-p1s/petg', ready: [PETG.name], ready_corrected: true };
     expect(fitsLabel(back)).toBe('Default fits');
     expect(fitsDetail(back, LID, PETG)).toMatch(/The table that your prints corrected is ready to use\.$/);
-    expect([back, flag, { fit_source: 'calibrated:bambu-lab-p1s/petg' }].map((f) => fitOrigin(f.fit_source))).toEqual([
+    const sources = [back.fit_source, flag.fit_source, 'calibrated:bambu-lab-p1s/petg', 'estimated:bambu-lab-p1s/petg'];
+    expect(sources.map(fitOrigin)).toEqual([
       'default',
       'corrected',
       'calibrated',
+      'estimated',
     ]);
   });
 

@@ -10,6 +10,7 @@ import type {
   FeatureView,
   FitFlag,
   FitTableView,
+  FitValue,
   MadeFor,
   MaterialView,
   PartView,
@@ -63,9 +64,17 @@ export function fitKey(target: TargetView, library: Library): string {
   return library.materials.find((m) => m.id === target.material.id)?.fit_material ?? target.material.id;
 }
 
-/** Where the numbers of a target's `table` come from, as the core names it; without a table it is the target's default. */
-export function fitSource(target: TargetView, table: FitTableView | undefined, library: Library): string {
-  const from = table?.calibrated ? 'calibrated' : table?.corrected ? 'corrected' : 'default';
+/** Whether a calibration has not measured `value`, nor two holes beside it, as `FitTable::knows` says of any other. */
+const isOpen = (table: FitTableView, value: FitValue): boolean =>
+  table.calibrated && ['peg_room', 'default'].includes(table.not_measured[value] ?? '');
+
+/** Whether the user's own print decides `value`, as `FitTable::knows` says. */
+export const knows = (table: FitTableView, value: FitValue): boolean => table.calibrated && !isOpen(table, value);
+
+/** Where the numbers of a target's `table` come from, as the core names it, for those that use the values `uses`; without a table it is the target's default. */
+export function fitSource(target: TargetView, table: FitTableView | undefined, library: Library, uses: FitValue[] = []): string {
+  const open = table !== undefined && uses.some((value) => isOpen(table, value));
+  const from = open ? 'estimated' : table?.calibrated ? 'calibrated' : table?.corrected ? 'corrected' : 'default';
   return `${from}:${target.printer.id}/${fitKey(target, library)}`;
 }
 
@@ -84,13 +93,16 @@ export function pinnedNew(made: MadeFor, library: Library): { made: MadeFor; tab
   return { made: { ...made, target: { ...made.target, calibrated: table.calibrated } }, table };
 }
 
+const VALUES: FitValue[] = ['press', 'sliding', 'loose', 'hole_shrink'];
+
 export function sameTable(a: FitTableView | undefined, b: FitTableView): boolean {
   return (
     a !== undefined &&
     a.press_mm === b.press_mm &&
     a.sliding_mm === b.sliding_mm &&
     a.loose_mm === b.loose_mm &&
-    a.hole_shrink_mm === b.hole_shrink_mm
+    a.hole_shrink_mm === b.hole_shrink_mm &&
+    VALUES.every((value) => a.not_measured[value] === b.not_measured[value])
   );
 }
 
@@ -99,8 +111,9 @@ function otherCalibration(made: MadeFor, library: Library, pins: Pins): FitTable
   const target = made.target;
   const table = target && calibrationOf(target, library);
   if (!table) return null;
-  // A corrected default does not take the place of a calibration (F-904).
-  if (target.calibrated && !table.calibrated) return null;
+  // A project never gives up a value that was measured, for one that was not.
+  const pinned = pins[made.name];
+  if (pinned ? VALUES.some((value) => knows(pinned, value) && !knows(table, value)) : target.calibrated && !table.calibrated) return null;
   return sameTable(pins[made.name], table) ? null : table;
 }
 
@@ -121,16 +134,21 @@ export function mockFitFlag(part: PartView, model: Calibrated, library: Library,
   if (!made || !target) return null;
   // A hole with a correction of its own takes nothing from another table, unless the correction waits (F-904).
   const own = (feature: FeatureView) => corrections[`${part.id}/${feature.id}`]?.at_mm === um(basisOf(feature)?.design ?? 0);
-  const features = part.features.filter((f) => takesFits(f) && !own(f)).map((f) => f.id);
+  const features = part.features.filter((f) => takesFits(f) && !own(f));
   if (features.length === 0) return null;
   const table = otherCalibration(made, library, pins);
-  if (target.calibrated && !table) return null;
+  // A calibration that lacks a value is only behind the features that use it.
+  const pinned = pins[made.name];
+  const lacks = (feature: FeatureView) => VALUES.filter((value) => pinned && isOpen(pinned, value) && usesOf(feature).includes(value));
+  const open = VALUES.filter((value) => features.some((f) => lacks(f).includes(value)));
+  if (target.calibrated && !table && open.length === 0) return null;
   const key = fitKey(target, library);
   return {
-    features,
-    fit_source: fitSource(target, pins[made.name], library),
+    features: features.filter((f) => table !== null || open.length === 0 || lacks(f).length > 0).map((f) => f.id),
+    fit_source: fitSource(target, pinned, library, open),
+    open,
     material: library.materials.find((m) => m.id === key)?.values?.name ?? key,
-    calibrated: target.calibrated,
+    calibrated: target.calibrated && open.length === 0,
     ready: table ? inUse(model).flatMap((m) => (otherCalibration(m, library, pins) === table ? [m.name] : [])) : [],
     ready_corrected: table !== null && !table.calibrated,
   };
@@ -175,7 +193,14 @@ interface Basis {
   bare: number;
   /** The size the design gives it, by which its correction is kept (F-904). */
   design: number;
-  value: 'press' | 'sliding' | 'loose' | 'hole_shrink';
+  value: FitValue;
+}
+
+/** The values of the fit table that size a feature: a nut's pocket takes two (`HoleSize::uses` in acw-rules). */
+function usesOf(feature: FeatureView): FitValue[] {
+  const basis = basisOf(feature);
+  if (!basis?.sized) return [];
+  return basis.kind === 'captive_nut' ? ['loose', 'hole_shrink'] : [basis.value];
 }
 
 const number = (value: unknown, otherwise: number): number => (typeof value === 'number' ? value : otherwise);

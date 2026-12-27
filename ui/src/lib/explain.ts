@@ -52,10 +52,11 @@ export function ruleLine({ rule, standard_part }: Explanation): string | null {
   return capitalised(standard_part === undefined ? kind : `${kind}, ${standard_part}`);
 }
 
-/** A row of the fit table: what it holds, and what a hole of this size takes from it. */
-export function fitLine({ value, table_mm, per_side_mm, at_mm }: UsedFit): string {
+/** A row of the fit table: what it holds, what a hole of this size takes from it, and what stands in for a value the coupon has not measured. */
+export function fitLine({ value, table_mm, per_side_mm, at_mm, not_measured }: UsedFit): string {
   const words = { row: capitalised(termName(value)), table: mm(table_mm), here: mm(per_side_mm), at: mm(at_mm ?? 0) };
-  return t(at_mm === undefined ? 'why.fit.row' : 'why.fit.rowAt', words);
+  const line = t(at_mm === undefined ? 'why.fit.row' : 'why.fit.rowAt', words);
+  return not_measured === undefined ? line : `${line}. ${t(`calibration.standIn.${not_measured}`)}`;
 }
 
 /** Where the fit comes from: published defaults, the user's coupon or prints, or this feature's own correction. */

@@ -107,19 +107,21 @@ pub(crate) fn fit_warning(
     let fit = build
         .fits
         .iter()
-        .find(|f| !f.calibrated && holes.contains(&f.feature.as_str()))?;
-    Some(uncalibrated(part, at, &fit.target))
+        .find(|f| !f.is_calibrated() && holes.contains(&f.feature.as_str()))?;
+    Some(uncalibrated(part, at, fit))
 }
 
-/// The warning that the numbers of `feature` come from target `target`'s
-/// default fit table, not one measured on the user's printer (F-501).
-fn uncalibrated(part: &str, feature: &str, target: &str) -> Warning {
+/// The warning that the numbers of `feature`, which `fit` gives, do not all
+/// rest on the user's own printer: its target's fit table is a default, or
+/// a calibration that has not measured one of them yet (F-501).
+pub(crate) fn uncalibrated(part: &str, feature: &str, fit: &FitUse) -> Warning {
     Warning::new("FIT_UNCALIBRATED")
         .in_part(part)
         .at_feature(feature)
         .saying(format!(
-            "the numbers of {feature:?} come from target {target:?}, whose fit table is a \
-             default, not measured on the user's printer (F-501)"
+            "the numbers of {feature:?} come from target {:?}, {} (F-501)",
+            fit.target,
+            fit.why_open()
         ))
 }
 
@@ -195,9 +197,9 @@ fn fit_measure(outcome: &mut Outcome, fits: &[FitUse], id: &str) {
             outcome
                 .measure
                 .insert("fit_source".into(), json!(fit.fit_source));
-            if !fit.calibrated {
+            if !fit.is_calibrated() {
                 let part = outcome.affected.first().cloned().unwrap_or_default();
-                outcome.warnings.push(uncalibrated(&part, id, &fit.target));
+                outcome.warnings.push(uncalibrated(&part, id, fit));
             }
         }
         None => {

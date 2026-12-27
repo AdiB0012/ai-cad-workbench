@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use acw_rules::Material;
 use acw_rules::component::Component;
 use acw_rules::fit::{self, FitTable};
+use acw_rules::hole::FitValue;
 
 use crate::error::Error;
 use crate::profile::{self, NozzleMaterial, PrinterProfile};
@@ -401,9 +402,11 @@ impl Catalog {
     /// calibrated table for its printer and material, found as
     /// [`Catalog::fit_table`] finds it, where it differs from the table the
     /// target pins. `None` while there is no calibration for them, or the
-    /// target pins it already. A default table is never one to move to, and
-    /// one corrected from a print is only for a target that pins no
-    /// calibration, so a project never gives up a calibration it pinned.
+    /// target pins it already. A default table is never one to move to. Nor
+    /// is one that lacks a value the pinned table knows from the user's
+    /// printer ([`FitTable::knows`]), such as a calibration without the steel
+    /// pin or a default corrected from a print for a target on a full
+    /// calibration: a project never gives up a value that was measured.
     ///
     /// A table holds no date, so nothing here says which of two
     /// calibrations was measured later: a project from another computer
@@ -411,7 +414,12 @@ impl Catalog {
     pub fn other_calibration(&self, target: &Target) -> Option<&FitTable> {
         self.calibration_for(target)
             .filter(|t| **t != target.fit_table)
-            .filter(|t| t.is_calibrated() || !target.fit_table.is_calibrated())
+            .filter(|t| {
+                let pinned = &target.fit_table;
+                FitValue::ALL
+                    .into_iter()
+                    .all(|value| t.knows(value) || !pinned.knows(value))
+            })
     }
 
     /// The fit table the user keeps for `target`'s printer and material: a
