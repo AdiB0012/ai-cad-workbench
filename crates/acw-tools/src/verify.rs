@@ -50,6 +50,11 @@
 //!   so before stays a note ([`crate::collisions`]). Either names the parts
 //!   without a place, since nothing was compared with them. An assertion
 //!   that found nothing else in place to compare with is not checked.
+//! - **Placed parts can be put together.** `can_be_assembled` asks that a key
+//!   reaches every screw and that every part has a way in, for all parts or
+//!   for what has to do with one (F-112). What a build makes impossible
+//!   without being asked is a warning, as `assembly.order`: it fails nothing,
+//!   since only straight ways are looked at ([`crate::apart`]).
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -99,6 +104,9 @@ pub enum Status {
     Passed,
     /// Code measured it, and it does not hold; or what it names is missing.
     Failed,
+    /// The build brought about what the user should know, and nobody asked
+    /// for the opposite: it is no reason to call the build wrong.
+    Warned,
     /// It needs the kernel's measurement, or what it names is not built
     /// yet: both wait until the build is done ([`Depth::Quick`] only).
     Pending,
@@ -111,8 +119,9 @@ pub enum Status {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
     /// The assertion's id in the plan, `parameters.<name>` for a key size, or
-    /// `components.<part>.<feature>` for a bought component and
-    /// `assembly.collisions` for how the placed parts go together.
+    /// `components.<part>.<feature>` for a bought component,
+    /// `assembly.collisions` for placed parts that run into each other and
+    /// `assembly.order` for whether they can be put together.
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
@@ -120,7 +129,7 @@ pub struct Check {
     /// `axis_distance`, the coordinate for `position`. `fits_target` has
     /// none: its detail gives the excess along each axis.
     pub measured_mm: Option<f64>,
-    /// Why it failed, waits or was not checked, in the core's words.
+    /// Why it failed, warns, waits or was not checked, in the core's words.
     pub detail: Option<String>,
 }
 
@@ -157,9 +166,11 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    /// Every assertion was measured and holds: the result is done.
+    /// Every assertion was measured and holds: the result is done, also with a
+    /// warning.
     pub fn passed(&self) -> bool {
-        !self.checks.is_empty() && self.checks.iter().all(|c| c.status == Status::Passed)
+        let holds = |c: &Check| matches!(c.status, Status::Passed | Status::Warned);
+        !self.checks.is_empty() && self.checks.iter().all(holds)
     }
 
     /// Some assertion was measured and does not hold.
@@ -203,9 +214,15 @@ pub fn verify(
             .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
             .collect();
         checks.extend(crate::mounting::checks(&named, before, state, gate));
-        let asserted = |a: &Assertion| a.kind == AssertionKind::NoCollisions && a.part.is_none();
-        if !plan.assertions.iter().any(asserted) {
+        let asserted = |kind: AssertionKind| {
+            let mut all = plan.assertions.iter();
+            all.any(|a| a.kind == kind && a.part.is_none())
+        };
+        if !asserted(AssertionKind::NoCollisions) {
             checks.extend(crate::collisions::of_build(before, state, gate));
+        }
+        if !asserted(AssertionKind::CanBeAssembled) {
+            checks.extend(crate::apart::of_build(before, state, gate));
         }
     }
     Verdict { checks }
@@ -361,6 +378,9 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
     let id = a.id.as_str();
     if a.kind == AssertionKind::NoCollisions {
         return crate::collisions::asserted(a, state, gate, depth);
+    }
+    if a.kind == AssertionKind::CanBeAssembled {
+        return crate::apart::asserted(a, state, gate, depth);
     }
     // submit_plan made sure every other assertion names its part.
     let Some(part) = a.part.as_ref().map(|p| p.as_str()) else {
@@ -1185,6 +1205,8 @@ mod tests {
         };
         assert!(verdict(&[Status::Passed, Status::Passed]).passed());
         assert!(!verdict(&[]).passed());
+        assert!(verdict(&[Status::Passed, Status::Warned]).passed());
+        assert!(!verdict(&[Status::Passed, Status::Warned]).failed());
         assert!(!verdict(&[Status::Passed, Status::Unchecked]).passed());
         assert!(!verdict(&[Status::Passed, Status::Unchecked]).failed());
         assert!(!verdict(&[Status::Pending]).passed());

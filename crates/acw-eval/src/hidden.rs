@@ -949,7 +949,7 @@ impl<'a> Measurer<'a> {
             } else {
                 said
             }),
-            Status::Failed => Err(said),
+            Status::Failed | Status::Warned => Err(said),
             Status::Pending | Status::Unchecked => Err(format!("not checked: {said}")),
         }
     }

@@ -2754,7 +2754,7 @@ export interface PlanParameter {
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
   id: string;
-  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'position' | 'checks_pass' | 'fits_target' | 'no_collisions';
+  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'position' | 'checks_pass' | 'fits_target' | 'no_collisions' | 'can_be_assembled';
   part?: string;
   /** size: of the part's box. position: of the project. */
   axis?: 'X' | 'Y' | 'Z';
@@ -2777,11 +2777,12 @@ export interface PlanAssertion {
 }
 
 /**
- * How one assertion stood when the core measured it. `pending`: it is
- * measured once the build is done. `unchecked`: not checked, for the
- * reason `detail` gives, such as a check this version does not have.
+ * How one assertion stood when the core measured it. `warned`: it does not
+ * hold and fails nothing, such as a screw that no key reaches (F-112).
+ * `pending`: it is measured once the build is done. `unchecked`: not checked,
+ * for the reason `detail` gives, such as a check this version does not have.
  */
-export type CheckStatus = 'passed' | 'failed' | 'pending' | 'unchecked';
+export type CheckStatus = 'passed' | 'failed' | 'warned' | 'pending' | 'unchecked';
 
 export interface PlanCheck {
   /** The assertion's id. */

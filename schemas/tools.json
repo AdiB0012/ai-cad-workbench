@@ -949,6 +949,84 @@
       ],
       "type": "object"
     },
+    "StuckFinding": {
+      "additionalProperties": false,
+      "description": "Something that cannot be put in where it stands, also with everything\nthat comes off before it out of the way.",
+      "properties": {
+        "by": {
+          "description": "What is in its way, the nearest first for a tool.",
+          "items": {
+            "$ref": "#/$defs/Thing"
+          },
+          "type": "array"
+        },
+        "free_mm": {
+          "description": "How far the key or the soldering iron gets, and how much room it\nneeds.",
+          "format": "double",
+          "type": "number"
+        },
+        "kind": {
+          "description": "What cannot be put in.",
+          "oneOf": [
+            {
+              "const": "screw",
+              "description": "No key reaches this screw, or it cannot come out.",
+              "type": "string"
+            },
+            {
+              "const": "insert",
+              "description": "The soldering iron does not reach this heat insert.",
+              "type": "string"
+            },
+            {
+              "const": "bought",
+              "description": "This bought part has no straight way into its part.",
+              "type": "string"
+            },
+            {
+              "const": "part",
+              "description": "This part has no straight way into the assembly.",
+              "type": "string"
+            }
+          ]
+        },
+        "needs_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "what": {
+          "$ref": "#/$defs/Thing",
+          "description": "One that its own part is in the way of is so at every place of the\npart, and named at the first."
+        }
+      },
+      "required": [
+        "kind",
+        "what",
+        "by"
+      ],
+      "type": "object"
+    },
+    "Thing": {
+      "additionalProperties": false,
+      "description": "A part at a place, or a bought part in it.",
+      "properties": {
+        "item": {
+          "description": "The bought part, such as a screw; left out for the part itself.",
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "place",
+        "part"
+      ],
+      "type": "object"
+    },
     "ValueCorrection": {
       "additionalProperties": false,
       "description": "One value of a fit table, in mm per side.",
@@ -7544,10 +7622,30 @@
             }
           ],
           "not_compared_count": 0,
+          "not_looked_at_count": 0,
           "not_placed": [
             "nose"
           ],
           "not_placed_count": 1,
+          "stuck": [
+            {
+              "by": [
+                {
+                  "part": "wheel",
+                  "place": "wheel_fr"
+                }
+              ],
+              "free_mm": 12.4,
+              "kind": "screw",
+              "needs_mm": 52.0,
+              "what": {
+                "item": "screws[a]",
+                "part": "chassis",
+                "place": "chassis"
+              }
+            }
+          ],
+          "stuck_count": 1,
           "touching": [
             [
               "chassis",
@@ -7623,6 +7721,18 @@
             "minimum": 0,
             "type": "integer"
           },
+          "not_looked_at": {
+            "description": "Places where nobody could look at that, besides those under\n`not_compared`: something may be stuck there.",
+            "items": {
+              "$ref": "#/$defs/PlacesNotCompared"
+            },
+            "type": "array"
+          },
+          "not_looked_at_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "not_placed": {
             "description": "The parts without a place. Nothing was compared with them, so they\nare not free of collisions.",
             "items": {
@@ -7631,6 +7741,18 @@
             "type": "array"
           },
           "not_placed_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stuck": {
+            "description": "What no key, no soldering iron and no straight way reaches. A screw\nunder a part that comes off first is not among them.",
+            "items": {
+              "$ref": "#/$defs/StuckFinding"
+            },
+            "type": "array"
+          },
+          "stuck_count": {
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -7658,7 +7780,9 @@
           "finding_count",
           "touching_count",
           "not_compared_count",
-          "not_placed_count"
+          "not_placed_count",
+          "stuck_count",
+          "not_looked_at_count"
         ],
         "type": "object"
       },
@@ -7667,7 +7791,7 @@
         "F-112"
       ],
       "risk": "safe",
-      "summary": "Which placed parts overlap, or are nearer than the clearance (F-112).",
+      "summary": "Which placed parts overlap, are too close, or cannot be assembled, such as a screw no key reaches (F-112).",
       "version": 1
     },
     {
@@ -14239,7 +14363,7 @@
                 },
                 "feature": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: the add_hole, the add_extrude that cuts circles, or the\nadd_pin or add_alignment_pin with `end` hole."
+                  "description": "hole: the add_hole, the add_extrude that cuts circles, or a pin with\n`end` hole."
                 },
                 "hole_kind": {
                   "description": "hole: as in add_hole. A pin's hole has none, and no size.",
@@ -14258,7 +14382,7 @@
                   "$ref": "#/$defs/id"
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nposition: likewise the middle of its box in the project, at `place`.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, its diameter: the app sizes the others.\nclearance: the shortest distance from face `ref` to face `to`, at\nleast min_mm; no max_mm to the wall or floor of a hole the app\nsizes. axis_distance: as measure does, from the middle of the\nhole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: no print\ncheck fails or warns, so leave it out where an overhang is meant,\nsuch as a snap hook's barb.\nno_collisions: no placed part, or not `part`, overlaps another, or\ncomes nearer than min_mm.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nposition: likewise the middle of its box in the project, at `place`.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, its diameter: the app sizes the others.\nclearance: the shortest distance from face `ref` to face `to`, at\nleast min_mm; no max_mm to the wall or floor of a hole the app\nsizes. axis_distance: as measure does, from the middle of the\nhole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: no print\ncheck fails or warns: not where an overhang is meant, such as a\nsnap hook's barb.\nno_collisions: no placed part, or not `part`, overlaps another or is\nnearer than min_mm. can_be_assembled: each can be put in, and a key\nreaches each screw.",
                   "enum": [
                     "size",
                     "hole",
@@ -14267,7 +14391,8 @@
                     "position",
                     "checks_pass",
                     "fits_target",
-                    "no_collisions"
+                    "no_collisions",
+                    "can_be_assembled"
                   ],
                   "type": "string"
                 },
@@ -14291,7 +14416,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each line, arc or circle `e`. A rect or\nslot `e` has `base.side[e.south]`, east, north and west, its length\nrunning east, and `e.south_east` at a round corner; a polygon `e.s1`,\n`e.s2`, ... A pocket is an extrude: its floor is its `.end`, or\n`.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at\nits point `a` and, unless it goes through, the floor `bolt[a].floor`,\na bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
+                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each line, arc or circle `e`. A rect or\nslot `e` has `base.side[e.south]`, east, north and west, its length\nrunning east, and `e.south_east` at a round corner; a polygon `e.s1`\nand so on. A pocket is an extrude: its floor is its `.end`, or\n`.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at\nits point `a` and, unless it goes through, a floor `bolt[a].floor`,\na bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
                 },
                 "size": {
                   "description": "hole: as in add_hole, such as M3 or 608.",
