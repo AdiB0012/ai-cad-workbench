@@ -1438,8 +1438,25 @@ fn a_check_of_a_place_that_is_not_there_says_which() {
     let other = json!({ "part": "nose", "place": "wheel_fl" });
     assert_eq!(
         why(&mut path, other),
-        "wheel stands at \"wheel_fl\", not nose"
+        "\"wheel_fl\" is a place of wheel: nose stands at nose"
     );
+}
+
+/// F-307: the model reads a check again when it changed. One that waits for
+/// its place reads the same while the part gets its other places.
+#[test]
+fn a_check_that_waits_for_its_place_stays_the_same() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let rear = json!({ "part": "wheel", "place": "spare", "axis": "X", "max_mm": 0 });
+    let before = position(&mut path, &kernel, Depth::Quick, rear.clone());
+    assert_eq!(before.status, Status::Pending);
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "wheel", "place": "another", "on": { "skeleton": "front_axle" } }),
+    );
+    assert_eq!(position(&mut path, &kernel, Depth::Quick, rear), before);
 }
 
 /// The only place of a part is the one meant, whatever its name.

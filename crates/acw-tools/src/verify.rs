@@ -543,7 +543,10 @@ fn position(
     };
     let place = match place_of(a, part, state) {
         Ok(place) => place,
-        Err(why) if depth == Depth::Quick => {
+        // The same words after every step: the model reads a check again when
+        // it changed, and another place of the part changes nothing here.
+        Err(_) if depth == Depth::Quick => {
+            let why = "its place is not made yet".to_string();
             return Check::new(id, Status::Pending, None, Some(why));
         }
         Err(why) => return Check::failed(id, None, why),
@@ -597,9 +600,6 @@ fn place_of<'a>(
     if let (None, [only]) = (&a.place, places.as_slice()) {
         return Ok(only);
     }
-    if let Some(other) = state.placement(name) {
-        return Err(format!("{} stands at {name:?}, not {part}", other.part));
-    }
     let stands = if places.is_empty() {
         "nowhere in the project yet".to_string()
     } else {
@@ -611,9 +611,11 @@ fn place_of<'a>(
             format!("at {named}")
         }
     };
-    Err(format!(
-        "there is no place {name:?}: {part} stands {stands}"
-    ))
+    let wrong = match state.placement(name) {
+        Some(other) => format!("{name:?} is a place of {}", other.part),
+        None => format!("there is no place {name:?}"),
+    };
+    Err(format!("{wrong}: {part} stands {stands}"))
 }
 
 /// The most places of a part a message names.
