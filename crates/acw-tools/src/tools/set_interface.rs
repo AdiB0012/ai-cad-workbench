@@ -122,26 +122,37 @@ impl SetInterfaceInput {
 
 impl Joint {
     fn check(&self) -> Result<(), Problem> {
+        let screws = [("size", self.size.is_some()), ("into", self.into.is_some())];
         let pins = [
             ("diameter_mm", self.diameter_mm.is_some()),
             ("length_mm", self.length_mm.is_some()),
             ("fit", self.fit.is_some()),
         ];
-        let screws = [("size", self.size.is_some()), ("into", self.into.is_some())];
-        let (needs, not, of): (&[(&str, bool)], &[(&str, bool)], _) = match self.kind {
-            JointKind::Screws => (&screws[..1], &pins, "screws take size and into"),
-            JointKind::Pins => (&pins, &screws, "pins take diameter_mm, length_mm and fit"),
+        let given = |fields: &[(&'static str, bool)], given| {
+            let field = fields.iter().find(|field| field.1 == given);
+            field.map(|field| field.0)
         };
-        for (field, given) in needs {
-            if !given {
-                return Err(Problem::new(
-                    format!("joint.{field}"),
-                    format!("{field} is missing: {of}"),
-                ));
-            }
+        // A screw's `into` has a default, so only its size is asked for.
+        let (missing, other, takes) = match self.kind {
+            JointKind::Screws => (
+                given(&screws[..1], false),
+                given(&pins, true),
+                "screws take size and into",
+            ),
+            JointKind::Pins => (
+                given(&pins, false),
+                given(&screws, true),
+                "pins take diameter_mm, length_mm and fit",
+            ),
+        };
+        if let Some(field) = missing {
+            return Err(Problem::new(
+                format!("joint.{field}"),
+                format!("{field} is missing: {takes}"),
+            ));
         }
-        match not.iter().find(|(_, given)| *given) {
-            Some((field, _)) => Err(Problem::new(format!("joint.{field}"), of)),
+        match other {
+            Some(field) => Err(Problem::new(format!("joint.{field}"), takes)),
             None => Ok(()),
         }
     }
