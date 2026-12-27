@@ -741,7 +741,7 @@
           },
           "layout": {
             "type": "object",
-            "description": "The layout the project started from (F-413): `slots` for bought components, each with where it stands and the `component` in it, and the `rules` to keep. `outline` has the slots' names alone. None in a summary of one part, and in a project without a layout."
+            "description": "The layout the project started from (F-413): `slots` for bought components, each with where it stands and the `component` in it or the one `proposed`, and the `rules` to keep. `outline` has the slots' names alone. None in a summary of one part, and in a project without a layout."
           }
         }
       },
@@ -3906,11 +3906,11 @@
           "element_count": 11,
           "interface_count": 6,
           "layout": "f1_pan_car",
-          "open_question_count": 8,
+          "open_question_count": 9,
           "parameter_count": 30,
-          "part_count": 13,
-          "rule_count": 8,
-          "slot_count": 5
+          "part_count": 14,
+          "rule_count": 9,
+          "slot_count": 6
         }
       }
     },

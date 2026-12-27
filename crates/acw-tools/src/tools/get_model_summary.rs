@@ -100,8 +100,8 @@ pub struct ModelSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Map<String, Value>>,
     /// The layout the project started from (F-413): `slots` for bought
-    /// components, each with where it stands and the `component` in it, and
-    /// the `rules` to keep. `outline` has the slots' names alone. None in a
+    /// components, each with where it stands and the `component` in it or the
+    /// one `proposed`, and the `rules` to keep. `outline` has the slots' names alone. None in a
     /// summary of one part, and in a project without a layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Map<String, Value>>,

@@ -64,11 +64,11 @@ impl Tool for StartLayout {
                 "layout": "f1_pan_car",
                 "parameter_count": 30,
                 "element_count": 11,
-                "slot_count": 5,
+                "slot_count": 6,
                 "interface_count": 6,
-                "rule_count": 8,
-                "part_count": 13,
-                "open_question_count": 8
+                "rule_count": 9,
+                "part_count": 14,
+                "open_question_count": 9
             }),
             warnings: vec![],
         }

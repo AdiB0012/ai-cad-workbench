@@ -107,6 +107,12 @@ pub fn start(
         part_count: plan.items.iter().filter(|item| !item.task).count(),
         open_question_count: plan.questions.len(),
     });
+    // The files keep their own rules, and a test holds them to it. A user who
+    // measured a proposed component anew can come out at another size.
+    let misses = made.after.layout().misses(&made.after).into_iter();
+    outcome
+        .warnings
+        .extend(misses.map(|(rule, miss)| warning(&rule.id, &miss)));
     outcome.change = serde_json::to_value(&made.change).ok();
     Ok(outcome)
 }
@@ -175,12 +181,17 @@ fn made(
     for (name, interface) in &file.interfaces {
         change = change.set_interface(name, interface.clone());
     }
-    let slots = file.slots.iter().map(|slot| Slot {
-        id: slot.id.clone(),
-        kinds: slot.kinds.clone(),
-        place: slot.place(),
-        held_by: slot.held_by.clone(),
-    });
+    let mut slots = Vec::new();
+    for slot in &file.slots {
+        slots.push(Slot {
+            id: slot.id.clone(),
+            name: filling.says(&slot.name)?,
+            kinds: slot.kinds.clone(),
+            proposed: slot.proposed.clone(),
+            place: slot.place(),
+            held_by: slot.held_by.clone(),
+        });
+    }
     let mut rules = Vec::new();
     for rule in &file.rules {
         rules.push(Rule {
@@ -193,7 +204,7 @@ fn made(
     change = change.set_layout(Layout {
         id: file.id.clone(),
         name: filling.says(&file.name)?,
-        slots: slots.collect(),
+        slots,
         rules,
         sources: published(file),
     });
@@ -202,9 +213,6 @@ fn made(
     after.apply(&change).map_err(|err| broken(file, err))?;
     if let Some((name, err)) = after.params().evaluate().errors.iter().next() {
         return Err(broken(file, format_args!("{name}: {err}")));
-    }
-    if let Some((rule, miss)) = after.layout().misses(&after).first() {
-        return Err(broken(file, format_args!("its rule {:?}: {miss}", rule.id)));
     }
     Ok(Made { change, after })
 }
@@ -286,9 +294,10 @@ impl<'f> Filling<'f> {
             crate::target::pinned(model, name).map_err(|err| invalid("layout", err.to_string()))?;
         let mut proposed = BTreeMap::new();
         for slot in &file.slots {
-            let component = library.iter().find(|one| one.id == slot.proposed);
-            let component = component
-                .ok_or_else(|| broken(file, format_args!("no component {:?}", slot.proposed)))?;
+            let Some(id) = &slot.proposed else { continue };
+            let component = library.iter().find(|one| one.id == *id);
+            let component =
+                component.ok_or_else(|| broken(file, format_args!("no component {id:?}")))?;
             proposed.insert(slot.id.as_str(), component);
         }
         Ok(Self {
@@ -480,7 +489,7 @@ fn warning(rule: &str, miss: &Miss) -> Warning {
 }
 
 /// What `get_model_summary@1` says of the layout: its slots, each with the
-/// component in it, and its rules, each with what is wrong with it. In
+/// component in it or the one that is proposed, and its rules, each with what is wrong with it. In
 /// `short`, the names of the slots alone.
 pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
     let layout = model.layout();
@@ -506,6 +515,8 @@ pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
             }
             if let Some(component) = slot.holds(model) {
                 line["component"] = json!(component);
+            } else if let Some(proposed) = &slot.proposed {
+                line["proposed"] = json!(proposed);
             }
             (slot.id.as_str(), line)
         })
@@ -544,9 +555,10 @@ pub struct Offer {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Wanted {
     pub slot: String,
+    pub name: String,
     pub kinds: Vec<Category>,
     /// What is proposed for it, by its maker's name.
-    pub proposed: String,
+    pub proposed: Option<String>,
 }
 
 /// One shape of the picture, seen from above, in mm. X runs forward and Y to
@@ -599,18 +611,21 @@ fn offer(
             });
         }
     }
-    let components = file.slots.iter().filter_map(|slot| {
-        Some(Wanted {
+    let mut components = Vec::new();
+    for slot in &file.slots {
+        let proposed = filling.proposed.get(slot.id.as_str());
+        components.push(Wanted {
             slot: slot.id.clone(),
+            name: filling.says(&slot.name)?,
             kinds: slot.kinds.clone(),
-            proposed: filling.proposed.get(slot.id.as_str())?.title(),
-        })
-    });
+            proposed: proposed.map(|component| component.title()),
+        });
+    }
     Ok(Offer {
         id: file.id.clone(),
         name: filling.says(&file.name)?,
         about: filling.says(&file.about)?,
-        components: components.collect(),
+        components,
         needs: file
             .needs
             .iter()

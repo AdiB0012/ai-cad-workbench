@@ -16,8 +16,10 @@ use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
+use acw_tools::layouts::Offer;
 use acw_tools::on_model::ModelSize;
 use acw_tools::timeline::Page;
+use acw_tools::tools::add_ready_part::Language;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
@@ -1511,17 +1513,47 @@ pub async fn calibration_save<R: Runtime>(
     .await
 }
 
-/// Makes a project in an empty or new folder and opens it.
+/// Makes a project in an empty or new folder and opens it: an empty one, or
+/// one that starts from a layout (F-413).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn project_create<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     folder: String,
+    layout: Option<LayoutStart>,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| {
-        wb.create(&PathBuf::from(folder), at)
+        let folder = PathBuf::from(folder);
+        match layout {
+            None => wb.create(&folder, at),
+            Some(start) => wb.create_from(&folder, &start.input, &start.label, at),
+        }
     })
     .await
+}
+
+/// The layout a new project starts from.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutStart {
+    /// What `start_layout@1` takes.
+    pub input: acw_tools::tools::start_layout::StartLayoutInput,
+    /// What the step is called in the undo history.
+    pub label: String,
+}
+
+/// The layouts a new project can start from, each with a picture and what it
+/// needs (F-413). It waits for the workbench, so it runs on a blocking thread
+/// (NF-05).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn layouts_offered(
+    bench: State<'_, Bench>,
+    language: Language,
+) -> Result<Vec<Offer>, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.read(|wb| wb.layouts_offered(language)))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
 /// Opens a project; the open one is saved first.

@@ -72,8 +72,14 @@ pub struct Layout {
 pub struct Slot {
     /// The id of the place, and of the part the component becomes.
     pub id: String,
+    /// What goes there, in the language the user chose.
+    pub name: String,
     /// What goes there: a component of any of these kinds.
     pub kinds: Vec<Category>,
+    /// The component of the library that suits it, by its id. The layout's
+    /// sizes start from this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed: Option<String>,
     /// The place. Its part is the slot's id.
     pub place: Placement,
     /// The part that is to hold it, which may not exist yet.
@@ -572,7 +578,7 @@ mod tests {
             "id": "cart",
             "name": "A cart",
             "slots": [{
-                "id": "motor", "kinds": ["motor_brushless"], "held_by": "motor_mount",
+                "id": "motor", "name": "Motor", "kinds": ["motor_brushless"], "held_by": "motor_mount",
                 "place": { "part": "motor", "anchor": { "axis": "Z" },
                            "on": { "skeleton": "motor_axis" }, "offset": ["0 mm", "gap", "0 mm"] },
             }],

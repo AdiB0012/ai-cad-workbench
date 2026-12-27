@@ -85,9 +85,11 @@ pub struct Size {
 #[serde(deny_unknown_fields)]
 pub struct FileSlot {
     pub id: String,
+    pub name: Words,
     pub kinds: Vec<Category>,
-    /// The component of the library that is proposed for it.
-    pub proposed: String,
+    /// The component of the library that is proposed for it, if there is one.
+    #[serde(default)]
+    pub proposed: Option<String>,
     #[serde(default)]
     pub held_by: Option<String>,
     on: On,

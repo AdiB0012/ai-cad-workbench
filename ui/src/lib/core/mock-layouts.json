@@ -1,0 +1,1816 @@
+{
+  "offers": {
+    "de": [
+      {
+        "about": "Eine flache Platte trägt alles. Der Motor liegt hinten quer im Auto, und sein Ritzel treibt die Hinterachse direkt an. Das Differenzial sitzt im großen Zahnrad. So braucht der Antrieb die wenigsten Teile und passt gut zu einem ersten Auto.",
+        "components": [
+          {
+            "kinds": [
+              "motor_brushed",
+              "motor_brushless"
+            ],
+            "name": "Motor",
+            "proposed": "Mabuchi Motor RS-540SH",
+            "slot": "motor"
+          },
+          {
+            "kinds": [
+              "gear",
+              "other"
+            ],
+            "name": "Differenzial",
+            "proposed": null,
+            "slot": "differential"
+          },
+          {
+            "kinds": [
+              "battery"
+            ],
+            "name": "Akku",
+            "proposed": "Gens Ace Redline 2.0 2S 5000 mAh hardcase",
+            "slot": "battery"
+          },
+          {
+            "kinds": [
+              "servo"
+            ],
+            "name": "Lenkservo",
+            "proposed": "Hitec HS-422",
+            "slot": "servo"
+          },
+          {
+            "kinds": [
+              "esc"
+            ],
+            "name": "Fahrtregler",
+            "proposed": "Hobbywing QuicRun WP 1060 Brushed",
+            "slot": "esc"
+          },
+          {
+            "kinds": [
+              "receiver"
+            ],
+            "name": "Empfänger",
+            "proposed": "FlySky FS-iA6B",
+            "slot": "receiver"
+          }
+        ],
+        "id": "f1_pan_car",
+        "name": "Formel-1-Pan-Car 1:7",
+        "needs": [
+          "Zwei Zahnräder gleicher Teilung: ein Ritzel für den Motor und ein Hauptzahnrad für die Hinterachse",
+          "Eine Hinterachse mit Differenzial und zwei Kugellagern, und Lager für die Vorderräder",
+          "Vier Räder mit Reifen, gekauft oder gedruckt",
+          "M3-Schrauben mit Einschmelzgewinden",
+          "Eine Chassisplatte von etwa einem halben Meter, die ein Drucker in Teilen macht"
+        ],
+        "picture": [
+          {
+            "at_mm": [
+              0.0,
+              0.0
+            ],
+            "kind": "plate",
+            "size_mm": [
+              536.4285714285714,
+              122.54285714285714
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              0.0
+            ],
+            "kind": "axle",
+            "size_mm": [
+              8.95,
+              217.8571428571429
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              242.85714285714286,
+              0.0
+            ],
+            "kind": "axle",
+            "size_mm": [
+              8.95,
+              231.42857142857144
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              108.92857142857144
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              53.57142857142857
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              -108.92857142857144
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              53.57142857142857
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              242.85714285714286,
+              115.71428571428572
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              40.0
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              242.85714285714286,
+              -115.71428571428572
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              40.0
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              33.95
+            ],
+            "kind": "gear",
+            "size_mm": [
+              91.28125,
+              7.159999999999999
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -190.59851785714287,
+              33.95
+            ],
+            "kind": "gear",
+            "size_mm": [
+              15.875,
+              7.159999999999999
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -190.59851785714287,
+              0.0
+            ],
+            "kind": "slot",
+            "size_mm": [
+              35.8,
+              50.0
+            ],
+            "slot": "motor"
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              33.95
+            ],
+            "kind": "slot",
+            "size_mm": [
+              35.8,
+              17.9
+            ],
+            "slot": "differential"
+          },
+          {
+            "at_mm": [
+              0.0,
+              0.0
+            ],
+            "kind": "slot",
+            "size_mm": [
+              139.0,
+              47.0
+            ],
+            "slot": "battery"
+          },
+          {
+            "at_mm": [
+              156.17857142857144,
+              0.0
+            ],
+            "kind": "slot",
+            "size_mm": [
+              40.6,
+              19.8
+            ],
+            "slot": "servo"
+          },
+          {
+            "at_mm": [
+              -51.25,
+              -44.87142857142857
+            ],
+            "kind": "slot",
+            "size_mm": [
+              36.5,
+              32.0
+            ],
+            "slot": "esc"
+          },
+          {
+            "at_mm": [
+              46.0,
+              41.97142857142857
+            ],
+            "kind": "slot",
+            "size_mm": [
+              47.0,
+              26.2
+            ],
+            "slot": "receiver"
+          }
+        ],
+        "sources": [
+          {
+            "title": "RC suspension tuning guide: battery position (CompetitionX)",
+            "url": "https://www.competitionx.com/rc-tuning-guide/rc-suspension-tuning-guide-battery-position"
+          },
+          {
+            "title": "What a differential does in an RC car (RC Car Action)",
+            "url": "https://www.rccaraction.com/?p=293664"
+          },
+          {
+            "title": "What direct drive means in an RC car (RC Car Action)",
+            "url": "https://www.rccaraction.com/?p=293648"
+          },
+          {
+            "title": "Battery homologation procedures 2026 for 2027 events (EFRA)",
+            "url": "https://www.efra.ws/wp-content/uploads/2026/09/2026%20EFRA%20Battery%20Homologation%20Procedures%20(for%202027%20events).pdf"
+          },
+          {
+            "title": "EFRA Handbook 2026, Appendix 3, electric track cars (EFRA)",
+            "url": "https://www.efra.ws/wp-content/uploads/2026/06/EFRA%20Handbook%202026%20App3%20v4.pdf"
+          },
+          {
+            "title": "F104 chassis: transverse motor, rear direct drive, product page (Tamiya)",
+            "url": "https://www.tamiya.com/english/products/58652/index.html"
+          },
+          {
+            "title": "F104 chassis in detail (TamiyaBase)",
+            "url": "https://www.tamiyabase.com/chassis/125-f104?rCH=2"
+          },
+          {
+            "title": "Tamiya F104X1 build, part 2: differential (CompetitionX)",
+            "url": "https://www.competitionx.com/rc-build-blog-tamiya-f104x1-rc-builds/tamiya-f104x1-build-part-2-differential/"
+          },
+          {
+            "title": "Factory Team F6 build, part 5: rear axle (CompetitionX)",
+            "url": "https://www.competitionx.com/rc-build-blog-team-associated-f6-build/team-associated-factory-team-f6-formula-1-build-part-5-rear-axle/"
+          },
+          {
+            "title": "Overview of the 2026 Formula 1 regulations (FIA)",
+            "url": "https://fia.com/node/51855"
+          },
+          {
+            "title": "Gear pitch explained (CompetitionX)",
+            "url": "https://www.competitionx.com/?p=9089"
+          },
+          {
+            "title": "Gear Technical Reference, section 3.5 (KHK Stock Gears)",
+            "url": "https://khkgears.us/media/izojpong/gear_guide1.pdf"
+          },
+          {
+            "title": "The challenges Pirelli faces to meet F1's 2026 rules targets (Motorsport.com)",
+            "url": "https://www.motorsport.com/f1/news/the-challenges-pirelli-faces-to-meet-f1s-2026-rules-targets/10623997/"
+          },
+          {
+            "title": "A look into the future of Formula 1 with new 18-inch tyres for 2022 cars (Pirelli)",
+            "url": "https://press.pirelli.com/a-look-into-the-future-of-formula-1-with-new-18-inch-tyres-for-2022-cars/"
+          }
+        ]
+      }
+    ],
+    "en": [
+      {
+        "about": "A flat plate carries everything. The motor lies across the car at the rear, and its pinion drives the rear axle directly. The differential sits inside the large gear. It needs the fewest drivetrain parts, so it suits a first car.",
+        "components": [
+          {
+            "kinds": [
+              "motor_brushed",
+              "motor_brushless"
+            ],
+            "name": "Motor",
+            "proposed": "Mabuchi Motor RS-540SH",
+            "slot": "motor"
+          },
+          {
+            "kinds": [
+              "gear",
+              "other"
+            ],
+            "name": "Differential",
+            "proposed": null,
+            "slot": "differential"
+          },
+          {
+            "kinds": [
+              "battery"
+            ],
+            "name": "Battery",
+            "proposed": "Gens Ace Redline 2.0 2S 5000 mAh hardcase",
+            "slot": "battery"
+          },
+          {
+            "kinds": [
+              "servo"
+            ],
+            "name": "Steering servo",
+            "proposed": "Hitec HS-422",
+            "slot": "servo"
+          },
+          {
+            "kinds": [
+              "esc"
+            ],
+            "name": "Speed controller",
+            "proposed": "Hobbywing QuicRun WP 1060 Brushed",
+            "slot": "esc"
+          },
+          {
+            "kinds": [
+              "receiver"
+            ],
+            "name": "Receiver",
+            "proposed": "FlySky FS-iA6B",
+            "slot": "receiver"
+          }
+        ],
+        "id": "f1_pan_car",
+        "name": "1:7 Formula 1 pan car",
+        "needs": [
+          "Two gears of the same pitch: a pinion for the motor and a spur gear for the rear axle",
+          "A rear axle with a differential and two ball bearings, and bearings for the front wheels",
+          "Four wheels with tyres, bought or printed",
+          "M3 screws with heat-set inserts",
+          "A chassis plate about half a metre long, which a printer makes in pieces"
+        ],
+        "picture": [
+          {
+            "at_mm": [
+              0.0,
+              0.0
+            ],
+            "kind": "plate",
+            "size_mm": [
+              536.4285714285714,
+              122.54285714285714
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              0.0
+            ],
+            "kind": "axle",
+            "size_mm": [
+              8.95,
+              217.8571428571429
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              242.85714285714286,
+              0.0
+            ],
+            "kind": "axle",
+            "size_mm": [
+              8.95,
+              231.42857142857144
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              108.92857142857144
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              53.57142857142857
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              -108.92857142857144
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              53.57142857142857
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              242.85714285714286,
+              115.71428571428572
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              40.0
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              242.85714285714286,
+              -115.71428571428572
+            ],
+            "kind": "tyre",
+            "size_mm": [
+              101.42857142857143,
+              40.0
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              33.95
+            ],
+            "kind": "gear",
+            "size_mm": [
+              91.28125,
+              7.159999999999999
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -190.59851785714287,
+              33.95
+            ],
+            "kind": "gear",
+            "size_mm": [
+              15.875,
+              7.159999999999999
+            ],
+            "slot": null
+          },
+          {
+            "at_mm": [
+              -190.59851785714287,
+              0.0
+            ],
+            "kind": "slot",
+            "size_mm": [
+              35.8,
+              50.0
+            ],
+            "slot": "motor"
+          },
+          {
+            "at_mm": [
+              -242.85714285714286,
+              33.95
+            ],
+            "kind": "slot",
+            "size_mm": [
+              35.8,
+              17.9
+            ],
+            "slot": "differential"
+          },
+          {
+            "at_mm": [
+              0.0,
+              0.0
+            ],
+            "kind": "slot",
+            "size_mm": [
+              139.0,
+              47.0
+            ],
+            "slot": "battery"
+          },
+          {
+            "at_mm": [
+              156.17857142857144,
+              0.0
+            ],
+            "kind": "slot",
+            "size_mm": [
+              40.6,
+              19.8
+            ],
+            "slot": "servo"
+          },
+          {
+            "at_mm": [
+              -51.25,
+              -44.87142857142857
+            ],
+            "kind": "slot",
+            "size_mm": [
+              36.5,
+              32.0
+            ],
+            "slot": "esc"
+          },
+          {
+            "at_mm": [
+              46.0,
+              41.97142857142857
+            ],
+            "kind": "slot",
+            "size_mm": [
+              47.0,
+              26.2
+            ],
+            "slot": "receiver"
+          }
+        ],
+        "sources": [
+          {
+            "title": "RC suspension tuning guide: battery position (CompetitionX)",
+            "url": "https://www.competitionx.com/rc-tuning-guide/rc-suspension-tuning-guide-battery-position"
+          },
+          {
+            "title": "What a differential does in an RC car (RC Car Action)",
+            "url": "https://www.rccaraction.com/?p=293664"
+          },
+          {
+            "title": "What direct drive means in an RC car (RC Car Action)",
+            "url": "https://www.rccaraction.com/?p=293648"
+          },
+          {
+            "title": "Battery homologation procedures 2026 for 2027 events (EFRA)",
+            "url": "https://www.efra.ws/wp-content/uploads/2026/09/2026%20EFRA%20Battery%20Homologation%20Procedures%20(for%202027%20events).pdf"
+          },
+          {
+            "title": "EFRA Handbook 2026, Appendix 3, electric track cars (EFRA)",
+            "url": "https://www.efra.ws/wp-content/uploads/2026/06/EFRA%20Handbook%202026%20App3%20v4.pdf"
+          },
+          {
+            "title": "F104 chassis: transverse motor, rear direct drive, product page (Tamiya)",
+            "url": "https://www.tamiya.com/english/products/58652/index.html"
+          },
+          {
+            "title": "F104 chassis in detail (TamiyaBase)",
+            "url": "https://www.tamiyabase.com/chassis/125-f104?rCH=2"
+          },
+          {
+            "title": "Tamiya F104X1 build, part 2: differential (CompetitionX)",
+            "url": "https://www.competitionx.com/rc-build-blog-tamiya-f104x1-rc-builds/tamiya-f104x1-build-part-2-differential/"
+          },
+          {
+            "title": "Factory Team F6 build, part 5: rear axle (CompetitionX)",
+            "url": "https://www.competitionx.com/rc-build-blog-team-associated-f6-build/team-associated-factory-team-f6-formula-1-build-part-5-rear-axle/"
+          },
+          {
+            "title": "Overview of the 2026 Formula 1 regulations (FIA)",
+            "url": "https://fia.com/node/51855"
+          },
+          {
+            "title": "Gear pitch explained (CompetitionX)",
+            "url": "https://www.competitionx.com/?p=9089"
+          },
+          {
+            "title": "Gear Technical Reference, section 3.5 (KHK Stock Gears)",
+            "url": "https://khkgears.us/media/izojpong/gear_guide1.pdf"
+          },
+          {
+            "title": "The challenges Pirelli faces to meet F1's 2026 rules targets (Motorsport.com)",
+            "url": "https://www.motorsport.com/f1/news/the-challenges-pirelli-faces-to-meet-f1s-2026-rules-targets/10623997/"
+          },
+          {
+            "title": "A look into the future of Formula 1 with new 18-inch tyres for 2022 cars (Pirelli)",
+            "url": "https://press.pirelli.com/a-look-into-the-future-of-formula-1-with-new-18-inch-tyres-for-2022-cars/"
+          }
+        ]
+      }
+    ]
+  },
+  "started": {
+    "interfaces": {
+      "axle_left": {
+        "at_mm": [
+          {
+            "expr": "-wheelbase / 2"
+          },
+          {
+            "expr": "motor_l / 2"
+          }
+        ],
+        "holes": [
+          {
+            "at_mm": [
+              {
+                "expr": "-motor_d / 2"
+              },
+              0.0
+            ],
+            "id": "rear"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "motor_d / 2"
+              },
+              0.0
+            ],
+            "id": "front"
+          }
+        ],
+        "joint": {
+          "into": "heat_insert",
+          "kind": "screws",
+          "size": "M3x5.7"
+        },
+        "on": {
+          "skeleton": "deck"
+        }
+      },
+      "axle_right": {
+        "at_mm": [
+          {
+            "expr": "-wheelbase / 2"
+          },
+          {
+            "expr": "-(rear_track - rear_tyre_w) / 3"
+          }
+        ],
+        "holes": [
+          {
+            "at_mm": [
+              {
+                "expr": "-motor_d / 2"
+              },
+              0.0
+            ],
+            "id": "rear"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "motor_d / 2"
+              },
+              0.0
+            ],
+            "id": "front"
+          }
+        ],
+        "joint": {
+          "into": "heat_insert",
+          "kind": "screws",
+          "size": "M3x5.7"
+        },
+        "on": {
+          "skeleton": "deck"
+        }
+      },
+      "battery_floor": {
+        "holes": [
+          {
+            "at_mm": [
+              {
+                "expr": "-battery_l / 3"
+              },
+              {
+                "expr": "battery_w / 3"
+              }
+            ],
+            "id": "rear_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "battery_l / 3"
+              },
+              {
+                "expr": "battery_w / 3"
+              }
+            ],
+            "id": "front_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "-battery_l / 3"
+              },
+              {
+                "expr": "-battery_w / 3"
+              }
+            ],
+            "id": "rear_right"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "battery_l / 3"
+              },
+              {
+                "expr": "-battery_w / 3"
+              }
+            ],
+            "id": "front_right"
+          }
+        ],
+        "joint": {
+          "into": "heat_insert",
+          "kind": "screws",
+          "size": "M3x5.7"
+        },
+        "on": {
+          "skeleton": "deck"
+        }
+      },
+      "front_beam": {
+        "at_mm": [
+          {
+            "expr": "wheelbase / 2"
+          },
+          0.0
+        ],
+        "holes": [
+          {
+            "at_mm": [
+              {
+                "expr": "-tyre_d / 8"
+              },
+              {
+                "expr": "front_track / 8"
+              }
+            ],
+            "id": "rear_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "tyre_d / 8"
+              },
+              {
+                "expr": "front_track / 8"
+              }
+            ],
+            "id": "front_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "-tyre_d / 8"
+              },
+              {
+                "expr": "-front_track / 8"
+              }
+            ],
+            "id": "rear_right"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "tyre_d / 8"
+              },
+              {
+                "expr": "-front_track / 8"
+              }
+            ],
+            "id": "front_right"
+          }
+        ],
+        "joint": {
+          "into": "heat_insert",
+          "kind": "screws",
+          "size": "M3x5.7"
+        },
+        "on": {
+          "skeleton": "deck"
+        }
+      },
+      "motor_foot": {
+        "at_mm": [
+          {
+            "expr": "-wheelbase / 2 + drive_centre"
+          },
+          {
+            "expr": "motor_l / 2 - motor_d / 2"
+          }
+        ],
+        "holes": [
+          {
+            "at_mm": [
+              {
+                "expr": "-motor_d / 2"
+              },
+              {
+                "expr": "motor_d / 4"
+              }
+            ],
+            "id": "rear_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "motor_d / 2"
+              },
+              {
+                "expr": "motor_d / 4"
+              }
+            ],
+            "id": "front_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "-motor_d / 2"
+              },
+              {
+                "expr": "-motor_d / 4"
+              }
+            ],
+            "id": "rear_right"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "motor_d / 2"
+              },
+              {
+                "expr": "-motor_d / 4"
+              }
+            ],
+            "id": "front_right"
+          }
+        ],
+        "joint": {
+          "into": "heat_insert",
+          "kind": "screws",
+          "size": "M3x5.7"
+        },
+        "on": {
+          "skeleton": "deck"
+        }
+      },
+      "servo_foot": {
+        "at_mm": [
+          {
+            "expr": "(battery_l + wheelbase) / 4"
+          },
+          0.0
+        ],
+        "holes": [
+          {
+            "at_mm": [
+              {
+                "expr": "-servo_l / 2 - servo_w / 2"
+              },
+              {
+                "expr": "servo_w / 2"
+              }
+            ],
+            "id": "rear_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "servo_l / 2 + servo_w / 2"
+              },
+              {
+                "expr": "servo_w / 2"
+              }
+            ],
+            "id": "front_left"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "-servo_l / 2 - servo_w / 2"
+              },
+              {
+                "expr": "-servo_w / 2"
+              }
+            ],
+            "id": "rear_right"
+          },
+          {
+            "at_mm": [
+              {
+                "expr": "servo_l / 2 + servo_w / 2"
+              },
+              {
+                "expr": "-servo_w / 2"
+              }
+            ],
+            "id": "front_right"
+          }
+        ],
+        "joint": {
+          "into": "heat_insert",
+          "kind": "screws",
+          "size": "M3x5.7"
+        },
+        "on": {
+          "skeleton": "deck"
+        }
+      }
+    },
+    "layout": {
+      "name": "1:7 Formula 1 pan car",
+      "rules": [
+        {
+          "checks": [
+            {
+              "gear_on": "rear_axle",
+              "gear_teeth": "drive_gear_teeth",
+              "kind": "mesh",
+              "module": "drive_module",
+              "pinion_on": "motor_axis",
+              "pinion_teeth": "drive_pinion_teeth"
+            },
+            {
+              "kind": "stands",
+              "slot": "motor"
+            }
+          ],
+          "id": "gears",
+          "text": "The pinion on the motor meshes directly with the spur gear on the rear axle."
+        },
+        {
+          "checks": [
+            {
+              "kind": "stands",
+              "slot": "differential"
+            }
+          ],
+          "id": "differential",
+          "text": "The differential sits on the rear axle, in the spur gear."
+        },
+        {
+          "checks": [
+            {
+              "along": "X",
+              "from": "rear_axle",
+              "kind": "apart",
+              "least": "motor_d / 2",
+              "to": "motor_axis"
+            },
+            {
+              "along": "Z",
+              "from": "deck",
+              "kind": "apart",
+              "least": "motor_d / 2",
+              "to": "motor_axis"
+            }
+          ],
+          "id": "motor",
+          "text": "The motor lies across the car, ahead of the rear axle and clear of the plate."
+        },
+        {
+          "checks": [
+            {
+              "along": "X",
+              "from": "rear_axle",
+              "kind": "apart",
+              "least": "wheelbase",
+              "most": "wheelbase",
+              "to": "front_axle"
+            },
+            {
+              "along": "Z",
+              "from": "ground",
+              "kind": "apart",
+              "least": "tyre_d / 2",
+              "most": "tyre_d / 2",
+              "to": "rear_axle"
+            },
+            {
+              "along": "Z",
+              "from": "ground",
+              "kind": "apart",
+              "least": "tyre_d / 2",
+              "most": "tyre_d / 2",
+              "to": "front_axle"
+            }
+          ],
+          "id": "axles",
+          "text": "The two axles are a wheelbase apart, and both stand half a tyre above the ground."
+        },
+        {
+          "checks": [
+            {
+              "kind": "size",
+              "most": "car_width",
+              "value": "front_track + front_tyre_w"
+            },
+            {
+              "kind": "size",
+              "most": "car_width",
+              "value": "rear_track + rear_tyre_w"
+            }
+          ],
+          "id": "width",
+          "text": "The wheels stay within the width of the car."
+        },
+        {
+          "checks": [
+            {
+              "along": "Z",
+              "from": "ground",
+              "kind": "apart",
+              "least": "5 mm",
+              "to": "floor"
+            },
+            {
+              "kind": "size",
+              "least": "1 mm",
+              "value": "ground_clearance"
+            }
+          ],
+          "id": "clearance",
+          "text": "The plate stays at least 5 mm above the ground, and the spur gear at least 1 mm."
+        },
+        {
+          "checks": [
+            {
+              "along": "Y",
+              "from": "middle",
+              "kind": "apart",
+              "least": "0 mm",
+              "middles": true,
+              "most": "0 mm",
+              "to": "battery_bay"
+            },
+            {
+              "along": "X",
+              "from": "motor_axis",
+              "kind": "apart",
+              "least": "motor_d / 2",
+              "to": "battery_bay"
+            },
+            {
+              "along": "X",
+              "from": "battery_bay",
+              "kind": "apart",
+              "least": "0 mm",
+              "to": "servo_bay"
+            },
+            {
+              "kind": "stands",
+              "slot": "battery"
+            }
+          ],
+          "id": "battery",
+          "text": "The battery lies lengthwise on the centre line, between the motor and the steering servo."
+        },
+        {
+          "checks": [
+            {
+              "along": "Y",
+              "from": "middle",
+              "kind": "apart",
+              "least": "0 mm",
+              "middles": true,
+              "most": "0 mm",
+              "to": "servo_bay"
+            },
+            {
+              "along": "X",
+              "from": "servo_bay",
+              "kind": "apart",
+              "least": "0 mm",
+              "to": "front_axle"
+            },
+            {
+              "kind": "stands",
+              "slot": "servo"
+            }
+          ],
+          "id": "servo",
+          "text": "The steering servo stands on the centre line, behind the front axle."
+        },
+        {
+          "checks": [
+            {
+              "along": "Y",
+              "from": "esc_bay",
+              "kind": "apart",
+              "least": "battery_w",
+              "to": "receiver_bay"
+            }
+          ],
+          "id": "receiver",
+          "text": "The receiver lies on the other side of the battery than the speed controller, away from its cables."
+        }
+      ],
+      "slots": [
+        {
+          "id": "motor",
+          "input": {
+            "anchor": {
+              "axis": "Z"
+            },
+            "flip": true,
+            "offset_mm": [
+              0.0,
+              {
+                "expr": "motor_l / 2"
+              },
+              0.0
+            ],
+            "on": {
+              "skeleton": "motor_axis"
+            },
+            "part": "motor"
+          },
+          "kinds": [
+            "motor_brushed",
+            "motor_brushless"
+          ],
+          "name": "Motor",
+          "proposed": "mabuchi-rs-540sh"
+        },
+        {
+          "id": "differential",
+          "input": {
+            "anchor": {
+              "axis": "Z"
+            },
+            "flip": true,
+            "offset_mm": [
+              0.0,
+              {
+                "expr": "motor_l / 2 + motor_d / 4"
+              },
+              0.0
+            ],
+            "on": {
+              "skeleton": "rear_axle"
+            },
+            "part": "differential"
+          },
+          "kinds": [
+            "gear",
+            "other"
+          ],
+          "name": "Differential",
+          "proposed": null
+        },
+        {
+          "id": "battery",
+          "input": {
+            "on": {
+              "skeleton": "battery_bay"
+            },
+            "part": "battery"
+          },
+          "kinds": [
+            "battery"
+          ],
+          "name": "Battery",
+          "proposed": "gens-ace-redline-2s-5000"
+        },
+        {
+          "id": "servo",
+          "input": {
+            "on": {
+              "skeleton": "servo_bay"
+            },
+            "part": "servo"
+          },
+          "kinds": [
+            "servo"
+          ],
+          "name": "Steering servo",
+          "proposed": "hitec-hs-422"
+        },
+        {
+          "id": "esc",
+          "input": {
+            "on": {
+              "skeleton": "esc_bay"
+            },
+            "part": "esc"
+          },
+          "kinds": [
+            "esc"
+          ],
+          "name": "Speed controller",
+          "proposed": "hobbywing-quicrun-wp-1060"
+        },
+        {
+          "id": "receiver",
+          "input": {
+            "on": {
+              "skeleton": "receiver_bay"
+            },
+            "part": "receiver"
+          },
+          "kinds": [
+            "receiver"
+          ],
+          "name": "Receiver",
+          "proposed": "flysky-fs-ia6b"
+        }
+      ],
+      "sources": [
+        {
+          "title": "RC suspension tuning guide: battery position (CompetitionX)",
+          "url": "https://www.competitionx.com/rc-tuning-guide/rc-suspension-tuning-guide-battery-position"
+        },
+        {
+          "title": "What a differential does in an RC car (RC Car Action)",
+          "url": "https://www.rccaraction.com/?p=293664"
+        },
+        {
+          "title": "What direct drive means in an RC car (RC Car Action)",
+          "url": "https://www.rccaraction.com/?p=293648"
+        },
+        {
+          "title": "Battery homologation procedures 2026 for 2027 events (EFRA)",
+          "url": "https://www.efra.ws/wp-content/uploads/2026/09/2026%20EFRA%20Battery%20Homologation%20Procedures%20(for%202027%20events).pdf"
+        },
+        {
+          "title": "EFRA Handbook 2026, Appendix 3, electric track cars (EFRA)",
+          "url": "https://www.efra.ws/wp-content/uploads/2026/06/EFRA%20Handbook%202026%20App3%20v4.pdf"
+        },
+        {
+          "title": "F104 chassis: transverse motor, rear direct drive, product page (Tamiya)",
+          "url": "https://www.tamiya.com/english/products/58652/index.html"
+        },
+        {
+          "title": "F104 chassis in detail (TamiyaBase)",
+          "url": "https://www.tamiyabase.com/chassis/125-f104?rCH=2"
+        },
+        {
+          "title": "Tamiya F104X1 build, part 2: differential (CompetitionX)",
+          "url": "https://www.competitionx.com/rc-build-blog-tamiya-f104x1-rc-builds/tamiya-f104x1-build-part-2-differential/"
+        },
+        {
+          "title": "Factory Team F6 build, part 5: rear axle (CompetitionX)",
+          "url": "https://www.competitionx.com/rc-build-blog-team-associated-f6-build/team-associated-factory-team-f6-formula-1-build-part-5-rear-axle/"
+        },
+        {
+          "title": "Overview of the 2026 Formula 1 regulations (FIA)",
+          "url": "https://fia.com/node/51855"
+        },
+        {
+          "title": "Gear pitch explained (CompetitionX)",
+          "url": "https://www.competitionx.com/?p=9089"
+        },
+        {
+          "title": "Gear Technical Reference, section 3.5 (KHK Stock Gears)",
+          "url": "https://khkgears.us/media/izojpong/gear_guide1.pdf"
+        },
+        {
+          "title": "The challenges Pirelli faces to meet F1's 2026 rules targets (Motorsport.com)",
+          "url": "https://www.motorsport.com/f1/news/the-challenges-pirelli-faces-to-meet-f1s-2026-rules-targets/10623997/"
+        },
+        {
+          "title": "A look into the future of Formula 1 with new 18-inch tyres for 2022 cars (Pirelli)",
+          "url": "https://press.pirelli.com/a-look-into-the-future-of-formula-1-with-new-18-inch-tyres-for-2022-cars/"
+        }
+      ]
+    },
+    "parameters": [
+      {
+        "expression": "tyre_d / 2",
+        "name": "axle_h",
+        "value": "50.71 mm"
+      },
+      {
+        "expression": "25.1 mm",
+        "name": "battery_h",
+        "value": "25.10 mm"
+      },
+      {
+        "expression": "139 mm",
+        "name": "battery_l",
+        "value": "139.00 mm"
+      },
+      {
+        "expression": "47 mm",
+        "name": "battery_w",
+        "value": "47.00 mm"
+      },
+      {
+        "expression": "0.4 mm",
+        "name": "bay_room",
+        "value": "0.40 mm"
+      },
+      {
+        "expression": "1900 mm / 7",
+        "name": "car_width",
+        "value": "271.43 mm"
+      },
+      {
+        "expression": "(drive_pinion_teeth + drive_gear_teeth) * drive_module / 2 + 0.268 mm",
+        "name": "drive_centre",
+        "value": "52.26 mm"
+      },
+      {
+        "expression": "113",
+        "name": "drive_gear_teeth",
+        "value": "113.00"
+      },
+      {
+        "expression": "25.4 mm / 32",
+        "name": "drive_module",
+        "value": "0.79 mm"
+      },
+      {
+        "expression": "18",
+        "name": "drive_pinion_teeth",
+        "value": "18.00"
+      },
+      {
+        "expression": "18 mm",
+        "name": "esc_h",
+        "value": "18.00 mm"
+      },
+      {
+        "expression": "36.5 mm",
+        "name": "esc_l",
+        "value": "36.50 mm"
+      },
+      {
+        "expression": "32 mm",
+        "name": "esc_w",
+        "value": "32.00 mm"
+      },
+      {
+        "expression": "car_width - front_tyre_w",
+        "name": "front_track",
+        "value": "231.43 mm"
+      },
+      {
+        "expression": "(305 mm - 25 mm) / 7",
+        "name": "front_tyre_w",
+        "value": "40.00 mm"
+      },
+      {
+        "expression": "min(ride_height, axle_h - (drive_gear_teeth + 2) * drive_module / 2)",
+        "name": "ground_clearance",
+        "value": "5.00 mm"
+      },
+      {
+        "expression": "35.8 mm",
+        "name": "motor_d",
+        "value": "35.80 mm"
+      },
+      {
+        "expression": "50 mm",
+        "name": "motor_l",
+        "value": "50.00 mm"
+      },
+      {
+        "expression": "3.2 mm * 10 / 7",
+        "name": "plate_t",
+        "value": "4.57 mm"
+      },
+      {
+        "expression": "car_width - rear_tyre_w",
+        "name": "rear_track",
+        "value": "217.86 mm"
+      },
+      {
+        "expression": "(405 mm - 30 mm) / 7",
+        "name": "rear_tyre_w",
+        "value": "53.57 mm"
+      },
+      {
+        "expression": "15 mm",
+        "name": "receiver_h",
+        "value": "15.00 mm"
+      },
+      {
+        "expression": "47 mm",
+        "name": "receiver_l",
+        "value": "47.00 mm"
+      },
+      {
+        "expression": "26.2 mm",
+        "name": "receiver_w",
+        "value": "26.20 mm"
+      },
+      {
+        "expression": "5 mm",
+        "name": "ride_height",
+        "value": "5.00 mm"
+      },
+      {
+        "expression": "36.6 mm",
+        "name": "servo_h",
+        "value": "36.60 mm"
+      },
+      {
+        "expression": "40.6 mm",
+        "name": "servo_l",
+        "value": "40.60 mm"
+      },
+      {
+        "expression": "19.8 mm",
+        "name": "servo_w",
+        "value": "19.80 mm"
+      },
+      {
+        "expression": "710 mm / 7",
+        "name": "tyre_d",
+        "value": "101.43 mm"
+      },
+      {
+        "expression": "3400 mm / 7",
+        "name": "wheelbase",
+        "value": "485.71 mm"
+      }
+    ],
+    "plan": {
+      "items": [
+        {
+          "id": "chassis",
+          "name": "Chassis plate",
+          "note": "Lies between the planes floor and deck. It needs a slot under the spur gear, which reaches below the deck. It is longer than most printers are, so it is made in pieces that are joined."
+        },
+        {
+          "id": "motor_mount",
+          "name": "Motor mount",
+          "needs": [
+            "chassis"
+          ],
+          "note": "Holds the motor by the face its shaft comes out of. Its holes are slots, so the mesh can be set."
+        },
+        {
+          "id": "axle_block_left",
+          "name": "Left axle block",
+          "needs": [
+            "chassis"
+          ],
+          "note": "Holds a bearing of the rear axle on the motor's side of the spur gear, so the differential can carry the left wheel."
+        },
+        {
+          "id": "axle_block_right",
+          "name": "Right axle block",
+          "needs": [
+            "chassis"
+          ]
+        },
+        {
+          "id": "differential",
+          "name": "Differential",
+          "needs": [
+            "axle_block_left",
+            "axle_block_right"
+          ],
+          "note": "Sits inside the spur gear on the rear axle, so the outer wheel can turn faster in a corner. The right wheel is fixed to the axle, and the left one to the differential, which turns on the axle."
+        },
+        {
+          "id": "battery_tray",
+          "name": "Battery tray",
+          "needs": [
+            "chassis"
+          ]
+        },
+        {
+          "id": "servo_mount",
+          "name": "Servo mount",
+          "needs": [
+            "chassis"
+          ]
+        },
+        {
+          "id": "front_beam",
+          "name": "Front axle beam",
+          "needs": [
+            "chassis"
+          ],
+          "note": "Carries both steering knuckles and stands on the front axle."
+        },
+        {
+          "id": "knuckle_left",
+          "name": "Left steering knuckle",
+          "needs": [
+            "front_beam",
+            "servo_mount"
+          ]
+        },
+        {
+          "id": "knuckle_right",
+          "name": "Right steering knuckle",
+          "needs": [
+            "front_beam",
+            "servo_mount"
+          ]
+        },
+        {
+          "id": "roll_test",
+          "name": "Roll it by hand, then drive it without a body",
+          "needs": [
+            "motor_mount",
+            "differential",
+            "battery_tray",
+            "knuckle_left",
+            "knuckle_right"
+          ],
+          "task": true
+        },
+        {
+          "id": "nose",
+          "name": "Nose",
+          "needs": [
+            "roll_test"
+          ]
+        },
+        {
+          "id": "body",
+          "name": "Body with cockpit and sidepods",
+          "needs": [
+            "roll_test"
+          ],
+          "note": "The motor, the battery and the servo have to fit under it."
+        },
+        {
+          "id": "front_wing",
+          "name": "Front wing",
+          "needs": [
+            "nose"
+          ]
+        },
+        {
+          "id": "rear_wing",
+          "name": "Rear wing",
+          "needs": [
+            "body"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "blocks": [
+            "motor_mount"
+          ],
+          "id": "motor",
+          "proposal": "A brushed motor of the 540 size, Mabuchi Motor RS-540SH, with the speed controller Hobbywing QuicRun WP 1060 Brushed. Both are in the component library and suit a first car. A brushless motor needs a brushless controller.",
+          "question": "Which motor and which speed controller drive the car?"
+        },
+        {
+          "blocks": [
+            "motor_mount"
+          ],
+          "id": "gears",
+          "proposal": "32 pitch with 18 and 113 teeth, about 6.3 to 1: a bought steel pinion and a printed spur gear. A smaller spur gear makes the car faster and weaker.",
+          "question": "Which gears drive the rear axle, and are they bought or printed?"
+        },
+        {
+          "blocks": [
+            "battery_tray"
+          ],
+          "id": "battery",
+          "proposal": "A 2S hard case pack such as Gens Ace Redline 2.0 2S 5000 mAh hardcase. The bay takes the largest pack of this kind that racing admits.",
+          "question": "Which battery goes in?"
+        },
+        {
+          "blocks": [
+            "servo_mount"
+          ],
+          "id": "servo",
+          "proposal": "One of the standard size, such as Hitec HS-422.",
+          "question": "Which servo steers the car?"
+        },
+        {
+          "id": "receiver",
+          "proposal": "FlySky FS-iA6B, which is in the component library.",
+          "question": "Which receiver belongs to your transmitter?"
+        },
+        {
+          "blocks": [
+            "axle_block_left",
+            "axle_block_right"
+          ],
+          "id": "rear_axle",
+          "proposal": "A bought axle of 1/4 inch, as cars of this kind have, with the two ball bearings made for it.",
+          "question": "What is the rear axle, and which bearings carry it?"
+        },
+        {
+          "blocks": [
+            "differential"
+          ],
+          "id": "differential",
+          "proposal": "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner.",
+          "question": "Which differential goes into the rear axle?"
+        },
+        {
+          "blocks": [
+            "knuckle_left",
+            "knuckle_right"
+          ],
+          "id": "wheels",
+          "proposal": "Print the wheels, and the tyres in TPU. The app has a ready-made wheel and tyre to start from.",
+          "question": "Do you buy the wheels and tyres, or print them?"
+        },
+        {
+          "blocks": [
+            "chassis"
+          ],
+          "id": "plate",
+          "proposal": "Printed in pieces that are joined. A plate of glass or carbon fibre is stiffer, and has to be cut to shape.",
+          "question": "What is the chassis plate made of?"
+        }
+      ]
+    },
+    "skeleton": {
+      "battery_bay": {
+        "space": {
+          "from_mm": [
+            {
+              "expr": "-battery_l / 2 - bay_room"
+            },
+            {
+              "expr": "-battery_w / 2 - bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t"
+            }
+          ],
+          "to_mm": [
+            {
+              "expr": "battery_l / 2 + bay_room"
+            },
+            {
+              "expr": "battery_w / 2 + bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t + battery_h + bay_room"
+            }
+          ]
+        }
+      },
+      "deck": {
+        "plane": {
+          "offset_mm": {
+            "expr": "ride_height + plate_t"
+          },
+          "plane": "XY"
+        }
+      },
+      "esc_bay": {
+        "space": {
+          "from_mm": [
+            {
+              "expr": "-battery_l / 2 - bay_room"
+            },
+            {
+              "expr": "-battery_w / 2 - plate_t - esc_w - 3 * bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t"
+            }
+          ],
+          "to_mm": [
+            {
+              "expr": "-battery_l / 2 + esc_l + bay_room"
+            },
+            {
+              "expr": "-battery_w / 2 - plate_t - bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t + esc_h + bay_room"
+            }
+          ]
+        }
+      },
+      "floor": {
+        "plane": {
+          "offset_mm": {
+            "expr": "ride_height"
+          },
+          "plane": "XY"
+        }
+      },
+      "front_axle": {
+        "axis": {
+          "axis": "Y",
+          "through_mm": [
+            {
+              "expr": "wheelbase / 2"
+            },
+            0.0,
+            {
+              "expr": "axle_h"
+            }
+          ]
+        }
+      },
+      "ground": {
+        "plane": {
+          "plane": "XY"
+        }
+      },
+      "middle": {
+        "plane": {
+          "plane": "XZ"
+        }
+      },
+      "motor_axis": {
+        "axis": {
+          "axis": "Y",
+          "through_mm": [
+            {
+              "expr": "-wheelbase / 2 + drive_centre"
+            },
+            0.0,
+            {
+              "expr": "axle_h"
+            }
+          ]
+        }
+      },
+      "rear_axle": {
+        "axis": {
+          "axis": "Y",
+          "through_mm": [
+            {
+              "expr": "-wheelbase / 2"
+            },
+            0.0,
+            {
+              "expr": "axle_h"
+            }
+          ]
+        }
+      },
+      "receiver_bay": {
+        "space": {
+          "from_mm": [
+            {
+              "expr": "battery_l / 2 - receiver_l - bay_room"
+            },
+            {
+              "expr": "battery_w / 2 + plate_t + bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t"
+            }
+          ],
+          "to_mm": [
+            {
+              "expr": "battery_l / 2 + bay_room"
+            },
+            {
+              "expr": "battery_w / 2 + plate_t + receiver_w + 3 * bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t + receiver_h + bay_room"
+            }
+          ]
+        }
+      },
+      "servo_bay": {
+        "space": {
+          "from_mm": [
+            {
+              "expr": "(battery_l + wheelbase) / 4 - servo_l / 2 - bay_room"
+            },
+            {
+              "expr": "-servo_w / 2 - bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t"
+            }
+          ],
+          "to_mm": [
+            {
+              "expr": "(battery_l + wheelbase) / 4 + servo_l / 2 + bay_room"
+            },
+            {
+              "expr": "servo_w / 2 + bay_room"
+            },
+            {
+              "expr": "ride_height + plate_t + servo_h + bay_room"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

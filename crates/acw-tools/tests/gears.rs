@@ -779,7 +779,7 @@ fn a_pair_takes_over_the_parameters_of_its_layout() {
     );
     assert!(made.warnings.iter().all(|w| w.code != "LAYOUT_RULE"));
     // Fewer teeth move the motor, and the rule holds.
-    let fewer = json!({ "name": "drive_gear_teeth", "value": 90 });
+    let fewer = json!({ "name": "drive_gear_teeth", "value": "90" });
     let set = ok(&mut path, "set_parameter", fewer);
     assert!(set.warnings.iter().all(|w| w.code != "LAYOUT_RULE"));
     let state = path.transactions().state();

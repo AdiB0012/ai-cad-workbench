@@ -38,6 +38,7 @@ use crate::fixes::{Failed, FixesView};
 use crate::history::{SharedTimeline, Unread};
 use crate::imports::ImportsView;
 use crate::keys::{KeyStatus, KeysView};
+use crate::layouts::LayoutView;
 use crate::materials::{Materials, MaterialsView};
 use crate::memory::{DecisionView, Own};
 use crate::models::{ModelKey, ModelsView};
@@ -71,18 +72,21 @@ use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::Evaluation;
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ProjectState, display};
+use acw_core::{Author, ChangeSet, ProjectState, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
 use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
+use acw_tools::layouts::Offer;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::test_piece::Asked;
+use acw_tools::tools::add_ready_part::Language;
+use acw_tools::tools::start_layout::StartLayoutInput;
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
     Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
@@ -107,6 +111,9 @@ pub struct Slices {
     pub interfaces: Vec<InterfaceView>,
     /// Where the parts stand, by the place's name (F-111).
     pub places: Vec<PlaceView>,
+    /// The layout the project started from (F-413). `None` when it started
+    /// empty.
+    pub layout: Option<LayoutView>,
     /// How each part with a target lies on that target's plate, in the
     /// model's order (F-506, F-801).
     pub plates: Vec<OnPlate>,
@@ -2442,6 +2449,44 @@ impl Workbench {
         self.open(folder, at)
     }
 
+    /// As [`Workbench::create`], for a project that starts from a layout
+    /// (F-413). That is the first step of its history, called `label`, so an
+    /// undo leaves an empty project.
+    pub fn create_from(
+        &mut self,
+        folder: &Path,
+        layout: &StartLayoutInput,
+        label: &str,
+        at: &str,
+    ) -> Result<(), Failure> {
+        self.create(folder, at)?;
+        let revision = self.open_mut()?.path.transactions().revision();
+        let input = serde_json::to_value(layout).unwrap_or_default();
+        let started = self.edit("start_layout", &input, label, true, revision, at)?;
+        match started.error {
+            None => Ok(()),
+            Some(refusal) => Err(Failure::new("layout", refusal.message.clone())),
+        }
+    }
+
+    /// The layouts a new project can start from, with their texts in
+    /// `language`. Their sizes are those a project that is made now would
+    /// have: for the default target, and with the user's own components.
+    pub fn layouts_offered(&self, language: Language) -> Result<Vec<Offer>, Failure> {
+        let mut state = ProjectState::new();
+        let target = self
+            .default_target()
+            .and_then(|target| Some((target.name(), serde_json::to_value(&target).ok()?)));
+        if let Some((name, value)) = target {
+            let change = ChangeSet::default().set_target(&name, value);
+            // An empty project takes any target.
+            let _ = state.apply(&change.set_default_target(Some(&name)));
+        }
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        acw_tools::layouts::offers(language, &state, catalog.components())
+            .map_err(|err| Failure::new("layout", err.message.clone()))
+    }
+
     /// Open a project. The current one is saved first; if the new one does
     /// not open, the current one stays open. While a recovery waits, only
     /// its own project opens (to no effect).
@@ -4335,6 +4380,7 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
+                    layout: crate::layouts::view(state, &evaluation),
                     plates: on_plates(state, &self.view),
                     build_plates,
                     analysis: crate::analysis::of(state, &built, &self.stood),
@@ -5791,6 +5837,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         skeleton,
         interfaces,
         places,
+        layout,
         plates,
         build_plates,
         analysis,
@@ -10773,6 +10820,77 @@ mod tests {
         };
         let state = open.path.transactions().state();
         acw_tools::target::pinned(state, state.default_target().unwrap()).unwrap()
+    }
+
+    /// F-413: a new project that starts from a layout opens with its
+    /// skeleton, its slots, its rules and its open questions. That is one step,
+    /// and an undo leaves an empty project.
+    #[test]
+    fn a_new_project_starts_from_a_layout() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = Workbench::new();
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(Meshes::default())));
+        let offered = wb.layouts_offered(Language::De).unwrap();
+        assert_eq!(offered[0].name, "Formel-1-Pan-Car 1:7");
+        let start = StartLayoutInput {
+            layout: serde_json::from_value(serde_json::json!(offered[0].id)).unwrap(),
+            language: Some(Language::De),
+        };
+        let folder = dir.path().join("car");
+        wb.create_from(&folder, &start, "Vom Layout begonnen", AT)
+            .unwrap();
+        wb.publish();
+        let shown = &wb.shown;
+        let layout = shown.layout.as_ref().unwrap();
+        assert_eq!(layout.name, offered[0].name);
+        let slots: Vec<&str> = layout.slots.iter().map(|slot| slot.id.as_str()).collect();
+        assert_eq!(
+            slots,
+            [
+                "motor",
+                "differential",
+                "battery",
+                "servo",
+                "esc",
+                "receiver"
+            ]
+        );
+        assert!(layout.slots.iter().all(|slot| slot.component.is_none()));
+        assert!(layout.rules.iter().all(|rule| rule.miss.is_none()));
+        assert!(shown.skeleton.iter().all(|element| element.error.is_none()));
+        assert_eq!(shown.skeleton.len(), 11);
+        assert_eq!(shown.plan.questions.len(), 9);
+        assert!(shown.plan.questions[0].question.contains("Motor"));
+        assert!(shown.parts.is_empty());
+        assert_eq!(shown.history.undo, ["Vom Layout begonnen"]);
+        // It is there again when the project opens anew.
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.shown.layout.as_ref().unwrap().slots.len(), 6);
+        // The slot takes the component that is proposed for it.
+        let slot = &wb.shown.layout.as_ref().unwrap().slots[2];
+        let mut input = slot.input.clone();
+        input.insert("component".into(), serde_json::json!(slot.proposed));
+        let revision = shown_revision(&wb);
+        let placed = wb
+            .edit(
+                "place_part",
+                &Value::Object(input),
+                "Akku",
+                true,
+                revision,
+                AT,
+            )
+            .unwrap();
+        assert!(placed.ok, "{:?}", placed.error);
+        wb.publish();
+        let slot = &wb.shown.layout.as_ref().unwrap().slots[2];
+        assert_eq!(slot.component, slot.proposed);
+        // An empty project has none.
+        wb.create(&dir.path().join("empty"), AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.shown.layout, None);
     }
 
     /// F-800, AD-13: a new project is made for something, and its folder

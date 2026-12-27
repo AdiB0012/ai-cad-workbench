@@ -910,7 +910,7 @@ fn the_layout_is_saved_and_read_back() {
     let file = root.join(layout::LAYOUT);
     let started: acw_core::Layout = serde_json::from_value(json!({
         "id": "pan_car", "name": "Pan car",
-        "slots": [{ "id": "motor", "kinds": ["motor_brushless"],
+        "slots": [{ "id": "motor", "name": "Motor", "kinds": ["motor_brushless"],
                     "place": { "part": "motor", "on": { "skeleton": "motor_axis" } } }],
         "rules": [{ "id": "width", "text": "The wheels stay within the width.",
                     "checks": [{ "kind": "size", "value": "track", "most": "200 mm" }] }]

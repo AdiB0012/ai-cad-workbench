@@ -324,6 +324,9 @@ fn the_proposed_components_fit_their_slots() {
         let mut bench = Bench::new(empty());
         bench.done("start_layout", json!({ "layout": file.id }));
         for slot in &file.slots {
+            let Some(proposed) = &slot.proposed else {
+                continue;
+            };
             let mut input = serde_json::to_value(slot.place()).unwrap();
             for tuple in ["offset", "turn"] {
                 if let Some(values) = input.as_object_mut().unwrap().remove(tuple) {
@@ -332,7 +335,7 @@ fn the_proposed_components_fit_their_slots() {
                     input[format!("{tuple}_mm")] = json!(values);
                 }
             }
-            input["component"] = json!(slot.proposed);
+            input["component"] = json!(proposed);
             input["intent"] = json!("The layout's proposal");
             let placed = bench.done("place_part", input);
             assert_eq!(rules_of(&placed.warnings), Vec::<&str>::new());
@@ -340,7 +343,7 @@ fn the_proposed_components_fit_their_slots() {
         assert_eq!(bench.broken(), Vec::<String>::new());
         let state = bench.state();
         for slot in &state.layout().slots {
-            assert!(slot.holds(state).is_some(), "{} is empty", slot.id);
+            assert_eq!(slot.holds(state), slot.proposed.as_deref(), "{}", slot.id);
         }
         let found = bench.done("check_collisions", json!({}));
         assert_eq!(found.measure.get("no_room"), None);
@@ -364,13 +367,24 @@ fn the_summary_shows_the_slots_and_the_rules() {
     assert_eq!(all["id"], F1);
     assert_eq!(all["slots"]["battery"]["kinds"], json!(["battery"]));
     assert_eq!(all["slots"]["battery"]["place"], "battery on battery_bay");
+    assert_eq!(
+        all["slots"]["battery"]["proposed"],
+        "gens-ace-redline-2s-5000"
+    );
     assert_eq!(all["slots"]["battery"].get("component"), None);
     let clearance = all["rules"]["clearance"].as_str().unwrap();
     assert!(clearance.starts_with("The plate stays at least 5 mm"));
     let short = layout(&mut bench, json!({ "detail": "outline" })).unwrap();
     assert_eq!(
         short["slots"],
-        json!(["motor", "battery", "servo", "esc", "receiver"])
+        json!([
+            "motor",
+            "differential",
+            "battery",
+            "servo",
+            "esc",
+            "receiver"
+        ])
     );
     // What is broken and what the user let go of stand with the rule.
     bench.done(
@@ -421,8 +435,11 @@ fn a_layout_is_offered_with_a_picture_and_what_it_needs() {
         let car = &offers[0];
         assert_eq!(car.id, F1);
         assert!(!car.needs.is_empty() && !car.sources.is_empty());
-        assert_eq!(car.components.len(), 5);
-        assert!(car.components[0].proposed.contains("540"));
+        assert_eq!(car.components.len(), 6);
+        assert!(car.components[0].proposed.as_ref().unwrap().contains("540"));
+        // The library has no differential, so nothing is proposed for it.
+        assert_eq!(car.components[1].slot, "differential");
+        assert_eq!(car.components[1].proposed, None);
         for shape in &car.picture {
             let far = |i: usize| shape.at_mm[i].abs() + shape.size_mm[i] / 2.0;
             assert!(shape.size_mm.iter().all(|mm| *mm > 0.0));
@@ -453,4 +470,64 @@ fn a_renamed_parameter_reaches_the_layout() {
     let leave = json!({ "rule": "clearance", "keep": false, "why": "A smooth floor" });
     bench.done("set_layout_rule", leave);
     bench.done("delete_parameter", json!({ "name": "ground_clearance" }));
+}
+
+/// The window's mocked core offers and starts from the layouts as the core
+/// does: it reads them from a file this test writes.
+#[test]
+fn the_ui_mock_has_the_core_s_layouts() {
+    use acw_tools::assembly::{element_input, place_input};
+    use acw_tools::interfaces::interface_input;
+    let library = acw_rules::component::builtin().unwrap();
+    let offers = |language| json!(layouts::offers(language, &empty(), &library).unwrap());
+    let bench = Bench::started();
+    let state = bench.state();
+    let values = state.params().evaluate();
+    let parameters: Vec<Value> = state
+        .params()
+        .names()
+        .map(|name| {
+            json!({ "name": name, "expression": state.params().source(name),
+                    "value": values.value(name).map(|value| value.display()) })
+        })
+        .collect();
+    let skeleton: serde_json::Map<_, _> = state
+        .skeleton()
+        .map(|(name, element)| (name.to_string(), json!(element_input(element))))
+        .collect();
+    let interfaces: serde_json::Map<_, _> = state
+        .interfaces()
+        .map(|(name, interface)| (name.to_string(), json!(interface_input(interface))))
+        .collect();
+    let layout = state.layout();
+    let slots: Vec<Value> = layout
+        .slots
+        .iter()
+        .map(|slot| {
+            json!({ "id": slot.id, "name": slot.name, "kinds": slot.kinds, "proposed": slot.proposed,
+                    "input": place_input(&slot.place) })
+        })
+        .collect();
+    let started = json!({
+        "parameters": parameters, "skeleton": skeleton, "interfaces": interfaces,
+        "plan": state.plan(),
+        "layout": { "name": layout.name, "slots": slots, "rules": layout.rules,
+                    "sources": layout.sources },
+    });
+    let all = json!({
+        "offers": { "en": offers(Language::En), "de": offers(Language::De) },
+        "started": started,
+    });
+    let text = format!("{}\n", serde_json::to_string_pretty(&all).unwrap());
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ui/src/lib/core/mock-layouts.json");
+    if std::env::var_os("ACW_UPDATE_SCHEMAS").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == text,
+        "{} is out of date: run ACW_UPDATE_SCHEMAS=1 cargo test -p acw-tools",
+        path.display()
+    );
 }
