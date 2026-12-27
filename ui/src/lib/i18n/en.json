@@ -1782,7 +1782,7 @@
   "order.screws": "A key reaches all {count} screws.",
   "order.oneInsert": "The soldering iron reaches the heat insert.",
   "order.inserts": "The soldering iron reaches all {count} heat inserts.",
-  "order.parts": "Every part goes in in a straight line.",
+  "order.parts": "Every part has a straight way in.",
   "order.someNot": "Nothing found, but not everything could be looked at",
   "order.screwOut": "1 screw out of reach.",
   "order.screwsOut": "{count} screws out of reach.",

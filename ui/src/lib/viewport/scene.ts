@@ -603,9 +603,11 @@ export class ViewportScene {
 
   /**
    * Looks at the collision in view from where the camera looks now: at the
-   * smaller of its two things, with room around it, and the marked spot.
+   * smaller of its two things, with room around it, and the marked spot, in
+   * what is left of the picture below a line that covers `covered` CSS
+   * pixels at its top.
    */
-  frameClash(): void {
+  frameClash(covered = 0): void {
     const clash = this.clash.shown;
     if (!clash) return;
     const spot = clash.at ? new Box3().setFromCenterAndSize(new Vector3(...clash.at), new Vector3().setScalar(2 * clash.reach)) : new Box3();
@@ -614,7 +616,7 @@ export class ViewportScene {
       .filter((box) => !box.isEmpty())
       .sort((a, b) => a.getSize(new Vector3()).length() - b.getSize(new Vector3()).length());
     const { center, radius } = smaller.union(spot).getBoundingSphere(new Sphere());
-    this.place(center, this.direction(), this.distanceFor(Math.max(CLASH_ROOM * radius, FOCUS_MIN_RADIUS_MM)));
+    this.placeBeside(center, this.direction(), Math.max(CLASH_ROOM * radius, FOCUS_MIN_RADIUS_MM), { top: covered });
   }
 
   /**
@@ -665,17 +667,7 @@ export class ViewportScene {
     const { sheet, size_px } = drawing;
     const middle = placeOf(sheet, [size_px[0] / 2, size_px[1] / 2]);
     const radius = Math.max((Math.hypot(...size_px) * sheet.mm_per_px) / 2, 1);
-    const { clientWidth: wide, clientHeight: high } = this.renderer.domElement;
-    // A form over more than half of the picture leaves no room beside it.
-    const left = covered < wide / 2 ? covered : 0;
-    const distance = this.distanceFor(radius, (wide - left) / high);
-    this.place(middle, directionOf(view), distance);
-    if (left > 0) {
-      this.camera.updateMatrixWorld();
-      const mm_per_px = (2 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / high;
-      const aside = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).multiplyScalar((-left / 2) * mm_per_px);
-      this.place(middle.add(aside), directionOf(view), distance);
-    }
+    this.placeBeside(middle, directionOf(view), radius, { left: covered });
     return true;
   }
 
@@ -1627,6 +1619,25 @@ export class ViewportScene {
     const vertical = (this.camera.fov * Math.PI) / 180;
     const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect);
     return (radius * FIT_MARGIN) / Math.sin(Math.min(vertical, horizontal) / 2);
+  }
+
+  /**
+   * Looks along `direction` at a sphere of `radius` mm around `middle`, whole
+   * in what is left of the picture beside what covers `left` CSS pixels at
+   * its left and `top` at its top.
+   */
+  private placeBeside(middle: Vector3, direction: Vector3, radius: number, { left = 0, top = 0 }: { left?: number; top?: number }): void {
+    const { clientWidth: wide, clientHeight: high } = this.renderer.domElement;
+    // What covers more than half of the picture leaves no room beside it.
+    const x = left < wide / 2 ? left : 0;
+    const y = top < high / 2 ? top : 0;
+    const distance = this.distanceFor(radius, high > 0 ? Math.min(wide - x, high - y) / high : undefined);
+    this.place(middle, direction, distance);
+    if (x === 0 && y === 0) return;
+    this.camera.updateMatrixWorld();
+    const mm_per_px = (2 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / high;
+    const along = (axis: number, px: number) => new Vector3().setFromMatrixColumn(this.camera.matrixWorld, axis).multiplyScalar((px / 2) * mm_per_px);
+    this.place(middle.clone().add(along(0, -x)).add(along(1, y)), direction, distance);
   }
 
   /** Puts the camera at `distance` from `target`, along `direction` from it. */

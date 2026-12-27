@@ -37,7 +37,7 @@ async function openCar(page: Page) {
 test('a screw out of reach shows with the way of its key, until the parts go together again', async ({ page }) => {
   const { errors, outside } = await openCar(page);
   await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Interference', exact: true }).click();
-  await expect(rowOf(page, 'order')).toHaveText(/Putting it together\s*A key reaches the screw\. Every part goes in in a straight line\.\s*Pass/);
+  await expect(rowOf(page, 'order')).toHaveText(/Putting it together\s*A key reaches the screw\. Every part has a straight way in\.\s*Pass/);
 
   await found(page, [SCREW, COVER]);
   await expect(rowOf(page, 'order')).toHaveText(/1 screw out of reach\. 1 part without a way in\.\s*Warning/);
@@ -52,6 +52,10 @@ test('a screw out of reach shows with the way of its key, until the parts go tog
   await expect(card(page)).toContainText('No key reaches this screw. Screws s1 in Motor mount: blocked by Engine cover');
   // The screws and the cover stand out, and the other bodies are faint.
   await expect(canvas(page)).toHaveAttribute('data-clash', '2,13,0,0');
+  // The ring is where the key stops, at the top of what shows: the line over the view leaves it free.
+  const [ring, top] = [await page.evaluate((at) => window.__acwScene!.screenPoint(at)[1], SCREW.tool!.at_mm), (await canvas(page).boundingBox())!.y];
+  const line = (await card(page).boundingBox())!;
+  expect(top + ring - 22).toBeGreaterThan(line.y + line.height);
   // Another one takes its place, and a part needs no ring.
   await rowOf(page, 'stuck').nth(1).getByRole('button', { name: 'Show' }).click();
   await expect(card(page)).toContainText('This part cannot be put in');

@@ -386,7 +386,7 @@ test('the Checks tab says of the assembly what is checked, and what is not yet',
     /Places\s*Every part has its place: 13 in all\s*Pass/,
     /Collisions\s*No two placed parts run into each other\s*Clearance\s*mm\s*Pass/,
     /Touching\s*Without an overlap: .*Chassis and Motor mount.*Pass/,
-    /Putting it together\s*A key reaches the screw\. Every part goes in in a straight line\.\s*Pass/,
+    /Putting it together\s*A key reaches the screw\. Every part has a straight way in\.\s*Pass/,
     /Not checked yet\s*Wheelbase and gear mesh\s*Not checked/,
   ]);
   await mode(page, 'Design').click();

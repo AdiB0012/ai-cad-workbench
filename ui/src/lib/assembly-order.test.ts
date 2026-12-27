@@ -38,9 +38,9 @@ describe('the words of a finding', () => {
 
 describe('the assembly as a whole', () => {
   it('says what was looked at when nothing is stuck', () => {
-    expect(orderSummary(view({}))).toEqual({ status: 'pass', detail: 'Every part goes in in a straight line.' });
+    expect(orderSummary(view({}))).toEqual({ status: 'pass', detail: 'Every part has a straight way in.' });
     expect(orderSummary(view({ screw_count: 1, insert_count: 2 })).detail).toBe(
-      'A key reaches the screw. The soldering iron reaches all 2 heat inserts. Every part goes in in a straight line.',
+      'A key reaches the screw. The soldering iron reaches all 2 heat inserts. Every part has a straight way in.',
     );
   });
 

@@ -636,6 +636,8 @@
   });
   /** What the view marks of it, for tests. */
   let clashing = $state<ViewportScene['clashing']>(null);
+  /** The line over the view that says what it shows. */
+  let clashCard = $state<HTMLElement>();
   /** The collision the camera went to last: it goes there once, and the view is the user's again. */
   let looked: string | null = null;
   $effect(() => {
@@ -652,7 +654,8 @@
       clashing = current.clashing;
       if (clashing && clashing.things > 0 && looked !== view.clash) {
         looked = view.clash;
-        current.frameClash();
+        // Below the line that says what it is: a key is stopped at the top of what shows.
+        current.frameClash(clashCard && canvas ? clashCard.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top : 0);
         framing.move();
       }
     });
@@ -1840,7 +1843,7 @@
       </div>
     {/if}
     {#if clash}
-      <div class="clash" role="group" aria-label={t('clash.view')} data-kind={clash.kind}>
+      <div class="clash" role="group" bind:this={clashCard} aria-label={t('clash.view')} data-kind={clash.kind}>
         <p role="status">
           {clashLine(clash)}
           {#if clash.kind === 'overlap' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
@@ -1848,7 +1851,7 @@
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>
     {:else if unreached}
-      <div class="clash" role="group" aria-label={t('order.view')} data-kind="close">
+      <div class="clash" role="group" bind:this={clashCard} aria-label={t('order.view')} data-kind="close">
         <p role="status">{orderLine(unreached)}</p>
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>
