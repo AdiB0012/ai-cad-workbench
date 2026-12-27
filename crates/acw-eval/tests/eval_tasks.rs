@@ -1355,6 +1355,14 @@ fn a_wrong_part_of_the_car_fails_the_check_that_names_the_mistake() {
     let dir = TempDir::new().unwrap();
     let mut h = harness(dir.path());
 
+    // A wing the right way up lifts the car. Its box and its section are
+    // those of the one asked for, and only the cut near the plate tells them
+    // apart (F-101).
+    let result = planted.run(&mut h, "car-wing-profile", |a| {
+        input(a, "add_sketch", Some("section"))["entities"][0]["wing"]["flipped"] = json!(false);
+    });
+    assert_eq!(failed(&result), ["section Z at 1 mm"]);
+
     // The rear slots do not hang on the battery's length: they are right
     // until it changes (F-102).
     let result = planted.run(&mut h, "car-floor", |a| {

@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-60 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 50 are the suite, and ten harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+61 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 50 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |
 | `planning`, `memory`, `reasons` | 3 | The plan of a whole car, a decision that holds over several conversations, and why a value is what it is |
 | `exports`, `materials` | 2 | A part as a file and in the slicer, and parts whose filament the user leaves open |
-| `car` | 10 | The second set: bodywork, longer parts, and two changes of each |
+| `car` | 11 | The second set: bodywork, a wing named by its profile, longer parts, and two changes of each |
 
 | Folder | Holds |
 | --- | --- |
@@ -35,7 +35,7 @@ cargo run -p acw-eval -- run --model reference --task plate-two-holes
 
 The reference solutions are free and prove the tasks.
 
-The ten tasks of the car are a set of their own, with a result of its own. They build bodywork and longer parts, and each part is changed twice. `run` and `estimate` leave them out, so a run of the suite costs what it did. Name the set to run it:
+The eleven tasks of the car are a set of their own, with a result of its own. They build bodywork and longer parts, and each part is changed twice. `run` and `estimate` leave them out, so a run of the suite costs what it did. Name the set to run it:
 
 ```bash
 cargo run -p acw-eval -- run --model reference --group car

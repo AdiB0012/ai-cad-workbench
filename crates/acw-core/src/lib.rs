@@ -12,6 +12,7 @@
 //!   the index of which features a parameter change rebuilds.
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
 //! - [`shape`]: a sketch's rectangles, slots and polygons as lines and arcs.
+//! - [`spline`]: the smooth curve through a sketch's given points (F-101).
 //! - [`names`]: face names (Appendix B, section 5.1).
 //! - [`display`]: what a part or a feature is called, beside its id (D-03).
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
