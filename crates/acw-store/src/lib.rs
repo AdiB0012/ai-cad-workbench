@@ -9,6 +9,7 @@
 //! components.lock the spec of each bought component the project uses, once it has one
 //! references.lock the source and license of each file it brought in, once there is one
 //! skeleton.json   shared planes, axes and points, once the project has one
+//! interfaces.json what two parts share where they meet, once some do
 //! assembly.json   where each part stands, once one is placed
 //! blueprints.json the images laid on a plane at true scale, once there is one
 //! plan.json       the project plan, once the project has one

@@ -207,7 +207,7 @@ impl acw_core::Journal for FileJournal {
 
 /// Read the project's state from its files: its scale, parameters, parts,
 /// targets, components, the files it brought in, its blueprints, skeleton,
-/// placed parts and plan, intent records and print records.
+/// interfaces, placed parts and plan, intent records and print records.
 pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     let mut change = ChangeSet::default();
     for (name, expression) in &project.params.parameters {
@@ -241,6 +241,11 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         skeleton = skeleton.set_element(&name, element);
     }
     layout_of(layout::SKELETON, &skeleton)?;
+    let mut interfaces = ChangeSet::default();
+    for (name, interface) in project.read_interfaces()? {
+        interfaces = interfaces.set_interface(&name, interface);
+    }
+    layout_of(layout::INTERFACES, &interfaces)?;
     let file = project.read_assembly()?;
     let mut assembly = ChangeSet::default().set_clearance(file.clearance_mm);
     for (id, placement) in file.placements {
@@ -271,6 +276,7 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         .then(&components)
         .then(&blueprints)
         .then(&skeleton)
+        .then(&interfaces)
         .then(&assembly)
         .then(&plan)
         .then(&decisions)
@@ -354,6 +360,12 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         state
             .skeleton()
             .map(|(name, element)| (name.to_string(), element.clone()))
+            .collect(),
+    )?;
+    project.write_interfaces(
+        state
+            .interfaces()
+            .map(|(name, interface)| (name.to_string(), interface.clone()))
             .collect(),
     )?;
     project.write_assembly(Assembly {
