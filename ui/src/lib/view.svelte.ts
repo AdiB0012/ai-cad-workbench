@@ -80,6 +80,7 @@ export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' |
  */
 export type LayoutForm =
   | { kind: 'element'; name: string | null }
+  | { kind: 'interface'; name: string | null }
   | { kind: 'place'; place: string | null; part: string | null; face: string | null }
   | { kind: 'parameter'; name: string };
 

@@ -141,6 +141,12 @@ pub struct Envelope {
     /// none is rebuilt for it, and none gets a new version (F-119, AD-14).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<Moved>,
+    /// The parts of `affected` that the change rebuilds: the others keep
+    /// their shape, such as one that only moves with its interface. The
+    /// window says so before Apply (F-119); not part of the result a model
+    /// sees.
+    #[serde(skip)]
+    pub rebuilt: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ToolError>,
     /// The feature whose measurements the rebuild gives; not part of the
@@ -175,6 +181,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     warnings: outcome.warnings,
                     affected,
                     moves: Vec::new(),
+                    rebuilt: Vec::new(),
                     error: None,
                     measure_from: outcome.measure_from,
                     measure_place: outcome.measure_place,
@@ -191,6 +198,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 quotes_outside_text: error.quotes_outside_text,
                 error: Some(error),
                 moves: Vec::new(),
+                rebuilt: Vec::new(),
                 measure_from: None,
                 measure_place: None,
                 lays: None,

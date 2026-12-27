@@ -25,6 +25,7 @@ import type {
   EditResult,
   ExportSize,
   ElementView,
+  InterfaceView,
   ExportKind,
   Failure,
   FeatureView,
@@ -129,6 +130,8 @@ export class CoreState {
   bought = $state<Bought[]>([]);
   /** The project's named planes, axes and points (F-117): the core's skeleton slice. */
   skeleton = $state<ElementView[]>([]);
+  /** What parts share where they meet (F-118): the core's interfaces slice. */
+  interfaces = $state<InterfaceView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
   places = $state<PlaceView[]>([]);
   /** Which placed parts run into each other (F-112): the core's collisions slice. */
@@ -440,6 +443,7 @@ export class CoreState {
     if (set.parameters !== undefined) this.parameters = set.parameters;
     if (set.bought !== undefined) this.bought = set.bought;
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
+    if (set.interfaces !== undefined) this.interfaces = set.interfaces;
     if (set.places !== undefined) this.places = set.places;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;

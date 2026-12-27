@@ -24,7 +24,7 @@ use acw_rules::component::edit::Draft;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::analysis::{Analysis, Built};
-use crate::assembly::{ElementView, PlaceView, Stood};
+use crate::assembly::{ElementView, InterfaceView, PlaceView, Stood};
 use crate::assembly_order::AssemblyOrderView;
 use crate::build_plates::BuildPlatesView;
 use crate::chat::{ChatView, to_agent};
@@ -100,6 +100,8 @@ pub struct Slices {
     pub bought: Vec<Bought>,
     /// The project's planes, axes and points, by name (F-117).
     pub skeleton: Vec<ElementView>,
+    /// What parts share where they meet, by name (F-118).
+    pub interfaces: Vec<InterfaceView>,
     /// Where the parts stand, by the place's name (F-111).
     pub places: Vec<PlaceView>,
     /// How each part with a target lies on that target's plate, in the
@@ -682,6 +684,9 @@ pub struct EditResult {
     pub measure: Map<String, Value>,
     pub warnings: Vec<Warning>,
     pub affected: Vec<String>,
+    /// Those of them that get another shape, which the change rebuilds
+    /// (F-119).
+    pub rebuilt: Vec<String>,
     /// The places the change moves, each with its part (F-119).
     pub moves: Vec<Moved>,
     pub error: Option<Refusal>,
@@ -694,6 +699,7 @@ impl From<Envelope> for EditResult {
             measure: envelope.measure,
             warnings: envelope.warnings,
             affected: envelope.affected,
+            rebuilt: envelope.rebuilt,
             moves: envelope.moves,
             error: envelope.error.map(Refusal::from),
         }
@@ -710,6 +716,7 @@ impl EditResult {
             measure: Map::new(),
             warnings: Vec::new(),
             affected: Vec::new(),
+            rebuilt: Vec::new(),
             moves: Vec::new(),
             error: None,
         };
@@ -720,11 +727,14 @@ impl EditResult {
             }
             all.warnings.append(&mut answer.warnings);
             all.affected.append(&mut answer.affected);
+            all.rebuilt.append(&mut answer.rebuilt);
             all.measure = answer.measure;
             all.moves = answer.moves;
         }
-        all.affected.sort();
-        all.affected.dedup();
+        for parts in [&mut all.affected, &mut all.rebuilt] {
+            parts.sort();
+            parts.dedup();
+        }
         all
     }
 }
@@ -4034,6 +4044,7 @@ impl Workbench {
                         .collect(),
                     bought: gist::bought(state, &evaluation),
                     skeleton: crate::assembly::skeleton(state, &evaluation),
+                    interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
                     build_plates,

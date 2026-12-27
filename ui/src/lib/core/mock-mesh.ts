@@ -326,7 +326,7 @@ const SIDES: Record<string, [0 | 1 | 2, 1 | -1]> = {
 };
 
 function answer(part: string, measure: Record<string, unknown>): EditResult {
-  return { ok: true, measure, warnings: [], affected: [part], moves: [], error: null };
+  return { ok: true, measure, warnings: [], affected: [part], rebuilt: [], moves: [], error: null };
 }
 
 function refuse(code: string, message: string, reference?: string): EditResult {
@@ -335,6 +335,7 @@ function refuse(code: string, message: string, reference?: string): EditResult {
     measure: {},
     warnings: [],
     affected: [],
+    rebuilt: [],
     moves: [],
     error: { code, message, tool: 'measure@1', fixes: [], ...(reference ? { reference } : {}) },
   };

@@ -219,6 +219,8 @@
         ? coreState.parameters.some((p) => p.name === form.name)
         : form.kind === 'element'
           ? form.name === null || coreState.skeleton.some((e) => e.name === form.name)
+          : form.kind === 'interface'
+            ? form.name === null || coreState.interfaces.some((i) => i.name === form.name)
           : form.place !== null
             ? coreState.places.some((p) => p.place === form.place)
             : form.part === null || coreState.parts.some((p) => p.id === form.part));
@@ -289,13 +291,13 @@
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });
 
-  // A change that only places or moves parts shows in Assemble mode alone,
+  // A change that only touches the layout shows in Assemble mode alone,
   // so the window goes there when one arrives (F-111, F-205).
   const onlyPlaces = $derived(
     coreState.pendingChange !== null &&
       coreState.pendingChange.parts.length === 0 &&
       coreState.pendingChange.meshes.length === 0 &&
-      coreState.pendingChange.places.length + coreState.pendingChange.skeleton.length > 0,
+      coreState.pendingChange.places.length + coreState.pendingChange.skeleton.length + coreState.pendingChange.interfaces.length > 0,
   );
   $effect.pre(() => {
     if (onlyPlaces) untrack(() => (view.mode = 'assemble'));

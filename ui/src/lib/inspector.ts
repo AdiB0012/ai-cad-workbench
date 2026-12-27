@@ -1,16 +1,18 @@
 // What Assemble mode's inspector says of the thing that is picked (F-111,
-// F-117, F-119): a part at its place, an element of the skeleton, a
-// parameter the layout hangs on, or a kind of bought part. The core works
-// out every number (AD-04); this file finds what is picked and puts it into
-// the shape the panel draws. Joints, interfaces and gear pairs get their own
-// lines here once the core has them (ACW-122, ACW-121, ACW-97).
-import { elementFields, elementKind, onName, placeFields, standsOn, unplaced } from './assembly';
-import type { Bought, ElementView, InputValue, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
+// F-117 to F-119): a part at its place, an element of the skeleton, an
+// interface between parts, a parameter the layout hangs on, or a kind of
+// bought part. The core works out every number (AD-04); this file finds what
+// is picked and puts it into the shape the panel draws. Joints that move and
+// gear pairs get their own lines here once the core has them (ACW-122,
+// ACW-97).
+import { elementFields, elementKind, INTERFACE, onName, placeFields, standsOn, unplaced } from './assembly';
+import type { Bought, ElementView, InterfaceView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { madeBy } from './fits';
 import { boughtKey, boughtName } from './gist';
 import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
+import { interfaceFields, interfaceWord, jointWord, outlineWord, sideWord } from './interfaces';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
 import { showsReference } from './references';
@@ -63,7 +65,7 @@ const AXES = ['X', 'Y', 'Z'];
 const quantityText = (text: string, unit: string) => (/^-?[\d.,]+$/.test(text) ? `${text}${unit}` : text);
 
 /** The lines of three quantities along the axes, or none where all of them are zero. */
-function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layout.through', values: string[], unit: string, all = false): Line[] {
+function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layout.through' | 'interface.middle', values: string[], unit: string, all = false): Line[] {
   return values.flatMap((text, i): Line[] =>
     all || Number(text) !== 0 ? [[t('layout.field', { field: t(name), axis: AXES[i]! }), quantityText(text, unit)]] : [],
   );
@@ -159,6 +161,46 @@ function element(core: CoreState, one: ElementView): Inspected {
   };
 }
 
+function shared(core: CoreState, one: InterfaceView): Inspected {
+  const fields = interfaceFields(one, '');
+  const rows = [
+    ...one.taken.map(({ part, feature, side }) => [
+      partName(part),
+      featureName(part, feature),
+      sideWord(one, side),
+    ]),
+    ...core.places
+      .filter((place) => standsOn(place.input) === INTERFACE + one.name)
+      .map(({ place, part }) => [placeName(place, part), '–', t('inspector.standsHere')]),
+  ];
+  const word = jointWord(one);
+  const outline = outlineWord(one);
+  return {
+    ...EMPTY,
+    key: `interface ${one.name}`,
+    title: one.name,
+    subtitle: t('inspector.interface', { element: fields.on }),
+    inputs: {
+      lines: [
+        [t('interface.on'), fields.on],
+        ...tripleLines('interface.middle', fields.at, ' mm', true),
+        ...(Number(fields.turn) === 0 ? [] : ([[t('layout.turn'), quantityText(fields.turn, '°')]] as Line[])),
+        ...(word ? ([[t('interface.joint'), `${interfaceWord(one)}, ${word}`]] as Line[]) : []),
+        ...(outline ? ([[t('interface.outline'), outline]] as Line[]) : []),
+      ],
+      edit: `layout.interface.${one.name}`,
+    },
+    result: {
+      main: null,
+      error: one.error,
+      lines: one.holes.map(({ id, at_mm }): Line => [t('interface.hole', { hole: id }), pointText(at_mm)]),
+    },
+    table: rows.length > 0 ? { title: t('interface.sides'), columns: [t('layout.part'), t('inspector.feature'), t('interface.sideOf')], rows } : null,
+    reason: one.intent?.text ?? null,
+    note: t('inspector.interfaceNote'),
+  };
+}
+
 function parameter({ name, expression, value, error, used_by }: ParameterView): Inspected {
   const users: string[][] = [
     ...used_by.elements.map((user) => [user, t('layout.skeleton')]),
@@ -215,6 +257,10 @@ export function inspected(core: CoreState, view: View): Inspected | null {
     if (form.kind === 'element') {
       const one = core.skeleton.find((e) => e.name === form.name);
       return one ? element(core, one) : null;
+    }
+    if (form.kind === 'interface') {
+      const one = core.interfaces.find((i) => i.name === form.name);
+      return one ? shared(core, one) : null;
     }
     if (form.kind === 'parameter') {
       const one = core.parameters.find((p) => p.name === form.name);

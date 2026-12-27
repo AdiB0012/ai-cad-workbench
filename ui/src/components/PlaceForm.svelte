@@ -1,9 +1,9 @@
 <script lang="ts">
   // The form of one place of a part (F-111): what of the part goes on which
-  // element of the skeleton, then an offset and a turn. A face is picked in
-  // the view while the form is open. It sends `place_part`.
+  // element of the skeleton or which interface, then an offset and a turn. A
+  // face is picked in the view while the form is open. It sends `place_part`.
   import { getContext, untrack } from 'svelte';
-  import { freePlace, onName, placeCall, placeFields, unplaced } from '../lib/assembly';
+  import { freePlace, INTERFACE, placeCall, placeFields, unplaced } from '../lib/assembly';
   import type { PlaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -84,7 +84,11 @@
       <label for="layout-on">{t('layout.on')}</label>
       <select id="layout-on" bind:value={fields.on}>
         {#each core.skeleton as { name } (name)}<option value={name}>{name}</option>{/each}
-        {#if onName(start.on) !== start.on}<option value={start.on}>{onName(start.on)}</option>{/if}
+        {#if core.interfaces.length > 0}
+          <optgroup label={t('layout.interfaces')}>
+            {#each core.interfaces as { name } (name)}<option value={INTERFACE + name}>{name}</option>{/each}
+          </optgroup>
+        {/if}
       </select>
     </div>
     <div class="field">

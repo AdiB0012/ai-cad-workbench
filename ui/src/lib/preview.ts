@@ -3,7 +3,8 @@
 // compares the two models; this only words and formats what it sent.
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
-import type { ElementChange, FieldChange, InputValue, Measured, PartSlicing, PlaceChange, PreviewView, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
+import { movedParts } from './assembly';
+import type { ElementChange, FieldChange, InputValue, InterfaceChange, Measured, PartSlicing, PlaceChange, PreviewView, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
 import { featureName, fullName, partName, placeName } from './names.svelte';
@@ -180,6 +181,48 @@ function elementRows(e: ElementChange, t: Translate): PreviewRow[] {
     : e.fields.map((field) => fieldRow(label, field, t));
 }
 
+/** An interface between parts that comes or goes, or each of its values and holes that are written otherwise (F-118). */
+function interfaceRows({ name, change, fields }: InterfaceChange, t: Translate): PreviewRow[] {
+  const label = t('preview.interface', { name });
+  if (change !== 'changed') return [{ label, before: null, after: null, note: t(change === 'added' ? 'preview.new' : 'preview.removed') }];
+  const at = (value: InputValue) => (Array.isArray(value) ? value.map((n) => fieldText('at', n, t)).join(', ') : null);
+  return fields.map((field) => {
+    // The interface's middle on its plane, which is at 0, 0 unless it says otherwise.
+    if (field.field === 'at_mm') {
+      const middle = (value: InputValue) => at(value) ?? '0, 0';
+      return { label: t('preview.interfaceMiddle', { name }), before: middle(field.before), after: middle(field.after), note: null };
+    }
+    if (!field.field.startsWith('holes.')) return fieldRow(label, field, t);
+    // One hole of the pattern: where it lies, from that middle.
+    const [before, after] = [at(field.before), at(field.after)];
+    const note = before === null ? t('preview.new') : after === null ? t('preview.removed') : null;
+    return { label: t('preview.interfaceHole', { name, hole: field.field.slice('holes.'.length) }), before, after, note };
+  });
+}
+
+/** What the change does to parts it does not write to (F-118, F-119), or `null` when there are none. */
+export interface AlsoAffected {
+  /** The ids of all of them, the ones with another shape first. */
+  parts: string[];
+  /** Those that get another shape: they take a size from what changes, such as an interface or a parameter. */
+  reshaped: string[];
+  /** Those that move, with their places, as `movedParts` words them. */
+  moved: string;
+}
+
+/**
+ * The parts the change alters without writing to them: each one that
+ * rebuilds, and each one that moves with what it stands on.
+ */
+export function alsoAffected(preview: PreviewView): AlsoAffected | null {
+  const rebuilt = new Set(preview.meshes.map((mesh) => mesh.part));
+  const written = (part: string) => preview.parts.some((p) => p.part === part && (p.change !== 'changed' || p.fields.length + p.features.length > 0));
+  const reshaped = preview.parts.map(({ part }) => part).filter((part) => rebuilt.has(part) && !written(part));
+  const moves = preview.places.filter((p) => p.moves && p.change === 'changed' && p.fields.length === 0 && !written(p.part));
+  const parts = [...new Set([...reshaped, ...moves.map((p) => p.part)])];
+  return parts.length > 0 ? { parts, reshaped, moved: movedParts(moves) } : null;
+}
+
 /** A place: where the part's origin goes, that the part turns there, or what is written otherwise (F-111, F-119). */
 function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
   const label = t('preview.place', { name: placeName(p.place, p.part) });
@@ -191,11 +234,12 @@ function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
 
 /**
  * The rows of the preview: the named parameters first, then what the
- * project and its parts are made for, then the elements of the skeleton and
- * the places that change or move, then each part with
- * its size along each axis, its volume, its estimated mass and what it takes
- * to print where they change, its own fields and its features. A new part
- * shows its whole size. `slicing` says what the parts take as they are.
+ * project and its parts are made for, then the elements of the skeleton, the
+ * interfaces between parts and the places that change or move, then each
+ * part with its size along each axis, its volume, its estimated mass and
+ * what it takes to print where they change, its own fields and its features.
+ * A new part shows its whole size. `slicing` says what the parts take as
+ * they are.
  * First of all come the lofts that swing out between two profiles: nothing
  * else in the list shows it (F-101).
  */
@@ -220,6 +264,7 @@ export function previewRows(preview: PreviewView, t: Translate, slicing: readonl
   }
   rows.push(...preview.targets.map((change) => targetRow(change, t)));
   rows.push(...preview.skeleton.flatMap((change) => elementRows(change, t)));
+  rows.push(...preview.interfaces.flatMap((change) => interfaceRows(change, t)));
   rows.push(...preview.places.flatMap((change) => placeRows(change, t)));
   for (const part of preview.parts) {
     const name = partName(part.part);

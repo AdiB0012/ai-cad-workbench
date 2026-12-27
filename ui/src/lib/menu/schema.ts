@@ -146,6 +146,8 @@ export type FieldKind =
   | { kind: 'features' }
   /** A bought component of the library, by its id (F-404). */
   | { kind: 'component' }
+  /** An interface between parts, by its name (F-118). */
+  | { kind: 'interface' }
   /** Positions in the frame of the selected face, each as X and Y, or with `component` the points of a component in the part, such as its mounting holes. */
   | { kind: 'position'; component: boolean }
   /** The one position of a tool that takes no list of them, such as a text's, as X and Y. */
@@ -248,8 +250,8 @@ export function fieldKind(name: string, schema: Schema): FieldKind | null {
   if (schema.type === 'array' && name === 'profiles') {
     return { kind: 'sketches' };
   }
-  if (schema.type === 'string' && name === 'component') {
-    return { kind: 'component' };
+  if (schema.type === 'string' && (name === 'component' || name === 'interface')) {
+    return { kind: name };
   }
   if (schema.type === 'string') {
     return SKETCH_FIELDS.includes(name) ? { kind: 'sketch' } : { kind: 'text' };
