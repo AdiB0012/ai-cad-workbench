@@ -65,7 +65,7 @@ const AXES = ['X', 'Y', 'Z'];
 const quantityText = (text: string, unit: string) => (/^-?[\d.,]+$/.test(text) ? `${text}${unit}` : text);
 
 /** The lines of three quantities along the axes, or none where all of them are zero. */
-function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layout.through', values: string[], unit: string, all = false): Line[] {
+function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layout.through' | 'interface.middle', values: string[], unit: string, all = false): Line[] {
   return values.flatMap((text, i): Line[] =>
     all || Number(text) !== 0 ? [[t('layout.field', { field: t(name), axis: AXES[i]! }), quantityText(text, unit)]] : [],
   );
@@ -183,7 +183,7 @@ function shared(core: CoreState, one: InterfaceView): Inspected {
     inputs: {
       lines: [
         [t('interface.on'), fields.on],
-        ...tripleLines('layout.at', fields.at, ' mm', true),
+        ...tripleLines('interface.middle', fields.at, ' mm', true),
         ...(Number(fields.turn) === 0 ? [] : ([[t('layout.turn'), quantityText(fields.turn, '°')]] as Line[])),
         ...(word ? ([[t('interface.joint'), `${interfaceWord(one)}, ${word}`]] as Line[]) : []),
         ...(outline ? ([[t('interface.outline'), outline]] as Line[]) : []),
