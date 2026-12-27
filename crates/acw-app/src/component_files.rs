@@ -550,7 +550,7 @@ impl Looker {
         });
         match kind {
             Kind::Step => {
-                let found = self.ask(MEASURE, request).await?;
+                let found = self.look_with(MEASURE, &request).await?;
                 let measured: Measured = serde_json::from_value(found).map_err(unread)?;
                 if measured.sides.is_empty() {
                     return Err(Failure::new(
@@ -565,7 +565,7 @@ impl Looker {
                 struct Pages {
                     pages: Vec<String>,
                 }
-                let found = self.ask(READ, request.clone()).await?;
+                let found = self.look_with(READ, &request).await?;
                 let Pages { pages } = serde_json::from_value(found).map_err(unread)?;
                 let pictures = match self.pictures(root, request, &to_picture(&pages)).await {
                     Ok(pictures) => pictures,
@@ -597,7 +597,7 @@ impl Looker {
         let folder = page_folder(root)?;
         request["pictures"] = json!(numbers);
         request["picture_dir"] = json!(folder.display().to_string());
-        let answer = self.ask(READ, request).await?;
+        let answer = self.look_with(READ, &request).await?;
         let Drawn { pictures } = serde_json::from_value(answer).map_err(unread)?;
         let numbers = numbers.to_vec();
         blocking(move || {

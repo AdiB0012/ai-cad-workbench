@@ -94,7 +94,7 @@
   }
   :global(.modal.settings) {
     width: min(760px, calc(100vw - 32px));
-    height: min(520px, calc(100vh - 64px));
+    height: min(720px, calc(100vh - 64px));
   }
   :global(.modal.gallery) {
     width: min(1040px, calc(100vw - 32px));

@@ -34,6 +34,7 @@ use crate::policy::{Actor, Context};
 use crate::project_plan;
 use crate::references;
 use crate::registry::Executor;
+use crate::resolution;
 use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
@@ -113,6 +114,8 @@ impl Executor for CoreExecutor {
             Call::AddImport(input) => references::add(input, ctx, model),
             Call::SetBlueprint(input) => references::set_blueprint(input, model),
             Call::SetScale(input) => Ok(references::set_scale(input, model)),
+            // How fine the exports are (F-702).
+            Call::SetExportResolution(input) => Ok(resolution::set(*input)),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetName(input) => naming::set_name(input, model),
             Call::SetAlias(input) => alias::set_alias(input, model),

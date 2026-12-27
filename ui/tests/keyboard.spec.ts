@@ -196,7 +196,7 @@ test('buttons name their shortcut', async ({ page }) => {
   );
 });
 
-test('settings show their five sections', async ({ page }) => {
+test('settings show the section of the project and the five of the app', async ({ page }) => {
   const { errors } = await open(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = settings(page);
@@ -204,17 +204,18 @@ test('settings show their five sections', async ({ page }) => {
 
   const sections = dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button');
   await expect(sections).toHaveText([
+    'Project settings',
     'General',
     'AI providers',
     'Printers and calibration',
     'Materials',
     'Privacy',
   ]);
-  await expect(sections.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(sections.nth(1)).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('General');
   await expect(dialog.getByRole('group', { name: 'Theme' })).toBeVisible();
 
-  await sections.nth(1).click();
+  await sections.nth(2).click();
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');
   // One card for each way to reach a model (F-300, F-313), then the
   // limits of each request (F-209) and the pictures of a build (F-206).
@@ -226,8 +227,8 @@ test('settings show their five sections', async ({ page }) => {
     'Pictures of the result',
   ]);
 
-  await sections.nth(4).click();
-  await expect(sections.nth(4)).toHaveAttribute('aria-pressed', 'true');
+  await sections.nth(5).click();
+  await expect(sections.nth(5)).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('Privacy');
   await expect(dialog.getByRole('button', { name: 'Local-only mode' })).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog).toContainText('Connections in this session');
