@@ -1460,8 +1460,8 @@ export interface MockCore extends Core {
   misfit(reason: string | null): void;
   /** Breaks the search for the fixes of a finding off after what it finds, for `reason`, or lets it end again with `null` (F-505). */
   breakSearch(reason: string | null): void;
-  /** What the next optimizations leave alone of a part as it lies, and why one breaks off after the first way; it ends by itself with `null` (F-505). */
-  optimizeAs(left: LeftAlone[], reason?: string | null): void;
+  /** What the next optimizations leave alone of a part as it lies, and why one breaks off once it tried `ways` of them, one if not said; it ends by itself with `null` (F-505). */
+  optimizeAs(left: LeftAlone[], reason?: string | null, ways?: number): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
   connectModel(model: string | null): void;
   /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
@@ -3016,7 +3016,7 @@ export function createMockCore(
   let optimizeTimer: ReturnType<typeof setTimeout> | undefined;
   /** What an optimization leaves alone, and why it breaks off; `null` when it ends by itself. */
   let leftAlone: LeftAlone[] = [];
-  let optimizeBroken: string | null = null;
+  let optimizeBroken: { reason: string; ways: number } | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
   let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
@@ -3065,8 +3065,7 @@ export function createMockCore(
   function optimizeNext(): void {
     optimizeTimer = setTimeout(() => {
       if (!optimizing) return;
-      optimizing.step();
-      if (optimizing.searching && optimizeBroken !== null) optimizing.stopped = optimizeBroken;
+      optimizing.step(optimizeBroken);
       if (optimizing.searching) optimizeNext();
       else showOptimized();
       publish();
@@ -5437,9 +5436,9 @@ export function createMockCore(
     breakSearch(reason) {
       brokenOff = reason;
     },
-    optimizeAs(left, reason = null) {
+    optimizeAs(left, reason = null, ways = 1) {
       leftAlone = left;
-      optimizeBroken = reason;
+      optimizeBroken = reason === null ? null : { reason, ways };
     },
     misfit(reason) {
       misfitReason = reason;

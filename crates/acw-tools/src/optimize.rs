@@ -779,9 +779,8 @@ impl Work {
             .collect())
     }
 
-    /// How wide a ring round `hole` a washer needs beside it: a screw goes
-    /// through a clearance hole and through a plain one that runs through. Any
-    /// other opening, such as a counterbore, needs none.
+    /// How wide a ring round `hole` a washer needs beside it. An opening that
+    /// no screw goes through, such as a counterbore, needs none.
     fn ring(&self, part: &str, hole: &Opening, washer_share: f64) -> f64 {
         let numbers = Numbers {
             state: &self.state,
@@ -794,11 +793,7 @@ impl Work {
             .map(|face| crate::numbers::copied(face).feature);
         let screwed = made_by
             .and_then(|id| numbers.feature(&id, "hole"))
-            .is_some_and(|hole| match text(hole, "kind") {
-                Some("clearance") => true,
-                Some("plain") => hole.get("depth").is_none(),
-                _ => false,
-            });
+            .is_some_and(takes_screw);
         if screwed {
             hole.d_mm * (washer_share - 1.0) / 2.0
         } else {
@@ -1168,6 +1163,17 @@ pub(crate) fn optimize(
     Ok(outcome)
 }
 
+/// Whether the head of a screw, with its washer, sits on the round opening of
+/// `hole`: a clearance hole, a plain one that runs through, and the end of a
+/// captive nut's hole that is not the nut's pocket.
+fn takes_screw(hole: &Value) -> bool {
+    match text(hole, "kind") {
+        Some("clearance" | "captive_nut") => true,
+        Some("plain") => hole.get("depth").is_none(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -1448,6 +1454,21 @@ mod tests {
         let before = [change(vec![circle("a")])];
         assert_eq!(needs(&before, &[circle("a")]), [0]);
         assert!(needs(&before, &[circle("b")]).is_empty());
+    }
+
+    #[test]
+    fn a_washer_needs_room_where_a_screw_goes_through() {
+        for (hole, screw) in [
+            (json!({ "kind": "clearance", "depth": 8 }), true),
+            (json!({ "kind": "captive_nut" }), true),
+            (json!({ "kind": "plain" }), true),
+            (json!({ "kind": "plain", "depth": 8 }), false),
+            (json!({ "kind": "heat_insert" }), false),
+            (json!({ "kind": "tapped" }), false),
+            (json!({ "kind": "bearing_seat" }), false),
+        ] {
+            assert_eq!(takes_screw(&hole), screw, "{hole}");
+        }
     }
 
     #[test]

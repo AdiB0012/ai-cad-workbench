@@ -3598,7 +3598,7 @@
   "optimize.staysOne": "1 Warnung bleibt",
   "optimize.stays": "{count} Warnungen bleiben",
   "optimize.changes": "Änderungen",
-  "optimize.kept": "{kept} von {count} übernommen",
+  "optimize.kept": "{kept} von {count} ausgewählt",
   "optimize.noChanges": "In dieser Lage braucht das Teil keine Änderung.",
   "optimize.noLoad": "Nennen Sie die Achse, entlang der am Teil gezogen oder gedrückt wird. Dann rundet die App auch die Innenecken, an denen es zuerst bricht.",
   "optimize.withLoad": "Die Innenecken quer zu dieser Last werden gerundet, wo Platz ist.",

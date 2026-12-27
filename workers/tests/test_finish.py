@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 from test_blends import chamfer, edge, fillet
 from test_gear import gear
+from test_holes_patterns import hole
+from test_printable_holes import roofed
 from test_rebuild import extrude, main, part, plate, rect, sketch
 
 from acw_geometry.query import QueryError, check, query
@@ -165,6 +167,36 @@ def test_the_holes_beside_a_corner_say_how_much_room_there_is() -> None:
     assert hole["face"] == "screw.side[c]"
     assert (hole["d_mm"], hole["gap_mm"]) == (pytest.approx(4.0), pytest.approx(5.0))
     assert corner["wall_mm"] == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize("flat", [False, True])
+def test_a_hole_with_a_roof_keeps_its_room_beside_a_corner(flat: bool) -> None:
+    """A screw goes through a teardrop hole as through a round one."""
+    face = "upright.side[w_front]"
+    bore = hole("bolt", [("a", 0.0, 10.0)], 8.0, on=face)
+    [corner] = asked([*bracket(), bore], CORNERS)["corners"]
+    [plain] = corner["holes"]
+    [corner] = asked([*bracket(), roofed(bore, flat)], CORNERS)["corners"]
+    [topped] = corner["holes"]
+    assert plain["face"] == topped["face"] == "bolt[a].wall"
+    assert plain["d_mm"] == topped["d_mm"] == pytest.approx(8.0)
+    assert topped["gap_mm"] == plain["gap_mm"] == pytest.approx(2.0)
+    # Turned over, the top is what comes nearest.
+    [corner] = asked([*bracket(), roofed(bore, flat, -90.0)], CORNERS)["corners"]
+    [under] = corner["holes"]
+    assert under["d_mm"] == pytest.approx(8.0)
+    assert under["gap_mm"] == pytest.approx(2.0 if flat else 6.0 - 4.0 * math.sqrt(2))
+
+
+def test_a_pocket_with_rounded_corners_is_no_round_hole() -> None:
+    pocket = [sketch("well", rect("p", -8, 8, 8, 18), offset_mm=2.0), extrude("pocket", "well", 2.0, "cut")]
+    corners = [edge(name, [f"pocket.side[p_{a}]", f"pocket.side[p_{b}]"])
+               for name, a, b in (("a", "front", "left"), ("b", "front", "right"),
+                                  ("c", "back", "left"), ("d", "back", "right"))]
+    for made in ([*bracket(), *pocket], [*bracket(), *pocket, fillet("round", corners, 2.0)]):
+        [root] = [corner for corner in asked(made, CORNERS)["corners"]
+                  if set(corner["faces"]) == {"foot.end", "upright.side[w_front]"}]
+        assert root["holes"] == []
 
 
 def test_a_corner_under_an_arm_hangs_over() -> None:

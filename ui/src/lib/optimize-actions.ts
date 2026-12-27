@@ -5,7 +5,7 @@ import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
-import { cannotOptimize, changeCount } from './optimize';
+import { cannotOptimize, changeCount, isUnderway } from './optimize';
 import { partShown } from './print-prep';
 import type { View } from './view.svelte';
 
@@ -14,7 +14,7 @@ async function open(core: CoreState, view: View, part: string): Promise<void> {
   view.showOptimize();
   view.optimized = null;
   if (core.partInView?.id !== part) await core.selectTarget({ part: { part } }, false);
-  if (core.optimize?.part !== part) await core.startOptimizing(part);
+  if (!isUnderway(core, part)) await core.startOptimizing(part);
 }
 
 /** Applies what is in the preview as one undo step. */

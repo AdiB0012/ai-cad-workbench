@@ -137,5 +137,9 @@ describe('when it can start', () => {
     const waiting = { waits: 'failure.optimize_waiting' };
     expect(cannotOptimize(core({ ...waiting, optimize: view() }), 'mount')).toBeNull();
     expect(cannotOptimize(core({ ...waiting, optimize: view({ part: 'lid' }) }), 'mount')).toBe('failure.optimize_waiting');
+    // A search that ended with nothing to show is over.
+    const over = { waits: 'failure.version_waiting', optimize: view({ choices: [], previewing: false }) };
+    expect(cannotOptimize(core(over), 'mount')).toBe('failure.version_waiting');
+    expect(cannotOptimize(core({ optimize: over.optimize }), 'mount')).toBeNull();
   });
 });

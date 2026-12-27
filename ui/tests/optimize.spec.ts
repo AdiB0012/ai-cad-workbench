@@ -170,6 +170,18 @@ test('the main load is named in the panel, and the search goes by it (F-506)', a
   expect(errors).toEqual([]);
 });
 
+test('a search that ends without a way can be started again (F-505)', async ({ page }) => {
+  const { errors } = await openPrep(page);
+  await withWideHoles(page);
+  await page.evaluate(() => window.__acwMockCore!.optimizeAs([], 'WORKER_CRASHED: the geometry worker stopped', 0));
+  await optimize(page);
+  await expect(panel(page).getByRole('status')).toContainText('The app could not work out how to print Motor mount best.');
+  await page.evaluate(() => window.__acwMockCore!.optimizeAs([]));
+  await button(page, 'Optimize for printing').click();
+  await expect(button(page, 'Apply 2 changes')).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
 test('the preview waits in another mode, and holds other changes back (F-209, F-505)', async ({ page }) => {
   const { errors } = await openPrep(page);
   await withWideHoles(page);

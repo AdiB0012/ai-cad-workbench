@@ -96,7 +96,7 @@ export class MockOptimization<M extends Model> {
   readonly part: string;
   readonly revision: number;
   previewing = false;
-  /** Why the search breaks off after the first way, as the core says it. */
+  /** Why the search broke off, as the core says it. */
   stopped: string | null = null;
   #model: M;
   #checks: PartChecks;
@@ -122,8 +122,12 @@ export class MockOptimization<M extends Model> {
     return this.stopped === null && this.#choices.length < this.#ways.length;
   }
 
-  /** Tries the next way. The best one is picked once all are tried, with every change it needs. */
-  step(): void {
+  /** Tries the next way, or breaks off for `reason` once it tried `ways`. The best one is picked at the end, with every change it needs. */
+  step(broken: { reason: string; ways: number } | null): void {
+    if (broken && this.searching && this.#choices.length >= broken.ways) {
+      this.stopped = broken.reason;
+      return;
+    }
     const way = this.#ways[this.#choices.length];
     if (!way) return;
     const findings = open(this.#checks).filter(() => way.chosen || way.overhang_deg > 45);

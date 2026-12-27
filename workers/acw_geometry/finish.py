@@ -363,7 +363,7 @@ def _through(rays: IntCurvesFace_ShapeIntersector, start: gp_Pnt, out: gp_Vec) -
 def _holes(body: Body, beside: FacesOfEdges, edge: TopoDS_Edge,
            face: TopoDS_Face) -> list[dict[str, Any]]:
     """The round openings in the flat `face`, by the name of the wall behind
-    each."""
+    each. One with a roof is round but for its top, which may come nearer."""
     if plane_of(face) is None:
         return []
     counts = body.names.counts()
@@ -371,12 +371,25 @@ def _holes(body: Body, beside: FacesOfEdges, edge: TopoDS_Edge,
     found = []
     for wire in subshapes(face, TopAbs_WIRE):
         rims = [TopoDS.Edge(rim) for rim in edges_of(wire)]
-        curves = [BRepAdaptor_Curve(rim) for rim in rims]
-        if wire.IsSame(outer) or any(curve.GetType() != GeomAbs_Circle for curve in curves):
+        arcs = _round(rims)
+        if wire.IsSame(outer) or not arcs:
             continue
-        behind = next((f for f in _faces(beside, rims[0]) if not f.IsSame(face)), None)
+        radius, wall = max(arcs, key=lambda arc: arc[0])
+        behind = next((f for f in _faces(beside, wall) if not f.IsSame(face)), None)
         name = None if behind is None else name_of(body.names, behind, counts)
         gaps = [BRepExtrema_DistShapeShape(edge, rim) for rim in rims]
-        found.append({"face": name, "d_mm": float(2 * max(c.Circle().Radius() for c in curves)),
+        found.append({"face": name, "d_mm": 2 * radius,
                       "gap_mm": min((float(gap.Value()) for gap in gaps if gap.IsDone()), default=0.0)})
     return found
+
+
+def _round(rims: list[TopoDS_Edge]) -> list[tuple[float, TopoDS_Edge]]:
+    """The arcs of an opening that is round, each with its radius: circles
+    alone, or one that goes more than half the way round, as under a roof. A
+    pocket's rounded corners and a slot's ends are none."""
+    curves = [(BRepAdaptor_Curve(rim), rim) for rim in rims]
+    arcs = [(curve, rim) for curve, rim in curves if curve.GetType() == GeomAbs_Circle]
+    if len(arcs) < len(curves):
+        arcs = [(curve, rim) for curve, rim in arcs
+                if curve.LastParameter() - curve.FirstParameter() > math.pi + 1e-6]
+    return [(float(curve.Circle().Radius()), rim) for curve, rim in arcs]

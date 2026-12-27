@@ -227,7 +227,9 @@ impl Surroundings for Trials<'_> {
             .map(str::to_string)
             .collect();
         let moved = self.gate.check_places(before, after)?;
-        found.extend(moved.into_iter().map(|one| one.part));
+        // It keeps the place it was given, though its own face there moves.
+        let others = moved.into_iter().map(|one| one.part);
+        found.extend(others.filter(|other| other != part));
         Ok(found.into_iter().collect())
     }
 

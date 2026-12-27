@@ -18,8 +18,14 @@ import { filament, printTime, sliceState } from './slicing';
 export function cannotOptimize(core: CoreState, part: string): MessageKey | null {
   if (!canOrient(core.checks.find((row) => row.part === part))) return 'prep.whyNoOrient';
   // Its own preview is the way back to it.
-  if (core.optimize?.part === part) return null;
+  if (isUnderway(core, part)) return null;
   return chatHeld(core.chat) ?? core.waits;
+}
+
+/** Whether the app looks for the best way to print `part`, or has found one. A search that ended with none is over. */
+export function isUnderway(core: CoreState, part: string): boolean {
+  const found = core.optimize;
+  return found?.part === part && (found.searching || found.choices.length > 0);
 }
 
 /** The choice the user picked, once the search has ended. */

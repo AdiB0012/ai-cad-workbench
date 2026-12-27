@@ -210,6 +210,23 @@ fn a_size_other_parts_go_by_is_left_alone() {
     let of_sheet = json!({ "expr": "sheet" });
     let fin = ("fin", "XY", 6, sheet(of_sheet.clone()));
     body(&mut path, "fin", fin, &[]);
+    // It stands in the project by one of the faces that move as it grows. Its
+    // own place is no other part's.
+    for (tool, input) in [
+        (
+            "set_skeleton",
+            json!({ "name": "rail", "plane": { "plane": "XZ", "offset_mm": 50 },
+                    "intent": "The fin lies against it" }),
+        ),
+        (
+            "place_part",
+            json!({ "part": "fin", "on": { "skeleton": "rail" }, "anchor": { "face": "fin.side[r.north]" },
+                    "intent": "It lies against the rail" }),
+        ),
+    ] {
+        let made = hand(&mut path, tool, &input);
+        assert!(made.ok, "{tool}: {made:?}");
+    }
     // As it stands. Flat on the plate it has no wall to be too thin.
     let stands = |search: &Optimization| search.choices()[0].clone();
     let alone = stands(&optimized(&mut path, "fin"));
