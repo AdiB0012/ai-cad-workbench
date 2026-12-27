@@ -71,7 +71,7 @@ export interface SceneColors {
   picked: string;
   /** The ghost of a change that waits for the user (F-205). */
   ghost: string;
-  /** The skeleton's planes, axes and points (F-117). */
+  /** The skeleton's planes, axes, points and spaces (F-117). */
   skeleton: string;
   /** The plate behind an element's name. */
   label: string;
@@ -358,7 +358,7 @@ export class ViewportScene {
    * dashed edges. It cannot be picked.
    */
   private readonly ghost = new GhostLayer();
-  /** The named planes, axes and points the parts stand on, in Assemble mode (F-117). */
+  /** The named planes, axes, points and spaces the parts stand on, in Assemble mode (F-117). */
   private readonly skeleton = new SkeletonLayer();
   /** The plate the part prints on, in Print prep (F-801). It takes the grid's place. */
   private readonly plate = new PlateLayer();

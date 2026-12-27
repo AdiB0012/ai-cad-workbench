@@ -251,6 +251,30 @@ fn one_call_puts_a_component_in_its_place() {
     assert_eq!(state.placements().count(), 0);
 }
 
+/// A differential turns with its axle, so it stands on an axis of the skeleton
+/// and lies along it, wherever the axle goes.
+#[test]
+fn a_round_component_lies_along_an_axle() {
+    let mut bench = Bench::new();
+    bench.done(
+        "set_skeleton",
+        json!({ "name": "rear_axle", "axis": { "axis": "Y",
+                "through_mm": [{ "expr": "-wheelbase / 2" }, 0, 32] } }),
+    );
+    let on_axle = json!({ "part": "differential", "component": OTHER, "anchor": { "axis": "Z" },
+                          "on": { "skeleton": "rear_axle" }, "offset_mm": [0, -25, 0] });
+    let bbox = bench.done("place_part", on_axle).measure["bbox_mm"].clone();
+    // 35.8 mm round the axle, and its 50 mm along it, half on each side.
+    for (corner, at) in [("min", [-117.9, -25.0, 14.1]), ("max", [-82.1, 25.0, 49.9])] {
+        for (i, at) in at.into_iter().enumerate() {
+            let off = bbox[corner][i].as_f64().unwrap() - at;
+            assert!(off.abs() < 1e-9, "{corner} {i}: {bbox}");
+        }
+    }
+    let longer = json!({ "name": "wheelbase", "value": "240 mm" });
+    assert_eq!(bench.done("set_parameter", longer).moves.len(), 1);
+}
+
 /// F-706: it is to buy, once for each place it stands at, and nobody prints
 /// it or lays it on a build plate.
 #[test]

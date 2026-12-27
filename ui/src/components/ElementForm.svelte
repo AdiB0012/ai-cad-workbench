@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The form of one element of the skeleton (F-117): a plane, an axis or a
-  // point, with values or expressions. It sends `set_skeleton`.
+  // The form of one element of the skeleton (F-117): a plane, an axis, a
+  // point or a space, with values or expressions. It sends `set_skeleton`.
   import { getContext, untrack } from 'svelte';
   import { elementCall, elementFields } from '../lib/assembly';
   import type { ElementView } from '../lib/core';
@@ -41,6 +41,7 @@
       <option value="axis">{t('layout.axis')}</option>
       <option value="plane">{t('layout.plane')}</option>
       <option value="point">{t('layout.point')}</option>
+      <option value="space">{t('layout.space')}</option>
     </select>
   </div>
   {#if fields.kind === 'plane'}
@@ -61,6 +62,10 @@
         bind:value={fields.offset}
       />
     </div>
+  {:else if fields.kind === 'space'}
+    <!-- The room inside the body for a component (F-407). -->
+    <TripleField name={t('layout.from')} unit="mm" bind:values={fields.from} />
+    <TripleField name={t('layout.to')} unit="mm" bind:values={fields.to} />
   {:else}
     {#if fields.kind === 'axis'}
       <div class="field">

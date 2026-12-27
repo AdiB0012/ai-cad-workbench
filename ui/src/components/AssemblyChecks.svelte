@@ -2,6 +2,7 @@
   // The assembly's own rows above the checks of its parts (spec section 7,
   // "Modes"): whether every part stands where the layout puts it, which
   // parts run into each other or come nearer than the user wants (F-112),
+  // which components lack the room they need (F-404, F-407),
   // what no key, no soldering iron and no straight way reaches (F-112), and
   // what the app cannot check yet, so that a green row is never taken for
   // more than it says. Show marks a finding in the view. A finding holds
@@ -10,7 +11,7 @@
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { orderDetail, orderKey, orderLabel, orderSummary, toggleOrder } from '../lib/assembly-order';
-  import { clashDetail, clashKey, clashLabel, clashSummary, sideName, toggleClash, touchLine } from '../lib/collisions';
+  import { clashDetail, clashKey, clashLabel, clashStatus, clashSummary, roomDetail, roomLabel, roomStatus, sideName, toggleClash, touchLine } from '../lib/collisions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { placesCheck } from '../lib/inspector';
@@ -129,8 +130,18 @@
     </li>
   {/if}
   {#if view.mode === 'assemble'}
+    {#each core.collisions.no_room as found (found.place)}
+      {@const status = roomStatus(found)}
+      <li data-check="no_room" data-status={status} tabindex="-1">
+        <span class={['badge', status]} aria-hidden="true"></span>
+        <span class="label">{roomLabel(found)}</span>
+        <span class="detail">{roomDetail(found)}</span>
+        <ActionButton id={`layout.place.${found.place}`} variant="text">{t('assembly.change')}</ActionButton>
+        <span class="status">{t(`checks.status.${status}`)}</span>
+      </li>
+    {/each}
     {#each listed as found (clashKey(found))}
-      {@const status = found.kind === 'overlap' ? 'fail' : 'warn'}
+      {@const status = clashStatus(found)}
       <li data-check="collision" data-status={status} tabindex="-1">
         <span class={['badge', status]} aria-hidden="true"></span>
         <span class="label">{clashLabel(found)}</span>

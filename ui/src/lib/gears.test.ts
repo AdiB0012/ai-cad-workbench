@@ -18,7 +18,7 @@ function gear(id: string, inputs: FeatureView['inputs'], suppressed = false): Fe
 }
 /** A part with the lines the core writes beside its features. */
 function part(id: string, ...features: FeatureView[]): PartView {
-  const bare: PartView = { id, name: id, made_for: null, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
+  const bare: PartView = { id, name: id, bought: false, made_for: null, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
   return { ...bare, features: features.map((f) => ({ ...f, gist: mockGist(f, bare, []) })) };
 }
 

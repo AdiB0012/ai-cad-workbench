@@ -5730,10 +5730,11 @@ const TOLD_COLLISIONS: usize = 5;
 
 /// The summary with the placed parts that run into each other or come too
 /// near among its warnings, the worst first, by the names of their places
-/// (F-112), and with what does not fit the space it stands in (F-407). `check_collisions@1` gives the rest, the result of a comparison
-/// that still runs (NF-05), and why two parts could not be compared: without
-/// a word of these, the model would take them for free of each other. So it
-/// would the parts of `model` that have no place while others have one.
+/// (F-112), and with what does not fit the space it stands in (F-407).
+/// `check_collisions@1` gives the rest, the result of a comparison that still
+/// runs (NF-05), and why two parts could not be compared: without a word of
+/// these, the model would take them for free of each other. So it would the
+/// parts of `model` that have no place while others have one.
 fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &ProjectState) -> Value {
     use acw_tools::geometry::Meets;
     let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {

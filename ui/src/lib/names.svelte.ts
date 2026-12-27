@@ -10,6 +10,8 @@ export const NAME_MAX = 60;
 
 interface Known {
   name: string;
+  /** It is a component that stands in the project by itself. */
+  alone: boolean;
   features: Map<string, string>;
 }
 
@@ -19,11 +21,11 @@ let known = $state.raw<ReadonlyMap<string, Known>>(new Map());
 export function learnNames(parts: PartView[], preview: PreviewView | null): void {
   const names = new Map<string, Known>();
   for (const part of preview?.parts ?? []) {
-    names.set(part.part, { name: part.name, features: new Map(part.features.map((f) => [f.id, f.name])) });
+    names.set(part.part, { name: part.name, alone: false, features: new Map(part.features.map((f) => [f.id, f.name])) });
   }
   for (const part of parts) {
     const drafted = names.get(part.id)?.features ?? [];
-    names.set(part.id, { name: part.name, features: new Map([...drafted, ...part.features.map((f) => [f.id, f.name] as const)]) });
+    names.set(part.id, { name: part.name, alone: part.bought, features: new Map([...drafted, ...part.features.map((f) => [f.id, f.name] as const)]) });
   }
   known = names;
 }
@@ -37,6 +39,11 @@ export function readable(id: string): string {
 /** What the part `id` is called. */
 export function partName(id: string): string {
   return known.get(id)?.name ?? readable(id);
+}
+
+/** Whether the part `id` is a component that stands in the project by itself, so the two are one thing. */
+export function isAlone(id: string): boolean {
+  return known.get(id)?.alone ?? false;
 }
 
 /** What several parts are called, in their order. */

@@ -6,7 +6,7 @@
 // gear pairs get their own lines here once the core has them (ACW-122,
 // ACW-97).
 import { elementFields, elementKind, INTERFACE, onName, placeFields, standsOn, unplaced } from './assembly';
-import type { Bought, ElementView, InterfaceView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
+import type { Bought, ElementView, Frame, InterfaceView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { madeBy } from './fits';
 import { boughtKey, boughtName } from './gist';
@@ -15,7 +15,7 @@ import { lifecycleLabel } from './lifecycle';
 import { interfaceFields, interfaceWord, jointWord, outlineWord, sideWord } from './interfaces';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
-import { showsReference } from './references';
+import { instead, sizeText } from './references';
 import { madeForLine } from './target';
 import type { View } from './view.svelte';
 
@@ -65,7 +65,7 @@ const AXES = ['X', 'Y', 'Z'];
 const quantityText = (text: string, unit: string) => (/^-?[\d.,]+$/.test(text) ? `${text}${unit}` : text);
 
 /** The lines of three quantities along the axes, or none where all of them are zero. */
-function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layout.through' | 'interface.middle', values: string[], unit: string, all = false): Line[] {
+function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layout.through' | 'layout.from' | 'layout.to' | 'interface.middle', values: string[], unit: string, all = false): Line[] {
   return values.flatMap((text, i): Line[] =>
     all || Number(text) !== 0 ? [[t('layout.field', { field: t(name), axis: AXES[i]! }), quantityText(text, unit)]] : [],
   );
@@ -73,7 +73,8 @@ function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layo
 
 /** What the part itself says, at every place it stands at. */
 function partLines(part: PartView): Line[] {
-  if (showsReference(part)) return [[t('inspector.status'), t('reference.part')]];
+  const said = instead(part);
+  if (said) return [[t('inspector.status'), t(said)]];
   return [
     ...(part.made_for ? ([[t('target.madeFor'), madeForLine(part.made_for, t)]] as Line[]) : []),
     ...(part.weight ? ([[t('inspector.mass'), massLine(part.weight, t)]] as Line[]) : []),
@@ -131,23 +132,31 @@ function loose(part: PartView): Inspected {
   };
 }
 
+/** Where an element is, or of a space how much room it has. */
+function whereIs(frame: Frame | null): [string, string] | null {
+  if (!frame) return null;
+  return frame.size ? [t('inspector.roomInside'), sizeText(frame.size)] : [t('inspector.goesThrough'), pointText(frame.point)];
+}
+
 function element(core: CoreState, one: ElementView): Inspected {
   const fields = elementFields(one);
   const on = core.places.filter((place) => standsOn(place.input) === one.name);
   const lines: Line[] =
     one.kind === 'plane'
       ? [[t('layout.along'), fields.plane], [t('layout.offset'), quantityText(fields.offset, ' mm')]]
-      : [
-          ...(one.kind === 'axis' ? ([[t('layout.along'), fields.axis]] as Line[]) : []),
-          ...tripleLines(one.kind === 'axis' ? 'layout.through' : 'layout.at', fields.at, ' mm', true),
-        ];
+      : one.kind === 'space'
+        ? [...tripleLines('layout.from', fields.from, ' mm', true), ...tripleLines('layout.to', fields.to, ' mm', true)]
+        : [
+            ...(one.kind === 'axis' ? ([[t('layout.along'), fields.axis]] as Line[]) : []),
+            ...tripleLines(one.kind === 'axis' ? 'layout.through' : 'layout.at', fields.at, ' mm', true),
+          ];
   return {
     ...EMPTY,
     key: `element ${one.name}`,
     title: one.name,
     subtitle: t('inspector.element', { kind: elementKind(one, t) }),
     inputs: { lines, edit: `layout.element.${one.name}` },
-    result: { main: one.frame ? [t('inspector.goesThrough'), pointText(one.frame.point)] : null, error: one.error, lines: [] },
+    result: { main: whereIs(one.frame), error: one.error, lines: [] },
     table:
       on.length > 0
         ? {

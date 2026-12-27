@@ -333,6 +333,8 @@ export interface PartView {
   id: string;
   /** What the part is called: the name the user or the assistant gave it, or one made from the id (D-03). */
   name: string;
+  /** It is a component that stands in the project by itself: bought, and never printed, checked or planned (F-404). */
+  bought: boolean;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
   /** The saved model's estimated mass for that target (F-600); `null` until the rebuild is known, and without a target or a body. */
@@ -664,7 +666,7 @@ export interface Slices {
   parameters: ParameterView[];
   /** The bought parts of the whole project, each kind once (F-401, F-407). */
   bought: Bought[];
-  /** The project's named planes, axes and points, by name (F-117). */
+  /** The project's named planes, axes, points and spaces, by name (F-117). */
   skeleton: ElementView[];
   /** What parts share where they meet, by name (F-118). */
   interfaces: InterfaceView[];
@@ -1797,12 +1799,15 @@ export interface ConnectionView {
 
 export type Vec3 = [number, number, number];
 
-/** A plane, an axis or a point as numbers, in the project's millimetres (F-117). */
+/** A plane, an axis, a point or a space as numbers, in the project's millimetres (F-117, F-407). */
 export interface Frame {
-  kind: 'plane' | 'axis' | 'point';
+  kind: 'plane' | 'axis' | 'point' | 'space';
+  /** Where it is. Of a space, the middle of its floor. */
   point: Vec3;
-  /** The way a plane faces or an axis runs, of length 1. A point has none. */
+  /** The way a plane faces or an axis runs, of length 1. A point and a space have none. */
   direction?: Vec3;
+  /** How long a space is along X, Y and Z. Nothing else has a size. */
+  size?: Vec3;
 }
 
 /** Where a part stands: its point `p` is at `rotation * p + move_mm` in the project (F-111). */
@@ -1885,9 +1890,44 @@ export type Collision = { a: CollisionSide; b: CollisionSide } & (
       at_mm: Vec3;
       /** The display mesh of all pieces, by handle, and where that stands. */
       shape: { mesh: string; pose: Pose } | null;
+      /** What would make room for a component that runs into a body (F-407). */
+      remedy: Remedy | null;
+    }
+  | {
+      /** `b` lies in the room that `a`, a component, keeps free (F-404). */
+      kind: 'keep_out';
+      zone: ZoneKind;
+      /** The zone by its place in the component's spec: two may be for the same thing. */
+      number: number;
+      /** As for an overlap: what lies in the zone. */
+      volume_mm3: number;
+      size_mm: Vec3;
+      deep_mm: number;
+      at_mm: Vec3;
+      shape: { mesh: string; pose: Pose } | null;
     }
   | { kind: 'close'; gap_mm: number; from_mm: Vec3; to_mm: Vec3 }
 );
+
+/** What would make room for a component: it is longer than what is free, or it is free once it goes this far in the project's space. */
+export type Remedy = { kind: 'too_long'; needs_mm: number; has_mm: number } | { kind: 'move'; by_mm: Vec3 };
+
+/** A component that does not fit the space it stands on (F-407). */
+export interface NoRoom {
+  place: string;
+  part: string;
+  space: string;
+  /** The room it keeps free that has no place there, when the component itself fits. */
+  zone: ZoneKind | null;
+  /** How far it sticks out below and above along X, Y and Z. */
+  out_mm: [[number, number], [number, number], [number, number]];
+  /** Where it is longer than the space, the worst first. The axis is 0 for X, 1 for Y and 2 for Z. */
+  too_long: { axis: 0 | 1 | 2; needs_mm: number; has_mm: number }[];
+  /** How far to move it, when it is not too long. */
+  move_mm: Vec3 | null;
+  /** One that is too long fits after a quarter turn about Z. */
+  fits_turned: boolean;
+}
 
 /** How the placed parts go together, as far as they were compared (F-112). */
 export interface CollisionsView {
@@ -1895,8 +1935,10 @@ export interface CollisionsView {
   state: 'nothing' | 'checking' | 'checked';
   /** The air the user wants between two parts, or `null` when only overlaps count. */
   clearance_mm: number | null;
-  /** The overlaps, the largest first, then the gaps, the smallest first. */
+  /** The overlaps, the largest first, then what lies in a keep-out zone, then the gaps, the smallest first. */
   findings: Collision[];
+  /** The components that do not fit the space they stand on, by place (F-407). */
+  no_room: NoRoom[];
   /** What touches: that is as it should be. */
   touching: { a: CollisionSide; b: CollisionSide }[];
   not_compared: { places: string[]; message: string }[];
@@ -2348,9 +2390,12 @@ export interface ComponentHoles {
   diameter_mm?: number;
 }
 
+/** What a component keeps free for (F-404). */
+export type ZoneKind = 'cooling' | 'cables' | 'connector' | 'moving';
+
 /** The room next to one side of a component that other parts leave free. */
 export interface ComponentZone {
-  zone: 'cooling' | 'cables' | 'connector' | 'moving';
+  zone: ZoneKind;
   side: 'mount' | 'away' | 'around' | 'east' | 'west' | 'north' | 'south';
   reach_mm: number;
 }

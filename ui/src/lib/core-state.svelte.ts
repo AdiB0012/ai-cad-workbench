@@ -134,7 +134,7 @@ export class CoreState {
   parameters = $state.raw<ParameterView[]>([]);
   /** The bought parts of the whole project, each kind once (F-401, F-407): the core's bought slice. */
   bought = $state.raw<Bought[]>([]);
-  /** The project's named planes, axes and points (F-117): the core's skeleton slice. */
+  /** The project's named planes, axes, points and spaces (F-117): the core's skeleton slice. */
   skeleton = $state.raw<ElementView[]>([]);
   /** What parts share where they meet (F-118): the core's interfaces slice. */
   interfaces = $state.raw<InterfaceView[]>([]);

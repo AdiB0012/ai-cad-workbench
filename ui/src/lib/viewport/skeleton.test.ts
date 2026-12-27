@@ -39,6 +39,20 @@ describe('the skeleton in the viewport (F-117)', () => {
     expect(drawn(layer).getCenter(new Vector3()).distanceTo(new Vector3(10, 20, 30))).toBeCloseTo(0);
   });
 
+  it('draws a space as a box of its own size, whatever parts there are (F-407)', () => {
+    const layer = new SkeletonLayer();
+    layer.set([mark({ kind: 'space', point: [10, 20, 4], size: [140, 50, 20] })], PARTS);
+    const box = drawn(layer);
+    expect([...box.min.toArray(), ...box.max.toArray()]).toEqual([-60, -5, 4, 80, 45, 24]);
+    // Twelve edges, and no sheet.
+    const [element] = layer.group.children as [Group];
+    expect((element.children[0] as LineSegments).geometry.getAttribute('position').count).toBe(24);
+    expect(element.children.some((c) => c instanceof Mesh)).toBe(false);
+    // Without a part, all of it is in view.
+    layer.set([mark({ kind: 'space', point: [0, 0, 0], size: [300, 10, 10] })], new Box3());
+    expect([layer.box.min.x, layer.box.max.x]).toEqual([-150, 150]);
+  });
+
   it('gives something to look at without a part, and lets go of what it drew', () => {
     const layer = new SkeletonLayer();
     expect(layer.box.isEmpty()).toBe(true);

@@ -2,7 +2,7 @@
 // crates/acw-core/src/shopping.rs and crates/acw-tools/src/shopping.rs: what
 // stands in the parts, what their holes ask for, and the prices the user
 // noted. Flanges, components with threads and loose pins are left out.
-import { isReference } from '../references';
+import { isMade } from '../references';
 import type { Analysis, Bought, BoughtItem, InputValue, ItemPrice, ParameterView, PartSlicing, PartView, ShoppingList, ShoppingRow } from './types';
 import type { KeptComponents } from './mock-components';
 import { mockBought } from './mock-gist';
@@ -93,7 +93,7 @@ export function mockShopping(
 ): ShoppingList {
   const { items, passing } = needed(parts, stands, parameters, kept);
   const list: ShoppingList = { ...noShopping(), passing, currency: prices.currency };
-  for (const part of parts.filter((one) => !isReference(one))) {
+  for (const part of parts.filter(isMade)) {
     const { count, mass_g, missing } = analysis.parts.find((p) => p.part === part.id)!;
     if (missing === 'empty' && items.some(({ at }) => at.some((holder) => holder.part === part.id))) continue;
     const material = part.made_for?.target?.material.name ?? null;

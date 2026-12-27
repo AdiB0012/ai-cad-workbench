@@ -31,6 +31,7 @@ function place(name: string, part: string, input: Record<string, InputValue> = {
   return { place: name, part, input: { part, ...input }, pose: null, waits: false, error: null, intent: null };
 }
 
+const BAY = element('battery_bay', 'space', { space: { from_mm: [{ expr: '-bay_length / 2' }, -25, 4], to_mm: [{ expr: 'bay_length / 2' }, 25, 24] } });
 const AXLE = element('axle', 'axis', { axis: { axis: 'Y', through_mm: [{ expr: 'wheelbase / 2' }, 0, 30.5] } });
 
 describe('the layout parameters (F-119)', () => {
@@ -59,6 +60,7 @@ describe('the words for the layout', () => {
     expect(elementKind(AXLE, t)).toBe('layout.kind.axis(Y)');
     expect(elementKind(element('floor', 'plane', { plane: { plane: 'XZ' } }), t)).toBe('layout.kind.plane(XZ)');
     expect(elementKind(element('p', 'point', { point_mm: [0, 0, 0] }), t)).toBe('layout.kind.point');
+    expect(elementKind(BAY, t)).toBe('layout.kind.space');
   });
 
   it('list the parts a change moves, with their places', () => {
@@ -95,6 +97,7 @@ describe('the element form (F-117)', () => {
       element('floor', 'plane', { plane: { plane: 'XY', offset_mm: { expr: 'ride_height' } } }),
       element('split', 'plane', { plane: { plane: 'YZ' } }),
       element('nose_mount', 'point', { point_mm: [180, -2.5, { expr: 'ride_height' }] }),
+      BAY,
     ]) {
       expect(elementCall(elementFields(e))).toEqual({ name: e.name, ...e.input });
     }
@@ -111,6 +114,7 @@ describe('the element form (F-117)', () => {
     expect(elementCall({ ...fields, name: 'axle', at: ['', '0', '0'] })).toBeNull();
     // A plane does not need the point an axis runs through.
     expect(elementCall({ ...fields, name: 'floor', kind: 'plane', at: ['', '0', '0'] })).toEqual({ name: 'floor', plane: { plane: 'XY' } });
+    expect(elementCall({ ...fields, name: 'bay', kind: 'space', to: ['120', '', '20'] })).toBeNull();
   });
 });
 

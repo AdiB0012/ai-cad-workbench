@@ -13,7 +13,7 @@ import { findingsLabel } from './lifecycle';
 import { blockerEntries, entryText, type BlockerEntry } from './next-step';
 import { needOf, printedElsewhere, printedOn, rowNote, wholePrints } from './print-prep';
 import { heldText, short, toBeBuilt } from './project-plan';
-import { isReference } from './references';
+import { isMade } from './references';
 
 /** The columns of the page, in the order of the lifecycle. */
 export const STATUSES = ['planned', 'modeled', 'checked', 'print_ready', 'printed', 'fit_confirmed'] as const satisfies readonly LifecycleStatus[];
@@ -30,7 +30,7 @@ export interface PagePart {
 /** Every part once: those of the plan in its order, then the ones it does not name. A file to design around is none of them (F-704). */
 export function pageParts(plan: ProjectPlanView, parts: readonly PartView[]): PagePart[] {
   const planned = plan.items.filter((item) => !item.task).map((item) => ({ item, part: parts.find((part) => part.id === item.id) ?? null }));
-  const others = parts.filter((part) => !isReference(part) && !planned.some(({ item }) => item.id === part.id)).map((part) => ({ item: null, part }));
+  const others = parts.filter((part) => isMade(part) && !planned.some(({ item }) => item.id === part.id)).map((part) => ({ item: null, part }));
   return [...planned, ...others].map(({ item, part }) => ({
     id: (part ?? item)!.id,
     name: (part ?? item)!.name,
