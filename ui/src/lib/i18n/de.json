@@ -2950,7 +2950,7 @@
   "versions.open": "Zu „{name}“ wechseln",
   "versions.openTitle": "Die Variante „{name}“ öffnen. Was jetzt offen ist, bleibt behalten",
   "versions.isOpen": "„{name}“ ist offen",
-  "versions.openNow": "Die Variante „{name}“ ist offen",
+  "versions.openNow": "Die Variante „{name}“ ist offen. Varianten und behaltene Versionen anzeigen",
   "versions.remove": "Die Variante „{name}“ entfernen",
   "versions.removeTitle": "Die Variante „{name}“ von der Liste nehmen. Ihre Versionen bleiben",
   "versions.when": "Behalten",

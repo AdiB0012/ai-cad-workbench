@@ -2774,6 +2774,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
@@ -2842,6 +2843,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let catalog = self
             .catalog
             .read()
@@ -3234,6 +3236,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
@@ -3260,6 +3263,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { session, path, log } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
@@ -3308,6 +3312,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditDraft, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         let requests = requests(path, calls, at)?;

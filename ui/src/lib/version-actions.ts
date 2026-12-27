@@ -33,8 +33,14 @@ async function changeOver(core: CoreState, view: View, variant: VariantView): Pr
   await core.edit('open_variant', input, t('versions.did.open', { name: variantName(variant) }));
 }
 
+/** Goes back to the version that is compared. */
+async function accept(core: CoreState): Promise<void> {
+  if (core.compared) await core.run('version_accept', { label: t('versions.did.back', { name: versionName(core.compared) }) });
+}
+
 /** Closes the comparison, and gives the keyboard back its row. */
-async function leave(core: CoreState, id: string): Promise<void> {
+async function leave(core: CoreState): Promise<void> {
+  const id = core.versions.comparing?.id;
   if (!(await core.run('version_back'))) return;
   await tick();
   document.querySelector<HTMLElement>(`[data-action="version.compare.${id}"]`)?.focus();
@@ -70,17 +76,21 @@ export function registerVersionActions(actions: Actions, core: CoreState, view: 
     id: 'variant.current',
     label: () => 'versions.openNow',
     params: () => ({ name: variantName(openVariant(core) ?? { name: null }) }),
-    title: () => 'versions.show',
     palette: false,
     run: () => showVersions(view),
   });
 }
 
-/** Registers what each variant and each version can do, and returns what takes it out again. */
+/**
+ * Registers what each variant and each version can do, and returns what takes
+ * it out again. A button keeps the action it was drawn with, so each action
+ * looks up what its variant or version is now.
+ */
 export function registerVersionRows(actions: Actions, core: CoreState, view: View, menu: EditMenu): () => void {
-  const variants = core.versions.variants.flatMap((variant) => {
-    const { id } = variant;
-    const params = () => ({ name: variantName(variant) });
+  const variants = core.versions.variants.flatMap((first) => {
+    const { id } = first;
+    const variant = () => core.versions.variants.find((one) => one.id === id) ?? first;
+    const params = () => ({ name: variantName(variant()) });
     const why = () => lockedBy(core);
     const enabled = () => why() === null;
     const key = id ?? '';
@@ -88,12 +98,12 @@ export function registerVersionRows(actions: Actions, core: CoreState, view: Vie
       actions.register({
         id: `variant.open.${key}`,
         label: () => 'versions.open',
-        title: () => (variant.open ? 'versions.isOpen' : 'versions.openTitle'),
+        title: () => (variant().open ? 'versions.isOpen' : 'versions.openTitle'),
         params,
         why,
-        enabled: () => variant.open || enabled(),
-        pressed: () => variant.open,
-        run: () => void (variant.open || changeOver(core, view, variant)),
+        enabled: () => variant().open || enabled(),
+        pressed: () => variant().open,
+        run: () => void (variant().open || changeOver(core, view, variant())),
       }),
     ];
     if (id === null) return removes;
@@ -108,7 +118,7 @@ export function registerVersionRows(actions: Actions, core: CoreState, view: Vie
         run: () => name(view, { kind: 'variant', id }),
       }),
     );
-    if (variant.open) return removes;
+    if (first.open) return removes;
     removes.push(
       actions.register({
         id: `variant.remove.${key}`,
@@ -123,20 +133,24 @@ export function registerVersionRows(actions: Actions, core: CoreState, view: Vie
     );
     return removes;
   });
-  const versions = core.versions.versions.flatMap((version, i) => {
-    const { id } = version;
-    const params = () => ({ name: versionName(version), when: keptAt(version) });
-    const unreadable = (): MessageKey | null => (version.error === null ? null : 'versions.whyUnreadable');
+  const versions = core.versions.versions.flatMap((first, i) => {
+    const { id } = first;
+    const version = () => core.versions.versions.find((one) => one.id === id) ?? first;
+    const params = () => ({ name: versionName(version()), when: keptAt(version()) });
+    const unreadable = (): MessageKey | null => (version().error === null ? null : 'versions.whyUnreadable');
     const whyNotStart = () => unreadable() ?? lockedBy(core);
-    const whyNotDelete = (): MessageKey | null => (version.held === null ? null : `versions.whyHeld.${version.held}`);
+    const whyNotDelete = (): MessageKey | null => {
+      const { held } = version();
+      return held === null ? null : `versions.whyHeld.${held}`;
+    };
     return [
       actions.register({
         id: `version.compare.${id}`,
         label: () => 'versions.compare',
         title: () => 'versions.compareTitle',
         params,
-        why: () => whyNotCompare(core, version),
-        enabled: () => whyNotCompare(core, version) === null && core.pending === 0,
+        why: () => whyNotCompare(core, version()),
+        enabled: () => whyNotCompare(core, version()) === null && core.pending === 0,
         pressed: () => core.versions.comparing?.id === id,
         palette: i < IN_PALETTE,
         run: () => {
@@ -173,7 +187,7 @@ export function registerVersionRows(actions: Actions, core: CoreState, view: Vie
           menu.question = {
             command: () => core.run('version_delete', { id }),
             title: t('versions.deleteAsk', params()),
-            text: t(version.printed.length > 0 ? 'versions.deletePrinted' : 'versions.deleteText'),
+            text: t(version().printed.length > 0 ? 'versions.deletePrinted' : 'versions.deleteText'),
             yes: 'confirm.delete',
           };
           view.dialog = 'confirm';
@@ -182,23 +196,22 @@ export function registerVersionRows(actions: Actions, core: CoreState, view: Vie
     ];
   });
   // The card over the view, while a version is compared.
-  const { compared } = core;
   const card =
-    compared === null
+    core.compared === null
       ? []
       : [
           actions.register({
             id: 'version.back',
             label: () => 'versions.close',
             title: () => 'versions.closeTitle',
-            run: () => void leave(core, compared.id),
+            run: () => void leave(core),
           }),
           actions.register({
             id: 'version.accept',
             label: () => 'versions.goBack',
             title: () => 'versions.goBackTitle',
             enabled: () => core.pending === 0,
-            run: () => void core.run('version_accept', { label: t('versions.did.back', { name: versionName(compared) }) }),
+            run: () => void accept(core),
           }),
         ];
   return () => [...variants, ...versions, ...card].forEach((remove) => remove());

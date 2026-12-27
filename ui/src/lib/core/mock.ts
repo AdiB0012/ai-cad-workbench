@@ -5091,6 +5091,8 @@ export function createMockCore(
     if (!EDITS.includes(tool)) {
       return fail('not_an_edit', `${tool} does not change the model`);
     }
+    const waits = comparisonWaits();
+    if (waits) return waits;
     if (based_on !== modelRevision) {
       return fail('stale', `the command was made on revision ${based_on}, but the model is at ${modelRevision} now`);
     }

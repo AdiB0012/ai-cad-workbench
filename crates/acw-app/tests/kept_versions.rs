@@ -269,7 +269,7 @@ fn a_version_is_kept_by_name_and_compared_without_a_change() {
         before,
         "2026-12-27T11:00:00Z",
     );
-    assert!(refused.map_or(true, |done| !done.ok));
+    assert_eq!(refused.unwrap_err().code, "version_waiting");
     let undo = app.wb.undo(before, "2026-12-27T11:00:00Z").unwrap_err();
     assert_eq!(undo.code, "version_waiting");
 

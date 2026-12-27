@@ -396,6 +396,8 @@ my-f1-car/
   decisions.json        # what the user decided for the whole project
   prices.json           # prices, packs and suppliers the user typed in, and the currency
   plates.json           # build plates: which part lies where, and which plates are locked
+  versions/             # kept versions of the whole design, one file each
+  variants.json         # the variants, which one is open, and the version each other is in
   references/           # STEP, STL and image files the user brought in
   references.lock       # their names, sources and licenses, by file hash
   blueprints.json       # images at true scale: plane, position, size, opacity
@@ -826,6 +828,7 @@ All except the product name should be settled during the R0 spike.
 | Heat-set insert | A brass thread pressed into plastic with a soldering iron |
 | Hole shrink | How much smaller a printed hole comes out than designed, in mm per side. Calibration measures it with a steel pin on the fit-test coupon |
 | Interface | A mating definition shared by two parts: outline, hole pattern, joint kind and fit |
+| Kept version | The whole design of a project at one moment, which the user or the app kept, so that it can be opened again |
 | Keep-out zone | Space around a component that other parts must leave free |
 | Lastenheft, Pflichtenheft | The customer's requirements, and the contractor's answer on what is built and how |
 | Manufacturing target | The printer, nozzle, plate and material a part is designed for |
@@ -843,3 +846,4 @@ All except the product name should be settled during the R0 spike.
 | Tool call | A structured request from the AI to run one app function |
 | Topological naming problem | References break when faces are renumbered after an upstream edit |
 | Topology optimization | Removing material where the loads do not need it |
+| Variant | Another design of the same project, beside the original. One of them is open at a time |
