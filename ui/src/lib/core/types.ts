@@ -3074,6 +3074,52 @@ export interface SuggestedJoints {
   joints: JointOption[];
 }
 
+/** Something a part has to stand, as `suggest_material@1` takes it (F-502). */
+export type FilamentNeed = 'heat' | 'knocks' | 'load' | 'stiff' | 'flexible' | 'rubbing' | 'sun' | 'lightweight';
+
+/** How a filament stands one need, with the value that says so. */
+export interface NeedReason {
+  need: FilamentNeed;
+  /** `unknown`: no maker publishes the value. */
+  grade: 'good' | 'fair' | 'poor' | 'unknown';
+  softens_at_c?: number;
+  impact_kj_per_m2?: number;
+  strength_mpa?: number;
+  stiffness_mpa?: number;
+  density_g_per_cm3?: number;
+  /** The strength or stiffness once it took up water, where that costs it a grade. */
+  wet_mpa?: number;
+}
+
+/** What to see to before a filament prints well. */
+export type FilamentCare = 'closed_chamber' | 'dry' | 'hard_nozzle';
+
+/** Why the printer cannot print a filament. */
+export type FilamentObstacle = 'hard_nozzle' | 'wider_nozzle' | 'closed_chamber';
+
+export interface SuitedMaterial {
+  material: string;
+  name: string;
+  recommended: boolean;
+  reasons: NeedReason[];
+  /** It bends like rubber, which nobody asked for. */
+  flexes?: boolean;
+  care?: FilamentCare[];
+}
+
+export interface UnprintableMaterial {
+  material: string;
+  name: string;
+  why: FilamentObstacle[];
+  least_nozzle_mm?: number;
+}
+
+/** What `suggest_material@1` measures: the library's filaments, the best one first, and those the printer cannot print. */
+export interface SuggestedMaterials {
+  materials: SuitedMaterial[];
+  left_out: UnprintableMaterial[];
+}
+
 /** What `add_joint@1` built, and what it takes besides the two pieces. */
 export interface AddedJoint {
   kind: JointKind;
