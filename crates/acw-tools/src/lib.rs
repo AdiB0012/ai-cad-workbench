@@ -58,6 +58,7 @@ pub mod resolution;
 pub mod shopping;
 pub mod sketch;
 pub mod slicer;
+pub mod spaces;
 pub mod spec;
 pub mod story;
 pub mod target;

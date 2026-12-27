@@ -154,6 +154,7 @@ from acw_geometry.sketch import (
     seat_behind,
     seat_frame,
     seated,
+    seated_at,
 )
 from acw_geometry.standard import generate
 from acw_geometry.touch import Point, Touches, place, reference
@@ -1567,8 +1568,9 @@ def _at(point: gp_Pnt) -> str:
 def _points(replay: Replay, f: dict[str, Any], frame: Frame,
             reference: str | None) -> list[tuple[str, gp_Pnt]]:
     """The points a feature is placed at, with their ids: its own, in
-    `frame`, or a sketch's, which must lie on the frame's plane, or an
-    interface's, moved along the frame's normal onto its plane (F-118).
+    `frame`, or a sketch's, which must lie on the frame's plane, or those of
+    an interface or of a component that stands beside the part, moved along
+    the frame's normal onto its plane (F-118, F-404).
     `reference` is the face the plane comes from, if it is a face's."""
     fid = f["id"]
     if "seat" in f:
@@ -1641,8 +1643,8 @@ PAST_INTERFACE_MM = 0.05
 def _meets_other_part(f: dict[str, Any], body: Body, frame: Frame, reference: str,
                       points: Sequence[tuple[str, gp_Pnt]]) -> None:
     """Refuse the far face of a part for a pin, or for a hole that stops in
-    the part, at an interface (F-118): neither reaches the other part from
-    there. The interface's plane then lies behind the face, and the part ends
+    the part, at an interface (F-118) or a component that stands beside the
+    part (F-404): neither reaches the other one from there. The interface's plane then lies behind the face, and the part ends
     at it. The end of a tongue that goes into the other part lies beyond the
     plane too, but the part goes on behind it."""
     behind = seat_behind(f, frame)
@@ -1652,10 +1654,12 @@ def _meets_other_part(f: dict[str, Any], body: Body, frame: Frame, reference: st
     if any(BRepClass3d_SolidClassifier(body.shape, point.Translated(step), 1e-7).State()
            == TopAbs_IN for _, point in points):
         return
+    what = seated_at(f)
+    other = "component" if what == "component" else "other part"
     raise RebuildError(
         "INVALID_INPUT", f["id"],
-        f"this face looks away from the other part, {behind:.6g} mm from the interface, so "
-        "nothing made in it gets there; choose the face at the interface, or turn the part round",
+        f"this face looks away from the {other}, {behind:.6g} mm from the {what}, so "
+        f"nothing made in it gets there; choose the face at the {what}, or turn the part round",
         reference=reference)
 
 

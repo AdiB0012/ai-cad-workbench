@@ -174,6 +174,27 @@ def test_the_holes_need_a_face_square_to_the_component() -> None:
     assert "no earlier component" in str(lost)
 
 
+def test_holes_for_a_component_beside_the_part_go_where_it_stands() -> None:
+    top = main(rebuild_part(part(*plate())))["bbox_mm"]["max"][2]
+    seat = {"origin_mm": [4.0, -9.0, top], "x": [0.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0],
+            "of": "component"}
+    made: dict[str, Any] = {**screws(MOTOR, only=1), "seat": seat}
+    del made["component"]
+    state, _ = replay(part(*plate(), made))
+    (wall,) = state.faces("screws[m1].wall", "one", "t")
+    centre = BRepAdaptor_Surface(wall).Cylinder().Axis().Location()
+    # Its x runs along the part's y.
+    assert (centre.X(), centre.Y()) == pytest.approx((4.0, -1.0))
+    seat["normal"], seat["x"] = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
+    err = stops(part(*plate(), made))
+    assert "the component does not lie flat on this face" in str(err)
+    # A hole that stops in the part starts where the component is.
+    seat.update({"origin_mm": [4.0, -9.0, top], "normal": [0.0, 0.0, 1.0]})
+    blind = {**made, "on": {"face": "plate.start", "expect": "one"}, "depth_mm": 2.0}
+    del blind["through"]
+    assert "looks away from the component" in str(stops(part(*plate(), blind)))
+
+
 # ---- How a part meets it ---------------------------------------------------
 
 
@@ -262,6 +283,20 @@ def test_what_fits_snugly_is_not_in_the_way() -> None:
     params = part(*tube, snug, bore)
     measure = {"what": "mounting", "component": "c", "pins_mm": {}}
     assert query({**params, "measure": measure})["mounting"]["in_the_way_mm3"] == {}
+    # The same of a component that stands beside the part.
+    bore = hole("bore", [("a", 0.0, 0.0)], 9.0, on="plate.start")
+    away = {"rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            "move_mm": [0.0, 0.0, 6.0]}
+    beside = {"what": "mounting", "solid": MOTOR, "at": away, "pins_mm": {"m1": 3.0}}
+    assert check(beside) is None
+    found = query({**part(*tube, bore), "measure": beside})["mounting"]
+    assert found["in_the_way_mm3"] == {}
+    (one,) = found["holes"]
+    assert (one["id"], one["wall_mm"]) == ("m1", pytest.approx(6.0))
+    away["move_mm"] = [0.0, 0.0, 5.0]
+    assert set(query({**part(*tube, bore), "measure": beside})["mounting"]["in_the_way_mm3"]) \
+        == {"body"}
+    assert "a place" in str(check({**beside, "at": {}}))
     # An axle through a wheel fills its bore and nothing else.
     axle = [*TRAY, sketch("a", [circle("a", 0.0, 0.0, 12.0)], face="plate.end"),
             extrude("axle", "a", 40.0, "add")]

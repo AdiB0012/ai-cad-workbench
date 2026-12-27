@@ -55,9 +55,19 @@ struct Kept {
     /// The records the part's features name: a build stands only while the
     /// state has them all (F-207).
     intents: BTreeSet<String>,
-    /// A feature lies on an interface, whose place in the part follows from
-    /// where both stand (F-118).
-    meets: bool,
+    /// What the part takes from where it and others stand.
+    around: Around,
+}
+
+/// What a part takes from the parts and interfaces around it.
+#[derive(Clone, Default)]
+pub(crate) struct Around {
+    /// A feature lies on an interface or goes at a component that stands by
+    /// itself, whose place in the part follows from where both stand (F-118,
+    /// F-404).
+    pub(crate) meets: bool,
+    /// The parts that are those components.
+    pub(crate) parts: BTreeSet<String>,
 }
 
 impl Builds {
@@ -74,12 +84,12 @@ impl Builds {
         part: &str,
         build: Arc<Build>,
         intents: BTreeSet<String>,
-        meets: bool,
+        around: Around,
     ) {
         let kept = Kept {
             build,
             intents,
-            meets,
+            around,
         };
         self.kept().insert(part.to_owned(), kept);
     }
@@ -89,13 +99,15 @@ impl Builds {
         self.kept().clear();
     }
 
+    /// Lets go of `part`, and of what is drilled for the component it is.
     pub(crate) fn forget(&mut self, part: &str) {
-        self.kept().remove(part);
+        self.kept()
+            .retain(|id, kept| id != part && !kept.around.parts.contains(part));
     }
 
-    /// Lets go of the parts with a feature that lies on an interface.
+    /// Lets go of the parts that take something from where they stand.
     pub(crate) fn forget_meeting(&mut self) {
-        self.kept().retain(|_, kept| !kept.meets);
+        self.kept().retain(|_, kept| !kept.around.meets);
     }
 
     /// Lets go of the parts with a feature that names the record `intent`.

@@ -129,7 +129,9 @@ impl Executor for CoreExecutor {
             // What two parts share where they meet (F-118).
             Call::SetInterface(input) => interfaces::set_interface(input, ctx, model),
             Call::ApplyInterface(input) => interfaces::apply_interface(input, ctx, model),
-            Call::PlacePart(input) => assembly::place_part(input, ctx, model),
+            Call::PlacePart(input) => {
+                assembly::place_part(input, ctx, model, &builtin_components()?)
+            }
             Call::SetClearance(input) => Ok(crate::collisions::set_clearance(input)),
             Call::CreatePart(input) => add::create_part(input, model),
             // Whole parts to start from (F-100, ACW-150).

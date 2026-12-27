@@ -179,6 +179,7 @@ pub fn delete_part(
         .map(|(id, _)| id.to_string())
         .collect();
     for place in &places_removed {
+        crate::assembly::nothing_follows(model, place, "part")?;
         change = change.remove_placement(place);
     }
     // F-511: nor on a build plate, where a new part with its id would find
