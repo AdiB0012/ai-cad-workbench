@@ -35,7 +35,7 @@ use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
 use acw_net::{Keychain, Net, Secret};
 use acw_print::open::Roots;
 use acw_store::{Library, layout};
-use acw_tools::verify::Verdict;
+use acw_tools::verify::{Status, Verdict};
 use acw_workers::Supervisor;
 use serde_json::Value;
 
@@ -1214,20 +1214,25 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         return found;
     }
     found.push(match &trace.verdict {
-        Some(v) if v.passed() => Finding::pass(
-            "verify",
-            format!("Verify passed in round {}", trace.verify_rounds),
-        ),
+        Some(v) if v.passed() => {
+            let warned = v.checks.iter().filter(|c| c.status == Status::Warned);
+            let warned = warned.filter_map(|c| c.detail.as_deref());
+            let warned: String = warned.map(|why| format!(", and warned: {why}")).collect();
+            Finding::pass(
+                "verify",
+                format!("Verify passed in round {}{warned}", trace.verify_rounds),
+            )
+        }
         Some(v) => Finding::fail(
             "verify",
             format!(
                 "Verify left {} check(s) failed and {} not passed after {} round(s): {}",
-                v.count(acw_tools::verify::Status::Failed),
-                v.checks.len() - v.count(acw_tools::verify::Status::Passed),
+                v.count(Status::Failed),
+                v.checks.len() - v.count(Status::Passed),
                 trace.verify_rounds,
                 v.checks
                     .iter()
-                    .filter(|c| c.status != acw_tools::verify::Status::Passed)
+                    .filter(|c| c.status != Status::Passed)
                     .map(|c| format!("{} ({})", c.id, c.detail.clone().unwrap_or_default()))
                     .collect::<Vec<_>>()
                     .join("; ")
