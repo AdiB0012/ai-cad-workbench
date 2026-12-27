@@ -576,6 +576,8 @@ export interface Slices {
   bought: Bought[];
   /** The project's named planes, axes and points, by name (F-117). */
   skeleton: ElementView[];
+  /** What parts share where they meet, by name (F-118). */
+  interfaces: InterfaceView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
   /** Which placed parts run into each other or come too near (F-112). */
@@ -1579,6 +1581,8 @@ export interface PreviewView {
   meshes: PartMesh[];
   /** Each element of the skeleton the change adds, removes, alters or moves. */
   skeleton: ElementChange[];
+  /** Each interface between parts the change adds, removes or alters (F-118). */
+  interfaces: InterfaceChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
   /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
@@ -1712,6 +1716,23 @@ export interface ElementView {
   input: Record<string, InputValue>;
   /** Where it is, or `null` with `error` when its values do not evaluate. */
   frame: Frame | null;
+  error: string | null;
+  intent: IntentView | null;
+}
+
+/** The two sides of an interface: the screws come through the base, and the attached part holds them (F-118). */
+export type InterfaceSide = 'base' | 'attached';
+
+/** What two parts share where they meet (F-118). */
+export interface InterfaceView {
+  name: string;
+  /** Its values as `set_interface@1` takes them, without the name. */
+  input: Record<string, InputValue>;
+  /** Where each of its holes lies in the project. None while its values do not evaluate. */
+  holes: { id: string; at_mm: Vec3 }[];
+  /** Each feature that takes a side of it, or draws its outline, which has no side. */
+  taken: { part: string; feature: string; side: InterfaceSide | null }[];
+  /** Why it lies nowhere. */
   error: string | null;
   intent: IntentView | null;
 }
@@ -1907,6 +1928,14 @@ export interface ElementChange {
   fields: FieldChange[];
   before: Frame | null;
   after: Frame | null;
+}
+
+/** An interface a waiting change adds, removes or alters (F-205). */
+export interface InterfaceChange {
+  name: string;
+  change: 'added' | 'changed' | 'removed';
+  /** Each value written otherwise, and each hole as `holes.<id>`. */
+  fields: FieldChange[];
 }
 
 /** A place a waiting change adds, removes, alters or moves (F-119, F-205). */
@@ -3117,7 +3146,9 @@ export interface EditResult {
   measure: Record<string, unknown>;
   warnings: ToolWarning[];
   affected: string[];
-  /** The places whose part the change moves without changing it (F-119). */
+  /** Those of `affected` that get another shape: the change rebuilds them (F-119). */
+  rebuilt: string[];
+  /** The places the change moves, each with its part (F-119). */
   moves: { place: string; part: string }[];
   error: ToolError | null;
 }

@@ -373,9 +373,10 @@ impl CommandPath {
     ) -> Result<Vec<Warning>, ToolError> {
         let (mut warnings, rebuilt) = gate.check(before, after)?;
         // F-119: every part the change rebuilds, beside those it names.
-        envelope.affected.extend(rebuilt);
+        envelope.affected.extend_from_slice(&rebuilt);
         envelope.affected.sort();
         envelope.affected.dedup();
+        envelope.rebuilt = rebuilt;
         if let Some(part) = envelope.lays.take() {
             gate.lies_as_laid(after, &part)?;
         }

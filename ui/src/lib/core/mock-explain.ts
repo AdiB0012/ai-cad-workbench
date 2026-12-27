@@ -74,7 +74,7 @@ export function mockWorked(feature: FeatureView, points: MockPoint[]): WorkedSiz
 
 function refuse(field: string, message: string): EditResult {
   const error = { code: 'INVALID_INPUT', message, tool: 'explain_value@1', field, fixes: [] };
-  return { ok: false, measure: {}, warnings: [], affected: [], moves: [], error };
+  return { ok: false, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error };
 }
 
 export function mockExplain(question: WhyQuestion, records: Records): EditResult {
@@ -83,6 +83,7 @@ export function mockExplain(question: WhyQuestion, records: Records): EditResult
     measure: JSON.parse(JSON.stringify(measure)) as Record<string, unknown>,
     warnings: [],
     affected,
+    rebuilt: [],
     moves: [],
     error: null,
   });

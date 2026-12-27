@@ -575,7 +575,7 @@ fn tidy(pose: Pose) -> Pose {
 }
 
 /// A feature that takes a side of an interface.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Taken {
     pub part: String,
     pub feature: String,

@@ -1,7 +1,7 @@
 <script lang="ts">
   // What the core answered for an edit or its preview: the refusal, the
   // notes, the measurements that say what changed (Appendix A, 2.2), and
-  // the parts it moves (F-119). Only a refusal is red: a note, such as a
+  // the other parts it alters or moves (F-118, F-119). Only a refusal is red: a note, such as a
   // hole sized by a default fit table, has the badge it has in the Checks
   // tab. The window words both, and the core's own words are the tooltip.
   // When not the input but the kernel or its process failed, it offers a
@@ -15,7 +15,7 @@
   import { kernelBroke } from '../lib/failure';
   import { touchingFaces } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
-  import { pathName } from '../lib/names.svelte';
+  import { partName, pathName } from '../lib/names.svelte';
   import { refusalText } from '../lib/refusal';
   import { warningNotes } from '../lib/warnings';
   import ReportLink from './ReportLink.svelte';
@@ -41,15 +41,20 @@
     if (typeof m.volume_mm3 === 'number' && typeof m.volume_change_mm3 === 'number') {
       out.push(t('edit.volume', { volume: m.volume_mm3.toFixed(1), change: m.volume_change_mm3.toFixed(1) }));
     }
-    if (Array.isArray(m.used_by)) {
-      const used = m.used_by.map((user) => pathName(String(user)));
-      // The layout may use it alone: then the line below says what it does.
-      if (used.length > 0) out.push(t('edit.usedBy', { features: used.join(', ') }));
-      else if (result.moves.length === 0) out.push(t('edit.unused'));
+    // A parameter or a value of the layout can alter any part, also one that
+    // names it nowhere and takes a side of an interface instead. A change of
+    // the layout names them all, and a parameter's list of users the rest.
+    const users = !layout && Array.isArray(m.used_by) ? m.used_by.map(String) : null;
+    const reshaped = layout ? result.rebuilt : users ? result.rebuilt.filter((part) => !users.some((user) => user.startsWith(`${part}/`))) : [];
+    if (users) {
+      // The layout may use it alone: then a line below says what it does.
+      if (users.length > 0) out.push(t('edit.usedBy', { features: users.map((user) => pathName(user)).join(', ') }));
+      else if (result.moves.length + reshaped.length === 0) out.push(t('edit.unused'));
     }
+    if (reshaped.length > 0) out.push(t('edit.reshapes', { parts: reshaped.map((part) => partName(part)).join(', ') }));
     if (result.moves.length > 0) {
       out.push(t('edit.moves', { parts: movedParts(result.moves) }));
-    } else if (layout) {
+    } else if (layout && reshaped.length === 0) {
       out.push(t('edit.movesNone'));
     }
     return out;

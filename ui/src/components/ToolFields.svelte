@@ -11,6 +11,7 @@
   import type { EditResult, InputValue } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { interfaceWord } from '../lib/interfaces';
   import { featureName, partName, readable } from '../lib/names.svelte';
   import { fieldName, optionName, pickHint, toolName } from '../lib/menu/actions';
   import type { DesignTool } from '../lib/menu/design-bar';
@@ -398,6 +399,11 @@
           >
             {#if text(field) === ''}<option value="">{t('form.choose')}</option>{/if}
             {#each library as { id, spec } (id)}<option value={id}>{componentTitle(spec)}</option>{/each}
+          </select>
+        {:else if kind.kind === 'interface'}
+          <select id={`tool-${field}`} value={text(field)} onchange={(event) => set(field, event.currentTarget.value)}>
+            {#if text(field) === ''}<option value="">{t('form.choose')}</option>{/if}
+            {#each core.interfaces as shared (shared.name)}<option value={shared.name}>{shared.name}, {interfaceWord(shared)}</option>{/each}
           </select>
         {:else if kind.kind === 'choice' || kind.kind === 'sketch' || kind.kind === 'base'}
           {@const options =
