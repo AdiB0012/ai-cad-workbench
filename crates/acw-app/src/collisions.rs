@@ -41,21 +41,12 @@ pub struct CollisionsView {
 /// viewport, this does not rebuild a part that crashed the worker until it
 /// changes.
 pub fn view(path: &mut CommandPath, failed: &BTreeMap<String, Failure>) -> CollisionsView {
-    let state = path.transactions().state();
-    let stands: Vec<(String, String)> = state
-        .placements()
-        .map(|(place, placement)| (place.to_string(), placement.part.clone()))
-        .collect();
+    let stands = stands(path);
     let mut found = path.collisions();
     for (part, why) in failed {
         if found.waiting_parts.remove(part) {
-            let places = stands.iter().filter(|(_, stands)| stands == part);
-            found
-                .not_compared
-                .extend(places.map(|(place, _)| NotCompared {
-                    places: vec![place.clone()],
-                    message: why.detail.clone(),
-                }));
+            let places = places_of(&stands, part, &why.detail);
+            found.not_compared.extend(places);
         }
     }
     let state = match (stands.is_empty(), found.done()) {
@@ -64,4 +55,26 @@ pub fn view(path: &mut CommandPath, failed: &BTreeMap<String, Failure>) -> Colli
         (false, true) => CollisionsState::Checked,
     };
     CollisionsView { state, found }
+}
+
+/// Each place of the committed model, with the part that stands there.
+pub(crate) fn stands(path: &CommandPath) -> Vec<(String, String)> {
+    let state = path.transactions().state();
+    let placements = state.placements();
+    placements
+        .map(|(place, placement)| (place.to_string(), placement.part.clone()))
+        .collect()
+}
+
+/// The places of `part`, none of which could be looked at, and `why`.
+pub(crate) fn places_of(
+    stands: &[(String, String)],
+    part: &str,
+    why: &str,
+) -> impl Iterator<Item = NotCompared> {
+    let places = stands.iter().filter(move |(_, stands)| stands == part);
+    places.map(move |(place, _)| NotCompared {
+        places: vec![place.clone()],
+        message: why.to_string(),
+    })
 }

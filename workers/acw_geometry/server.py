@@ -1,5 +1,5 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`export`, `export_plate`, `export_sizes`, `read_import`,
+`apart`, `export`, `export_plate`, `export_sizes`, `read_import`,
 `measure_component`, `read_datasheet`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
@@ -299,6 +299,36 @@ def collisions(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
+def ways_apart(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `apart`: what stands in the way when the assembly is taken
+    apart, for each pair of parts the call asks about (F-112), or the error
+    that stopped it."""
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        # The worker's own failure, not the parts': the next run tries again.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.apart import apart, request  # noqa: PLC0415 - after the kernel
+    from acw_geometry.query import QueryError  # noqa: PLC0415 - after the kernel
+
+    refused = request(params)
+    if refused:
+        return error(id_, INVALID_PARAMS, refused)
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": apart(params)}
+    except QueryError as err:
+        return error(id_, REBUILD_FAILED, str(err), err.data())
+    except MemoryError:
+        # The worker ran short, which says nothing about the parts.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": worker_bug(err)}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+
+
 def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to `export`: the part's bodies as one file in the cache
     folder the call names (F-702), or the error that stopped it."""
@@ -491,6 +521,7 @@ def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]
         "query": measure,
         "check": printability,
         "collide": collisions,
+        "apart": ways_apart,
         "export": export,
         "export_plate": export_plate,
         "export_sizes": sizes,
