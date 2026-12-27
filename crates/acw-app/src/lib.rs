@@ -321,8 +321,11 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 Ok(started) => {
                     rebuilder.set_geometry(started.make);
                     app.state::<calibration::Coupons>().set(started.exporter);
-                    app.state::<imports::Looker>()
-                        .set(Arc::clone(&started.worker));
+                    let looker = app.state::<imports::Looker>();
+                    looker.set(Arc::clone(&started.worker));
+                    if let Ok(folder) = app.path().app_cache_dir() {
+                        looker.set_folder(folder);
+                    }
                     app.state::<problem_report::Reports>()
                         .set_worker(started.worker);
                 }

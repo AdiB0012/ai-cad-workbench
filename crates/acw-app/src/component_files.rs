@@ -474,16 +474,9 @@ pub async fn take<R: Runtime>(
     })
     .await??
     .0;
-    let root = app
-        .path()
-        .app_cache_dir()
-        .map_err(|err| Failure::new("io", err.to_string()));
     for (id, file) in files {
         let kind = file.kind;
-        let read = match &root {
-            Ok(root) => looker.read(root, file).await,
-            Err(why) => Err(why.clone()),
-        };
+        let read = looker.read(file).await;
         let (window, wb) = (app.clone(), bench.clone());
         blocking(move || {
             wb.change(&window, |wb, _| {
@@ -543,8 +536,9 @@ enum Contents {
 
 impl Looker {
     /// Has the second worker read `file`, with a copy of it in the app's cache
-    /// folder `root` until it has.
-    async fn read(&self, root: &Path, file: Brought) -> Result<Contents, Failure> {
+    /// folder until it has.
+    async fn read(&self, file: Brought) -> Result<Contents, Failure> {
+        let root = self.folder()?;
         // One at a time: two forms could hold the same file.
         let _alone = self.alone.lock().await;
         let kind = file.kind;

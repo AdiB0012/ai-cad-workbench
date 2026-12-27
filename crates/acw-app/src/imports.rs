@@ -351,7 +351,9 @@ fn orientation(bytes: &[u8]) -> Option<u16> {
 #[derive(Default)]
 pub struct Looker {
     supervisor: OnceLock<Arc<Supervisor>>,
-    /// Held while a component's file is read (F-403).
+    /// The app's own cache folder, for a file of no project (F-403).
+    folder: OnceLock<PathBuf>,
+    /// Held while such a file is read.
     pub(crate) alone: tokio::sync::Mutex<()>,
 }
 
@@ -360,6 +362,19 @@ impl Looker {
     /// nothing.
     pub fn set(&self, supervisor: Arc<Supervisor>) {
         let _ = self.supervisor.set(supervisor);
+    }
+
+    /// Where a file of no project waits while the worker reads it: the app's
+    /// own cache folder, which the worker was started with.
+    pub fn set_folder(&self, folder: PathBuf) {
+        let _ = self.folder.set(folder);
+    }
+
+    pub(crate) fn folder(&self) -> Result<&Path, Failure> {
+        self.folder
+            .get()
+            .map(PathBuf::as_path)
+            .ok_or_else(|| Failure::new("io", "the system gives the app no folder for its cache"))
     }
 
     /// What the STEP or STL file `file`, which waits in the project at
