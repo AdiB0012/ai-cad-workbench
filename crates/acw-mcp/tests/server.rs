@@ -24,6 +24,7 @@ fn tool(name: &str) -> Tool {
             "type": "object",
             "properties": { "part": { "type": "string" } },
         }),
+        at_once: name == "start_work",
     }
 }
 
@@ -218,20 +219,22 @@ async fn it_listens_on_loopback_only_and_each_server_has_its_own_token() {
 
 #[tokio::test]
 async fn it_lists_the_tools_it_was_given_and_nothing_else() {
-    let (server, _calls) = Server::start(vec![tool("measure"), tool("create_part")])
-        .await
-        .unwrap();
+    let offered = ["measure", "create_part", "start_work"].map(tool);
+    let (server, _calls) = Server::start(offered.to_vec()).await.unwrap();
     let answer = Request::new(&server, "tools/list", json!({}))
         .message()
         .await;
     let tools = answer["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 3);
     assert_eq!(tools[0]["name"], "measure");
     assert_eq!(tools[1]["name"], "create_part");
     assert_eq!(tools[0]["description"], "The app's measure.");
     assert_eq!(tools[0]["inputSchema"], tool("measure").input_schema);
     // A long result reaches the model whole.
     assert_eq!(tools[0]["_meta"]["anthropic/maxResultSizeChars"], 500_000);
+    // Claude Code may hold a tool back for a search, unless it says so.
+    assert!(tools[0]["_meta"]["anthropic/alwaysLoad"].is_null());
+    assert_eq!(tools[2]["_meta"]["anthropic/alwaysLoad"], true);
     assert!(answer["result"]["resources"].is_null());
 }
 

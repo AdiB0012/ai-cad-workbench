@@ -201,6 +201,7 @@ fn tools() -> Vec<acw_mcp::Tool> {
     driven::tools()
         .into_iter()
         .map(|tool| acw_mcp::Tool {
+            at_once: driven::AT_ONCE.contains(&tool.name.as_str()),
             name: tool.name,
             description: tool.description,
             input_schema: tool.input_schema,

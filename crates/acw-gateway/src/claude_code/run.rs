@@ -411,6 +411,8 @@ fn offered(tools: &[ToolDef]) -> Vec<acw_mcp::Tool> {
                 name: tool.name.clone(),
                 description: sent["description"].as_str().unwrap_or_default().to_string(),
                 input_schema: sent["input_schema"].take(),
+                // The adapter turns the search off (`ENABLE_TOOL_SEARCH`).
+                at_once: false,
             }
         })
         .collect()

@@ -75,6 +75,10 @@ const CLAUDE_CODE_CALL_ID: &str = "claudecode/toolUseId";
 /// which the model cannot read here.
 const CLAUDE_CODE_RESULT_SIZE: (&str, u64) = ("anthropic/maxResultSizeChars", 500_000);
 
+/// How a tool's `_meta` tells Claude Code to give it to the model from the
+/// start.
+const CLAUDE_CODE_AT_ONCE: &str = "anthropic/alwaysLoad";
+
 /// The token's random bytes: 256 bits.
 const TOKEN_BYTES: usize = 32;
 
@@ -90,6 +94,9 @@ pub struct Tool {
     pub description: String,
     /// The JSON Schema of its input: an object.
     pub input_schema: Value,
+    /// Whether Claude Code gives it to its model from the start. It may
+    /// hold any other back for the model to search.
+    pub at_once: bool,
 }
 
 /// What the client gets for a call.
@@ -365,13 +372,17 @@ fn descriptor(tool: Tool) -> Result<rmcp::model::Tool, McpError> {
         name,
         description,
         input_schema,
+        at_once,
     } = tool;
     let Value::Object(schema) = input_schema else {
         return Err(McpError::Schema { tool: name });
     };
     let (key, size) = CLAUDE_CODE_RESULT_SIZE;
-    let meta = MetaObject(JsonObject::from_iter([(key.to_string(), size.into())]));
-    Ok(rmcp::model::Tool::new(name, description, Arc::new(schema)).with_meta(meta))
+    let mut meta = JsonObject::from_iter([(key.to_string(), size.into())]);
+    if at_once {
+        meta.insert(CLAUDE_CODE_AT_ONCE.into(), true.into());
+    }
+    Ok(rmcp::model::Tool::new(name, description, Arc::new(schema)).with_meta(MetaObject(meta)))
 }
 
 type Service = StreamableHttpService<Offered, LocalSessionManager>;

@@ -24,6 +24,11 @@ pub const FINISH_WORK: &str = "finish_work";
 /// Gets the answer to a call that took longer than the program waits.
 pub const WAIT_FOR_USER: &str = "wait_for_user";
 
+/// The tools a program's model gets from the start, also where its client
+/// holds long lists of tools back for the model to search, as Claude Code
+/// does. They are small, since a client may load them for every session.
+pub const AT_ONCE: [&str; 3] = [START_WORK, FINISH_WORK, WAIT_FOR_USER];
+
 /// The most characters of what a program says in one call: a task, or its
 /// last message.
 pub const MAX_SAID: usize = 8_000;
