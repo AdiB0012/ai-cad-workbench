@@ -13,6 +13,7 @@
   import { findingAction, nameLabels, openFindings, ownLabels, ownTitle, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import { OnModel, type Picked as SizedPick } from '../lib/edit/on-model.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
+  import { versionName } from '../lib/versions';
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
   import type { SheetDrawing, SheetImage } from '../lib/viewport/blueprints';
@@ -1812,7 +1813,9 @@
     {/if}
     <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
     {#snippet legend()}
-      {#if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
+      {#if ghosted > 0 && core.compared}
+        <p class="legend"><span class="dash" aria-hidden="true"></span>{t('versions.legend', { name: versionName(core.compared) })}</p>
+      {:else if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
         <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
       {/if}
     {/snippet}

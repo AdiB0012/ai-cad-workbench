@@ -28,6 +28,8 @@
   const SPARE = 8;
 
   const timeline = core.timeline;
+  /** An entry calls its version what it is called now. */
+  const versions = $derived(core.versions.versions);
   // It asks for the timeline while the tab shows, and for its changes as they come.
   $effect(() => void timeline.follow(core.history.stamp));
 
@@ -139,7 +141,7 @@
       actions.register({
         id: `history.turn.${entry.id}`,
         label: () => (entry.step === 'redo' ? 'history.goForward' : 'history.goBack'),
-        params: () => ({ step: said(entry) }),
+        params: () => ({ step: said(entry, versions) }),
         palette: false,
         enabled: () => entry.step !== null,
         run: () => void turn(entry),
@@ -157,7 +159,7 @@
   );
 
   const icon = (entry: HistoryEntry) =>
-    entry.kind === 'change' ? 'edit' : entry.kind !== 'export' ? 'printer' : entry.slicer === null ? 'export' : 'open';
+    entry.kind === 'change' ? 'edit' : entry.kind === 'version' ? 'version' : entry.kind !== 'export' ? 'printer' : entry.slicer === null ? 'export' : 'open';
 
   /** The parts of `entry`: the first two by name, and how many more. */
   function where(entry: HistoryEntry): string {
@@ -169,7 +171,7 @@
   function whole(entry: HistoryEntry): string {
     const parts = partNames(entry.parts.map((touched) => touched.part)).join(', ');
     const chat = chatOf(core, entry) === null ? '' : t('history.fromChat');
-    return [said(entry), detail(entry), parts, moment(entry.at), chat].filter(Boolean).join('\n');
+    return [said(entry, versions), detail(entry), parts, moment(entry.at), chat].filter(Boolean).join('\n');
   }
 </script>
 
@@ -195,7 +197,7 @@
         {#each rows as { index, entry } (entry.id)}
           {@const day = dayOf(entry.at)}
           {@const newDay = index === head || index === 0 || dayOf(entries[index - 1]!.at) !== day}
-          {@const gone = fate(entry)}
+          {@const gone = fate(entry, versions)}
           {@const tab = index === stop ? 0 : -1}
           <li
             class={{ gone, failed: printFailed(entry) }}
@@ -216,7 +218,7 @@
                 tabindex={tab}
                 title={whole(entry)}
                 onfocus={() => (at = entry.id)}
-                onclick={() => actions.run(`history.entry.${entry.id}`)}>{said(entry)}</button
+                onclick={() => actions.run(`history.entry.${entry.id}`)}>{said(entry, versions)}</button
               >
               {#if detail(entry) !== ''}<span class="detail">{detail(entry)}</span>{/if}
               {#if gone}<span class="tag" title={gone.why}>{gone.text}</span>{/if}
@@ -231,7 +233,7 @@
                   class="ib"
                   data-action={`history.turn.${entry.id}`}
                   tabindex={tab}
-                  aria-label={t(back ? 'history.goBack' : 'history.goForward', { step: said(entry) })}
+                  aria-label={t(back ? 'history.goBack' : 'history.goForward', { step: said(entry, versions) })}
                   title={t(back ? 'history.goBackTitle' : 'history.goForwardTitle')}
                   onfocus={() => (at = entry.id)}
                   onclick={() => actions.run(`history.turn.${entry.id}`)}><Icon name={back ? 'undo' : 'redo'} size={14} /></button

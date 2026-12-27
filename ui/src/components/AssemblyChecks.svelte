@@ -47,7 +47,7 @@
   const showId = (key: string) => `clash.show.${key}`;
   /** Why no finding shows now: the view has a change that waits, or the one of an open form. */
   const whyNotShown = (): MessageKey | null => {
-    if (core.pendingChange !== null || core.fixPreviewed) return 'design.waiting';
+    if (core.waits !== null) return core.waits;
     return menu.draft === null ? null : 'clash.whyDraft';
   };
   // Each Show button is an action, so the palette lists it (NF-20). It is

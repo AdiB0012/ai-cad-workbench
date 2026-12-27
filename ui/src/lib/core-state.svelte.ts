@@ -88,11 +88,13 @@ import type {
   TestPieceChoice,
   TestPieceView,
   TreeSection,
+  VersionsView,
+  VersionView,
   WindowInfo,
 } from './core';
 import { NO_ORDER } from './assembly-order';
 import { NO_COLLISIONS } from './collisions';
-import { locale } from './i18n/index.svelte';
+import { locale, type MessageKey } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
 import { decisionsOf, sameList, type DecisionsChange } from './decisions';
 import { plateKey } from './plates';
@@ -155,6 +157,8 @@ export class CoreState {
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
+  /** The kept versions and the variants (F-114): the core's versions slice. */
+  versions = $state<VersionsView>({ variants: [], versions: [], comparing: null });
   recovery = $state<RecoveryView | null>(null);
   /** What the viewport draws: each part's meshes, or why it has none (F-109). */
   meshes = $state<PartMesh[]>([]);
@@ -229,6 +233,21 @@ export class CoreState {
   /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
   get fixPreviewed(): boolean {
     return this.fixes !== null && this.fixes.previewing !== null;
+  }
+  /** The kept version that is held against the project (F-114). It holds the staged workspace as a fix does. */
+  get compared(): VersionView | null {
+    const at = this.versions.comparing?.id;
+    return this.versions.versions.find((version) => version.id === at) ?? null;
+  }
+  /** What the user looks at in the view before the assistant can go on: a fix, or a kept version. */
+  get previewed(): 'fix' | 'version' | null {
+    if (this.versions.comparing !== null) return 'version';
+    return this.fixPreviewed ? 'fix' : null;
+  }
+  /** What to do first while a change waits as a preview, which holds every other edit; `null` when none does. */
+  get waits(): MessageKey | null {
+    if (this.versions.comparing !== null) return 'versions.waiting';
+    return this.pendingChange !== null || this.fixPreviewed ? 'design.waiting' : null;
   }
   /** The component library (F-400, F-402): the core's components slice. */
   components = $state<ComponentsView>({ components: [], editable: false, error: null });
@@ -455,6 +474,7 @@ export class CoreState {
     if (set.decisions !== undefined) this.decisions = set.decisions;
     if (set.imports !== undefined) this.imports = set.imports;
     if (set.history !== undefined) this.history = set.history;
+    if (set.versions !== undefined) this.versions = set.versions;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
     if (set.selection !== undefined) this.selectedRefs = set.selection;
@@ -743,6 +763,9 @@ export class CoreState {
       this.failure = null;
       await this.caughtUp(edited.revision);
       this.answer = call ? { ...call, result: edited.result } : null;
+      // The form that recorded the print has closed, so the window says it (F-114).
+      const lost = edited.result.warnings.find(({ code }) => code === 'VERSION_NOT_KEPT');
+      if (lost) this.failure = { code: 'print_not_kept', detail: lost.message ?? '' };
       return edited.result;
     } catch (err) {
       this.answer = null;

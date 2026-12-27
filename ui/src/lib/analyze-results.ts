@@ -10,6 +10,7 @@ import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName, partNames } from './names.svelte';
 import { liesText } from './orientation';
 import { ownParts } from './references';
+import { versionName } from './versions';
 import type { AnalyzeTool, View } from './view.svelte';
 
 /** A name and its value. */
@@ -149,6 +150,7 @@ function boughtNote(core: CoreState, subject: Subject, key: 'analyze.boughtMass'
 
 /** A change waits, and the values are those of the model without it. */
 function waitingNote(core: CoreState): string[] {
+  if (core.versions.comparing !== null) return [t('versions.analyze')];
   return core.pendingChange ? [t(reviewable(core).length > 0 ? 'analyze.waitsCompare' : 'analyze.waits')] : [];
 }
 
@@ -336,27 +338,31 @@ function checkText(checks: PartChecks | undefined, check: CheckName): string {
 
 const statusOf = (checks: PartChecks | undefined, check: CheckName) => checks?.results.find((r) => r.check === check)?.status ?? null;
 
+/** Each check either side has something to say about, in the order of the Checks tab. */
+export function comparedChecks(a: PartChecks | undefined, b: PartChecks | undefined): ComparedRow[] {
+  const all = [...new Set([a, b].flatMap((checks) => [...(checks?.results ?? []), ...(checks?.not_checked ?? [])].map((r) => r.check)))];
+  return all.map((check) => {
+    const values: [string, string] = [checkText(a, check), checkText(b, check)];
+    const statuses: ComparedRow['statuses'] = [statusOf(a, check), statusOf(b, check)];
+    // A check that still runs says nothing yet.
+    const waits = [a, b].some((checks) => checks?.state === 'checking' && statusOf(checks, check) === null);
+    return { label: checkName(check), values, statuses, differs: !waits && (values[0] !== values[1] || statuses[0] !== statuses[1]) };
+  });
+}
+
 function rowsOf(a: Side, b: Side): ComparedRow[] {
   const row = (label: string, of: (side: Side) => string): ComparedRow => {
     const values: [string, string] = [of(a), of(b)];
     return { label, values, statuses: null, differs: values[0] !== values[1] };
   };
   const weighed = (of: (weight: Weight) => string) => (side: Side) => (side.measured?.weight ? of(side.measured.weight) : NONE);
-  // Each check either side has something to say about, in the order of the Checks tab.
-  const checks = [...new Set([a, b].flatMap((side) => [...(side.checks?.results ?? []), ...(side.checks?.not_checked ?? [])].map((r) => r.check)))];
   return [
     row(t('analyze.size'), ({ measured }) => (measured ? sizeText(measured.size_mm) : NONE)),
     row(t('analyze.volume'), ({ measured }) => (measured ? volumeText(measured.volume_mm3) : NONE)),
     row(t('analyze.mass'), weighed((weight) => massText(weight.mass_g))),
     row(t('analyze.material'), weighed(materialText)),
     row(t('analyze.wallsInfill'), weighed((weight) => t('analyze.wallsInfillOf', { count: weight.wall_count, share: short(weight.infill_pct, 1) }))),
-    ...checks.map((check): ComparedRow => {
-      const values: [string, string] = [checkText(a.checks, check), checkText(b.checks, check)];
-      const statuses: ComparedRow['statuses'] = [statusOf(a.checks, check), statusOf(b.checks, check)];
-      // A check that still runs says nothing yet.
-      const waits = [a, b].some(({ checks }) => checks?.state === 'checking' && statusOf(checks, check) === null);
-      return { label: checkName(check), values, statuses, differs: !waits && (values[0] !== values[1] || statuses[0] !== statuses[1]) };
-    }),
+    ...comparedChecks(a.checks, b.checks),
   ];
 }
 
@@ -384,7 +390,8 @@ export function comparedOf(core: CoreState, view: View): Compared | null {
     const was: Side = { measured: change.before, checks: checksOf(core, subject.part) };
     // A part whose shape and target the change leaves alone has the checks it had.
     const now: Side = { measured: change.after, checks: core.pendingChange?.checks.find((c) => c.part === subject.part) ?? was.checks };
-    return beside(was, now, [t('analyze.before'), t('analyze.after')]);
+    const kept = core.compared;
+    return beside(was, now, kept ? [t('versions.now'), versionName(kept)] : [t('analyze.before'), t('analyze.after')]);
   }
   if (subject?.kind !== 'pair' || subject.b === null) return null;
   const side = (part: string): Side => {

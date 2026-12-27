@@ -11,6 +11,7 @@
   import { partShown } from '../lib/print-prep';
   import { showsStart } from '../lib/recent';
   import { shortcutLabel } from '../lib/shortcuts';
+  import { openVariant, variantName } from '../lib/versions';
   import type { View } from '../lib/view.svelte';
   import { pickedParts } from '../lib/visibility';
   import Icon from './Icon.svelte';
@@ -48,6 +49,9 @@
     <ProjectMenu />
     {#if core.project && !core.project.saved}
       <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
+    {/if}
+    {#if core.versions.variants.length > 0}
+      <span class="variant"><ActionButton id="variant.current" variant="text"><Icon name="version" size={12} /><span class="name">{variantName(openVariant(core) ?? { name: null })}</span></ActionButton></span>
     {/if}
     {#if !starting && !planning && parts.length > 0}
       <span class="slash" aria-hidden="true">/</span>
@@ -141,6 +145,22 @@
     border-radius: 50%;
     background: var(--warn);
     flex: none;
+  }
+  /* Which variant is open, as a tag beside the project's name (F-114). */
+  .variant {
+    display: flex;
+    min-width: 0;
+  }
+  .variant :global(.tb) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 160px;
+    padding: 2px 8px;
+    font-size: 12px;
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .slash {
     color: var(--muted);

@@ -8,6 +8,7 @@
   import ChatMenu from './components/ChatMenu.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import CompareCard from './components/CompareCard.svelte';
   import ComponentLibrary from './components/ComponentLibrary.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
@@ -61,6 +62,7 @@
   import { registerShellActions } from './lib/shell-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { registerTestPieceActions } from './lib/test-piece';
+  import { registerVersionActions, registerVersionRows } from './lib/version-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
 
@@ -85,6 +87,7 @@
   registerPlanActions(actions, coreState, view);
   registerTreeActions(actions, coreState, view);
   registerShoppingActions(actions, coreState, view);
+  registerVersionActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -128,6 +131,9 @@
   $effect.pre(() => registerReferenceActions(actions, coreState, view, menu));
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
+
+  // And the kept versions and the variants (F-114).
+  $effect.pre(() => registerVersionRows(actions, coreState, view, menu));
 
   // And the projects opened last, for the start page and the header's menu (ACW-96).
   $effect.pre(() => registerRecentActions(actions, coreState));
@@ -248,6 +254,7 @@
       view.openPlan();
       view.planOpen = coreState.plan.items.length + coreState.plan.questions.length > 0 && !coreState.firstRun.open;
       view.historyFilter = { part: null, by: 'all' };
+      view.naming = null;
       view.recording = null;
       view.plate = null;
       view.piece = null;
@@ -471,7 +478,9 @@
           {#if coreState.lastRun}<LastRunNotice run={coreState.lastRun} />{/if}
         </div>
       {/if}
-      {#if coreState.fixes}
+      {#if coreState.compared}
+        <div class="fixes"><CompareCard version={coreState.compared} /></div>
+      {:else if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {/if}
     </main>

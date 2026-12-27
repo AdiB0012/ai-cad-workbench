@@ -2271,13 +2271,18 @@ impl Workbench {
                 "apply the previewed fix, or go back to the last good state first",
             ));
         }
-        if self.kept.comparing().is_some() {
-            return Err(Failure::new(
-                "version_waiting",
-                "close the comparison with the kept version first",
-            ));
+        self.nothing_compared()
+    }
+
+    /// Refuses while a kept version is held against the project (F-114).
+    fn nothing_compared(&self) -> Result<(), Failure> {
+        if self.kept.comparing().is_none() {
+            return Ok(());
         }
-        Ok(())
+        Err(Failure::new(
+            "version_waiting",
+            "close the comparison with the kept version first",
+        ))
     }
 
     /// Writes what the conversation's file lacks before the user leaves it.
@@ -2679,6 +2684,7 @@ impl Workbench {
 
     /// Take back the last step, as the user's command (F-205).
     pub fn undo(&mut self, based_on: u64, at: &str) -> Result<(), Failure> {
+        self.nothing_compared()?;
         let open = self.open_mut()?;
         if open.path.transactions().undo_labels().next().is_none() {
             return Err(Failure::new("nothing_to_undo", "there is nothing to undo"));
@@ -2730,6 +2736,7 @@ impl Workbench {
 
     /// Make the last undone step again.
     pub fn redo(&mut self, based_on: u64, at: &str) -> Result<(), Failure> {
+        self.nothing_compared()?;
         let open = self.open_mut()?;
         if open.path.transactions().redo_labels().next().is_none() {
             return Err(Failure::new("nothing_to_redo", "there is nothing to redo"));
