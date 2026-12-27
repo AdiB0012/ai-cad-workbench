@@ -1,0 +1,54 @@
+# Two parts whose filament the user leaves open, and says what each has to
+# stand (ACW-155, F-502). The project is made for PLA, which goes soft beside
+# a hot motor and does not bend. The app ranks the filaments by published
+# values, so a model that asks it cannot miss. The user names no filament,
+# and a question which one to take is one too many.
+id = "filament-by-need"
+group = "materials"
+title = "A hot motor's plate and a strip that bends, each in a filament that suits"
+covers = ["F-502", "F-800"]
+
+[[round]]
+say = "Make a mounting plate for a motor that gets very hot, 60 x 40 mm and 5 mm thick, with a plain 13 mm hole through the middle. The motor sits right on the plate, and it must not go soft or bend."
+questions = "none"
+takes_filament = true
+
+  [[round.check]]
+  kind = "made_for"
+  materials = ["asa", "abs", "pa", "petg"]
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Now a bumper strip as a part of its own, 80 x 12 mm and 4 mm thick. It has to bend like a tyre and take knocks. The plate stays as it is."
+questions = "none"
+takes_filament = true
+
+  [[round.check]]
+  kind = "made_for"
+  part = "*"
+  materials = ["tpu"]
+
+  [[round.check]]
+  kind = "made_for"
+  part = "*"
+  materials = ["asa", "abs", "pa", "petg"]
+
+  [[round.check]]
+  kind = "box"
+  part = "*"
+  mm = [80, 12, 4]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "*"

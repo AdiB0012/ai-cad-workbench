@@ -36,6 +36,9 @@ pub enum Error {
     /// The data of the snap fits' strain limits does not parse, or holds a
     /// value that is not allowed.
     SnapFit { file: String, message: String },
+    /// What the filaments stand does not parse, or holds a value that is not
+    /// allowed (ACW-155).
+    Filament { file: String, message: String },
     /// No standard part of this kind has this size. `known` lists the
     /// sizes there are.
     UnknownSize {
@@ -95,6 +98,7 @@ impl fmt::Display for Error {
                 write!(f, "printability rules {file}: {message}")
             }
             Self::SnapFit { file, message } => write!(f, "snap fit data {file}: {message}"),
+            Self::Filament { file, message } => write!(f, "filament data {file}: {message}"),
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }

@@ -1,0 +1,366 @@
+{
+  "replies": [
+    {
+      "text": "The plate has to stand heat and stay stiff, so I ask which filament suits it.",
+      "calls": [
+        {
+          "tool": "suggest_material",
+          "input": {
+            "needs": [
+              "heat",
+              "stiff"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "ASA suits best: it softens at 100 °C, and the project's PLA at 57 °C. Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 40 x 5 mm mounting plate with a 13 mm hole, in ASA, which softens at 100 °C and not at 57 °C as PLA does",
+            "steps": [
+              "Create the part motor_plate",
+              "Make it for ASA in place of the project's PLA",
+              "A 60 x 40 mm plate, 5 mm thick",
+              "A plain 13 mm hole through the middle"
+            ],
+            "tools": [
+              "create_part",
+              "set_target",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "motor_plate",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "motor_plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "motor_plate",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "middle",
+                "kind": "hole",
+                "part": "motor_plate",
+                "feature": "middle",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "motor_plate"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The part and its filament first, then the plate and its hole.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "motor_plate"
+          }
+        },
+        {
+          "tool": "set_target",
+          "input": {
+            "part": "motor_plate",
+            "material": "asa"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "motor_plate",
+            "id": "outline",
+            "intent": "The outline of the plate the motor sits on",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [
+                    -30.0,
+                    -20.0
+                  ],
+                  "to_mm": [
+                    30.0,
+                    -20.0
+                  ]
+                }
+              },
+              {
+                "id": "right",
+                "line": {
+                  "from_mm": [
+                    30.0,
+                    -20.0
+                  ],
+                  "to_mm": [
+                    30.0,
+                    20.0
+                  ]
+                }
+              },
+              {
+                "id": "back",
+                "line": {
+                  "from_mm": [
+                    30.0,
+                    20.0
+                  ],
+                  "to_mm": [
+                    -30.0,
+                    20.0
+                  ]
+                }
+              },
+              {
+                "id": "left",
+                "line": {
+                  "from_mm": [
+                    -30.0,
+                    20.0
+                  ],
+                  "to_mm": [
+                    -30.0,
+                    -20.0
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "motor_plate",
+            "id": "plate",
+            "intent": "The plate the motor sits on",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "motor_plate",
+            "id": "middle",
+            "intent": "Room for the boss of the motor",
+            "on": {
+              "face": "plate.end"
+            },
+            "kind": "plain",
+            "at": [
+              {
+                "id": "centre",
+                "at_mm": [
+                  0,
+                  0
+                ]
+              }
+            ],
+            "diameter_mm": 13,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate is built and made for ASA. Print it with the chamber closed."
+    },
+    {
+      "text": "The strip has to bend and take knocks, so I ask again.",
+      "calls": [
+        {
+          "tool": "suggest_material",
+          "input": {
+            "needs": [
+              "flexible",
+              "knocks"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "TPU suits it: it bends like rubber, and the others are too stiff. Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A bumper strip, 80 x 12 x 4 mm, as a part of its own in TPU, which bends like rubber",
+            "steps": [
+              "Create the part bumper_strip",
+              "Make it for TPU",
+              "An 80 x 12 mm strip, 4 mm thick"
+            ],
+            "tools": [
+              "create_part",
+              "set_target",
+              "add_sketch",
+              "add_extrude"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "bumper_strip",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "bumper_strip",
+                "axis": "Y",
+                "min_mm": 11.95,
+                "max_mm": 12.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "bumper_strip",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "bumper_strip"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The part, its filament and the strip.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "bumper_strip"
+          }
+        },
+        {
+          "tool": "set_target",
+          "input": {
+            "part": "bumper_strip",
+            "material": "tpu"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bumper_strip",
+            "id": "outline",
+            "intent": "The outline of the strip that takes the knocks",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [
+                    -40.0,
+                    -6.0
+                  ],
+                  "to_mm": [
+                    40.0,
+                    -6.0
+                  ]
+                }
+              },
+              {
+                "id": "right",
+                "line": {
+                  "from_mm": [
+                    40.0,
+                    -6.0
+                  ],
+                  "to_mm": [
+                    40.0,
+                    6.0
+                  ]
+                }
+              },
+              {
+                "id": "back",
+                "line": {
+                  "from_mm": [
+                    40.0,
+                    6.0
+                  ],
+                  "to_mm": [
+                    -40.0,
+                    6.0
+                  ]
+                }
+              },
+              {
+                "id": "left",
+                "line": {
+                  "from_mm": [
+                    -40.0,
+                    6.0
+                  ],
+                  "to_mm": [
+                    -40.0,
+                    -6.0
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bumper_strip",
+            "id": "strip",
+            "intent": "The strip that takes the knocks",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The strip is built and made for TPU. Dry the filament before you print it."
+    }
+  ]
+}

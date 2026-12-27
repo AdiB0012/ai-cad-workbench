@@ -1,0 +1,218 @@
+# What the filaments stand besides the values every material carries
+# (F-502): how stiff they are, how much of a knock they take, how they
+# wear, what the sun does to them and what they ask of the printer. The app
+# ranks the materials by it when the user asks which one suits a part
+# (ACW-155). Heat limit, strength and density come from the material itself.
+#
+# Each table under [filament] is a built-in material. A material the user
+# added takes the one it was copied from, as for its fit tables. A value no
+# maker publishes on the same scale is left out, and the app then says that
+# it is not known.
+#
+# Every group of values cites its sources, keys in [sources].
+
+schema_version = 1
+
+# How the app grades a value: good, fair or poor. Only the limits of heat
+# have a source: nobody publishes when a filament counts as strong or as
+# stiff. The others each stand in the gap between two groups of filaments,
+# so the spread of a datasheet's value moves none of them over it.
+
+# Where a filament softens, in °C, when the user names no temperature. Good
+# stands an RC motor at its hottest: 170 °F, 77 °C, above which its magnets
+# suffer. Fair stands a parked car in the sun, whose dashboard reaches
+# 157 °F, 70 °C. For a temperature the user names, fair stands that one, and
+# good stands margin_c more: at its heat limit a loaded bar already bends.
+[limits.heat]
+good_c = 77.0
+fair_c = 70.0
+margin_c = 10.0
+cite = ["rc-car-action", "asu-parked-cars"]
+
+# Charpy impact strength of bars without a notch, along the layers.
+[limits.knocks]
+good_kj_per_m2 = 50.0
+fair_kj_per_m2 = 30.0
+
+# Tensile strength across the layers, where a printed part breaks first.
+[limits.load]
+good_mpa = 40.0
+fair_mpa = 25.0
+
+# Modulus of a bar along the layers.
+[limits.stiff]
+good_mpa = 2250.0
+fair_mpa = 1000.0
+
+# The same modulus: at most this for a part that has to flex.
+[limits.flexible]
+good_mpa = 100.0
+fair_mpa = 500.0
+
+# At most this density.
+[limits.light]
+good_g_per_cm3 = 1.17
+fair_g_per_cm3 = 1.3
+
+# The filaments. Stiffness is the bending modulus and impact the Charpy
+# impact strength of printed test bars (ISO 178, ISO 179), both along the
+# layers.
+#
+# Rubbing goes by Polymaker's comparison: excellent and very good count as
+# good, good and moderate as fair, low as poor.
+
+[filament.pla]
+stiffness = { mpa = 2750.0, cite = ["bambu-pla-basic"] }
+impact = { kj_per_m2 = 26.6, cite = ["bambu-pla-basic"] }
+rubbing = { grade = "poor", cite = ["polymaker-wear"] }
+# "Degrades under UV light."
+sun = { grade = "poor", cite = ["prusa-pla"] }
+printing = { closed_chamber = false, dry = false, nozzle = "any", min_nozzle_mm = 0.2, cite = ["bambu-guide", "bambu-drying"] }
+
+[filament.petg]
+stiffness = { mpa = 1950.0, cite = ["bambu-petg-basic"] }
+impact = { kj_per_m2 = 34.2, cite = ["bambu-petg-basic"] }
+rubbing = { grade = "fair", cite = ["polymaker-wear"] }
+# "UV resistant to some degree, but prolonged exposure can cause it to
+# degrade", and less so than ASA. Bambu Lab sells it for outdoor use.
+sun = { grade = "fair", cite = ["matterhackers-outdoor", "bambu-petg-basic"] }
+printing = { closed_chamber = false, dry = true, nozzle = "any", min_nozzle_mm = 0.2, cite = ["bambu-guide", "bambu-drying"] }
+
+[filament.asa]
+stiffness = { mpa = 1920.0, cite = ["bambu-asa"] }
+impact = { kj_per_m2 = 41.0, cite = ["bambu-asa"] }
+# Polymaker's comparison leaves ASA out. Prusa names wear resistance among
+# its strengths but does not set it beside nylon or TPU, so it counts as
+# fair, like ABS, which it succeeds.
+rubbing = { grade = "fair", cite = ["prusa-asa"] }
+sun = { grade = "good", cite = ["bambu-asa", "prusa-asa"] }
+printing = { closed_chamber = true, dry = true, nozzle = "any", min_nozzle_mm = 0.2, cite = ["bambu-guide", "bambu-abs-asa-guide"] }
+
+[filament.abs]
+stiffness = { mpa = 1880.0, cite = ["bambu-abs"] }
+impact = { kj_per_m2 = 39.3, cite = ["bambu-abs"] }
+rubbing = { grade = "fair", cite = ["polymaker-wear"] }
+# "Lacks UV resistance (unlike ASA)": it yellows and turns brittle outdoors.
+sun = { grade = "poor", cite = ["prusa-abs"] }
+printing = { closed_chamber = true, dry = true, nozzle = "any", min_nozzle_mm = 0.2, cite = ["bambu-guide", "bambu-abs-asa-guide"] }
+
+# Polymaker tests dry bars and bars that took up water. A part in use lies
+# between the two, so its stiffness and strength count one grade lower than
+# those of the dry bars where the wet bars do worse. The datasheet gives no
+# impact strength for bars without a notch, so knocks are not known.
+[filament.pa]
+stiffness = { mpa = 2510.0, wet_mpa = 636.0, cite = ["polymaker-copa"] }
+wet_strength = { tensile_z_mpa = 13.7, cite = ["polymaker-copa"] }
+rubbing = { grade = "good", cite = ["polymaker-wear"] }
+# "UV resistant to some degree, but prolonged exposure can cause it to
+# degrade."
+sun = { grade = "fair", cite = ["matterhackers-outdoor"] }
+printing = { closed_chamber = true, dry = true, nozzle = "hard_advised", cite = ["polymaker-copa"] }
+
+# Bambu Lab optimised it to keep its properties when wet, and gives no
+# values for wet bars. No maker says how it stands the sun.
+[filament.pa-cf]
+stiffness = { mpa = 4230.0, cite = ["bambu-paht-cf"] }
+impact = { kj_per_m2 = 57.5, cite = ["bambu-paht-cf"] }
+rubbing = { grade = "good", cite = ["polymaker-wear"] }
+printing = { closed_chamber = true, dry = true, nozzle = "hard_needed", min_nozzle_mm = 0.4, cite = ["bambu-guide", "bambu-paht-cf-guide"] }
+
+# The datasheet gives no bending modulus: the value is its Young's modulus
+# (ISO 527).
+[filament.tpu]
+stiffness = { mpa = 9.8, cite = ["bambu-tpu"] }
+impact = { kj_per_m2 = 123.2, cite = ["bambu-tpu"] }
+rubbing = { grade = "good", cite = ["polymaker-wear"] }
+# "Not known for its UV resistance."
+sun = { grade = "poor", cite = ["matterhackers-outdoor"] }
+printing = { closed_chamber = false, dry = true, nozzle = "any", min_nozzle_mm = 0.4, cite = ["bambu-guide", "bambu-tpu", "bambu-drying"] }
+
+[sources.rc-car-action]
+title = "Tech Center: How Hot is Too Hot? (RC Car Action)"
+url = "https://www.rccaraction.com/?p=284361"
+checked = "2026-12-27"
+
+[sources.asu-parked-cars]
+title = "Study: Hot cars can hit deadly temperatures in as little as one hour (ASU News)"
+url = "https://news.asu.edu/20180516-discoveries-asu-study-hot-cars-can-hit-deadly-temperatures-within-one-hour"
+checked = "2026-12-27"
+
+[sources.bambu-guide]
+title = "Filament guide: printer, nozzle and AMS compatibility (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/general/filament-guide-material-table"
+checked = "2026-12-27"
+
+[sources.bambu-drying]
+title = "Filament Drying Recommendations, section When to Dry (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/filament/dry-filament"
+checked = "2026-12-27"
+
+[sources.bambu-abs-asa-guide]
+title = "ABS / ASA / PC Usage Guide (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament/abs_asa_pc"
+checked = "2026-12-27"
+
+[sources.bambu-paht-cf-guide]
+title = "ASA CF / PAHT CF Usage Guide (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament/asacf_pahtcf"
+checked = "2026-12-27"
+
+[sources.bambu-pla-basic]
+title = "Bambu PLA Basic Technical Data Sheet V3.0 (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_pla_basic_technical_data_sheet.pdf"
+checked = "2026-12-27"
+
+[sources.bambu-petg-basic]
+title = "Bambu PETG Basic Technical Data Sheet V3.0 (Bambu Lab Store)"
+url = "https://store.bblcdn.com/s7/default/696ec1d873084d049c735f3defc4610c/Bambu_PETG_Basic_Technical_Data_Sheet.pdf"
+checked = "2026-12-27"
+
+[sources.bambu-asa]
+title = "Bambu ASA Technical Data Sheet V3.0 (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/6eaf4c432d1d4014a1975e55a55ed00b.pdf"
+checked = "2026-12-27"
+
+[sources.bambu-abs]
+title = "Bambu ABS Technical Data Sheet V3.0 (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_abs_technical_data_sheet_v3.pdf"
+checked = "2026-12-27"
+
+[sources.bambu-paht-cf]
+title = "Bambu PAHT-CF Technical Data Sheet V3.0 (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/asacf-pahtcf/65f1b18a6d6142d794a1a6a00f1496ef.pdf"
+checked = "2026-12-27"
+
+[sources.bambu-tpu]
+title = "Bambu TPU 95A HF Technical Data Sheet (Bambu Lab Store)"
+url = "https://store.bblcdn.com/58df32731eab4c90a7dac9b12e13ba88.pdf"
+checked = "2026-12-27"
+
+[sources.polymaker-copa]
+title = "PolyMide CoPA Technical Data Sheet (Polymaker Wiki)"
+url = "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/nylon/polymide-tm-copa"
+checked = "2026-12-27"
+
+[sources.polymaker-wear]
+title = "Wear Resistant 3D Printing Materials, section Wear Resistance Comparison (Polymaker Wiki)"
+url = "https://wiki.polymaker.com/the-basics/fun-3d-printing-facts/wear-resistant-3d-printing-materials"
+checked = "2026-12-27"
+
+[sources.prusa-pla]
+title = "PLA (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/pla_2062"
+checked = "2026-12-27"
+
+[sources.prusa-asa]
+title = "ASA (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/asa_1809"
+checked = "2026-12-27"
+
+[sources.prusa-abs]
+title = "ABS (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/abs_2058"
+checked = "2026-12-27"
+
+[sources.matterhackers-outdoor]
+title = "The Best 3D Printing Filament for Outdoor Use (MatterHackers)"
+url = "https://matterhackers.com/articles/the-best-3d-printing-filament-for-outdoor-use"
+checked = "2026-12-27"
