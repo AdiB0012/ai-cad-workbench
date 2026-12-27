@@ -38,6 +38,9 @@ export const REFUSED = [
   'not_empty',
   // The assistant.
   'no_model',
+  // F-310: a program from outside left, or none can connect.
+  'program_left',
+  'clients_off',
   'model_invalid',
   'local_only',
   'turn_running',

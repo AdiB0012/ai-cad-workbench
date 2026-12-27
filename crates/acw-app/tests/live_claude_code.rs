@@ -1,9 +1,11 @@
 //! Claude on the user's plan builds a part (F-313, F-310, AD-23): the whole
 //! app, with the installed Claude Code calling the app's tools over the
 //! app's MCP server, the real geometry worker, the plan card, Verify and
-//! Accept. Both checks need Claude Code on this computer and the worker's
-//! Python in `ACW_PYTHON` (tests/rebuild.rs says how to get it), so they
-//! are ignored in the normal run:
+//! Accept. And the other way round (AD-26): the user's own Claude Code
+//! connects to the app and designs the part there. The checks need Claude
+//! Code on this computer and the worker's Python in `ACW_PYTHON`
+//! (tests/rebuild.rs says how to get it), so they are ignored in the normal
+//! run:
 //!
 //! ```text
 //! ACW_PYTHON=$PWD/target/python-runtime/python/bin/python3 \
@@ -14,6 +16,8 @@
 //!   Anthropic's Messages API on this computer plays the model from a
 //!   script. It shows that the installed Claude Code still works with the
 //!   app as the adapter expects, such as after an update.
+//! - `..._drives_the_app_...` needs no account either: the same stand-in
+//!   plays the model of the user's own Claude Code.
 //! - `..._on_the_plan` needs a Claude Code that is signed in, and counts
 //!   against the plan's limits. `ACW_LIVE_CLAUDE_CODE_MODEL` picks the
 //!   model.
@@ -35,6 +39,7 @@ use acw_app::commands::Bench;
 use acw_app::geometry::{WorkerGeometry, worker_spec};
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
+use acw_gateway::Provider;
 use acw_gateway::claude_code::{self, ClaudeCode};
 use acw_net::Net;
 use acw_store::layout;
@@ -66,15 +71,26 @@ struct Run {
 /// environment, such as for a stand-in of the API.
 fn start(dir: &Path, model: &str, env: &[(&str, &str)]) -> Run {
     let program = claude_code::find().expect("Claude Code is not on this computer");
-    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let net = Arc::new(Net::new(false, || "2026-12-22T00:00:00Z".to_string()).unwrap());
     let workdir = dir.join("claude-code");
     let mut adapter = ClaudeCode::new(Arc::clone(&net), program, workdir.clone(), model);
     for (name, value) in env {
         adapter = adapter.with_env(name, value);
     }
+    start_on(dir, Some(Arc::new(adapter)), net, workdir)
+}
+
+/// The app with `provider` as its model, if any, the real geometry worker
+/// and a new project in `dir`.
+fn start_on(
+    dir: &Path,
+    provider: Option<Arc<dyn Provider>>,
+    net: Arc<Net>,
+    workdir: PathBuf,
+) -> Run {
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let mut shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
-    shell.provider = Some(Arc::new(adapter));
+    shell.provider = provider;
     let app = acw_app::builder(mock_builder(), shell)
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -92,13 +108,14 @@ fn start(dir: &Path, model: &str, env: &[(&str, &str)]) -> Run {
         spec.call_limit = Duration::from_secs(180);
         Arc::new(Supervisor::new([spec]))
     };
-    app.state::<Bench>()
-        .set_geometry(Arc::new(move |project: &Path| {
-            Box::new(
-                WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
-                    .with_meshes(&layout::mesh_dir(project)),
-            )
-        }));
+    let bench = app.state::<Bench>();
+    bench.start_net(app.handle(), Some(dir.join("config")));
+    bench.set_geometry(Arc::new(move |project: &Path| {
+        Box::new(
+            WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
+                .with_meshes(&layout::mesh_dir(project)),
+        )
+    }));
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
@@ -136,6 +153,18 @@ impl Run {
             invoke_key: INVOKE_KEY.to_string(),
         };
         get_ipc_response(&self.window, request).map(|body| body.deserialize().unwrap())
+    }
+
+    /// The next chat slice that waits for the user for `what`.
+    fn waits_for(&self, what: &str) -> Value {
+        let started = Instant::now();
+        loop {
+            let left = TURN.saturating_sub(started.elapsed());
+            let chat = self.chats.recv_timeout(left).unwrap();
+            if chat["waiting"] == what {
+                return chat;
+            }
+        }
     }
 
     /// Runs `cmd` with `args`, which starts a turn, and waits until the
@@ -299,11 +328,18 @@ fn answer(mut stream: TcpStream, script: &[Vec<Value>], kept: &Mutex<Vec<Value>>
         return;
     }
     let request: Value = serde_json::from_slice(&body).unwrap();
-    let (number, step) = {
+    let offers = request["tools"]
+        .as_array()
+        .is_some_and(|tools| !tools.is_empty());
+    let (number, step) = if offers {
         let mut kept = kept.lock().unwrap();
         kept.push(request);
         let step = script.get(kept.len() - 1).cloned().unwrap_or_default();
         (kept.len(), step)
+    } else {
+        // A session of Claude Code's own asks for small things beside its
+        // work, such as a title.
+        (0, vec![says("A title")])
     };
     let calls = step.iter().any(|block| block["type"] == "tool_use");
     let mut events = vec![json!({ "type": "message_start", "message": {
@@ -385,11 +421,16 @@ fn offers_the_tools_of(phase: acw_agent::Phase, request: &Value) {
     }
 }
 
-#[test]
-#[ignore = "live: needs Claude Code on this computer and ACW_PYTHON"]
-fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
-    use acw_agent::Phase;
+/// A plate with a hole: its plan, and the inputs of the calls that build it.
+struct Plate {
+    plan: Value,
+    outline: Value,
+    base: Value,
+    circle: Value,
+    hole: Value,
+}
 
+fn plate() -> Plate {
     let line = |id: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": id, "line": { "from_mm": a, "to_mm": b } });
     let plan = json!({
         "summary": "A plate with a hole",
@@ -412,6 +453,147 @@ fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
         "entities": [{ "id": "c", "circle": { "centre_mm": [30, 20], "d_mm": 5 } }] });
     let hole = json!({ "part": "plate", "id": "hole", "intent": "The hole", "profile": "circle",
         "distance_mm": 3, "direction": "reverse", "operation": "cut" });
+    Plate {
+        plan,
+        outline,
+        base,
+        circle,
+        hole,
+    }
+}
+
+/// The user's own Claude Code connects to the app's MCP server over HTTP
+/// and designs a part to Verify (F-310, AC-10). Its session has nothing of
+/// this computer's user: no settings, no account and no key.
+#[test]
+#[ignore = "live: needs Claude Code on this computer and ACW_PYTHON"]
+fn claude_code_drives_the_app_on_a_stand_in_for_the_api() {
+    let Plate {
+        plan,
+        outline,
+        base,
+        circle,
+        hole,
+    } = plate();
+    let part = json!({ "part": "plate" });
+    let step = |id: &str, tool: &str, input: Value| json!({ "type": "tool_use", "id": id, "name": format!("mcp__ai-cad-workbench__{tool}"), "input": input });
+    let finish = |message: &str| json!({ "message": message });
+    let api = Api::start(vec![
+        vec![step(
+            "toolu_1",
+            "start_work",
+            json!({ "task": "A plate with a hole" }),
+        )],
+        vec![step("toolu_2", "submit_plan", plan)],
+        // Several calls in one step: Claude Code makes them one by one or
+        // at once, and the app takes one at a time.
+        vec![step("toolu_3", "create_part", part)],
+        vec![step("toolu_4", "add_sketch", outline)],
+        vec![step("toolu_5", "add_extrude", base)],
+        vec![step("toolu_6", "add_sketch", circle)],
+        vec![step("toolu_7", "add_extrude", hole)],
+        vec![step("toolu_8", "finish_work", finish("It is built."))],
+        vec![step("toolu_9", "finish_work", finish("It looks right."))],
+        vec![says("The plate stands in the app.")],
+    ]);
+    let dir = tempfile::TempDir::new().unwrap();
+    let net = Arc::new(Net::new(false, || "2026-12-27T00:00:00Z".to_string()).unwrap());
+    let run = start_on(dir.path(), None, net, dir.path().join("unused"));
+    run.invoke("clients_set_on", json!({ "on": true })).unwrap();
+    let way = run.invoke("clients_way", json!({})).unwrap();
+    let bearer = format!("Bearer {}", way["token"].as_str().unwrap());
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let config = home.join("mcp.json");
+    let servers = json!({ "mcpServers": { "ai-cad-workbench": {
+        "type": "http", "url": way["address"], "headers": { "Authorization": bearer } } } });
+    std::fs::write(&config, servers.to_string()).unwrap();
+
+    let program = claude_code::find().expect("Claude Code is not on this computer");
+    let kept = ["PATH", "SystemRoot", "TEMP", "TMP"];
+    let claude = std::process::Command::new(program)
+        .env_clear()
+        .envs(
+            kept.iter()
+                .filter_map(|name| Some((name, std::env::var_os(name)?))),
+        )
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("CLAUDE_CONFIG_DIR", home.join("claude"))
+        .env(
+            "ANTHROPIC_BASE_URL",
+            format!("http://127.0.0.1:{}", api.port),
+        )
+        .env("ANTHROPIC_API_KEY", "stand-in")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .args(["-p", "Make a plate with a hole in AI CAD Workbench."])
+        .args(["--strict-mcp-config", "--mcp-config"])
+        .arg(&config)
+        .args(["--allowedTools", "mcp__ai-cad-workbench"])
+        .current_dir(&home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let planned = run.waits_for("approval");
+    assert_eq!(planned["program"], "Claude Code");
+    let plan = planned["plans"][0]["reply"].clone();
+    run.invoke("chat_approve", json!({ "plan": plan, "edited": null }))
+        .unwrap();
+    let built = run.waits_for("review");
+    show(&built);
+    let passed = |id: &str| (id.to_string(), "passed".to_string());
+    assert_eq!(checks(&built), [passed("thick"), passed("hole")]);
+    run.invoke("chat_accept", json!({ "label": "The plate" }))
+        .unwrap();
+    let ended = claude.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stdout);
+    let trouble = String::from_utf8_lossy(&ended.stderr);
+    assert!(
+        said.contains("The plate stands in the app."),
+        "{said} {trouble}"
+    );
+
+    let requests = api.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 10, "one request for each step");
+    // The model reads how to work here from the server. Claude Code holds
+    // most tools back for a search, but not the ones to begin and end with.
+    let first = requests[0].to_string();
+    assert!(first.contains("Call start_work with what the user asked for"));
+    let offered = by_name(requests[0]["tools"].as_array().unwrap().iter().cloned());
+    for tool in acw_agent::driven::AT_ONCE {
+        let name = format!("mcp__ai-cad-workbench__{tool}");
+        assert!(offered.contains_key(&name), "{tool}: {:?}", offered.keys());
+    }
+    for tool in ["submit_plan", "add_hole"] {
+        assert!(
+            first.contains(&format!("mcp__ai-cad-workbench__{tool}")),
+            "{tool}"
+        );
+    }
+    assert!(!first.contains("start_print"));
+    // What it built comes back as pictures, for its own model to look at.
+    assert!(requests[8].to_string().contains("\"type\":\"image\""));
+    assert!(
+        requests[9]
+            .to_string()
+            .contains("The user accepted the change")
+    );
+}
+
+#[test]
+#[ignore = "live: needs Claude Code on this computer and ACW_PYTHON"]
+fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
+    use acw_agent::Phase;
+
+    let Plate {
+        plan,
+        outline,
+        base,
+        circle,
+        hole,
+    } = plate();
     let questions =
         json!({ "questions": [{ "question": "How thick is the plate?", "default": "3 mm" }] });
     let api = Api::start(vec![
@@ -438,6 +620,8 @@ fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
             calls("toolu_9", "add_extrude", hole),
         ],
         vec![says("The plate is built.")],
+        // It looks at the pictures of what it built (F-206).
+        vec![says("It looks right.")],
     ]);
     let dir = tempfile::TempDir::new().unwrap();
     let address = format!("http://127.0.0.1:{}", api.port);
@@ -459,12 +643,13 @@ fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
     assert_eq!(checks(&built), [passed("thick"), passed("hole")]);
 
     let requests = api.requests.lock().unwrap().clone();
-    assert_eq!(requests.len(), 7, "one request for each step");
+    assert_eq!(requests.len(), 8, "one request for each step");
     // Each phase offers its own tools and nothing else.
     for (request, phase) in requests.iter().zip([
         Phase::Clarify,
         Phase::Clarify,
         Phase::Plan,
+        Phase::Act,
         Phase::Act,
         Phase::Act,
         Phase::Act,
@@ -498,5 +683,5 @@ fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
     assert_eq!(results(&requests[5]), [("toolu_7".to_string(), true)]);
     assert_eq!(results(&requests[6]), [ok("toolu_8"), ok("toolu_9")]);
     // The guard's log has each request of the model.
-    assert_eq!(run.net.log().connections.len(), 7);
+    assert_eq!(run.net.log().connections.len(), 8);
 }

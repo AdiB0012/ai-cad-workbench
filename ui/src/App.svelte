@@ -55,6 +55,7 @@
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
+  import { registerProgramActions } from './lib/programs';
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
   import { registerReferenceActions } from './lib/reference-actions';
@@ -76,6 +77,7 @@
   const menu = new EditMenu();
   registerShellActions(actions, view);
   registerProjectActions(actions, coreState);
+  registerProgramActions(actions, coreState, view);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
   registerRename(actions, coreState, view);

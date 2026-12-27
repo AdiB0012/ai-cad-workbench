@@ -95,10 +95,8 @@ impl Tools {
         match at {
             Some(at) => {
                 let (_, result) = self.results.remove(at);
-                call.answer(Answer {
-                    content: result.content,
-                    is_error: result.is_error,
-                });
+                // Claude Code that no longer waits needs no answer.
+                let _ = call.answer(Answer::text(result.content, result.is_error));
             }
             None => self.waiting.push(call),
         }
@@ -413,6 +411,8 @@ fn offered(tools: &[ToolDef]) -> Vec<acw_mcp::Tool> {
                 name: tool.name.clone(),
                 description: sent["description"].as_str().unwrap_or_default().to_string(),
                 input_schema: sent["input_schema"].take(),
+                // The adapter turns the search off (`ENABLE_TOOL_SEARCH`).
+                at_once: false,
             }
         })
         .collect()
