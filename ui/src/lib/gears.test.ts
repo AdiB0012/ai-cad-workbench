@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockGearMesh } from './core/mock-gears';
-import { mockGist } from './core/mock-gist';
+import { mockBought, mockGist } from './core/mock-gist';
 import { MOCK_MODELED } from './core/mock-lifecycle';
+import { noShopping } from './core/mock-shopping';
 import MENU_TOOLS from './core/mock-tools.json';
-import type { FeatureView, MenuTool, PartView } from './core/types';
+import type { FeatureView, MenuTool, PartView, ShoppingRow } from './core/types';
 import { firstPair, freePairName, gearsOf, pairCall, pairSizes, type PairTyped } from './gears';
 import { gistText } from './gist';
 import { setLocale } from './i18n/index.svelte';
 import { holds } from './menu/schema';
+import { groupsOf, rowName } from './shopping';
 
 afterEach(() => setLocale('en'));
 
@@ -57,6 +59,16 @@ describe('the gears of a project (F-410)', () => {
     expect(freePairName([])).toBe('drive');
     expect(freePairName([{ name: 'drive_shaft' }])).toBe('drive_2');
     expect(freePairName([{ name: 'drive_centre' }, { name: 'drive_2_centre' }])).toBe('drive_3');
+  });
+});
+
+describe('a bought gear on the shopping list', () => {
+  it('stands with the motor it goes on, not with the screws', () => {
+    const [bought] = mockBought([MOUNT, SPUR], [], [], {});
+    const row = { ...bought!, price: null } as unknown as ShoppingRow;
+    const groups = groupsOf({ ...noShopping(), bought: [row] });
+    expect(groups.map(({ title, rows }) => [title, rows.map(rowName)])).toEqual([['shopping.group.components', ['Gear 48P 20T 3.17 mm']]]);
+    expect(mockBought([SPUR], [], [], {})).toEqual([]);
   });
 });
 

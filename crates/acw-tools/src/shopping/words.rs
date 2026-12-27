@@ -65,7 +65,7 @@ pub struct Words {
     /// `{parts}`.
     pub passing: &'static str,
     /// By kind or style, for `{size}`.
-    names: [(&'static str, &'static str); 8],
+    names: [(&'static str, &'static str); 9],
     /// For the `{screw}`.
     open_length: &'static str,
 }
@@ -111,6 +111,7 @@ static EN: Words = Words {
         ("heat_insert", "{size} heat insert"),
         ("bearing", "{size} bearing"),
         ("shaft", "Ø{size} shaft"),
+        ("gear", "Gear {size}"),
     ],
     open_length: "{screw}, length not chosen",
 };
@@ -157,6 +158,7 @@ static DE: Words = Words {
         ("heat_insert", "Einschmelzmutter {size}"),
         ("bearing", "Kugellager {size}"),
         ("shaft", "Welle Ø{size}"),
+        ("gear", "Zahnrad {size}"),
     ],
     open_length: "{screw}, Länge nicht gewählt",
 };
