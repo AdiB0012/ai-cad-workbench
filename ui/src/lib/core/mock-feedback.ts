@@ -7,6 +7,7 @@
 import {
   calibrationOf,
   fitSource,
+  knows,
   mockPoints,
   sameTable,
   shrinkAt,
@@ -306,6 +307,13 @@ function tableChange(
   }
   if (values.length === 0) {
     return { why: `the fit table stays as it is. ${leaves.map(({ feature, why }) => `${feature}: ${why}`).join('; ')}` };
+  }
+  // Before the steel pin was tried, the hole shrink rests on the room the peg moves in.
+  if (table.calibrated && !knows(table, 'hole_shrink') && knows(table, 'sliding')) {
+    const now_mm = Math.min(defaultOf(target)?.hole_shrink_mm ?? Infinity, table.sliding_mm);
+    if (now_mm !== table.hole_shrink_mm) values.push({ value: 'hole_shrink', was_mm: table.hole_shrink_mm, now_mm });
+    table.hole_shrink_mm = now_mm;
+    table.not_measured.hole_shrink = now_mm === table.sliding_mm ? 'peg_room' : 'default';
   }
   const same = (p: PartView) => {
     const pinned = tableOf(p.made_for, pins, defaultOf);

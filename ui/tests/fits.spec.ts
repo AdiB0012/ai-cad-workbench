@@ -182,7 +182,8 @@ test('a calibration without the steel pin says which features wait for it, and t
   await answer('6 mm steel pin', '0.10', 'Wobbles');
   await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
   await settings(page).getByRole('button', { name: 'Close settings' }).click();
-  await expect(note).toContainText('Your calibration is ready to use.');
+  await expect(note).toContainText('Different calibration');
+  await expect(note).toContainText('You can move to the one in Settings.');
   await note.getByRole('button', { name: 'Use calibrated fits' }).click();
   await expect(note).toHaveCount(0);
   expect(errors).toEqual([]);

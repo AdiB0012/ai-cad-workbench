@@ -78,16 +78,20 @@ const CORRECTED = 'corrected:';
 const ESTIMATED = 'estimated:';
 
 const corrected = (flag: FitFlag) => flag.fit_source.startsWith(CORRECTED);
+/** The part's own calibration has not measured a value yet, and neither has the one in Settings. */
+const waits = (flag: FitFlag) => flag.open.length > 0 && flag.ready.length === 0;
+/** The part is on a calibration, and Settings holds another one, such as the same with the steel pin's row. */
+const other = (flag: FitFlag) => flag.calibrated || (flag.open.length > 0 && flag.ready.length > 0);
 
 /**
  * The row's label: default fits, a calibration that has not measured a value
- * yet, or another calibration than the one in Settings. A calibration holds no date, so the row never says which of
- * the two is newer.
+ * yet, or another calibration than the one in Settings. A calibration holds
+ * no date, so the row never says which of the two is newer.
  */
 export function fitsLabel(flag: FitFlag): string {
   if (corrected(flag)) return t('fits.label.corrected');
-  if (flag.open.length > 0) return t('fits.label.open');
-  return t(flag.calibrated ? 'fits.label.other' : 'fits.label.default');
+  if (waits(flag)) return t('fits.label.open');
+  return t(other(flag) ? 'fits.label.other' : 'fits.label.default');
 }
 
 /**
@@ -118,16 +122,16 @@ export function openCalibrationOf({ fit_source, open }: Pick<FitFlag, 'fit_sourc
  */
 export function fitsDetail(flag: FitFlag, part: PartView | undefined, madeFor: MadeFor | null): string {
   const { text, one } = what(flag, part);
-  const [several, single]: [MessageKey, MessageKey] = flag.calibrated
+  const [several, single]: [MessageKey, MessageKey] = other(flag)
     ? ['fits.detail.other', 'fits.detail.otherOne']
     : corrected(flag)
       ? ['fits.detail.corrected', 'fits.detail.correctedOne']
-      : flag.open.length > 0
+      : waits(flag)
         ? ['fits.detail.open', 'fits.detail.openOne']
         : ['fits.detail.default', 'fits.detail.defaultOne'];
   const first = one ? single : several;
   const then: Record<ReturnType<typeof fitsStep>, MessageKey> = {
-    apply: flag.ready_corrected ? 'fits.detail.readyCorrected' : flag.calibrated ? 'fits.detail.move' : 'fits.detail.ready',
+    apply: flag.ready_corrected ? 'fits.detail.readyCorrected' : other(flag) ? 'fits.detail.move' : 'fits.detail.ready',
     target: 'fits.detail.target',
     rest: `fits.detail.rest.${openCalibrationOf(flag)?.piece ?? 'steel'}`,
     coupon: corrected(flag) ? 'fits.detail.calibrateRest' : 'fits.detail.calibrate',

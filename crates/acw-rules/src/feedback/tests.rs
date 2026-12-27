@@ -1,4 +1,5 @@
 use super::*;
+use crate::fit::StandIn;
 use crate::hole::hole;
 use crate::joint::{DovetailEnd, PinEnd, PinKind, dovetail, pin};
 use crate::split::{End, Layout, Shape, split};
@@ -409,4 +410,55 @@ fn a_slip_in_a_measure_names_its_feature() {
         err.starts_with("inserts: a measured size of 40 mm"),
         "{err}"
     );
+}
+
+/// ACW-230: without the steel pin the hole shrink is the room the peg moves
+/// in, so it follows what a print says of that room.
+#[test]
+fn an_estimated_hole_shrink_follows_the_corrected_sliding_clearance() {
+    let default = pla();
+    let peg_only = FitTable {
+        calibration: Calibration::Calibrated,
+        press_mm: 0.025,
+        sliding_mm: 0.1,
+        loose_mm: 0.4,
+        hole_shrink_mm: 0.1,
+        not_measured: [(FitValue::HoleShrink, StandIn::PegRoom)].into(),
+        ..pla()
+    };
+    let moved = |table: &FitTable, verdict| {
+        let hinge = report("hinge", on_pin(Sliding, table), verdict);
+        let mut next = correct_table(table, &[hinge]).unwrap();
+        next.estimate_hole_shrink(&default);
+        next
+    };
+    for (verdict, room) in [(TooLoose, 0.05), (TooTight, 0.15)] {
+        let next = moved(&peg_only, verdict);
+        assert_eq!(next.table.sliding_mm, room);
+        assert_eq!(next.table.hole_shrink_mm, room);
+        assert_eq!(next.values, [FitValue::Sliding, FitValue::HoleShrink]);
+        assert_eq!(next.table.not_measured, peg_only.not_measured);
+    }
+    // More room than the default loses: the default stands in.
+    let wide = FitTable {
+        sliding_mm: 0.18,
+        hole_shrink_mm: 0.18,
+        ..peg_only.clone()
+    };
+    let next = moved(&wide, TooTight);
+    assert_eq!(next.table.hole_shrink_mm, default.hole_shrink_mm);
+    assert_eq!(
+        next.table.not_measured.get(&FitValue::HoleShrink),
+        Some(&StandIn::Default)
+    );
+    // A measured shrink stays, and so does a default table's.
+    let measured = FitTable {
+        not_measured: Default::default(),
+        ..peg_only
+    };
+    for table in [measured, pla()] {
+        let next = moved(&table, TooTight);
+        assert_eq!(next.table.hole_shrink_mm, table.hole_shrink_mm);
+        assert_eq!(next.values, [FitValue::Sliding]);
+    }
 }

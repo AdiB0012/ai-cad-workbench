@@ -23,7 +23,7 @@ use acw_core::rebuild::{Build, part_build};
 use acw_core::{ChangeSet, Intent, ProjectState};
 use acw_print::{Catalog, Target};
 use acw_rules::feedback::{Reported, TableCorrection, Verdict, correct_table};
-use acw_rules::fit::FitTable;
+use acw_rules::fit::{self, FitTable};
 use serde_json::{Map, Value};
 
 use crate::add::fit_warning;
@@ -583,13 +583,21 @@ fn table_change(
         .calibration_for(target)
         .is_some_and(|kept| kept != base)
     {
-        return Err(
-            "the library holds another fit table for this printer and material: move the \
-             project to it first, then print again"
-                .into(),
-        );
+        let what = "the library holds another fit table for this printer and material";
+        let then = if catalog.other_calibration(target).is_some() {
+            ": move the project to it first, then print again"
+        } else {
+            ", which has measured less than the one the project uses: enter the rest of the \
+             fit-test coupon first (Settings, Printers and calibration)"
+        };
+        return Err(format!("{what}{then}"));
     }
     let mut correction = correct_table(base, reports).map_err(|e| e.to_string())?;
+    if let Some(default) = fit::default_table(target.printer.fit_key(), target.material.fit_key())
+        .map_err(|e| e.to_string())?
+    {
+        correction.estimate_hole_shrink(&default);
+    }
     // An imported printer builds with a built-in one's default table; a
     // table corrected on it is its own (F-500).
     correction.table.printer.clone_from(&target.printer.id);

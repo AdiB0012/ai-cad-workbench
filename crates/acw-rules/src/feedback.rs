@@ -289,6 +289,19 @@ impl TableCorrection {
         self.corrects.len() > 1 && self.leaves.is_empty()
     }
 
+    /// Until the steel pin is tried, the hole shrink rests on the room the
+    /// printed peg moves in ([`crate::fit::StandIn::PegRoom`]), so it
+    /// follows a sliding clearance the print corrected. `default` is the
+    /// default table of the printer and material.
+    pub fn estimate_hole_shrink(&mut self, default: &FitTable) {
+        let was = self.table.hole_shrink_mm;
+        self.table.estimate_hole_shrink(default);
+        // The last in the table's order.
+        if self.table.hole_shrink_mm != was {
+            self.values.push(FitValue::HoleShrink);
+        }
+    }
+
     fn leave(&mut self, wrong: &[&Reported], why: String) {
         let left = wrong.iter().map(|r| (r.feature.clone(), why.clone()));
         self.leaves.extend(left);

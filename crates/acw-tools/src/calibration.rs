@@ -25,7 +25,7 @@ use acw_rules::fit::FitTable;
 
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
-use crate::target::{imported_printer, in_use, pinned};
+use crate::target::{imported_printer, in_use, pinned, source_of};
 use crate::tools::apply_calibration::{
     ApplyCalibrationInput, CalibrationMeasure, MovedTarget, SizeMeasure,
 };
@@ -146,7 +146,7 @@ pub fn apply_calibration(
     let mut moving = movable(model, catalog);
     if let Some(named) = &input.targets {
         if let Some(name) = named.iter().find(|n| moving.iter().all(|m| m.name != **n)) {
-            return Err(stays(model, name));
+            return Err(stays(model, name, catalog));
         }
         moving.retain(|m| named.contains(&m.name));
     }
@@ -171,8 +171,8 @@ pub fn apply_calibration(
         .map(|m| MovedTarget {
             target: m.name.clone(),
             made_for: m.target.made_for(),
-            was: m.target.fit_table.fit_source(),
-            fit_source: m.table.fit_source(),
+            was: source_of(model, &m.name, &m.target.fit_table),
+            fit_source: source_of(&moved.after, &m.name, m.table),
         })
         .collect();
     let mut outcome = Outcome::measured(&CalibrationMeasure {
@@ -188,7 +188,7 @@ pub fn apply_calibration(
 }
 
 /// Why the target a call named does not move.
-fn stays(model: &ProjectState, name: &str) -> ToolError {
+fn stays(model: &ProjectState, name: &str, catalog: &Catalog) -> ToolError {
     let refuse = |message: String| ToolError::invalid("targets", message);
     if model.target(name).is_none() {
         return refuse(no_target(model, name));
@@ -202,8 +202,14 @@ fn stays(model: &ProjectState, name: &str) -> ToolError {
         Err(err) => refuse(format!("{err}; set_target sets it again")),
         Ok(target) => {
             let source = target.fit_table.fit_source();
+            let kept = catalog.calibration_for(&target);
             let why = if target.fit_table.is_calibrated() {
-                format!("no other calibration than the one it pins ({source})")
+                match kept.filter(|kept| **kept != target.fit_table) {
+                    Some(_) => format!(
+                        "only a fit table that has measured less than the one it pins ({source})"
+                    ),
+                    None => format!("no other calibration than the one it pins ({source})"),
+                }
             } else {
                 format!(
                     "no calibration for its printer and material ({source}): calibrate them \

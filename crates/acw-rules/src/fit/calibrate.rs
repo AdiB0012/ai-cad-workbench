@@ -181,16 +181,8 @@ pub fn calibrate(
             FitValue::HoleShrink,
             row.step(StepFit::Sliding).map_err(refuse)?,
         );
-    } else if !table.knows(FitValue::HoleShrink) && table.knows(FitValue::Sliding) {
-        let (shrink, room) = (default.hole_shrink_mm, table.sliding_mm);
-        table.take(
-            FitValue::HoleShrink,
-            if room < shrink {
-                (room, Some(StandIn::PegRoom))
-            } else {
-                (shrink, Some(StandIn::Default))
-            },
-        );
+    } else {
+        table.estimate_hole_shrink(default);
     }
     table.validate()?;
     Ok(table)
@@ -211,6 +203,23 @@ fn not_measured(base: &FitTable, default: &FitTable) -> BTreeMap<FitValue, Stand
 }
 
 impl FitTable {
+    /// Set the hole shrink of a calibration without the steel pin's row: the
+    /// `default` table's, or the room the printed peg moves in where that is
+    /// less. A shrink the user's printer has shown stays, and so does the
+    /// table while the peg has not been tried.
+    pub(crate) fn estimate_hole_shrink(&mut self, default: &FitTable) {
+        if self.knows(FitValue::HoleShrink) || !self.knows(FitValue::Sliding) {
+            return;
+        }
+        let (shrink, room) = (default.hole_shrink_mm, self.sliding_mm);
+        let estimate = if room < shrink {
+            (room, StandIn::PegRoom)
+        } else {
+            (shrink, StandIn::Default)
+        };
+        self.take(FitValue::HoleShrink, (estimate.0, Some(estimate.1)));
+    }
+
     /// Take `value` from a row: its size, and what stands in for it when no
     /// hole showed it.
     fn take(&mut self, value: FitValue, (mm, stand_in): (f64, Option<StandIn>)) {

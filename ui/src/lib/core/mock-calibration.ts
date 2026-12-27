@@ -68,6 +68,9 @@ export function fitKey(target: TargetView, library: Library): string {
 const isOpen = (table: FitTableView, value: FitValue): boolean =>
   table.calibrated && ['peg_room', 'default'].includes(table.not_measured[value] ?? '');
 
+/** Whether the user's own print decides `value`, as `FitTable::knows` says. */
+export const knows = (table: FitTableView, value: FitValue): boolean => table.calibrated && !isOpen(table, value);
+
 /** Where the numbers of a target's `table` come from, as the core names it, for those that use the values `uses`; without a table it is the target's default. */
 export function fitSource(target: TargetView, table: FitTableView | undefined, library: Library, uses: FitValue[] = []): string {
   const open = table !== undefined && uses.some((value) => isOpen(table, value));
@@ -108,8 +111,9 @@ function otherCalibration(made: MadeFor, library: Library, pins: Pins): FitTable
   const target = made.target;
   const table = target && calibrationOf(target, library);
   if (!table) return null;
-  // A corrected default does not take the place of a calibration (F-904).
-  if (target.calibrated && !table.calibrated) return null;
+  // A project never gives up a value that was measured, for one that was not.
+  const pinned = pins[made.name];
+  if (pinned ? VALUES.some((value) => knows(pinned, value) && !knows(table, value)) : target.calibrated && !table.calibrated) return null;
   return sameTable(pins[made.name], table) ? null : table;
 }
 

@@ -370,6 +370,58 @@ fn a_target_without_a_calibration_stays_on_its_default() {
     assert!(err.message.contains("no calibration"), "{err:?}");
 }
 
+/// PLA's calibration without the steel pin: the hole shrink is the room the
+/// peg moves in.
+fn peg_only() -> Value {
+    let mut table = calibration("pla", 0.05);
+    table["sliding_mm"] = json!(0.05);
+    table["press_mm"] = json!(0.025);
+    table["not_measured"] = json!({ "press": "between_holes", "hole_shrink": "peg_room" });
+    table
+}
+
+/// ACW-230: the insert's hole needs the hole shrink, which the calibration
+/// has not measured yet. Both calls that pin the table say so.
+#[test]
+fn a_calibration_that_lacks_a_value_says_so_where_it_is_pinned() {
+    let shared = catalog(Vec::new());
+    let mut path = project(shared.clone(), false);
+    calibrate(&shared, vec![peg_only()]);
+    let open = |envelope: &Envelope| {
+        assert_eq!(envelope.warnings.len(), 1, "{:?}", envelope.warnings);
+        let warning = &envelope.warnings[0];
+        assert_eq!(warning.code, "FIT_UNCALIBRATED");
+        assert_eq!(warning.part.as_deref(), Some("plate"));
+        let why = warning.message.as_deref().unwrap();
+        assert!(
+            why.contains("has not measured the hole shrink yet"),
+            "{why}"
+        );
+    };
+    let moved = ok(&mut path, "apply_calibration", json!({}));
+    open(&moved);
+    let target = &moved.measure["targets"][0];
+    assert_eq!(target["was"], "default:bambu-lab-p1s/pla");
+    assert_eq!(target["fit_source"], "estimated:bambu-lab-p1s/pla");
+    undo(&mut path);
+
+    let refreshed = json!({ "refresh": true });
+    let set = ok(&mut path, "set_target", refreshed.clone());
+    open(&set);
+    assert_eq!(set.measure["fit_source"], "estimated:bambu-lab-p1s/pla");
+
+    // The steel pin's row settles it.
+    calibrate(&shared, vec![calibration("pla", 0.1)]);
+    let set = ok(&mut path, "set_target", refreshed);
+    assert!(set.warnings.is_empty(), "{:?}", set.warnings);
+    assert_eq!(set.measure["fit_source"], "calibrated:bambu-lab-p1s/pla");
+
+    // The project does not go back to the one that measured less.
+    calibrate(&shared, vec![peg_only()]);
+    let err = refused(&mut path, json!({ "targets": [PLA] }));
+    assert!(err.message.contains("has measured less"), "{err:?}");
+}
+
 #[test]
 fn a_named_target_must_be_one_the_project_uses() {
     let mut path = calibrated_project(false);

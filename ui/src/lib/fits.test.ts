@@ -256,7 +256,15 @@ describe('the flag on default fits (F-501)', () => {
     );
     // With the steel pin's row in the library the part moves to it, with all its fits.
     const full: Library = { ...kept, calibrated: new Map([['bambu-lab-p1s petg', CALIBRATED]]) };
-    expect(mockFitFlag(both, model, full)).toMatchObject({ features: ['inserts', 'pegs'], ready: [PETG.name] });
+    const ready = mockFitFlag(both, model, full)!;
+    expect(ready).toMatchObject({ features: ['inserts', 'pegs'], open: ['hole_shrink'], ready: [PETG.name] });
+    expect(fitsLabel(ready)).toBe('Different calibration');
+    expect(fitsStep(ready, made)).toBe('apply');
+    expect(fitsDetail(ready, both, made)).toBe(
+      'Heat-insert holes and pin hole use another PETG calibration than the one in Settings. You can move to the one in Settings.',
+    );
+    // The project does not go back to a calibration that measured less.
+    expect(mockFitFlag(both, { ...model, pins: { [PETG.name]: CALIBRATED } }, kept)).toBeNull();
     // The steel pin came first, so the clearances are open.
     const clearances: FitFlag = { ...flag, features: ['pegs'], open: ['sliding'] };
     expect(openCalibrationOf(clearances)?.piece).toBe('peg');

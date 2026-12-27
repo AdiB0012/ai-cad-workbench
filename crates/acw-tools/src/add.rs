@@ -114,7 +114,7 @@ pub(crate) fn fit_warning(
 /// The warning that the numbers of `feature`, which `fit` gives, do not all
 /// rest on the user's own printer: its target's fit table is a default, or
 /// a calibration that has not measured one of them yet (F-501).
-fn uncalibrated(part: &str, feature: &str, fit: &FitUse) -> Warning {
+pub(crate) fn uncalibrated(part: &str, feature: &str, fit: &FitUse) -> Warning {
     Warning::new("FIT_UNCALIBRATED")
         .in_part(part)
         .at_feature(feature)
