@@ -118,8 +118,11 @@ pub struct BlueprintView {
 
 /// The slice of `model`, whose folder lacks the files `missing`.
 pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
-    let holds: Vec<(&str, Vec<&str>)> = model
+    // Most projects bring in no file, and then no part is looked through.
+    let parts = model
         .part_ids()
+        .filter(|_| model.references().next().is_some());
+    let holds: Vec<(&str, Vec<&str>)> = parts
         .map(|part| (part, acw_tools::references::imported(model, part)))
         .collect();
     ImportsView {

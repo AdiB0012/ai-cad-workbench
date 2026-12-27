@@ -108,7 +108,7 @@ fn start(dir: &Path, model: Arc<Scripted>, marker: &Path) -> Session {
     // The app's own wiring (geometry::start): the turn's halt is connected
     // to this worker's supervisor, and each call watches it too.
     let bench = app.state::<Bench>();
-    let (_, make) = acw_app::geometry::session(spec, bench.worker_halt());
+    let (_, make) = acw_app::geometry::session(spec, 1, bench.worker_halt());
     bench.set_geometry(make);
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()

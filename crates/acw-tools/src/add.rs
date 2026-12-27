@@ -730,7 +730,7 @@ pub(crate) fn built(model: &ProjectState, added: &Added) -> Option<(Value, Vec<F
     after.apply(&added.change).ok()?;
     let values = after.params().evaluate();
     let build = acw_core::rebuild::part_build(&after, &added.part, &values).ok()??;
-    Some((build.request, build.fits))
+    Some((build.request.clone(), build.fits.clone()))
 }
 
 /// The feature `id` of a rebuild request.

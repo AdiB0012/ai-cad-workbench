@@ -16,6 +16,13 @@ does: it dies without an answer at a feature named `boom`, as the kernel
 can crash, and stops at a feature named `bad` with the error the worker
 sends for a kernel failure. Otherwise it describes an empty body, and
 echoes the request's `mesh_dir`, if any, so a test sees where meshes go.
+
+A test of several workers (AD-12) adds to the request:
+
+- `sleep_ms`: how long the rebuild takes.
+- `once`: a file. The first worker that gets the part makes it and dies, as
+  one does that runs out of memory because of the others.
+- `seen`: a folder that gets a file `<process>-<part>` for each rebuild.
 """
 
 from __future__ import annotations
@@ -66,6 +73,14 @@ def kernel(mode: str, answer: int) -> dict[str, str]:
 def rebuild(message: dict[str, Any]) -> dict[str, Any]:
     """The answer to `rebuild_part`, or no answer at all."""
     params = message["params"]
+    if "seen" in params:
+        with open(os.path.join(params["seen"], f"{os.getpid()}-{params['part']}"), "w", encoding="utf-8"):
+            pass
+    time.sleep(params.get("sleep_ms", 0) / 1000)
+    if "once" in params and not os.path.exists(params["once"]):
+        with open(params["once"], "w", encoding="utf-8"):
+            pass
+        os._exit(3)
     made = []
     for feature in params["features"]:
         if feature["id"] == "boom":

@@ -180,11 +180,13 @@ pub(crate) fn point_fields<'q>(field: &str, point: &'q Point3) -> Vec<(String, &
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::params::ParameterSet;
     use serde_json::{Value, json};
 
-    fn values() -> Evaluation {
+    fn values() -> Arc<Evaluation> {
         let mut params = ParameterSet::default();
         params.set("wheelbase", "430 mm").unwrap();
         params.set("axle_h", "30 mm").unwrap();

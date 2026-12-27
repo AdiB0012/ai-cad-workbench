@@ -17,6 +17,7 @@
 //! `acw-rules` reads (F-402).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -25,6 +26,7 @@ use crate::assembly::Placement;
 use crate::blueprint::Blueprint;
 use crate::decisions::{self, Decision};
 use crate::error::Error;
+use crate::memo::Builds;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
 use crate::plates::Plates;
@@ -409,7 +411,7 @@ impl ChangeSet {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProjectState {
     params: ParameterSet,
-    parts: BTreeMap<String, Value>,
+    parts: BTreeMap<String, Arc<Value>>,
     intents: BTreeMap<String, Intent>,
     targets: BTreeMap<String, Value>,
     default_target: Option<String>,
@@ -427,6 +429,8 @@ pub struct ProjectState {
     decisions: Vec<Decision>,
     prices: Prices,
     plates: Plates,
+    /// What the parts are built from, as far as it was worked out.
+    builds: Builds,
 }
 
 impl ProjectState {
@@ -439,7 +443,11 @@ impl ProjectState {
     }
 
     pub fn part(&self, id: &str) -> Option<&Value> {
-        self.parts.get(id)
+        self.parts.get(id).map(Arc::as_ref)
+    }
+
+    pub(crate) fn builds(&self) -> &Builds {
+        &self.builds
     }
 
     pub fn part_ids(&self) -> impl Iterator<Item = &str> {
@@ -501,14 +509,20 @@ impl ProjectState {
         let mut state = self.clone();
         state.targets.clone_from(&other.targets);
         state.default_target.clone_from(&other.default_target);
+        state.builds.clear();
         for (id, graph) in &mut state.parts {
-            let (Some(theirs), Some(graph)) = (other.parts.get(id), graph.as_object_mut()) else {
+            let Some(theirs) = other.parts.get(id) else {
                 continue;
             };
-            match theirs.get("target") {
-                Some(target) => graph.insert("target".to_string(), target.clone()),
-                None => graph.remove("target"),
-            };
+            if theirs.get("target") == graph.get("target") {
+                continue;
+            }
+            if let Some(graph) = Arc::make_mut(graph).as_object_mut() {
+                match theirs.get("target") {
+                    Some(target) => graph.insert("target".to_string(), target.clone()),
+                    None => graph.remove("target"),
+                };
+            }
         }
         state
     }
@@ -608,6 +622,49 @@ impl ProjectState {
         &self.decisions
     }
 
+    /// Lets go of the builds `change` can alter. A build reads the part's own
+    /// graph and records, and of the rest what `rebuild::part_build` reads:
+    /// whoever adds a field to a change set says here whether it does.
+    fn forget_builds(&mut self, change: &ChangeSet) {
+        let ChangeSet {
+            parameters,
+            parts,
+            intents,
+            targets,
+            default_target,
+            components,
+            scale,
+            references,
+            prints: _,
+            skeleton: _,
+            placements: _,
+            clearance_mm: _,
+            plan: _,
+            export_resolution: _,
+            blueprints: _,
+            decisions: _,
+            prices: _,
+            plates: _,
+        } = change;
+        if !parameters.is_empty()
+            || !targets.is_empty()
+            || default_target.is_some()
+            || !components.is_empty()
+            || scale.is_some()
+            || !references.is_empty()
+        {
+            self.builds.clear();
+        }
+        for part in parts.keys() {
+            self.builds.forget(part);
+        }
+        for (intent, record) in intents {
+            if record.is_none() {
+                self.builds.forget_intent(intent);
+            }
+        }
+    }
+
     /// Apply a change set and return its inverse. Items already as the
     /// change set says are left out of the inverse, so a change that
     /// changes nothing has an empty inverse. Nothing is applied when an
@@ -641,7 +698,7 @@ impl ProjectState {
                     reason: "a part's feature graph is a JSON object",
                 });
             }
-            let before = self.parts.get(id).cloned();
+            let before = self.part(id);
             // Every save would stop at a new part whose file cannot be
             // written (NF-08).
             if before.is_none()
@@ -653,8 +710,8 @@ impl ProjectState {
                     reason,
                 });
             }
-            if before.as_ref() != graph.as_ref() {
-                inverse.parts.insert(id.clone(), before);
+            if before != graph.as_ref() {
+                inverse.parts.insert(id.clone(), before.cloned());
             }
         }
         for (id, intent) in &change.intents {
@@ -851,10 +908,11 @@ impl ProjectState {
                 inverse.plates = Some(self.plates.clone());
             }
         }
+        self.forget_builds(change);
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
-                Some(graph) => self.parts.insert(id.clone(), graph.clone()),
+                Some(graph) => self.parts.insert(id.clone(), Arc::new(graph.clone())),
                 None => self.parts.remove(id),
             };
         }
@@ -947,7 +1005,9 @@ impl ProjectState {
                     .insert(name.to_string(), b.map(str::to_string));
             }
         }
-        diff_maps(&self.parts, &after.parts, &mut change.parts);
+        diff_held(&self.parts, &after.parts, &mut change.parts, |graph| {
+            Value::clone(graph)
+        });
         diff_maps(&self.intents, &after.intents, &mut change.intents);
         diff_maps(&self.targets, &after.targets, &mut change.targets);
         if self.default_target != after.default_target {
@@ -1016,9 +1076,20 @@ fn diff_maps<K: Clone + Ord, T: Clone + PartialEq>(
     after: &BTreeMap<K, T>,
     out: &mut BTreeMap<K, Option<T>>,
 ) {
+    diff_held(before, after, out, T::clone);
+}
+
+/// As [`diff_maps`], for a state that holds an item in another way than a
+/// change set: `item` makes the one of the other.
+fn diff_held<K: Clone + Ord, T: PartialEq, I>(
+    before: &BTreeMap<K, T>,
+    after: &BTreeMap<K, T>,
+    out: &mut BTreeMap<K, Option<I>>,
+    item: impl Fn(&T) -> I,
+) {
     for (k, b) in after {
         if before.get(k) != Some(b) {
-            out.insert(k.clone(), Some(b.clone()));
+            out.insert(k.clone(), Some(item(b)));
         }
     }
     for k in before.keys() {
@@ -1061,6 +1132,90 @@ mod tests {
         assert_eq!(inverse.parts["chassis"], None);
         state.apply(&inverse).unwrap();
         assert_eq!(state, before);
+    }
+
+    /// A state keeps each part's build until a change alters what it was
+    /// made of, and no longer (NF-03).
+    #[test]
+    fn a_change_lets_go_of_the_builds_it_can_alter_and_keeps_the_rest() {
+        let plate = |part: &str| {
+            json!({
+                "schema_version": 1, "part": part, "bodies": ["main"],
+                "features": [
+                    {"id": "outline", "type": "sketch", "intent": part, "on": {"plane": "XY"},
+                     "entities": [{"id": "r", "rect": {
+                        "centre": ["0 mm", "0 mm"], "length": "length", "width": "20 mm"}}]},
+                    {"id": "plate", "type": "extrude", "intent": part, "profile": "outline",
+                     "distance": "3 mm", "operation": "new"}
+                ]
+            })
+        };
+        let mut state = ProjectState::new();
+        let both = ChangeSet::default()
+            .set_parameter("length", "40 mm")
+            .set_part("lid", plate("lid"))
+            .set_part("tray", plate("tray"))
+            .add_intent("lid", intent("Covers the tray"))
+            .add_intent("tray", intent("Holds the board"));
+        state.apply(&both).unwrap();
+        let build = |state: &ProjectState, part: &str| {
+            crate::rebuild::part_build(state, part, &state.params().evaluate()).unwrap()
+        };
+        let builds = |state: &ProjectState| ["lid", "tray"].map(|part| build(state, part).unwrap());
+        // Which of the two is still the one `state` has after `change`.
+        let kept = |change: ChangeSet| {
+            let before = builds(&state);
+            let mut after = state.clone();
+            after.apply(&change).unwrap();
+            [0, 1].map(|i| Arc::ptr_eq(&before[i], &builds(&after)[i]))
+        };
+        let empty = ChangeSet::default;
+        assert_eq!(kept(empty()), [true, true]);
+        assert_eq!(kept(empty().set_clearance(Some(0.5))), [true, true]);
+        assert_eq!(kept(empty().add_intent("why", intent("New"))), [true, true]);
+        let mut thicker = plate("lid");
+        thicker["features"][1]["distance"] = json!("4 mm");
+        assert_eq!(kept(empty().set_part("lid", thicker)), [false, true]);
+        for all in [
+            empty().set_parameter("length", "50 mm"),
+            empty().set_target("p1s_pla", json!({"plate": "textured_pei"})),
+            empty().set_default_target(Some("p1s_pla")),
+            empty().set_scale(0.5),
+        ] {
+            assert_eq!(kept(all.clone()), [false, false], "{all:?}");
+        }
+        let other = state.with_targets_of(&ProjectState::new());
+        assert!(!Arc::ptr_eq(&builds(&state)[0], &builds(&other)[0]));
+
+        // What the build says is that of the state it is asked of.
+        let length = |state: &ProjectState| {
+            build(state, "lid").unwrap().request["features"][0]["entities"][0].clone()
+        };
+        let before = length(&state);
+        let mut longer = state.clone();
+        longer
+            .apply(&empty().set_parameter("length", "50 mm"))
+            .unwrap();
+        assert_ne!(length(&longer), before);
+        assert_eq!(length(&state), before);
+        // Values that are not the state's own neither use a build nor stay.
+        let theirs = crate::rebuild::part_build(&state, "lid", &longer.params().evaluate());
+        assert_ne!(*theirs.unwrap().unwrap(), *builds(&state)[0]);
+        assert_eq!(length(&state), before);
+        // A feature whose record is gone is refused, whatever was kept.
+        let mut bare = state.clone();
+        let mut unsaid = empty();
+        unsaid.intents.insert("lid".into(), None);
+        bare.apply(&unsaid).unwrap();
+        let values = bare.params().evaluate();
+        assert!(crate::rebuild::part_build(&bare, "lid", &values).is_err());
+        assert!(Arc::ptr_eq(
+            &build(&bare, "tray").unwrap(),
+            &builds(&state)[1]
+        ));
+        // And a part that is gone has none.
+        bare.apply(&empty().remove_part("tray")).unwrap();
+        assert_eq!(build(&bare, "tray"), None);
     }
 
     #[test]

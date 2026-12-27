@@ -37,6 +37,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub use acw_rules::feedback::Verdict;
 use serde::{Deserialize, Serialize};
@@ -324,7 +325,7 @@ pub fn causes(before: &ProjectState, after: &ProjectState, label: &str) -> Chang
 /// asked for.
 struct Versions<'a> {
     state: &'a ProjectState,
-    values: Option<Evaluation>,
+    values: Option<Arc<Evaluation>>,
     known: BTreeMap<String, Option<String>>,
 }
 

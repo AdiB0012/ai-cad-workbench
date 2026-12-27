@@ -807,8 +807,9 @@ impl Bench {
     }
 
     /// Build the parts that wait for their meshes on a thread of their
-    /// own, one part per command, so the window's commands take turns with
-    /// them in the queue (AD-16). At most one such thread runs. If it fails,
+    /// own, a few per command, so the window's commands take turns with them
+    /// in the queue (AD-16): one that waits lets no other part begin. At most
+    /// one such thread runs. If it fails,
     /// the parts wait for the next change to try again.
     fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
         if self.viewing.swap(true, Ordering::AcqRel) {
@@ -821,8 +822,11 @@ impl Bench {
             .spawn(move || {
                 let mut viewing = Viewing(Arc::clone(&bench.viewing));
                 loop {
+                    let waits = || bench.queued.load(Ordering::Acquire) > 0;
                     let built = bench
-                        .change_in_turn(Turn::Background, &app, |wb, _| Ok(wb.build_view()))
+                        .change_in_turn(Turn::Background, &app, |wb, _| {
+                            Ok(wb.build_view_until(&waits))
+                        })
                         .is_ok_and(|(built, _)| built);
                     if built {
                         continue;

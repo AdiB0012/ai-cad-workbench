@@ -12,7 +12,7 @@
 
 use acw_checks::orientation::request as ways_request;
 use acw_checks::{Check, Kept, Limits};
-use acw_core::rebuild::{as_modeled, lies, version};
+use acw_core::rebuild::{Build, as_modeled};
 use acw_core::{ProjectState, Resolution};
 use serde_json::Value;
 
@@ -88,24 +88,24 @@ enum About {
 }
 
 impl Question {
-    /// `checks` of the part `request` carries. `None` when the worker has
+    /// `checks` of the part `build` makes. `None` when the worker has
     /// none of them to run.
     pub(super) fn checks(
         part: &str,
-        request: &Value,
+        build: &Build,
         limits: &Limits,
         checks: &[Check],
     ) -> Option<Self> {
         let spec = acw_checks::worker_request(limits, checks)?;
-        let mut call = request.clone();
+        let mut call = build.request.clone();
         if let Some(fields) = call.as_object_mut() {
             fields.insert("checks".into(), spec);
         }
         Some(Self {
             part: part.to_string(),
             about: About::Checks {
-                version: version(request),
-                lies: lies(request),
+                version: build.version().to_owned(),
+                lies: build.lies(),
                 limits: limits.clone(),
                 checks: checks.to_vec(),
             },
@@ -113,16 +113,16 @@ impl Question {
         })
     }
 
-    /// The ways to lay the part of `request` down, or the one way on `face`.
-    pub(super) fn ways(part: &str, request: &Value, limits: &Limits, face: Option<&str>) -> Self {
-        let mut call = as_modeled(request);
+    /// The ways to lay the part of `build` down, or the one way on `face`.
+    pub(super) fn ways(part: &str, build: &Build, limits: &Limits, face: Option<&str>) -> Self {
+        let mut call = as_modeled(&build.request);
         if let Some(fields) = call.as_object_mut() {
             fields.insert("measure".into(), ways_request(limits, face));
         }
         Self {
             part: part.to_string(),
             about: About::Ways {
-                key: ways_key(request, limits, face),
+                key: ways_key(build, limits, face),
                 face: face.map(str::to_string),
             },
             call,
@@ -244,10 +244,10 @@ impl Gate {
                 limits: then,
                 checks,
             } => {
-                let (version, lies) = (version(&request), lies(&request));
+                let (version, lies) = (request.version(), request.lies());
                 let mut open = false;
                 for &check in checks {
-                    let key = Kept::key(&version, &lies, check, &limits);
+                    let key = Kept::key(version, &lies, check, &limits);
                     if key != Kept::key(asked, lay, check, then) {
                         return false;
                     }
@@ -257,7 +257,7 @@ impl Gate {
             }
             About::Ways { key, face } => {
                 let lies_there =
-                    face.is_none() || orientation::face_of(&request) == face.as_deref();
+                    face.is_none() || orientation::face_of(&request.request) == face.as_deref();
                 lies_there
                     && ways_key(&request, &limits, face.as_deref()) == *key
                     && !matches!(self.ways.get(key), Some(Ok(_)))

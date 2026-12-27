@@ -328,6 +328,38 @@ async fn the_heartbeat_restarts_a_worker_that_stopped_answering() {
     sup.shutdown().await;
 }
 
+/// AD-12: a worker that is not always needed gives its memory back, and is
+/// there again for its next call.
+#[tokio::test]
+async fn a_worker_without_calls_ends_and_starts_again_for_the_next() {
+    let mut idle = spec("geometry-2");
+    idle.heartbeat_every = Duration::from_millis(20);
+    idle.rest_after = Some(Duration::from_millis(300));
+    let mut warm = spec("geometry");
+    warm.heartbeat_every = Duration::from_millis(20);
+    let sup = Supervisor::new([idle, warm]);
+    let first = pid(&sup, "geometry-2").await;
+    let kept = pid(&sup, "geometry").await;
+    // A call that takes longer than that is no time without one.
+    let long = sup.call("geometry-2", "sleep", json!({"ms": 500})).await;
+    long.unwrap();
+    assert_eq!(sup.status("geometry-2").unwrap().pid, Some(first as u32));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sup.status("geometry-2").unwrap().running {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The heartbeat leaves it alone, and it has not failed.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let status = sup.status("geometry-2").unwrap();
+    assert!(!status.running && status.starts == 1, "{status:?}");
+    assert_eq!(status.failures_in_row, 0);
+    assert_ne!(pid(&sup, "geometry-2").await, first);
+    // One without such a limit stays.
+    assert_eq!(pid(&sup, "geometry").await, kept);
+    sup.shutdown().await;
+}
+
 #[tokio::test]
 async fn one_call_at_a_time_per_worker() {
     let sup = std::sync::Arc::new(one(spec("geometry")));

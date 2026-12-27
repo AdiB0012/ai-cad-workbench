@@ -89,6 +89,11 @@ pub fn drawn(state: &ProjectState, id: &str, values: &Evaluation) -> Result<Vec<
     let Some(built) = part_build(state, id, values)? else {
         return Ok(Vec::new());
     };
+    // Reading the target costs a little, so only a part that took something
+    // from it reads it.
+    if built.fits.is_empty() && built.arms.is_empty() && built.points.is_empty() {
+        return Ok(Vec::new());
+    }
     let fits = Fits::of_part(state, id);
     let refused = |e: acw_rules::Error| Error::Feature {
         part: id.to_string(),
@@ -116,8 +121,8 @@ pub fn drawn(state: &ProjectState, id: &str, values: &Evaluation) -> Result<Vec<
             corrected_hole(p, target, source)
         }));
     }
-    all.extend(built.arms.into_iter().map(|arm| Drawn {
-        feature: arm.feature,
+    all.extend(built.arms.iter().map(|arm| Drawn {
+        feature: arm.feature.clone(),
         rule: Rule::SnapHook,
         standard: None,
         numbers: vec![Worked::sum(
@@ -127,7 +132,7 @@ pub fn drawn(state: &ProjectState, id: &str, values: &Evaluation) -> Result<Vec<
         )],
         rows: Vec::new(),
         fit: None,
-        hook: Some(arm.size),
+        hook: Some(arm.size.clone()),
     }));
     let order = |feature: &str| {
         let features = built.request["features"].as_array();

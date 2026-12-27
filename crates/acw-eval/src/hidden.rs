@@ -836,7 +836,7 @@ impl<'a> Measurer<'a> {
         let mut boxes = BTreeMap::new();
         for part in self.parts() {
             // The rebuild is kept, so the part's places wait for nothing.
-            self.path.shown(Some(&part));
+            self.path.shown(&[&part]);
             let [min, max] = self
                 .box_of(&part, None)
                 .map_err(|e| format!("{part}: {e}"))?;

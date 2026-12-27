@@ -153,7 +153,8 @@ mod tests {
                     edges: Vec::new(),
                     open: false,
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
             error: error.map(str::to_string),
         }
     }

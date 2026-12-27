@@ -45,7 +45,7 @@ pub fn start_with(
     model: Option<Arc<dyn Provider>>,
     change: impl FnOnce(&mut WorkerSpec),
 ) -> Run {
-    let run = launch_with(dir, model, change);
+    let run = launch_with(dir, model, 1, change);
     run.create_project();
     run
 }
@@ -53,12 +53,15 @@ pub fn start_with(
 /// The app with `model` as the AI, if any, the real geometry worker, its
 /// settings in `dir/config` and a library in `dir/data`.
 pub fn launch(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
-    launch_with(dir, model, |_| {})
+    launch_with(dir, model, 1, |_| {})
 }
 
-fn launch_with(
+/// As [`launch`], with `workers` that rebuild parts side by side (AD-12), of
+/// a spec that `change` changed.
+pub fn launch_with(
     dir: &Path,
     model: Option<Arc<dyn Provider>>,
+    workers: usize,
     change: impl FnOnce(&mut WorkerSpec),
 ) -> Run {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
@@ -80,7 +83,7 @@ fn launch_with(
     spec.call_limit = Duration::from_secs(180);
     change(&mut spec);
     // The app's own wiring (geometry::start).
-    let (supervisor, make) = acw_app::geometry::session(spec, bench.worker_halt());
+    let (supervisor, make) = acw_app::geometry::session(spec, workers, bench.worker_halt());
     bench.set_geometry(make);
     app.state::<Coupons>()
         .set(Exporter::new(Arc::clone(&supervisor), Some(&app_cache)));

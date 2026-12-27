@@ -8,7 +8,7 @@
 
 use acw_core::fits::FitPoint;
 use acw_core::prints::{self, PrintRecord, PrintResult, Verdict};
-use acw_core::rebuild::{self, part_build};
+use acw_core::rebuild::part_build;
 use acw_core::{Evaluation, ProjectState};
 use acw_print::Target;
 use acw_tools::fit_feedback;
@@ -112,20 +112,19 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
         return PartPrints::default();
     }
     let build = part_build(model, part, values).ok().flatten();
-    let version = build.as_ref().map(|b| rebuild::version(&b.request));
-    let current = version.as_deref();
-    let points = build.map(|b| b.points).unwrap_or_default();
+    let current = build.as_ref().map(|b| b.version());
+    let points = build.as_ref().map_or(&[][..], |b| &b.points);
     let mut views: Vec<PrintView> = records
         .map(|(id, record)| PrintView {
             asks: false,
             other_target: !fit_feedback::on_target(model, record),
-            fits: rows(record, current, &points),
-            past: past(record, current, &points),
+            fits: rows(record, current, points),
+            past: past(record, current, points),
             whole: record.result == PrintResult::Ok
                 && !record.is_outdated(current)
                 && !points.iter().any(|p| p.basis.from_table),
             confirmed: !record.is_outdated(current)
-                && fit_feedback::fit_confirmed(model, record, &points),
+                && fit_feedback::fit_confirmed(model, record, points),
             id,
             name: record.called(),
             version: record.version.chars().take(VERSION_DIGITS).collect(),
@@ -154,7 +153,7 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
     views.reverse();
     PartPrints {
         prints: views,
-        off: off(model, part, current, &points),
+        off: off(model, part, current, points),
     }
 }
 

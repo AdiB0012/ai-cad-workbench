@@ -37,6 +37,7 @@
 //! ends the search with the fixes found so far.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use acw_checks::CheckResult;
 use acw_checks::orientation::Way as Lay;
@@ -235,7 +236,11 @@ pub(crate) trait Bench {
         call: &FixCall,
     ) -> Result<ProjectState, ToolError>;
     /// The rebuild of `part` in `state`; `None` without such a part.
-    fn rebuilt(&mut self, state: &ProjectState, part: &str) -> Result<Option<Value>, ToolError>;
+    fn rebuilt(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+    ) -> Result<Option<Arc<Value>>, ToolError>;
     /// The worker's `query` on `part` of `state`.
     fn query(
         &mut self,

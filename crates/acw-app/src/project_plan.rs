@@ -194,7 +194,7 @@ mod tests {
                 },
             },
             aliases: Default::default(),
-            features: Vec::new(),
+            features: Default::default(),
             prints: Vec::new(),
             fits_off: Vec::new(),
         }
@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn a_part_that_only_holds_a_file_is_not_missing_from_the_plan() {
         let mut motor = part("motor", "Motor", Status::Planned, vec![]);
-        motor.features.push(FeatureView {
+        motor.features = vec![FeatureView {
             id: "file".into(),
             name: "File".into(),
             kind: "import".into(),
@@ -332,7 +332,8 @@ mod tests {
             worked: Vec::new(),
             intent: None,
             gist: None,
-        });
+        }]
+        .into();
         let fan = part("fan", "Fan", Status::Planned, vec![]);
         assert_eq!(view(&car(), &[motor, fan]).unplanned, ["fan"]);
     }

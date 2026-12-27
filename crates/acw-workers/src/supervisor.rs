@@ -12,7 +12,9 @@
 //! - A worker holds no model between calls (AD-15): every call carries what
 //!   it needs, so a restarted worker needs nothing restored, and the core's
 //!   journal keeps every edit (NF-08).
-//! - One call at a time per worker; the R2 pool runs parts in parallel.
+//! - One call at a time per worker; several workers of one program run parts
+//!   side by side (AD-12). One that is not always needed ends when it has had
+//!   nothing to do for a while, and starts again with its next call.
 //! - A failure that a retry or a restart hides is still told, to the
 //!   function given to [`Supervisor::on_failure`]: the app's error log
 //!   keeps it, with what the worker last wrote (NF-16).
@@ -63,6 +65,9 @@ pub struct WorkerSpec {
     /// each failure in a row, up to `backoff_max`.
     pub backoff_first: Duration,
     pub backoff_max: Duration,
+    /// How long the worker stays without a call. `None` keeps it warm for
+    /// the whole session.
+    pub rest_after: Option<Duration>,
 }
 
 impl WorkerSpec {
@@ -78,6 +83,7 @@ impl WorkerSpec {
             health_limit: Duration::from_secs(2),
             backoff_first: Duration::from_millis(200),
             backoff_max: Duration::from_secs(10),
+            rest_after: None,
         }
     }
 
@@ -128,8 +134,11 @@ struct Record {
     stopped: bool,
     /// How long the log file was when the running worker started.
     log_from: u64,
-    /// The last answer to `health`.
+    /// The last answer to `health` of the process that runs, or that ran
+    /// last while none does.
     health: Option<Value>,
+    /// When the last call came or ended. The heartbeat is no call.
+    used: Option<Instant>,
 }
 
 /// How a worker process ended.
@@ -249,11 +258,37 @@ impl Slot {
         record.pid = child.id();
         record.running = true;
         record.log_from = log_from;
+        record.health = None;
         Ok(Process {
             child,
             stdin,
             stdout: BufReader::new(stdout),
         })
+    }
+
+    /// Whether the worker has had nothing to do for so long that it ends.
+    fn rests(&self) -> bool {
+        let used = self.record().used;
+        self.spec
+            .rest_after
+            .zip(used)
+            .is_some_and(|(after, used)| used.elapsed() >= after)
+    }
+
+    /// Asks a process to shut down, and kills it if it does not.
+    async fn quit(&self, mut process: Process) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let _ = timeout(
+            self.spec.health_limit,
+            Self::exchange(&mut process, id, "shutdown", json!({})),
+        )
+        .await;
+        if timeout(self.spec.health_limit, process.child.wait())
+            .await
+            .is_err()
+        {
+            self.kill(Some(process)).await;
+        }
     }
 
     fn succeeded(&self) {
@@ -270,9 +305,10 @@ impl Slot {
         record.next_start = Some(Instant::now() + self.spec.backoff(record.failures_in_row));
     }
 
-    /// The worker was killed because a call of it was stopped. That is no
-    /// failure of the worker, so the next one starts at once.
-    fn stopped_for_a_cancel(&self) {
+    /// The worker ended because a call of it was stopped, or because it had
+    /// nothing to do. That is no failure of the worker, so the next one
+    /// starts at once.
+    fn ended_on_purpose(&self) {
         let mut record = self.record();
         record.running = false;
         record.pid = None;
@@ -375,6 +411,7 @@ impl Slot {
         limit: Duration,
     ) -> Result<Value, WorkerError> {
         let worker = self.spec.name.clone();
+        self.record().used = Some(Instant::now());
         // Subscribed before waiting for the worker, so a cancel that comes
         // while this call waits stops it too.
         let mut cancelled = self.cancel.subscribe();
@@ -425,6 +462,7 @@ impl Slot {
             () = sleep(limit) => Err(Failure::TimedOut),
             _ = cancelled.changed() => Err(Failure::Cancelled),
         };
+        self.record().used = Some(Instant::now());
         let method = method.to_string();
         match outcome {
             Ok(Reply::Result(value)) => {
@@ -448,7 +486,7 @@ impl Slot {
             Err(failure) => {
                 let exit = self.end(guard.take(), &failure).await;
                 if matches!(failure, Failure::Cancelled) {
-                    self.stopped_for_a_cancel();
+                    self.ended_on_purpose();
                 } else {
                     self.failed();
                 }
@@ -471,6 +509,13 @@ impl Slot {
             (record.stopped, record.starts, record.next_start)
         };
         if stopped {
+            return;
+        }
+        if self.rests() {
+            if let Some(process) = guard.take() {
+                self.quit(process).await;
+                self.ended_on_purpose();
+            }
             return;
         }
         let Some(process) = guard.as_mut() else {
@@ -514,20 +559,8 @@ impl Slot {
         // A running call is cancelled rather than waited for.
         self.cancel.send_modify(|n| *n += 1);
         let mut guard = self.process.lock().await;
-        if let Some(process) = guard.as_mut() {
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            let _ = timeout(
-                self.spec.health_limit,
-                Self::exchange(process, id, "shutdown", json!({})),
-            )
-            .await;
-            if let Some(mut process) = guard.take()
-                && timeout(self.spec.health_limit, process.child.wait())
-                    .await
-                    .is_err()
-            {
-                self.kill(Some(process)).await;
-            }
+        if let Some(process) = guard.take() {
+            self.quit(process).await;
         }
         let mut record = self.record();
         record.running = false;
@@ -674,7 +707,8 @@ impl Supervisor {
     }
 
     /// The worker's last answer to `health`, by a call or the heartbeat:
-    /// its versions and the kernel's state.
+    /// its versions and the kernel's state. `None` until a worker that has
+    /// just started gave its first.
     pub fn health(&self, worker: &str) -> Option<Value> {
         self.slots.get(worker)?.record().health.clone()
     }

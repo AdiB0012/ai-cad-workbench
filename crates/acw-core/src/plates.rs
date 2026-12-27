@@ -26,7 +26,7 @@ use serde_json::json;
 use crate::names::is_identifier;
 use crate::params::Evaluation;
 use crate::prints::{PrintRecord, PrintResult};
-use crate::rebuild::{self, part_request};
+use crate::rebuild::{self, part_build};
 use crate::state::ProjectState;
 
 /// The schema version of `plates.json` this module reads and writes.
@@ -271,8 +271,8 @@ pub fn version(
     let mut parts: BTreeMap<&str, (String, String)> = BTreeMap::new();
     for piece in &standing.pieces {
         if !parts.contains_key(piece.part.as_str()) {
-            let request = part_request(state, &piece.part, values).ok().flatten()?;
-            let made = (rebuild::version(&request), rebuild::lies(&request));
+            let built = part_build(state, &piece.part, values).ok().flatten()?;
+            let made = (built.version().to_owned(), rebuild::lies(&built.request));
             parts.insert(&piece.part, made);
         }
     }

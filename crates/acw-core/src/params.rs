@@ -13,9 +13,11 @@
 //! order it visits the parameters in.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::error::Error;
 use crate::expr::{Expr, Func, parse};
+use crate::memo::Memo;
 use crate::units::{Dimension, Quantity, unit};
 
 /// The longest parameter name allowed.
@@ -33,6 +35,7 @@ struct Parameter {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParameterSet {
     params: BTreeMap<String, Parameter>,
+    evaluated: Memo<Arc<Evaluation>>,
 }
 
 /// The result of evaluating a [`ParameterSet`]: a value or an error for
@@ -132,6 +135,7 @@ impl ParameterSet {
         check_name(name)?;
         let expr = parse(source)?;
         let names = expr.names();
+        self.evaluated = Memo::default();
         self.params.insert(
             name.to_string(),
             Parameter {
@@ -145,6 +149,7 @@ impl ParameterSet {
 
     /// Remove a parameter and return its expression.
     pub fn remove(&mut self, name: &str) -> Option<String> {
+        self.evaluated = Memo::default();
         self.params.remove(name).map(|p| p.source)
     }
 
@@ -195,8 +200,13 @@ impl ParameterSet {
         found
     }
 
-    /// Evaluate every parameter, dependencies first.
-    pub fn evaluate(&self) -> Evaluation {
+    /// Every parameter, evaluated, dependencies first. It is worked out once
+    /// and kept until a parameter changes.
+    pub fn evaluate(&self) -> Arc<Evaluation> {
+        self.evaluated.get(|| Arc::new(self.worked_out())).clone()
+    }
+
+    fn worked_out(&self) -> Evaluation {
         let mut out = Evaluation::default();
         let graph = self.graph();
         // Tarjan emits each group of parameters after every group it uses,

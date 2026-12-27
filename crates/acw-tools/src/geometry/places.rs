@@ -14,9 +14,9 @@
 //!   version for it: a placement is in no `rebuild_part` request (AD-14).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use acw_core::assembly::{Mount, Pose};
-use acw_core::rebuild::request_key;
 use acw_core::{Evaluation, Placement, ProjectState};
 use serde_json::{Map, Value};
 
@@ -43,7 +43,7 @@ pub enum Placed {
 /// One state of the model, with what its places are worked out from.
 pub(super) struct Layout<'s> {
     pub(super) state: &'s ProjectState,
-    pub(super) values: Evaluation,
+    pub(super) values: Arc<Evaluation>,
     /// The rebuild request of each part asked for, by its key.
     keys: BTreeMap<String, Option<String>>,
 }
@@ -71,7 +71,7 @@ impl<'s> Layout<'s> {
         self.keys
             .entry(placement.part.clone())
             .or_insert_with(|| match Gate::request(state, &placement.part, values) {
-                Request::Made(request) => Some(request_key(&request)),
+                Request::Made(request) => Some(request.key().to_owned()),
                 Request::Absent | Request::Refused(_) => None,
             })
             .clone()
@@ -173,7 +173,7 @@ impl Gate {
             None => None,
         };
         let anchor = placement
-            .anchored(id, layout.state, rebuilt.as_ref())
+            .anchored(id, layout.state, rebuilt.as_deref())
             .map_err(from_core)?;
         Ok(mount.pose(&anchor))
     }
@@ -182,7 +182,7 @@ impl Gate {
         &mut self,
         layout: &Layout<'_>,
         part: &str,
-    ) -> Result<Option<Value>, ToolError> {
+    ) -> Result<Option<Arc<Value>>, ToolError> {
         match Self::request(layout.state, part, &layout.values) {
             Request::Made(request) => self.rebuild(&request).map(Some).map_err(|mut err| {
                 err.part.get_or_insert_with(|| part.to_string());

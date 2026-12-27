@@ -802,7 +802,7 @@ impl<'a> Look<'a> {
     }
 
     /// What the search came to, in the words of the project.
-    fn order(&self, out: &Apart, solids: &BTreeMap<String, Solid>) -> AssemblyOrder {
+    fn order(&self, out: &Apart, solids: &BTreeMap<String, Arc<Solid>>) -> AssemblyOrder {
         let at = |place: usize| {
             let standing = &self.standing[place];
             AtPlace {

@@ -137,7 +137,7 @@ impl Gate {
     ) -> Result<Option<Footprint>, ToolError> {
         let request = self.wanted(state, part)?;
         let rebuilt = match run {
-            Run::Kept => match self.kept(&acw_core::rebuild::request_key(&request)) {
+            Run::Kept => match self.kept(request.key()) {
                 Some(rebuilt) => rebuilt,
                 None => return Ok(None),
             },
@@ -266,7 +266,7 @@ impl Gate {
                 continue;
             }
             done.push(part);
-            let mut request = self.wanted(state, part)?;
+            let mut request = self.wanted(state, part)?.request.clone();
             let pieces: Vec<Value> = plate
                 .pieces
                 .iter()

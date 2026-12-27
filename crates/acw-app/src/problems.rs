@@ -31,6 +31,7 @@ use serde_json::{Map, Value, json};
 
 use crate::clock;
 use crate::history::SharedTimeline;
+use crate::pool;
 use crate::scrub::{Scrub, unquoted};
 
 /// How large `errors.log` and `calls.log` grow, each with an older file of
@@ -105,7 +106,7 @@ impl Problems {
     /// before ended as it should.
     pub fn start_run(&self) {
         let Some(kept) = &self.0 else { return };
-        for log in self.worker_logs() {
+        for (_, log) in self.worker_logs() {
             log.make_room(0);
         }
         let now = clock::now();
@@ -249,11 +250,16 @@ impl Problems {
     /// the print checks wrote, each at most `most` bytes. It is as they
     /// wrote it: the report takes names and paths out.
     pub fn workers(&self, most: usize) -> String {
-        let [worker, checks] = self.worker_logs().map(|log| log.tail(most));
-        if checks.is_empty() {
-            return worker;
+        let mut text = String::new();
+        for (whose, log) in self.worker_logs() {
+            let said = log.tail(most);
+            if whose.is_empty() || said.is_empty() {
+                text += &said;
+            } else {
+                text += &format!("\n{whose}:\n{said}");
+            }
         }
-        format!("{worker}\nThe worker of the print checks:\n{checks}")
+        text
     }
 
     /// What takes private things out of the logs: a report goes through it
@@ -264,11 +270,21 @@ impl Problems {
             .map_or_else(Scrub::system, |kept| kept.scrub.clone())
     }
 
-    fn worker_logs(&self) -> [SizedLog; 2] {
+    /// Whose log it is, with nothing said of the first worker's.
+    fn worker_logs(&self) -> Vec<(String, SizedLog)> {
         let folder = self.0.as_ref().map(|kept| kept.folder.as_path());
         let log = worker_log(folder.unwrap_or(Path::new("")));
-        let checks = checks_log(&log);
-        [log, checks].map(|path| SizedLog::new(path, WORKER_LOG_LIMIT))
+        let checks = (
+            "The worker of the print checks".to_owned(),
+            checks_log(&log),
+        );
+        let helpers = pool::helpers(pool::MOST)
+            .map(|name| (format!("The worker {name}"), beside(&log, &name)));
+        [(String::new(), log.clone()), checks]
+            .into_iter()
+            .chain(helpers)
+            .map(|(whose, path)| (whose, SizedLog::new(path, WORKER_LOG_LIMIT)))
+            .collect()
     }
 }
 
@@ -278,10 +294,16 @@ pub fn worker_log(folder: &Path) -> PathBuf {
 }
 
 /// The log of the worker of the print checks, beside the geometry worker's
-/// `log`. In one file the end of what a worker wrote before it crashed could
-/// be the other's.
+/// `log`.
 pub fn checks_log(log: &Path) -> PathBuf {
-    log.with_file_name("geometry-checks.log")
+    beside(log, "geometry-checks")
+}
+
+/// The log of the worker `name`, beside the geometry worker's `log`. In one
+/// file the end of what a worker wrote before it crashed could be the
+/// other's.
+pub fn beside(log: &Path, name: &str) -> PathBuf {
+    log.with_file_name(format!("{name}.log"))
 }
 
 /// The line that says how often the one above came again.
