@@ -158,7 +158,7 @@ As another example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "lengt
 - **The tail** is flat and `trailing_edge` thick. Absent, it is as thick as the thinnest wall the part's target prints: the perimeters its material needs, each as wide as the printer lays them (F-504). So another target can move it, which `set_target` lists (F-805). A profile whose published tail is thicker keeps that one, and so does a part without a target.
 - **At most half the profile's own thickness**, else the profile would bulge at its end. A larger `trailing_edge` is refused, and the error names the largest that fits. The default stops there too. The thickness is added toward the tail, so the front of the profile stays as published.
 
-For example, `{"id": "main", "wing": {"naca": "6412", "leading_edge": ["0 mm", "0 mm"], "chord": "45 mm", "angle": "-8 deg", "flipped": true}}`, extruded by 230 mm as `front`, gives `front.side[main.upper]`, `front.side[main.lower]` and `front.side[main.trailing]`.
+For example, `{"id": "main", "wing": {"naca": "6412", "leading_edge": ["0 mm", "0 mm"], "chord": "45 mm", "angle": "8 deg", "flipped": true}}`, extruded by 230 mm as `front`, gives `front.side[main.upper]`, `front.side[main.lower]` and `front.side[main.trailing]`.
 
 **Smooth curves.** A `spline` runs through its points in their order, without a corner. It is one curve with one name, as a line is, so a face swept from it is `f.side[<id>]` however many points it has.
 
