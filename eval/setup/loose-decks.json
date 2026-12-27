@@ -1,0 +1,115 @@
+[
+  {"tool": "set_parameter", "input": {"name": "spacer_h", "value": "20 mm"}},
+  {"tool": "create_part", "input": {"part": "lower_deck"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "lower_deck",
+      "id": "outline",
+      "intent": "The outline of the lower deck",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 80, "width_mm": 80}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "lower_deck",
+      "id": "plate",
+      "intent": "The plate below",
+      "profile": "outline",
+      "distance_mm": 3,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "lower_deck",
+      "id": "screws",
+      "intent": "The screws go through",
+      "on": {"face": "plate.end"},
+      "kind": "clearance",
+      "at": [
+        {"id": "a", "at_mm": [-30, -20]},
+        {"id": "b", "at_mm": [30, -20]},
+        {"id": "c", "at_mm": [30, 20]},
+        {"id": "d", "at_mm": [-30, 20]}
+      ],
+      "size": "M3"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "upper_deck"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "upper_deck",
+      "id": "outline",
+      "intent": "The outline of the upper deck",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 80, "width_mm": 80}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "upper_deck",
+      "id": "plate",
+      "intent": "The plate above",
+      "profile": "outline",
+      "distance_mm": 3,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "upper_deck",
+      "id": "screws",
+      "intent": "The screws go through",
+      "on": {"face": "plate.end"},
+      "kind": "clearance",
+      "at": [
+        {"id": "a", "at_mm": [-20, -30]},
+        {"id": "b", "at_mm": [20, -30]},
+        {"id": "c", "at_mm": [20, 30]},
+        {"id": "d", "at_mm": [-20, 30]}
+      ],
+      "size": "M3"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "spacer"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "spacer",
+      "id": "outline",
+      "intent": "The outline of the spacer",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "round", "circle": {"centre_mm": [0, 0], "d_mm": 8}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "spacer",
+      "id": "tube",
+      "intent": "Keeps the decks apart",
+      "profile": "outline",
+      "distance_mm": {"expr": "spacer_h"},
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "spacer",
+      "id": "bore",
+      "intent": "The screw goes through",
+      "on": {"face": "tube.end"},
+      "kind": "clearance",
+      "at": [{"id": "middle", "at_mm": [0, 0]}],
+      "size": "M3"
+    }
+  }
+]

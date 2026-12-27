@@ -1,0 +1,63 @@
+# Parts joined by screws that go through all of them (F-111). Both decks are
+# square, and the holes of the upper one are drawn a quarter turn from those
+# of the lower one: a model that only lays it on top has every box right and
+# holes that miss each other. Then a size of one part moves another (F-117).
+id = "decks-on-spacers"
+group = "assembly"
+title = "Two decks on four spacers, screwed together, then higher spacers"
+covers = ["F-111", "F-117", "F-119"]
+setup = "loose-decks"
+
+[[round]]
+say = "Stack the three parts of this project. lower_deck lies the way it is drawn, with its middle at X = 0 and Y = 0 and its underside 10 mm above Z = 0. On each of its four screw holes stands one spacer, upright. upper_deck lies on the four spacers, square to lower_deck. At each of the four, one M3 screw has to go straight through lower_deck, spacer and upper_deck. I will change the height of the spacers later, and upper_deck has to follow it."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [80, 80, 3]
+  middles_mm = [[0, 0, 11.5], [0, 0, 34.5]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [8, 8, 20]
+  middles_mm = [[30, 20, 23], [30, -20, 23], [-30, 20, 23], [-30, -20, 23]]
+
+  [[round.check]]
+  kind = "in_line"
+  parts = ["spacer", "lower_deck"]
+  holes = [{ hole_kind = "clearance", size = "M3" }, { hole_kind = "clearance", size = "M3" }]
+  count = 4
+
+  [[round.check]]
+  kind = "in_line"
+  parts = ["spacer", "upper_deck"]
+  holes = [{ hole_kind = "clearance", size = "M3" }, { hole_kind = "clearance", size = "M3" }]
+  count = 4
+
+  [[round.check]]
+  kind = "clear"
+
+  # The upper deck follows the spacers by itself.
+  [[round.check]]
+  kind = "parameter"
+  value_mm = 20
+  to_mm = 26
+  then = [
+    { kind = "placed", mm = [80, 80, 3], middles_mm = [[0, 0, 11.5], [0, 0, 40.5]] },
+    { kind = "placed", mm = [8, 8, 26], middles_mm = [[30, 20, 26], [30, -20, 26], [-30, 20, 26], [-30, -20, 26]] },
+  ]
+
+[[round]]
+say = "Make the spacers 25 mm high."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [80, 80, 3]
+  middles_mm = [[0, 0, 11.5], [0, 0, 39.5]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [8, 8, 25]
+  middles_mm = [[30, 20, 25.5], [30, -20, 25.5], [-30, 20, 25.5], [-30, -20, 25.5]]
+
+  [[round.check]]
+  kind = "clear"

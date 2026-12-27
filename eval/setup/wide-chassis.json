@@ -1,0 +1,140 @@
+[
+  {"tool": "create_part", "input": {"part": "chassis"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "chassis",
+      "id": "outline",
+      "intent": "The outline of the chassis",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 260, "width_mm": 110}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "chassis",
+      "id": "floor",
+      "intent": "The plate that carries the car",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "wheel"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "wheel",
+      "id": "outline",
+      "intent": "The outline of the wheel",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "rim", "circle": {"centre_mm": [0, 0], "d_mm": 60}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "wheel",
+      "id": "tyre",
+      "intent": "The wheel, lying flat as it is printed",
+      "profile": "outline",
+      "distance_mm": 25,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "wheel",
+      "id": "bore",
+      "intent": "The axle goes through it",
+      "on": {"face": "tyre.end"},
+      "kind": "plain",
+      "at": [{"id": "axle", "at_mm": [0, 0]}],
+      "diameter_mm": 8,
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "chassis_underside",
+      "plane": {"plane": "XY", "offset_mm": 20},
+      "intent": "The chassis lies on it, 20 mm above the ground"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "front_axle",
+      "axis": {"axis": "Y", "through_mm": [150, 0, 30]},
+      "intent": "The front wheels turn about it"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "rear_axle",
+      "axis": {"axis": "Y", "through_mm": [-150, 0, 30]},
+      "intent": "The rear wheels turn about it"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "chassis",
+      "on": {"skeleton": "chassis_underside"},
+      "anchor": {"face": "floor.start"},
+      "intent": "The chassis under the car"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_front_left",
+      "on": {"skeleton": "front_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, 47.5, 0],
+      "intent": "The front left wheel"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_front_right",
+      "on": {"skeleton": "front_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, -47.5, 0],
+      "flip": true,
+      "intent": "The front right wheel"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_rear_left",
+      "on": {"skeleton": "rear_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, 47.5, 0],
+      "intent": "The rear left wheel"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_rear_right",
+      "on": {"skeleton": "rear_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, -47.5, 0],
+      "flip": true,
+      "intent": "The rear right wheel"
+    }
+  }
+]

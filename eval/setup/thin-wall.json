@@ -1,0 +1,45 @@
+[
+  {"tool": "create_part", "input": {"part": "stand"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "stand",
+      "id": "outline",
+      "intent": "The outline of the stand",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 30}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "stand",
+      "id": "base",
+      "intent": "The foot of the stand",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "stand",
+      "id": "wall_outline",
+      "intent": "Where the wall stands",
+      "on": {"face": "base.end"},
+      "entities": [{"id": "wall", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 3}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "stand",
+      "id": "wall",
+      "intent": "The wall that holds the sign",
+      "profile": "wall_outline",
+      "distance_mm": 20,
+      "operation": "add"
+    }
+  }
+]
