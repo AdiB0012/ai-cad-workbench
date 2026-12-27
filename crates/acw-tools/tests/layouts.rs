@@ -1,0 +1,456 @@
+//! ACW-126 (F-413): a project starts from a layout, and the layout's rules
+//! hold through what the user and the assistant change, on the command path.
+//! Nothing here needs the geometry worker: a layout brings no part.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use acw_core::transaction::NoJournal;
+use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_print::Catalog;
+use acw_tools::layouts::{self, layouts};
+use acw_tools::registry::Tool;
+use acw_tools::tools::add_ready_part::Language;
+use acw_tools::tools::start_layout::StartLayout;
+use acw_tools::{
+    Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
+    MemoryLog, Phase, Registry, Request, Sinks, ToolError, Warning,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-28T10:00:00Z";
+const F1: &str = "f1_pan_car";
+
+/// No part has a feature here, so nothing is rebuilt.
+struct NoWorker;
+
+impl Geometry for NoWorker {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        Ok(json!({ "part": request["part"], "bodies": {}, "features": [], "references": [] }))
+    }
+
+    fn query(&mut self, _: &Value) -> Result<Value, ToolError> {
+        panic!("nothing to measure");
+    }
+}
+
+/// An empty project that is made for what a new one is made for.
+fn empty() -> ProjectState {
+    let catalog = Catalog::builtin().unwrap();
+    let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+    let target = serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap();
+    let mut state = ProjectState::new();
+    let change = ChangeSet::default().set_target("pla", target);
+    state
+        .apply(&change.set_default_target(Some("pla")))
+        .unwrap();
+    state
+}
+
+struct Bench {
+    path: CommandPath,
+}
+
+impl Bench {
+    fn new(state: ProjectState) -> Self {
+        Self {
+            path: CommandPath::new(
+                Registry::new(),
+                Box::new(CoreExecutor),
+                Box::new(NoWorker),
+                Transactions::new(state, 1),
+            ),
+        }
+    }
+
+    /// A project that started from the 1:7 F1 pan car.
+    fn started() -> Self {
+        let mut bench = Self::new(empty());
+        bench.done("start_layout", json!({ "layout": F1 }));
+        bench
+    }
+
+    fn hand(&mut self, tool: &str, input: Value) -> Envelope {
+        let based_on = self.path.transactions().revision();
+        // The user's own edit comes with their click.
+        let checked = self.path.registry().check(&Context::user(), tool, &input);
+        let click = checked.map(|checked| Confirmation::user_clicked(&checked));
+        let request = Request {
+            tool,
+            input: &input,
+            confirmation: click.as_ref().ok(),
+            at: AT,
+        };
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        };
+        let envelope = self.path.hand(request, tool, based_on, &mut sinks);
+        self.path.registry().conforms(tool, &envelope).unwrap();
+        envelope
+    }
+
+    fn done(&mut self, tool: &str, input: Value) -> Envelope {
+        let envelope = self.hand(tool, input);
+        assert!(envelope.ok, "{tool}: {:?}", envelope.error);
+        envelope
+    }
+
+    fn refused(&mut self, tool: &str, input: Value) -> ToolError {
+        let envelope = self.hand(tool, input);
+        assert!(!envelope.ok, "{tool} went through");
+        envelope.error.unwrap()
+    }
+
+    /// A call of the assistant in a turn of its own that is open.
+    fn asks(&mut self, tool: &str, input: &Value, clicked: bool) -> Envelope {
+        let agent = Context::agent(Phase::Act);
+        let checked = self.path.registry().check(&agent, tool, input).unwrap();
+        let click = Confirmation::user_clicked(&checked);
+        let request = Request {
+            tool,
+            input,
+            confirmation: clicked.then_some(&click),
+            at: AT,
+        };
+        self.path.call(&agent, request, &mut MemoryLog::default())
+    }
+
+    fn begin(&mut self) {
+        let agent = Context::agent(Phase::Act);
+        let revision = self.path.transactions().revision();
+        self.path
+            .begin(&agent, revision, AT, &mut MemoryLog::default())
+            .unwrap();
+    }
+
+    fn state(&self) -> &ProjectState {
+        self.path.transactions().state()
+    }
+
+    /// The rules that do not hold, each with what is wrong.
+    fn broken(&self) -> Vec<String> {
+        let state = self.state();
+        let misses = state.layout().misses(state);
+        misses
+            .iter()
+            .map(|(rule, miss)| format!("{}: {miss}", rule.id))
+            .collect()
+    }
+
+    fn mm(&self, parameter: &str) -> f64 {
+        let values = self.state().params().evaluate();
+        values.values[parameter].value
+    }
+}
+
+fn rules_of(warnings: &[Warning]) -> Vec<&str> {
+    warnings
+        .iter()
+        .filter(|warning| warning.code == "LAYOUT_RULE")
+        .filter_map(|warning| warning.reference.as_deref())
+        .collect()
+}
+
+/// F-413, "a test checks each layout file and rebuilds it": a project starts
+/// from every one in both languages, with its texts filled in and within what
+/// the files of a project hold.
+#[test]
+fn a_project_starts_from_every_layout() {
+    assert!(!layouts().is_empty());
+    for file in layouts() {
+        for language in ["en", "de"] {
+            let mut bench = Bench::new(empty());
+            let input = json!({ "layout": file.id, "language": language });
+            let made = bench.done("start_layout", input);
+            let state = bench.state();
+            assert_eq!(bench.broken(), Vec::<String>::new());
+            assert!(state.params().evaluate().errors.is_empty());
+            assert_eq!(state.scale(), 1.0 / file.one_to);
+            for (name, interface) in state.interfaces() {
+                let values = state.params().evaluate();
+                interface.resolve(name, state, &values).unwrap();
+            }
+            // Every size says why, and names where it was published.
+            for size in &file.parameters {
+                let text = &state
+                    .intent(&format!("parameter.{}", size.id))
+                    .unwrap()
+                    .text;
+                assert!(!text.contains(['{', '}']), "{text}");
+                for key in &size.cite {
+                    assert!(text.contains(&file.sources[key].title), "{text}");
+                }
+            }
+            let plan = state.plan();
+            assert_eq!(made.measure["open_question_count"], plan.questions.len());
+            assert!(plan.items.iter().all(|item| item.name.is_some()));
+            for question in &plan.questions {
+                assert!(question.answer.is_none());
+                for text in [&question.question, &question.proposal] {
+                    assert!(!text.contains(['{', '}']), "{text}");
+                }
+            }
+            // Nothing is built yet, and one undo takes all of it out again.
+            assert_eq!(state.part_ids().count(), 0);
+            let mut sinks = Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            };
+            let revision = bench.path.transactions().revision();
+            bench
+                .path
+                .undo(Actor::User, revision, AT, &mut sinks)
+                .unwrap();
+            assert_eq!(bench.state(), &empty());
+        }
+    }
+}
+
+/// What the registry shows as the tool's answer is what it gives.
+#[test]
+fn the_f1_pan_car_brings_what_its_example_says() {
+    let mut bench = Bench::new(empty());
+    let made = bench.done("start_layout", json!({ "layout": F1, "language": "en" }));
+    assert_eq!(Value::Object(made.measure), StartLayout::example().measure);
+    // 1:7 of the real car (FIA, 2026): 3400 by 1900 mm.
+    assert!((bench.mm("wheelbase") - 485.714).abs() < 1e-3);
+    assert!((bench.mm("car_width") - 271.429).abs() < 1e-3);
+    // The spur gear hangs no lower than the plate, and one tooth more would.
+    let below = |teeth: f64| bench.mm("tyre_d") / 2.0 - (teeth + 2.0) * 25.4 / 64.0;
+    assert!(below(113.0) >= 5.0 && below(114.0) < 5.0);
+}
+
+/// F-413, "changing the wheelbase keeps every rule of the layout".
+#[test]
+fn another_wheelbase_keeps_every_rule() {
+    let mut bench = Bench::started();
+    for wheelbase in [300, 380, 460, 520, 600] {
+        let value = format!("{wheelbase} mm");
+        let set = bench.done(
+            "set_parameter",
+            json!({ "name": "wheelbase", "value": value }),
+        );
+        assert_eq!(rules_of(&set.warnings), Vec::<&str>::new());
+        assert_eq!(bench.broken(), Vec::<String>::new());
+    }
+}
+
+/// A rule breaks for the user with a warning, and for the assistant not at
+/// all.
+#[test]
+fn a_change_that_breaks_a_rule_is_the_users_alone() {
+    let low = json!({ "name": "ride_height", "value": "3 mm" });
+    let mut bench = Bench::started();
+    bench.begin();
+    let err = bench.asks("set_parameter", &low, false).error.unwrap();
+    assert_eq!(err.code, ErrorCode::CheckFailed);
+    assert_eq!(err.reference.as_deref(), Some("clearance"));
+    assert!(err.message.contains("at least 5 mm above the ground"));
+    assert!(err.message.contains("set_layout_rule"), "{}", err.message);
+    assert!(err.fixes.is_empty());
+    // What keeps the rules goes through.
+    let high = json!({ "name": "ride_height", "value": "6 mm" });
+    let set = bench.asks("set_parameter", &high, false);
+    assert!(set.ok, "{:?}", set.error);
+
+    let mut bench = Bench::started();
+    let set = bench.done("set_parameter", low.clone());
+    assert_eq!(rules_of(&set.warnings), ["clearance"]);
+    assert_eq!(bench.broken().len(), 1);
+    // It is said once: what comes after breaks nothing more.
+    let again = bench.done(
+        "set_parameter",
+        json!({ "name": "wheelbase", "value": "480 mm" }),
+    );
+    assert_eq!(rules_of(&again.warnings), Vec::<&str>::new());
+    // Nor does it hold the assistant up in other work.
+    bench.begin();
+    let other = json!({ "name": "wheelbase", "value": "490 mm" });
+    assert!(bench.asks("set_parameter", &other, false).ok);
+}
+
+/// F-413, "it asks before it leaves one of its rules".
+#[test]
+fn the_assistant_asks_before_a_rule_goes() {
+    let mut bench = Bench::started();
+    bench.begin();
+    let leave = json!({ "rule": "clearance", "keep": false,
+                        "why": "It only drives on a smooth floor" });
+    let err = bench.asks("set_layout_rule", &leave, false).error.unwrap();
+    assert_eq!(err.code, ErrorCode::Denied);
+    assert!(err.message.contains("waits for the user's confirmation"));
+    let left = bench.asks("set_layout_rule", &leave, true);
+    assert!(left.ok, "{:?}", left.error);
+    let low = json!({ "name": "ride_height", "value": "3 mm" });
+    assert!(bench.asks("set_parameter", &low, false).ok);
+    // The other rules hold on.
+    let wide = json!({ "name": "rear_track", "value": "300 mm" });
+    assert!(bench.asks("set_parameter", &wide, false).error.is_some());
+    // Taken up again, the rule says at once that it does not hold.
+    let keep = json!({ "rule": "clearance", "keep": true });
+    let kept = bench.asks("set_layout_rule", &keep, true);
+    assert!(kept.ok, "{:?}", kept.error);
+    assert_eq!(rules_of(&kept.warnings), ["clearance"]);
+}
+
+#[test]
+fn a_rule_goes_with_a_reason_and_only_once() {
+    let mut bench = Bench::started();
+    let field = |err: ToolError| err.field.clone().unwrap_or_default();
+    let leave = |rule: &str| json!({ "rule": rule, "keep": false, "why": "I have a gearbox" });
+    let without = json!({ "rule": "gears", "keep": false });
+    assert_eq!(field(bench.refused("set_layout_rule", without)), "why");
+    assert_eq!(
+        field(bench.refused("set_layout_rule", leave("wings"))),
+        "rule"
+    );
+    let left = bench.done("set_layout_rule", leave("gears"));
+    assert_eq!(left.measure["kept"], false);
+    let again = bench.refused("set_layout_rule", leave("gears"));
+    assert_eq!(field(again), "keep");
+    bench.done("set_layout_rule", json!({ "rule": "gears", "keep": true }));
+    // A project without a layout has no such rules.
+    let mut plain = Bench::new(empty());
+    let err = plain.refused("set_layout_rule", leave("gears"));
+    assert!(err.message.contains("did not start from a layout"));
+}
+
+/// The slots take the components that are proposed for them: each fits its
+/// space, and none stands in another.
+#[test]
+fn the_proposed_components_fit_their_slots() {
+    for file in layouts() {
+        let mut bench = Bench::new(empty());
+        bench.done("start_layout", json!({ "layout": file.id }));
+        for slot in &file.slots {
+            let mut input = serde_json::to_value(slot.place()).unwrap();
+            for tuple in ["offset", "turn"] {
+                if let Some(values) = input.as_object_mut().unwrap().remove(tuple) {
+                    let values = values.as_array().unwrap().iter();
+                    let values: Vec<Value> = values.map(|v| json!({ "expr": v })).collect();
+                    input[format!("{tuple}_mm")] = json!(values);
+                }
+            }
+            input["component"] = json!(slot.proposed);
+            input["intent"] = json!("The layout's proposal");
+            let placed = bench.done("place_part", input);
+            assert_eq!(rules_of(&placed.warnings), Vec::<&str>::new());
+        }
+        assert_eq!(bench.broken(), Vec::<String>::new());
+        let state = bench.state();
+        for slot in &state.layout().slots {
+            assert!(slot.holds(state).is_some(), "{} is empty", slot.id);
+        }
+        let found = bench.done("check_collisions", json!({}));
+        assert_eq!(found.measure.get("no_room"), None);
+        let summary = bench.done("get_model_summary", json!({}));
+        assert_eq!(
+            summary.measure["layout"]["slots"]["motor"]["component"],
+            "mabuchi-rs-540sh"
+        );
+    }
+}
+
+/// F-413, "the assistant reads the layout by tool".
+#[test]
+fn the_summary_shows_the_slots_and_the_rules() {
+    let mut bench = Bench::started();
+    let layout = |bench: &mut Bench, input: Value| {
+        let summary = bench.done("get_model_summary", input);
+        summary.measure.get("layout").cloned()
+    };
+    let all = layout(&mut bench, json!({})).unwrap();
+    assert_eq!(all["id"], F1);
+    assert_eq!(all["slots"]["battery"]["kinds"], json!(["battery"]));
+    assert_eq!(all["slots"]["battery"]["place"], "battery on battery_bay");
+    assert_eq!(all["slots"]["battery"].get("component"), None);
+    let clearance = all["rules"]["clearance"].as_str().unwrap();
+    assert!(clearance.starts_with("The plate stays at least 5 mm"));
+    let short = layout(&mut bench, json!({ "detail": "outline" })).unwrap();
+    assert_eq!(
+        short["slots"],
+        json!(["motor", "battery", "servo", "esc", "receiver"])
+    );
+    // What is broken and what the user let go of stand with the rule.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "ride_height", "value": "3 mm" }),
+    );
+    bench.done(
+        "set_layout_rule",
+        json!({ "rule": "receiver", "keep": false, "why": "A long antenna wire" }),
+    );
+    let all = layout(&mut bench, json!({})).unwrap();
+    let clearance = all["rules"]["clearance"].as_str().unwrap();
+    assert!(clearance.contains("BROKEN: it is 3 mm"), "{clearance}");
+    let receiver = all["rules"]["receiver"].as_str().unwrap();
+    assert!(receiver.ends_with("The user let go of it: A long antenna wire"));
+    // A project without a layout says nothing of one.
+    assert_eq!(layout(&mut Bench::new(empty()), json!({})), None);
+}
+
+#[test]
+fn a_layout_starts_an_empty_project_alone() {
+    let mut bench = Bench::new(empty());
+    let unknown = bench.refused("start_layout", json!({ "layout": "race_truck" }));
+    assert!(unknown.message.contains(F1), "{}", unknown.message);
+    bench.done("start_layout", json!({ "layout": F1 }));
+    let twice = bench.refused("start_layout", json!({ "layout": F1 }));
+    assert!(twice.message.contains("holds something already"));
+    // What the user picks is not the assistant's to pick.
+    let agent = Context::agent(Phase::Act);
+    let registry = Registry::new();
+    let input = json!({ "layout": F1 });
+    let err = registry.check(&agent, "start_layout", &input).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Denied);
+    // Its fits come from the project's target.
+    let mut bare = Bench::new(ProjectState::new());
+    let err = bare.refused("start_layout", json!({ "layout": F1 }));
+    assert!(err.message.contains("no manufacturing target"));
+}
+
+/// The window shows every layout with a picture that stays on the car, in the
+/// user's language.
+#[test]
+fn a_layout_is_offered_with_a_picture_and_what_it_needs() {
+    let library = acw_rules::component::builtin().unwrap();
+    for language in [Language::En, Language::De] {
+        let offers = layouts::offers(language, &empty(), &library).unwrap();
+        assert_eq!(offers.len(), layouts().len());
+        let car = &offers[0];
+        assert_eq!(car.id, F1);
+        assert!(!car.needs.is_empty() && !car.sources.is_empty());
+        assert_eq!(car.components.len(), 5);
+        assert!(car.components[0].proposed.contains("540"));
+        for shape in &car.picture {
+            let far = |i: usize| shape.at_mm[i].abs() + shape.size_mm[i] / 2.0;
+            assert!(shape.size_mm.iter().all(|mm| *mm > 0.0));
+            assert!(far(0) <= (485.72 + 101.43) / 2.0 && far(1) <= 271.43 / 2.0);
+        }
+    }
+}
+
+/// F-102: a parameter's new name reaches the slots and the rules, and one that
+/// a rule reads is not lost.
+#[test]
+fn a_renamed_parameter_reaches_the_layout() {
+    let mut bench = Bench::started();
+    for (from, to) in [("motor_l", "can_l"), ("front_track", "track_f")] {
+        bench.done("rename_parameter", json!({ "name": from, "to": to }));
+        assert_eq!(bench.broken(), Vec::<String>::new());
+    }
+    let layout = serde_json::to_string(bench.state().layout()).unwrap();
+    assert!(layout.contains("can_l / 2") && layout.contains("track_f + front_tyre_w"));
+    assert!(!layout.contains("motor_l") && !layout.contains("front_track"));
+    let err = bench.refused("delete_parameter", json!({ "name": "ground_clearance" }));
+    assert!(
+        err.message.contains("the layout's rule clearance"),
+        "{}",
+        err.message
+    );
+    // A rule the user let go of holds nothing.
+    let leave = json!({ "rule": "clearance", "keep": false, "why": "A smooth floor" });
+    bench.done("set_layout_rule", leave);
+    bench.done("delete_parameter", json!({ "name": "ground_clearance" }));
+}

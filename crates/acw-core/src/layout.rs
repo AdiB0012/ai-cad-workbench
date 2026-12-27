@@ -1,0 +1,797 @@
+//! The layout a project started from (F-413; architecture, "Layouts to start
+//! from"): the places its bought components go, and the rules that hold it
+//! together, such as "the pinion meshes with the spur gear".
+//!
+//! The rest of a layout is an ordinary project: its sizes are parameters, its
+//! planes, axes and spaces are the skeleton, and its open questions are the
+//! project plan. [`Layout`] is what no other file of a project holds, and
+//! `layout.json` keeps it.
+//!
+//! **A slot** says where one component goes, by the name of its place. It is
+//! filled while a component stands at that place ([`Slot::holds`]).
+//!
+//! **A rule is checked, not believed.** Its text is for the user and the
+//! model. What holds it are its [`Check`]s, over the parameters and the
+//! skeleton as they are. So a rule holds at every wheelbase, or says what is
+//! wrong at this one ([`Layout::misses`]). A rule the user let go of stays,
+//! with the reason, and holds nothing any more.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use acw_rules::component::Category;
+use acw_rules::gear::{self, GearSpec};
+use serde::{Deserialize, Serialize};
+
+use crate::assembly::Placement;
+use crate::carried;
+use crate::display;
+use crate::error::Error;
+use crate::graph::{BaseAxis, Quantity};
+use crate::names::{is_identifier, part_id_problem};
+use crate::params::Evaluation;
+use crate::skeleton::{Element, FrameKind};
+use crate::state::ProjectState;
+use crate::units::Dimension;
+
+/// The schema version of `layout.json` this module reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The most slots, rules and sources a layout has. A car takes about ten of
+/// each.
+pub const MAX_ENTRIES: usize = 50;
+
+/// The most characters of a rule, and of the reason it was let go of.
+pub const MAX_TEXT_CHARS: usize = 300;
+
+/// How far past a bound a size may lie, in mm: rounding, and nothing anyone
+/// can build.
+const SLACK_MM: f64 = 1e-6;
+
+/// The layout as `layout.json` holds it. A project without one has an empty
+/// one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    /// Which of the app's layouts it was, such as `f1_pan_car`.
+    pub id: String,
+    /// What that one is called.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<Slot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rule>,
+    /// Where its proportions were published.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Published>,
+}
+
+/// Where a bought component goes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    /// The id of the place, and of the part the component becomes.
+    pub id: String,
+    /// What goes there: a component of any of these kinds.
+    pub kinds: Vec<Category>,
+    /// The place. Its part is the slot's id.
+    pub place: Placement,
+    /// The part that is to hold it, which may not exist yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<String>,
+}
+
+/// What the layout relies on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub id: String,
+    /// The rule in a sentence, in the language the user chose.
+    pub text: String,
+    /// It is kept while every one of these holds.
+    pub checks: Vec<Check>,
+    /// Why the user let go of it, once they have. It is checked no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+}
+
+/// Where a proportion was published.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Published {
+    pub title: String,
+    pub url: String,
+}
+
+/// One thing that can be measured. A bound that is absent asks for nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Check {
+    /// A length, worked out from the parameters.
+    Size {
+        value: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        least: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<Quantity>,
+    },
+    /// How far `to` lies past `from` along an axis of the project, both
+    /// elements of the skeleton. For a space it counts from the side that is
+    /// nearer to the other one.
+    Apart {
+        from: String,
+        to: String,
+        along: BaseAxis,
+        /// From middle to middle instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        middles: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        least: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        most: Option<Quantity>,
+    },
+    /// Two gears with these teeth run evenly on two axes of the skeleton
+    /// (F-410).
+    Mesh {
+        /// The axis the pinion turns on.
+        pinion_on: String,
+        /// The axis the gear it drives turns on.
+        gear_on: String,
+        module: Quantity,
+        pinion_teeth: Quantity,
+        gear_teeth: Quantity,
+    },
+    /// The component of a slot, once it has one, stands on what the slot
+    /// names, held the same way.
+    Stands { slot: String },
+}
+
+/// Why a check does not hold.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum Miss {
+    /// The length is out of its bounds, in mm.
+    Out {
+        is_mm: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        least_mm: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        most_mm: Option<f64>,
+    },
+    /// The component of the slot stands on something else.
+    Elsewhere { slot: String },
+    /// Something the check reads is gone or has no value: the sentence says
+    /// what.
+    Unreadable { message: String },
+}
+
+impl fmt::Display for Miss {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Out {
+                is_mm,
+                least_mm,
+                most_mm,
+            } => {
+                write!(f, "it is {} mm, and the layout takes ", shown(*is_mm))?;
+                match (least_mm, most_mm) {
+                    (Some(least), Some(most)) if shown(*least) == shown(*most) => {
+                        write!(f, "{} mm", shown(*least))
+                    }
+                    (Some(least), Some(most)) => {
+                        write!(f, "{} to {} mm", shown(*least), shown(*most))
+                    }
+                    (Some(least), None) => write!(f, "{} mm or more", shown(*least)),
+                    (None, Some(most)) => write!(f, "{} mm or less", shown(*most)),
+                    (None, None) => write!(f, "any length"),
+                }
+            }
+            Self::Elsewhere { slot } => {
+                write!(f, "{slot:?} no longer stands where its slot is")
+            }
+            Self::Unreadable { message } => write!(f, "{message}"),
+        }
+    }
+}
+
+/// A length in a sentence, to a hundredth (NF-21).
+fn shown(mm: f64) -> f64 {
+    (mm * 100.0).round() / 100.0 + 0.0
+}
+
+/// Why a check cannot be worked out.
+fn unreadable(message: impl Into<String>) -> Miss {
+    Miss::Unreadable {
+        message: message.into(),
+    }
+}
+
+impl Slot {
+    /// The component in the slot: its id in `components.lock`, while one
+    /// stands at the slot's place.
+    pub fn holds<'s>(&self, state: &'s ProjectState) -> Option<&'s str> {
+        Some(carried::at(state, &self.id).ok()?.component)
+    }
+}
+
+impl Layout {
+    pub fn is_empty(&self) -> bool {
+        self.id.is_empty()
+    }
+
+    pub fn slot(&self, id: &str) -> Option<&Slot> {
+        self.slots.iter().find(|slot| slot.id == id)
+    }
+
+    pub fn rule(&self, id: &str) -> Option<&Rule> {
+        self.rules.iter().find(|rule| rule.id == id)
+    }
+
+    /// What is wrong with the layout, in a sentence, or `None` when it can be
+    /// kept.
+    pub fn problem(&self) -> Option<String> {
+        if self.is_empty() {
+            return (*self != Self::default()).then(|| "it has no id".to_string());
+        }
+        if !is_identifier(&self.id) {
+            return Some(format!("{:?} is no layout's id: {NOT_AN_ID}", self.id));
+        }
+        if let Err(reason) = display::tidy(&self.name) {
+            return Some(format!("its name: {reason}"));
+        }
+        for (what, count) in [
+            ("slots", self.slots.len()),
+            ("rules", self.rules.len()),
+            ("sources", self.sources.len()),
+        ] {
+            if count > MAX_ENTRIES {
+                return Some(format!(
+                    "it has {count} {what}, and at most {MAX_ENTRIES} fit"
+                ));
+            }
+        }
+        let mut ids = BTreeSet::new();
+        for slot in &self.slots {
+            let id = &slot.id;
+            if let Some(reason) = part_id_problem(id) {
+                return Some(format!("slot {id:?}: {reason}"));
+            }
+            if !ids.insert(id) {
+                return Some(format!("two slots have the id {id:?}"));
+            }
+            if slot.place.part != *id {
+                return Some(format!("slot {id:?} is a place for {:?}", slot.place.part));
+            }
+            if slot.place.face().is_some() {
+                return Some(format!(
+                    "slot {id:?} is held by a face, which no component has"
+                ));
+            }
+            if let Some(reason) = slot.held_by.as_deref().and_then(part_id_problem) {
+                return Some(format!("what holds slot {id:?}: {reason}"));
+            }
+        }
+        let mut ids = BTreeSet::new();
+        for rule in &self.rules {
+            let id = &rule.id;
+            if !is_identifier(id) {
+                return Some(format!("rule {id:?}: {NOT_AN_ID}"));
+            }
+            if !ids.insert(id) {
+                return Some(format!("two rules have the id {id:?}"));
+            }
+            for text in std::iter::once(&rule.text).chain(&rule.left) {
+                if let Some(reason) = text_problem(text) {
+                    return Some(format!("rule {id:?}: a text {reason}"));
+                }
+            }
+            if rule.checks.is_empty() {
+                return Some(format!("rule {id:?} checks nothing"));
+            }
+            let gone = rule.checks.iter().find_map(|check| match check {
+                Check::Stands { slot } if self.slot(slot).is_none() => Some(slot),
+                _ => None,
+            });
+            if let Some(slot) = gone {
+                return Some(format!(
+                    "rule {id:?} speaks of a slot {slot:?} that is not there"
+                ));
+            }
+        }
+        self.sources
+            .iter()
+            .find(|source| !source.url.starts_with("https://"))
+            .map(|source| format!("source {:?} needs an https:// address", source.title))
+    }
+
+    /// Every rule the user has not let go of that `state` does not keep, with
+    /// the first check that fails.
+    pub fn misses(&self, state: &ProjectState) -> Vec<(&Rule, Miss)> {
+        let values = state.params().evaluate();
+        self.rules
+            .iter()
+            .filter(|rule| rule.left.is_none())
+            .filter_map(|rule| Some((rule, self.miss(rule, state, &values)?)))
+            .collect()
+    }
+
+    /// The first check of `rule` that `state` fails.
+    pub fn miss(&self, rule: &Rule, state: &ProjectState, values: &Evaluation) -> Option<Miss> {
+        let mut checks = rule.checks.iter();
+        checks.find_map(|check| self.held(check, state, values).err())
+    }
+
+    fn held(&self, check: &Check, state: &ProjectState, values: &Evaluation) -> Result<(), Miss> {
+        let length = |source: &Quantity| {
+            values
+                .resolve(source, Dimension::LENGTH)
+                .map_err(|err| unreadable(format!("{source}: {err}")))
+        };
+        let within = |is_mm: f64, least: &Option<Quantity>, most: &Option<Quantity>| {
+            let least_mm = least.as_ref().map(length).transpose()?;
+            let most_mm = most.as_ref().map(length).transpose()?;
+            bounded(is_mm, least_mm, most_mm)
+        };
+        match check {
+            Check::Size { value, least, most } => within(length(value)?, least, most),
+            Check::Apart {
+                from,
+                to,
+                along: axis,
+                middles,
+                least,
+                most,
+            } => {
+                let index = match axis {
+                    BaseAxis::X => 0,
+                    BaseAxis::Y => 1,
+                    BaseAxis::Z => 2,
+                };
+                let [low, high] = [extent(state, values, from)?, extent(state, values, to)?];
+                let middle = |[a, b]: [[f64; 3]; 2]| f64::midpoint(a[index], b[index]);
+                let apart = if *middles {
+                    middle(high) - middle(low)
+                } else {
+                    high[0][index] - low[1][index]
+                };
+                within(apart, least, most)
+            }
+            Check::Mesh {
+                pinion_on,
+                gear_on,
+                module,
+                pinion_teeth,
+                gear_teeth,
+            } => {
+                let apart = between_axes(state, values, pinion_on, gear_on)?;
+                let module = length(module)?;
+                let spec = |source: &Quantity| {
+                    let teeth = values
+                        .resolve(source, Dimension::NONE)
+                        .map_err(|err| unreadable(format!("{source}: {err}")))?;
+                    // A count is a whole number, and MAX_TEETH is far below
+                    // what fits.
+                    if teeth.fract() != 0.0 || !(1.0..=f64::from(gear::MAX_TEETH)).contains(&teeth)
+                    {
+                        return Err(unreadable(format!(
+                            "{source} is {teeth}, no count of teeth"
+                        )));
+                    }
+                    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    Ok(GearSpec::new(teeth as u32, module))
+                };
+                let (one, other) = (spec(pinion_teeth)?, spec(gear_teeth)?);
+                let [least, most] =
+                    gear::reach(&one, &other).map_err(|err| unreadable(err.to_string()))?;
+                bounded(apart, Some(least), Some(most))
+            }
+            Check::Stands { slot: id } => {
+                let Some(slot) = self.slot(id) else {
+                    return Err(unreadable(format!("the layout has no slot {id:?}")));
+                };
+                match state.placement(id) {
+                    Some(held)
+                        if (&held.on, &held.anchor, held.flip)
+                            != (&slot.place.on, &slot.place.anchor, slot.place.flip) =>
+                    {
+                        Err(Miss::Elsewhere { slot: id.clone() })
+                    }
+                    _ => Ok(()),
+                }
+            }
+        }
+    }
+
+    /// Every expression of the rules that still hold, with the rule it is in.
+    pub fn quantities(&self) -> Vec<(&str, &Quantity)> {
+        let rules = self.rules.iter().filter(|rule| rule.left.is_none());
+        rules
+            .flat_map(|rule| {
+                let checks = rule.checks.iter();
+                checks
+                    .flat_map(Check::quantities)
+                    .map(|quantity| (rule.id.as_str(), quantity))
+            })
+            .collect()
+    }
+
+    /// Every expression a parameter's new name has to reach: those of the
+    /// slots and of every rule.
+    pub fn quantities_mut(&mut self) -> Vec<&mut Quantity> {
+        let slots = self.slots.iter_mut();
+        let slots = slots.flat_map(|slot| slot.place.quantities_mut());
+        let checks = self.rules.iter_mut().flat_map(|rule| &mut rule.checks);
+        slots
+            .chain(checks.flat_map(Check::quantities_mut))
+            .collect()
+    }
+
+    /// Whether the parameter `name` holds the teeth of a gear that a rule
+    /// speaks of.
+    pub fn counts_teeth(&self, name: &str) -> bool {
+        let mut checks = self.rules.iter().flat_map(|rule| &rule.checks);
+        checks.any(|check| match check {
+            Check::Mesh {
+                pinion_teeth,
+                gear_teeth,
+                ..
+            } => [pinion_teeth, gear_teeth].contains(&&name.to_string()),
+            _ => false,
+        })
+    }
+}
+
+impl Check {
+    pub fn quantities(&self) -> Vec<&Quantity> {
+        match self {
+            Self::Size { value, least, most } => {
+                std::iter::once(value).chain(least).chain(most).collect()
+            }
+            Self::Apart { least, most, .. } => least.iter().chain(most).collect(),
+            Self::Mesh {
+                module,
+                pinion_teeth,
+                gear_teeth,
+                ..
+            } => vec![module, pinion_teeth, gear_teeth],
+            Self::Stands { .. } => Vec::new(),
+        }
+    }
+
+    fn quantities_mut(&mut self) -> Vec<&mut Quantity> {
+        match self {
+            Self::Size { value, least, most } => {
+                std::iter::once(value).chain(least).chain(most).collect()
+            }
+            Self::Apart { least, most, .. } => least.iter_mut().chain(most).collect(),
+            Self::Mesh {
+                module,
+                pinion_teeth,
+                gear_teeth,
+                ..
+            } => vec![module, pinion_teeth, gear_teeth],
+            Self::Stands { .. } => Vec::new(),
+        }
+    }
+
+    /// The elements of the skeleton it reads.
+    pub fn elements(&self) -> Vec<&str> {
+        match self {
+            Self::Apart { from, to, .. } => vec![from, to],
+            Self::Mesh {
+                pinion_on, gear_on, ..
+            } => vec![pinion_on, gear_on],
+            Self::Size { .. } | Self::Stands { .. } => Vec::new(),
+        }
+    }
+}
+
+const NOT_AN_ID: &str = "an id is a lower-case letter, then a-z, 0-9 or _";
+
+fn text_problem(text: &str) -> Option<String> {
+    let chars = text.chars().count();
+    if text.trim().is_empty() {
+        return Some("is empty".into());
+    }
+    (chars > MAX_TEXT_CHARS)
+        .then(|| format!("has {chars} characters, and at most {MAX_TEXT_CHARS} fit"))
+}
+
+/// Whether a length keeps its bounds.
+fn bounded(is_mm: f64, least_mm: Option<f64>, most_mm: Option<f64>) -> Result<(), Miss> {
+    let low = least_mm.is_some_and(|least| is_mm < least - SLACK_MM);
+    let high = most_mm.is_some_and(|most| is_mm > most + SLACK_MM);
+    if low || high {
+        return Err(Miss::Out {
+            is_mm,
+            least_mm,
+            most_mm,
+        });
+    }
+    Ok(())
+}
+
+fn element<'s>(state: &'s ProjectState, name: &str) -> Result<&'s Element, Miss> {
+    state
+        .skeleton_element(name)
+        .ok_or_else(|| unreadable(format!("the skeleton has no element {name:?}")))
+}
+
+/// The least and the greatest corner of an element: one point, for all but a
+/// space.
+fn extent(state: &ProjectState, values: &Evaluation, name: &str) -> Result<[[f64; 3]; 2], Miss> {
+    let read = |err: Error| unreadable(err.to_string());
+    let element = element(state, name)?;
+    if let Some(room) = element.room(name, values).map_err(read)? {
+        return Ok(room);
+    }
+    let at = element.resolve(name, values).map_err(read)?.point;
+    Ok([at, at])
+}
+
+/// How far apart two axes of the skeleton that run the same way are.
+fn between_axes(
+    state: &ProjectState,
+    values: &Evaluation,
+    one: &str,
+    other: &str,
+) -> Result<f64, Miss> {
+    let frame = |name: &str| {
+        let frame = element(state, name)?
+            .resolve(name, values)
+            .map_err(|err| unreadable(err.to_string()))?;
+        match (frame.kind, frame.direction) {
+            (FrameKind::Axis, Some(way)) => Ok((frame.point, way)),
+            _ => Err(unreadable(format!("{name:?} is no axis"))),
+        }
+    };
+    let ((a, way), (b, other_way)) = (frame(one)?, frame(other)?);
+    if way != other_way {
+        return Err(unreadable(format!(
+            "{one:?} and {other:?} run different ways, so no two gears on them mesh"
+        )));
+    }
+    let across: f64 = (0..3)
+        .filter(|&axis| way[axis] == 0.0)
+        .map(|axis| (b[axis] - a[axis]).powi(2))
+        .sum();
+    Ok(across.sqrt())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::state::ChangeSet;
+
+    /// Two axles, a motor beside the rear one with a pinion that meshes, a
+    /// bay for the battery, and a rule of each kind.
+    fn layout() -> Layout {
+        serde_json::from_value(json!({
+            "id": "cart",
+            "name": "A cart",
+            "slots": [{
+                "id": "motor", "kinds": ["motor_brushless"], "held_by": "motor_mount",
+                "place": { "part": "motor", "anchor": { "axis": "Z" },
+                           "on": { "skeleton": "motor_axis" }, "offset": ["0 mm", "gap", "0 mm"] },
+            }],
+            "rules": [
+                { "id": "gears", "text": "The pinion meshes.", "checks": [{
+                    "kind": "mesh", "pinion_on": "motor_axis", "gear_on": "rear_axle",
+                    "module": "tooth", "pinion_teeth": "drive_pinion_teeth",
+                    "gear_teeth": "drive_gear_teeth" }] },
+                { "id": "axles", "text": "The axles are a wheelbase apart.", "checks": [{
+                    "kind": "apart", "from": "rear_axle", "to": "front_axle", "along": "X",
+                    "least": "wheelbase", "most": "wheelbase" }] },
+                { "id": "bay", "text": "The battery lies between them, in the middle.", "checks": [
+                    { "kind": "apart", "from": "motor_axis", "to": "bay", "along": "X",
+                      "least": "20 mm" },
+                    { "kind": "apart", "from": "rear_axle", "to": "bay", "along": "Y",
+                      "middles": true, "least": "0 mm", "most": "0 mm" }] },
+                { "id": "clears", "text": "The floor clears the ground.", "checks": [{
+                    "kind": "size", "value": "gap", "least": "5 mm" }] },
+                { "id": "motor", "text": "The motor stands on its axis.", "checks": [{
+                    "kind": "stands", "slot": "motor" }] },
+            ],
+            "sources": [{ "title": "Rules", "url": "https://example.org/rules" }],
+        }))
+        .unwrap()
+    }
+
+    fn state() -> ProjectState {
+        let change: ChangeSet = serde_json::from_value(json!({
+            "parameters": {
+                "wheelbase": "400 mm", "tooth": "1 mm", "gap": "5 mm",
+                "drive_pinion_teeth": "20", "drive_gear_teeth": "60",
+            },
+            "skeleton": {
+                "rear_axle": { "kind": "axis", "axis": "Y",
+                               "through": ["-wheelbase / 2", "0 mm", "50 mm"] },
+                "front_axle": { "kind": "axis", "axis": "Y",
+                                "through": ["wheelbase / 2", "0 mm", "50 mm"] },
+                "motor_axis": { "kind": "axis", "axis": "Y", "through": [
+                    "-wheelbase / 2 + (drive_pinion_teeth + drive_gear_teeth) * tooth / 2 + 0.2 mm",
+                    "0 mm", "50 mm"] },
+                "bay": { "kind": "space", "from": ["-70 mm", "-25 mm", "10 mm"],
+                         "to": ["70 mm", "25 mm", "40 mm"] },
+            },
+            "layout": layout(),
+        }))
+        .unwrap();
+        let mut state = ProjectState::new();
+        state.apply(&change).unwrap();
+        state
+    }
+
+    /// The rules `state` misses after `change`, each with what it says.
+    fn misses(change: ChangeSet) -> Vec<(String, String)> {
+        let mut state = state();
+        state.apply(&change).unwrap();
+        let misses = state.layout().misses(&state);
+        misses
+            .into_iter()
+            .map(|(rule, miss)| (rule.id.clone(), miss.to_string()))
+            .collect()
+    }
+
+    fn missed(change: ChangeSet) -> (String, String) {
+        let mut all = misses(change);
+        assert_eq!(all.len(), 1, "{all:?}");
+        all.remove(0)
+    }
+
+    #[test]
+    fn a_layout_that_is_right_misses_nothing_and_reads_back() {
+        assert_eq!(layout().problem(), None);
+        assert_eq!(misses(ChangeSet::default()), []);
+        let written = serde_json::to_value(layout()).unwrap();
+        assert_eq!(serde_json::from_value::<Layout>(written).unwrap(), layout());
+        // What follows the parameters keeps every rule.
+        for wheelbase in ["300 mm", "600 mm"] {
+            assert_eq!(
+                misses(ChangeSet::default().set_parameter("wheelbase", wheelbase)),
+                []
+            );
+        }
+        assert_eq!(
+            misses(ChangeSet::default().set_parameter("drive_pinion_teeth", "14")),
+            []
+        );
+    }
+
+    #[test]
+    fn a_rule_says_what_is_wrong() {
+        let set = |name, value| ChangeSet::default().set_parameter(name, value);
+        let (rule, says) = missed(set("gap", "4 mm"));
+        assert_eq!(
+            (rule.as_str(), says.as_str()),
+            ("clears", "it is 4 mm, and the layout takes 5 mm or more")
+        );
+        // The nearer sides count, not the middles.
+        let (rule, says) = missed(set("wheelbase", "250 mm"));
+        assert_eq!(rule, "bay");
+        assert!(says.starts_with("it is 14.8 mm"), "{says}");
+        let element = |value| serde_json::from_value::<Element>(value).unwrap();
+        let axis = |way: &str, x: &str| {
+            element(json!({ "kind": "axis", "axis": way, "through": [x, "0 mm", "50 mm"] }))
+        };
+        let moved = |x| ChangeSet::default().set_element("motor_axis", axis("Y", x));
+        // 40 mm is where the teeth touch, and a millimetre more is too much
+        // for them.
+        let (rule, says) = missed(moved("-161 mm"));
+        assert_eq!(rule, "gears");
+        assert!(
+            says.starts_with("it is 39 mm, and the layout takes 40 to 40."),
+            "{says}"
+        );
+        assert_eq!(missed(moved("-159 mm")).0, "gears");
+        let (_, says) =
+            missed(ChangeSet::default().set_element("motor_axis", axis("X", "-160 mm")));
+        assert!(says.contains("run different ways"), "{says}");
+        let gone = misses(ChangeSet::default().remove_element("bay"));
+        assert_eq!(gone[0].1, "the skeleton has no element \"bay\"");
+        let (rule, says) = missed(set("drive_gear_teeth", "60.5"));
+        assert_eq!(rule, "gears");
+        assert!(says.contains("no count of teeth"), "{says}");
+        let gone = misses(ChangeSet::default().remove_parameter("tooth"));
+        assert!(gone[0].1.contains("tooth"), "{gone:?}");
+    }
+
+    #[test]
+    fn a_slot_is_filled_by_the_component_at_its_place() {
+        let mut state = state();
+        let motor = layout().slots[0].clone();
+        assert_eq!(motor.holds(&state), None);
+        state
+            .apply(
+                &ChangeSet::default()
+                    .set_part("motor", carried::graph("motor", "a-motor", "motor.why"))
+                    .set_placement("motor", motor.place.clone()),
+            )
+            .unwrap();
+        assert_eq!(motor.holds(&state), Some("a-motor"));
+        assert_eq!(state.layout().misses(&state), []);
+        // Moved along its axis, it still stands there. On something else it
+        // does not.
+        let mut place = motor.place.clone();
+        place.offset = None;
+        state
+            .apply(&ChangeSet::default().set_placement("motor", place.clone()))
+            .unwrap();
+        assert_eq!(state.layout().misses(&state), []);
+        place.on = serde_json::from_value(json!({ "skeleton": "bay" })).unwrap();
+        state
+            .apply(&ChangeSet::default().set_placement("motor", place))
+            .unwrap();
+        let misses = state.layout().misses(&state);
+        assert_eq!(misses.len(), 1);
+        assert_eq!(misses[0].0.id, "motor");
+        assert_eq!(
+            misses[0].1,
+            Miss::Elsewhere {
+                slot: "motor".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_rule_the_user_let_go_of_is_checked_no_more() {
+        let mut left = layout();
+        left.rules[3].left = Some("A crawler, not a racer".into());
+        let change = ChangeSet::default()
+            .set_layout(left.clone())
+            .set_parameter("gap", "4 mm");
+        assert_eq!(misses(change), []);
+        assert!(!left.quantities().iter().any(|(_, text)| *text == "gap"));
+        // Its expressions still follow a new name, for the day it is back.
+        assert!(left.quantities_mut().iter().any(|text| *text == "gap"));
+    }
+
+    #[test]
+    fn a_change_of_it_comes_back_with_an_undo() {
+        let mut state = state();
+        let before = state.clone();
+        let mut left = layout();
+        left.rules[0].left = Some("Belt drive".into());
+        let inverse = state
+            .apply(&ChangeSet::default().set_layout(left.clone()))
+            .unwrap();
+        assert_eq!(state.layout(), &left);
+        assert_eq!(before.diff(&state), ChangeSet::default().set_layout(left));
+        state.apply(&inverse).unwrap();
+        assert_eq!(state, before);
+        let inverse = state
+            .apply(&ChangeSet::default().set_layout(Layout::default()))
+            .unwrap();
+        assert!(state.layout().is_empty());
+        state.apply(&inverse).unwrap();
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn a_layout_that_makes_no_sense_is_refused() {
+        let bad = |change: fn(&mut Layout)| {
+            let mut layout = layout();
+            change(&mut layout);
+            let err = ProjectState::new().apply(&ChangeSet::default().set_layout(layout));
+            assert!(matches!(err, Err(Error::BadLayout { .. })), "{err:?}");
+        };
+        bad(|l| l.id = "F1".into());
+        bad(|l| l.id = String::new());
+        bad(|l| l.name = " ".into());
+        bad(|l| l.slots.push(l.slots[0].clone()));
+        bad(|l| l.slots[0].place.part = "servo".into());
+        bad(|l| l.slots[0].held_by = Some("../mount".into()));
+        bad(|l| {
+            l.slots[0].place.anchor = serde_json::from_value(json!({ "face": "a.end" })).unwrap();
+        });
+        bad(|l| l.rules.push(l.rules[0].clone()));
+        bad(|l| l.rules[0].text = "x".repeat(MAX_TEXT_CHARS + 1));
+        bad(|l| l.rules[0].left = Some(" ".into()));
+        bad(|l| l.rules[0].checks.clear());
+        bad(|l| l.slots.clear());
+        bad(|l| l.rules = vec![l.rules[0].clone(); MAX_ENTRIES + 1]);
+        bad(|l| l.sources[0].url = "http://example.org".into());
+    }
+}

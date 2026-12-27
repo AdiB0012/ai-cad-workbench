@@ -9,7 +9,9 @@
 //!
 //! - **Rename.** Every expression that uses the parameter follows: in the
 //!   other parameters, in the features, suppressed ones too, in the
-//!   skeleton, in the interfaces and in the places of parts (F-117, F-118). Its intent record follows as well.
+//!   skeleton, in the interfaces, in the places of parts (F-117, F-118) and in
+//!   the layout the project started from (F-413). Its intent record follows as
+//!   well.
 //! - **Delete.** Refused while anything uses it, naming every user, so a
 //!   parameter in use is never lost.
 //! - **Make.** A number of a feature becomes a parameter. Numbers that lie
@@ -57,6 +59,8 @@ pub struct Users {
     pub interfaces: Vec<String>,
     /// The places of parts, by their offset or turn.
     pub places: Vec<String>,
+    /// The rules of the project's layout (F-413).
+    pub rules: Vec<String>,
 }
 
 impl Users {
@@ -74,6 +78,7 @@ impl Users {
             of("the skeleton's ", &self.elements),
             of("the interface ", &self.interfaces),
             of("the place ", &self.places),
+            of("the layout's rule ", &self.rules),
         ]
         .concat()
     }
@@ -136,6 +141,14 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
     for (place, held) in model.placements() {
         for name in names_of(held.quantities()) {
             all.entry(name).or_default().places.push(place.to_string());
+        }
+    }
+    for (rule, quantity) in model.layout().quantities() {
+        for name in names_in(quantity) {
+            let rules = &mut all.entry(name).or_default().rules;
+            if rules.last().is_none_or(|last| last != rule) {
+                rules.push(rule.to_string());
+            }
         }
     }
     all
@@ -268,6 +281,17 @@ pub fn rename_parameter(
             change = change.set_placement(place, renamed);
         }
     }
+    // A slot and a rule the user let go of follow as well, and neither counts
+    // as a user of it.
+    let mut layout = model.layout().clone();
+    for quantity in layout.quantities_mut() {
+        if names_in(quantity).contains(name) {
+            *quantity = follow(quantity)?;
+        }
+    }
+    if layout != *model.layout() {
+        change = change.set_layout(layout);
+    }
     if let Some(intent) = model.intent(&intent_record(name)) {
         change.intents.insert(intent_record(name), None);
         change = change.add_intent(&intent_record(to), intent.clone());
@@ -285,6 +309,7 @@ pub fn rename_parameter(
         elements: used.elements,
         interfaces: used.interfaces,
         places: used.places,
+        rules: used.rules,
     });
     outcome.affected = parts_of(&used.features);
     outcome.change = serde_json::to_value(&change).ok();

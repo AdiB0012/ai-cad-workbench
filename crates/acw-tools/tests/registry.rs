@@ -296,15 +296,15 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // that plan. So it has every other tool but
     // measure_cut, record_print, report_fit, accept_warning,
     // set_project_plan, set_decisions, set_clearance, set_prices,
-    // set_export_resolution, export_shopping_list, the four that bring files
-    // in, the four of the build plates, the two of a test piece and the four
-    // of versions and variants, which no model sees (never_ai, F-109, F-903,
-    // F-904, F-900, F-901, F-212, F-112, F-409, F-702, F-706, F-700, F-511,
-    // F-513, F-114).
+    // set_export_resolution, export_shopping_list, start_layout, the four that
+    // bring files in, the four of the build plates, the two of a test piece
+    // and the four of versions and variants, which no model sees (never_ai,
+    // F-109, F-903, F-904, F-900, F-901, F-212, F-112, F-409, F-702, F-706,
+    // F-413, F-700, F-511, F-513, F-114).
     let all = registry.entries().count();
-    assert_eq!(all, 88);
+    assert_eq!(all, 90);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 28);
+    assert_eq!(act.len(), all - 29);
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
@@ -325,6 +325,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "add_import",
         "set_blueprint",
         "set_scale",
+        "start_layout",
         "arrange_plates",
         "change_plates",
         "record_plate",

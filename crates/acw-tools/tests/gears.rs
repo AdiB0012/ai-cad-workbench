@@ -736,3 +736,57 @@ fn a_pair_that_would_run_rough_warns() {
     let (_, made) = paired(json!({ "backlash_mm": 0.5 }));
     assert!(warned(&made), "{:?}", made.measure);
 }
+
+/// F-413: the gears of a layout become real ones, and the pair keeps the
+/// layout's own parameters, which its skeleton hangs on.
+#[test]
+fn a_pair_takes_over_the_parameters_of_its_layout() {
+    let catalog = acw_print::Catalog::builtin().unwrap();
+    let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+    let target = serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap();
+    let change = ChangeSet::default().set_target("print", target);
+    let mut state = ProjectState::new();
+    state
+        .apply(&change.set_default_target(Some("print")))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Kernel::default()),
+        Transactions::new(state, 1),
+    );
+    ok(&mut path, "start_layout", json!({ "layout": "f1_pan_car" }));
+    let planned = value(&path, "drive_centre");
+    for part in ["motor_mount", "spur"] {
+        ok(&mut path, "create_part", json!({ "part": part }));
+    }
+    let pitch = json!({ "diametral_pitch": 32, "teeth": { "expr": "drive_pinion_teeth" } });
+    ok(&mut path, "add_gear", pinion(pitch));
+    ok(
+        &mut path,
+        "add_gear",
+        spur(json!({ "diametral_pitch": 32, "teeth": 113, "bore": null })),
+    );
+    let made = ok(&mut path, "gear_mesh", mesh(json!({})));
+    // One of the two is bought, so the pair needs less play than two printed
+    // gears, and the motor's axis follows.
+    let centre = value(&path, "drive_centre");
+    assert!(close(made.measure["centre_mm"].as_f64().unwrap(), centre));
+    assert!(centre < planned && planned - centre < 0.5);
+    assert_eq!(
+        feature(&path, "spur", "gear")["teeth"],
+        json!("drive_gear_teeth")
+    );
+    assert!(made.warnings.iter().all(|w| w.code != "LAYOUT_RULE"));
+    // Fewer teeth move the motor, and the rule holds.
+    let fewer = json!({ "name": "drive_gear_teeth", "value": 90 });
+    let set = ok(&mut path, "set_parameter", fewer);
+    assert!(set.warnings.iter().all(|w| w.code != "LAYOUT_RULE"));
+    let state = path.transactions().state();
+    assert!(state.layout().misses(state).is_empty());
+    // A motor that stays where it was leaves the mesh.
+    let stays = json!({ "name": "drive_centre", "value": format!("{centre} mm") });
+    let set = ok(&mut path, "set_parameter", stays);
+    let broken = set.warnings.iter().find(|w| w.code == "LAYOUT_RULE");
+    assert_eq!(broken.unwrap().reference.as_deref(), Some("gears"));
+}
