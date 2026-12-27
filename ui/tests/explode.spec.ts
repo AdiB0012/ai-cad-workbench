@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { expectReason, open } from './app';
 
 // Assemble mode as the mockup draws it (spec section 7, "Modes"): its tool
 // bar, the inspector beside the assistant, and the exploded view, which
@@ -66,7 +66,7 @@ test('the tool bar has the six buttons of the mockup, and the one to come says w
   const { errors, outside } = await openCar(page);
   await expect(bar(page).getByRole('button')).toHaveText(['Place', 'Joint', 'Interface', 'Skeleton', 'Interference', 'Explode']);
   await expect(tool(page, 'Joint')).toBeDisabled();
-  await expect(tool(page, 'Joint')).toHaveAttribute('title', 'Joints that move, such as an axle in its bearings, cannot be set up yet.');
+  await expectReason(tool(page, 'Joint'), 'Joints that move, such as an axle in its bearings, cannot be set up yet.');
   await tool(page, 'Interface').click();
   await expect(project(page).getByRole('group', { name: 'New interface' })).toContainText('Add a plane first');
   await tool(page, 'Place').click();
@@ -87,7 +87,7 @@ test('the tool bar has the six buttons of the mockup, and the one to come says w
   await page.getByRole('menuitemcheckbox', { name: 'Show only this part' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
   await expect(tool(page, 'Explode')).toBeDisabled();
-  await expect(tool(page, 'Explode')).toHaveAttribute('title', 'Only something of two or more parts in view can come apart.');
+  await expectReason(tool(page, 'Explode'), 'Only something of two or more parts in view can come apart.');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
@@ -273,7 +273,7 @@ test('a hidden part leaves the exploded view, and another mode or a waiting chan
   await expect(apart(page)).toHaveCount(0);
   await expect(canvas(page)).not.toHaveAttribute('data-apart', /./);
   await expect(tool(page, 'Explode')).toBeDisabled();
-  await expect(tool(page, 'Explode')).toHaveAttribute('title', 'Accept or reject the preview first.');
+  await expectReason(tool(page, 'Explode'), 'Accept or reject the preview first.');
   await side(page).getByRole('group', { name: "The assistant's change" }).getByRole('button', { name: 'Accept' }).click();
   await expect(tool(page, 'Explode')).toBeEnabled();
   expect(errors).toEqual([]);

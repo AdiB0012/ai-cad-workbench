@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { expectReason, open } from './app';
 import plateByHand from './plate-by-hand.json' with { type: 'json' };
 
 // A part made by hand (F-107, F-902, AC-23; docs/architecture.md, "Design
@@ -78,7 +78,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const picture = async (name: string) => info.attach(`${name}, ${colorScheme}`, { body: await page.screenshot(), contentType: 'image/png' });
       // There is nothing to draw on, and the tool bar says what to do.
       await expect(button(page, 'Sketch')).toBeDisabled();
-      await expect(button(page, 'Sketch')).toHaveAttribute('title', /^There is no part yet\./);
+      await expectReason(button(page, 'Sketch'), /^There is no part yet\./);
 
       await panel(page).getByRole('button', { name: 'New part' }).click();
       await expect(panel(page).getByLabel('Name')).toBeFocused();

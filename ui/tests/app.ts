@@ -97,6 +97,17 @@ export const steps = (page: Page): Locator => said(historyRows(page));
 /** The steps the History tab marks as undone. */
 export const undone = (page: Page): Locator => said(historyRows(page).filter({ hasText: 'undone' }));
 
+/** What the card of a tool in the bars above the model says it needs first. The pointer goes to the grey tool and away again. */
+export async function expectReason(tool: Locator, why: string | RegExp): Promise<void> {
+  const page = tool.page();
+  // A tool that was just clicked shows no card until the pointer comes back to it.
+  await page.mouse.move(0, 0);
+  await tool.hover();
+  await expect(page.getByRole('tooltip').locator('.why')).toHaveText(why);
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+}
+
 /** The ids of all actions the palette lists now. It draws more rows on the way down. */
 export async function paletteActions(page: Page): Promise<string[]> {
   await page.keyboard.press('Control+K');
