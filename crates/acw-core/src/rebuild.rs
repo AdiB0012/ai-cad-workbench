@@ -2036,9 +2036,7 @@ impl<'g> Resolver<'g> {
             Some(Drawn::Circle(d)) => Ok(vec![
                 json!({ "id": entity, "circle": { "centre_mm": [0.0, 0.0], "d_mm": d } }),
             ]),
-            Some(Drawn::Sides(sides)) => {
-                Ok(sides.iter().map(|side| drawn(entity, side)).collect())
-            }
+            Some(Drawn::Sides(sides)) => Ok(sides.iter().map(|side| drawn(entity, side)).collect()),
         }
     }
 

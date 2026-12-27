@@ -13,7 +13,7 @@ use crate::tools::place_part::OnSkeleton;
 use crate::tools::set_skeleton::PLACING_ERRORS;
 use crate::types::*;
 
-/// What joins the two sides at each hole.
+// What joins the two sides at each hole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -22,7 +22,7 @@ pub enum JointKind {
     Pins,
 }
 
-/// What holds a screw in the attached part.
+// What holds a screw in the attached part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -33,20 +33,18 @@ pub enum Into {
     Clearance,
 }
 
-/// Screws through the base into the attached part, or pins that stand on the
-/// attached part and go into the base.
+/// Screws, by size, go through the base into the attached part. Pins, by
+/// diameter_mm, length_mm and fit, stand on the attached part.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Joint {
     pub kind: JointKind,
-    /// The screws' thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
     /// What holds the screws; heat_insert when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into: Option<Into>,
-    /// The pins' diameter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diameter_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,7 +53,7 @@ pub struct Joint {
     pub fit: Option<FitClass>,
 }
 
-/// A rectangle by length and width, or a circle by d.
+// A rectangle by length and width, or a circle by d.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -89,23 +87,21 @@ impl Outline {
 #[serde(deny_unknown_fields)]
 pub struct SetInterfaceInput {
     pub name: Id,
-    /// The plane of the skeleton where the two parts meet. The attached part
-    /// is on the side the plane looks to.
+    /// The plane of the skeleton where the parts meet. The attached part is
+    /// on the side it looks to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<OnSkeleton>,
     /// Its middle, in the plane's frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<Point>,
-    /// Turns it about its middle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_deg: Option<Angle>,
-    /// Every hole of the pattern, from the middle. The ids name them on both
-    /// sides. An empty list takes them away.
+    /// The whole pattern, from the middle. [] takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holes: Option<Vec<HolePoint>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joint: Option<Joint>,
-    /// What both sides look like there, around the middle. {} takes it away.
+    /// A rectangle or, by d_mm, a circle around the middle. {} takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Outline>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,8 +213,8 @@ impl Tool for SetInterface {
         effect: Effect::Propose,
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
-        fit_critical: false,
-        summary: "What two parts share where they meet, defined once (F-118): the holes, the joint and the outline, on a plane of the skeleton. A change of it changes both parts, and what the call leaves out stays. The name alone removes it.",
+        fit_critical: true,
+        summary: "What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it.",
         requirements: &["F-118", "F-119"],
         errors: &PLACING_ERRORS,
     };

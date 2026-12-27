@@ -48,6 +48,7 @@ pub fn set_interface(
         places: Vec::new(),
     };
     let mut affected = Vec::new();
+    let mut warnings = Vec::new();
     let mut change = ChangeSet::default();
     if input.removes() {
         if was.is_none() {
@@ -82,7 +83,14 @@ pub fn set_interface(
         measure.places = places_on(model, name);
         affected = taken.iter().map(|t| t.part.clone()).collect();
         affected.dedup();
+        let sized = change.parts.keys().cloned().collect::<BTreeSet<String>>();
         change = change.set_interface(name, interface);
+        // F-501: a hole that the new joint sizes from a default fit table is
+        // flagged, as when it was added.
+        let sized = taken.iter().filter(|t| sized.contains(&t.part));
+        warnings.extend(sized.filter_map(|t| {
+            add::fit_warning(model, &t.part, &t.feature, &change, &[t.feature.as_str()])
+        }));
         if let Some(intent) = &input.intent {
             change = change.add_intent(&intent_record(name), record(None, intent.as_str(), ctx));
         }
@@ -90,6 +98,7 @@ pub fn set_interface(
     let mut outcome = Outcome::measured(&measure);
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = affected;
+    outcome.warnings = warnings;
     Ok(outcome)
 }
 

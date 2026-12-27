@@ -390,6 +390,8 @@ fn a_moved_hole_moves_in_both_parts_and_goes_back_in_one_step() {
         "set_interface",
         json!({ "name": "motor_mount", "holes": holes(at) }),
     );
+    // No size changed, so none is flagged.
+    assert!(moved.warnings.is_empty(), "{:?}", moved.warnings);
     // The answer names both parts, and each was rebuilt.
     assert_eq!(moved.affected, ["chassis", "mount"]);
     assert_eq!(
@@ -488,6 +490,10 @@ fn a_new_joint_is_written_into_both_sides_at_once() {
                 "joint": { "kind": "screws", "size": "M4", "into": "captive_nut" } }),
     );
     assert_eq!(bigger.affected, ["chassis", "mount"]);
+    // Both sides' new sizes come from the default fit table.
+    let flagged = bigger.warnings.iter().map(|w| w.feature.as_deref());
+    let flagged: Vec<&str> = flagged.map(Option::unwrap).collect();
+    assert_eq!(flagged, ["mount_holes", "inserts"]);
     let base = car.feature("chassis", "mount_holes");
     assert_eq!(
         (&base["kind"], &base["size"]),

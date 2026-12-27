@@ -20,7 +20,7 @@ pub struct ByAxis {
     pub axis: BaseAxis,
 }
 
-/// A face of the part.
+// A face of the part.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -70,7 +70,7 @@ impl JsonSchema for Anchor {
     }
 }
 
-/// An element of the skeleton, by name (Appendix B, 5.3).
+// An element of the skeleton, by name (Appendix B, 5.3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -78,7 +78,7 @@ pub struct OnSkeleton {
     pub skeleton: Id,
 }
 
-/// An interface, by name (F-118).
+// An interface, by name (F-118).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -149,8 +149,8 @@ pub struct PlacePartInput {
     /// along the element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
-    /// Moves the part from there along the project's X, Y and Z, or along
-    /// the interface's own.
+    /// Moves the part from there along the project's X, Y and Z, or the
+    /// interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<[Length; 3]>,
     /// Turns the part about its anchor: about the project's X, then Y, then
@@ -224,7 +224,7 @@ impl Tool for PlacePart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
         requirements: &["F-111", "F-117", "F-119"],
         errors: &PLACING_ERRORS,
     };

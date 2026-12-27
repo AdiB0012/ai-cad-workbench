@@ -9,7 +9,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
 use crate::types::*;
 
-/// The side of an interface a part takes.
+// The side of an interface a part takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -18,7 +18,7 @@ pub enum Side {
     Attached,
 }
 
-/// What of the interface the feature makes.
+// What of the interface the feature makes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -33,10 +33,10 @@ pub enum Item {
 pub struct ApplyInterfaceInput {
     pub part: Id,
     pub interface: Id,
-    /// base: the screws come through it, or the pins go into it. attached:
-    /// it holds the screws or the pins.
+    /// base: screws pass through it, or pins go into it. attached: it holds
+    /// them.
     pub side: Side,
-    /// holes, the default, or a sketch of the outline to extrude.
+    /// holes when left out; outline is a sketch to extrude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<Item>,
     pub id: Id,
@@ -45,9 +45,9 @@ pub struct ApplyInterfaceInput {
     pub body: Option<Id>,
     /// The face that meets the other part. An outline also takes a plane.
     pub on: PlaneRef,
-    /// Only for a part that stands nowhere: the point of it that goes to the
-    /// interface's middle, and the call places it there. An attached part's
-    /// origin when left out.
+    /// For a part that stands nowhere yet: its point at the interface's
+    /// middle. The call places it there; an attached part's origin when left
+    /// out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<[Length; 3]>,
 }
@@ -121,7 +121,7 @@ impl Tool for ApplyInterface {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Give a part its side of an interface (F-118): the holes or pins the joint asks for, or the outline as a sketch, where the interface lies in the part. Both parts then follow set_interface. Their sizes come from the part's fit table.",
+        summary: "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both parts then follow set_interface.",
         requirements: &["F-118", "F-503"],
         errors: &FEATURE_ERRORS,
     };
