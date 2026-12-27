@@ -1062,6 +1062,7 @@
   "ready.motor_mount.foot": "Foot depth",
   "ready.motor_mount.wall": "Thickness",
   "ready.motor_mount.screw": "Foot screws",
+  "ready.motor_mount.slide": "Slot travel",
   "ready.servo_mount": "Servo mount",
   "ready.servo_mount.about": "Holds a servo on its side, screwed on by its ears.",
   "ready.servo_mount.servo": "Servo",

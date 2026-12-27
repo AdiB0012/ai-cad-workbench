@@ -35,19 +35,18 @@ pub struct TeethRange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GearMeshInput {
-    /// What the parameters start with, such as drive.
+    /// Such as drive.
     pub name: Id,
     pub pinion: GearAt,
     pub gear: GearAt,
-    /// The pinions the motor's slot has to take, from the fewest teeth to
-    /// the most.
+    /// The pinions the motor's slots have to take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinion_teeth: Option<TeethRange>,
-    /// Play between the teeth. Default: from the pitch and the fit table.
+    /// Play between the teeth. Default: from pitch and fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0))]
     pub backlash_mm: Option<f64>,
-    /// The direction from the pinion to the gear. Default: 0, the x axis.
+    /// From the pinion to the gear. Default: 0, the x axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toward_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,7 +106,7 @@ impl Tool for GearMesh {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: true,
-        summary: "How far apart the axes of two add_gear gears stand so they run free (F-410). Writes parameters that follow the teeth of both: <name>_centre, the distance to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, between which the motor's slots let it slide. Use these, never a distance of your own.",
+        summary: "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
         requirements: &["F-410", "F-102"],
         errors: &[ErrorCode::InvalidInput],
     };

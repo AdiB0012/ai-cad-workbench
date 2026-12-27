@@ -3157,7 +3157,7 @@
           },
           "backlash_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "Thins the teeth. Leave it out: gear_mesh makes the play with the\ncentre distance."
+            "description": "Thins the teeth. Leave it out: gear_mesh makes the play."
           },
           "body": {
             "$ref": "#/$defs/id"
@@ -3168,7 +3168,7 @@
             "properties": {
               "across_flat_mm": {
                 "$ref": "#/$defs/positive_length_mm",
-                "description": "For a shaft with a flat: from the flat to the far side."
+                "description": "Of a shaft with a flat: from it to the far side."
               },
               "diameter_mm": {
                 "$ref": "#/$defs/positive_length_mm",
@@ -3191,12 +3191,12 @@
             "type": "object"
           },
           "bought": {
-            "description": "A metal gear you buy: a reference, without body, operation and fit.",
+            "description": "Then without body, operation and fit.",
             "type": "boolean"
           },
           "diametral_pitch": {
             "$ref": "#/$defs/count",
-            "description": "Teeth per inch, such as 48 for 48P. Give this or module_mm."
+            "description": "48 for 48P. Give this or module_mm."
           },
           "id": {
             "$ref": "#/$defs/id"
@@ -3328,7 +3328,7 @@
         "F-501"
       ],
       "risk": "safe",
-      "summary": "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference like a standard part. Give the shaft's own diameter; the app adds the fit. Two gears that run together go through gear_mesh.",
+      "summary": "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
       "version": 1
     },
     {
@@ -8813,7 +8813,7 @@
         "additionalProperties": false,
         "properties": {
           "backlash_mm": {
-            "description": "Play between the teeth. Default: from the pitch and the fit table.",
+            "description": "Play between the teeth. Default: from pitch and fits.",
             "format": "double",
             "minimum": 0,
             "type": "number"
@@ -8840,7 +8840,7 @@
           },
           "name": {
             "$ref": "#/$defs/id",
-            "description": "What the parameters start with, such as drive."
+            "description": "Such as drive."
           },
           "pinion": {
             "additionalProperties": false,
@@ -8861,7 +8861,7 @@
           },
           "pinion_teeth": {
             "additionalProperties": false,
-            "description": "The pinions the motor's slot has to take, from the fewest teeth to\nthe most.",
+            "description": "The pinions the motor's slots have to take.",
             "properties": {
               "from": {
                 "format": "uint32",
@@ -8881,7 +8881,7 @@
             "type": "object"
           },
           "toward_deg": {
-            "description": "The direction from the pinion to the gear. Default: 0, the x axis.",
+            "description": "From the pinion to the gear. Default: 0, the x axis.",
             "format": "double",
             "type": "number"
           }
@@ -8950,7 +8950,7 @@
         "F-102"
       ],
       "risk": "safe",
-      "summary": "How far apart the axes of two add_gear gears stand so they run free (F-410). Writes parameters that follow the teeth of both: <name>_centre, the distance to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, between which the motor's slots let it slide. Use these, never a distance of your own.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
       "version": 1
     },
     {
@@ -9938,7 +9938,7 @@
         "F-201"
       ],
       "risk": "safe",
-      "summary": "Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side.",
+      "summary": "Exact measurements of faces, edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or one and a side.",
       "version": 1
     },
     {
@@ -11323,7 +11323,7 @@
         "F-506"
       ],
       "risk": "safe",
-      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, else by its up.",
+      "summary": "The best ways to lay a part on the plate, scored (F-506). set_orientation takes a way by its face, else its up.",
       "version": 1
     },
     {

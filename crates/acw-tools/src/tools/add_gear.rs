@@ -33,7 +33,7 @@ pub struct GearBore {
     /// Of a printed gear. Default: sliding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<FitClass>,
-    /// For a shaft with a flat: from the flat to the far side.
+    /// Of a shaft with a flat: from it to the far side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub across_flat_mm: Option<PositiveLength>,
 }
@@ -55,7 +55,7 @@ pub struct AddGearInput {
     pub teeth: Count,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_mm: Option<PositiveLength>,
-    /// Teeth per inch, such as 48 for 48P. Give this or module_mm.
+    /// 48 for 48P. Give this or module_mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diametral_pitch: Option<Count>,
     /// Default: 20.
@@ -68,7 +68,7 @@ pub struct AddGearInput {
     /// Default: new for the first solid of the body, else add.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<GearOperation>,
-    /// A metal gear you buy: a reference, without body, operation and fit.
+    /// Then without body, operation and fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bought: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,8 +78,7 @@ pub struct AddGearInput {
     /// Into the plane instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
-    /// Thins the teeth. Leave it out: gear_mesh makes the play with the
-    /// centre distance.
+    /// Thins the teeth. Leave it out: gear_mesh makes the play.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backlash_mm: Option<PositiveLength>,
 }
@@ -148,7 +147,7 @@ impl Tool for AddGear {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference like a standard part. Give the shaft's own diameter; the app adds the fit. Two gears that run together go through gear_mesh.",
+        summary: "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
         requirements: &["F-410", "F-101", "F-501"],
         errors: &FEATURE_ERRORS,
     };
