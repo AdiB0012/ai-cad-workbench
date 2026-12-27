@@ -489,8 +489,8 @@ fn warning(rule: &str, miss: &Miss) -> Warning {
 }
 
 /// What `get_model_summary@1` says of the layout: its slots, each with the
-/// component in it or the one that is proposed, and its rules, each with what is wrong with it. In
-/// `short`, the names of the slots alone.
+/// component in it or the one that is proposed, and its rules, each with what
+/// is wrong with it. In `short`, the names of the slots alone.
 pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
     let layout = model.layout();
     if short {
