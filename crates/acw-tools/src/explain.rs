@@ -41,8 +41,8 @@ use crate::tools::explain_value::{
 use crate::tools::get_fit::{FitFor, FoundFit, GetFitInput};
 
 /// The choices that decide all the numbers of a feature: what kind of hole
-/// or joint, for which part, and how tight.
-const CHOICES: [&str; 3] = ["kind", "size", "fit"];
+/// or joint, for which part, and how tight, and a gear's hole with its fit.
+const CHOICES: [&str; 5] = ["kind", "size", "fit", "bore", "bore.fit"];
 
 /// The inputs of a feature that a number of the rules engine follows from,
 /// as its add tool names them, as far as the feature has them. A
@@ -60,6 +60,14 @@ fn follows(rule: Rule, number: &str) -> &'static [&'static str] {
         (Rule::Dovetail, "extend_mm") => &["end", "fit", "fit_correction"],
         (Rule::Dovetail, "depth_mm") => &["end", "depth_mm", "fit", "fit_correction"],
         (Rule::Dovetail, _) => &["end", "depth_mm", "width_mm", "fit", "fit_correction"],
+        // The hole shrink goes by the size of the shaft.
+        (Rule::GearBore, "bore.across_flat_mm") => &[
+            "bore.diameter_mm",
+            "bore.across_flat_mm",
+            "bore.fit",
+            "fit_correction",
+        ],
+        (Rule::GearBore, _) => &["bore.diameter_mm", "bore.fit", "fit_correction"],
         (Rule::SnapHook, _) => &["end", "length_mm", "undercut_mm", "use"],
         (Rule::SnapCatch, "width_mm") => &["end", "width_mm", "fit", "fit_correction"],
         (Rule::SnapCatch, _) => &["end", "undercut_mm", "fit", "fit_correction"],
@@ -273,7 +281,9 @@ impl About<'_> {
         outcome.quotes_outside_text = outside;
         // The kinds that take their numbers from the rules engine.
         if let Some(err) = refused
-            && CHOICES.iter().any(|choice| inputs.get(choice).is_some())
+            && CHOICES
+                .iter()
+                .any(|choice| field_at(&inputs, choice).is_some())
         {
             outcome.warnings.push(
                 Warning::new("NUMBERS_UNKNOWN")

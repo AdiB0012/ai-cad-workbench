@@ -1,0 +1,180 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.100947,
+        0.075711,
+        2.0
+      ],
+      "area_inertia_mm4": [
+        758237.722709,
+        1143006.917713,
+        1868744.640301,
+        -7032.905721,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 4668.163721,
+      "bbox_mm": {
+        "max": [
+          25.0,
+          20.0,
+          4.0
+        ],
+        "min": [
+          -25.0,
+          -20.0,
+          0.0
+        ],
+        "size": [
+          50.0,
+          40.0,
+          4.0
+        ]
+      },
+      "centre_mm": [
+        -0.075204,
+        -0.056403,
+        2.0
+      ],
+      "edges": 18,
+      "faces": 8,
+      "inertia_mm5": [
+        1066219.393452,
+        1661252.779438,
+        2707420.609359,
+        8514.195451,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "mark[m].wall": 1,
+        "plate.end": 1,
+        "plate.side[plate.east]": 1,
+        "plate.side[plate.north]": 1,
+        "plate.side[plate.south]": 1,
+        "plate.side[plate.west]": 1,
+        "plate.side[shaft]": 1,
+        "plate.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 7519.336324
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[plate.east]",
+        "plate.side[plate.north]",
+        "plate.side[plate.south]",
+        "plate.side[plate.west]",
+        "plate.side[shaft]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [
+        "pinion.bore",
+        "pinion.end",
+        "pinion.start",
+        "pinion.teeth"
+      ],
+      "id": "pinion"
+    },
+    {
+      "faces_made": [
+        "mark[m].wall"
+      ],
+      "id": "mark"
+    }
+  ],
+  "part": "motor_mount",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pinion",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "mark",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ],
+  "standard_parts": {
+    "pinion": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        9.0
+      ],
+      "area_inertia_mm4": [
+        14195.04573,
+        14195.04573,
+        16983.262776,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 754.49215,
+      "bbox_mm": {
+        "max": [
+          5.775058,
+          5.775058,
+          13.0
+        ],
+        "min": [
+          -5.775058,
+          -5.775058,
+          5.0
+        ],
+        "size": [
+          11.550116,
+          11.550116,
+          8.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        9.0
+      ],
+      "edges": 723,
+      "faces": 243,
+      "inertia_mm5": [
+        8254.424525,
+        8254.424525,
+        9791.024213,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "pinion.bore": 1,
+        "pinion.end": 1,
+        "pinion.start": 1,
+        "pinion.teeth": 240
+      },
+      "solids": 1,
+      "volume_mm3": 629.796079
+    }
+  }
+}

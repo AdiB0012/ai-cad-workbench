@@ -7,9 +7,11 @@
 // `acw_print::Usable::fit` does it. The wall limits follow the
 // target's nozzle, so another one can change a result (F-805). A test can
 // give a part another wall, or make its checks find something else.
+import { moduleOf } from './mock-gears';
 import type { MockBox } from './mock-mesh';
+import { resolve } from './mock-model';
 import { mockLies, mockLying, type Laid, type WayChange } from './mock-orientation';
-import type { AcceptedWarning, CheckName, CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
+import type { AcceptedWarning, CheckName, CheckResult, NotChecked, ParameterView, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
@@ -42,6 +44,28 @@ function textResult(part: PartView | undefined, nozzle: number): CheckResult[] {
   const faces = small.flatMap(({ id, style }) => (style === 'raised' ? [`${id}.outer`, `${id}.top`] : [`${id}.floor`, `${id}.wall`])).sort();
   const value_mm = Math.min(...heights.map(({ mm }) => mm));
   return [{ check: 'text_size', status: small.length > 0 ? 'warn' : 'pass', value_mm, limit_mm: limit, count: small.length, faces }];
+}
+
+/** The smallest module whose teeth print well, in nozzles, from crates/acw-rules/data/printability.toml. */
+const TOOTH_NOZZLES = 2.5;
+
+/** The check on fine teeth, for a part with a printed gear (F-410). */
+function toothResult(part: PartView | undefined, nozzle: number, parameters: ParameterView[]): CheckResult[] {
+  const gears = (part?.features ?? []).filter((f) => f.kind === 'gear' && !f.suppressed && f.inputs.bought !== true);
+  const modules = gears.map((gear) => ({ id: gear.id, mm: moduleOf(gear, (value) => resolve(value, parameters)) }));
+  if (modules.length === 0) return [];
+  const limit = TOOTH_NOZZLES * nozzle;
+  const fine = modules.filter(({ mm }) => mm < limit);
+  return [
+    {
+      check: 'tooth_size',
+      status: fine.length > 0 ? 'warn' : 'pass',
+      value_mm: Math.min(...modules.map(({ mm }) => mm)),
+      limit_mm: limit,
+      count: fine.length,
+      faces: fine.map(({ id }) => `${id}.teeth`).sort(),
+    },
+  ];
 }
 
 /** What a test made a part's checks find. */
@@ -193,6 +217,7 @@ export function mockChecks(
   laid: Record<string, Laid> = {},
   ways: ReadonlyMap<string, Record<string, WayChange>> = new Map(),
   accepted: Record<string, MockAccepted[]> = {},
+  parameters: ParameterView[] = [],
 ): Omit<PartChecks, 'fits' | 'waiting_corrections' | 'components'>[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
@@ -267,6 +292,7 @@ export function mockChecks(
       wallResult('min_wall', wall, minWall(nozzle), mesh),
       wallResult('smallest_feature', wall, nozzle, mesh),
       ...textResult(parts.find((p) => p.id === mesh.part), nozzle),
+      ...toothResult(parts.find((p) => p.id === mesh.part), nozzle, parameters),
     ];
     // The corners are looked at once the part's main load is named (F-506).
     if (laid[mesh.part]?.load) flat.push({ check: 'sharp_corner', status: 'pass', count: 0, faces: [] });

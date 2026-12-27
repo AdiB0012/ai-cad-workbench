@@ -29,6 +29,7 @@ fn checks_go_by_the_tool_s_names_in_a_fixed_order() {
             "min_wall",
             "smallest_feature",
             "text_size",
+            "tooth_size",
             "sharp_corner",
             "build_volume"
         ]
@@ -43,8 +44,11 @@ fn checks_go_by_the_tool_s_names_in_a_fixed_order() {
         assert_eq!(check.only_notes(), check == Check::SharpCorner, "{check}");
     }
     // The fit in the usable volume reads the rebuild's box (F-802), and the
-    // size of a text its request.
-    assert_eq!(CORE, [Check::TextSize, Check::BuildVolume]);
+    // size of a text and of a gear's teeth its request.
+    assert_eq!(
+        CORE,
+        [Check::TextSize, Check::ToothSize, Check::BuildVolume]
+    );
 }
 
 /// The limits of a target that holds no print settings, as an imported
@@ -159,7 +163,11 @@ fn a_text_size_concerns_only_a_part_with_text() {
             .concerning(&without, &Check::ALL)
             .contains(&Check::TextSize)
     );
-    assert_eq!(limits.concerning(&with, &Check::ALL), Check::ALL);
+    let but_teeth = Check::ALL.into_iter().filter(|c| *c != Check::ToothSize);
+    assert_eq!(
+        limits.concerning(&with, &Check::ALL),
+        but_teeth.collect::<Vec<_>>()
+    );
     // Asked for by name it passes, with nothing measured.
     let none = text_size(&without, &carrying(&["plate.end"]));
     assert_eq!((none.status, none.value_mm), (Status::Pass, None));
@@ -171,6 +179,56 @@ fn a_text_size_concerns_only_a_part_with_text() {
     let wanted = [Check::TextSize];
     let err = core_results(&target(), &limits, &broken, &rebuilt, &wanted).unwrap_err();
     assert!(err.to_string().contains("no detail_mm"), "{err}");
+}
+
+/// F-410: teeth finer than the nozzle draws well are a warning with the
+/// module that prints, and a bought gear is nobody's print.
+#[test]
+fn teeth_too_fine_for_the_nozzle_warn_with_the_module_it_needs() {
+    let gears = |gears: &[(&str, f64, bool)]| {
+        let one = |(id, module, bought): &(&str, f64, bool)| {
+            let mut gear = json!({ "id": id, "type": "gear", "module_mm": module });
+            if *bought {
+                gear["bought"] = json!(true);
+            }
+            gear
+        };
+        json!({ "features": gears.iter().map(one).collect::<Vec<_>>() })
+    };
+    let rebuilt = carrying(&[
+        "spur.teeth",
+        "spur.end",
+        "row[1]/winch.teeth",
+        "winch.teeth",
+    ]);
+    let checked = |request: &Value| {
+        let wanted = [Check::ToothSize];
+        let results = core_results(&target(), &limits(), request, &rebuilt, &wanted).unwrap();
+        let [result] = results.try_into().unwrap();
+        result
+    };
+    let fine = checked(&gears(&[("spur", 0.5, false), ("winch", 1.0, false)]));
+    assert_eq!(
+        serde_json::to_value(&fine).unwrap(),
+        json!({ "check": "tooth_size", "status": "warn", "value_mm": 0.5, "limit_mm": 1.0,
+                "count": 1, "faces": ["spur.teeth"] })
+    );
+    let coarse = checked(&gears(&[("winch", 1.0, false), ("spur", 1.5, false)]));
+    assert_eq!((coarse.status, coarse.value_mm), (Status::Pass, Some(1.0)));
+    assert_eq!((coarse.count, coarse.faces), (Some(0), Some(vec![])));
+    // A gear that a later cut took away has no teeth left to print.
+    let gone = checked(&gears(&[("gone", 0.3, false), ("winch", 1.0, false)]));
+    assert_eq!((gone.status, gone.value_mm), (Status::Pass, Some(1.0)));
+
+    // Only a part with a gear that is printed is asked.
+    let limits = loaded();
+    let asked = |request: &Value| {
+        let wanted = limits.concerning(request, &Check::ALL);
+        wanted.contains(&Check::ToothSize)
+    };
+    assert!(asked(&gears(&[("spur", 0.5, false)])));
+    assert!(!asked(&gears(&[("pinion", 0.5, true)])));
+    assert_eq!(limits.for_worker(Check::ToothSize), None);
 }
 
 /// F-504: the corners of a part are weak where its load turns, so without a

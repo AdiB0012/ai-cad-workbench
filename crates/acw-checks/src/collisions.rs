@@ -13,8 +13,8 @@
 //!   lies deeper is a finding, such as a screw that is longer than its hole.
 //!   Two bought parts give way to each other nowhere.
 //! - **A gap** is a finding when it is less than the clearance the user asks
-//!   for. A bought part in a hole or a slot is that near by design, so there
-//!   it is none.
+//!   for. A bought part in a hole or a slot is that near by design, and so are
+//!   the teeth of two gears (F-410), so there it is none.
 //! - **Two items that touch** are no finding. A wheel stands on its axle and
 //!   a motor on its mount. They are listed, for the user to look over.
 //!
@@ -145,6 +145,9 @@ impl Met {
             How::Overlap { .. } => Counts::Overlap,
             How::Gap { gap_mm: 0.0, .. } => Counts::Touch,
             How::Gap { held: true, .. } => Counts::Meant,
+            How::Gap {
+                a_faces, b_faces, ..
+            } if of_teeth(a_faces) && of_teeth(b_faces) => Counts::Meant,
             How::Gap { .. } => Counts::Close,
         }
     }
@@ -177,6 +180,12 @@ impl Met {
             }
         }
     }
+}
+
+/// Whether the nearest faces of one of two items are the teeth of a gear,
+/// which no other feature has (Appendix B, 4.3).
+fn of_teeth(faces: &[String]) -> bool {
+    !faces.is_empty() && faces.iter().all(|name| name.ends_with(".teeth"))
 }
 
 /// Two items the kernel could not compare.
@@ -255,12 +264,22 @@ mod tests {
 
     #[test]
     fn what_was_found_counts_by_what_it_is() {
+        // Two gears in mesh leave the backlash between their teeth, and one
+        // beside a wall is as near to it as any part (F-410).
+        let teeth = |other: &str| {
+            let mut near = gap(0.1, false);
+            near["a_faces"] = json!(["spur.teeth"]);
+            near["b_faces"] = json!([other]);
+            near
+        };
         for (what, counts) in [
             (overlap(Value::Null), Counts::Overlap),
             (overlap(json!(3.0)), Counts::Overlap),
             (overlap(json!(0.0)), Counts::Meant),
             (gap(0.3, false), Counts::Close),
             (gap(0.3, true), Counts::Meant),
+            (teeth("pinion.teeth"), Counts::Meant),
+            (teeth("mount.wall"), Counts::Close),
             (
                 json!({ "a": null, "b": null, "kind": "gap", "gap_mm": 0.0 }),
                 Counts::Touch,

@@ -1,0 +1,132 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.248476,
+        -8.258135,
+        0.0
+      ],
+      "area_inertia_mm4": [
+        548243.982383,
+        996665.748668,
+        550168.289662,
+        7246.282012,
+        0.000646,
+        0.0
+      ],
+      "area_mm2": 4421.555233,
+      "bbox_mm": {
+        "max": [
+          21.0,
+          -2.0,
+          21.0
+        ],
+        "min": [
+          -21.0,
+          -16.0,
+          -21.0
+        ],
+        "size": [
+          42.0,
+          14.0,
+          42.0
+        ]
+      },
+      "centre_mm": [
+        0.275191,
+        -8.107354,
+        0.0
+      ],
+      "edges": 2187,
+      "faces": 734,
+      "inertia_mm5": [
+        680665.902929,
+        1273412.343307,
+        684178.716452,
+        9964.556325,
+        0.000428,
+        0.0
+      ],
+      "names": {
+        "drum.end": 1,
+        "drum.start": 1,
+        "drum.teeth": 400,
+        "inward.start": 1,
+        "inward.teeth": 168,
+        "seat[c].floor": 1,
+        "seat[c].wall": 1,
+        "small.end": 1,
+        "small.teeth": 160
+      },
+      "solids": 1,
+      "volume_mm3": 7400.8297
+    }
+  },
+  "features": [
+    {
+      "faces_made": [
+        "drum.end",
+        "drum.start",
+        "drum.teeth"
+      ],
+      "id": "drum"
+    },
+    {
+      "faces_made": [
+        "small.end",
+        "small.teeth"
+      ],
+      "id": "small"
+    },
+    {
+      "faces_made": [
+        "seat[c].floor",
+        "seat[c].wall"
+      ],
+      "id": "seat"
+    },
+    {
+      "faces_made": [
+        "inward.start",
+        "inward.teeth"
+      ],
+      "id": "inward"
+    }
+  ],
+  "part": "winch",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "small",
+      "kind": "plane",
+      "reference": "drum.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "seat",
+      "kind": "plane",
+      "reference": "small.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "feature": "inward",
+      "kind": "plane",
+      "reference": "drum.start"
+    }
+  ]
+}

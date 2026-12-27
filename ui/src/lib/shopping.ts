@@ -26,9 +26,11 @@ export function rowName({ item }: Pick<ShoppingRow, 'item'>): string {
 
 /** The things to buy in the two groups of the list, each only while it has any. */
 export function groupsOf({ bought }: ShoppingList): { title: MessageKey; rows: ShoppingRow[] }[] {
+  // A bought gear stands with the motor it goes on, not with the screws.
+  const component = ({ item }: ShoppingRow) => item.kind === 'component' || item.kind === 'gear';
   const groups: { title: MessageKey; rows: ShoppingRow[] }[] = [
-    { title: 'shopping.group.components', rows: bought.filter((row) => row.item.kind === 'component') },
-    { title: 'shopping.group.fasteners', rows: bought.filter((row) => row.item.kind !== 'component') },
+    { title: 'shopping.group.components', rows: bought.filter(component) },
+    { title: 'shopping.group.fasteners', rows: bought.filter((row) => !component(row)) },
   ];
   return groups.filter((group) => group.rows.length > 0);
 }

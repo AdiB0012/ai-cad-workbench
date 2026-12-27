@@ -197,6 +197,7 @@ pub enum Feature {
     SnapFit(SnapFit),
     SplitJoint(SplitJoint),
     Text(Text),
+    Gear(Gear),
 }
 
 impl Feature {
@@ -224,6 +225,7 @@ impl Feature {
             Self::SnapFit(_) => "snap_fit",
             Self::SplitJoint(_) => "split_joint",
             Self::Text(_) => "text",
+            Self::Gear(_) => "gear",
         }
     }
 
@@ -261,6 +263,7 @@ impl Feature {
             Self::SnapFit(f) => common!(f),
             Self::SplitJoint(f) => common!(f),
             Self::Text(f) => common!(f),
+            Self::Gear(f) => common!(f),
         }
     }
 }
@@ -1218,6 +1221,75 @@ feature_type!(
         /// read; not at all when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub angle: Option<Quantity>,
+    }
+);
+
+/// The hole of a gear for its shaft (F-410).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GearBore {
+    /// The shaft's diameter. The hole of a printed gear is drawn larger, by
+    /// the fit; a bought gear's is as wide as this.
+    pub diameter: Quantity,
+    /// How a printed gear sits on its shaft; `sliding` when absent. Not on a
+    /// bought gear, which comes with its bore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<FitClass>,
+    /// For a shaft with a flat: across the shaft, from the flat to the far
+    /// side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across_flat: Option<Quantity>,
+}
+
+feature_type!(
+    /// A spur gear (F-410). The rules engine draws its teeth from the pitch
+    /// and their number (AD-04). It is printed with the body, or bought: a
+    /// reference beside the bodies, such as a motor's metal pinion.
+    Gear {
+        /// The plane its first face lies on.
+        pub on: PlaneRef,
+        /// Where its axis stands, in the plane's frame; the frame's origin
+        /// without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub at: Option<Point>,
+        /// How far it is turned about its axis, counter-clockwise seen from
+        /// outside. A tooth stands on the plane's first axis without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub turn: Option<Quantity>,
+        /// How far its first face stands off the plane, along the normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub offset: Option<Quantity>,
+        /// `true` builds it into the plane instead of out of it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub reverse: bool,
+        pub teeth: Count,
+        /// The pitch diameter over the teeth. Exactly one of `module` and
+        /// `diametral_pitch`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub module: Option<Quantity>,
+        /// The teeth on each inch of the pitch diameter, such as 48.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub diametral_pitch: Option<Count>,
+        /// 20 degrees when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub pressure_angle: Option<Quantity>,
+        /// How wide it is, along its axis.
+        pub width: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bore: Option<GearBore>,
+        /// How much thinner its teeth are at the pitch circle; full teeth
+        /// when absent, whose play comes from the centre distance.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub backlash: Option<Quantity>,
+        /// `new` or `add` for a printed gear; a bought one has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub operation: Option<Operation>,
+        /// It is bought and stands beside the bodies.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub bought: bool,
+        /// Only on the bore of a printed gear.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
     }
 );
 

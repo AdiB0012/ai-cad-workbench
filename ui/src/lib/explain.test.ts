@@ -20,7 +20,7 @@ afterEach(() => setLocale('en'));
 
 describe("the window's words for the core's answers", () => {
   it('has a word for every name the core uses, in each language', () => {
-    expect(recorded.filter(({ asked }) => asked.check)).toHaveLength(10);
+    expect(recorded.filter(({ asked }) => asked.check)).toHaveLength(11);
     for (const lang of LOCALES) {
       setLocale(lang);
       for (const { answer } of recorded) {
@@ -74,6 +74,14 @@ describe("the window's words for the core's answers", () => {
     );
   });
 
+  it("takes a gear's bore apart, and the flat in it (F-410)", () => {
+    expect(ruleLine(ofRule('gear_bore'))).toBe('Gear bore');
+    expect(lines(ofRule('gear_bore'))).toEqual([
+      'Ø 5.388 mm = 5.00 mm as designed + 2 × 0.194 mm hole shrink',
+      'Across the flat 4.888 mm = 4.50 mm as designed + 2 × 0.194 mm hole shrink',
+    ]);
+  });
+
   it("says how a snap fit's arm gets its thickness", () => {
     expect(hookLine(ofRule('snap_hook'))).toContain('snapping in once: its root bends by 1.36 %');
     expect(lines(ofRule('snap_hook'))).toEqual(['Arm thickness 2.556 mm']);
@@ -83,6 +91,7 @@ describe("the window's words for the core's answers", () => {
     expect(lines(ofCheck('min_wall'))).toEqual(['Thinnest wall 0.84 mm = 2 × 0.42 mm printed line']);
     expect(lines(ofCheck('overhang'))).toEqual(['Largest overhang 45° as published', 'Widest ledge without support 0.80 mm = 2 × 0.40 mm nozzle']);
     expect(lines(ofCheck('text_size'))).toEqual(['Thinnest stroke of a letter 0.60 mm = 1.5 × 0.40 mm nozzle']);
+    expect(lines(ofCheck('tooth_size'))).toEqual(['Smallest module 1.00 mm = 2.5 × 0.40 mm nozzle']);
   });
 });
 

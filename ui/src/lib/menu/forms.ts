@@ -121,6 +121,19 @@ function isPlace(kind: FieldKind): boolean {
 const NOT_BY_SCHEMA = ['place_part'];
 
 /**
+ * The fields of the tool bar's form in the order people think of them, where
+ * the schema's own order would mix them up. What the list lacks is left out:
+ * a gear starts the body or joins it, which the tool sees by itself, and a
+ * pair gets its play from the distance and not from thinner teeth (F-410).
+ */
+const IN_ORDER: Record<string, string[]> = {
+  add_gear: ['on', 'diametral_pitch', 'module_mm', 'teeth', 'width_mm', 'bought', 'bore', 'offset_mm', 'turn_deg', 'reverse', 'pressure_angle_deg', 'at_mm'],
+};
+
+/** Fields made of several that the tool bar's form asks for one by one, all of them or none: a gear may have no bore. */
+const IN_PARTS: Record<string, string[]> = { add_gear: ['bore'] };
+
+/**
  * The form for `tool` on the selection, or `null` when the menu does not
  * offer it: it takes no such selection, or it needs a value that a short
  * form cannot ask for, such as a sketch's entities.
@@ -218,20 +231,22 @@ export function barForm(tool: MenuTool, target: Target, group: string | null = n
   const ask = (schema: Schema, within: string): boolean => {
     const fields = fieldsOf(schema);
     const required = everNeeded(schema);
-    const names = [...new Set([...required, ...Object.keys(fields)])].filter((name) => name in fields && !(within === '' && OWN_FIELDS.includes(name)));
-    // The groups the tool chooses from: the form asks for one of them.
+    // The groups the tool chooses from: the form asks for one of them. It may be a value alone, such as a gear's module.
     const groups = ((schema.oneOf ?? []) as Schema[]).flatMap((way) => (way.required ?? []) as string[]);
+    const listed = (within === '' && IN_ORDER[tool.name]) || [...new Set([...required, ...Object.keys(fields)])];
+    const names = listed.filter((name) => name in fields && !(within === '' && OWN_FIELDS.includes(name)));
     return names.every((name) => {
       const path = `${within}${name}`;
       const own = fields[name]!;
-      if (groups.includes(name)) {
-        return name !== group || ask(own, `${path}.`);
-      }
+      if (groups.includes(name) && name !== group) return true;
       const kind = pickKind(own) ?? fieldKind(name, own);
+      if (!kind && (groups.includes(name) || IN_PARTS[tool.name]?.includes(path))) {
+        return ask(own, `${path}.`);
+      }
       if (!kind) {
         return !required.includes(name);
       }
-      if (within !== '' && required.includes(name)) needs.push(path);
+      if (groups.includes(name) || (within !== '' && required.includes(name) && !IN_PARTS[tool.name]?.includes(within.slice(0, -1)))) needs.push(path);
       if (kind.kind === 'choice' && name === 'operation') {
         // The first body is new, and every feature after it works on that one (Appendix B, 6, rule 4).
         kind.options = kind.options.filter((word) => (word === 'new') === (target.body === null));
@@ -477,6 +492,13 @@ export function shownFields(form: ToolForm, values: Values): ShownField[] {
   // The selection fills its own field, which can refuse another one too.
   if (form.field !== null && form.value !== null) input[form.field] = form.value;
   const { required, refused, words } = rulesOf(form.tool.input, input);
+  // One value of a bore asks for those it needs, such as the shaft's diameter.
+  for (const path of IN_PARTS[form.tool.name] ?? []) {
+    if (!Object.keys(input).some((name) => name.startsWith(`${path}.`))) continue;
+    required.push(...((schemaAt(form.tool.input, path).required ?? []) as string[]).map((name) => `${path}.${name}`));
+  }
+  // A bought gear fits its shaft as it was made (F-410).
+  if (form.tool.name === 'add_gear' && input.bought === true) refused.push('bore.fit');
   const taken = ({ name, kind }: AskedField): FieldKind =>
     kind.kind === 'choice' && words[name] ? { ...kind, options: kind.options.filter((word) => words[name]!.includes(word)) } : kind;
   return form.asks
@@ -524,5 +546,7 @@ export function inputOf(form: ToolForm, values: Values, parameters: string[]): R
     if (value !== undefined) input = withValue(input, field.name, value);
     else if (field.required) return null;
   }
+  // A bought gear is a reference, so it joins no body (Appendix B, 4.3).
+  if (input.bought === true) delete input.body;
   return input;
 }

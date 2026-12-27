@@ -49,6 +49,8 @@ pub enum Rule {
     SnapCatch,
     SnapHook,
     SplitJoint,
+    /// The bore of a printed gear for its shaft (F-410).
+    GearBore,
 }
 
 impl Rule {
@@ -63,6 +65,7 @@ impl Rule {
             Self::SnapCatch => "snap_catch",
             Self::SnapHook => "snap_hook",
             Self::SplitJoint => "split_joint",
+            Self::GearBore => "gear_bore",
         }
     }
 }
@@ -168,9 +171,11 @@ fn sized(
         FitSize::SnapCatch(size) => (Rule::SnapCatch, None, worked::catch(size, table)),
         FitSize::Dovetail(_) => (Rule::Dovetail, None, plain(&used.size)),
         FitSize::Split(_) => (Rule::SplitJoint, None, plain(&used.size)),
+        FitSize::Bore(size) => (Rule::GearBore, None, worked::bore(size, table)),
     };
     let held_mm = match &used.size {
         FitSize::Hole(size) => size.held_mm,
+        FitSize::Bore(size) => size.shaft_mm,
         // A clearance is the same at every size.
         _ => 0.0,
     };

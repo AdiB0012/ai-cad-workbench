@@ -37,8 +37,8 @@ use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::split_joint::SplitJointInput;
 use crate::tools::{
     AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_component, add_dovetail,
-    add_fillet, add_import, add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell,
-    add_sketch, add_snap_fit, add_standard_part, add_sweep, add_text,
+    add_fillet, add_gear, add_import, add_loft, add_mirror, add_pattern, add_pin, add_revolve,
+    add_shell, add_sketch, add_snap_fit, add_standard_part, add_sweep, add_text,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.
@@ -264,7 +264,7 @@ pub(crate) fn apply_set(
 /// The feature types whose inputs `set` can change: every type of Appendix
 /// B, 4.3. Each has an add tool, but a split part's joint, whose two ends
 /// `add_joint` writes.
-pub const SETTABLE: [&str; 21] = [
+pub const SETTABLE: [&str; 22] = [
     "sketch",
     "extrude",
     "revolve",
@@ -286,6 +286,7 @@ pub const SETTABLE: [&str; 21] = [
     "snap_fit",
     "split_joint",
     "text",
+    "gear",
 ];
 
 /// Read `input` with the add tool of a feature of type `kind`, and give it
@@ -320,6 +321,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "dovetail" => read::<add_dovetail::AddDovetail>(input),
         "snap_fit" => read::<add_snap_fit::AddSnapFit>(input),
         "text" => read::<add_text::AddText>(input),
+        "gear" => read::<add_gear::AddGear>(input),
         "split_joint" => written(&read_fields::<SplitJointInput>(input, &[])?),
         other => Err(invalid(
             "set",
@@ -340,9 +342,11 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 23] = [
+const LENGTHS: [&str; 26] = [
     "across_corners",
+    "across_flat",
     "across_flats",
+    "backlash",
     "between_centres",
     "centre",
     "corner_radius",
@@ -354,6 +358,7 @@ const LENGTHS: [&str; 23] = [
     "from",
     "height",
     "length",
+    "module",
     "offset",
     "radius",
     "spacing",
@@ -367,7 +372,7 @@ const LENGTHS: [&str; 23] = [
 ];
 
 /// Fields that hold a count, which has no unit in either form.
-pub(crate) const COUNTS: [&str; 2] = ["count", "sides"];
+pub(crate) const COUNTS: [&str; 4] = ["count", "sides", "teeth", "diametral_pitch"];
 
 /// A feature of the graph as its add tool's input: units into the names,
 /// quantities into numbers or expressions. Fields the add tool does not
@@ -424,7 +429,7 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
     if LENGTHS.contains(&key) || (key == "at" && point(value)) {
         return (format!("{key}_mm"), input_quantity(value, "mm"));
     }
-    if matches!(key, "angle" | "toward" | "turn") {
+    if matches!(key, "angle" | "pressure_angle" | "toward" | "turn") {
         return (format!("{key}_deg"), input_quantity(value, "deg"));
     }
     if COUNTS.contains(&key) {

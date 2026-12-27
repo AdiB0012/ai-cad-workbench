@@ -69,10 +69,16 @@ pub enum Role {
     Under,
     Shank,
     Socket,
+    /// The sides of a gear's teeth, every one of them, with the gaps between
+    /// them (F-410). Its two faces are `start` and `end`, the hole for its
+    /// shaft `bore`.
+    Teeth,
+    /// The flat in the bore of a gear whose shaft has one (F-410).
+    Flat,
 }
 
 /// The roles a name writes as one word, without a key.
-const WORDS: [Role; 19] = [
+const WORDS: [Role; 21] = [
     Role::Start,
     Role::End,
     Role::Wall,
@@ -92,6 +98,8 @@ const WORDS: [Role; 19] = [
     Role::Under,
     Role::Shank,
     Role::Socket,
+    Role::Teeth,
+    Role::Flat,
 ];
 
 impl Role {
@@ -120,6 +128,8 @@ impl Role {
             Self::Under => "under",
             Self::Shank => "shank",
             Self::Socket => "socket",
+            Self::Teeth => "teeth",
+            Self::Flat => "flat",
         }
     }
 }

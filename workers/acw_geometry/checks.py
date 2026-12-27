@@ -60,7 +60,7 @@ reason.
   that leaves through a face turned more than `CORNER_DEG` from facing it
   measures a corner's tip, not a wall, and does not count. Nor does a ray
   across a stroke of a text or between two of its letters: the core checks
-  the size of a text by the letters it drew. The answer
+  the size of a text by the letters it drew, and of a gear's teeth. The answer
   holds `thinnest_mm`, the thinnest wall measured (null when no ray
   counts), and the faces a ray thinner than `min_mm` started from or ended
   on. Both checks measure the same rays; only their limits differ.
@@ -78,9 +78,10 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
+import numpy as np
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -89,16 +90,19 @@ from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepLProp import BRepLProp_SLProps
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
+from OCP.ElCLib import ElCLib
+from OCP.ElSLib import ElSLib
 from OCP.GeomAbs import GeomAbs_Plane
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d
-from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d, gp_Vec
+from OCP.IntCurvesFace import IntCurvesFace_Intersector
+from OCP.IntTools import IntTools_FClass2d
+from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Face
 
 from acw_geometry.corners import sharp_corners
 from acw_geometry.mesh import ANGULAR_RAD, deflection
-from acw_geometry.naming import faces_of
+from acw_geometry.naming import edges_of, faces_of
 from acw_geometry.orient import Lost, laid
 from acw_geometry.query import QueryError
 from acw_geometry.rebuild import Body, replay
@@ -154,6 +158,20 @@ MAX_SAMPLES = 20_000
 # A point along an edge sits this far into its face, in mm, so its ray
 # runs beside the next face, not along it.
 EDGE_INSET_MM = 0.01
+
+# How much larger than its face a box is that a ray is held against first.
+BOX_ROOM_MM = 0.001
+
+# How many rays are held against the boxes at a time.
+AT_ONCE = 256
+
+# With more edges than this, a flat face is held against a point another way
+# (`_Flat`).
+MANY_EDGES = 100
+
+# How level with a plane a ray may run, as the sine of the angle between them,
+# and still meet it.
+LEVEL_WITH = 1e-9
 # A ray that leaves the body through a face turned more than this many
 # degrees from facing it measures the tip of a corner, not a wall: where
 # two faces meet at more than 45 degrees, the part of the corner thinner
@@ -308,7 +326,8 @@ Ray = tuple[float, list[tuple[str | None, tuple[int, int]]]]
 def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     """A level ray from each point of each wall of `bodies`, measured to
     where it leaves its body. A ray across a stroke of a text, or between two
-    of its letters, measures no wall."""
+    of its letters, measures no wall. None starts on a gear's tooth: what lies
+    between the teeth and a bore or a hole is measured from there."""
     level_min = math.cos(math.radians(max_lean_deg))
     meshed = []
     for b, body in enumerate(bodies):
@@ -324,45 +343,130 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     for b, body, faces, walls in meshed:
         counts = body.names.counts()
         names = [name_of(body, face, counts) for face in faces]
-        # A face the ray meets, found the way IsSame tells faces apart.
-        buckets: dict[int, list[int]] = {}
-        for i, face in enumerate(faces):
-            buckets.setdefault(hash(face), []).append(i)
-
-        def end_of(hit: TopoDS_Face) -> tuple[str | None, tuple[int, int]]:
-            for i in buckets.get(hash(hit), ()):
-                if faces[i].IsSame(hit):
-                    return names[i], (b, i)
-            return None, (b, -1)
-
         facing_min = math.cos(math.radians(CORNER_DEG))
-        # The surface of each face a ray leaves through, by its index; a
-        # face not in the list goes by -1 and is looked up each time.
+        # The surface of each face a ray leaves through, by its index.
         exits: dict[int, tuple[BRepAdaptor_Surface, float]] = {}
-        meet = IntCurvesFace_ShapeIntersector()
-        meet.Load(body.shape, RAY_TOLERANCE_MM)
+        meet = _Meet(faces)
         for i, wall in enumerate(walls):
-            if wall is None:
+            if wall is None or names[i] in body.teeth:
                 continue
             start = (names[i], (b, i))
-            for point, direction in wall.points(spacing, level_min):
-                meet.Perform(gp_Lin(point, direction), RAY_START_MM, math.inf)
-                if not meet.IsDone() or meet.NbPnt() == 0:
+            asked = wall.points(spacing, level_min)
+            for (_, direction), met in zip(asked, meet.first(asked), strict=True):
+                if met is None:
                     continue
-                k = min(range(1, meet.NbPnt() + 1), key=meet.WParameter)
-                hit = meet.Face(k)
-                end = end_of(hit)
+                far, i_hit, u, v = met
+                end = (names[i_hit], (b, i_hit))
                 if start[0] == end[0] and start[0] in body.letter_sides:
                     continue
-                exit_face = exits.get(end[1][1])
+                exit_face = exits.get(i_hit)
                 if exit_face is None:
+                    hit = faces[i_hit]
                     exit_face = (BRepAdaptor_Surface(hit), -1.0 if hit.Orientation() == TopAbs_REVERSED else 1.0)
-                    if end[1][1] >= 0:
-                        exits[end[1][1]] = exit_face
-                if _facing(*exit_face, meet.UParameter(k), meet.VParameter(k), direction) < facing_min:
+                    exits[i_hit] = exit_face
+                if _facing(*exit_face, u, v, direction) < facing_min:
                     continue
-                rays.append((meet.WParameter(k), [start, end]))
+                rays.append((far, [start, end]))
     return rays
+
+
+class _Meet:
+    """Where a ray meets the faces of a body first. Only the faces whose box
+    the ray crosses are asked, so a gear with hundreds of faces takes a ray
+    about as fast as a block does."""
+
+    def __init__(self, faces: list[TopoDS_Face]) -> None:
+        self.asks = [_Flat(face) if _many_sided(face) else _Any(face) for face in faces]
+        low, high = [], []
+        for face in faces:
+            box = Bnd_Box()
+            BRepBndLib.Add_s(face, box)
+            box.Enlarge(BOX_ROOM_MM)
+            low.append(box.CornerMin())
+            high.append(box.CornerMax())
+        self.low = np.array([(p.X(), p.Y(), p.Z()) for p in low]).T
+        self.high = np.array([(p.X(), p.Y(), p.Z()) for p in high]).T
+
+    def first(self, rays: list[tuple[gp_Pnt, gp_Dir]]) -> Iterator[tuple[float, int, float, float] | None]:
+        """For each ray how far along it leaves the body, through which face,
+        and where on it."""
+        for start in range(0, len(rays), AT_ONCE):
+            some = rays[start:start + AT_ONCE]
+            crossed = self._crossed(some)
+            for (point, direction), faces in zip(some, crossed, strict=True):
+                found: tuple[float, int, float, float] | None = None
+                line = gp_Lin(point, direction)
+                for i in np.flatnonzero(faces).tolist():
+                    for along, u, v in self.asks[i].met_by(line):
+                        if found is None or along < found[0]:
+                            found = (along, i, u, v)
+                yield found
+
+    def _crossed(self, rays: list[tuple[gp_Pnt, gp_Dir]]) -> np.ndarray:
+        """Which boxes each ray crosses: a row for each ray."""
+        near = np.full((len(rays), self.low.shape[1]), RAY_START_MM)
+        far = np.full_like(near, math.inf)
+        points = np.array([(p.X(), p.Y(), p.Z()) for p, _ in rays])
+        ways = np.array([(d.X(), d.Y(), d.Z()) for _, d in rays])
+        for low, high, at, along in zip(self.low, self.high, points.T[:, :, None], ways.T[:, :, None],
+                                        strict=True):
+            # A ray level with two sides of a box runs between them or misses.
+            level = along == 0.0
+            steep = np.where(level, 1.0, along)
+            one, other = (low - at) / steep, (high - at) / steep
+            between = (low <= at) & (at <= high)
+            np.maximum(near, np.where(level, -math.inf, np.minimum(one, other)), out=near)
+            np.minimum(far, np.where(level, np.where(between, math.inf, -math.inf),
+                                     np.maximum(one, other)), out=far)
+        return near <= far
+
+
+# Where a ray meets one face: how far along the ray, and where on the face.
+Hit = tuple[float, float, float]
+
+
+class _Any:
+    """A face a ray is held against as the kernel does it."""
+
+    def __init__(self, face: TopoDS_Face) -> None:
+        self.ask = IntCurvesFace_Intersector(face, RAY_TOLERANCE_MM)
+
+    def met_by(self, line: gp_Lin) -> list[Hit]:
+        ask = self.ask
+        ask.Perform(line, RAY_START_MM, math.inf)
+        if not ask.IsDone():
+            return []
+        return [(ask.WParameter(k), ask.UParameter(k), ask.VParameter(k))
+                for k in range(1, ask.NbPnt() + 1)]
+
+
+class _Flat:
+    """A flat face with many edges, such as the side of a gear. The kernel
+    holds a point against every edge anew, a millisecond each time; its
+    classifier for one face looks at them once."""
+
+    def __init__(self, face: TopoDS_Face) -> None:
+        self.plane = BRepAdaptor_Surface(face).Plane()
+        self.inside = IntTools_FClass2d(face, RAY_TOLERANCE_MM)
+
+    def met_by(self, line: gp_Lin) -> list[Hit]:
+        normal, way = self.plane.Axis().Direction(), line.Direction()
+        slant = way.Dot(normal)
+        if abs(slant) < LEVEL_WITH:
+            return []
+        along = gp_Vec(line.Location(), self.plane.Location()).Dot(gp_Vec(normal)) / slant
+        if along <= RAY_START_MM:
+            return []
+        u, v = ElSLib.Parameters_s(self.plane, ElCLib.Value_s(along, line))
+        if self.inside.Perform(gp_Pnt2d(u, v)) == TopAbs_OUT:
+            return []
+        return [(along, u, v)]
+
+
+def _many_sided(face: TopoDS_Face) -> bool:
+    """Whether `face` is flat and has more edges than [`MANY_EDGES`]."""
+    return (BRepAdaptor_Surface(face).GetType() == GeomAbs_Plane
+            and len(edges_of(face)) > MANY_EDGES)
 
 
 def _facing(surface: BRepAdaptor_Surface, sign: float, u: float, v: float, direction: gp_Dir) -> float:
@@ -487,7 +591,7 @@ class _WallMesh:
                         wc = 1.0 - wa - wb
                         found.append((wa * a[0] + wb * b[0] + wc * c[0],
                                       wa * a[1] + wb * b[1] + wc * c[1]))
-        classifier = BRepClass_FaceClassifier()
+        inside = _inside(self.face)
         for p_uv, q_uv, r_uv, p, q, r in self.edges:
             m = math.ceil(_distance(p, q) / spacing)
             for k in range(m):
@@ -501,8 +605,7 @@ class _WallMesh:
                 v = e_uv[1] + w * (r_uv[1] - e_uv[1])
                 # A point between two mesh corners of a curved edge may lie
                 # off the face, as in a hole; the face's own edges decide.
-                classifier.Perform(self.face, gp_Pnt2d(u, v), RAY_TOLERANCE_MM)
-                if classifier.State() == TopAbs_IN:
+                if inside(gp_Pnt2d(u, v)):
                     found.append((u, v))
         points = []
         for u, v in found:
@@ -510,6 +613,20 @@ class _WallMesh:
             if ray is not None:
                 points.append(ray)
         return points
+
+
+def _inside(face: TopoDS_Face) -> Callable[[gp_Pnt2d], bool]:
+    """Whether a point lies inside `face`, and not on its edges."""
+    if _many_sided(face):
+        quick = IntTools_FClass2d(face, RAY_TOLERANCE_MM)
+        return lambda at: quick.Perform(at) == TopAbs_IN
+    classifier = BRepClass_FaceClassifier()
+
+    def ask(at: gp_Pnt2d) -> bool:
+        classifier.Perform(face, at, RAY_TOLERANCE_MM)
+        return classifier.State() == TopAbs_IN
+
+    return ask
 
 
 def _level_inward(surface: BRepAdaptor_Surface, sign: float, u: float, v: float,

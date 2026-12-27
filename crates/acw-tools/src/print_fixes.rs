@@ -424,12 +424,18 @@ impl FindingSearch {
             Check::MinWall | Check::SmallestFeature | Check::TextSize => {
                 candidates.extend(self.thicker(&faces));
             }
-            Check::Island | Check::TrappedVolume | Check::BuildVolume | Check::SharpCorner => {}
+            // Coarser teeth need another gear on the other axis too, so no
+            // single step helps (F-410).
+            Check::ToothSize
+            | Check::Island
+            | Check::TrappedVolume
+            | Check::BuildVolume
+            | Check::SharpCorner => {}
         }
         candidates.sort_by_key(|c| c.kind);
         self.waiting = candidates.into_iter().map(Next::Try).collect();
-        // A text is as small whichever way it lies.
-        if self.finding.check != Check::TextSize {
+        // A text and a tooth are as small whichever way they lie.
+        if !matches!(self.finding.check, Check::TextSize | Check::ToothSize) {
             self.waiting.push_back(Next::Ways);
         }
         Ok(())

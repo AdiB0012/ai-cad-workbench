@@ -26,6 +26,7 @@ use crate::decisions;
 use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::gears;
 use crate::naming;
 use crate::orientation;
 use crate::parameter;
@@ -99,6 +100,9 @@ impl Executor for CoreExecutor {
             Call::AddSweep(input) => add::feature("sweep", input, ctx, model),
             Call::AddBoolean(input) => add::feature("boolean", input, ctx, model),
             Call::AddText(input) => add::text(input, ctx, model),
+            // Gears and gear pairs (F-410).
+            Call::AddGear(input) => gears::add_gear(input, ctx, model),
+            Call::GearMesh(input) => gears::gear_mesh(input, ctx, model),
             // Standard parts (F-401).
             Call::AddStandardPart(input) => add::standard_part(input, ctx, model),
             // Bought components (F-404), from the built-in ones alone.
@@ -270,12 +274,14 @@ fn set_parameter(
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name. A test holds the list against
 /// the add tools' schemas, so a new field cannot be missed.
-pub const QUANTITY_FIELDS: [&str; 31] = [
+pub const QUANTITY_FIELDS: [&str; 37] = [
     "across_corners",
+    "across_flat",
     "across_flats",
     "angle",
     "at",
     "at_size",
+    "backlash",
     "between_centres",
     "centre",
     "corner_radius",
@@ -283,16 +289,20 @@ pub const QUANTITY_FIELDS: [&str; 31] = [
     "d",
     "depth",
     "diameter",
+    "diametral_pitch",
     "distance",
     "distance2",
     "from",
     "height",
     "length",
     "offset",
+    "module",
     "per_side",
+    "pressure_angle",
     "radius",
     "sides",
     "spacing",
+    "teeth",
     "thickness",
     "through",
     "tip",

@@ -657,6 +657,41 @@ describe("the tool bar's forms", () => {
     expect(cutsAway({ ...cut, profile: 'outline' }, part)).toBe(false);
   });
 
+  it('ask for a gear by its pitch or its module, with a bore or without (F-410)', () => {
+    const part = plate();
+    const pitch = formOn('add_gear', part, [], 'diametral_pitch');
+    const shown = (form: typeof pitch, values: Values) =>
+      shownFields(form, { ...startValues(form, part, 'By hand'), ...values }).map(({ name, required }) => (required ? name : `${name}?`));
+    const bore = ['bore.diameter_mm?', 'bore.across_flat_mm?', 'bore.fit?'];
+    const rest = ['offset_mm?', 'turn_deg?', 'reverse?', 'pressure_angle_deg?', 'at_mm?'];
+    expect(shown(pitch, {})).toEqual(['on', 'diametral_pitch', 'teeth', 'width_mm', 'bought?', ...bore, ...rest]);
+    expect(shown(formOn('add_gear', part, [], 'module_mm'), {})).toEqual(['on', 'module_mm', 'teeth', 'width_mm', 'bought?', ...bore, ...rest]);
+    // A gear starts the body or joins it by itself, and a pair makes its own play.
+    const asked = pitch.asks.map(({ name }) => name.split('.')[0]!);
+    const left = Object.keys(tool('add_gear').input.properties as object).filter((name) => !asked.includes(name));
+    expect(left.sort()).toEqual(['backlash_mm', 'body', 'id', 'intent', 'module_mm', 'operation', 'part']);
+
+    const schema = tool('add_gear').input;
+    const typed = { on: 'XY', diametral_pitch: '48', teeth: '80', width_mm: '6' };
+    const plain = send(pitch, part, typed);
+    expect(plain).toMatchObject({ on: { plane: 'XY' }, diametral_pitch: 48, teeth: 80, width_mm: 6 });
+    expect(plain).not.toHaveProperty('bore');
+    const bored = send(pitch, part, { ...typed, 'bore.diameter_mm': '5', 'bore.fit': 'press' });
+    expect(bored).toMatchObject({ bore: { diameter_mm: 5, fit: 'press' } });
+    for (const input of [plain, bored]) expect(holds(schema, input)).toBe(true);
+
+    // A flat alone says nothing: it needs the shaft it is on.
+    expect(shown(pitch, { 'bore.across_flat_mm': '4.5' })).toContain('bore.diameter_mm');
+    expect(send(pitch, part, { ...typed, 'bore.across_flat_mm': '4.5' })).toBeNull();
+    // A bought gear fits its shaft as it was made, and joins no body.
+    expect(shown(pitch, { bought: true })).not.toContain('bore.fit?');
+    const bought = send(pitch, part, { ...typed, bought: true, 'bore.diameter_mm': '3.17', 'bore.fit': 'press' })!;
+    expect(bought).toMatchObject({ bought: true, bore: { diameter_mm: 3.17 } });
+    expect(bought.bore).not.toHaveProperty('fit');
+    expect(bought).not.toHaveProperty('body');
+    expect(holds(schema, bought)).toBe(true);
+  });
+
   it('are there for every button, and send a call the schema takes', () => {
     const part = plate(feature('top', 'sketch'));
     const typed: Values = {
@@ -678,12 +713,18 @@ describe("the tool bar's forms", () => {
       'polar.count': '3',
       component: SERVO,
       on: 'XY',
+      teeth: '20',
+      width_mm: '6',
+      diametral_pitch: '48',
+      module_mm: '1',
     };
     for (const button of DESIGN_BUTTONS) {
       // Import has a form of its own too: its tools are the user's alone (imports.ts).
       const ways: readonly Way[] = button === 'import' ? [] : DESIGN_TOOLS[button];
       // Sketch has a form of its own (shapes.ts).
       for (const way of button === 'sketch' ? [] : ways) {
+        // A pair of gears has one too (gears.ts).
+        if (way.tool === 'gear_mesh') continue;
         const selection = way.tool === 'add_hole' ? [face('base.end')] : [edge('base.end', 'base.side[a]')];
         const input = send(formOn(way.tool, part, selection, way.group), part, typed);
         expect(holds(tool(way.tool).input, input), `${button}: ${JSON.stringify(input)}`).toBe(true);
