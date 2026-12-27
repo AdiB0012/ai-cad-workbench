@@ -14,6 +14,7 @@
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod program;
 mod window;
 
 use std::path::{Path, PathBuf};
@@ -48,6 +49,18 @@ impl Chats {
             }
         });
         Self(chats)
+    }
+
+    /// The next chat slice `is` holds for.
+    fn until(&self, is: impl Fn(&Value) -> bool) -> Value {
+        let started = Instant::now();
+        loop {
+            let left = TURN.saturating_sub(started.elapsed());
+            let chat = self.0.recv_timeout(left).unwrap();
+            if is(&chat) {
+                return chat;
+            }
+        }
     }
 
     /// Runs `cmd` with `args`, which starts a turn, and answers the chat
@@ -632,15 +645,9 @@ fn a_repair_that_ends_halfway_gives_back_the_build_that_passed() {
     run.stop();
 }
 
-/// The first run (spec section 7; NF-18, AC-16): from the first start,
-/// with nothing set up, to a motor mount for the slicer on default fits,
-/// then the coupon's results in one click. The mount is the one the guide
-/// asks for (ui/src/lib/first-run.ts). The 15 minutes of AC-16 are the
-/// user's; this test shows that the steps lead there without a
-/// calibration, and that the core measures the time.
-#[test]
-#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
-fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
+/// The motor mount of the first-run guide: its plan, and the calls that
+/// build it.
+fn motor_mount() -> (Value, Vec<(&'static str, Value)>) {
     let plan = json!({
         "summary": "A motor mount: a 4 mm plate with the shaft's hole, the motor's screw holes and four holes to fasten it",
         "steps": ["Create the part motor_mount", "The plate", "The holes"],
@@ -685,17 +692,97 @@ fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
             { "id": "c3", "at_mm": [-20, -15] }, { "id": "c4", "at_mm": [20, -15] },
         ]),
     );
+    let build = vec![
+        ("create_part", json!({ "part": part })),
+        ("add_sketch", outline),
+        ("add_extrude", plate),
+        ("add_hole", shaft),
+        ("add_hole", motor),
+        ("add_hole", corners),
+    ];
+    (plan, build)
+}
+
+/// AC-10: the user's own Claude Code, or any other MCP client, designs a
+/// motor mount to Verify (F-310). The app has no model of its own here. The
+/// program calls the app's tools over its server; the user approves the plan
+/// in the window and accepts the change, which is one undo step.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_program_from_outside_designs_a_motor_mount_to_verify() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    run.invoke("clients_set_on", json!({ "on": true })).unwrap();
+    let way = run.invoke("clients_way", json!({})).unwrap();
+    let address = way["address"].as_str().unwrap();
+    let port = address
+        .trim_start_matches("http://127.0.0.1:")
+        .trim_end_matches("/mcp");
+    let session = acw_net::Session {
+        port: port.parse().unwrap(),
+        token: acw_net::Secret::new(way["token"].as_str().unwrap()).unwrap(),
+    };
+    let mut claude = program::Program::connect(&session, "claude-code").unwrap();
+    let chats = Chats::listen(&run);
+
+    claude.run(
+        "start_work",
+        json!({ "task": "A mount for a 28 mm motor, 4 mm thick, with four holes to fasten it" }),
+    );
+    let (plan, build) = motor_mount();
+    let submitted = claude.call("submit_plan", plan);
+    let chat = chats.until(|chat| chat["waiting"] == "approval");
+    let reply = chat["plans"][0]["reply"].clone();
+    run.invoke("chat_approve", json!({ "plan": reply, "edited": null }))
+        .unwrap();
+    assert!(!claude.answer(submitted).is_error);
+    for (tool, input) in build {
+        let done = claude.run(tool, input);
+        assert!(!done.is_error, "{tool}: {done:?}");
+    }
+    // Verify passes, and the program gets the pictures of what it built, as
+    // the assistant does (F-206).
+    let looks = claude.run("finish_work", json!({ "message": "The mount is built." }));
+    assert!(!looks.pictures.is_empty(), "{:?}", looks.texts);
+    let finished = claude.call("finish_work", json!({ "message": "It looks right." }));
+    let chat = chats.until(|chat| chat["waiting"] == "review");
+    no_failed_reply(&chat);
+    assert!(
+        verdict(&chat).iter().all(|(_, status)| status == "passed"),
+        "{chat}"
+    );
+    assert_eq!(run.undo(), json!([]), "nothing is kept before Accept");
+    run.invoke(
+        "chat_accept",
+        json!({ "label": "Claude Code: motor mount" }),
+    )
+    .unwrap();
+    assert!(claude.answer(finished).text().contains("accepted"));
+    assert_eq!(run.undo(), json!(["Claude Code: motor mount"]));
+    assert_eq!(run.status("motor_mount"), "checked");
+    run.stop();
+}
+
+/// The first run (spec section 7; NF-18, AC-16): from the first start,
+/// with nothing set up, to a motor mount for the slicer on default fits,
+/// then the coupon's results in one click. The mount is the one the guide
+/// asks for (ui/src/lib/first-run.ts). The 15 minutes of AC-16 are the
+/// user's; this test shows that the steps lead there without a
+/// calibration, and that the core measures the time.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
+    let (plan, build) = motor_mount();
+    let part = "motor_mount";
     let model = Arc::new(Scripted::new(
         "scripted model",
         [
             Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
-            Script::reply(&["Building."])
-                .calling("create_part", json!({ "part": part }))
-                .calling("add_sketch", outline)
-                .calling("add_extrude", plate)
-                .calling("add_hole", shaft)
-                .calling("add_hole", motor)
-                .calling("add_hole", corners),
+            build
+                .into_iter()
+                .fold(Script::reply(&["Building."]), |script, (tool, input)| {
+                    script.calling(tool, input)
+                }),
             Script::reply(&["The mount is built."]),
             Script::reply(&["It looks as the guide asks for."]),
         ],

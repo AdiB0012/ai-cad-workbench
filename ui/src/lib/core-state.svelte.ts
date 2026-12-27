@@ -16,6 +16,9 @@ import type {
   AssemblyOrderView,
   CollisionsView,
   ChatView,
+  ClientsLines,
+  ClientsView,
+  ClientsWay,
   Commands,
   CostsView,
   Core,
@@ -174,6 +177,7 @@ export class CoreState {
   /** The assistant panel's conversation (F-200): the core's chat slice. */
   chat = $state.raw<ChatView>({
     model: null,
+    program: null,
     messages: [],
     draft: [],
     turn: null,
@@ -196,6 +200,8 @@ export class CoreState {
   chats = $state.raw<ChatsView>({ items: [], current: null, save_error: null, foreign: false });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state.raw<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
+  /** The programs from outside that may work in the app (F-310): the core's clients slice. */
+  clients = $state.raw<ClientsView>({ on: false, state: 'off', error: null, address: null, unkept: null, connected: [] });
   /** What the assistant's replies cost, the budgets and the prices (F-305): the core's costs slice. */
   costs = $state.raw<CostsView>({
     month: null,
@@ -488,6 +494,7 @@ export class CoreState {
     if (set.chat !== undefined) this.chat = set.chat;
     if (set.chats !== undefined) this.chats = set.chats;
     if (set.privacy !== undefined) this.privacy = set.privacy;
+    if (set.clients !== undefined) this.clients = set.clients;
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.materials !== undefined) this.materials = set.materials;
     if (set.components !== undefined) this.components = set.components;
@@ -1130,6 +1137,21 @@ export class CoreState {
   /** Turns local-only mode on or off (F-304). */
   setLocalOnly(on: boolean): Promise<boolean> {
     return this.run('privacy_set_local_only', { on });
+  }
+
+  /** Lets programs from outside work in the app, or cuts off every one that is connected (F-310, NF-15). */
+  setOutsidePrograms(on: boolean): Promise<boolean> {
+    return this.run('clients_set_on', { on });
+  }
+
+  /** What the user copies to connect Claude Code or Claude Desktop, or why the core cannot say it. */
+  clientLines(): Promise<ClientsLines | Failure> {
+    return this.answered(this.core.invoke('clients_lines'));
+  }
+
+  /** The address and the token for a program over HTTP, to copy and not to keep (NF-13). */
+  clientWay(): Promise<ClientsWay | Failure> {
+    return this.answered(this.core.invoke('clients_way'));
   }
 
   /**

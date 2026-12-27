@@ -7,10 +7,14 @@
 
 /**
  * What a solid is: one of two pieces, a detail that stands out, such as a
- * printed key, or a bought part. What shows through a hole is `open`, and
- * `arrow` is a line that says which way a piece goes.
+ * printed key, a bought part, the printer's plate (`bed`), or what two parts
+ * share where they run into each other (`clash`). `ghost` shows what is
+ * behind it, `mild` and `steep` are the overhang map's colours, and `paper`
+ * and `ink` draw a sign. What shows through a hole is `open`, `arrow` is a
+ * line that says which way a piece goes, `guide` one that is only thought, and
+ * `tick` on `done` says that something is finished.
  */
-export type Role = 'a' | 'b' | 'key' | 'metal' | 'open' | 'arrow';
+export type Role = 'a' | 'b' | 'key' | 'metal' | 'bed' | 'clash' | 'ghost' | 'mild' | 'steep' | 'paper' | 'ink' | 'open' | 'arrow' | 'guide' | 'tick' | 'done';
 
 /** One polygon or line of a picture, in the order they are painted. */
 export interface Shape {
@@ -58,14 +62,28 @@ export interface Pocket {
   through?: true;
 }
 
-/** An arrow straight down, from one height to another. */
+/** An arrow straight up or down, from one height to another. */
 export interface Arrow {
   arrow: [number, number];
   from: number;
   to: number;
 }
 
-export type Solid = Prism | Pocket | Arrow;
+/** A line through points in space, such as an axis or an edge. */
+export interface Line {
+  role: Role;
+  line: Vec3[];
+}
+
+/** A flat sign on the page about a point in space, such as a tick: a line, or filled. */
+export interface Sign {
+  role: Role;
+  sign: Point[];
+  at: Vec3;
+  filled?: true;
+}
+
+export type Solid = Prism | Pocket | Arrow | Line | Sign;
 
 export const rect = (u0: number, v0: number, u1: number, v1: number): Point[] => [
   [u0, v0],
@@ -195,14 +213,25 @@ function drawPocket({ role, pocket, axis = 2, top, floor, through }: Pocket): Dr
 function drawArrow({ arrow: [x, y], from, to }: Arrow): Drawn[] {
   const [u, end] = shown([x, y, to]);
   const start = shown([x, y, from])[1];
+  const back = end + 4 * Math.sign(start - end);
   return [
     { role: 'arrow', points: [[u, start], [u, end]], light: null },
-    { role: 'arrow', points: [[u - 3, end - 4], [u, end], [u + 3, end - 4]], light: null },
+    { role: 'arrow', points: [[u - 3, back], [u, end], [u + 3, back]], light: null },
   ];
 }
 
-const drawn = (solid: Solid): Drawn[] =>
-  'pocket' in solid ? drawPocket(solid) : 'arrow' in solid ? drawArrow(solid) : drawPrism(solid);
+function drawSign({ role, sign, at, filled }: Sign): Drawn[] {
+  const points = moved(sign, ...shown(at));
+  return [{ role, points, light: filled ? 1 : null }];
+}
+
+function drawn(solid: Solid): Drawn[] {
+  if ('pocket' in solid) return drawPocket(solid);
+  if ('arrow' in solid) return drawArrow(solid);
+  if ('line' in solid) return [{ role: solid.role, points: solid.line.map(shown), light: null }];
+  if ('sign' in solid) return drawSign(solid);
+  return drawPrism(solid);
+}
 
 const written = (n: number): string => String(Math.round(n * 100) / 100);
 

@@ -8,12 +8,14 @@ pub mod analysis;
 pub mod args;
 pub mod assembly;
 pub mod assembly_order;
+pub mod bridge;
 pub mod build_plates;
 pub mod calibration;
 pub mod chat;
 pub mod chats;
 pub mod checker;
 pub mod checks;
+pub mod clients;
 pub mod clock;
 pub mod collisions;
 pub mod commands;
@@ -22,6 +24,7 @@ pub mod component_note;
 pub mod components;
 pub mod costs;
 pub mod coupon;
+pub mod desk;
 mod error;
 pub mod first_run;
 pub mod fit_flag;
@@ -247,6 +250,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_new,
             commands::chat_open,
             commands::privacy_set_local_only,
+            commands::clients_set_on,
+            commands::clients_lines,
+            commands::clients_way,
             commands::model_set,
             commands::claude_code_check,
             commands::models_discover,
@@ -323,6 +329,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 }
             });
             networker.start_keys(app.handle(), keychain);
+            // F-310: programs from outside connect only while the user's
+            // switch is on.
+            networker.follow_clients_in_background(app.handle());
             // F-502, F-501, F-500: the user's materials, calibrated fit
             // tables and imported printers live in the library database, in
             // the app-data folder, and so does the list of the projects
@@ -459,6 +468,9 @@ where
             return EXIT_USAGE;
         }
     };
+    if options.mcp {
+        return bridge::run();
+    }
     // Tauri's generated context holds an `eprintln!` of its own, for a
     // failure while it reads the bundled assets; it prints no secret.
     #[allow(clippy::disallowed_macros)]

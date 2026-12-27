@@ -25,7 +25,7 @@ impl fmt::Display for Error {
                 )
             }
             Self::ConflictingArguments => {
-                write!(f, "--smoke and --check-geometry cannot run together")
+                write!(f, "--smoke, --check-geometry and --mcp cannot run together")
             }
             Self::Geometry(reason) => write!(f, "{reason}"),
             Self::Tauri(err) => write!(f, "the app could not start: {err}"),

@@ -196,7 +196,7 @@ test('buttons name their shortcut', async ({ page }) => {
   );
 });
 
-test('settings show the section of the project and the five of the app', async ({ page }) => {
+test('settings show the section of the project and the six of the app', async ({ page }) => {
   const { errors } = await open(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = settings(page);
@@ -209,6 +209,7 @@ test('settings show the section of the project and the five of the app', async (
     'AI providers',
     'Printers and calibration',
     'Materials',
+    'Other programs',
     'Privacy',
   ]);
   await expect(sections.nth(1)).toHaveAttribute('aria-pressed', 'true');
@@ -227,8 +228,8 @@ test('settings show the section of the project and the five of the app', async (
     'Pictures of the result',
   ]);
 
-  await sections.nth(5).click();
-  await expect(sections.nth(5)).toHaveAttribute('aria-pressed', 'true');
+  await sections.nth(6).click();
+  await expect(sections.nth(6)).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('Privacy');
   await expect(dialog.getByRole('button', { name: 'Local-only mode' })).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog).toContainText('Connections in this session');

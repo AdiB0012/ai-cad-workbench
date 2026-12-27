@@ -71,6 +71,7 @@
 pub mod context;
 pub mod correction;
 pub mod datasheet;
+pub mod driven;
 pub mod language;
 pub mod look;
 pub mod memory;
@@ -555,6 +556,9 @@ pub struct Entry {
     /// it: the user can switch in mid-conversation (UC-08). `None` for the
     /// user's message, and for a reply whose model nobody named.
     pub model: Option<String>,
+    /// The program from outside that wrote the message where the user's
+    /// would stand ([`driven`], F-310).
+    pub by: Option<String>,
 }
 
 impl Entry {
@@ -579,6 +583,7 @@ impl Entry {
             limit: None,
             thought: false,
             model: None,
+            by: None,
         }
     }
 
@@ -1210,6 +1215,10 @@ pub struct Conversation {
     /// the last one, tries a failed reply again by itself.
     tries_again: bool,
     turn_tries_again: bool,
+    /// The program from outside that stands where the model does, for the
+    /// next turn, and for the turn under way or the last one ([`driven`]).
+    program: Option<String>,
+    turn_program: Option<String>,
     /// The core's summary of the model, for the next turn (F-307).
     summary: Option<Summary>,
     /// How the turn under way fits its model's context window.
@@ -1287,6 +1296,8 @@ impl Conversation {
             turn_abilities: Abilities::default(),
             tries_again: false,
             turn_tries_again: false,
+            program: None,
+            turn_program: None,
             summary: None,
             fit: Fit::default(),
             model: String::new(),
@@ -1434,6 +1445,18 @@ impl Conversation {
         self.tries_again = tries_again;
     }
 
+    /// The program from outside that gives the next turn's replies, by the
+    /// name the app shows it with; `None` for the app's own model (F-310).
+    pub fn set_program(&mut self, program: Option<&str>) {
+        self.program = program.map(str::to_string);
+    }
+
+    /// The program that gives the replies of the turn under way, or gave
+    /// those of the last one.
+    pub fn turn_program(&self) -> Option<&str> {
+        self.turn_program.as_deref()
+    }
+
     /// What the model in use can do.
     pub fn abilities(&self) -> Abilities {
         self.abilities
@@ -1543,15 +1566,23 @@ impl Conversation {
     /// lasts, so a conversation with one counts as having read outside
     /// text, in this turn and every later one (NF-12). So does one from a
     /// file this app did not write: any of its text may come from outside.
+    /// And so does a program from outside: nobody knows what it has read,
+    /// and what it wrote stays in the conversation (F-310).
     pub fn context(&self) -> Context {
+        let from_outside = |entry: &Entry| {
+            entry.by.is_some()
+                || !entry.images.is_empty()
+                || entry.calls.iter().any(|c| c.quotes_outside_text)
+        };
         Context {
-            actor: Actor::Agent,
+            actor: match self.turn_program {
+                Some(_) => Actor::McpClient,
+                None => Actor::Agent,
+            },
             phase: Some(self.phase),
             read_outside_text: self.origin != saved::Origin::Own
-                || self
-                    .entries
-                    .iter()
-                    .any(|e| !e.images.is_empty() || e.calls.iter().any(|c| c.quotes_outside_text)),
+                || self.turn_program.is_some()
+                || self.entries.iter().any(from_outside),
         }
     }
 
@@ -1646,6 +1677,62 @@ impl Conversation {
             | None => Phase::Clarify,
         };
         self.start_or_restore(entry, phase, before)
+    }
+
+    /// As [`Conversation::send`], for a piece of work the program from
+    /// outside begins ([`driven::START_WORK`]): `task` is its message, not
+    /// the user's. It starts in Clarify. The images attached to the next
+    /// message stay there: the user attached them for the assistant.
+    pub fn begin(
+        &mut self,
+        task: &str,
+        selection: Vec<Selected>,
+    ) -> Result<(u64, ChatRequest), AgentError> {
+        if self.turn.is_some() {
+            return Err(AgentError::TurnRunning);
+        }
+        match self.waiting() {
+            Some(Waiting::Review) => return Err(AgentError::ReviewWaiting),
+            Some(Waiting::Confirmation) => return Err(AgentError::ConfirmationWaiting),
+            _ => {}
+        }
+        let task = task.trim();
+        if task.is_empty() {
+            return Err(AgentError::EmptyMessage);
+        }
+        let before = self.clone();
+        let mut entry = Entry::new(self.take_id(), Role::User);
+        entry.text = task.to_string();
+        entry.selection = selection;
+        entry.by = self.program.clone();
+        self.start_or_restore(entry, Phase::Clarify, before)
+    }
+
+    /// What the program that gave the last turn's replies has not heard,
+    /// once no reply of it follows: the results of its last call or what
+    /// Verify measured, what the user decided, and how the work ended.
+    pub fn last_word(&self) -> Vec<Part> {
+        let Some(at) = self.entries.len().checked_sub(1) else {
+            return Vec::new();
+        };
+        let mut parts: Vec<Part> = self
+            .entry_messages(at, self.turn_start(), &BTreeSet::new(), false)
+            .into_iter()
+            .filter(|(role, _)| *role == Role::User)
+            .flat_map(|(_, parts)| parts)
+            .collect();
+        let entry = &self.entries[at];
+        match (entry.state, &entry.error) {
+            (State::Stopped, _) => parts.push(Part::Text(driven::STOPPED.into())),
+            (State::Failed, Some(error)) => {
+                parts.push(Part::Text(format!("Your work ended here: {error}.")));
+            }
+            _ => {}
+        }
+        if parts.is_empty() {
+            parts.push(Part::Text(driven::DONE.into()));
+        }
+        parts
     }
 
     /// Answers the questions the last turn asked, one answer each in their
@@ -1912,6 +1999,7 @@ impl Conversation {
         };
         self.turn_abilities = self.abilities;
         self.turn_tries_again = self.tries_again;
+        self.turn_program = self.program.clone();
         self.turn_looks = self.looks;
         self.pictures.clear();
         self.warnings = 0;
@@ -2879,7 +2967,9 @@ impl Conversation {
     /// too large; [`Conversation::needed`] then says what it needed.
     fn request(&mut self) -> Option<ChatRequest> {
         let can = self.turn_abilities;
-        let system = if can.tools {
+        let system = if self.turn_program.is_some() {
+            driven::instructions(self.phase)
+        } else if can.tools {
             instructions(self.phase)
         } else {
             SYSTEM_CHAT
@@ -3330,6 +3420,14 @@ impl Conversation {
             Role::User => {
                 let images = self.turn_abilities.images;
                 let mut parts = user_parts(entry, kept, images, &self.plans);
+                // NF-12: a program knows its own words, and any other model
+                // must not take them for the user's.
+                if let Some(by) = &entry.by
+                    && self.turn_program.as_ref() != Some(by)
+                {
+                    let words = parts.len().saturating_sub(1);
+                    parts.insert(words, Part::Text(driven::written_by(by)));
+                }
                 // F-201: the turn's message ends with the language the user
                 // writes in. A click has no words of theirs, so the app's
                 // note on it says so in later turns too. A message they
@@ -3431,7 +3529,7 @@ impl Conversation {
     /// that are neither a default nor an option, which are the model's words.
     fn typed(&self, at: usize) -> Option<String> {
         let entry = &self.entries[at];
-        if entry.role != Role::User {
+        if entry.role != Role::User || entry.by.is_some() {
             return None;
         }
         if entry.answers.is_empty() {
