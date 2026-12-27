@@ -138,6 +138,7 @@ from acw_geometry.naming import (
 from acw_geometry.packing import pack, packed_class, unpack
 from acw_geometry.placing import frames
 from acw_geometry.sketch import (
+    SQUARE_RAD,
     Frame,
     Profile,
     Sketch,
@@ -148,6 +149,8 @@ from acw_geometry.sketch import (
     outward_normal,
     path_wire,
     profile,
+    seat_frame,
+    seated,
 )
 from acw_geometry.standard import generate
 from acw_geometry.touch import Point, Touches, place, reference
@@ -674,6 +677,8 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
             body = replay.body(f.get("body", "main"), fid)
             faces = replay.named(body, on["face"], _expect(on, fid), fid)
         frame = planar_frame(faces, fid, on["face"])
+    if "seat" in f:
+        f = seated(f, frame, on.get("face"))
     build_sketch(f, frame)  # One that cannot be drawn stops here.
     replay.sketches[fid] = (frame, f)
 
@@ -1548,10 +1553,14 @@ def _at(point: gp_Pnt) -> str:
 def _points(replay: Replay, f: dict[str, Any], frame: Frame,
             reference: str | None) -> list[tuple[str, gp_Pnt]]:
     """The points a feature is placed at, with their ids: its own, in
-    `frame`, or a sketch's, which must lie on the frame's plane. `reference`
-    is the face the plane comes from, if it is a face's."""
+    `frame`, or a sketch's, which must lie on the frame's plane, or an
+    interface's, moved along the frame's normal onto its plane (F-118).
+    `reference` is the face the plane comes from, if it is a face's."""
     fid = f["id"]
-    if "points" in f:
+    if "seat" in f:
+        seat = seat_frame(f, frame, reference)
+        points = _onto(frame, [(p["id"], seat.point(p["at_mm"])) for p in f["points"]])
+    elif "points" in f:
         points = [(p["id"], frame.point(p["at_mm"])) for p in f["points"]]
     elif "sketch" in f:
         sketch, sketch_feature = replay.sketch(f["sketch"], fid)
@@ -1965,11 +1974,6 @@ def _nut_pockets(replay: Replay, f: dict[str, Any], body_name: str, frame: Frame
                               follows=True))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
     _floors_kept(replay.body(body_name, fid), anchors, fid)
-
-
-# How far a hole may lean from the normal of the plane a standard part
-# stands on (rad).
-SQUARE_RAD = 1e-9
 
 
 def _hole_centres(replay: Replay, hole: str, frame: Frame, fid: str,

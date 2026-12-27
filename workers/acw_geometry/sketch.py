@@ -52,6 +52,8 @@ from acw_geometry.touch import where_loops_touch
 JOIN_MM = 1e-6
 # Shorter edges and smaller radii are refused (mm).
 MIN_MM = 1e-4
+# How far something may lean from the normal of the plane it goes on (rad).
+SQUARE_RAD = 1e-9
 
 Vec3 = tuple[float, float, float]
 
@@ -152,6 +154,47 @@ def face_frame(face: TopoDS_Face, feature: str, reference: str) -> Frame:
         x = _sub((0.0, 1.0, 0.0), _scale(normal, normal[1]))
     x = _unit(x)
     return Frame(origin, x, _cross(normal, x), normal)
+
+
+def _vec3(numbers: list[float]) -> Vec3:
+    a, b, c = numbers
+    return (a, b, c)
+
+
+def seat_frame(feature: dict[str, Any], frame: Frame, reference: str | None) -> Frame:
+    """Where an interface lies in the part, for a feature that takes a side
+    of it on the plane of `frame` (F-118). The core gives its middle, its
+    first axis and the way it faces. The plane must be square to that way, or
+    the two sides would not meet."""
+    seat = feature["seat"]
+    normal = _vec3(seat["normal"])
+    if not gp_Dir(*normal).IsParallel(gp_Dir(*frame.normal), SQUARE_RAD):
+        raise RebuildError("INVALID_INPUT", feature["id"],
+                           "the interface does not lie flat on this face; choose a face that "
+                           "looks the way the interface does, or the opposite way",
+                           reference=reference)
+    x = _vec3(seat["x"])
+    return Frame(_vec3(seat["origin_mm"]), x, _cross(normal, x), normal)
+
+
+def seated(feature: dict[str, Any], frame: Frame, reference: str | None) -> dict[str, Any]:
+    """A sketch that draws an interface's outline, with its entities in the
+    sketch's own `frame`, so that everything after it finds an ordinary
+    sketch. They come around the interface's middle."""
+    seat = seat_frame(feature, frame, reference)
+
+    def moved(uv: list[float]) -> list[float]:
+        at = seat.point(uv)
+        off = _sub((at.X(), at.Y(), at.Z()), frame.origin)
+        return [_dot(off, frame.x), _dot(off, frame.y)]
+
+    entities = []
+    for entity in feature["entities"]:
+        (kind, shape), = ((k, v) for k, v in entity.items() if k != "id")
+        entities.append({"id": entity["id"], kind: {
+            k: moved(v) if isinstance(v, list) else v for k, v in shape.items()}})
+    own = {k: v for k, v in feature.items() if k != "seat"}
+    return {**own, "entities": entities}
 
 
 @dataclass
