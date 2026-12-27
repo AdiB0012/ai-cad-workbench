@@ -38,13 +38,18 @@ fn number(value: &Value) -> f64 {
 }
 
 fn block_of(request: &Value) -> Corners {
-    let features = &request["features"];
-    if features[1].is_null() {
+    if !has_body(request) {
         return ([0.0; 3], [0.0; 3]);
     }
+    let features = &request["features"];
     let half = number(&features[0]["entities"][0]["circle"]["d_mm"]) / 2.0;
     let height = number(&features[1]["distance_mm"]);
     ([-half, -half, 0.0], [half, half, height])
+}
+
+/// A part that is only a sketch so far has none.
+fn has_body(request: &Value) -> bool {
+    !request["features"][1].is_null()
 }
 
 /// The length of the part's screw, if it has one.
@@ -92,10 +97,8 @@ impl Kernel {
             let of = screw_box(block.1[2], length);
             (json!("s[a]"), Value::Null, of)
         });
-        [(Value::Null, json!("main"), block)]
-            .into_iter()
-            .chain(screw)
-            .collect()
+        let body = has_body(part).then(|| (Value::Null, json!("main"), block));
+        body.into_iter().chain(screw).collect()
     }
 
     fn along(ask: &Value, a: &Value, b: Option<&Value>) -> Value {
@@ -183,6 +186,9 @@ impl Geometry for Kernel {
             "bodies": { "main": { "volume_mm3": volume, "names": {}, "frames": {},
                                   "bbox_mm": boxed(block) } },
         });
+        if !has_body(request) {
+            out["bodies"] = json!({});
+        }
         if let Some(length) = screw_of(request) {
             let height = block.1[2];
             out["standard_parts"] = json!({ "s": {
@@ -456,6 +462,23 @@ fn a_screw_waits_for_what_its_key_goes_through() {
     // Far above, it is in nobody's way: its turn comes after the screw's.
     place(&mut path, "post", "post_r", [0.0, 0.0, 100.0]);
     assert_eq!(leaves(&settled(&mut path))[0], "s[a]");
+}
+
+#[test]
+fn a_placed_part_that_is_a_sketch_so_far_is_no_obstacle() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let order = settled(&mut path);
+    let intent = "Its shape comes later";
+    hand(&mut path, "create_part", json!({ "part": "idea" }));
+    hand(
+        &mut path,
+        "add_sketch",
+        json!({ "part": "idea", "id": "outline", "on": { "plane": "XY" }, "intent": intent,
+                "entities": [{ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": 8 } }] }),
+    );
+    place(&mut path, "idea", "idea", [0.0, 0.0, 30.0]);
+    assert_eq!(settled(&mut path), order);
 }
 
 #[test]

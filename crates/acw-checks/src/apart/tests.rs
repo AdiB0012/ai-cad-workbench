@@ -188,6 +188,110 @@ fn a_lid_comes_off_once_its_screw_is_out() {
 }
 
 #[test]
+fn a_place_with_nothing_that_moves_is_passed_over() {
+    let mut car = Blocks::default();
+    let floor = floor(&mut car);
+    // A part that is a sketch so far, at two places.
+    car.place(1);
+    car.place(1);
+    car.place(2);
+    let lid = car.body(&[block([10.0, 10.0, 0.0], [40.0, 40.0, 3.0])]);
+    // One that holds only the lid's screw.
+    car.place(3);
+    let screw = car.screw([20.0, 20.0, 3.0], &[lid, floor]);
+    let apart = car.apart();
+    assert_eq!(apart.findings, []);
+    let steps = [Step::Screws(vec![screw]), Step::Places(vec![3], 0)];
+    assert_eq!(apart.steps, steps);
+}
+
+#[test]
+fn a_screw_counts_with_what_it_sits_in_and_not_with_the_part_that_placed_it() {
+    let mut car = Blocks::default();
+    car.place(0);
+    let around = car.body(&cage());
+    car.place(1);
+    let inside = car.body(&[block([25.0, 25.0, 20.0], [35.0, 35.0, 30.0])]);
+    // A third part holds only a screw into the one in the cage.
+    car.place(2);
+    car.screw([30.0, 30.0, 30.0], &[inside]);
+    assert_eq!(car.stuck(), [(Stuck::Place(1), vec![around])]);
+}
+
+#[test]
+fn bought_things_without_a_body_that_lock_each_other_are_one_finding() {
+    let mut car = Blocks::default();
+    car.place(0);
+    let around = car.add(Kind::Loose, &cage(), None);
+    let inside = car.add(
+        Kind::Loose,
+        &[block([25.0, 25.0, 20.0], [35.0, 35.0, 30.0])],
+        None,
+    );
+    let stuck = car.stuck();
+    assert_eq!(stuck.len(), 1);
+    assert!([around, inside].contains(&stuck[0].1[0]), "{stuck:?}");
+}
+
+/// Assemblies of a few blocks put anywhere, the same ones each time.
+#[test]
+fn whatever_stands_where_each_finding_is_one_thing_with_something_in_its_way() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut any = move |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) % below
+    };
+    let mut stuck = 0;
+    for round in 0..400 {
+        let mut car = Blocks::default();
+        let mut bodies = Vec::new();
+        for part in 0..2 + any(5) as usize {
+            car.place(part);
+            for _ in 0..any(3) {
+                let blocks: Vec<Corners> = (0..1 + any(3))
+                    .map(|_| {
+                        let low: [f64; 3] = std::array::from_fn(|_| any(8) as f64 * 5.0);
+                        let high = low.map(|c| c + 5.0 * (1 + any(4)) as f64);
+                        (low, high)
+                    })
+                    .collect();
+                bodies.push(car.body(&blocks));
+            }
+            for _ in 0..any(4) {
+                let low: [f64; 3] = std::array::from_fn(|_| any(8) as f64 * 5.0);
+                let small = [(low, low.map(|c| c + 5.0))];
+                match any(3) {
+                    0 => car.add(Kind::Loose, &small, None),
+                    1 => {
+                        let [x, y, z] = low;
+                        let iron = ([x, y, z + 5.0], [x + 5.0, y + 5.0, z + 200.0]);
+                        car.add(Kind::Insert, &small, Some(iron))
+                    }
+                    _ => {
+                        let through: Vec<usize> =
+                            bodies.iter().copied().filter(|_| any(3) == 0).collect();
+                        car.screw(low.map(|c| c + 2.0), &through)
+                    }
+                };
+            }
+        }
+        let apart = car.apart();
+        let once: BTreeSet<Stuck> = apart.findings.iter().map(|f| f.stuck).collect();
+        assert_eq!(once.len(), apart.findings.len(), "{round}: {apart:?}");
+        let blocked = |finding: &Finding| !finding.by.is_empty();
+        assert!(apart.findings.iter().all(blocked), "{round}: {apart:?}");
+        stuck += once.len();
+        // Answers that come one after the other end in the same.
+        car.slow = true;
+        car.asked.clear();
+        assert_eq!(car.apart(), apart, "{round}");
+    }
+    assert!(stuck > 400, "{stuck} is too few to say much");
+}
+
+#[test]
 fn a_part_over_a_screw_is_no_mistake_as_long_as_it_comes_off_first() {
     let mut car = Blocks::default();
     let floor = floor(&mut car);

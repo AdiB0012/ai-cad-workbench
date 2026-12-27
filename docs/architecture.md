@@ -469,7 +469,7 @@ A car can be free of collisions and still be impossible to assemble: a key does 
 | Screw | Its head or its key meets something that cannot leave before it | What is in the way, and how far the tool gets of how much it needs |
 | Heat insert | The iron meets the part's own body | The same |
 | Bought part | No straight way leads out of its part | What is in the way on the way with the least in it |
-| Part | No straight way leads out of the assembly | The same |
+| Part | No straight way leads out of the assembly | The same, or the stuck screw that holds it |
 
 - **One mistake is one finding.** The search goes on as if what is stuck had come out. A finding without which everything still comes apart is dropped. Of two parts that hold each other, the smaller one is named.
 - A finding is a warning. It never blocks a commit (AD-17) and holds no part's lifecycle status, for the reasons that hold for a collision.
@@ -482,7 +482,7 @@ A car can be free of collisions and still be impossible to assemble: a key does 
 - **Straight ways only:** both ends of the project's three axes, and of up to eight lines for each part: its own axes, the axes of what is bought in it, and the directions most of its faces have. A part that has to be turned or tilted on its way in is a finding, although a hand may manage it.
 - **The tools** are data with their sources (`acw-rules`, `data/standard/tools.toml`). A screw needs the width of its head for its own length, then the long arm of a hexagon key (ISO 2936) put in straight. The short arm, which needs a swing, and a screwdriver are not looked at. A heat insert needs a round bar as wide and as long as a soldering iron.
 - **What gives way.** A lip of up to 0.4 mm, a press fit and the arm of a snap hook stop nothing (`apart`, "Worker API").
-- Only screws and inserts the model holds are looked at, and the answer says how many. A part without a place is not looked at. A part that does not rebuild is listed as not looked at, with why, and then nothing says that all is well.
+- Only screws and inserts the model holds are looked at, and the answer says how many. A part without a place, or without a body and a bought part so far, is not looked at. A part that does not rebuild is listed as not looked at, with why, and then nothing says that all is well.
 
 **The order.** The steps from the whole assembly to its single parts are kept with the findings: which screws come out, which parts leave as one and along which way, and what is taken out of a part. Backwards they are the order of assembly, for the instructions of F-708. They are complete only without a finding. The window does not show them yet.
 

@@ -880,7 +880,10 @@ impl<'a> Look<'a> {
             steps: steps.collect(),
             screw_count: count(Kind::Screw),
             insert_count: count(Kind::Insert),
-            part_count: self.standing.len(),
+            // A part without a body or a bought part is nothing to put in.
+            part_count: (self.taken.iter())
+                .filter(|one| !one.things.is_empty())
+                .count(),
             ..AssemblyOrder::default()
         }
     }

@@ -252,7 +252,7 @@ pub enum Stuck {
 pub struct Finding {
     pub stuck: Stuck,
     /// The items in the way: for a tool all of them, for a part those along
-    /// `way`, the one with the fewest.
+    /// `way`, the one with the fewest, or the stuck screws that hold it.
     pub by: Vec<usize>,
     pub way: Option<usize>,
     /// How far a tool gets.
@@ -345,7 +345,7 @@ enum Level {
 /// Some things that are still together.
 #[derive(Clone)]
 struct Group {
-    /// The items that move as one.
+    /// The items that move as one, at least one in each.
     nodes: Vec<Vec<usize>>,
     /// The screws that hold nodes of the group together.
     screws: Vec<usize>,
@@ -558,8 +558,11 @@ impl<'a> Search<'a> {
             |place: usize| (0..self.items.len()).filter(move |i| self.items[*i].place == place);
         match level {
             Level::Assembly => Group {
+                // A part that is a sketch so far, or that holds only screws
+                // into others, has nothing that moves.
                 nodes: (0..self.places.len())
                     .map(|p| of(p).filter(|i| !self.across.contains(i)).collect())
+                    .filter(|node: &Vec<usize>| !node.is_empty())
                     .collect(),
                 screws: self.across.iter().copied().collect(),
                 fine: false,
@@ -613,11 +616,7 @@ impl<'a> Search<'a> {
             loop {
                 self.unscrew(&mut group, alone, &mut out);
                 // What is left of one part was taken apart by itself.
-                let one = if alone {
-                    group.nodes.len() < 2
-                } else {
-                    self.places_of(&group).len() < 2
-                };
+                let one = group.nodes.len() < 2 || (!alone && self.parts_of(&group).len() < 2);
                 if one && (!alone || group.screws.is_empty()) {
                     break;
                 }
@@ -641,7 +640,10 @@ impl<'a> Search<'a> {
                 let stuck = candidates.find(may).ok_or(End::Stuck)?;
                 out.findings.push(self.finding(stuck, &group)?);
                 forced.push(stuck);
-                self.let_go(stuck, &mut group);
+                // What came out with others may hold more of the same part.
+                for group in open.iter_mut().chain([&mut group]) {
+                    self.let_go(stuck, group);
+                }
             }
         }
         out.findings.sort_by_key(|finding| finding.stuck);
@@ -652,6 +654,21 @@ impl<'a> Search<'a> {
     fn places_of(&self, group: &Group) -> BTreeSet<usize> {
         let items = group.nodes.iter().flatten();
         items.map(|i| self.items[*i].place).collect()
+    }
+
+    /// The places whose parts are in `group`.
+    fn parts_of(&self, group: &Group) -> BTreeSet<usize> {
+        let own = group.nodes.iter().flat_map(|node| self.makes(node));
+        own.map(|i| self.items[i].place).collect()
+    }
+
+    /// The items that say whose `node` is. A screw goes with what it sits in,
+    /// so one that another part placed says nothing, unless there are only
+    /// screws.
+    fn makes(&self, node: &[usize]) -> Vec<usize> {
+        let screw = |i: &usize| self.items[*i].kind == Kind::Screw;
+        let only = node.iter().all(screw);
+        node.iter().copied().filter(|i| only || !screw(i)).collect()
     }
 
     /// The node of `group` each item is in.
@@ -778,12 +795,16 @@ impl<'a> Search<'a> {
         let size = |n: usize| self.places[self.items[group.nodes[n][0]].place].size;
         let mut starts: Vec<usize> = (0..group.nodes.len()).collect();
         starts.sort_by(|a, b| size(*a).total_cmp(&size(*b)).then(a.cmp(b)));
-        let stays: BTreeSet<usize> = if alone {
-            starts.iter().copied().filter(|n| body(*n)).collect()
+        let bodies = || starts.iter().copied().filter(|n| body(*n));
+        let mut stays: BTreeSet<usize> = if alone {
+            bodies().collect()
         } else {
-            let largest = starts.iter().rfind(|n| body(**n)).or(starts.last());
-            largest.copied().into_iter().collect()
+            bodies().next_back().into_iter().collect()
         };
+        // Something always stays, also where there is no body at all.
+        if stays.is_empty() {
+            stays.extend(starts.last());
+        }
         starts.retain(|n| !stays.contains(n));
         let mut best: Option<(Vec<usize>, usize)> = None;
         for way in self.ways_of(group) {
@@ -869,7 +890,7 @@ impl<'a> Search<'a> {
             let items = group.nodes.iter().flatten().filter(loose);
             out.extend(items.map(|i| Stuck::Item(*i)));
         } else {
-            let mut places: Vec<usize> = self.places_of(group).into_iter().collect();
+            let mut places: Vec<usize> = self.parts_of(group).into_iter().collect();
             let size = |p: usize| self.places[p].size;
             places.sort_by(|p, q| size(*p).total_cmp(&size(*q)).then(p.cmp(q)));
             out.extend(places.into_iter().map(Stuck::Place));
@@ -900,14 +921,19 @@ impl<'a> Search<'a> {
     }
 
     /// What stops the items `own` in `group`, along the way with the fewest
-    /// things in it.
+    /// things in it, or the screws that hold them where nothing else does.
     fn stopped(
         &mut self,
         stuck: Stuck,
         own: &BTreeSet<usize>,
         group: &Group,
     ) -> Result<Finding, Waits> {
-        let left: BTreeSet<usize> = group.nodes.iter().flatten().copied().collect();
+        let node = self.node_of(group);
+        // What moves with it may be stopped too, and is no obstacle to it.
+        let along: BTreeSet<usize> = (group.nodes.iter().enumerate())
+            .filter(|(_, node)| self.makes(node).iter().any(|i| own.contains(i)))
+            .map(|(n, _)| n)
+            .collect();
         let mut best: Option<(Vec<usize>, usize)> = None;
         for way in self.ways_of(group) {
             self.edges(group, way)?;
@@ -915,10 +941,8 @@ impl<'a> Search<'a> {
             let by: BTreeSet<usize> = stops
                 .flat_map(|(_, found)| found)
                 .filter(|(item, by)| {
-                    own.contains(item)
-                        && left.contains(item)
-                        && left.contains(by)
-                        && !own.contains(by)
+                    let with = |i: usize| node[i].map(|n| along.contains(&n));
+                    with(*item) == Some(true) && with(*by) == Some(false) && !own.contains(by)
                 })
                 .map(|(_, by)| *by)
                 .collect();
@@ -933,23 +957,36 @@ impl<'a> Search<'a> {
         let (by, way) = best.unzip();
         Ok(Finding {
             stuck,
-            by: by.unwrap_or_default(),
+            by: by.unwrap_or_else(|| self.holding(own, group)),
             way,
             blocked: None,
         })
     }
 
-    /// Goes on as if `stuck` had come out of `group`.
+    /// The screws of `group` that hold one of the items `own`.
+    fn holding(&self, own: &BTreeSet<usize>, group: &Group) -> Vec<usize> {
+        let node = self.node_of(group);
+        let ours: BTreeSet<usize> = own.iter().filter_map(|i| node[*i]).collect();
+        let screws = group.screws.iter().copied();
+        screws
+            .filter(|screw| !self.held(*screw, &node).is_disjoint(&ours))
+            .collect()
+    }
+
+    /// Goes on as if `stuck` had come out of `group`, with the screws that
+    /// sit in nothing else.
     fn let_go(&self, stuck: Stuck, group: &mut Group) {
         let gone = |i: usize| match stuck {
             Stuck::Insert(item) | Stuck::Screw(item) | Stuck::Item(item) => i == item,
             Stuck::Place(place) => self.items[i].place == place,
         };
         group.screws.retain(|i| !gone(*i));
-        for node in &mut group.nodes {
+        let screws = |node: &[usize]| node.iter().all(|i| self.items[*i].kind == Kind::Screw);
+        group.nodes.retain_mut(|node| {
+            let only = screws(node);
             node.retain(|i| !gone(*i));
-        }
-        group.nodes.retain(|node| !node.is_empty());
+            !node.is_empty() && (only || !screws(node))
+        });
     }
 }
 
