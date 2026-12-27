@@ -52,6 +52,7 @@
   import { registerPlanActions, registerPlanRows } from './lib/plan-actions';
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
   import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
+  import { isLaidOut } from './lib/preview';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -302,16 +303,12 @@
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });
 
-  // A change that only touches the layout shows in Assemble mode alone,
-  // so the window goes there when one arrives (F-111, F-205).
-  const onlyPlaces = $derived(
-    coreState.pendingChange !== null &&
-      coreState.pendingChange.parts.length === 0 &&
-      coreState.pendingChange.meshes.length === 0 &&
-      coreState.pendingChange.places.length + coreState.pendingChange.skeleton.length + coreState.pendingChange.interfaces.length > 0,
-  );
+  // A change that only touches the layout shows in Assemble mode alone, and
+  // one that places several parts would lay them into each other anywhere
+  // else, so the window goes there when one arrives (F-111, F-205).
+  const showsPlaced = $derived(coreState.pendingChange !== null && isLaidOut(coreState.pendingChange));
   $effect.pre(() => {
-    if (onlyPlaces) untrack(() => (view.mode = 'assemble'));
+    if (showsPlaced) untrack(() => (view.mode = 'assemble'));
   });
 
   // Print prep shows one part, so a change that alters or takes away another

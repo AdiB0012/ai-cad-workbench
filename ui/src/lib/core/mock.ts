@@ -3140,6 +3140,9 @@ export function createMockCore(
             ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
             : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
         ),
+        // F-404, F-407: each space and each component where the plan has it.
+        ...(plan.spaces ?? []).map((s): PlanCheck => ({ id: `spaces.${s.name}`, status: 'passed', measured_mm: null, detail: null })),
+        ...(plan.components ?? []).map((c): PlanCheck => ({ id: `layout.${c.part}`, status: 'passed', measured_mm: null, detail: null })),
         // F-102: Verify tries each key size, after the plan's own checks.
         ...(plan.parameters ?? []).map((p): PlanCheck => ({ id: `parameters.${p.name}`, status: 'passed', measured_mm: null, detail: null })),
       ],

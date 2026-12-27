@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Frame, MadeFor, PartSlicing, Pose, PreviewView, SlicedPart, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
-import { alsoAffected, previewRows } from './preview';
+import { alsoAffected, isLaidOut, previewRows } from './preview';
 
 /** Names the message and its values, so a test sees what the list asked for. */
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
@@ -434,5 +434,23 @@ describe('what a change does to other parts (F-118, F-119)', () => {
       { label: 'preview.interface(deck_mount): turn_deg', before: null, after: 'preview.deg(90.00)', note: 'preview.new' },
       { label: 'preview.interface(tail)', before: null, after: null, note: 'preview.removed' },
     ]);
+  });
+});
+
+describe('where a change is looked at (F-111, F-205)', () => {
+  const pose: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 0, 0] };
+  const place = (part: string, change: 'added' | 'changed') => ({ place: part, part, change, fields: [], moves: true, before: change === 'added' ? null : pose, after: pose });
+  const part = { part: 'floor', name: 'Floor', change: 'added' as const, fields: [], features: [], before: null, after: null };
+
+  it('is where the parts stand when it touches the layout alone, or places several', () => {
+    expect(isLaidOut(EMPTY)).toBe(false);
+    expect(isLaidOut({ ...EMPTY, places: [place('floor', 'changed')] })).toBe(true);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'added'), place('motor', 'added')] })).toBe(true);
+  });
+
+  it('is the part as modeled when one part is new or altered, whatever moves with it', () => {
+    expect(isLaidOut({ ...EMPTY, parts: [part] })).toBe(false);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'added')] })).toBe(false);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'changed'), place('motor', 'changed')] })).toBe(false);
   });
 });

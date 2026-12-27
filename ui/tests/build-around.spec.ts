@@ -97,3 +97,71 @@ test('a component without room and a part in its way say by how much, and Show m
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
+
+test('the plan card shows each component at its place and the room for it, keeps them through an edit, and says what does not hold', async ({ page }) => {
+  const { errors, outside } = await openCar(page);
+  await page.evaluate(() => {
+    const core = window.__acwMockCore;
+    const input = {
+      summary: 'A floor for my motor and battery',
+      components: [
+        { part: 'motor', component: 'hobbywing-quicrun-3652sl-g2', at_mm: [{ expr: 'motor_x' }, 0, 22], turn_deg: [0, 90, 0], held_by: 'floor' },
+        { part: 'battery', component: 'user-short-pack', space: 'battery_bay' },
+      ],
+      spaces: [{ name: 'battery_bay', from_mm: [-60, -25, 4], to_mm: [80, 25, 34] }],
+      steps: ['Put the motor and the battery in place', 'Draw the floor'],
+      assertions: [
+        { id: 'apart', kind: 'no_collisions' },
+        { id: 'prints', kind: 'checks_pass', part: 'floor' },
+      ],
+    };
+    core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
+    core?.scriptReply({
+      pieces: ['Built.'],
+      verdict: {
+        checks: [
+          { id: 'apart', status: 'passed', measured_mm: null, detail: null },
+          { id: 'spaces.battery_bay', status: 'passed', measured_mm: null, detail: null },
+          { id: 'layout.motor', status: 'passed', measured_mm: null, detail: null },
+          { id: 'layout.battery', status: 'warned', measured_mm: null, detail: 'it is turned another way than in the plan' },
+          { id: 'components.motor', status: 'passed', measured_mm: null, detail: null },
+          { id: 'assembly.spaces', status: 'warned', measured_mm: null, detail: 'the battery is 9 mm too long' },
+        ],
+      },
+    });
+  });
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await assistant.getByRole('tab', { name: 'Assistant' }).click();
+  const box = assistant.getByRole('textbox', { name: 'Message to the assistant' });
+  await box.fill('Build a floor for my motor and my battery.');
+  await box.press('Enter');
+  const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
+  const around = plan.getByRole('list', { name: 'Built around' }).getByRole('listitem');
+  const rooms = plan.getByRole('list', { name: 'Room kept for them' }).getByRole('listitem');
+  await expect(around).toHaveText([
+    /Not measured yet\s*Motor: Hobbywing QuicRun 3652SL G2.*\s*at X \/ Y \/ Z motor_x \/ 0 \/ 22 mm, turned about X \/ Y \/ Z by 0 \/ 90 \/ 0°, screwed to Floor\s*$/,
+    /Not measured yet\s*Battery: user-short-pack\s*in battery_bay, in the middle of its floor\s*$/,
+  ]);
+  await expect(rooms).toHaveText([/battery_bay\s*X \/ Y \/ Z from -60 \/ -25 \/ 4 to 80 \/ 25 \/ 34 mm\s*$/]);
+
+  // An edit of something else leaves them in the plan.
+  await plan.getByRole('button', { name: 'Edit' }).click();
+  await expect(around).toHaveCount(2);
+  await plan.getByRole('button', { name: 'Remove check prints' }).click();
+  await plan.getByRole('button', { name: 'Approve and build' }).click();
+  const approved = await page.evaluate(
+    () => window.__acwMockCore!.calls.filter((c) => c.command === 'chat_approve').map((c) => c.args as { edited: { components: unknown[]; spaces: unknown[]; assertions: unknown[] } })[0]?.edited,
+  );
+  expect(approved?.assertions).toHaveLength(1);
+  expect(approved?.components).toHaveLength(2);
+  expect(approved?.spaces).toHaveLength(1);
+
+  await expect(around).toHaveText([/^\s*✓/, /Warning\s*Battery: user-short-pack.*it is turned another way than in the plan\s*$/s]);
+  await expect(plan.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([
+    /Holds\s*No two placed parts run into each other/,
+    /Holds\s*Motor: the mount fits it/,
+    /Warning\s*Every component fits its space\s*the battery is 9 mm too long/,
+  ]);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
