@@ -677,7 +677,7 @@ fn room_of(met: &Met, one: &Standing, other: &Standing) -> Option<(String, Optio
     };
     let free = Free {
         axes: room.axes.map(turned),
-        ..room.clone()
+        ..Free::clone(room)
     };
     Some((at.place.clone(), item.clone(), free))
 }

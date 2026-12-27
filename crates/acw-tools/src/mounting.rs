@@ -126,7 +126,7 @@ fn check(
 
 /// A judgement as a check has it. The outer error is a measurement that did
 /// not come.
-fn came(judged: Result<Result<Option<String>, String>, ToolError>) -> (Status, Option<String>) {
+fn came(judged: Judged) -> (Status, Option<String>) {
     match judged {
         Ok(Ok(note)) => (Status::Passed, note),
         Ok(Err(why)) => (Status::Failed, Some(why)),
@@ -140,15 +140,12 @@ fn came(judged: Result<Result<Option<String>, String>, ToolError>) -> (Status, O
     }
 }
 
-/// What the kernel found at the component, judged. The outer error is a
-/// measurement that did not come.
-fn measured(
-    part: &str,
-    feature: &str,
-    of: &str,
-    state: &ProjectState,
-    gate: &mut Gate,
-) -> Result<Result<Option<String>, String>, ToolError> {
+/// What the kernel found at a component, judged: a note on one that is held,
+/// or why it is not. The outer error is a measurement that did not come.
+type Judged = Result<Result<Option<String>, String>, ToolError>;
+
+/// What the kernel found at the component, judged.
+fn measured(part: &str, feature: &str, of: &str, state: &ProjectState, gate: &mut Gate) -> Judged {
     let spec = spec(state, of)?;
     let screws = screws(spec.mounting_holes())?;
     let asked = json!({ "what": "mounting", "component": feature, "pins_mm": pins(&screws) });
@@ -228,10 +225,7 @@ fn held_at(
     holder: Option<&str>,
     state: &ProjectState,
     gate: &mut Gate,
-) -> (
-    Vec<String>,
-    Result<Result<Option<String>, String>, ToolError>,
-) {
+) -> (Vec<String>, Judged) {
     let mut round = Vec::new();
     let judged = (|| {
         let spec = spec(state, carried.component)?;

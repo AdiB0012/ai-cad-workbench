@@ -752,7 +752,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The model as it is now, in the detail asked for (F-307).",
+      "summary": "The model as it is now (F-307).",
       "requirements": [
         "F-307",
         "F-110",
@@ -8136,7 +8136,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it.",
+      "summary": "Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it.",
       "requirements": [
         "F-117",
         "F-119",
@@ -8216,7 +8216,7 @@
           },
           "space": {
             "additionalProperties": false,
-            "description": "Make it a space, such as a battery's bay: what is placed on it stands\non the middle of its floor and has to fit in.",
+            "description": "Make it a space, such as a battery's bay: what stands on it is on the\nmiddle of its floor and has to fit in.",
             "properties": {
               "from_mm": {
                 "description": "The smallest x, y and z.",
@@ -8386,10 +8386,10 @@
           },
           "place": {
             "$ref": "#/$defs/id",
-            "description": "Its name, such as wheel_fl, for a part that stands in several places. The part's own id when left out. A place of this name is replaced."
+            "description": "The place's name, such as wheel_fl, for a part in several places.\nDefault: the part's id. A place of this name is replaced."
           },
           "on": {
-            "description": "What the part stands on. Leave it out to take the part out of this place.",
+            "description": "What the part stands on. Left out, the part leaves this place.",
             "oneOf": [
               {
                 "additionalProperties": false,
@@ -8418,25 +8418,20 @@
             ]
           },
           "anchor": {
-            "description": "What of the part goes there: a flat face, a round face by its axis, or an axis of the part. The part's origin when left out. The part turns the shortest way: a flat face against a plane, everything else along the element.",
             "oneOf": [
               {
-                "type": "object",
-                "required": [
-                  "face"
-                ],
                 "additionalProperties": false,
                 "properties": {
                   "face": {
                     "$ref": "#/$defs/face_name"
                   }
-                }
+                },
+                "required": [
+                  "face"
+                ],
+                "type": "object"
               },
               {
-                "type": "object",
-                "required": [
-                  "axis"
-                ],
                 "additionalProperties": false,
                 "properties": {
                   "axis": {
@@ -8444,14 +8439,20 @@
                       "X",
                       "Y",
                       "Z"
-                    ]
+                    ],
+                    "type": "string"
                   }
-                }
+                },
+                "required": [
+                  "axis"
+                ],
+                "type": "object"
               }
-            ]
+            ],
+            "description": "What of the part goes there: a flat face, a round face by its axis,\nor an axis of the part. Default: the part's origin. The part turns\nthe shortest way: a flat face against a plane, all else along the\nelement."
           },
           "offset_mm": {
-            "description": "Moves the part from there along the project's X, Y and Z, or the interface's own.",
+            "description": "From there along the project's X, Y and Z, or the interface's own.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -8460,7 +8461,7 @@
             "type": "array"
           },
           "turn_deg": {
-            "description": "Turns the part about its anchor: about the project's X, then Y, then Z, or the interface's own.",
+            "description": "About its anchor: about the project's X, then Y, then Z, or the\ninterface's own.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
@@ -8469,15 +8470,15 @@
             "type": "array"
           },
           "flip": {
-            "type": "boolean",
-            "description": "Turns the anchor the other way round, such as for a wheel on the right side."
+            "description": "Turns the anchor the other way round, such as for a right wheel.",
+            "type": "boolean"
           },
           "intent": {
             "$ref": "#/$defs/intent",
             "description": "Why it stands there, in one sentence (F-207)."
           },
           "component": {
-            "description": "Make the part this bought component and nothing else, to build around:\nadd_hole in another part drills for it.",
+            "description": "Make the part this bought component alone, to build around: add_hole\nin another part drills for it.",
             "type": "string"
           }
         }
@@ -13975,7 +13976,7 @@
         "worker"
       ],
       "feature_type": "component",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
       "requirements": [
         "F-404",
         "F-407",

@@ -135,34 +135,31 @@ impl JsonSchema for On {
 #[serde(deny_unknown_fields)]
 pub struct PlacePartInput {
     pub part: Id,
-    /// Its name, such as wheel_fl, for a part that stands in several places.
-    /// The part's own id when left out. A place of this name is replaced.
+    /// The place's name, such as wheel_fl, for a part in several places.
+    /// Default: the part's id. A place of this name is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
-    /// Make the part this bought component and nothing else, to build around:
-    /// add_hole in another part drills for it.
+    /// Make the part this bought component alone, to build around: add_hole
+    /// in another part drills for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<ComponentId>,
-    /// What the part stands on. Leave it out to take the part out of this
-    /// place.
+    /// What the part stands on. Left out, the part leaves this place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<On>,
     /// What of the part goes there: a flat face, a round face by its axis,
-    /// or an axis of the part. The part's origin when left out. The part
-    /// turns the shortest way: a flat face against a plane, everything else
-    /// along the element.
+    /// or an axis of the part. Default: the part's origin. The part turns
+    /// the shortest way: a flat face against a plane, all else along the
+    /// element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
-    /// Moves the part from there along the project's X, Y and Z, or the
-    /// interface's own.
+    /// From there along the project's X, Y and Z, or the interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<[Length; 3]>,
-    /// Turns the part about its anchor: about the project's X, then Y, then
-    /// Z, or the interface's own.
+    /// About its anchor: about the project's X, then Y, then Z, or the
+    /// interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_deg: Option<[Angle; 3]>,
-    /// Turns the anchor the other way round, such as for a wheel on the
-    /// right side.
+    /// Turns the anchor the other way round, such as for a right wheel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -199,3 +199,86 @@ fn takes(solid: &Solid) -> Vec<(Takes, Block)> {
     all.extend(shaft.map(|s| (Takes::Shaft, upright(s.x_mm, s.d_mm, s.from_mm, s.to_mm))));
     all
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A component 40 mm long and 20 mm wide that sinks 27 mm into its mount
+    /// and stands 10 mm above it, or a round one of 36 mm, with one zone.
+    fn component(shape: &str, zone: &str) -> Component {
+        let text = format!(
+            "schema_version = 1\nid = \"user-thing\"\nmodel = \"Thing\"\ncategory = \"servo\"\n\
+             [envelope]\n{shape}\nmeasured = true\n[keep_out]\nmeasured = true\n[[keep_out.zones]]\nzone = \"cables\"\n{zone}\n"
+        );
+        Component::parse("thing", &text).unwrap()
+    }
+
+    const SQUARE: &str =
+        "shape = \"box\"\nlength_mm = 40\nwidth_mm = 20\nheight_mm = 37\nsinks_mm = 27";
+    const ROUND: &str = "shape = \"cylinder\"\ndiameter_mm = 36\nlength_mm = 50";
+
+    /// How far the only zone reaches along X, Y and Z.
+    fn reaches(shape: &str, zone: &str) -> [[f64; 2]; 3] {
+        let free = component(shape, zone).keeps_free();
+        let [free] = free.as_slice() else {
+            panic!("{free:?}");
+        };
+        let ways = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        ways.map(|way| {
+            let along = free.blocks.iter().map(|block| block.reach(way));
+            along
+                .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+                .unwrap()
+        })
+    }
+
+    /// F-402: a zone lies next to the body on its side, over the whole height
+    /// of it, or between the heights it gives.
+    #[test]
+    fn a_zone_lies_next_to_its_side() {
+        let body = [-27.0, 10.0];
+        for (side, zone) in [
+            ("mount", [[-20.0, 20.0], [-10.0, 10.0], [-32.0, -27.0]]),
+            ("away", [[-20.0, 20.0], [-10.0, 10.0], [10.0, 15.0]]),
+            ("east", [[20.0, 25.0], [-10.0, 10.0], body]),
+            ("west", [[-25.0, -20.0], [-10.0, 10.0], body]),
+            ("north", [[-20.0, 20.0], [10.0, 15.0], body]),
+            ("south", [[-20.0, 20.0], [-15.0, -10.0], body]),
+            ("around", [[-25.0, 25.0], [-15.0, 15.0], body]),
+        ] {
+            let on = format!("side = \"{side}\"\nreach_mm = 5");
+            assert_eq!(reaches(SQUARE, &on), zone, "{side}");
+        }
+        let low = "side = \"east\"\nreach_mm = 5\nfrom_mm = -27\nto_mm = -20";
+        assert_eq!(reaches(SQUARE, low)[2], [-27.0, -20.0]);
+    }
+
+    /// The room all round leaves out the component itself, square or round.
+    #[test]
+    fn the_room_all_round_is_a_ring() {
+        let around = "side = \"around\"\nreach_mm = 5";
+        let free = component(ROUND, around).keeps_free();
+        let ring = Block::Round {
+            at_mm: [0.0; 2],
+            d_mm: 46.0,
+            inner_d_mm: Some(36.0),
+            from_mm: 0.0,
+            to_mm: 50.0,
+        };
+        assert_eq!(free[0].blocks, [ring]);
+        assert_eq!(reaches(ROUND, around)[0], [-23.0, 23.0]);
+
+        let square = component(SQUARE, around).keeps_free();
+        let area: f64 = (square[0].blocks.iter())
+            .map(|block| match block {
+                Block::Square { min_mm, max_mm } => {
+                    (max_mm[0] - min_mm[0]) * (max_mm[1] - min_mm[1])
+                }
+                Block::Round { .. } => panic!("{block:?}"),
+            })
+            .sum();
+        // 50 by 30 mm without the 40 by 20 mm of the body, and nothing twice.
+        assert_eq!(area, 50.0 * 30.0 - 40.0 * 20.0);
+    }
+}

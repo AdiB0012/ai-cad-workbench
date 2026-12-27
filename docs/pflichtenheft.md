@@ -430,7 +430,7 @@ my-f1-car/
 | D-10 | Check result | Check type, pass, warn or fail, measured values | Part, version and target |
 | D-11 | Agent session | Turns, tool calls, model, tokens, cost | Versions it created |
 | D-12 | Manufacturing target | Printer profile, nozzle, plate, material, fit table, connection path | Project default; override per part; every check result |
-| D-13 | Skeleton | Named planes, axes and points, driven by parameters | Project; parts and components placed against it |
+| D-13 | Skeleton | Named planes, axes, points and spaces, driven by parameters | Project; parts and components placed against it |
 | D-14 | Interface | Outline, hole pattern, joint kind, fit | The two parts it joins; skeleton |
 | D-15 | Print record | Part version, target, material, date, result, fit feedback, outdated flag | Part; fit table |
 | D-16 | Plan item | Part or task, order, dependencies, whether a task is done, open questions. A part's status is derived (F-900) | Project plan; part |

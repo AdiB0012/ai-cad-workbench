@@ -211,6 +211,16 @@ export interface AlsoAffected {
 }
 
 /**
+ * Whether the change has to be looked at where the parts stand: it touches
+ * the layout alone, so no part looks different, or it puts parts at several
+ * new places, and as modeled they would lie one inside the other.
+ */
+export function isLaidOut({ parts, meshes, places, skeleton, interfaces }: PreviewView): boolean {
+  const alone = parts.length === 0 && meshes.length === 0 && places.length + skeleton.length + interfaces.length > 0;
+  return alone || places.filter((p) => p.change === 'added').length > 1;
+}
+
+/**
  * The parts the change alters without writing to them: each one that
  * rebuilds, and each one that moves with what it stands on.
  */

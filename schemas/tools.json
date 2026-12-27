@@ -2972,7 +2972,7 @@
         "F-402"
       ],
       "risk": "safe",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
       "version": 1
     },
     {
@@ -10747,7 +10747,7 @@
         "F-901"
       ],
       "risk": "safe",
-      "summary": "The model as it is now, in the detail asked for (F-307).",
+      "summary": "The model as it is now (F-307).",
       "version": 1
     },
     {
@@ -12183,21 +12183,21 @@
         "properties": {
           "anchor": {
             "$ref": "#/$defs/anchor",
-            "description": "What of the part goes there: a flat face, a round face by its axis,\nor an axis of the part. The part's origin when left out. The part\nturns the shortest way: a flat face against a plane, everything else\nalong the element."
+            "description": "What of the part goes there: a flat face, a round face by its axis,\nor an axis of the part. Default: the part's origin. The part turns\nthe shortest way: a flat face against a plane, all else along the\nelement."
           },
           "component": {
-            "description": "Make the part this bought component and nothing else, to build around:\nadd_hole in another part drills for it.",
+            "description": "Make the part this bought component alone, to build around: add_hole\nin another part drills for it.",
             "type": "string"
           },
           "flip": {
-            "description": "Turns the anchor the other way round, such as for a wheel on the\nright side.",
+            "description": "Turns the anchor the other way round, such as for a right wheel.",
             "type": "boolean"
           },
           "intent": {
             "$ref": "#/$defs/intent"
           },
           "offset_mm": {
-            "description": "Moves the part from there along the project's X, Y and Z, or the\ninterface's own.",
+            "description": "From there along the project's X, Y and Z, or the interface's own.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -12206,7 +12206,7 @@
             "type": "array"
           },
           "on": {
-            "description": "What the part stands on. Leave it out to take the part out of this\nplace.",
+            "description": "What the part stands on. Left out, the part leaves this place.",
             "oneOf": [
               {
                 "additionalProperties": false,
@@ -12239,10 +12239,10 @@
           },
           "place": {
             "$ref": "#/$defs/id",
-            "description": "Its name, such as wheel_fl, for a part that stands in several places.\nThe part's own id when left out. A place of this name is replaced."
+            "description": "The place's name, such as wheel_fl, for a part in several places.\nDefault: the part's id. A place of this name is replaced."
           },
           "turn_deg": {
-            "description": "Turns the part about its anchor: about the project's X, then Y, then\nZ, or the interface's own.",
+            "description": "About its anchor: about the project's X, then Y, then Z, or the\ninterface's own.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
@@ -15125,7 +15125,7 @@
           },
           "space": {
             "additionalProperties": false,
-            "description": "Make it a space, such as a battery's bay: what is placed on it stands\non the middle of its floor and has to fit in.",
+            "description": "Make it a space, such as a battery's bay: what stands on it is on the\nmiddle of its floor and has to fit in.",
             "properties": {
               "from_mm": {
                 "description": "The smallest x, y and z.",
@@ -15234,7 +15234,7 @@
         "F-411"
       ],
       "risk": "safe",
-      "summary": "Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it.",
+      "summary": "Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it.",
       "version": 1
     },
     {

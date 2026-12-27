@@ -108,7 +108,7 @@ pub enum How {
         mesh: Option<String>,
         /// How much room a component has at a body it runs into (F-407).
         #[serde(default)]
-        room: Option<Free>,
+        room: Option<Box<Free>>,
     },
     /// One of them lies in the room the other, a component, keeps free.
     KeepOut {
@@ -194,7 +194,7 @@ impl Met {
                 let sizes = size_mm.iter().chain([volume_mm3, deep_mm]);
                 place(at_mm)
                     && sizes.chain(past_fit_mm3).all(length)
-                    && room.iter().all(Free::sound)
+                    && room.iter().all(|room| room.sound())
             }
             How::KeepOut {
                 volume_mm3,

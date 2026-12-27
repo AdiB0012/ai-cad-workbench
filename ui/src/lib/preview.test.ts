@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Frame, MadeFor, PartSlicing, Pose, PreviewView, SlicedPart, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
-import { alsoAffected, previewRows } from './preview';
+import { alsoAffected, isLaidOut, previewRows } from './preview';
 
 /** Names the message and its values, so a test sees what the list asked for. */
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
@@ -446,4 +446,22 @@ it('a rule of the layout that goes shows why, and one that comes back says so (F
     { label: 'preview.rule(The battery lies on the centre line.)', before: null, after: null, note: 'preview.ruleLeft(Two packs)', warning: true },
     { label: 'preview.rule(The wheels stay within the width.)', before: null, after: null, note: 'preview.ruleKept' },
   ]);
+});
+
+describe('where a change is looked at (F-111, F-205)', () => {
+  const pose: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 0, 0] };
+  const place = (part: string, change: 'added' | 'changed') => ({ place: part, part, change, fields: [], moves: true, before: change === 'added' ? null : pose, after: pose });
+  const part = { part: 'floor', name: 'Floor', change: 'added' as const, fields: [], features: [], before: null, after: null };
+
+  it('is where the parts stand when it touches the layout alone, or places several', () => {
+    expect(isLaidOut(EMPTY)).toBe(false);
+    expect(isLaidOut({ ...EMPTY, places: [place('floor', 'changed')] })).toBe(true);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'added'), place('motor', 'added')] })).toBe(true);
+  });
+
+  it('is the part as modeled when one part is new or altered, whatever moves with it', () => {
+    expect(isLaidOut({ ...EMPTY, parts: [part] })).toBe(false);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'added')] })).toBe(false);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'changed'), place('motor', 'changed')] })).toBe(false);
+  });
 });

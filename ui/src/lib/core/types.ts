@@ -3090,6 +3090,10 @@ export interface PlanInput {
   summary?: string;
   /** The key sizes: parameters the user can change later with a slider (F-102). */
   parameters?: PlanParameter[];
+  /** What is bought and built around, each at its place (F-404). */
+  components?: PlanComponent[];
+  /** The rooms the components have to fit in (F-407). */
+  spaces?: PlanSpace[];
   steps: string[];
   /** The tools the steps need, for a build in a small context window (F-307). */
   tools?: string[];
@@ -3102,6 +3106,28 @@ export interface PlanInput {
 export interface PlanParameter {
   name: string;
   value: string;
+}
+
+/** A component of a plan at its place. Verify checks it as `layout.<part>`. */
+export interface PlanComponent {
+  /** Its part, and its place. */
+  part: string;
+  component: string;
+  /** The space it stands on and has to fit in. */
+  space?: string;
+  /** The middle of its mounting face, in the project or from the middle of its space's floor. */
+  at_mm?: InputValue[];
+  /** About X, then Y, then Z. */
+  turn_deg?: InputValue[];
+  /** The part it is screwed to. */
+  held_by?: string;
+}
+
+/** A room of a plan's skeleton. Verify checks it as `spaces.<name>`. */
+export interface PlanSpace {
+  name: string;
+  from_mm: InputValue[];
+  to_mm: InputValue[];
 }
 
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
