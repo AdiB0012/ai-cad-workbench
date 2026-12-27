@@ -279,6 +279,10 @@ impl Job {
     /// names each file from there: Bambu Studio and OrcaSlicer split their
     /// list of settings files at each `;`, which a folder's name may hold.
     /// No shell reads it.
+    ///
+    /// Each program is told to leave everything where the file has it: from
+    /// the command line it arranges the plate anew else, and a plate of
+    /// several parts would be sliced in another place than it prints (F-511).
     pub fn command(&self, program: &Program, folder: &Path) -> Command {
         let settings = format!("{MACHINE};{PROCESS}");
         let gcode = format!("{OUT}/{GCODE}");
@@ -287,6 +291,8 @@ impl Job {
                 "--debug",
                 "1",
                 "--slice",
+                "0",
+                "--arrange",
                 "0",
                 "--datadir",
                 DATA,
@@ -300,6 +306,7 @@ impl Job {
             ],
             SlicerApp::PrusaSlicer => &[
                 "--export-gcode",
+                "--dont-arrange",
                 "--datadir",
                 DATA,
                 "--load",

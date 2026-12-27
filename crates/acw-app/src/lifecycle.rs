@@ -89,7 +89,8 @@ pub fn prepared<'a>(laid: &str, files: &'a [String]) -> Vec<&'a str> {
 
 /// The lifecycle of `part` in `state`. `values` are the state's
 /// parameters, `geometry` how its rebuild went, `checks` the part's row of
-/// the checks slice, and `files` the names in `exports/`.
+/// the checks slice, `files` the names in `exports/`, and `on_prepared` says
+/// that the part lies on a build plate whose file is among them (F-511).
 pub fn of(
     state: &ProjectState,
     part: &str,
@@ -97,6 +98,7 @@ pub fn of(
     geometry: Geometry,
     checks: Option<&PartChecksView>,
     files: &[String],
+    on_prepared: bool,
 ) -> Lifecycle {
     let build = rebuild::part_build(state, part, values).ok().flatten();
     let version = build.as_ref().map(|b| rebuild::version(&b.request));
@@ -146,7 +148,10 @@ pub fn of(
             fit_confirmed: fit_feedback::fit_confirmed(state, record, &points),
         })
         .collect();
-    let prepared = prepared(&laid, files);
+    let mut prepared = prepared(&laid, files);
+    if on_prepared {
+        prepared.extend(version.as_deref());
+    }
     lifecycle::derive(&Facts {
         version: version.as_deref(),
         target,

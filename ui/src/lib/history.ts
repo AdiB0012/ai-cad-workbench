@@ -2,7 +2,7 @@
 // says, who made it and when, which entries a filter keeps, and what a
 // click on one brings up.
 import type { Actions } from './actions';
-import type { ChangeSource, HistoryEntry, SelectTarget } from './core';
+import type { ChangeSource, HistoryEntry, PlatePrint, SelectTarget } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
@@ -50,13 +50,32 @@ export function partsIn(entries: readonly HistoryEntry[], there: ReadonlySet<str
     .sort((a, b) => Number(b.there) - Number(a.there) || a.name.localeCompare(b.name, locale()));
 }
 
+/** How many pieces the print of a plate was, and how many of them failed (F-511). */
+function piecesIn(prints: PlatePrint[]): { count: number; failed: number } {
+  const sum = (some: PlatePrint[]) => some.reduce((all, { pieces }) => all + pieces, 0);
+  return { count: sum(prints), failed: sum(prints.filter(({ result }) => result === 'failed')) };
+}
+
+/** Whether `entry` tells of a print of which something failed. */
+export function printFailed(entry: HistoryEntry): boolean {
+  if (entry.kind === 'plate') return piecesIn(entry.prints).failed > 0;
+  return entry.kind === 'print' && entry.result === 'failed';
+}
+
 /** What an entry says: the step as it was called when it was made, what became of a print, or where a file went. */
 export function said(entry: HistoryEntry): string {
   switch (entry.kind) {
     case 'change':
       return entry.label === '' ? t('history.change') : entry.label;
     case 'print':
+      if ((entry.pieces ?? 1) > 1) return t(entry.result === 'ok' ? 'history.printedPieces' : 'history.failedPieces', { count: entry.pieces ?? 1 });
       return t(entry.result === 'ok' ? 'history.printed' : 'history.printFailed');
+    case 'plate': {
+      const { plate } = entry;
+      const { failed, count } = piecesIn(entry.prints);
+      if (failed === 0) return t('history.plate', { plate });
+      return failed === count ? t('history.plateAllFailed', { plate }) : t('history.plateFailed', { plate, failed, count });
+    }
     case 'export':
       if (entry.tool === 'export_shopping_list') return t('history.exportedList', { format: t(entry.format === 'xlsx' ? 'shopping.xlsx' : 'shopping.csv') });
       if (entry.slicer !== null) return t('history.opened', { slicer: entry.slicer });
@@ -67,7 +86,7 @@ export function said(entry: HistoryEntry): string {
 
 /** What stands beside it in grey: a print's note, or an exported file. */
 export function detail(entry: HistoryEntry): string {
-  if (entry.kind === 'print') return entry.note ?? '';
+  if (entry.kind === 'print' || entry.kind === 'plate') return entry.note ?? '';
   if (entry.kind === 'export') return entry.file?.split('/').at(-1) ?? '';
   return '';
 }

@@ -42,6 +42,7 @@ mod numbers;
 pub mod on_model;
 pub mod orientation;
 pub mod parameter;
+pub mod plates;
 pub mod policy;
 pub mod print_fixes;
 pub mod print_record;

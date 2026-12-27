@@ -12,7 +12,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Source, Transactions};
 use acw_tools::log::{to_line, to_line_from};
 use acw_tools::spec::Effect;
-use acw_tools::timeline::{Entry, Page, Reach, Touched, What};
+use acw_tools::timeline::{Entry, Page, PlatePrint, Reach, Touched, What};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, CoreExecutor, Event, FileActionLog, Past, Phase,
     Registry, Request, Sinks, Timeline, Unchecked,
@@ -554,6 +554,7 @@ fn prints_and_exports_stand_at_their_time() {
         result,
         note: note.map(str::to_owned),
         version: "1a2b3c4d".into(),
+        pieces: None,
     };
     assert_eq!(
         what,
@@ -576,6 +577,73 @@ fn prints_and_exports_stand_at_their_time() {
     let shown = serde_json::to_value(&entries[0]).unwrap();
     assert_eq!(shown["kind"], "print");
     assert_eq!(shown["result"], "failed");
+}
+
+/// A plate of several parts is one entry, as it is one undo step, and its
+/// records make no entries of their own after a restart (F-511).
+#[test]
+fn a_printed_plate_is_one_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::start(dir.path(), "2026-12-17T10:00:00Z", 0);
+    let came_out = |part: &str, result: &str, pieces: u32| {
+        json!({ "record": 1, "part": part, "version": "1a2b3c4d", "target": "p1s_pla",
+                "result": result, "piece_count": pieces })
+    };
+    session.log.record(&edit(
+        "record_plate",
+        json!({ "plate": 2, "failed": [{ "part": "wheel", "copy": 3 }], "note": "Came loose" }),
+        json!({ "ok": true, "change": { "prints": {} }, "affected": ["mount", "wheel"],
+                "measure": { "plate": 2, "prints": [
+                    came_out("mount", "ok", 1),
+                    came_out("wheel", "failed", 1),
+                    came_out("wheel", "ok", 3),
+                ] } }),
+        Some(1),
+        1,
+    ));
+    let record = |part: &str, result| PrintRecord {
+        part: part.into(),
+        name: None,
+        version: "1a2b3c4d5e6f".into(),
+        target: "p1s_pla".into(),
+        pinned: json!({}),
+        result,
+        note: None,
+        at: at(1),
+        pieces: Some(1),
+        drawn_mm: Default::default(),
+        fit: None,
+        outdated_by: None,
+    };
+    let prints = [
+        record("mount", PrintResult::Ok),
+        record("wheel", PrintResult::Failed),
+        record("wheel", PrintResult::Ok),
+    ];
+    let entries = after_restart(dir.path(), &prints).entries;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let print = |part: &str, result, pieces| PlatePrint {
+        part: part.into(),
+        result,
+        pieces,
+        version: "1a2b3c4d".into(),
+    };
+    assert_eq!(
+        entries[0].what,
+        What::Plate {
+            plate: 2,
+            prints: vec![
+                print("mount", PrintResult::Ok, 1),
+                print("wheel", PrintResult::Failed, 1),
+                print("wheel", PrintResult::Ok, 3),
+            ],
+            note: Some("Came loose".into()),
+        }
+    );
+    assert_eq!(entries[0].parts, [part("mount", &[]), part("wheel", &[])]);
+    let shown = serde_json::to_value(&entries[0]).unwrap();
+    assert_eq!(shown["kind"], "plate");
+    assert_eq!(shown["prints"][2]["pieces"], 3);
 }
 
 #[test]
@@ -601,6 +669,7 @@ fn a_print_without_its_log_stands_at_its_time() {
         result,
         note: Some("Warped".into()),
         at: at(n),
+        pieces: None,
         drawn_mm: Default::default(),
         fit: None,
         outdated_by: None,
@@ -620,7 +689,8 @@ fn a_print_without_its_log_stands_at_its_time() {
         What::Print {
             result: PrintResult::Failed,
             note: Some("Warped".into()),
-            version: "01234567".into()
+            version: "01234567".into(),
+            pieces: None,
         }
     );
     assert_eq!(entries[2].parts, [part("plate", &[])]);

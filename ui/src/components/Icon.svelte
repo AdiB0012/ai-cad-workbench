@@ -58,6 +58,7 @@
     gear: ['M8 4.2a3.8 3.8 0 1 0 0 7.6a3.8 3.8 0 0 0 0-7.6z', 'M8 7a1 1 0 1 0 0 2a1 1 0 0 0 0-2z', 'M8 4.2V2M8 14v-2.2M4.2 8H2M14 8h-2.2M5.3 5.3L3.8 3.8M12.2 12.2l-1.5-1.5M5.3 10.7l-1.5 1.5M12.2 3.8l-1.5 1.5'],
     import: ['M8 2v7.5', 'M5 6.5l3 3 3-3', 'M5 4.5H2.5v9h11v-9H11'],
     lock: ['M4 7.5h8v6H4z', 'M5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5'],
+    unlock: ['M4 7.5h8v6H4z', 'M5.5 7.5V5a2.5 2.5 0 0 1 4.8-1'],
   } as const;
 
   /** Dashed lines, as [path, dash pattern], for the icons that have them. */

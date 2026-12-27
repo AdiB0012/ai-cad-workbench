@@ -23,7 +23,7 @@ import pytest
 from acw_geometry import cache, server
 from acw_geometry.cache import export_folder
 from acw_geometry.errors import RebuildError
-from acw_geometry.export import STEP_TIME_STAMP, export_part
+from acw_geometry.export import STEP_TIME_STAMP, export_part, export_plate
 from acw_geometry.facets import ANGULAR_DEG, triangles
 from acw_geometry.rebuild import replay
 
@@ -399,3 +399,121 @@ def test_only_a_3mf_takes_a_print_field(tmp_path: Path) -> None:
         assert reply["error"]["code"] == server.INVALID_PARAMS
     good = {**part(*plate()), "format": "3mf", "out_dir": str(folder), "print": print_layout_of()}
     assert (folder / server.export(12, good, ready_kernel())["result"]["file"]).is_file()
+
+
+def on_a_plate(folder: Path, *parts: dict[str, Any]) -> dict[str, Any]:
+    """The params of `export_plate` for `parts`, each with its pieces."""
+    return {"parts": list(parts), "metadata": {"name": "Plate 1", "material": "pla"},
+            "out_dir": str(folder)}
+
+
+def pieces(*places: tuple[float, float, int]) -> list[dict[str, Any]]:
+    return [{"center_mm": [x, y], "turn_deg": turn} for x, y, turn in places]
+
+
+def boxes(root: ET.Element) -> list[tuple[str, list[float], list[float]]]:
+    """Each build item: the name of its object, and the box it fills."""
+    by_id = {o.get("id"): o for o in root.iter(f"{CORE}object")}
+    out = []
+    for item in root.iter(f"{CORE}item"):
+        whole = by_id[item.get("objectid")]
+        parts = [by_id[c.get("objectid")] for c in whole.iter(f"{CORE}component")] or [whole]
+        values = [float(v) for v in item.get("transform", "").split()]
+        matrix = np.array(values).reshape(4, 3)
+        points = np.array([[float(v.get(k, "")) for k in "xyz"]
+                           for o in parts for v in o.iter(f"{CORE}vertex")])
+        placed = points @ matrix[:3] + matrix[3]
+        out.append((whole.get("name", ""), placed.min(axis=0).tolist(), placed.max(axis=0).tolist()))
+    return out
+
+
+def test_a_plate_holds_each_part_once_and_each_piece_where_the_core_says(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    # As modeled the two bodies span x -20..40, y -10..10, z 0..10.
+    flat = {**part(*plate()), "part": "flat", "name": "Räder & <Co>",
+            "pieces": pieces((30.0, 20.0, 0), (100.0, 40.0, 90), (100.0, 100.0, 180),
+                             (30.0, 100.0, 270))}
+    pair = {**two_bodies(), "part": "pair", "name": "Pair", "pieces": pieces((200.0, 60.0, 90))}
+    params = on_a_plate(folder, flat, pair)
+    result = export_plate(params)
+    data = (folder / result["file"]).read_bytes()
+    root = model_root(data)
+    alone = export_part({**part(*plate()), "format": "3mf", "out_dir": str(folder)})
+    size = alone["bodies"]["main"]["volume_mm3"]
+    both = export_part({**two_bodies(), "format": "3mf", "out_dir": str(folder)})
+    assert result["volume_mm3"] == pytest.approx(
+        4 * size + sum(b["volume_mm3"] for b in both["bodies"].values()))
+    assert result["triangles"] == 4 * alone["triangles"] + both["triangles"]
+    # A part of two bodies is one object, so a slicer keeps the pieces apart.
+    names = [o.get("name") for o in root.iter(f"{CORE}object")]
+    assert sorted(n for n in names if n) == ["Pair", "Pair cube", "Pair main", "Räder & <Co>"]
+    found = boxes(root)
+    assert [name for name, _, _ in found] == ["Räder & <Co>"] * 4 + ["Pair"]
+    for (_, low, high), piece in zip(found, flat["pieces"] + pair["pieces"], strict=True):
+        middle = [(a + b) / 2 for a, b in zip(low, high, strict=True)]
+        assert middle[:2] == pytest.approx(piece["center_mm"], abs=1e-4)
+        assert low[2] == pytest.approx(0.0, abs=1e-6)
+    spans = [[round(b - a, 3) for a, b in zip(low, high, strict=True)] for _, low, high in found]
+    assert spans[0] == spans[2] == [spans[1][1], spans[1][0], spans[1][2]]
+    assert spans[4] == [20.0, 60.0, 10.0]
+    found_data = metadata(data)
+    assert found_data["Title"] == "Plate 1"
+    assert found_data[f"{ACW}material"] == "pla"
+    # The same plate gives the same bytes, and a moved piece another file.
+    assert export_plate(params) == result
+    flat["pieces"][0]["center_mm"] = [31.0, 20.0]
+    assert export_plate(params)["file"] != result["file"]
+
+
+def test_a_piece_turns_counter_clockwise_about_its_middle(tmp_path: Path) -> None:
+    # The cube stands at +X of the plate: turned by 90 degrees, at +Y.
+    folder = project(tmp_path)
+    for turn, axis, end in ((0, 0, "high"), (90, 1, "high"), (180, 0, "low"), (270, 1, "low")):
+        spec = {**two_bodies(), "part": "pair", "name": "Pair",
+                "pieces": pieces((100.0, 100.0, turn))}
+        data = (folder / export_plate(on_a_plate(folder, spec))["file"]).read_bytes()
+        root = model_root(data)
+        cube = next(o for o in root.iter(f"{CORE}object") if o.get("name") == "Pair cube")
+        (item,) = root.iter(f"{CORE}item")
+        matrix = np.array([float(v) for v in item.get("transform", "").split()]).reshape(4, 3)
+        points = np.array([[float(v.get(k, "")) for k in "xyz"] for v in cube.iter(f"{CORE}vertex")])
+        middle = ((points @ matrix[:3] + matrix[3]).mean(axis=0) - 100.0)[axis]
+        assert (middle > 5) if end == "high" else (middle < -5), (turn, middle)
+
+
+def test_a_plate_lays_each_part_down_as_it_prints(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    spec = {**two_bodies(), "part": "pair", "name": "Pair", "orientation": {"up": "+X"},
+            "pieces": pieces((100.0, 100.0, 0))}
+    (_, low, high), = boxes(model_root(
+        (folder / export_plate(on_a_plate(folder, spec))["file"]).read_bytes()))
+    assert high[2] - low[2] == pytest.approx(60.0)
+    lost = {**spec, "orientation": {"face": "nothing.end"}}
+    with pytest.raises(RebuildError, match="pair: "):
+        export_plate(on_a_plate(folder, lost))
+
+
+def test_the_server_exports_a_plate_and_refuses_a_malformed_one(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    spec = {**part(*plate()), "name": "Plate", "pieces": pieces((50.0, 50.0, 0))}
+    good = on_a_plate(folder, spec)
+    reply = server.export_plate(1, good, ready_kernel())
+    assert (folder / reply["result"]["file"]).is_file()
+    for bad in [
+        None, {}, {**good, "parts": []}, {**good, "parts": [spec, spec]},
+        {**good, "metadata": None}, {**good, "metadata": {"A": "b"}},
+        {**good, "out_dir": str(tmp_path)}, {**good, "parts": [{**spec, "name": "a\x00"}]},
+        {**good, "parts": [{**spec, "pieces": []}]}, {**good, "parts": [{**spec, "part": 3}]},
+        {**good, "parts": [{**spec, "pieces": pieces((50.0, 50.0, 45))}]},
+        {**good, "parts": [{**spec, "pieces": pieces((float("inf"), 50.0, 0))}]},
+        {**good, "parts": [{**spec, "pieces": pieces(*[(50.0, 50.0, 0)] * 301)}]},
+        {**good, "parts": [{**spec, "pieces": [{"center_mm": [1.0, 2.0]}]}]},
+        {**good, "parts": [{**spec, "orientation": {"up": "sideways"}}]},
+    ]:
+        assert server.export_plate(2, bad, ready_kernel())["error"]["code"] \
+            == server.INVALID_PARAMS, bad
+    stopped = server.export_plate(
+        3, {**good, "parts": [{**spec, "features": [{"id": "x", "type": "script"}]}]},
+        ready_kernel())["error"]
+    assert stopped["code"] == server.REBUILD_FAILED
+    assert stopped["data"]["code"] == "INVALID_INPUT"

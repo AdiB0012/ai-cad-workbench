@@ -155,11 +155,36 @@ pub struct Usable {
     pub height_mm: f64,
     /// Kept free on every side of the printable area.
     pub edge_margin_mm: f64,
+    /// Where the front-left corner of the printable area is, along X and Y,
+    /// in the slicer's own coordinates. Most presets count from that corner,
+    /// some from the middle of the bed, and with two extruders the area both
+    /// reach starts further right.
+    #[serde(default, skip_serializing_if = "is_origin")]
+    pub corner_mm: [f64; 2],
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
     /// Corners and strips of the plate the tool head must not print on.
     #[serde(default)]
     pub exclusion_zones: Vec<ExclusionZone>,
+}
+
+fn is_origin(corner_mm: &[f64; 2]) -> bool {
+    *corner_mm == [0.0; 2]
+}
+
+impl Usable {
+    /// A point of the plate, counted from the printable area's front-left
+    /// corner, in the coordinates of the slicer that gets the file.
+    pub fn in_slicer(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        // To the micrometre, so that no noise of the sum reaches the file.
+        let tidy = |v: f64| (v * 1e3).round() / 1e3;
+        let [left, front] = self.corner_mm;
+        if is_origin(&self.corner_mm) {
+            [x, y]
+        } else {
+            [tidy(x + left), tidy(y + front)]
+        }
+    }
 }
 
 /// A rectangle of the plate the tool head must not print on, in plate
@@ -381,6 +406,9 @@ impl PrinterProfile {
                 "usable.edge_margin_mm {} must be zero or more",
                 u.edge_margin_mm
             )));
+        }
+        if u.corner_mm.iter().any(|v| !v.is_finite()) {
+            return Err(invalid("usable.corner_mm takes two numbers".into()));
         }
         if 2.0 * u.edge_margin_mm >= u.x_mm.min(u.y_mm) {
             return Err(invalid(format!(
@@ -896,6 +924,22 @@ mod tests {
         assert!(message(&p).contains("leaves no area"));
         p.usable.edge_margin_mm = 5.0;
         assert_eq!(p.validate(), Ok(()));
+    }
+
+    #[test]
+    fn the_corner_counts_only_for_the_slicer() {
+        let mut p = p1s();
+        assert_eq!(p.usable.in_slicer([10.1, 20.2]), [10.1, 20.2]);
+        // A printer whose preset counts from the corner says nothing of it.
+        assert!(!serde_json::to_string(&p).unwrap().contains("corner_mm"));
+        p.usable.corner_mm = [-110.0, 25.3];
+        assert!(p.validate().is_ok());
+        assert_eq!(p.usable.in_slicer([10.1, 20.2]), [-99.9, 45.5]);
+        let again: PrinterProfile =
+            serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        assert_eq!(again, p);
+        p.usable.corner_mm = [f64::NAN, 0.0];
+        assert!(message(&p).contains("usable.corner_mm"));
     }
 
     #[test]

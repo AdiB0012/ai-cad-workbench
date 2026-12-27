@@ -344,6 +344,8 @@ export class ViewportScene {
   /** The faces in steps of colour by how far they lean out, in Analyze mode (F-600). */
   private readonly overhang = new OverhangMap();
   /** The parts of an assembly that is apart, each with its way, and how much of it is drawn (F-109). */
+  /** The bodies the user drags over the plate, and how far they are from where they stand. */
+  private dragged: { keys: ReadonlySet<string>; by: Vec3 } | null = null;
   private spreads: Spread[] = [];
   private share = 0;
   private readonly trails = new TrailLayer();
@@ -456,12 +458,31 @@ export class ViewportScene {
     this.settle();
   }
 
+  /** Draws the bodies `keys` moved by `by` from where they stand, or all of them back for `null`: what the user drags over the plate (F-511). */
+  setDragged(keys: ReadonlySet<string>, by: Vec3 | null): void {
+    if (by === null && this.dragged === null) return;
+    this.dragged = by && { keys, by };
+    this.settle();
+  }
+
+  /** Whether a drag turns the view, or belongs to what the user holds. */
+  set turnable(on: boolean) {
+    this.controls.enabled = on;
+  }
+
+  /** Where the line of sight through the point `x`, `y` of the canvas meets the level plane at the height `z`, or `null` where it does not. */
+  levelAt(x: number, y: number, z: number): Vec3 | null {
+    this.aimRay(x, y);
+    return this.raycaster.ray.intersectPlane(new Plane(new Vector3(0, 0, 1), -z), new Vector3())?.toArray() ?? null;
+  }
+
   /** Puts each body where it stands, or on its way from there while the parts are apart. */
   private settle(): void {
     const ways = new Map(this.share > 0 ? this.spreads.flatMap(({ keys, by }) => keys.map((key) => [key, by] as const)) : []);
     for (const [key, drawn] of this.bodies) {
       const by = ways.get(key);
-      stand(drawn.group, drawn.pose, by && new Vector3(...by).multiplyScalar(this.share));
+      const held = this.dragged?.keys.has(key) ? new Vector3(...this.dragged.by) : undefined;
+      stand(drawn.group, drawn.pose, by ? new Vector3(...by).multiplyScalar(this.share) : held);
     }
     this.trails.set(this.spreads, this.share, this.spreads.length > 0 ? this.box().getSize(new Vector3()).length() : 0);
     this.showGrid();
@@ -909,6 +930,12 @@ export class ViewportScene {
     const hit = this.hitAt(x, y);
     // The solid inside of a part that is cut open lies before what is behind it.
     return hit && this.pickCut(x, y) === null ? { body: hit.body, face: hit.face } : null;
+  }
+
+  /** The body under the point `x`, `y` of the canvas, and where on it: what a drag takes hold of. */
+  grab(x: number, y: number): { body: string; at: Vec3 } | null {
+    const hit = this.pick(x, y) && this.hitAt(x, y);
+    return hit && { body: hit.body, at: this.raycaster.ray.at(hit.distance, new Vector3()).toArray() };
   }
 
   /** The nearest face the section does not hide under the point `x`, `y` of the canvas, as if a cut were open. */

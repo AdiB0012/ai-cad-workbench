@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A: full definitions of the 56 most-used tools, and of measure_cut, record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint and set_scale, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A: full definitions of the 56 most-used tools, and of measure_cut, record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate and export_plate, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -4220,6 +4220,12 @@
             "minLength": 1,
             "maxLength": 300,
             "description": "What the user notes about the print, such as a warped corner."
+          },
+          "piece_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300,
+            "description": "How many pieces of the part it was. Default: all the project needs now."
           }
         }
       },
@@ -4230,7 +4236,8 @@
           "part",
           "version",
           "target",
-          "result"
+          "result",
+          "piece_count"
         ],
         "additionalProperties": false,
         "properties": {
@@ -4256,6 +4263,11 @@
               "ok",
               "failed"
             ]
+          },
+          "piece_count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many pieces it was."
           }
         }
       },
@@ -4271,6 +4283,7 @@
         },
         "measure": {
           "part": "motor_mount",
+          "piece_count": 1,
           "record": 3,
           "result": "ok",
           "target": "p1s_pla",
@@ -12964,6 +12977,699 @@
           "bytes": 7212,
           "file": "exports/shopping-list.xlsx",
           "row_count": 9
+        }
+      }
+    },
+    {
+      "name": "arrange_plates",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "summary": "Lays parts out on as few build plates as it finds, one printer and material per plate, as each part prints (F-511).",
+      "requirements": [
+        "F-511",
+        "F-506",
+        "F-802"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "keep_plates": {
+            "description": "Leaves every plate as it is. The pieces go where a plate has room, and the rest go on new ones. False when left out.",
+            "type": "boolean"
+          },
+          "pieces": {
+            "description": "What to lay out, beside what lies on locked plates. The other plates are made anew, so a part that is left out leaves them.",
+            "items": {
+              "additionalProperties": false,
+              "description": "How often a part lies on the plates.",
+              "properties": {
+                "count": {
+                  "maximum": 300,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "part": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "required": [
+                "part",
+                "count"
+              ],
+              "type": "object"
+            },
+            "maxItems": 300,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pieces"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "left": {
+            "description": "The pieces that fit no plate of their printer, not even alone.",
+            "items": {
+              "additionalProperties": false,
+              "description": "How often a part lies on the plates.",
+              "properties": {
+                "count": {
+                  "maximum": 300,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "part": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "required": [
+                "part",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "plates": {
+            "description": "Every plate there is now, locked ones too.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A plate and how much lies on it.",
+              "properties": {
+                "piece_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "plate": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "target": {
+                  "description": "The target its pieces are made for, by its name in targets.lock.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "plate",
+                "target",
+                "piece_count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plates",
+          "left"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "pieces": [
+            {
+              "count": 4,
+              "part": "wheel"
+            },
+            {
+              "count": 1,
+              "part": "motor_mount"
+            }
+          ]
+        },
+        "measure": {
+          "left": [],
+          "plates": [
+            {
+              "piece_count": 5,
+              "plate": 1,
+              "target": "p1s_pla"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "change_plates",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "summary": "The user moves, turns or takes a piece off a build plate, or locks the plate (F-511).",
+      "requirements": [
+        "F-511",
+        "F-802"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "description": "One of the three.",
+        "properties": {
+          "lock": {
+            "additionalProperties": false,
+            "description": "A plate, locked or not.",
+            "properties": {
+              "locked": {
+                "description": "A locked plate stays as it is until it is unlocked: arranging leaves it alone, and no piece goes on it or off it by hand.",
+                "type": "boolean"
+              },
+              "plate": {
+                "maximum": 99,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "plate",
+              "locked"
+            ],
+            "type": "object"
+          },
+          "place": {
+            "additionalProperties": false,
+            "description": "A piece of a part, put somewhere.",
+            "properties": {
+              "at_mm": {
+                "description": "Where its middle should go, from the plate's front-left corner. It goes to the nearest free place. Default: where it is, or the plate's middle.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "copy": {
+                "description": "Which piece of the part. Left out: one more of it.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "part": {
+                "$ref": "#/$defs/id"
+              },
+              "plate": {
+                "description": "A number no plate has makes a new one. Default: the plate it lies on; for one more piece, the first with room, else a new one.",
+                "maximum": 99,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "turn_deg": {
+                "description": "Turned about Z from the way the part lies, counter-clockwise from above: 0, 90, 180 or 270. Default: as it is.",
+                "maximum": 270,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "part"
+            ],
+            "type": "object"
+          },
+          "take_off": {
+            "description": "Pieces that leave their plates.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Which piece of which part.",
+              "properties": {
+                "copy": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "part": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "required": [
+                "part",
+                "copy"
+              ],
+              "type": "object"
+            },
+            "maxItems": 300,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "placed": {
+            "additionalProperties": false,
+            "description": "Where the piece of `place` went.",
+            "properties": {
+              "at_mm": {
+                "description": "The middle of its box, from the plate's front-left corner.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "copy": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "plate": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "turn_deg": {
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "plate",
+              "copy",
+              "at_mm",
+              "turn_deg"
+            ],
+            "type": "object"
+          },
+          "plates": {
+            "description": "Every plate there is now.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A plate and how much lies on it.",
+              "properties": {
+                "piece_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "plate": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "target": {
+                  "description": "The target its pieces are made for, by its name in targets.lock.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "plate",
+                "target",
+                "piece_count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plates"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "place": {
+            "at_mm": [
+              60.0,
+              180.0
+            ],
+            "copy": 2,
+            "part": "wheel",
+            "plate": 1
+          }
+        },
+        "measure": {
+          "placed": {
+            "at_mm": [
+              60.0,
+              180.0
+            ],
+            "copy": 2,
+            "plate": 1,
+            "turn_deg": 0
+          },
+          "plates": [
+            {
+              "piece_count": 5,
+              "plate": 1,
+              "target": "p1s_pla"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "record_plate",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user marks a build plate as printed, with the pieces that failed (F-511).",
+      "requirements": [
+        "F-511",
+        "F-903",
+        "F-900"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "description": "The pieces that did not come out. They stay on the plate, and the others leave it. Left out: all came out.",
+            "items": {
+              "additionalProperties": false,
+              "description": "Which piece of which part.",
+              "properties": {
+                "copy": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "part": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "required": [
+                "part",
+                "copy"
+              ],
+              "type": "object"
+            },
+            "maxItems": 300,
+            "minItems": 1,
+            "type": "array"
+          },
+          "note": {
+            "description": "It goes with what failed, or with every part when nothing did.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "plate": {
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plate"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `record_plate@1` reports.",
+        "properties": {
+          "plate": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prints": {
+            "description": "A record for each part, and a second one for a part of which some pieces failed.",
+            "items": {
+              "additionalProperties": false,
+              "description": "What `record_print@1` reports.",
+              "properties": {
+                "part": {
+                  "type": "string"
+                },
+                "piece_count": {
+                  "description": "How many pieces it was.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "record": {
+                  "description": "The record's id in prints.jsonl.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "result": {
+                  "description": "How the print came out.",
+                  "oneOf": [
+                    {
+                      "const": "ok",
+                      "description": "The part came off the plate and can be used.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "failed",
+                      "description": "The print failed. It is kept as history, and the part does not count as printed.",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "target": {
+                  "description": "The target the part was made for, by its name in targets.lock.",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "The version printed: the first digits of the part's geometry hash, as an export's file name carries them (AD-14).",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "record",
+                "part",
+                "version",
+                "target",
+                "result",
+                "piece_count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "plate",
+          "prints"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "failed": [
+            {
+              "copy": 3,
+              "part": "wheel"
+            }
+          ],
+          "note": "Came loose at the front",
+          "plate": 1
+        },
+        "measure": {
+          "plate": 1,
+          "prints": [
+            {
+              "part": "wheel",
+              "piece_count": 1,
+              "record": 4,
+              "result": "failed",
+              "target": "p1s_pla",
+              "version": "1a2b3c4d"
+            },
+            {
+              "part": "wheel",
+              "piece_count": 3,
+              "record": 5,
+              "result": "ok",
+              "target": "p1s_pla",
+              "version": "1a2b3c4d"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "export_plate",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "never_ai",
+      "executor": [
+        "worker",
+        "core",
+        "program"
+      ],
+      "summary": "A 3MF for a slicer in exports/ with every piece of a build plate where it lies, opened in the slicer when asked (F-511).",
+      "requirements": [
+        "F-511",
+        "F-509",
+        "F-800"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "open": {
+            "description": "Opens the file in the user's slicer too, as open_in_slicer does.",
+            "type": "boolean"
+          },
+          "plate": {
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plate"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The file, from the project folder.",
+            "type": "string"
+          },
+          "made_for": {
+            "description": "Printer, nozzle, material and plate: what to pick in the slicer.",
+            "type": "string"
+          },
+          "piece_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "plate": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "settings": {
+            "additionalProperties": false,
+            "description": "The settings to pick in the slicer. Left out when the target pins none.",
+            "properties": {
+              "bottom_layer_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "layer_height_mm": {
+                "type": "number"
+              },
+              "line_width_mm": {
+                "type": "number"
+              },
+              "sparse_infill_pct": {
+                "type": "number"
+              },
+              "top_layer_count": {
+                "description": "Solid layers at the top and at the bottom.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "wall_count": {
+                "description": "Perimeters around each layer.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "layer_height_mm",
+              "line_width_mm",
+              "wall_count",
+              "top_layer_count",
+              "bottom_layer_count",
+              "sparse_infill_pct"
+            ],
+            "type": "object"
+          },
+          "slicer": {
+            "description": "The slicer the file was opened in. Left out when the call did not ask for it, and with a SLICER_NOT_OPENED warning when none started.",
+            "type": "string"
+          },
+          "supports": {
+            "description": "true when a piece hangs over: turn supports on in the slicer. Left out otherwise.",
+            "type": "boolean"
+          },
+          "target": {
+            "description": "The name of the target the plate is made for (F-800).",
+            "type": "string"
+          },
+          "triangles": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The plate's version: the first digits of the hash of what lies on it and where.",
+            "type": "string"
+          },
+          "volume_mm3": {
+            "description": "Of all pieces together.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "plate",
+          "piece_count",
+          "file",
+          "version",
+          "bytes",
+          "target",
+          "made_for"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "plate": 1
+        },
+        "measure": {
+          "bytes": 184220,
+          "file": "exports/plate-1-7c1e2f90-print.3mf",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "piece_count": 5,
+          "plate": 1,
+          "settings": {
+            "bottom_layer_count": 3,
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "sparse_infill_pct": 15.0,
+            "top_layer_count": 5,
+            "wall_count": 2
+          },
+          "target": "p1s_pla",
+          "triangles": 21900,
+          "version": "7c1e2f90",
+          "volume_mm3": 61240.0
         }
       }
     }

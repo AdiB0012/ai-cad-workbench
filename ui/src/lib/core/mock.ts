@@ -99,6 +99,7 @@ import {
 import { mockCollisions } from './mock-collisions';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
+import { supportFor } from '../analyze';
 import { brokenInput, evaluated, namesIn, settled, valueOf, volume } from './mock-model';
 import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } from './mock-parameters';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -119,6 +120,7 @@ import { MockProblems } from './mock-problems';
 import { mockReadyCalls, mockReadyParts, type ReadyRefusal } from './mock-ready';
 import { MockRecent } from './mock-recent';
 import { MockSlicer, type MockProgram } from './mock-slicer';
+import { mockArrange, mockBuildPlates, mockChangePlates, mockPlateKey, standing, type ChangePlates, type Laying, type MockBuildPlate } from './mock-build-plates';
 import { MockSlicing } from './mock-slicing';
 import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
@@ -234,6 +236,8 @@ export interface MockProject {
   lacks?: string[];
   /** What the user noted about prices (F-409). */
   prices?: MockPrices;
+  /** What lies on which build plate (F-511). */
+  plates?: MockBuildPlate[];
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -264,6 +268,10 @@ interface Model {
   brought?: Brought;
   /** What the user noted about prices, as prices.json holds it (F-409). */
   prices?: MockPrices;
+  /** What lies on which build plate, as plates.json holds it (F-511). */
+  plates?: MockBuildPlate[];
+  /** The build plate whose print this change records. */
+  recorded?: { plate: number; note: string | null };
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -287,6 +295,11 @@ function whyOf(message: string): Why | undefined {
   if (value !== undefined) return { kind: 'not_above_zero', value };
   const [, name] = /unknown parameter (\w+)$/.exec(message) ?? /takes a number in mm or an expression, not "(\w+)"$/.exec(message) ?? [];
   if (name !== undefined) return { kind: 'no_parameter', name };
+  const [, full] = /^plate (\d+) has no room for/.exec(message) ?? [];
+  if (full !== undefined) return { kind: 'plate_full', plate: Number(full) };
+  const [, locked] = /^plate (\d+) is locked/.exec(message) ?? [];
+  if (locked !== undefined) return { kind: 'plate_locked', plate: Number(locked) };
+  if (message.endsWith('fits no plate of its printer as it lies')) return { kind: 'fits_no_plate' };
   const [, loop] = /^(\w+) depends on itself$/.exec(message) ?? [];
   return loop === undefined ? undefined : { kind: 'loop', names: [loop, loop] };
 }
@@ -325,6 +338,9 @@ const EDITS = [
   'delete_feature',
   'delete_part',
   'record_print',
+  'arrange_plates',
+  'change_plates',
+  'record_plate',
   'report_fit',
   'propose_fit_correction',
   'add_joint',
@@ -358,6 +374,8 @@ interface EditContext {
   components: ComponentView[];
   /** The keys of what is on the shopping list (F-706). */
   toBuy: string[];
+  /** How the parts lie on a plate of their own (F-511). */
+  laying: Laying;
 }
 
 /** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
@@ -449,7 +467,7 @@ function setPrices(args: Record<string, unknown>, model: Model, { toBuy }: EditC
   return { model: { ...model, prices }, result: { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null } };
 }
 
-/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32, 2.34, 2.35 and 2.37). */
+/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32, 2.34, 2.35, 2.37, 2.38 and 2.39). */
 function runEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
@@ -477,6 +495,11 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return acceptWarning(args, model, context);
     case 'record_print':
       return recordPrint(args, model, context);
+    case 'arrange_plates':
+    case 'change_plates':
+      return changePlates(tool, args, model, context);
+    case 'record_plate':
+      return recordPlate(args, model, context);
     case 'report_fit':
       return reportFit(args, model);
     case 'propose_fit_correction':
@@ -857,7 +880,9 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
   }
   const record = Math.max(0, ...model.parts.flatMap((p) => p.prints.map((r) => r.id))) + 1;
   const drawn = drawnSizes(pointsOf(part, model, defaultOf));
-  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT, drawn), result, note };
+  const stands = Object.values(model.layout?.places ?? {}).filter((place) => place.part === id).length;
+  const pieces = typeof args.piece_count === 'number' ? args.piece_count : Math.max(1, stands);
+  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT, drawn), result, pieces, note };
   const version = print.version;
   const changed = { ...part, prints: [print, ...part.prints] };
   const before = model.feedback ?? noFeedback();
@@ -866,12 +891,51 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
     model: { ...model, feedback, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
     result: {
       ok: true,
-      measure: { record, part: id, version, target: made.name, result },
+      measure: { record, part: id, version, target: made.name, result, piece_count: pieces },
       warnings: [],
       affected: [id],
       moves: [],
       error: null,
     },
+  };
+}
+
+/** `arrange_plates` and `change_plates` (F-511). */
+function changePlates(tool: string, args: Record<string, unknown>, model: Model, { laying }: EditContext): Proposed {
+  const now = { ...laying, parts: model.parts };
+  const before = model.plates ?? [];
+  const made = tool === 'arrange_plates' ? mockArrange(args as Parameters<typeof mockArrange>[0], before, now) : mockChangePlates(args as ChangePlates, before, now);
+  if ('field' in made) return refusal(tool, 'INVALID_INPUT', made.message, { field: made.field, ...(made.part ? { part: made.part } : {}) });
+  const { plates, measure } = made;
+  const left = (measure.left ?? []) as { part: string }[];
+  const warnings = left.map(({ part }) => ({ code: 'DOES_NOT_FIT', part, message: 'it fits no plate of its printer as it lies' }));
+  return { model: { ...model, plates }, result: { ok: true, measure, warnings, affected: [], moves: [], error: null } };
+}
+
+/** `record_plate` (F-511, F-903): a record for what came out of each part, and one for what failed. */
+function recordPlate(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
+  const { plate: number, failed = [], note } = args as { plate: number; failed?: { part: string; copy: number }[]; note?: string };
+  const plate = standing(model.plates ?? [], { ...context.laying, parts: model.parts }).find((p) => p.number === number);
+  if (!plate) return refusal('record_plate', 'INVALID_INPUT', `there is no plate ${number}`, { field: 'plate' });
+  const fails = (piece: { part: string; copy: number }) => failed.some((f) => f.part === piece.part && f.copy === piece.copy);
+  let now = model;
+  const prints: unknown[] = [];
+  for (const part of [...new Set(plate.pieces.map((p) => p.part))]) {
+    for (const result of ['failed', 'ok']) {
+      const piece_count = plate.pieces.filter((p) => p.part === part && fails(p) === (result === 'failed')).length;
+      if (piece_count === 0) continue;
+      const noted = note !== undefined && (result === 'failed' || failed.length === 0);
+      const made = recordPrint({ part, result, piece_count, ...(noted ? { note } : {}) }, now, context);
+      if (!made.model) return made;
+      now = made.model;
+      prints.push(made.result.measure);
+    }
+  }
+  const plates = (model.plates ?? []).map((p) => (p.number === number ? { ...p, pieces: p.pieces.filter(fails) } : p)).filter((p) => p.pieces.length > 0);
+  const affected = [...new Set(plate.pieces.map((p) => p.part))];
+  return {
+    model: { ...now, plates, recorded: { plate: number, note: note ?? null } },
+    result: { ok: true, measure: { plate: number, prints }, warnings: [], affected, moves: [], error: null },
   };
 }
 
@@ -1012,12 +1076,14 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   if (!part) {
     return refusal('delete_part', 'INVALID_INPUT', `no part ${String(args.part)}`, { field: 'part' });
   }
-  // Its places go with it (F-111).
+  // Its places go with it (F-111), and its pieces on build plates (F-511).
+  const plates = (model.plates ?? []).map((p) => ({ ...p, pieces: p.pieces.filter((piece) => piece.part !== part.id) }));
   const places = Object.entries(model.layout?.places ?? {}).filter(([, place]) => place.part !== part.id);
   return dropped({
     model: {
       ...model,
       parts: model.parts.filter((p) => p !== part),
+      ...(model.plates && { plates: plates.filter((p) => p.pieces.length > 0) }),
       ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
       ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places) } }),
     },
@@ -2029,11 +2095,11 @@ export function mockProjects(): Record<string, MockProject> {
       { kind: 'change', at: '2026-12-18T14:20:40Z', by: 'ai_turn', label: 'Assistant: Spur gear with a hub, and a cover', parts: [...whole('spur_gear'), ...whole('cover')] },
       { kind: 'change', at: '2026-12-18T14:41:05Z', label: 'Set hole_n = 6', parameters: ['hole_n'], parts: [{ part: 'spur_gear', features: ['ring'] }] },
       { ...slicer3mf, tool: 'export_slicer_3mf', slicer: null, at: '2026-12-19T09:12:30Z', parts: whole('motor_mount') },
-      { kind: 'print', result: 'failed', note: 'The corners lifted from the plate', version: '1f0c55d2', at: '2026-12-19T11:40:02Z', label: 'Mark Motor mount as printed', parts: whole('motor_mount') },
+      { kind: 'print', result: 'failed', note: 'The corners lifted from the plate', pieces: null, version: '1f0c55d2', at: '2026-12-19T11:40:02Z', label: 'Mark Motor mount as printed', parts: whole('motor_mount') },
       { kind: 'change', at: '2026-12-19T13:05:47Z', label: 'Set radius of Motor mount · Corners to 5 mm', parts: [{ part: 'motor_mount', features: ['corners'] }], undone: '2026-12-19T13:07:10Z' },
       { kind: 'change', at: '2026-12-19T13:20:18Z', by: 'ai_turn', label: 'Assistant: A wider base so the corners hold', parts: [{ part: 'motor_mount', features: ['base', 'corners'] }] },
       { ...slicer3mf, tool: 'open_in_slicer', file: 'exports/Motor mount-9ab4e017-print.3mf', slicer: 'Bambu Studio', at: '2026-12-19T13:31:55Z', parts: whole('motor_mount') },
-      { kind: 'print', result: 'ok', note: 'Sits flat, the motor fits', version: '9ab4e017', at: '2026-12-19T16:10:20Z', label: 'Mark Motor mount as printed', parts: whole('motor_mount') },
+      { kind: 'print', result: 'ok', note: 'Sits flat, the motor fits', pieces: null, version: '9ab4e017', at: '2026-12-19T16:10:20Z', label: 'Mark Motor mount as printed', parts: whole('motor_mount') },
       { kind: 'change', at: '2026-12-21T10:02:33Z', label: 'Delete Cover', parts: whole('cover') },
       { kind: 'change', at: '2026-12-21T10:15:00Z', label: 'Set wall_t = 2 mm', parameters: ['wall_t'], lost: true },
     ],
@@ -2278,6 +2344,7 @@ function emptySlices(): Slices {
     places: [],
     collisions: NO_COLLISIONS,
     plates: [],
+    build_plates: { plates: [], parts: [], to_arrange: [] },
     analysis: noAnalysis(),
     shopping: noShopping(),
     plan: NO_PLAN,
@@ -2308,7 +2375,7 @@ function emptySlices(): Slices {
     // test or the user opens it (see `firstStart`).
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
-    slicing: { on: true, currency: 'EUR', prices: {}, parts: [] },
+    slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [] },
     last_run: null,
     recent: { items: [], error: null },
     panel: { closed: [], sizes: {} },
@@ -2513,6 +2580,8 @@ export function createMockCore(
   const own = new MockOwn();
   /** What the user noted about prices (F-409). */
   let prices = NO_PRICES;
+  /** What lies on which build plate (F-511). */
+  let plates: MockBuildPlate[] = [];
   /** What each reply proposed for the project plan, by its id. */
   const proposed = new Map<number, unknown>();
   /** What a hand edit reads beside the model. */
@@ -2521,7 +2590,12 @@ export function createMockCore(
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key) };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow() };
+  }
+  /** How the committed model's parts lie on a plate of their own (F-511). */
+  function layingNow(): Laying {
+    const supports = (part: string) => (supportFor(state.checks.find((c) => c.part === part)) ?? []).length > 0;
+    return { parts: state.parts, alone: state.plates, boxes, supports };
   }
   function fitLibrary(): Library {
     return { calibrated, materials: materials.view().materials };
@@ -3122,6 +3196,15 @@ export function createMockCore(
     return { ms: 420 * fresh.length + (with_start ? 1300 : 0), parts: fresh.length, with_start };
   }
 
+  /** What names each part of the model as it is now, and how it lies. */
+  function drawnNow(): (id: string) => string {
+    const { defaultOf } = editContext();
+    return (id) => {
+      const part = state.parts.find((p) => p.id === id);
+      return part ? mockVersion(part, state.parameters, drawnSizes(pointsOf(part, { pins, feedback, parameters: state.parameters }, defaultOf))) + liesKey(laid[id]) : '';
+    };
+  }
+
   function publish(): void {
     // AD-14: whether a print is outdated is derived from the part as it is now.
     const { defaultOf } = editContext();
@@ -3174,6 +3257,14 @@ export function createMockCore(
     // F-600, F-900: each part's mass, from the rebuild the viewport shows,
     // and its lifecycle, derived again for every patch, never kept.
     const library = materials.view();
+    // F-511: a part on a build plate whose file is written is prepared too.
+    const laying = layingNow();
+    const versionOf = drawnNow();
+    const written = new Set(
+      standing(plates, laying)
+        .filter((plate) => lifecycleFacts.plates.has(mockPlateKey(plate, versionOf)))
+        .flatMap((plate) => plate.pieces.map((piece) => piece.part)),
+    );
     state.parts = state.parts.map((part) => ({
       ...part,
       weight: mockWeight(part, volume(part, state.parameters), boxes.get(part.id), library),
@@ -3185,8 +3276,16 @@ export function createMockCore(
         lifecycleFacts,
         sizesOf(part),
         liesKey(laid[part.id]),
+        written.has(part.id),
       ),
     }));
+    // F-511: the build plates, and what is to be laid out on them.
+    state.build_plates = mockBuildPlates(plates, { ...laying, parts: state.parts }, {
+      stands: state.places.map((place) => place.part),
+      building: (part) => state.meshes.some((m) => m.part === part && m.state === 'building'),
+      versionOf,
+      prepared: lifecycleFacts.plates,
+    });
     // F-600: the masses together, and where the parts balance.
     state.analysis = mockAnalysis(state.parts, state.meshes, boxes, state.places, (part) => volume(part, state.parameters));
     // F-706: what to print and what to buy.
@@ -3222,7 +3321,7 @@ export function createMockCore(
     state.preview = change ? previewOf(change) : null;
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
-    state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer);
+    state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates);
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
@@ -3291,7 +3390,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates };
   }
 
   function showModel(model: Model): void {
@@ -3305,6 +3404,7 @@ export function createMockCore(
     decided = model.decided ?? [];
     brought = model.brought ?? NOTHING_BROUGHT;
     prices = model.prices ?? NO_PRICES;
+    plates = model.plates ?? [];
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -3326,6 +3426,7 @@ export function createMockCore(
     lacking = new Set(project.lacks);
     own.add(decided.filter((_, i) => !project.unconfirmed?.includes(i)));
     prices = structuredClone(project.prices) ?? NO_PRICES;
+    plates = structuredClone(project.plates) ?? [];
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, parameters: state.parameters }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
@@ -3355,6 +3456,7 @@ export function createMockCore(
       places: [],
       collisions: NO_COLLISIONS,
       plates: [],
+      build_plates: { plates: [], parts: [], to_arrange: [] },
       analysis: noAnalysis(),
       shopping: noShopping(),
       plan: NO_PLAN,
@@ -3504,14 +3606,22 @@ export function createMockCore(
   }
 
   /** Tells the timeline of the step `label` from `was` to `now`: a record of a print, or a change (F-213). */
-  function tell(was: Model, now: Model, label: string, by: ChangeSource = 'hand', chat: string | null = null): void {
+  function tell(was: Model, now: Model, label: string, by: ChangeSource = 'hand', chat: string | null = null, recorded?: Model['recorded']): void {
     const known = new Set(was.parts.flatMap((part) => part.prints.map((print) => print.id)));
+    if (recorded) {
+      const prints = now.parts.flatMap((part) =>
+        part.prints.filter(({ id }) => !known.has(id)).map(({ result, pieces, version }) => ({ part: part.id, result, pieces: pieces ?? 1, version: version.slice(0, 8) })),
+      );
+      const parts = [...new Set(prints.map(({ part }) => part))].map((part) => ({ part, features: [] }));
+      timeline.step({ kind: 'plate', ...recorded, prints, at: RECORDED_AT, by, label, parts }, chat);
+      return;
+    }
     const print = now.parts.flatMap((part) => part.prints).find(({ id }) => !known.has(id));
     const part = now.parts.find((p) => p.prints.some(({ id }) => id === print?.id));
     if (print && part) {
-      const { result, note, version } = print;
+      const { result, note, version, pieces } = print;
       const parts = [{ part: part.id, features: [] }];
-      timeline.step({ kind: 'print', result, note, version: version.slice(0, 8), at: RECORDED_AT, by, label, parts }, chat);
+      timeline.step({ kind: 'print', result, note, version: version.slice(0, 8), pieces, at: RECORDED_AT, by, label, parts }, chat);
     } else {
       timeline.step({ kind: 'change', at: RECORDED_AT, by, label, ...mockChanged(was, now) }, chat);
     }
@@ -4427,6 +4537,7 @@ export function createMockCore(
         const row_count = state.shopping.printed.length + state.shopping.bought.length;
         return Promise.resolve({ ok: true, measure: { file, bytes: 7_412, row_count }, warnings: [], affected: [], moves: [], error: null });
       }
+      if (tool === 'export_plate') return exportPlate(input as { plate: number; open?: boolean });
       const opens = tool === 'open_in_slicer';
       if (tool !== 'export' && tool !== 'export_slicer_3mf' && !opens) {
         return fail('not_an_export', `${tool} is not an export`);
@@ -4517,12 +4628,47 @@ export function createMockCore(
     },
   };
 
+  /** `export_plate` (F-511): the plate's 3MF, opened in the slicer when asked. */
+  function exportPlate({ plate: number, open: opens = false }: { plate: number; open?: boolean }): Promise<EditResult> {
+    const tool = 'export_plate';
+    const plate = state.build_plates.plates.find((p) => p.number === number);
+    if (!plate) return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no plate ${number}`, { field: 'plate' }).result);
+    if (plate.printable !== true) {
+      return Promise.resolve(refusal(tool, 'CHECK_FAILED', `plate ${number} cannot be printed as it is: move its pieces apart`, { field: 'plate' }).result);
+    }
+    const sized = drawnNow();
+    const key = mockPlateKey(plates.find((p) => p.number === number)!, sized);
+    const version = mockHandle(key).slice(0, 8);
+    const opened = opens ? slicer.open() : null;
+    const { printer, nozzle_mm, material, plate: bed } = plate.target;
+    const measure = {
+      ...(opened && 'slicer' in opened ? { slicer: opened.slicer } : {}),
+      plate: number,
+      piece_count: plate.pieces.length,
+      file: `exports/plate-${number}-${version}-print.3mf`,
+      version,
+      bytes: 48_213 * plate.pieces.length,
+      target: state.parts.find((p) => p.id === plate.pieces[0]!.part)!.made_for!.name,
+      made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, bed.name].join(' · '),
+      settings: MOCK_SLICER_SETTINGS,
+      ...(plate.supports ? { supports: true } : {}),
+    };
+    const warnings: { code: string; message: string }[] = [];
+    if (plate.pieces.some((p) => p.in_the_way.length > 0)) warnings.push({ code: 'PIECES_TOO_NEAR', message: 'two pieces lie nearer to each other than a slicer puts them' });
+    if (opened && 'why' in opened) warnings.push({ code: 'SLICER_NOT_OPENED', message: `the file is written, but no slicer opened it: ${opened.why}` });
+    lifecycleFacts.plates.add(key);
+    const parts = [...new Set(plate.pieces.map((p) => p.part))].map((part) => ({ part, features: [] }));
+    timeline.exported({ kind: 'export', tool, format: null, file: measure.file, slicer: opened && 'slicer' in opened ? opened.slicer : null, at: RECORDED_AT, parts });
+    publish();
+    return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), moves: [], error: null });
+  }
+
   /** Makes `model` the committed one, as one undo step named `label`. */
   function commit(model: Model, label: string): void {
     steps = { undo: [modelNow(), ...steps.undo], redo: [] };
     state.history = { ...state.history, undo: [label, ...state.history.undo], redo: [] };
     showModel(withCauses(modelNow(), model, label, editContext().defaultOf));
-    tell(steps.undo[0]!, modelNow(), label);
+    tell(steps.undo[0]!, modelNow(), label, undefined, undefined, model.recorded);
     modelRevision += 1;
     if (state.project) state.project = { ...state.project, revision: modelRevision, saved: false };
     publish();

@@ -266,6 +266,7 @@ pub(super) fn printer(
             height_mm: tidy(usable_height_mm),
             // The slicers keep no margin: a part may touch the bed's edge.
             edge_margin_mm: 0.0,
+            corner_mm: [tidy(usable.x_min), tidy(usable.y_min)],
             cite: Vec::new(),
             exclusion_zones: zones,
         },
@@ -710,6 +711,14 @@ mod tests {
             let b = profile(&with(&[("printable_area", bed)])).build_volume;
             assert_eq!((b.x_mm, b.y_mm), (220.0, 200.0), "{bed}");
         }
+        // Where it starts is kept, for a file that goes back to the slicer.
+        let corner = |bed| profile(&with(&[("printable_area", bed)])).usable.corner_mm;
+        assert_eq!(corner("5x5,225x5,225x205,5x205"), [5.0, 5.0]);
+        assert_eq!(
+            corner("-110x-100,110x-100,110x100,-110x100"),
+            [-110.0, -100.0]
+        );
+        assert_eq!(corner("0x0,220x0,220x200,0x200"), [0.0, 0.0]);
     }
 
     #[test]
@@ -731,6 +740,7 @@ mod tests {
         let (b, u) = (&p.build_volume, &p.usable);
         assert_eq!((b.x_mm, b.y_mm, b.z_mm), (350.0, 320.0, 325.0));
         assert_eq!((u.x_mm, u.y_mm, u.height_mm), (300.0, 320.0, 320.0));
+        assert_eq!(u.corner_mm, [25.0, 0.0]);
         // The zone is measured from the usable area's corner, and only the
         // part inside it counts.
         assert_eq!(zones(&s), [[0.0, 0.0, 15.0, 10.0]]);

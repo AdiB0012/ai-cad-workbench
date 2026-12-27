@@ -21,6 +21,7 @@
 
 use serde::Serialize;
 
+use crate::packing::{HAIR_MM, ZONE_APART_MM};
 use crate::profile::{ExclusionZone, Usable};
 
 /// Two lengths closer than this, in mm, are equal: the kernel's numbers
@@ -273,9 +274,11 @@ impl Usable {
     /// coordinates. It is the middle of the printable area when the box
     /// lies there inside the margins and clear of every exclusion zone, and
     /// otherwise the free place nearest it, so a part that fits the plate
-    /// goes where the printer can print it. The box is not turned. `None`
-    /// when it finds no such place: too wide or deep for the area inside
-    /// the margins, or in the way of a zone wherever it goes.
+    /// goes where the printer can print it. It stays [`ZONE_APART_MM`] off
+    /// a zone, or a hair where that leaves no place, since a slicer refuses
+    /// a part that touches one ([`crate::packing`]). The box is not turned.
+    /// `None` when it finds no such place: too wide or deep for the area
+    /// inside the margins, or in the way of a zone wherever it goes.
     ///
     /// The places a zone takes form an open rectangle, so the free places
     /// are a closed set. The free place nearest the middle is the middle
@@ -285,6 +288,14 @@ impl Usable {
     /// near, the one further left, then further to the front, wins, so the
     /// same box always goes to the same place (NF-09).
     pub fn spot_on_plate(&self, width_mm: f64, depth_mm: f64) -> Option<[f64; 2]> {
+        let mut spots = [ZONE_APART_MM, HAIR_MM]
+            .into_iter()
+            .map(|apart| self.spot_off_zones(width_mm, depth_mm, apart));
+        spots.find_map(|spot| spot)
+    }
+
+    /// The spot with `apart` mm between the box and every zone.
+    fn spot_off_zones(&self, width_mm: f64, depth_mm: f64, apart: f64) -> Option<[f64; 2]> {
         if !(width_mm.is_finite() && depth_mm.is_finite() && width_mm >= 0.0 && depth_mm >= 0.0) {
             return None;
         }
@@ -300,7 +311,17 @@ impl Usable {
             ((self.x_mm - width_mm) / 2.0).clamp(margin, x_max),
             ((self.y_mm - depth_mm) / 2.0).clamp(margin, y_max),
         ];
-        let zones = &self.exclusion_zones;
+        let zones: Vec<ExclusionZone> = self
+            .exclusion_zones
+            .iter()
+            .map(|zone| ExclusionZone {
+                x_min_mm: zone.x_min_mm - apart,
+                y_min_mm: zone.y_min_mm - apart,
+                x_max_mm: zone.x_max_mm + apart,
+                y_max_mm: zone.y_max_mm + apart,
+                ..zone.clone()
+            })
+            .collect();
         let along = |middle: f64, low: f64, high: f64, edges: Vec<f64>| -> Vec<f64> {
             let mut at = vec![middle, low, high];
             at.extend(
@@ -380,6 +401,7 @@ mod tests {
             y_mm,
             height_mm,
             edge_margin_mm,
+            corner_mm: [0.0; 2],
             cite: vec!["s".into()],
             exclusion_zones: Vec::new(),
         }
@@ -399,9 +421,12 @@ mod tests {
     #[test]
     fn a_box_clear_of_the_zones_goes_on_the_middle_of_the_plate() {
         assert_eq!(p1s().spot_on_plate(40.0, 20.0), Some([128.0, 128.0]));
-        // Centred, a box as wide as the plate just clears the cutter
-        // stopper's back edge; a deeper one finds no place.
-        assert_eq!(p1s().spot_on_plate(256.0, 200.0), Some([128.0, 128.0]));
+        // Centred, a box as wide as the plate just touches the cutter
+        // stopper's back edge, which a slicer refuses: it goes 1 mm back. A
+        // deeper one has less room there, and one still deeper none.
+        assert_eq!(p1s().spot_on_plate(256.0, 200.0), Some([128.0, 129.0]));
+        assert_eq!(p1s().spot_on_plate(256.0, 227.5), Some([128.0, 141.76]));
+        assert_eq!(p1s().spot_on_plate(256.0, 228.0), None);
         assert_eq!(p1s().spot_on_plate(256.0, 240.0), None);
         assert_eq!(
             plain(256.0, 256.0, 250.0, 0.0).spot_on_plate(256.0, 256.0),
@@ -421,7 +446,7 @@ mod tests {
         );
         assert!(x0 >= 18.0 - SLACK_MM || y0 >= 28.0 - SLACK_MM, "{spot:?}");
         // The nearest: moved back to clear the zone, as little as it takes.
-        assert_eq!(spot, [128.0, 138.0]);
+        assert_eq!(spot, [128.0, 139.0]);
         // The fit check agrees that it fits.
         assert_eq!(
             usable.fit([240.0, 220.0, 10.0]).verdict,
@@ -450,7 +475,7 @@ mod tests {
         let mut usable = plain(100.0, 100.0, 100.0, 0.0);
         usable.exclusion_zones = vec![zone("post", [45.0, 55.0], [0.0, 100.0])];
         // The middle is taken; left and right of the post are as near.
-        assert_eq!(usable.spot_on_plate(20.0, 20.0), Some([35.0, 50.0]));
+        assert_eq!(usable.spot_on_plate(20.0, 20.0), Some([34.0, 50.0]));
     }
 
     fn zone(name: &str, x: [f64; 2], y: [f64; 2]) -> ExclusionZone {

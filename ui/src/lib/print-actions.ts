@@ -9,17 +9,30 @@ import type { CoreState } from './core-state.svelte';
 import { openCalibrationOf } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
-import { askedPrint, canOrient, needOf, partShown, printedElsewhere } from './print-prep';
+import { piecesOf } from './plates';
+import { askedPrint, canOrient, needOf, partShown, plateShown, printedElsewhere } from './print-prep';
 import { isReference } from './references';
-import type { View } from './view.svelte';
+import type { PrintForm, View } from './view.svelte';
+
+/** The most pieces of a part one record holds (Appendix A, 2.16). */
+const MAX_PIECES = 300;
+
+/** The number of pieces in the open form, `null` for a part the project needs once, or `NaN` for what is no such number (F-511). */
+export function typedPieces(core: CoreState, { part, pieces }: PrintForm): number | null {
+  if ((piecesOf(core, part)?.needed ?? 1) <= 1) return null;
+  const count = /^\d+$/.test(pieces.trim()) ? Number(pieces) : Number.NaN;
+  return count >= 1 && count <= MAX_PIECES ? count : Number.NaN;
+}
 
 /** Opens the form that records a print of `part`, and puts the part in view first: the form shows with it in every mode. */
 async function startRecording(core: CoreState, view: View, part: string): Promise<void> {
   if (core.partInView?.id !== part) await core.selectTarget({ part: { part } }, false);
+  const { needed, printed } = piecesOf(core, part) ?? { needed: 1, printed: 0 };
   view.recording = {
     part,
     folder: core.project?.folder ?? '',
     result: 'ok',
+    pieces: String(Math.max(1, needed - printed)),
     note: '',
     sending: false,
     answer: null,
@@ -34,9 +47,11 @@ async function record(core: CoreState, view: View): Promise<void> {
   if (!form || form.sending) return;
   const { part, result } = form;
   const note = form.note.trim();
+  const pieces = typedPieces(core, form);
+  if (Number.isNaN(pieces)) return;
   form.sending = true;
   const label = t(result === 'ok' ? 'prints.labelOk' : 'prints.labelFailed', { part: partName(part) });
-  const done = await core.edit('record_print', { part, result, ...(note ? { note } : {}) }, label);
+  const done = await core.edit('record_print', { part, result, ...(pieces !== null ? { piece_count: pieces } : {}), ...(note ? { note } : {}) }, label);
   form.sending = false;
   // The answer is for the form that sent it, not one opened since.
   if (view.recording !== form) return;
@@ -62,13 +77,8 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
     why: cannotOrient,
     run: () => view.show({ part: part()!.id, check: 'orientation' }),
   });
-  // Splitting a part and filling a plate are to come: their buttons say so.
-  for (const [id, why] of [
-    ['prep.split', 'prep.splitLater'],
-    ['prep.plate', 'prep.plateLater'],
-  ] as const) {
-    actions.register({ id, label: () => id, enabled: () => false, why: () => why, run: () => {} });
-  }
+  // Splitting a part is to come: its button says so.
+  actions.register({ id: 'prep.split', label: () => 'prep.split', enabled: () => false, why: () => 'prep.splitLater', run: () => {} });
   const cannotReport = () => noPart(askedPrint(part()) ? null : printedElsewhere(part()) ? 'prep.whyPrintAgain' : 'prep.whyNoReport');
   actions.register({
     id: 'prep.report',
@@ -194,7 +204,7 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
     id: 'print.record.submit',
     label: () => 'prints.record',
     palette: false,
-    enabled: () => view.recording !== null && !view.recording.sending,
+    enabled: () => view.recording !== null && !view.recording.sending && !Number.isNaN(typedPieces(core, view.recording)),
     run: () => void record(core, view),
   });
   actions.register({
@@ -226,7 +236,8 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       id: `prep.part.${id}`,
       label: () => 'prep.showPart',
       params: () => ({ part: partName(id) }),
-      pressed: () => partShown(core, view)?.id === id,
+      // A plate that shows has a row of its own for the part.
+      pressed: () => partShown(core, view)?.id === id && plateShown(core, view) === null,
       run: () => {
         view.mode = 'print';
         // The start page's next step leads here too (F-901).

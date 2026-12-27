@@ -28,6 +28,8 @@ pub struct PrintView {
     /// When the user recorded it, in UTC as the core stamped it.
     pub at: String,
     pub result: PrintResult,
+    /// How many pieces of the part it was, where the user said so (F-511).
+    pub pieces: Option<u32>,
     pub note: Option<String>,
     /// The target's name in `targets.lock` when it was recorded.
     pub target: String,
@@ -129,6 +131,7 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
             version: record.version.chars().take(VERSION_DIGITS).collect(),
             at: record.at.clone(),
             result: record.result,
+            pieces: record.pieces,
             note: record.note.clone(),
             target: record.target.clone(),
             printed_with: Target::read(&record.target, &record.pinned)
@@ -286,6 +289,7 @@ mod tests {
             result,
             note: None,
             at: "2026-12-22T10:00:00Z".into(),
+            pieces: None,
             drawn_mm: BTreeMap::new(),
             fit: None,
             outdated_by: None,

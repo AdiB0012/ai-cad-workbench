@@ -2,7 +2,7 @@
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
 import type { Piece } from './calibration';
-import type { CheckName, EditResult, PanelId, TreeSection } from './core';
+import type { CheckName, EditResult, PanelId, PieceId, TreeSection } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 
@@ -96,6 +96,25 @@ export interface PrintForm {
   /** The project it is in. */
   folder: string;
   result: 'ok' | 'failed';
+  /** How many pieces the print was, as typed: for a part the project needs more than one of (F-511). */
+  pieces: string;
+  note: string;
+  sending: boolean;
+  /** The core's refusal of the last Record. */
+  answer: EditResult | null;
+  /** Just opened: its first field takes the focus once it shows. */
+  opened: boolean;
+}
+
+/** The open form that records the print of a whole plate (F-511). */
+export interface PlateForm {
+  plate: number;
+  /** What lay on the plate as the form opened, as `piecesKey` has it. */
+  pieces: string;
+  /** The project it is in. */
+  folder: string;
+  /** The pieces that did not come out. */
+  failed: PieceId[];
   note: string;
   sending: boolean;
   /** The core's refusal of the last Record. */
@@ -177,6 +196,16 @@ export class View {
   renaming = $state<Named | null>(null);
   /** The form that records a print, or `null` (F-903). */
   recording = $state<PrintForm | null>(null);
+  /** The build plate the user opened in Print prep, by its number, or `null`: the plate of the part in view shows then (F-511). */
+  plate = $state<number | null>(null);
+  /** The piece clicked last on a plate. It counts while its part is in view. */
+  piece = $state<PieceId | null>(null);
+  /** The piece the pointer is on in the form that records a plate: the viewport marks it. */
+  pointed = $state<PieceId | null>(null);
+  /** The form that records the print of a plate, or `null` (F-511). */
+  platePrint = $state<PlateForm | null>(null);
+  /** What the core said of the last change of the plates, for the revision it was said at: it goes with the next one. */
+  plateAnswer = $state<{ result: EditResult; revision: number } | null>(null);
   /** The part last in view: it stays open in the project tree, and on Print prep's plate, when the selection is cleared. */
   lastPart = $state<string | null>(null);
   /** Whether the modes after Design show the project tree below their own lists. Design always shows it. */

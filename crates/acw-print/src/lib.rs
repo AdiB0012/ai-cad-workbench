@@ -9,6 +9,8 @@
 //! values cites where Bambu Lab published it. Other printers are imported
 //! from the presets of an installed OrcaSlicer or PrusaSlicer (F-500).
 //!
+//! - [`packing`]: several parts on one plate, and as few plates as they need
+//!   (F-511).
 //! - [`profile`]: the profile, how it is read and the rules it keeps.
 //! - [`builtin`]: the profiles that ship with the app.
 //! - [`library`]: the built-in and the imported printers as one list.
@@ -32,6 +34,7 @@
 pub mod error;
 pub mod library;
 pub mod open;
+pub mod packing;
 pub mod profile;
 pub mod slice;
 pub mod slicer;

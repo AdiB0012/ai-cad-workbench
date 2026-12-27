@@ -28,10 +28,12 @@ export type Sizes = Record<string, number>;
 export interface MockLifecycleFacts {
   /** The versions of each part that a slicer 3MF holds, each with how the part lies in it (F-509, F-506). */
   prepared: Map<string, Set<string>>;
+  /** The build plates whose file is written, by `mockPlateKey` (F-511). */
+  plates: Set<string>;
 }
 
 export function noLifecycleFacts(): MockLifecycleFacts {
-  return { prepared: new Map() };
+  return { prepared: new Map(), plates: new Set() };
 }
 
 /** What every part starts with until the mocked core derives its own. */
@@ -104,6 +106,7 @@ export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterVi
     version: mockPartVersion(part, parameters, sizes),
     at,
     result: 'ok',
+    pieces: null,
     note: null,
     target: made.name,
     printed_with: structuredClone(made.target),
@@ -149,6 +152,8 @@ export function mockLifecycle(
   facts: MockLifecycleFacts,
   sizes: Sizes = {},
   lies = '',
+  /** The file of a build plate it lies on is written (F-511). */
+  onPrepared = false,
 ): Lifecycle {
   const version = mockVersion(part, parameters, sizes);
   // F-903: only a print that came out counts, and only of this version.
@@ -166,7 +171,7 @@ export function mockLifecycle(
   // A check the target cannot measure does not hold the part.
   const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
   const checked = holds.length === 0 && required.every((c) => results.some((r) => r.check === c));
-  const prepared = facts.prepared.get(part.id)?.has(version + lies) ?? false;
+  const prepared = onPrepared || (facts.prepared.get(part.id)?.has(version + lies) ?? false);
   // A worker that crashed says nothing about the part: its rebuild stopped.
   const failed = brokenInput(part, parameters) !== null;
   const stopped = mesh?.state === 'failed' && !failed;
