@@ -4,18 +4,20 @@
 //!
 //! A part is flagged when a hole by kind or a joint's female end (a pin's
 //! hole, a dovetail's slot, a snap fit's catch, a split joint's socket)
-//! takes its numbers from a default fit table, or from another calibration
-//! than the library's. A part with no such feature is never flagged: no
-//! number of it comes from a fit table. The flag says which targets the
-//! library holds a calibration for, and `apply_calibration` moves those in
-//! one undoable step. Everything here is derived from the model and the library on each
+//! takes its numbers from a default fit table, from another calibration
+//! than the library's, or from a value its own calibration has not measured
+//! yet. A part with no such feature is never flagged: no number of it comes
+//! from a fit table. The flag says which targets the library holds a
+//! calibration for, and `apply_calibration` moves those in one undoable
+//! step. Everything here is derived from the model and the library on each
 //! publish; nothing is stored.
 
 use std::collections::BTreeMap;
 
 use acw_core::ProjectState;
-use acw_core::fits::Fits;
+use acw_core::fits::{FitUse, Fits};
 use acw_print::Catalog;
+use acw_rules::hole::FitValue;
 use acw_tools::calibration::movable;
 use serde::Serialize;
 
@@ -25,10 +27,15 @@ pub struct FitFlag {
     /// The features whose numbers came from the fit table, by id, in the
     /// part's order.
     pub features: Vec<String>,
-    /// Where they came from, such as `default:bambu-lab-p1s/pla`, or
+    /// Where they came from, such as `default:bambu-lab-p1s/pla`,
     /// `corrected:bambu-lab-p1s/pla` for a default table corrected from the
-    /// user's prints, whose other values are not measured (F-904).
+    /// user's prints, whose other values are not measured (F-904), or
+    /// `estimated:bambu-lab-p1s/pla` for a calibration that has not measured
+    /// `open` yet.
     pub fit_source: String,
+    /// The values of the calibration the features use and the coupon has
+    /// not measured, in the table's order. Empty on any other table.
+    pub open: Vec<FitValue>,
     /// The material the fit table is for, by name: for a material the user
     /// added, the built-in one whose tables it builds with, which is the
     /// one to calibrate.
@@ -88,7 +95,7 @@ pub fn flags(model: &ProjectState, catalog: &Catalog) -> BTreeMap<String, FitFla
         // nothing to take from another table (F-904).
         let uses: Vec<_> = uses
             .into_iter()
-            .filter(|f| !(f.own && f.calibrated))
+            .filter(|f| !(f.own && f.is_calibrated()))
             .collect();
         // A part builds with one target, so its features share a table.
         let (Some(first), Fits::Table { table, .. }) = (uses.first(), Fits::of_part(model, &part))
@@ -103,15 +110,26 @@ pub fn flags(model: &ProjectState, catalog: &Catalog) -> BTreeMap<String, FitFla
                 .map(|m| m.name.clone())
                 .collect()
         });
-        let calibrated = uses.iter().all(|f| f.calibrated);
+        let calibrated = uses.iter().all(FitUse::is_calibrated);
         if calibrated && ready.is_empty() {
             continue;
         }
+        // A calibration that has not measured a value is only behind the
+        // features that use it, unless the whole part has another to move to.
+        let partly = table.is_calibrated() && !calibrated;
+        let flagged = uses
+            .iter()
+            .filter(|f| !(partly && ready.is_empty() && f.is_calibrated()));
+        let open: Vec<FitValue> = FitValue::ALL
+            .into_iter()
+            .filter(|value| partly && uses.iter().any(|f| f.open.contains(value)))
+            .collect();
         let flag = FitFlag {
-            features: uses.iter().map(|f| f.feature.clone()).collect(),
+            features: flagged.map(|f| f.feature.clone()).collect(),
             // Not a feature's own source: one corrected for itself alone
             // names its print (F-904).
-            fit_source: table.fit_source(),
+            fit_source: table.fit_source_of(&open),
+            open,
             material: catalog
                 .material(&table.material)
                 .map_or_else(|| table.material.clone(), |m| m.name.clone()),
@@ -227,6 +245,7 @@ mod tests {
                 FitFlag {
                     features: vec!["inserts".into()],
                     fit_source: "default:bambu-lab-p1s/pla".into(),
+                    open: Vec::new(),
                     material: "PLA".into(),
                     calibrated: false,
                     ready: Vec::new(),
@@ -253,6 +272,47 @@ mod tests {
         assert!(again["plate"].calibrated);
         assert_eq!(again["plate"].fit_source, "calibrated:bambu-lab-p1s/pla");
         assert_eq!(again["plate"].ready, [PLA]);
+    }
+
+    /// ACW-230: a calibration without the steel pin leaves the insert's hole
+    /// flagged, whose size needs the hole shrink, and says so. A pin's hole
+    /// beside it takes only the clearance the peg measured.
+    #[test]
+    fn a_calibration_that_lacks_a_value_flags_the_features_that_use_it() {
+        let builtin = catalog(Vec::new());
+        let peg_only = {
+            let mut table = calibration(0.05);
+            let shrink = (FitValue::HoleShrink, acw_rules::fit::StandIn::PegRoom);
+            table.not_measured = BTreeMap::from([shrink]);
+            table
+        };
+        let mut target = pinned(&builtin);
+        target["fit_table"] = serde_json::to_value(&peg_only).unwrap();
+        let mut model = model(target);
+        let mut plate = model.part("plate").unwrap().clone();
+        plate["features"].as_array_mut().unwrap().push(json!({
+            "type": "pin", "id": "pegs", "intent": "i", "on": { "face": "slab.end" },
+            "end": "hole", "diameter": "4 mm", "length": "5 mm", "fit": "sliding",
+            "at": [{ "id": "a", "at": ["25 mm", "25 mm"] }]
+        }));
+        model
+            .apply(&ChangeSet::default().set_part("plate", plate))
+            .unwrap();
+
+        let flag = flags(&model, &catalog(vec![peg_only]))
+            .remove("plate")
+            .unwrap();
+        assert_eq!(flag.features, ["inserts"]);
+        assert_eq!(flag.open, [FitValue::HoleShrink]);
+        assert_eq!(flag.fit_source, "estimated:bambu-lab-p1s/pla");
+        assert!(!flag.calibrated && flag.ready.is_empty());
+
+        // With the steel pin's row in the library, the part has a table to
+        // move to, and with it all its fits.
+        let ready = flags(&model, &catalog(vec![calibration(0.1)])).remove("plate");
+        let ready = ready.unwrap();
+        assert_eq!(ready.ready, [PLA]);
+        assert_eq!(ready.features, ["inserts", "pegs"]);
     }
 
     /// F-501: the flag names every target that takes the same calibration,

@@ -169,7 +169,7 @@ fn a_catch_takes_its_clearance_from_the_fit_table() {
     };
     assert_eq!(fit.feature, "clip");
     assert_eq!(fit.target, TARGET);
-    assert!(!fit.calibrated);
+    assert!(!fit.is_calibrated());
     assert!(matches!(fit.size, FitSize::SnapCatch(_)));
     // F-501: what a move to a calibration compares, under the request's names.
     let names: Vec<&str> = fit.size.numbers().into_iter().map(|(n, _)| n).collect();

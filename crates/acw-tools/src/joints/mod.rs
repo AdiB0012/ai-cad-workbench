@@ -975,7 +975,7 @@ impl Building<'_> {
             let first = build
                 .fits
                 .iter()
-                .find(|f| !f.calibrated && ids.contains(&f.feature.as_str()));
+                .find(|f| !f.is_calibrated() && ids.contains(&f.feature.as_str()));
             if let Some(first) = first {
                 warnings.extend(add::fit_warning(
                     model,

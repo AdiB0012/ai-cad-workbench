@@ -236,11 +236,12 @@ export function canOrient(checks: PartChecks | undefined): boolean {
 }
 
 /** What the printer's card says of the fit table a target builds with, and what the user can do about it (F-501). */
-export function fitTable(made: MadeFor | null, checks: PartChecks | undefined): { text: MessageKey; ok: boolean; step: 'apply' | 'coupon' | null } | null {
+export function fitTable(made: MadeFor | null, checks: PartChecks | undefined): { text: MessageKey; ok: boolean; step: 'apply' | 'rest' | 'coupon' | null } | null {
   if (!made?.target) return null;
   // The flag of a part that uses the table knows of a better one in Settings, and of a default one that prints corrected.
   const flag = checks?.fits ?? null;
   const apply = flag !== null && fitsStep(flag, made) === 'apply';
+  if (flag !== null && flag.open.length > 0) return { text: 'prep.table.partly', ok: false, step: apply ? 'apply' : 'rest' };
   if (made.target.calibrated) return { text: 'prep.table.calibrated', ok: true, step: apply ? 'apply' : null };
   const corrected = flag !== null && fitOrigin(flag.fit_source) === 'corrected';
   return { text: corrected ? 'prep.table.corrected' : 'prep.table.default', ok: false, step: apply ? 'apply' : 'coupon' };

@@ -193,6 +193,11 @@ describe('the fit table on the printer card (F-501)', () => {
     expect(fitTable({ ...made, target: null }, checks)).toBeNull();
     expect(fitTable(made, undefined)).toEqual({ text: 'prep.table.default', ok: false, step: 'coupon' });
     expect(fitTable({ ...made, target: { ...made.target!, calibrated: true } }, undefined)).toEqual({ text: 'prep.table.calibrated', ok: true, step: null });
+    // A calibration without the steel pin, on a part whose holes need it.
+    const calibrated = { ...made, target: { ...made.target!, calibrated: true } };
+    const fits = { ...checks!.fits!, fit_source: 'estimated:bambu-lab-p1s/pla', open: ['hole_shrink' as const], ready: [] };
+    expect(fitTable(calibrated, { ...checks!, fits })).toEqual({ text: 'prep.table.partly', ok: false, step: 'rest' });
+    expect(fitTable(calibrated, { ...checks!, fits: { ...fits, ready: ['p1s'] } })?.step).toBe('apply');
   });
 });
 

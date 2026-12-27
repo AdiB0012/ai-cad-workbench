@@ -5,17 +5,19 @@
 //! that pair. An imported printer shows the default of the built-in one it
 //! falls back to (F-500). The wizard then saves the fit-test coupon as a 3MF, takes the
 //! user's report of how the printed peg and a 6 mm steel pin fit each hole,
-//! and shows the table the report gives. Every number comes from the rules
+//! and shows the table the report gives. Either row can be reported by
+//! itself, and the other one later. Every number comes from the rules
 //! engine (AD-04): the window only shows them, and sends the report back.
 //! The library database keeps each calibrated table, so it outlasts the
 //! session; a pair without one uses its default.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use acw_print::PrinterProfile;
-use acw_rules::fit::{self, COUPON, CouponReport, FitTable};
+use acw_rules::fit::{self, COUPON, CouponReport, DefaultFits, FitTable, Refusal, StandIn};
+use acw_rules::hole::FitValue;
 use acw_store::{CalibrationRow, Library};
 use acw_tools::ErrorCode;
 use serde::Serialize;
@@ -190,7 +192,12 @@ pub struct TableView {
     pub sliding_mm: f64,
     pub loose_mm: f64,
     pub hole_shrink_mm: f64,
-    /// Where a default table's values come from; empty once calibrated.
+    /// The values of a calibrated table the coupon has not measured, and
+    /// what stands in for each: the window marks them, and offers the pieces
+    /// of the coupon that were not tried (ACW-230).
+    pub not_measured: BTreeMap<FitValue, StandIn>,
+    /// Where the default values among the table's come from; empty once the
+    /// user's print decides them all.
     pub sources: Vec<SourceView>,
     /// Why the library's calibration of this pair cannot be read, while
     /// the default stands in for it.
@@ -222,6 +229,7 @@ impl TableView {
             sliding_mm: table.sliding_mm,
             loose_mm: table.loose_mm,
             hole_shrink_mm: table.hole_shrink_mm,
+            not_measured: table.not_measured.clone(),
             sources,
             unreadable: None,
         }
@@ -284,7 +292,10 @@ fn lists(
             let key = (printer.id.clone(), material.id.clone());
             let (unreadable, corrected) = match calibrated.get(&key) {
                 Some(Ok(table)) if table.is_calibrated() => {
-                    tables.push(TableView::of(table, Vec::new()));
+                    let default =
+                        |value: &FitValue| table.not_measured.get(value) == Some(&StandIn::Default);
+                    let sources = cited(&defaults, &material.id, default);
+                    tables.push(TableView::of(table, sources));
                     continue;
                 }
                 // The values no print corrected are the default's, so its
@@ -298,27 +309,7 @@ fn lists(
                 .ok_or_else(|| {
                     format!("no default fit table for {} {}", printer.id, material.id)
                 })?;
-            let cited = defaults
-                .materials
-                .get(&material.id)
-                .map(|t| {
-                    let mut keys: Vec<&String> = [&t.press, &t.sliding, &t.loose, &t.hole_shrink]
-                        .iter()
-                        .flat_map(|v| v.cite.iter())
-                        .collect();
-                    keys.sort();
-                    keys.dedup();
-                    keys
-                })
-                .unwrap_or_default();
-            let sources = cited
-                .into_iter()
-                .filter_map(|key| defaults.sources.get(key))
-                .map(|s| SourceView {
-                    title: s.title.clone(),
-                    url: s.url.clone(),
-                })
-                .collect();
+            let sources = cited(&defaults, &material.id, |_| true);
             tables.push(TableView {
                 printer: printer.id.clone(),
                 default_of: default_of.clone(),
@@ -337,11 +328,43 @@ fn lists(
     Ok((printers, materials, tables))
 }
 
+/// Where the default values `of` a material's table come from, each source
+/// once.
+fn cited(
+    defaults: &DefaultFits,
+    material: &str,
+    of: impl Fn(&FitValue) -> bool,
+) -> Vec<SourceView> {
+    let Some(table) = defaults.materials.get(material) else {
+        return Vec::new();
+    };
+    let keys: BTreeSet<&String> = FitValue::ALL
+        .iter()
+        .filter(|value| of(value))
+        .flat_map(|value| match value {
+            FitValue::Press => &table.press.cite,
+            FitValue::Sliding => &table.sliding.cite,
+            FitValue::Loose => &table.loose.cite,
+            FitValue::HoleShrink => &table.hole_shrink.cite,
+        })
+        .collect();
+    keys.into_iter()
+        .filter_map(|key| defaults.sources.get(key))
+        .map(|s| SourceView {
+            title: s.title.clone(),
+            url: s.url.clone(),
+        })
+        .collect()
+}
+
 /// The table a coupon report gives for one of the `printers` and a
-/// built-in material, or why the report is refused
-/// (`calibration_invalid`).
+/// built-in material, or why the report is refused: `calibration_invalid`,
+/// or a code of its own for a reason the window has words for. What the
+/// report leaves out stays as the `calibrated` table of the pair has it, or
+/// is the default's.
 pub fn preview(
     printers: &[PrinterProfile],
+    calibrated: &Calibrated,
     printer: &str,
     material: &str,
     report: &CouponReport,
@@ -349,14 +372,36 @@ pub fn preview(
     let unknown = |what: &str, id: &str| {
         Failure::new("calibration_invalid", format!("there is no {what} {id:?}"))
     };
-    if !printers.iter().any(|p| p.id == printer) {
-        return Err(unknown("printer", printer));
-    }
-    acw_rules::builtin_material(material)
+    let profile = printers
+        .iter()
+        .find(|p| p.id == printer)
+        .ok_or_else(|| unknown("printer", printer))?;
+    let default = fit::default_table(profile.fit_key(), material)
         .map_err(|err| Failure::new("fits", err.to_string()))?
         .ok_or_else(|| unknown("built-in material", material))?;
-    fit::calibrate(printer, material, &COUPON, report)
-        .map_err(|err| Failure::new("calibration_invalid", err.to_string()))
+    let kept = calibrated
+        .get(&(printer.to_string(), material.to_string()))
+        .and_then(|table| table.as_ref().ok());
+    fit::calibrate(printer, material, &COUPON, report, &default, kept).map_err(|err| {
+        let code = match &err {
+            acw_rules::Error::Calibration { refusal, .. } => refusal_code(*refusal),
+            _ => "calibration_invalid",
+        };
+        Failure::new(code, err.to_string())
+    })
+}
+
+/// The code of a refused report, which the window has words for.
+fn refusal_code(refusal: Refusal) -> &'static str {
+    match refusal {
+        // The window sends no such report.
+        Refusal::Incomplete => "calibration_invalid",
+        Refusal::Order => "calibration_order",
+        Refusal::PegTooLoose => "calibration_peg_loose",
+        Refusal::PegTooTight => "calibration_peg_tight",
+        Refusal::PinTooLoose => "calibration_pin_loose",
+        Refusal::PinTooTight => "calibration_pin_tight",
+    }
 }
 
 /// The preview as the window shows it.
@@ -385,8 +430,33 @@ mod tests {
 
     fn report() -> CouponReport {
         CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+        }
+    }
+
+    /// The preview for a pair with no calibration yet.
+    fn first(
+        printers: &[PrinterProfile],
+        printer: &str,
+        material: &str,
+        report: &CouponReport,
+    ) -> Result<FitTable, Failure> {
+        preview(printers, &Calibrated::new(), printer, material, report)
+    }
+
+    /// The coupon of 2026-12-26: the peg goes in from hole 05 and wobbles
+    /// from hole 10 on, and nobody had a steel pin (ACW-230).
+    fn precise() -> CouponReport {
+        CouponReport {
+            peg: Some(vec![
+                NoFit, Sliding, Loose, Loose, Loose, Loose, Loose, Loose,
+            ]),
+            steel: None,
         }
     }
 
@@ -411,7 +481,7 @@ mod tests {
 
     #[test]
     fn a_calibrated_pair_shows_its_table_without_sources() {
-        let table = preview(&printers(), "bambu-lab-p1s", "petg", &report()).unwrap();
+        let table = first(&printers(), "bambu-lab-p1s", "petg", &report()).unwrap();
         let mut calibrated = Calibrated::new();
         calibrated.insert(("bambu-lab-p1s".into(), "petg".into()), Ok(table.clone()));
         let view = view(&printers(), &calibrated, None);
@@ -450,7 +520,7 @@ mod tests {
             }
         );
 
-        let own = preview(&printers, "user-workshop", "petg", &report()).unwrap();
+        let own = first(&printers, "user-workshop", "petg", &report()).unwrap();
         let mut calibrated = Calibrated::new();
         calibrated.insert(("user-workshop".into(), "petg".into()), Ok(own.clone()));
         let after = view(&printers, &calibrated, None);
@@ -461,7 +531,7 @@ mod tests {
     #[test]
     fn the_library_keeps_a_calibration_and_refuses_a_broken_row() {
         let library = Library::in_memory().unwrap();
-        let table = preview(&printers(), "bambu-lab-p1s", "petg", &report()).unwrap();
+        let table = first(&printers(), "bambu-lab-p1s", "petg", &report()).unwrap();
         keep(&library, &table).unwrap();
         library
             .save_calibration(&CalibrationRow {
@@ -501,8 +571,10 @@ mod tests {
 
         // A second calibration of a pair replaces the first.
         let mut looser = report();
-        looser.peg = vec![NoFit, Press, Sliding, Sliding, Loose, Loose, Loose, Loose];
-        let again = preview(&printers(), "bambu-lab-p1s", "petg", &looser).unwrap();
+        looser.peg = Some(vec![
+            NoFit, Press, Sliding, Sliding, Loose, Loose, Loose, Loose,
+        ]);
+        let again = first(&printers(), "bambu-lab-p1s", "petg", &looser).unwrap();
         keep(&library, &again).unwrap();
         assert_eq!(
             load(&library)
@@ -514,10 +586,11 @@ mod tests {
 
     #[test]
     fn a_report_gives_the_rules_engine_s_table() {
-        let table = preview(&printers(), "bambu-lab-p1p", "pla", &report()).unwrap();
+        let table = first(&printers(), "bambu-lab-p1p", "pla", &report()).unwrap();
+        let default = fit::default_table("bambu-lab-p1p", "pla").unwrap().unwrap();
         assert_eq!(
             table,
-            fit::calibrate("bambu-lab-p1p", "pla", &COUPON, &report()).unwrap()
+            fit::calibrate("bambu-lab-p1p", "pla", &COUPON, &report(), &default, None).unwrap()
         );
         assert_eq!(
             (
@@ -533,14 +606,85 @@ mod tests {
     #[test]
     fn unknown_pairs_and_broken_reports_are_refused() {
         for (printer, material) in [("prusa-mk4", "pla"), ("bambu-lab-p1s", "wood")] {
-            let err = preview(&printers(), printer, material, &report()).unwrap_err();
+            let err = first(&printers(), printer, material, &report()).unwrap_err();
             assert_eq!(err.code, "calibration_invalid");
             assert!(err.detail.starts_with("there is no "), "{}", err.detail);
         }
         let mut short = report();
-        short.peg.pop();
-        let err = preview(&printers(), "bambu-lab-p1s", "pla", &short).unwrap_err();
+        short.peg.as_mut().unwrap().pop();
+        let err = first(&printers(), "bambu-lab-p1s", "pla", &short).unwrap_err();
         assert_eq!(err.code, "calibration_invalid");
         assert!(err.detail.contains("7 fits"), "{}", err.detail);
+    }
+
+    /// ACW-230: the peg alone calibrates, the table says what it has not
+    /// measured, and the steel pin follows later.
+    #[test]
+    fn the_steel_pin_s_row_can_follow_the_peg_s() {
+        let pair = || ("bambu-lab-p1s".to_string(), "pla".to_string());
+        let table = first(&printers(), "bambu-lab-p1s", "pla", &precise()).unwrap();
+        let library = Library::in_memory().unwrap();
+        keep(&library, &table).unwrap();
+        let calibrated = load(&library).unwrap();
+        assert_eq!(calibrated.get(&pair()), Some(&Ok(table.clone())));
+        let shown = |calibrated: &Calibrated| {
+            let view = view(&printers(), calibrated, None);
+            let mut tables = view.tables.into_iter();
+            tables.find(|t| t.calibrated).unwrap()
+        };
+        let before = shown(&calibrated);
+        assert_eq!(
+            before.not_measured,
+            BTreeMap::from([
+                (FitValue::Press, StandIn::BetweenHoles),
+                (FitValue::HoleShrink, StandIn::PegRoom),
+            ])
+        );
+        assert!(before.sources.is_empty(), "no default value is left");
+
+        let steel = CouponReport {
+            peg: None,
+            steel: report().steel,
+        };
+        let full = preview(&printers(), &calibrated, "bambu-lab-p1s", "pla", &steel).unwrap();
+        assert_eq!(
+            (full.press_mm, full.sliding_mm, full.hole_shrink_mm),
+            (table.press_mm, table.sliding_mm, 0.20)
+        );
+        let after = shown(&Calibrated::from([(pair(), Ok(full))]));
+        assert_eq!(
+            after.not_measured,
+            BTreeMap::from([(FitValue::Press, StandIn::BetweenHoles)])
+        );
+
+        // The steel pin first: the clearances are still the default's, with
+        // where they come from.
+        let pin = first(&printers(), "bambu-lab-p1s", "pla", &steel).unwrap();
+        let pin = shown(&Calibrated::from([(pair(), Ok(pin))]));
+        assert_eq!(pin.not_measured.len(), 3);
+        assert!(!pin.sources.is_empty());
+    }
+
+    #[test]
+    fn each_refusal_has_a_code_the_window_words() {
+        let peg = |fits: [_; 8]| CouponReport {
+            peg: Some(fits.to_vec()),
+            steel: None,
+        };
+        let steel = |fits: [_; 8]| CouponReport {
+            peg: None,
+            steel: Some(fits.to_vec()),
+        };
+        let mixed = [NoFit, Sliding, Press, Loose, Loose, Loose, Loose, Loose];
+        for (report, code) in [
+            (peg(mixed), "calibration_order"),
+            (peg([Loose; 8]), "calibration_peg_loose"),
+            (peg([Press; 8]), "calibration_peg_tight"),
+            (steel([Loose; 8]), "calibration_pin_loose"),
+            (steel([NoFit; 8]), "calibration_pin_tight"),
+        ] {
+            let err = first(&printers(), "bambu-lab-p1s", "pla", &report).unwrap_err();
+            assert_eq!(err.code, code, "{}", err.detail);
+        }
     }
 }

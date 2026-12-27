@@ -10,7 +10,8 @@ use acw_print::{
     Catalog, Connection, Error, Nozzle, NozzleChoice, NozzleMaterial, Selection, SelectionChange,
     Target,
 };
-use acw_rules::fit::{Calibration, FitTable};
+use acw_rules::fit::{Calibration, FitTable, StandIn};
+use acw_rules::hole::FitValue;
 
 const P1S: &str = "bambu-lab-p1s";
 const P1P: &str = "bambu-lab-p1p";
@@ -50,6 +51,7 @@ fn calibrated(printer: &str, material: &str) -> FitTable {
         sliding_mm: 0.17,
         loose_mm: 0.33,
         hole_shrink_mm: 0.15,
+        not_measured: Default::default(),
     }
 }
 
@@ -283,6 +285,44 @@ fn a_calibrated_table_takes_the_default_ones_place() {
         ..petg()
     };
     assert!(!catalog.resolve(&pla).unwrap().fit_table.is_calibrated());
+}
+
+/// ACW-230: a project never gives up a value that was measured, for one
+/// that was not.
+#[test]
+fn a_calibration_that_measured_less_is_no_one_to_move_to() {
+    let without = |values: &[FitValue]| FitTable {
+        hole_shrink_mm: 0.12,
+        not_measured: values.iter().map(|v| (*v, StandIn::Default)).collect(),
+        ..calibrated(P1S, "petg")
+    };
+    let clearances = [FitValue::Press, FitValue::Sliding, FitValue::Loose];
+    let (peg_only, pin_only) = (without(&[FitValue::HoleShrink]), without(&clearances));
+    let full = calibrated(P1S, "petg");
+    let builtin = catalog();
+    let moves = |pinned: &FitTable, kept: &FitTable| {
+        let catalog = Catalog::new(
+            builtin.printers().to_vec(),
+            builtin.materials().to_vec(),
+            vec![kept.clone()],
+        );
+        let mut target = builtin.resolve(&petg()).unwrap();
+        target.fit_table = pinned.clone();
+        catalog.other_calibration(&target).is_some()
+    };
+    assert!(moves(&peg_only, &full) && moves(&pin_only, &full));
+    assert!(!moves(&full, &peg_only) && !moves(&full, &pin_only));
+    assert!(!moves(&peg_only, &pin_only) && !moves(&pin_only, &peg_only));
+    // Every calibration is better than a default.
+    let default = builtin.resolve(&petg()).unwrap().fit_table;
+    assert!(moves(&default, &peg_only) && moves(&default, &pin_only));
+    // A fit between two holes counts as measured.
+    let between = FitTable {
+        press_mm: 0.05,
+        not_measured: [(FitValue::Press, StandIn::BetweenHoles)].into(),
+        ..full.clone()
+    };
+    assert!(moves(&full, &between));
 }
 
 #[test]

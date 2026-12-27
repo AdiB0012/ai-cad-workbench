@@ -141,7 +141,7 @@ fn a_socket_is_the_plug_grown_by_the_tables_clearance() {
         panic!("{:?}", socket.fits)
     };
     assert_eq!((fit.feature.as_str(), fit.target.as_str()), ("j", TARGET));
-    assert!(!fit.calibrated);
+    assert!(!fit.is_calibrated());
     assert!(matches!(fit.size, FitSize::Split(_)));
     assert_eq!(fit.size.uses(), [FitValue::Sliding]);
     // F-501: what a move to a calibration compares.
