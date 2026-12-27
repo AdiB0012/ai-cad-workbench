@@ -60,6 +60,7 @@ test('a motor is filled in from its files, and the user decides what they leave 
   await button(page, 'Show').click();
   await expect(group(page, 'Shaft').getByRole('button', { name: '14 mm' })).toBeFocused();
   await expect(group(page, 'Shaft').getByRole('group', { name: 'Values for Length' })).toContainText('Page 2: “Shaft Ø4 x 12.5 mm”');
+  await expect(group(page, 'Shaft')).not.toContainText('Entered by hand');
   await group(page, 'Shaft').getByRole('button', { name: '12.5 mm' }).click();
   await expect(length).toHaveValue('12.5');
   // The focus goes on to the next one.

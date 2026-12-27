@@ -183,6 +183,8 @@
   /** The words under the field, if the files say anything of its value. */
   const described = (name: string): string | undefined => (waits(name) || originOf(form, name, files) ? `from-${name}` : undefined);
   const cited = $derived(files.length > 0 ? groupsFromFiles(form, files) : {});
+  /** The files hold values for the group that the user has yet to pick from, so nobody entered it. */
+  const undecided = (group: GroupId): boolean => waiting.some((field) => field.name.startsWith(`${group}.`));
 
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.isComposing) {
@@ -303,7 +305,7 @@
   {#each sourcesOf(group) as line, i (i)}
     <p class="source">{line}</p>
   {:else}
-    {#if !form.measured[group] && !cited[group]}<p class="source user">{t('components.entered')}</p>{/if}
+    {#if !form.measured[group] && !cited[group] && !undecided(group)}<p class="source user">{t('components.entered')}</p>{/if}
   {/each}
 {/snippet}
 
