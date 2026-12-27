@@ -391,6 +391,52 @@ mod tests {
         assert_eq!(other, [3]);
     }
 
+    /// F-513: each hole or joint has its newest test piece to report on,
+    /// beside the print of the part.
+    #[test]
+    fn the_newest_test_piece_of_each_hole_asks() {
+        let mut state = plate("4 mm");
+        let old = "0".repeat(64);
+        state
+            .apply(&ChangeSet::default().add_print(1, record(&old, PrintResult::Ok, pinned())))
+            .unwrap();
+        let view = of_part(&state, "plate", &state.params().evaluate()).prints[0].clone();
+        let shows = |id: u64, test_piece: bool, features: &[&str]| PrintView {
+            id,
+            test_piece,
+            other_target: false,
+            fits: features
+                .iter()
+                .map(|feature| FitRow {
+                    feature: (*feature).into(),
+                    kind: "bearing_seat",
+                    size: None,
+                    drawn_mm: 22.0,
+                    measurable: true,
+                    sized: true,
+                    fit: None,
+                    measured_mm: None,
+                })
+                .collect(),
+            ..view.clone()
+        };
+        let mut views = [
+            shows(1, true, &["seat"]),
+            shows(2, true, &["hinge"]),
+            shows(3, false, &["seat", "hinge"]),
+            shows(4, true, &["seat"]),
+            // The seat was corrected after it, so it shows nothing any more.
+            shows(5, true, &[]),
+            PrintView {
+                other_target: true,
+                ..shows(6, true, &["hinge"])
+            },
+        ];
+        ask(&mut views);
+        let asks: Vec<u64> = views.iter().filter(|v| v.asks).map(|v| v.id).collect();
+        assert_eq!(asks, [2, 3, 4]);
+    }
+
     #[test]
     fn a_part_whose_features_do_not_resolve_has_every_record_outdated() {
         let mut state = plate("4 mm");

@@ -58,6 +58,7 @@ pub mod slicing;
 pub mod startup;
 pub mod target;
 pub mod target_change;
+pub mod test_piece;
 pub mod turn;
 pub mod window;
 pub mod workbench;
@@ -189,6 +190,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::history_read,
             commands::edit_call,
             commands::edit_preview,
+            commands::test_piece,
             commands::edit_calls,
             commands::edit_calls_preview,
             commands::fit_table_correct,

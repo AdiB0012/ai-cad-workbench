@@ -1,5 +1,5 @@
 //! `record_test_piece@1`: the user marks a test piece as printed, to report
-//! how it fits (F-513, F-904; Appendix A, 2.40).
+//! how it fits (F-513, F-904; Appendix A, 2.41).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

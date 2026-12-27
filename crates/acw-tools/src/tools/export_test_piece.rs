@@ -1,6 +1,6 @@
 //! `export_test_piece@1`: a small block round one hole, seat or joint as a
 //! 3MF for a slicer, to try its fit before the whole part is printed (F-513,
-//! F-509; Appendix A, 2.40).
+//! F-509; Appendix A, 2.41).
 //!
 //! As `export_slicer_3mf@1` it is a standard 3MF: the user picks the
 //! printer, the filament and the settings in the slicer.

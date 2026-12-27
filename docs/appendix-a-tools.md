@@ -652,9 +652,19 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 - **`GEAR_CONTACT_LOW`** warns when fewer than 1.2 pairs of teeth touch on average, since the pair would run unevenly. More teeth, or a smaller pressure angle, mend it.
 - **Refused** with `INVALID_INPUT` at the field: a feature that is no gear, a gear with itself, two pitches or two pressure angles that differ, a play larger than the teeth allow, and pinions that no gear can be. A `name` is refused when a parameter of it is the user's or another pair's, or gives a third gear its teeth. A call that would remove slots in use is refused at `pinion_teeth`.
 
+### 2.41 Test pieces
+
+A test piece is a small block cut out of a part around one hole, seat or joint, to try the fit before the whole part is printed (F-513). How large the block is, and how it is cut, is in the architecture, "Test pieces". Both tools are the user's, and `never_ai`: only who prints it can say how it fits.
+
+- **What it tries.** `part` and `feature` name a hole, a bearing's seat, a nut's pocket, a gear's bore or a side of a joint. `point` picks one place of a feature with several, and the first one is the default. A feature that shows no fit, such as an extrude, is `INVALID_INPUT` at `feature`.
+- **Both sides of a joint** go onto one plate. The other side is the one `add_joint` made with it, else a feature of the opposite end and the same size. Where several could be it, `with` picks one, and another feature is `INVALID_INPUT` at `with`. A loose pin or a bow-tie key goes with them whole.
+- **Another printer or material.** A side made for another target cannot print on the same plate. It is left out with an `OTHER_SIDE_LEFT_OUT` warning, since it needs a test piece of its own. A pin whose hole is left out has nothing to report on and is refused at `feature`.
+- **`export_test_piece`** writes the blocks beside each other as one 3MF for a slicer, named `test-<part>-<feature>-<version>-print.3mf`. The version is the hash of what lies on the plate. The answer has the settings to pick as in 2.14, `blocks` with their sizes, and `tries`, what the print is reported on. With `open` it opens the file in the user's slicer.
+- **`record_test_piece`** records that it was printed: one print record for each part with something in `tries`, as one undo step. The record says that it is a test piece, and holds the size of those features alone. `report_fit` (2.20) takes a report on them and refuses one on anything else of the part. `propose_fit_correction` then corrects the part or the fit table as after any print.
+
 ## 3. Catalogue
 
-"Full" marks the 79 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, and the ready-made parts. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, the four tools that bring files in and the four of the build plates join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 81 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, and the ready-made parts. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, the four tools that bring files in and the four of the build plates and the two of the test pieces join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -745,6 +755,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 | `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio, as export_slicer_3mf writes it (F-509). The user prints there. | F-509, section 4.8, F-800 |
 | `export_shopping_list@1` | yes | io | never_ai | Writes the shopping list as CSV or XLSX to exports/, never over a file that differs (F-706, F-209). | F-706, F-409 |
 | `export_plate@1` | yes | io | never_ai | A 3MF for a slicer in exports/ with every piece of a build plate where it lies, opened in the slicer when asked (F-511). | F-511, F-509, F-800 |
+| `export_test_piece@1` | yes | io | never_ai | A 3MF for a slicer in exports/ with a small block round one hole, seat or joint, as it prints in the part, to try the fit first (F-513). | F-513, F-509, F-800 |
 
 ### 3.7 Project and agent flow
 
@@ -768,6 +779,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 | `arrange_plates@1` | yes | propose | never_ai | Lays parts out on as few build plates as it finds, one printer and material per plate, as each part prints (F-511). | F-511, F-506, F-802 |
 | `change_plates@1` | yes | propose | never_ai | The user moves, turns or takes a piece off a build plate, or locks the plate (F-511). | F-511, F-802 |
 | `record_plate@1` | yes | propose | never_ai | The user marks a build plate as printed, with the pieces that failed (F-511). | F-511, F-903, F-900 |
+| `record_test_piece@1` | yes | propose | never_ai | The user marks a test piece as printed, to report how it fits. It is no part of the project (F-513). | F-513, F-904, F-900 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file, and the part's places in the project. | F-209 |
 
 ## 4. Open points for the owner
