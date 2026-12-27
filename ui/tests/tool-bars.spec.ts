@@ -239,6 +239,25 @@ test('Escape takes only the card that the keyboard brought, and a grey tool can 
   expect(errors).toEqual([]);
 });
 
+test('a dialog that closes gives the focus back to a tool without its card, so the next Escape is for the form', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await tool(page, 'Fillet').click();
+  await expect(form(page, 'Fillet')).toBeVisible();
+  await tool(page, 'Loft').focus();
+  await page.keyboard.press('Tab');
+  await expect(card(page)).toHaveAttribute('data-tool', 'fillet');
+  await page.keyboard.press('Control+K');
+  await expect(form(page, 'Command palette')).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(form(page, 'Command palette')).toHaveCount(0);
+  await expect(tool(page, 'Fillet')).toBeFocused();
+  await expect(card(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(form(page, 'Fillet')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('a click on a grey tool says at once what it needs, also before there is a project', async ({ page }) => {
   const { errors } = await open(page);
   await toMode(page, 'assemble');

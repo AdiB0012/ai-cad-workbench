@@ -26,6 +26,8 @@
   let shown = $state.raw<{ tool: BarTool; at: { middle: number; bottom: number }; by: 'pointer' | 'keyboard' } | null>(null);
   let bar = $state<HTMLElement>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether Tab moves the focus now. A dialog that closes gives it back to a tool too, which asks for no card. */
+  let tabbing = false;
 
   const tools = $derived(
     buttons.map(({ tool, action: id, name }) => {
@@ -78,6 +80,7 @@
   // Escape takes the card away. When the keyboard brought it, the key is for
   // the card alone; else it also does what it does without one.
   function onkeydowncapture(event: KeyboardEvent): void {
+    tabbing = event.key === 'Tab';
     if (event.key !== 'Escape' || !shown) return;
     if (shown.by === 'keyboard') {
       event.preventDefault();
@@ -89,7 +92,7 @@
   onDestroy(() => clearTimeout(timer));
 </script>
 
-<svelte:document {onkeydowncapture} />
+<svelte:document {onkeydowncapture} onkeyupcapture={() => (tabbing = false)} />
 <svelte:window onresize={hide} />
 
 <div class="row">
@@ -103,7 +106,7 @@
         aria-describedby={card?.tool === tool ? CARD : undefined}
         onpointerenter={(event) => enter(tool, event)}
         onpointerleave={leave}
-        onfocus={({ currentTarget }) => currentTarget.matches(':focus-visible') && show(tool, currentTarget, 'keyboard')}
+        onfocus={({ currentTarget }) => tabbing && show(tool, currentTarget, 'keyboard')}
         onblur={hide}
         onclick={(event) => click(tool, id, event)}
       >
