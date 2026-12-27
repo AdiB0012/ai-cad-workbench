@@ -44,8 +44,7 @@ export function registerOptimizeActions(actions: Actions, core: CoreState, view:
   actions.register({
     id: 'prep.showOptimize',
     label: () => 'optimize.button',
-    title: () => 'optimize.tabTitle',
-    palette: false,
+    title: () => 'prep.tab.optimizeTitle',
     pressed: () => view.showsOptimize,
     run: () => view.showOptimize(),
   });

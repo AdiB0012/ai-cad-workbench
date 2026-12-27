@@ -142,7 +142,7 @@
         </section>
       {/if}
 
-      <section class="card" aria-label={t('optimize.beforeAfter')}>
+      <section class="card" aria-label={t(found.previewing ? 'optimize.beforeAfter' : 'optimize.now')}>
         <h3>{t(found.previewing ? 'optimize.beforeAfter' : 'optimize.now')}</h3>
         <table>
           <thead class="sr"><tr><td></td><th scope="col">{t('optimize.before')}</th>{#if found.previewing}<th scope="col">{t('optimize.after')}</th>{/if}</tr></thead>
@@ -250,9 +250,6 @@
     display: block;
     font-weight: 500;
   }
-  .what::first-letter {
-    text-transform: uppercase;
-  }
   .best {
     margin-left: 6px;
     padding: 1px 6px;
@@ -285,6 +282,9 @@
     font-size: 12px;
     color: var(--muted);
     overflow-wrap: anywhere;
+  }
+  li::first-letter {
+    text-transform: uppercase;
   }
   table {
     width: 100%;
@@ -344,12 +344,13 @@
   /* The decision stays in sight below a long list. */
   .foot {
     position: sticky;
-    bottom: 0;
+    /* Over the panel's own padding, or the list shows below it. */
+    bottom: -12px;
     display: flex;
     gap: 8px;
-    margin-top: auto;
-    padding: 10px 0;
-    background: var(--panel);
+    margin: auto -14px -12px;
+    padding: 10px 14px 12px;
+    background: var(--well);
   }
   .foot :global(.btn) {
     flex: 1;

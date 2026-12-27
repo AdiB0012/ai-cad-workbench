@@ -725,9 +725,11 @@
   });
 
   // What the user did with the view counts from the start of whatever may
-  // show a new part: a build, a form of the tool bar, a previewed fix.
+  // show a new part: a build, a form of the tool bar, a previewed fix, an
+  // optimization from its click on.
   const buildOf = $derived(core.chat.plans.find((plan) => plan.state === 'building')?.reply ?? null);
   const previewedFix = $derived(core.fixes?.previewing ?? null);
+  const optimizing = $derived(core.optimize !== null);
   $effect.pre(() => {
     if (buildOf !== null) framing.begin();
   });
@@ -737,7 +739,7 @@
     if (menu.bar !== null) framing.begin();
   });
   $effect.pre(() => {
-    if (previewedFix !== null) framing.begin();
+    if (previewedFix !== null || optimizing) framing.begin();
   });
   $effect.pre(() => {
     // The forms of the right-click menu and of Assemble mode.
@@ -1811,12 +1813,12 @@
     {#if asking && asking.fits.length > 0 && core.selectedRefs.every((s) => s.reference === null)}
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
     {/if}
-    <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
+    <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214), and an optimization is the user's own click. -->
     {#snippet legend()}
       {#if ghosted > 0 && core.compared}
         <p class="legend beside"><span class="dash" aria-hidden="true"></span>{t('versions.legend', { name: versionName(core.compared) })}</p>
       {:else if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
-        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
+        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.optimize ? 'viewport.legendSize' : core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
       {/if}
     {/snippet}
     {#if !menu.bar}{@render legend()}{/if}

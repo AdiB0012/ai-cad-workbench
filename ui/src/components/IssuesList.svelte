@@ -645,7 +645,8 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  .part :global(li .tb:not(.btn)) {
+  .part :global(li .tb:not(.btn)),
+  .head :global(.tb) {
     padding: 4px 8px;
     color: var(--accent);
     font-weight: 500;
