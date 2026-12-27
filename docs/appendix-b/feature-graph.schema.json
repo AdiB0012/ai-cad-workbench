@@ -369,7 +369,7 @@
       ]
     },
     "cross_part_ref": {
-      "description": "Reserved in R1: accepted by the schema, refused by the R1 core (section 5.3).",
+      "description": "A hole takes the component's and the interface's form, a pin the interface's. The skeleton's is reserved: accepted by the schema, refused by the core (section 5.3).",
       "oneOf": [
         {
           "type": "object",
@@ -396,19 +396,12 @@
               "$ref": "#/$defs/id"
             },
             "item": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_.]*$"
+              "const": "hole_points"
             },
             "side": {
               "enum": [
                 "base",
                 "attached"
-              ]
-            },
-            "frame": {
-              "enum": [
-                "part",
-                "skeleton"
               ]
             }
           }
@@ -720,6 +713,19 @@
             },
             "angle": {
               "$ref": "#/$defs/quantity"
+            }
+          }
+        },
+        "outline": {
+          "description": "The outline of an interface, where it lies in the part (F-118). It is alone in its sketch.",
+          "type": "object",
+          "required": [
+            "interface"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "interface": {
+              "$ref": "#/$defs/id"
             }
           }
         }

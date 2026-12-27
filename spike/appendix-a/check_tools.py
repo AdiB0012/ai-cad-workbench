@@ -122,6 +122,12 @@ GEARS: dict[str, set[tuple[str, ...]]] = {
     "add_gear": {("bore", "diameter_mm")},
     "gear_mesh": set(),
 }
+# The tools of interfaces (F-118), with the diameters each may take: a pin's
+# own, whose hole the rules engine sizes, and that of a round outline.
+INTERFACES: dict[str, set[tuple[str, ...]]] = {
+    "set_interface": {("joint", "diameter_mm"), ("outline", "d_mm")},
+    "apply_interface": set(),
+}
 # The tool that builds a whole part from the app's own data. Its fields are
 # named there and not in the schema. The calls it makes run through the
 # registry, so a diameter for a hole whose size a fit decides is refused.
@@ -142,7 +148,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 82
+FULL_COUNT = 84
 
 
 def load() -> dict[str, Any]:
@@ -433,9 +439,10 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     properties = t["input"].get("properties", {})
     if n in WHOLE_JOINTS:
         return whole_joint(t, defs)
-    if n in GEARS:
+    allowed = (GEARS | INTERFACES).get(n)
+    if allowed is not None:
         fields = {path for path in field_paths(t["input"], defs) if FIT_FIELD.search(path[-1])}
-        return [f"{n}: takes a raw {'/'.join(path)}" for path in sorted(fields - GEARS[n])]
+        return [f"{n}: takes a raw {'/'.join(path)}" for path in sorted(fields - allowed)]
     if n in WHOLE_PARTS:
         return []
     if "kind" not in properties and "fit" in properties:

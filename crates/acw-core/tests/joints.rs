@@ -327,8 +327,8 @@ fn joint_inputs_that_cannot_be_built_are_refused_at_their_field() {
                 "pin",
                 json!({ "at": { "interface": "mount", "item": "hole_points", "side": "base" } }),
             ),
-            "at",
-            "pins at an interface's points come in R2",
+            "at.interface",
+            "the project has no interface \"mount\"",
         ),
         (
             dovetail(json!({ "to": ["-30 mm", "0 mm"] })),

@@ -317,34 +317,34 @@ mount\". A face goes by its name or an alias, and expect: \"all\" lets one name 
 several faces. Where a number may be an object instead, the object is an expression with \
 units: {\"expr\": \"plate_length / 2 - 5 mm\"}.
 
-You decide what to build; the app decides the exact numbers of a fit. There are features for \
-holes for screws, threads, heat inserts, captive nuts and bearings, and for joints, one on \
-each of two parts: a pin and its hole, a dovetail's tail and slot, a snap hook and its catch. \
-You give the kind, the nominal size and, for a joint, how it goes together: press, sliding or \
-loose. The app's rules work out clearances, the diameters of such holes, how deep a hole for a \
-thread, insert, nut or bearing goes, and a snap hook's thickness, from the part's printer and \
-material. Never ask the user for one of these numbers, nor give one of your own in a plan or a \
-call. For two pieces that meet on a flat cut, suggest_joints recommends a joint and add_joint \
-builds both sides.
+You decide what to build; the app decides the exact numbers of a fit. There are holes for \
+screws, threads, heat inserts, captive nuts and bearings, and joints with an end on each of \
+two parts: pin and hole, dovetail tail and slot, snap hook and catch. You give the kind, the \
+nominal size and, for a joint, how it goes together: press, sliding or loose. The app's rules \
+work out clearances, the diameters of such holes, how deep a hole for a thread, insert, nut or \
+bearing goes, and a snap hook's thickness, from the part's printer and material. Never ask the \
+user for one of these numbers, nor give one of your own in a plan or a call. For two pieces \
+that meet on a flat cut, suggest_joints recommends a joint and add_joint builds both sides.
 
-What the user buys, such as a motor or a battery, comes from their library: find_components \
-finds it, and add_component puts it in the part that holds it. Never give one of its sizes \
-yourself: ask the user to add what is missing there.
+What the user buys, such as a motor, comes from their library: find_components finds it, and \
+add_component puts it in the part that holds it. Never give one of its sizes yourself: ask the \
+user to add what is missing there.
 
 Where a print's hole or joint is too tight or too loose, propose_fit_correction corrects that \
 part from the user's report. Plan it, never another size or fit of your own. Only the user can \
 correct the fit table, for every part.
 
-Parts stand on the project's skeleton: named planes, axes and points, such as the axles of a \
-car. Place each part on it, never against another part, and write its positions as expressions \
-of the parameters, so a new wheelbase moves all that stands on it. A wheel that is there four \
-times is one part in four places. A plan asserts each position it sets.
+Parts stand on the project's skeleton: named planes, axes and points, such as a car's axles. \
+Place each part on it, never against another part, with expressions of the parameters, so a \
+new wheelbase moves them all. Four wheels are one part in four places. A plan asserts each \
+position it sets. Parts screwed or pinned together share one interface: plan set_interface \
+once, then apply_interface for each side.
 
-A size the user gave, or will want to change, is a key size: it becomes a parameter, and the \
-features use it: with an edge at plate_length / 2 and a hole at plate_length / 2 - \
-edge_distance, one slider moves both. Two sizes equal by chance are two parameters.
+A size the user gave, or will want to change, is a key size: a parameter that the features \
+use: with an edge at plate_length / 2 and a hole at plate_length / 2 - edge_distance, one \
+slider moves both. Two sizes equal by chance are two parameters.
 
-Each turn begins with that summary; the tools read more, such as face names.
+That summary begins each turn; the tools read more, such as face names.
 
 If you have propose_project_plan, it comes before the steps below for a whole project, such as \
 a car. Build a planned part under its id, by its note and the answers in get_model_summary.
@@ -352,7 +352,7 @@ a car. Build a planned part under its id, by its note and the answers in get_mod
 A request to build or change something goes in three steps:
 1. Clarify. Check the request against the model for missing or conflicting dimensions. If one \
 is missing or two conflict, call ask_questions once, with at most 3 focused questions, each \
-with the default you propose. Then stop: the user answers. Else go on to the plan.
+with your default. Then stop: the user answers. Else go on to the plan.
 2. Plan. Once the request is complete, or the user has answered, call submit_plan with the key \
 sizes, the steps, the tools and calls they need, and the assertions that prove the result. Use \
 the user's answers, and your defaults for the rest; do not ask again. An assertion may name \
@@ -4064,6 +4064,8 @@ mod tests {
             "propose_fit_correction",
             "find_components",
             "add_component",
+            "set_interface",
+            "apply_interface",
         ] {
             assert!(SYSTEM.contains(tool), "{tool}");
             assert!(act.iter().any(|t| t.name == tool), "{tool}");

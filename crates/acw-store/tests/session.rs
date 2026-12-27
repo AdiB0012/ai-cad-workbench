@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Plates,
-    Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source, Transactions,
+    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Interface, Placement,
+    Plates, Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source, Transactions,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -638,6 +638,69 @@ fn the_export_resolution_is_saved_read_back_and_left_out_at_the_finest() {
     assert_eq!(manifest(), untouched);
 }
 
+/// F-118: an interface is saved, read back, and kept through a crash.
+#[test]
+fn the_interfaces_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::INTERFACES);
+    let mount: Interface = serde_json::from_value(json!({
+        "on": { "skeleton": "deck" }, "at": ["wheelbase / 2", "0 mm"],
+        "holes": [{ "id": "a", "at": ["-15 mm", "10 mm"] }],
+        "joint": { "kind": "screws", "size": "M3x5.7", "into": "heat_insert" },
+        "outline": { "circle": { "d": "30 mm" } }
+    }))
+    .unwrap();
+    let edit = |change: ChangeSet, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        opened
+            .transactions
+            .edit(
+                Source::Hand,
+                "Edit",
+                change,
+                revision,
+                opened.session.journal(),
+            )
+            .unwrap();
+    };
+    {
+        let mut opened = ready(&root);
+        edit(
+            ChangeSet::default().set_parameter("track", "160 mm"),
+            &mut opened,
+        );
+        opened.session.autosave(&opened.transactions).unwrap();
+        assert!(!file.exists());
+        edit(
+            ChangeSet::default().set_interface("motor_mount", mount.clone()),
+            &mut opened,
+        );
+        // Gone without a save: the journal has it (NF-08).
+    }
+    let opened = recover(&root).restore().unwrap();
+    let state = opened.transactions.state();
+    assert_eq!(state.interface("motor_mount"), Some(&mount));
+    drop(opened);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        json!({ "schema_version": 1, "interfaces": { "motor_mount": mount } })
+    );
+    let mut opened = ready(&root);
+    let state = opened.transactions.state();
+    assert_eq!(state.interface("motor_mount"), Some(&mount));
+    edit(
+        ChangeSet::default().remove_interface("motor_mount"),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"interfaces\": {},\n  \"schema_version\": 1\n}\n"
+    );
+}
+
 /// F-700, F-709, F-704, F-103: what is known of a file the project brought
 /// in, a blueprint of it and the project's scale are saved and read back,
 /// and a crash loses none of them.
@@ -1022,6 +1085,16 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::SKELETON,
             r#"{"schema_version": 1, "elements": {"Deck": {"kind": "plane", "plane": "XY"}}}"#,
             "skeleton element \"Deck\"",
+        ),
+        (
+            layout::INTERFACES,
+            r#"{"schema_version": 1, "interfaces": {"mount": {"on": {"skeleton": "deck"}}}}"#,
+            "interface \"mount\": it needs holes, an outline or both",
+        ),
+        (
+            layout::INTERFACES,
+            r#"{"schema_version": 1, "interfaces": {"mount": {"on": {"skeleton": "deck"}, "hole": []}}}"#,
+            "hole",
         ),
         (
             layout::ASSEMBLY,

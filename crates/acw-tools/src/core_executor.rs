@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
+use acw_core::interface::taken_by;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Why, display, expr};
 use serde_json::{Map, Value, json};
 
@@ -27,6 +28,7 @@ use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::gears;
+use crate::interfaces;
 use crate::naming;
 use crate::orientation;
 use crate::parameter;
@@ -42,9 +44,8 @@ use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
 /// `ask_questions`, `submit_plan`, the two tools of the project plan and
 /// the two of the project's memory, the modeling tools of Appendix A, 3.3
-/// that have full definitions, `set_skeleton`, `place_part`, and the
-/// manufacturing tools that add a
-/// feature. The measurements of `set_feature` and
+/// that have full definitions, `set_skeleton`, `place_part`, the two of the
+/// interfaces, and the manufacturing tools that add a feature. The measurements of `set_feature` and
 /// of every tool that adds a feature, but a sketch, come from the rebuild
 /// that checks its change (`Outcome::measure_from`).
 ///
@@ -121,6 +122,9 @@ impl Executor for CoreExecutor {
             Call::SetAlias(input) => alias::set_alias(input, model),
             // The skeleton and the placed parts (F-111, F-117).
             Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
+            // What two parts share where they meet (F-118).
+            Call::SetInterface(input) => interfaces::set_interface(input, ctx, model),
+            Call::ApplyInterface(input) => interfaces::apply_interface(input, ctx, model),
             Call::PlacePart(input) => assembly::place_part(input, ctx, model),
             Call::SetClearance(input) => Ok(crate::collisions::set_clearance(input)),
             Call::CreatePart(input) => add::create_part(input, model),
@@ -264,8 +268,12 @@ fn set_parameter(
         "used_by": used_by,
     });
     // F-119: what hangs on it beside the features.
-    let (elements, places) = layout_using(&after, &changed);
-    for (field, names) in [("elements", elements), ("places", places)] {
+    let layout = layout_using(&after, &changed);
+    for (field, names) in [
+        ("elements", layout.elements),
+        ("interfaces", layout.interfaces),
+        ("places", layout.places),
+    ] {
         if !names.is_empty() {
             measure[field] = json!(names);
         }
@@ -357,9 +365,26 @@ pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Str
     found.into_iter().collect()
 }
 
-/// The elements of the skeleton, and the places by their offset or turn,
-/// whose expressions use any of `names` (F-117).
-pub fn layout_using(model: &ProjectState, names: &BTreeSet<String>) -> (Vec<String>, Vec<String>) {
+/// What of the project's layout uses any of a set of parameters in its
+/// expressions (F-117, F-118).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LayoutUses {
+    /// The elements of the skeleton.
+    pub elements: Vec<String>,
+    /// The interfaces.
+    pub interfaces: Vec<String>,
+    /// The places, by their offset or turn.
+    pub places: Vec<String>,
+}
+
+impl LayoutUses {
+    pub fn is_empty(&self) -> bool {
+        self.elements.is_empty() && self.interfaces.is_empty() && self.places.is_empty()
+    }
+}
+
+/// What of the layout uses any of `names`.
+pub fn layout_using(model: &ProjectState, names: &BTreeSet<String>) -> LayoutUses {
     let uses = |quantities: Vec<(String, &str)>| {
         quantities.iter().any(|(_, text)| {
             acw_core::expr::parse(text).is_ok_and(|e| e.names().iter().any(|n| names.contains(n)))
@@ -375,7 +400,16 @@ pub fn layout_using(model: &ProjectState, names: &BTreeSet<String>) -> (Vec<Stri
         .filter(|(_, placement)| uses(placement.quantities()))
         .map(|(id, _)| id.to_string())
         .collect();
-    (elements, places)
+    let interfaces = model
+        .interfaces()
+        .filter(|(_, interface)| uses(interface.quantities()))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    LayoutUses {
+        elements,
+        interfaces,
+        places,
+    }
 }
 
 /// Calls `f` with the text of every quantity in `value`, a feature or a
@@ -543,6 +577,13 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             }));
         }
     }
+    for (name, interface) in model.interfaces() {
+        if let Err(err) = interface.resolve(name, model, &evaluation) {
+            warnings.push(json!({
+                "code": "INTERFACE_ERROR", "interface": name, "message": err.to_string()
+            }));
+        }
+    }
     for (place, placement) in model.placements() {
         if let Err(err) = placement.mount(place, model, &evaluation) {
             warnings.push(json!({
@@ -591,6 +632,15 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         if !places.is_empty() {
             measure["places"] = json!(places);
         }
+        let interfaces: BTreeMap<&str, String> = model
+            .interfaces()
+            .map(|(name, interface)| (name, taken_by(model, name), interface))
+            .filter(|(_, taken, _)| only.is_none_or(|part| taken.iter().any(|t| t.part == part)))
+            .map(|(name, taken, interface)| (name, interfaces::interface_line(interface, &taken)))
+            .collect();
+        if !interfaces.is_empty() {
+            measure["interfaces"] = json!(interfaces);
+        }
     }
     // F-901: what is to be built, also what does not exist yet. An entry
     // whose part is not among `parts` is planned.
@@ -632,9 +682,10 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
         E::NothingToUndo | E::NothingToRedo | E::Journal { .. } => ErrorCode::Denied,
         E::Reference { .. } => ErrorCode::RefNotFound,
         E::PlacementReference {
-            fault: Fault::NoElement | Fault::NoFace,
+            fault: Fault::NoElement | Fault::NoInterface | Fault::NoFace,
             ..
-        } => ErrorCode::RefNotFound,
+        }
+        | E::Interface { gone: Some(_), .. } => ErrorCode::RefNotFound,
         E::PlacementReference {
             fault: Fault::SeveralFaces,
             ..

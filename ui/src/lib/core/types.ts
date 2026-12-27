@@ -268,6 +268,8 @@ export interface Users {
   parameters: string[];
   /** Elements of the skeleton (F-117). */
   elements: string[];
+  /** The interfaces between parts (F-118). */
+  interfaces: string[];
   /** Places of parts, by their offset or turn. */
   places: string[];
 }

@@ -33,6 +33,7 @@ pub mod filament;
 pub mod fit_feedback;
 mod gears;
 pub mod geometry;
+pub mod interfaces;
 pub mod joints;
 pub mod log;
 pub mod mass;
