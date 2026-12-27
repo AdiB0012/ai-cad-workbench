@@ -35,7 +35,7 @@ export const RESIZE_STEP = 16;
 export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** The bottom panel's tabs. The print records are Print prep's (F-903). */
-export type BottomTab = 'checks' | 'history' | 'prints' | 'shopping';
+export type BottomTab = 'checks' | 'history' | 'prints' | 'shopping' | 'versions';
 /** The tabs of the panel on the right in Print prep (F-904). */
 export type SideTab = 'assistant' | 'fit';
 /** The tabs of the panel on the right in Assemble mode (F-111). Design has the assistant alone. */
@@ -91,6 +91,13 @@ export interface Named {
   feature: string | null;
 }
 
+/** What the form of the Versions tab gives a name to (F-114): a version of the project as it is, a new variant from a version or from now, or one that is there. */
+export type Naming =
+  | { kind: 'keep' }
+  | { kind: 'start'; from: string | null }
+  | { kind: 'version'; id: string }
+  | { kind: 'variant'; id: string };
+
 /** The open form that records a print (F-903). It outlasts a change of tab or mode, so a note half written stays. */
 export interface PrintForm {
   part: string;
@@ -134,6 +141,8 @@ export class View {
   bottomTab = $state<BottomTab>('checks');
   /** What the History tab lists of the timeline; another project starts with all of it (F-213). */
   historyFilter = $state<HistoryFilter>({ part: null, by: 'all' });
+  /** The open form of the Versions tab, if any. */
+  naming = $state<Naming | null>(null);
   /** The tab Print prep shows on the right. */
   sideTab = $state<SideTab>('assistant');
   /** The tab Assemble mode shows on the right. */

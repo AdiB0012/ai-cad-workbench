@@ -39,7 +39,7 @@ export function showsStart(core: CoreState): boolean {
 /** Why another project cannot be opened with one click now: it would throw away what the assistant does, or what waits. */
 export function switchHeld(core: CoreState): MessageKey | null {
   if (core.recovery) return 'failure.recovery_waiting';
-  return chatHeld(core.chat) ?? (core.fixPreviewed ? 'failure.fix_waiting' : null);
+  return chatHeld(core.chat) ?? (core.previewed === null ? null : `failure.${core.previewed}_waiting`);
 }
 
 /**

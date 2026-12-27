@@ -14,7 +14,7 @@ import { openInSlicerText, pickSlicer } from './project-actions';
 import { isReference } from './references';
 import type { View } from './view.svelte';
 
-const waits = (core: CoreState): MessageKey | null => (core.pendingChange === null ? null : 'design.waiting');
+const waits = (core: CoreState): MessageKey | null => core.waits;
 
 /** Sends `calls` as one hand edit, so it is one undo step (F-107). What the core refuses, or found no plate for, shows on the plate's bar. */
 async function change(core: CoreState, view: View, calls: EditCall[], label: string): Promise<EditResult | null> {

@@ -12,7 +12,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Source, Transactions};
 use acw_tools::log::{to_line, to_line_from};
 use acw_tools::spec::Effect;
-use acw_tools::timeline::{Entry, Page, PlatePrint, Reach, Touched, What};
+use acw_tools::timeline::{Entry, KeptVersion, Page, PlatePrint, Reach, Touched, What};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, CoreExecutor, Event, FileActionLog, Past, Phase,
     Registry, Request, Sinks, Timeline, Unchecked,
@@ -178,7 +178,7 @@ fn after_restart(project: &Path, prints: &[PrintRecord]) -> Page {
     let open = FileActionLog::create(project, "2026-12-18T10:00:00Z");
     let mut timeline = Timeline::new(1 << 40);
     assert!(timeline.page(None).reading);
-    timeline.add_past(Past::read(project, open.path(), prints));
+    timeline.add_past(Past::read(project, open.path(), prints, Vec::new()));
     timeline.page(None)
 }
 
@@ -293,7 +293,7 @@ fn the_open_session_goes_on_while_the_past_is_read() {
     assert!(open.set("base_t", "6 mm", 2));
     let before = open.page();
     assert!(before.reading);
-    let read = Past::read(dir.path(), open.log.file.path(), &[]);
+    let read = Past::read(dir.path(), open.log.file.path(), &[], Vec::new());
     open.log.timeline.add_past(read);
     let page = open.log.timeline.page(Some(before.stamp));
     assert!(!page.whole && !page.reading);
@@ -323,7 +323,7 @@ fn what_a_crash_took_is_marked_as_lost() {
         after: 12,
     });
     assert!(open.set("rib_h", "7 mm", 6));
-    let read = Past::read(dir.path(), open.log.file.path(), &[]);
+    let read = Past::read(dir.path(), open.log.file.path(), &[], Vec::new());
     open.log.timeline.add_past(read);
     let kept = |entries: &[Entry]| {
         let told = entries.iter();
@@ -779,4 +779,56 @@ fn every_tool_that_writes_a_file_makes_an_entry() {
             "{tool}"
         );
     }
+}
+
+/// F-114: no log tells of a kept version, so its file does: one from an
+/// earlier session stands at its time, and one kept now comes last.
+#[test]
+fn a_kept_version_stands_at_its_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::start(dir.path(), "2026-12-17T10:00:00Z", 7);
+    assert!(session.set("base_t", "5 mm", 1));
+    assert!(session.set("base_t", "6 mm", 3));
+    drop(session);
+    let kept = |id: &str, at: String, name: &str| KeptVersion {
+        id: id.into(),
+        at,
+        name: name.into(),
+    };
+    let before = kept("v1", "2026-12-16T09:00:00Z".into(), "The first");
+    let between = kept("v2", at(2), "Before the change");
+    let open = FileActionLog::create(dir.path(), "2026-12-18T10:00:00Z");
+    let mut timeline = Timeline::new(1 << 40);
+    let now = kept("v3", "2026-12-18T10:00:05Z".into(), "Now");
+    timeline.kept(now);
+    timeline.add_past(Past::read(
+        dir.path(),
+        open.path(),
+        &[],
+        vec![before, between],
+    ));
+    let entries = timeline.page(None).entries;
+    let names: Vec<Option<&str>> = entries
+        .iter()
+        .map(|entry| match &entry.what {
+            What::Version { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            Some("The first"),
+            None,
+            Some("Before the change"),
+            None,
+            Some("Now")
+        ]
+    );
+    assert!(entries.windows(2).all(|two| two[0].id < two[1].id));
+    let shown = serde_json::to_value(&entries[2]).unwrap();
+    assert_eq!(shown["kind"], "version");
+    assert_eq!(shown["version"], "v2");
+    // It is no step: undo does not know it.
+    assert_eq!(entries[4].step, None);
 }

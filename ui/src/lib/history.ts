@@ -2,7 +2,7 @@
 // says, who made it and when, which entries a filter keeps, and what a
 // click on one brings up.
 import type { Actions } from './actions';
-import type { ChangeSource, HistoryEntry, PlatePrint, SelectTarget } from './core';
+import type { ChangeSource, HistoryEntry, PlatePrint, SelectTarget, VersionView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
@@ -62,8 +62,8 @@ export function printFailed(entry: HistoryEntry): boolean {
   return entry.kind === 'print' && entry.result === 'failed';
 }
 
-/** What an entry says: the step as it was called when it was made, what became of a print, or where a file went. */
-export function said(entry: HistoryEntry): string {
+/** What an entry says: the step as it was called when it was made, what became of a print, where a file went, or which of the kept `versions` it is about. */
+export function said(entry: HistoryEntry, versions: readonly VersionView[] = []): string {
   switch (entry.kind) {
     case 'change':
       return entry.label === '' ? t('history.change') : entry.label;
@@ -78,6 +78,8 @@ export function said(entry: HistoryEntry): string {
     }
     case 'test_piece':
       return t('history.testPiece');
+    case 'version':
+      return t('history.version', { name: versions.find((version) => version.id === entry.version)?.name ?? entry.name });
     case 'export':
       if (entry.tool === 'export_test_piece') return entry.slicer === null ? t('history.exportedTestPiece') : t('history.openedTestPiece', { slicer: entry.slicer });
       if (entry.tool === 'export_shopping_list') return t('history.exportedList', { format: t(entry.format === 'xlsx' ? 'shopping.xlsx' : 'shopping.csv') });
@@ -94,8 +96,12 @@ export function detail(entry: HistoryEntry): string {
   return '';
 }
 
-/** What became of a step that the model does not hold, and why; `null` for one that it holds. */
-export function fate(entry: HistoryEntry): { text: string; why: string } | null {
+/** What became of a step that the model does not hold, or of a version that is gone, and why; `null` for one that is there. */
+export function fate(entry: HistoryEntry, versions: readonly VersionView[] = []): { text: string; why: string } | null {
+  if (entry.kind === 'version') {
+    const there = versions.some((version) => version.id === entry.version);
+    return there ? null : { text: t('history.versionDeleted'), why: t('history.versionDeletedTitle') };
+  }
   if (entry.lost) return { text: t('history.lost'), why: t('history.lostTitle') };
   if (entry.undone === null) return null;
   return { text: t('history.undone'), why: t('history.undoneTitle', { when: moment(entry.undone) }) };
@@ -147,11 +153,15 @@ export function chatOf(core: CoreState, entry: HistoryEntry): string | null {
 }
 
 /**
- * Brings up what `entry` was about: selects what it changed, with the view on
+ * Brings up what `entry` was about: shows the kept versions; or selects what it changed, with the view on
  * the part when it is one, or shows the parameter it set; and opens the
  * conversation it came from (D-11).
  */
 export async function goToEntry(core: CoreState, view: View, actions: Actions, entry: HistoryEntry): Promise<void> {
+  if (entry.kind === 'version') {
+    actions.run('checks.showVersions');
+    return;
+  }
   const target = changedBy(entry, new Set(core.parts.map((part) => part.id)));
   const parameter = entry.parameters.find((name) => core.parameters.some((p) => p.name === name));
   if (target !== null && 'changed' in target) {
