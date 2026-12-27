@@ -95,6 +95,11 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// An interface is not allowed (F-118).
+    BadInterface {
+        name: String,
+        reason: String,
+    },
     /// The air asked for between the placed parts is no length above zero
     /// (F-112).
     BadClearance,
@@ -178,6 +183,18 @@ pub enum Error {
         /// The same as data, for the window to word (NF-19).
         why: Option<Box<Why>>,
     },
+    /// An interface does not resolve as written: `field` names the input,
+    /// such as `holes[1].at[0]` (F-118).
+    Interface {
+        name: String,
+        field: String,
+        message: String,
+        /// The element of the skeleton it lies on, when that is not there:
+        /// `REF_NOT_FOUND`.
+        gone: Option<String>,
+        /// The same as data, for the window to word (NF-19).
+        why: Option<Box<Why>>,
+    },
     /// A placement does not resolve as written: `field` names the input,
     /// such as `offset[1]` (F-111).
     Placement {
@@ -204,6 +221,8 @@ pub enum Error {
 pub enum Fault {
     /// The skeleton has no such element: `REF_NOT_FOUND`.
     NoElement,
+    /// The project has no such interface: `REF_NOT_FOUND`.
+    NoInterface,
     /// The part has no such face: `REF_NOT_FOUND`.
     NoFace,
     /// The name stands for several faces: `REF_AMBIGUOUS`.
@@ -215,6 +234,7 @@ impl Fault {
     pub fn field(self) -> &'static str {
         match self {
             Self::NoElement => "on.skeleton",
+            Self::NoInterface => "on.interface",
             Self::NoFace | Self::SeveralFaces => "anchor.face",
         }
     }
@@ -264,6 +284,7 @@ impl fmt::Display for Error {
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
             Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
+            Self::BadInterface { name, reason } => write!(f, "interface {name:?}: {reason}"),
             Self::BadClearance => {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
@@ -316,6 +337,12 @@ impl fmt::Display for Error {
                 message,
                 ..
             } => write!(f, "skeleton element {name:?}, {field}: {message}"),
+            Self::Interface {
+                name,
+                field,
+                message,
+                ..
+            } => write!(f, "interface {name:?}, {field}: {message}"),
             Self::Placement {
                 id,
                 part,

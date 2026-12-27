@@ -71,6 +71,7 @@ impl Why {
         Some(match err {
             Error::Feature { why, .. }
             | Error::Skeleton { why, .. }
+            | Error::Interface { why, .. }
             | Error::Placement { why, .. } => return why.as_deref().cloned(),
             Error::Parse { .. } => Self::NotReadable,
             Error::UnknownName { name } => Self::NoParameter { name: name.clone() },

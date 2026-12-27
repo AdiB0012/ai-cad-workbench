@@ -420,6 +420,9 @@ impl<'a> Graph<'a> {
         match at {
             HoleAt::Points(points) => counted(points.len()),
             HoleAt::Sketch { sketch } => self.drawn(sketch),
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
+                counted(self.state.interface(&on.interface)?.holes.len())
+            }
             HoleAt::CrossPart(_) => None,
         }
     }

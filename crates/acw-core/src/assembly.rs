@@ -3,9 +3,10 @@
 //!
 //! A placement holds one part by an anchor of its own, its origin, one of
 //! its axes or one of its named faces, on one element of the skeleton. It
-//! never names another part, so parts meet through the skeleton alone
-//! (architecture rule 9). A part may have several placements: one wheel
-//! stands at each corner of the car.
+//! or on an interface that lies on it (F-118). It never names another part,
+//! so parts meet through the skeleton and the interfaces alone (architecture
+//! rule 9). A part may have several placements: one wheel stands at each
+//! corner of the car.
 //!
 //! **A placement is no part of the part.** It is never in a `rebuild_part`
 //! request, so moving a part keeps its version and its print records
@@ -23,6 +24,10 @@
 //! 3. The anchor's point goes to the element's point, then `offset` moves
 //!    the part along the project's X, Y and Z.
 //!
+//! On an interface the part goes through the same steps in the interface's
+//! own space, whose X and Y are the axes in its plane, as if it lay level at
+//! the origin. Then the two go where the interface lies.
+//!
 //! The point of a plane, and of a face or an axis of the part, is the one
 //! nearest the origin: a face that only grows moves nothing.
 
@@ -30,9 +35,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Fault};
-use crate::graph::{BaseAxis, Quantity};
+use crate::graph::{BaseAxis, BasePlane, Quantity};
 use crate::params::Evaluation;
-use crate::skeleton::{Frame, FrameKind, Point3, along, point_fields};
+use crate::skeleton::{Frame, FrameKind, Point3, along, axes, point_fields};
 use crate::state::ProjectState;
 use crate::units::Dimension;
 use crate::why::Why;
@@ -71,12 +76,52 @@ pub struct FaceAnchor {
     pub face: String,
 }
 
-/// What the part stands on: an element of the skeleton, by name, in the
-/// form Appendix B, section 5.3 gives a cross-part reference.
+/// What the part stands on, by name, in the form Appendix B, section 5.3
+/// gives a cross-part reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum On {
+    /// An element of the skeleton (F-117).
+    Skeleton(OnSkeleton),
+    /// An interface (F-118).
+    Interface(OnInterface),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct On {
+pub struct OnSkeleton {
     pub skeleton: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnInterface {
+    pub interface: String,
+}
+
+impl On {
+    /// The element of the skeleton the part stands on itself.
+    pub fn skeleton(&self) -> Option<&str> {
+        match self {
+            Self::Skeleton(on) => Some(&on.skeleton),
+            Self::Interface(_) => None,
+        }
+    }
+
+    pub fn interface(&self) -> Option<&str> {
+        match self {
+            Self::Skeleton(_) => None,
+            Self::Interface(on) => Some(&on.interface),
+        }
+    }
+
+    /// The name of what the part stands on, whichever it is.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Skeleton(on) => &on.skeleton,
+            Self::Interface(on) => &on.interface,
+        }
+    }
 }
 
 /// One place a part stands at.
@@ -88,7 +133,8 @@ pub struct Placement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
     pub on: On,
-    /// How far it is moved from there, along the project's X, Y and Z.
+    /// How far it is moved from there, along the project's X, Y and Z, or
+    /// along the axes of the interface it stands on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<Point3>,
     /// Angles about the project's X, then Y, then Z.
@@ -171,18 +217,44 @@ impl Placement {
                 format!("there is no part {:?}", self.part),
             ));
         }
-        let name = &self.on.skeleton;
-        let on = state
-            .skeleton_element(name)
-            .ok_or_else(|| Error::PlacementReference {
-                id: id.to_string(),
-                part: self.part.clone(),
-                reference: name.clone(),
-                fault: Fault::NoElement,
-                message: "the skeleton has no such element".into(),
-            })?
-            .resolve(name, values)
-            .map_err(|err| wrong("on.skeleton".into(), err.to_string()))?;
+        let gone = |name: &str, fault, message: &str| Error::PlacementReference {
+            id: id.to_string(),
+            part: self.part.clone(),
+            reference: name.to_string(),
+            fault,
+            message: message.into(),
+        };
+        let (base, on) = match &self.on {
+            On::Skeleton(OnSkeleton { skeleton: name }) => {
+                let on = state
+                    .skeleton_element(name)
+                    .ok_or_else(|| {
+                        gone(name, Fault::NoElement, "the skeleton has no such element")
+                    })?
+                    .resolve(name, values)
+                    .map_err(|err| wrong("on.skeleton".into(), err.to_string()))?;
+                (Pose::AS_MODELED, on)
+            }
+            On::Interface(OnInterface { interface: name }) => {
+                let interface = state
+                    .interface(name)
+                    .ok_or_else(|| {
+                        gone(
+                            name,
+                            Fault::NoInterface,
+                            "the project has no such interface",
+                        )
+                    })?
+                    .resolve(name, state, values)
+                    .map_err(|err| wrong("on.interface".into(), err.to_string()))?;
+                let level = Frame {
+                    kind: FrameKind::Plane,
+                    point: [0.0; 3],
+                    direction: Some(along(BaseAxis::Z)),
+                };
+                (interface.pose, level)
+            }
+        };
         if self.flip && (self.anchor.is_none() || on.direction.is_none()) {
             return Err(wrong(
                 "flip".into(),
@@ -202,6 +274,7 @@ impl Placement {
             Ok(out)
         };
         Ok(Mount {
+            base,
             on,
             flip: self.flip,
             turn_deg: numbers("turn", &self.turn, Dimension::ANGLE)?,
@@ -328,6 +401,9 @@ fn near(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
 /// A placement as numbers, but for the face that holds the part.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mount {
+    /// Where the interface lies that the part stands on: the rest is in the
+    /// interface's own space. A part on the skeleton itself has the project's.
+    pub base: Pose,
     pub on: Frame,
     pub flip: bool,
     pub turn_deg: [f64; 3],
@@ -370,6 +446,34 @@ impl Pose {
         Self {
             rotation: product(&turn, &self.rotation).map(|row| row.map(|c| c + 0.0)),
             move_mm: times(&turn, self.move_mm).map(|c| c + 0.0),
+        }
+    }
+
+    /// The space of a base plane whose frame has its origin at `origin`
+    /// (Appendix B, 4.2): X and Y are the axes in the plane, and Z is the way
+    /// it faces.
+    pub(crate) fn on_plane(plane: BasePlane, origin: [f64; 3]) -> Self {
+        let axes = axes(plane);
+        Self {
+            rotation: std::array::from_fn(|i| std::array::from_fn(|j| axes[j][i])),
+            move_mm: origin,
+        }
+    }
+
+    /// This place, `by` further along the project's axes.
+    pub(crate) fn moved(&self, by: [f64; 3]) -> Self {
+        Self {
+            rotation: self.rotation,
+            move_mm: std::array::from_fn(|i| self.move_mm[i] + by[i]),
+        }
+    }
+
+    /// Where something stands that stands at `inner` in a space that itself
+    /// stands here.
+    pub fn then(&self, inner: &Self) -> Self {
+        Self {
+            rotation: product(&self.rotation, &inner.rotation).map(|row| row.map(|c| c + 0.0)),
+            move_mm: self.apply(inner.move_mm),
         }
     }
 
@@ -422,9 +526,15 @@ impl Pose {
 }
 
 impl Mount {
-    /// Where the part stands when `anchor`, in the part's own space, holds
-    /// it here: the three steps of the module's text.
+    /// Where the part stands in the project when `anchor`, in the part's own
+    /// space, holds it here.
     pub fn pose(&self, anchor: &Frame) -> Pose {
+        self.base.then(&self.on_its_base(anchor))
+    }
+
+    /// The same in the space of the interface the part stands on: the three
+    /// steps of the module's text.
+    pub(crate) fn on_its_base(&self, anchor: &Frame) -> Pose {
         let mut rotation = Pose::AS_MODELED.rotation;
         if let (Some(from), Some(to)) = (anchor.direction, self.on.direction) {
             // Two planes face each other; anything else goes the same way.
