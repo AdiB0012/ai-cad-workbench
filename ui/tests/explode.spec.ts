@@ -62,16 +62,13 @@ async function clickWheel(page: Page, place: string) {
   await clickAt(page, [(min[0]! + max[0]!) / 2, min[1]!, (min[2]! + max[2]!) / 2]);
 }
 
-test('the tool bar has the six buttons of the mockup, and those to come say why they are grey', async ({ page }) => {
+test('the tool bar has the six buttons of the mockup, and the one to come says why it is grey', async ({ page }) => {
   const { errors, outside } = await openCar(page);
   await expect(bar(page).getByRole('button')).toHaveText(['Place', 'Joint', 'Interface', 'Skeleton', 'Interference', 'Explode']);
-  for (const [name, why] of [
-    ['Joint', 'Joints that move, such as an axle in its bearings, cannot be set up yet.'],
-    ['Interface', 'Interfaces, which say how two parts meet, cannot be set up yet.'],
-  ] as const) {
-    await expect(tool(page, name)).toBeDisabled();
-    await expect(tool(page, name)).toHaveAttribute('title', why);
-  }
+  await expect(tool(page, 'Joint')).toBeDisabled();
+  await expect(tool(page, 'Joint')).toHaveAttribute('title', 'Joints that move, such as an axle in its bearings, cannot be set up yet.');
+  await tool(page, 'Interface').click();
+  await expect(project(page).getByRole('group', { name: 'New interface' })).toContainText('Add a plane first');
   await tool(page, 'Place').click();
   await expect(project(page).getByRole('group', { name: 'New place' })).toBeVisible();
   await tool(page, 'Skeleton').click();

@@ -114,12 +114,11 @@ function isPlace(kind: FieldKind): boolean {
 }
 
 /**
- * Tools whose schema alone makes no right form. `place_part` without `on`
+ * A tool whose schema alone makes no right form: `place_part` without `on`
  * takes the part out of its place, and no short form asks for a place on
- * the skeleton. `apply_interface` asks for an interface by its name, which
- * the menu does not know.
+ * the skeleton.
  */
-const NOT_BY_SCHEMA = ['place_part', 'apply_interface'];
+const NOT_BY_SCHEMA = ['place_part'];
 
 /**
  * The fields of the tool bar's form in the order people think of them, where
@@ -284,6 +283,7 @@ const ORDER = [
   'add_alignment_pin',
   'add_snap_fit',
   'add_joint',
+  'apply_interface',
   'add_standard_part',
   'add_component',
   'add_text',
@@ -370,9 +370,9 @@ export function movedFrom(form: ToolForm, values: Values, part: PartView | undef
   return face !== undefined && face !== form.value ? face : null;
 }
 
-/** The type of the feature `tool` adds, such as `fillet`. */
+/** What the feature `tool` adds is called by, such as `fillet`. */
 function typeOf(tool: MenuTool): string {
-  return tool.name.replace(/^add_/, '');
+  return tool.name.replace(/^(?:add|apply)_/, '');
 }
 
 /** The feature's type with the lowest number no feature of the part uses, such as `fillet_1`. */

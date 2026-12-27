@@ -43,14 +43,14 @@ describe('the layout parameters (F-119)', () => {
       parameter('wheelbase', '3 * base'),
     ];
     const wheel = place('wheel_fl', 'wheel', { on: { skeleton: 'axle' }, offset_mm: [0, { expr: 'track / 2' }, 0] });
-    expect(layoutParameters(parameters, [AXLE], [wheel]).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
-    expect(layoutParameters(parameters, [], [])).toEqual([]);
+    expect(layoutParameters({ parameters, skeleton: [AXLE], interfaces: [], places: [wheel] }).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
+    expect(layoutParameters({ parameters, skeleton: [], interfaces: [], places: [] })).toEqual([]);
   });
 
   it('end with parameters that name each other', () => {
     const parameters = [parameter('a', 'b'), parameter('b', 'a')];
     const point = element('p', 'point', { point_mm: [{ expr: 'a' }, 0, 0] });
-    expect(layoutParameters(parameters, [point], []).map((p) => p.name)).toEqual(['a', 'b']);
+    expect(layoutParameters({ parameters, skeleton: [point], interfaces: [], places: [] }).map((p) => p.name)).toEqual(['a', 'b']);
   });
 });
 

@@ -83,7 +83,8 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     return [];
   }
   const target = targetOf(selection, core.meshes);
-  const forms = formsFor(core.tools, target);
+  // A face can take a side of an interface only once the project has one (F-118).
+  const forms = formsFor(core.interfaces.length > 0 ? core.tools : core.tools.filter(({ name }) => name !== 'apply_interface'), target);
   const entries: Entry[] = forms.map((form) => ({
     group: 'tools',
     action: {

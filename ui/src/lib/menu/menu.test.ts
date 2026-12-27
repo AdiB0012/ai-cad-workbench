@@ -191,7 +191,7 @@ describe('the menu for a selection', () => {
   it('offers the tools that take every selected thing', () => {
     expect(names(edge('base.end', 'base.side[a]'))).toEqual(['add_fillet', 'add_chamfer', 'add_revolve']);
     expect(names(edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]'))).toEqual(['add_fillet', 'add_chamfer']);
-    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_text', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
+    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'apply_interface', 'add_standard_part', 'add_component', 'add_text', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
     expect(names(face('base.end'), face('base.side[a]'))).toEqual(['add_shell']);
     // A sketch needs entities, and a dovetail two points, which a short form cannot ask for.
     expect(names(face('base.end'))).not.toContain('add_sketch');
@@ -380,6 +380,8 @@ describe('a tool form', () => {
       text: 'L',
       height_mm: '5',
       component: SERVO,
+      interface: 'motor_mount',
+      side: 'base',
     };
     for (const selection of [[edge('base.end', 'base.side[a]')], [face('base.end')]]) {
       for (const form of formsFor(TOOLS, target(...selection))) {

@@ -1,6 +1,7 @@
-//! The project's skeleton and where its parts stand, as the window's
-//! Assemble mode shows them (F-111, F-117, F-119; architecture, "Skeleton
-//! and placed parts").
+//! The project's skeleton, the interfaces between its parts and where the
+//! parts stand, as the window's Assemble mode shows them (F-111, F-117,
+//! F-118, F-119; architecture, "Skeleton and placed parts" and "Interfaces
+//! between parts").
 //!
 //! The core works every number out. The window gets each element as a point
 //! and a direction, and each place as a pose to draw the part's own mesh
@@ -10,10 +11,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::assembly::Pose;
+use acw_core::interface::{Interface, Taken, taken_by};
 use acw_core::skeleton::{Frame, FrameKind};
 use acw_core::{Evaluation, ProjectState};
 use acw_tools::Placed;
 use acw_tools::assembly::{element_input, place_input};
+use acw_tools::interfaces::interface_input;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -34,6 +37,31 @@ pub struct ElementView {
     pub error: Option<String>,
     /// Why it is there (F-207).
     pub intent: Option<IntentView>,
+}
+
+/// One interface between parts (F-118).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceView {
+    pub name: String,
+    /// Its values as `set_interface@1` takes them, without the name: the
+    /// form starts from them.
+    pub input: Map<String, Value>,
+    /// Where each of its holes lies in the project, once its values evaluate.
+    pub holes: Vec<HoleAt>,
+    /// What the parts make of it: each feature that takes a side of it or
+    /// draws its outline.
+    pub taken: Vec<Taken>,
+    /// Why it lies nowhere.
+    pub error: Option<String>,
+    /// Why it is there (F-207).
+    pub intent: Option<IntentView>,
+}
+
+/// One hole of an interface, in the project's space.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HoleAt {
+    pub id: String,
+    pub at_mm: [f64; 3],
 }
 
 /// One place a part stands at (F-111).
@@ -124,6 +152,38 @@ pub fn skeleton(state: &ProjectState, values: &Evaluation) -> Vec<ElementView> {
         .collect()
 }
 
+/// The interfaces slice: each interface of `state`, by name.
+pub fn interfaces(state: &ProjectState, values: &Evaluation) -> Vec<InterfaceView> {
+    state
+        .interfaces()
+        .map(|(name, interface)| {
+            let laid = interface.resolve(name, state, values);
+            let error = laid.as_ref().err().map(ToString::to_string);
+            let holes = laid.map_or_else(
+                |_| Vec::new(),
+                |laid| {
+                    let at = |[x, y]: [f64; 2]| laid.pose.apply([x, y, 0.0]);
+                    let holes = laid.holes.iter();
+                    holes
+                        .map(|(id, point)| HoleAt {
+                            id: id.clone(),
+                            at_mm: at(*point),
+                        })
+                        .collect()
+                },
+            );
+            InterfaceView {
+                name: name.to_string(),
+                input: interface_input(interface),
+                holes,
+                taken: taken_by(state, name),
+                error,
+                intent: intent_of(state, &format!("interface.{name}")),
+            }
+        })
+        .collect()
+}
+
 /// The places slice: each place of `state`, by name.
 pub fn places(state: &ProjectState, stood: &[Stood]) -> Vec<PlaceView> {
     stood
@@ -153,6 +213,16 @@ pub struct ElementChange {
     /// Where it was and where it is then.
     pub before: Option<Frame>,
     pub after: Option<Frame>,
+}
+
+/// An interface a waiting change adds, removes or alters (F-205).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InterfaceChange {
+    pub name: String,
+    pub change: Change,
+    /// Each value written otherwise than before, as `set_interface@1` takes
+    /// it, and each hole as `holes.<id>`.
+    pub fields: Vec<FieldChange>,
 }
 
 /// A place a waiting change adds, removes, alters or moves (F-119, F-205).
@@ -197,6 +267,40 @@ pub fn element_changes(committed: &ProjectState, staged: &ProjectState) -> Vec<E
                 fields,
                 before: before.and_then(|e| e.frame),
                 after: after.and_then(|e| e.frame),
+            })
+        })
+        .collect()
+}
+
+/// The interfaces that differ between the two models, by name.
+pub fn interface_changes(committed: &ProjectState, staged: &ProjectState) -> Vec<InterfaceChange> {
+    // Its holes by their ids, so that one that moves is one field.
+    let input = |interface: &Interface| {
+        let mut input = interface_input(interface);
+        if let Some(Value::Array(holes)) = input.remove("holes") {
+            let by_id = holes.into_iter().filter_map(|mut hole| {
+                let at = hole.get_mut("at_mm").map(Value::take)?;
+                Some((hole["id"].as_str()?.to_string(), at))
+            });
+            input.insert("holes".into(), Value::Object(by_id.collect()));
+        }
+        input
+    };
+    let (was, now) = (committed.interfaces(), staged.interfaces());
+    let names: BTreeSet<&str> = was.chain(now).map(|(name, _)| name).collect();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let (change, fields) = match (committed.interface(name), staged.interface(name)) {
+                (Some(a), Some(b)) if a == b => return None,
+                (Some(a), Some(b)) => (Change::Changed, differing(&input(a), &input(b))),
+                (None, _) => (Change::Added, Vec::new()),
+                (_, None) => (Change::Removed, Vec::new()),
+            };
+            Some(InterfaceChange {
+                name: name.to_string(),
+                change,
+                fields,
             })
         })
         .collect()
@@ -323,6 +427,71 @@ mod tests {
         assert_eq!(places.len(), 1);
         assert!(places[0].moves && places[0].fields.is_empty());
         assert!(place_changes(&committed, &staged, &at(215.0), &at(215.0)).is_empty());
+    }
+
+    /// An interface says where each of its holes is in the project and who
+    /// takes a side of it. A hole that moves is one field of a change, by
+    /// its id, and a new wheelbase alters no field of the interface.
+    #[test]
+    fn an_interface_shows_its_holes_and_a_moved_one_is_one_field() {
+        let entry = |x: &str| -> Interface {
+            serde_json::from_value(json!({
+                "on": { "skeleton": "ground" }, "at": ["wheelbase / 2", "0 mm"], "turn": "90 deg",
+                "holes": [{ "id": "a", "at": [x, "0 mm"] }, { "id": "b", "at": ["15 mm", "0 mm"] }],
+                "joint": { "kind": "screws", "size": "M3", "into": "tapped" }
+            }))
+            .unwrap()
+        };
+        let mount = json!({ "part": "mount", "features": [
+            { "id": "threads", "type": "hole", "on": { "face": "base.start" },
+              "at": { "interface": "seat", "item": "hole_points", "side": "attached" },
+              "kind": "tapped", "size": "M3" }
+        ] });
+        let mut committed = car();
+        committed
+            .apply(
+                &ChangeSet::default()
+                    .set_interface("seat", entry("-15 mm"))
+                    .set_part("mount", mount),
+            )
+            .unwrap();
+        let shown = interfaces(&committed, &committed.params().evaluate());
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            shown[0].input["at_mm"][0],
+            json!({ "expr": "wheelbase / 2" })
+        );
+        let a = &shown[0].holes[0];
+        assert_eq!(a.id, "a");
+        for (is, should) in a.at_mm.iter().zip([215.0, -15.0, 0.0]) {
+            assert!((is - should).abs() < 1e-9, "{:?}", a.at_mm);
+        }
+        assert_eq!(
+            json!(shown[0].taken),
+            json!([{ "part": "mount", "feature": "threads", "side": "attached" }])
+        );
+        assert_eq!(shown[0].error, None);
+
+        let mut staged = committed.clone();
+        staged
+            .apply(&ChangeSet::default().set_interface("seat", entry("-12 mm")))
+            .unwrap();
+        let changes = interface_changes(&committed, &staged);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].change, Change::Changed);
+        let fields: Vec<&str> = changes[0].fields.iter().map(|f| f.field.as_str()).collect();
+        assert_eq!(fields, ["holes.a"]);
+
+        let mut staged = committed.clone();
+        staged
+            .apply(&ChangeSet::default().set_parameter("wheelbase", "460 mm"))
+            .unwrap();
+        assert!(interface_changes(&committed, &staged).is_empty());
+        let mut gone = committed.clone();
+        gone.apply(&ChangeSet::default().remove_parameter("wheelbase"))
+            .unwrap();
+        let shown = interfaces(&gone, &gone.params().evaluate());
+        assert!(shown[0].holes.is_empty() && shown[0].error.is_some());
     }
 
     /// A place that was broken stands again once a change mends its part or

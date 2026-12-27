@@ -20,6 +20,7 @@ const EMPTY: Slices = {
   analysis: noAnalysis(),
   shopping: noShopping(),
   skeleton: [],
+  interfaces: [],
   places: [],
   collisions: NO_COLLISIONS,
   assembly_order: NO_ORDER,

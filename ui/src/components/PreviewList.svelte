@@ -1,15 +1,40 @@
 <script lang="ts">
   // The preview of a build's change (F-205): what it alters, each value
   // before and after, as the core compared the staged model with the saved
-  // one. The viewport draws the change as a ghost meanwhile. Names come
-  // from the model and show as text, never as HTML (F-810).
+  // one, and which other parts change with it (F-118). The viewport draws the
+  // change as a ghost meanwhile. Names come from the model and show as text,
+  // never as HTML (F-810).
   import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { previewRows } from '../lib/preview';
+  import { partName } from '../lib/names.svelte';
+  import { alsoAffected, previewRows } from '../lib/preview';
+  import type { View } from '../lib/view.svelte';
+  import ActionButton from './ActionButton.svelte';
 
+  const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
+  const view = getContext<View>('view');
   const rows = $derived(core.pendingChange ? previewRows(core.pendingChange, t, core.slicing.parts) : []);
+  const also = $derived(core.pendingChange && alsoAffected(core.pendingChange));
+
+  $effect.pre(() =>
+    actions.register({
+      id: 'preview.assemble',
+      label: () => 'preview.assemble',
+      title: () => 'preview.assembleTitle',
+      palette: false,
+      run: () => {
+        if (!also) return;
+        view.mode = 'assemble';
+        // The card with the decision stays in sight beside the parts.
+        view.showAssistant();
+        view.setHidden(also.parts, false);
+        view.frame(also.parts[0]!, null);
+      },
+    }),
+  );
 </script>
 
 {#if core.pendingChange}
@@ -36,6 +61,17 @@
       </dl>
     {:else}
       <p class="empty">{t('preview.none')}</p>
+    {/if}
+    {#if also}
+      <div class="also">
+        <span class="dot" aria-hidden="true"></span>
+        <p>
+          <strong>{t('preview.also', { parts: also.parts.map((part) => partName(part)).join(', ') })}</strong>
+          {#if !also.moved}{t('preview.alsoShapeOnly')}{:else if also.reshaped.length > 0}{t('preview.alsoReshaped', { parts: also.reshaped.map((part) => partName(part)).join(', ') })}{/if}
+          {#if also.moved}{t('preview.alsoMoved', { parts: also.moved })}{/if}
+          {#if view.mode !== 'assemble'}<ActionButton id="preview.assemble" variant="text" />{/if}
+        </p>
+      </div>
     {/if}
   </section>
 {/if}
@@ -109,6 +145,34 @@
     margin-left: 6px;
     font-size: 12px;
     color: var(--muted);
+  }
+  /* A band under the values, as the mockup draws it. */
+  .also {
+    display: flex;
+    gap: 8px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--divider);
+    background: var(--warn-soft);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .also p {
+    margin: 0;
+  }
+  .also strong {
+    font-weight: 600;
+  }
+  .also :global(.tb) {
+    padding: 0;
+    color: var(--accent);
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-top: 5px;
+    border-radius: 50%;
+    background: var(--warn);
   }
   .sr {
     position: absolute;
