@@ -1069,6 +1069,32 @@ fn rules_only_rust_can_check() {
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c", "axis": "X", "max_mm": 3, "feature": "h"}]}),
             "assertions[0].feature",
         ),
+        // Where a part stands (ACW-186): along an axis, within a range.
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "position", "part": "c", "place": "front", "min_mm": 3}]}),
+            "assertions[0].axis",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "position", "part": "c", "place": "front", "axis": "X"}]}),
+            "assertions[0]",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "position", "place": "front", "axis": "X", "min_mm": 3}]}),
+            "assertions[0].part",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "position", "part": "c", "axis": "X", "min_mm": 3, "ref": "f.end"}]}),
+            "assertions[0].ref",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c", "place": "front", "axis": "X", "min_mm": 3}]}),
+            "assertions[0].place",
+        ),
         (
             "submit_plan@1",
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "checks_pass", "part": "c", "min_mm": 3}]}),

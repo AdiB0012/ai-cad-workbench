@@ -1,6 +1,7 @@
 # Parts placed against a skeleton (F-111, F-117), and the first half of
-# AC-19: a new wheelbase moves the wheels. No plan assertion covers a place,
-# so only the hidden checks see where a part stands.
+# AC-19: a new wheelbase moves the wheels. A plan can assert where a part
+# stands (`position`). The hidden checks also see a part that no assertion
+# names.
 id = "car-on-its-wheels"
 group = "assembly"
 title = "Put a car together, then change its wheelbase"

@@ -27,6 +27,7 @@ pub enum AssertionKind {
     Hole,
     Clearance,
     AxisDistance,
+    Position,
     ChecksPass,
     FitsTarget,
     NoCollisions,
@@ -39,6 +40,7 @@ impl AssertionKind {
             Self::Hole => "hole",
             Self::Clearance => "clearance",
             Self::AxisDistance => "axis_distance",
+            Self::Position => "position",
             Self::ChecksPass => "checks_pass",
             Self::FitsTarget => "fits_target",
             Self::NoCollisions => "no_collisions",
@@ -71,41 +73,42 @@ pub struct Assertion {
     // Unique in the plan.
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
+    /// position: likewise the middle of its box in the project, at `place`.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
     /// of `hole_kind` and `size` where given. Only a plain hole takes
-    /// min_mm and max_mm, for its diameter: the app sizes every other.
-    /// clearance: the shortest distance from the face `ref` to the face
-    /// `to`, at least min_mm, at most max_mm where given, but no max_mm to
-    /// the wall or floor of a hole the app sizes. axis_distance: as
-    /// measure does, from the middle of the hole whose wall is `ref`.
-    /// fits_target: the part fits its printer. checks_pass: every print
-    /// check of the part passes. A warning fails it, so leave it out where
-    /// an overhang is meant, such as a snap hook's barb.
+    /// min_mm and max_mm, its diameter: the app sizes the others.
+    /// clearance: the shortest distance from face `ref` to face `to`, at
+    /// least min_mm; no max_mm to the wall or floor of a hole the app
+    /// sizes. axis_distance: as measure does, from the middle of the
+    /// hole whose wall is `ref`.
+    /// fits_target: the part fits its printer. checks_pass: no print
+    /// check fails or warns, so leave it out where an overhang is meant,
+    /// such as a snap hook's barb.
     /// no_collisions: no placed part, or not `part`, overlaps another, or
     /// comes nearer than min_mm.
     pub kind: AssertionKind,
     // The part it is about. Only no_collisions does without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    // size: the axis of the part's box.
+    // size: the axis of the part's box. position: the project's axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
-    /// hole: what makes the holes: add_hole, an add_extrude that cuts
-    /// circles, add_pin or add_alignment_pin with `end` hole.
+    /// hole: the add_hole, the add_extrude that cuts circles, or the
+    /// add_pin or add_alignment_pin with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
-    /// hole: one hole, by the id of its point or its circle.
+    /// hole: the one at this point or circle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
-    /// clearance: the face to measure from, by its name or alias. An extrude
+    /// clearance: the face it is from, by name or alias. An extrude
     /// `base` has `base.start` on its sketch's plane, `base.end` at its far
     /// end and `base.side[e]` for each line, arc or circle `e`. A rect or
     /// slot `e` has `base.side[e.south]`, east, north and west, its length
     /// running east, and `e.south_east` at a round corner; a polygon `e.s1`,
-    /// `e.s2` and so on. A pocket is an extrude: its floor is its `.end`, or
+    /// `e.s2`, ... A pocket is an extrude: its floor is its `.end`, or
     /// `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at
-    /// its point `a`, and the floor `bolt[a].floor`, `bolt[a].seat` of a
-    /// bearing seat or `bolt[a].nut` of a captive nut; a through hole none.
+    /// its point `a` and, unless it goes through, the floor `bolt[a].floor`,
+    /// a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     // clearance: the face to measure to.
@@ -114,11 +117,14 @@ pub struct Assertion {
     /// The part `to` is of, when another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part: Option<Id>,
+    // position: the place's name, as in place_part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
-    /// hole: as in add_hole. The hole of a pin has none, and no size.
+    /// hole: as in add_hole. A pin's hole has none, and no size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_kind: Option<HoleKind>,
     /// hole: as in add_hole, such as M3 or 608.
@@ -136,6 +142,7 @@ impl Assertion {
             ("ref", self.reference.is_some()),
             ("to", self.to.is_some()),
             ("to_part", self.to_part.is_some()),
+            ("place", self.place.is_some()),
             ("min_mm", self.min_mm.is_some()),
             ("max_mm", self.max_mm.is_some()),
             ("hole_kind", self.hole_kind.is_some()),
@@ -235,6 +242,22 @@ impl Assertion {
                     ));
                 }
                 &["ref", "to", "to_part", "min_mm", "max_mm"]
+            }
+            AssertionKind::Position => {
+                if self.axis.is_none() {
+                    return Err((
+                        "axis",
+                        "a position assertion names the axis of the project it measures along"
+                            .into(),
+                    ));
+                }
+                if !bound {
+                    return Err((
+                        "",
+                        "a position assertion needs min_mm, max_mm or both".into(),
+                    ));
+                }
+                &["place", "axis", "min_mm", "max_mm"]
             }
             AssertionKind::NoCollisions => {
                 if self
@@ -378,8 +401,8 @@ impl JsonSchema for BuildTool {
 pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Text<0, 500>>,
-    /// The key sizes, such as plate_length at 60 mm. Never a size the app's
-    /// rules decide.
+    // Never a size the app's rules decide: the instructions say so.
+    /// The key sizes, such as plate_length at 60 mm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
