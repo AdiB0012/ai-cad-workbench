@@ -289,19 +289,24 @@ impl TableCorrection {
         self.corrects.len() > 1 && self.leaves.is_empty()
     }
 
+    /// Until the steel pin is tried, the hole shrink rests on the room the
+    /// printed peg moves in ([`crate::fit::StandIn::PegRoom`]), so it
+    /// follows a sliding clearance the print corrected. `default` is the
+    /// default table of the printer and material.
+    pub fn estimate_hole_shrink(&mut self, default: &FitTable) {
+        let was = self.table.hole_shrink_mm;
+        self.table.estimate_hole_shrink(default);
+        // The last in the table's order.
+        if self.table.hole_shrink_mm != was {
+            self.values.push(FitValue::HoleShrink);
+        }
+    }
+
     fn leave(&mut self, wrong: &[&Reported], why: String) {
         let left = wrong.iter().map(|r| (r.feature.clone(), why.clone()));
         self.leaves.extend(left);
     }
 }
-
-/// The table's values, in its order.
-const ORDER: [FitValue; 4] = [
-    FitValue::Press,
-    FitValue::Sliding,
-    FitValue::Loose,
-    FitValue::HoleShrink,
-];
 
 /// A value of the table the reports move, and the features it is moved for.
 struct Move<'a> {
@@ -313,7 +318,9 @@ struct Move<'a> {
 impl Move<'_> {
     fn applied(&self, table: &FitTable) -> FitTable {
         let mut moved = table.clone();
-        *slot(&mut moved, self.value) = self.next;
+        *self.value.slot(&mut moved) = self.next;
+        // The user's own print shows the value now (F-904).
+        moved.not_measured.remove(&self.value);
         moved
     }
 }
@@ -352,7 +359,7 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
         }
     }
     let mut moves: Vec<Move<'_>> = Vec::new();
-    for value in ORDER {
+    for value in FitValue::ALL {
         let on: Vec<&Reported> = reports
             .iter()
             .filter(|r| r.basis.value == value && r.basis.from_table && !r.own)
@@ -427,7 +434,7 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
         );
     }
     out.values
-        .sort_by_key(|value| ORDER.iter().position(|v| v == value));
+        .sort_by_key(|value| FitValue::ALL.iter().position(|v| v == value));
     if out.values.is_empty() {
         let why: Vec<String> = out
             .leaves
@@ -471,15 +478,6 @@ fn in_table(value: FitValue, at_mm: f64, per_side_mm: f64) -> f64 {
     }
 }
 
-fn slot(table: &mut FitTable, value: FitValue) -> &mut f64 {
-    match value {
-        FitValue::Press => &mut table.press_mm,
-        FitValue::Sliding => &mut table.sliding_mm,
-        FitValue::Loose => &mut table.loose_mm,
-        FitValue::HoleShrink => &mut table.hole_shrink_mm,
-    }
-}
-
 impl FitTable {
     /// The table as one corrected feature reads it: `value` gives a
     /// feature of size `at_mm` exactly `per_side_mm`. Only that feature is
@@ -487,7 +485,8 @@ impl FitTable {
     /// it is never kept.
     pub fn with_value(&self, value: FitValue, at_mm: f64, per_side_mm: f64) -> Self {
         let mut table = self.clone();
-        *slot(&mut table, value) = in_table(value, at_mm, per_side_mm);
+        *value.slot(&mut table) = in_table(value, at_mm, per_side_mm);
+        table.not_measured.remove(&value);
         table
     }
 }

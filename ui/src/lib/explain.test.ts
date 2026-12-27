@@ -59,7 +59,19 @@ describe("the window's words for the core's answers", () => {
     expect(fitFrom({ fit_source: 'corrected:bambu-lab-p1s/pla' })).toBe('Default, corrected from your prints');
     expect(fitFrom({ fit_source: 'calibrated:bambu-lab-p1s/pla', calibrated: true })).toBe('Your calibration');
     expect(fitFrom({ fit_source: 'fit_report:bambu-lab-p1s/pla', calibrated: true, corrected: true })).toBe('Corrected from your print of this feature alone');
+    expect(fitFrom({ fit_source: 'estimated:bambu-lab-p1s/pla', calibrated: false })).toBe('Your calibration, which has not measured every value yet');
     expect(fitFrom({})).toBeNull();
+  });
+
+  it('says what stands in for a value the coupon has not measured', () => {
+    const row = { value: 'hole_shrink', table_mm: 0.05, per_side_mm: 0.054, at_mm: 4 };
+    expect(fitLine({ ...row, not_measured: 'peg_room' })).toBe(
+      'Hole shrink: 0.054 mm per side at 4.00 mm, from 0.05 mm in the table. ' +
+        'Not measured yet: a hole shrinks by no more than the room your printed peg moves in',
+    );
+    expect(fitLine({ value: 'press', table_mm: 0.025, per_side_mm: 0.025, not_measured: 'between_holes' })).toBe(
+      'Press fit: 0.025 mm per side. No hole of your coupon showed this fit, so it lies between the two holes beside it',
+    );
   });
 
   it("says how a snap fit's arm gets its thickness", () => {

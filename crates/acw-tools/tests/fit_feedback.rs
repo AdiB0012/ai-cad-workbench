@@ -13,7 +13,8 @@ use acw_core::rebuild::{Build, part_build, part_version};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::Catalog;
-use acw_rules::fit::FitTable;
+use acw_rules::fit::{FitTable, StandIn};
+use acw_rules::hole::FitValue;
 use acw_tools::fit_feedback::{self, correction};
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, Geometry, LibraryExecutor,
@@ -503,6 +504,43 @@ fn the_fit_table_stays_where_it_cannot_take_the_correction() {
     let measure = propose(&mut path);
     let why = measure["no_fit_table"].as_str().unwrap();
     assert!(why.contains("the library holds another fit table"), "{why}");
+}
+
+/// ACW-230: before the steel pin was tried, the hole shrink is the room the
+/// peg moves in. A print that corrects that room corrects the insert's hole
+/// with it, and the answer lists both.
+#[test]
+fn an_estimated_hole_shrink_follows_the_corrected_clearance() {
+    let mut peg_only = default_table("pla");
+    peg_only.calibration = acw_rules::fit::Calibration::Calibrated;
+    (peg_only.sliding_mm, peg_only.hole_shrink_mm) = (0.1, 0.1);
+    peg_only.press_mm = 0.05;
+    peg_only.not_measured = [(FitValue::HoleShrink, StandIn::PegRoom)].into();
+    let (mut path, shared) = project(library(vec![peg_only.clone()]));
+    let print = printed(&mut path, "mount");
+    let tight = json!([{ "feature": "hinge", "fit": "too_tight" }]);
+    report(&mut path, print, tight);
+    let ask = json!({ "part": "mount" });
+    let measure = ok(&mut path, "propose_fit_correction", ask.clone()).measure;
+    let table = &measure["fit_table"];
+    assert_eq!(
+        table["values"],
+        json!([{ "value": "sliding", "was_mm": 0.1, "now_mm": 0.15 },
+               { "value": "hole_shrink", "was_mm": 0.1, "now_mm": 0.15 }])
+    );
+    let sizes = table["sizes"].as_array().unwrap();
+    let moved = |feature: &str| sizes.iter().any(|s| s["feature"] == feature);
+    assert!(moved("hinge") && moved("inserts"), "{sizes:?}");
+    undo(&mut path);
+
+    // A library that measured less than the project has nothing to move to.
+    let mut pin_only = peg_only;
+    let clearances = [FitValue::Press, FitValue::Sliding, FitValue::Loose];
+    pin_only.not_measured = clearances.map(|v| (v, StandIn::Default)).into();
+    *shared.write().unwrap() = library(vec![pin_only]);
+    let measure = ok(&mut path, "propose_fit_correction", ask).measure;
+    let why = measure["no_fit_table"].as_str().unwrap();
+    assert!(why.contains("has measured less"), "{why}");
 }
 
 /// The corrected table reaches the project as a calibration does: the

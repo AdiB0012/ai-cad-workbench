@@ -106,6 +106,7 @@ import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
 import { mockChanged, MockHistory, type MockPast } from './mock-history';
 import { mockExplain, mockWorked } from './mock-explain';
+import { mockSizes } from './mock-sizes';
 import { mockBought, mockGist } from './mock-gist';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
@@ -2533,7 +2534,7 @@ export function createMockCore(
   let comparing = 0;
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
-    return mockCalibrate(printers.view().printers, printer, material, report);
+    return mockCalibrate(printers.view().printers, printer, material, report, calibrated.get(`${printer} ${material}`));
   }
   /** What the user set by hand, by adapter and model, as the settings keep it. */
   const setByHand: Record<ModelProvider, Record<string, CapabilityValues>> = {
@@ -4365,7 +4366,7 @@ export function createMockCore(
             parameters: state.parameters,
             points: (part) => pointsOf(part, model, defaultOf),
             table: (part) => tableOf(part.made_for, model.pins ?? {}, defaultOf),
-            fitSource: (part) => fitSource(part.made_for!.target!, model.pins?.[part.made_for!.name], fitLibrary()),
+            fitSource: (part, uses) => fitSource(part.made_for!.target!, model.pins?.[part.made_for!.name], fitLibrary(), uses),
             step: (wanted) => timeline.newest(wanted),
           }),
         );
@@ -4381,6 +4382,14 @@ export function createMockCore(
         });
       }
       return Promise.resolve(mockMeasure(input, boxes, state.places));
+    },
+    model_sizes: ({ part, reference }) => {
+      const [own, shown] = [state.parts.find((p) => p.id === part), state.meshes.find((m) => m.part === part)];
+      if (!own || !shown) return Promise.resolve([]);
+      const faces = shown.bodies.flatMap((body) => body.faces.flat());
+      const { defaultOf } = editContext();
+      const points = pointsOf(own, modelNow(), defaultOf);
+      return Promise.resolve(mockSizes(own, reference, faces, state.parameters, (feature) => mockWorked(feature, points)));
     },
     export_show: ({ file }) => {
       if (!state.project) return fail('no_project', 'no project is open');

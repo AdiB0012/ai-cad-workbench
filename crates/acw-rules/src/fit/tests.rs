@@ -10,6 +10,7 @@ fn table() -> FitTable {
         sliding_mm: 0.25,
         loose_mm: 0.40,
         hole_shrink_mm: 0.186,
+        not_measured: BTreeMap::new(),
     }
 }
 
@@ -321,14 +322,70 @@ fn a_file_must_name_the_printer_it_belongs_to() {
 
 // --- Calibration ----------------------------------------------------------
 
+/// The default table of the PLA the reports below were printed in.
+fn pla() -> FitTable {
+    default_table("bambu-lab-p1s", "pla").unwrap().unwrap()
+}
+
+/// The table `report` gives on a P1S with PLA, whose earlier results are
+/// `kept`.
+fn calibrate_pla(report: &CouponReport, kept: Option<&FitTable>) -> Result<FitTable, Error> {
+    calibrate("bambu-lab-p1s", "pla", &COUPON, report, &pla(), kept)
+}
+
+/// Why `report` is refused: the reason the window words, and the message.
+fn refused(report: &CouponReport) -> (Refusal, String) {
+    let err = calibrate_pla(report, None).unwrap_err();
+    let text = err.to_string();
+    match err {
+        Error::Calibration { refusal, .. } => (refusal, text),
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A report like the ACW-16 template's, read from a printer that fits
 /// press at 0.10, sliding at 0.20 and loose at 0.30 mm, with a steel pin
 /// sliding at 0.15 mm.
 fn report() -> CouponReport {
     CouponReport {
-        peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-        steel: vec![NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose, Loose],
+        peg: Some(vec![
+            NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+        ]),
+        steel: Some(vec![
+            NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose, Loose,
+        ]),
     }
+}
+
+/// A report with the peg's row alone: `tighter` first, and `Loose` from
+/// there on.
+fn peg(tighter: &[StepFit]) -> CouponReport {
+    CouponReport {
+        peg: Some(row(tighter)),
+        steel: None,
+    }
+}
+
+fn steel(tighter: &[StepFit]) -> CouponReport {
+    CouponReport {
+        peg: None,
+        steel: Some(row(tighter)),
+    }
+}
+
+fn row(tighter: &[StepFit]) -> Vec<StepFit> {
+    let mut row = tighter.to_vec();
+    row.resize(COUPON.steps_mm.len(), Loose);
+    row
+}
+
+/// The four values of a table, in its order.
+fn values(t: &FitTable) -> [f64; 4] {
+    FitValue::ALL.map(|value| value.mm(t))
+}
+
+fn noted<const N: usize>(notes: [(FitValue, StandIn); N]) -> BTreeMap<FitValue, StandIn> {
+    BTreeMap::from(notes)
 }
 
 #[test]
@@ -347,7 +404,7 @@ fn the_coupon_has_the_r0_steps_around_a_6_mm_peg() {
 
 #[test]
 fn a_report_gives_the_smallest_step_of_each_fit() {
-    let t = calibrate("bambu-lab-p1s", "pla", &COUPON, &report()).unwrap();
+    let t = calibrate_pla(&report(), None).unwrap();
     assert_eq!(t.calibration, Calibration::Calibrated);
     assert_eq!(
         (t.printer.as_str(), t.material.as_str()),
@@ -357,50 +414,232 @@ fn a_report_gives_the_smallest_step_of_each_fit() {
     assert_eq!(t.sliding_mm, 0.20);
     assert_eq!(t.loose_mm, 0.30);
     assert_eq!(t.hole_shrink_mm, 0.15);
+    assert_eq!(t.not_measured, noted([]));
+    assert!(FitValue::ALL.into_iter().all(|value| t.knows(value)));
 }
 
 #[test]
 fn the_first_and_last_steps_can_be_the_answer() {
     let r = CouponReport {
-        peg: vec![
-            Press, Press, Sliding, Sliding, Sliding, Sliding, Sliding, Loose,
-        ],
-        steel: vec![Sliding; 8],
+        peg: Some(row(&[
+            Press, Press, Sliding, Sliding, Sliding, Sliding, Sliding,
+        ])),
+        steel: Some(vec![Sliding; 8]),
     };
-    let t = calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap();
+    let t = calibrate_pla(&r, None).unwrap();
     assert_eq!(t.press_mm, 0.0);
     assert_eq!(t.sliding_mm, 0.10);
     assert_eq!(t.loose_mm, 0.40);
     assert_eq!(t.hole_shrink_mm, 0.0);
 }
 
+// The coupon of 2026-12-26 on a P1S in PLA: the peg does not go into hole
+// 00, not even with force, fits hole 05 and wobbles from hole 10 on. There
+// was no steel pin (ACW-230).
+
 #[test]
-fn a_row_with_the_wrong_number_of_fits_is_refused() {
+fn a_peg_that_slides_right_after_a_hole_it_does_not_enter_gives_a_table() {
+    let t = calibrate_pla(&peg(&[NoFit, Sliding]), None).unwrap();
+    assert!(t.is_calibrated());
+    assert_eq!(values(&t), [0.025, 0.05, 0.10, 0.05]);
+    assert_eq!(
+        t.not_measured,
+        noted([
+            (FitValue::Press, StandIn::BetweenHoles),
+            (FitValue::HoleShrink, StandIn::PegRoom),
+        ])
+    );
+}
+
+#[test]
+fn a_peg_that_wobbles_right_after_the_hole_that_holds_it_gives_a_table() {
+    let t = calibrate_pla(&peg(&[NoFit, Press]), None).unwrap();
+    assert_eq!(values(&t), [0.05, 0.075, 0.10, 0.075]);
+    assert_eq!(
+        t.not_measured,
+        noted([
+            (FitValue::Sliding, StandIn::BetweenHoles),
+            (FitValue::HoleShrink, StandIn::PegRoom),
+        ])
+    );
+}
+
+#[test]
+fn fits_no_hole_shows_share_the_way_between_its_neighbours() {
+    // Both of them are missing between hole 00 and hole 05.
+    let t = calibrate_pla(&peg(&[NoFit]), None).unwrap();
+    assert_eq!(values(&t)[..3], [0.017, 0.033, 0.05]);
+    // The last two holes are 0.10 mm apart.
+    let wide = [NoFit, NoFit, NoFit, NoFit, NoFit, Press, Press];
+    let t = calibrate_pla(&peg(&wide), None).unwrap();
+    assert_eq!(values(&t)[..3], [0.25, 0.35, 0.40]);
+    // The steel pin holds in hole 10 and rattles in hole 15.
+    let t = calibrate_pla(&steel(&[NoFit, NoFit, Press]), None).unwrap();
+    assert_eq!(t.hole_shrink_mm, 0.125);
+    assert_eq!(
+        t.not_measured.get(&FitValue::HoleShrink),
+        Some(&StandIn::BetweenHoles)
+    );
+}
+
+#[test]
+fn the_steel_pin_can_follow_later() {
+    let first = calibrate_pla(&peg(&[NoFit, Sliding]), None).unwrap();
+    let pin = steel(&[NoFit, Sliding, Sliding]);
+    let t = calibrate_pla(&pin, Some(&first)).unwrap();
+    assert_eq!(values(&t), [0.025, 0.05, 0.10, 0.05]);
+    assert_eq!(
+        t.not_measured,
+        noted([(FitValue::Press, StandIn::BetweenHoles)])
+    );
+    // The peg's row again keeps what the pin measured.
+    let t = calibrate_pla(&peg(&[NoFit, Press, Press, Sliding]), Some(&t)).unwrap();
+    assert_eq!(values(&t), [0.05, 0.15, 0.20, 0.05]);
+    assert_eq!(t.not_measured, noted([]));
+}
+
+#[test]
+fn the_steel_pin_can_come_first() {
+    let t = calibrate_pla(&steel(&[NoFit, NoFit, Sliding]), None).unwrap();
+    let d = pla();
+    assert_eq!(values(&t), [d.press_mm, d.sliding_mm, d.loose_mm, 0.10]);
+    assert_eq!(
+        t.not_measured,
+        noted([
+            (FitValue::Press, StandIn::Default),
+            (FitValue::Sliding, StandIn::Default),
+            (FitValue::Loose, StandIn::Default),
+        ])
+    );
+    let t = calibrate_pla(&peg(&[NoFit, Press, Sliding]), Some(&t)).unwrap();
+    assert_eq!(values(&t), [0.05, 0.10, 0.15, 0.10]);
+    assert_eq!(t.not_measured, noted([]));
+}
+
+#[test]
+fn a_hole_shrinks_by_no_more_than_the_room_the_peg_moves_in() {
+    let shrink = |report| {
+        let t = calibrate_pla(&report, None).unwrap();
+        (t.hole_shrink_mm, t.not_measured[&FitValue::HoleShrink])
+    };
+    // The default, 0.186 mm, would close the hole the peg moves in.
+    let tight = [NoFit, NoFit, Press, Sliding];
+    assert_eq!(shrink(peg(&tight)), (0.15, StandIn::PegRoom));
+    let wide = [NoFit, NoFit, NoFit, Press, Sliding];
+    assert_eq!(shrink(peg(&wide)), (pla().hole_shrink_mm, StandIn::Default));
+    // A second report starts from the default again, not from the first.
+    let first = calibrate_pla(&peg(&[NoFit, Sliding]), None).unwrap();
+    let t = calibrate_pla(&peg(&wide), Some(&first)).unwrap();
+    assert_eq!(t.hole_shrink_mm, pla().hole_shrink_mm);
+}
+
+#[test]
+fn a_value_corrected_from_a_print_counts_as_known() {
+    // The user's prints moved the hole shrink of the default (F-904).
+    let corrected = FitTable {
+        calibration: Calibration::Corrected,
+        hole_shrink_mm: 0.236,
+        ..pla()
+    };
+    let t = calibrate_pla(&peg(&[NoFit, Sliding]), Some(&corrected)).unwrap();
+    assert_eq!(values(&t), [0.025, 0.05, 0.10, 0.236]);
+    assert!(t.knows(FitValue::HoleShrink));
+}
+
+#[test]
+fn a_table_knows_what_the_user_s_print_decides() {
+    let t = calibrate_pla(&peg(&[NoFit, Sliding]), None).unwrap();
+    assert!(t.knows(FitValue::Press) && t.knows(FitValue::Sliding));
+    assert!(!t.knows(FitValue::HoleShrink));
+    assert_eq!(t.fit_source(), "calibrated:bambu-lab-p1s/pla");
+    assert_eq!(
+        t.fit_source_of(&[FitValue::Press]),
+        "calibrated:bambu-lab-p1s/pla"
+    );
+    assert_eq!(
+        t.fit_source_of(&[FitValue::Press, FitValue::HoleShrink]),
+        "estimated:bambu-lab-p1s/pla"
+    );
+    let d = pla();
+    assert!(FitValue::ALL.into_iter().all(|value| !d.knows(value)));
+    assert_eq!(
+        d.fit_source_of(&[FitValue::HoleShrink]),
+        "default:bambu-lab-p1s/pla"
+    );
+}
+
+#[test]
+fn what_was_not_measured_round_trips_through_both_files() {
+    let t = calibrate_pla(&peg(&[NoFit, Sliding]), None).unwrap();
+    let text = t.to_toml().unwrap();
+    assert!(text.contains("[not_measured]"), "{text}");
+    assert!(text.contains("press = \"between_holes\""), "{text}");
+    assert!(text.contains("hole_shrink = \"peg_room\""), "{text}");
+    assert_eq!(
+        FitTable::kept_from_toml("bambu-lab-p1s", "pla", &text).unwrap(),
+        t
+    );
+    let json = serde_json::to_string(&t).unwrap();
+    assert_eq!(serde_json::from_str::<FitTable>(&json).unwrap(), t);
+    // A full calibration reads and writes as before.
+    let full = calibrate_pla(&report(), None).unwrap();
+    assert!(!full.to_toml().unwrap().contains("not_measured"));
+}
+
+#[test]
+fn a_table_that_notes_the_wrong_values_is_refused() {
+    let with = |calibration, not_measured| {
+        let table = FitTable {
+            calibration,
+            not_measured,
+            ..table()
+        };
+        message(table.validate().unwrap_err())
+    };
+    let one = noted([(FitValue::Press, StandIn::Default)]);
+    let m = with(Calibration::Uncalibrated, one);
+    assert!(m.contains("only a calibrated table"), "{m}");
+    let all = FitValue::ALL.map(|value| (value, StandIn::Default));
+    let m = with(Calibration::Calibrated, noted(all));
+    assert!(m.contains("at least one value"), "{m}");
+    let peg = noted([(FitValue::Press, StandIn::PegRoom)]);
+    let m = with(Calibration::Calibrated, peg);
+    assert!(m.contains("the room the peg needs"), "{m}");
+}
+
+#[test]
+fn a_report_without_a_full_row_is_refused() {
+    let (why, m) = refused(&CouponReport::default());
+    assert_eq!(why, Refusal::Incomplete);
+    assert!(m.contains("neither the printed peg's row"), "{m}");
     let mut r = report();
-    r.peg.pop();
-    let m = message(calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap_err());
+    r.peg.as_mut().unwrap().pop();
+    let (why, m) = refused(&r);
+    assert_eq!(why, Refusal::Incomplete);
     assert!(
         m.contains("the peg row has 7 fits, and the coupon has 8 holes"),
         "{m}"
     );
     let mut r = report();
-    r.steel.push(Loose);
-    let m = message(calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap_err());
+    r.steel.as_mut().unwrap().push(Loose);
+    let (_, m) = refused(&r);
     assert!(m.contains("the steel row has 9 fits"), "{m}");
 }
 
 #[test]
 fn a_fit_that_gets_tighter_at_a_larger_step_is_refused() {
     let mut r = report();
-    r.peg[5] = Press;
-    let m = message(calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap_err());
+    r.peg.as_mut().unwrap()[5] = Press;
+    let (why, m) = refused(&r);
+    assert_eq!(why, Refusal::Order);
     assert!(
         m.contains("the peg row is tighter at 0.25 mm (press) than at 0.2 mm (sliding)"),
         "{m}"
     );
     let mut r = report();
-    r.steel[1] = Sliding;
-    let m = message(calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap_err());
+    r.steel.as_mut().unwrap()[1] = Sliding;
+    let (why, m) = refused(&r);
+    assert_eq!(why, Refusal::Order);
     assert!(
         m.contains("the steel row is tighter at 0.1 mm (press)"),
         "{m}"
@@ -408,61 +647,45 @@ fn a_fit_that_gets_tighter_at_a_larger_step_is_refused() {
 }
 
 #[test]
-fn a_report_that_leaves_out_a_peg_fit_is_refused() {
-    for (missing, peg) in [
+fn a_fit_beyond_the_coupon_is_refused() {
+    let all = |fit| Some(vec![fit; COUPON.steps_mm.len()]);
+    let only_peg = |peg| CouponReport { peg, steel: None };
+    let only_steel = |steel| CouponReport { peg: None, steel };
+    for (report, why, says) in [
+        (peg(&[]), Refusal::PegTooLoose, "a press fit"),
+        (peg(&[Sliding]), Refusal::PegTooLoose, "a press fit"),
+        (only_peg(all(NoFit)), Refusal::PegTooTight, "a press fit"),
+        (only_peg(all(Press)), Refusal::PegTooTight, "a sliding fit"),
         (
-            "press",
-            vec![NoFit, NoFit, Sliding, Sliding, Sliding, Loose, Loose, Loose],
-        ),
-        (
-            "sliding",
-            vec![NoFit, Press, Press, Press, Loose, Loose, Loose, Loose],
-        ),
-        (
-            "loose",
-            vec![
+            only_peg(Some(vec![
                 NoFit, Press, Press, Sliding, Sliding, Sliding, Sliding, Sliding,
-            ],
+            ])),
+            Refusal::PegTooTight,
+            "a loose fit",
+        ),
+        (steel(&[]), Refusal::PinTooLoose, "a sliding fit"),
+        (
+            only_steel(all(Press)),
+            Refusal::PinTooTight,
+            "a sliding fit",
         ),
     ] {
-        let r = CouponReport {
-            peg,
-            steel: report().steel,
-        };
-        let m = message(calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap_err());
-        assert!(
-            m.contains(&format!("no hole gave the printed peg a {missing} fit")),
-            "{m}"
-        );
+        let (refusal, m) = refused(&report);
+        assert_eq!(refusal, why, "{m}");
+        assert!(m.contains(says), "{m}");
+        assert!(m.contains("outside the coupon's steps"), "{m}");
     }
-}
-
-#[test]
-fn a_report_without_a_sliding_steel_pin_is_refused() {
-    let r = CouponReport {
-        peg: report().peg,
-        steel: vec![NoFit, NoFit, Press, Press, Loose, Loose, Loose, Loose],
-    };
-    let m = message(calibrate("bambu-lab-p1s", "pla", &COUPON, &r).unwrap_err());
-    assert!(
-        m.contains("no hole gave the steel pin a sliding fit"),
-        "{m}"
-    );
 }
 
 #[test]
 fn a_calibration_error_names_the_table() {
-    let mut r = report();
-    r.peg.clear();
-    match calibrate("bambu-lab-p1s", "petg", &COUPON, &r).unwrap_err() {
-        Error::Calibration { table, .. } => assert_eq!(table, "bambu-lab-p1s petg"),
-        other => panic!("{other:?}"),
-    }
+    let (_, m) = refused(&CouponReport::default());
+    assert!(m.starts_with("calibration of bambu-lab-p1s pla:"), "{m}");
 }
 
 #[test]
 fn a_calibrated_table_keeps_the_table_rules() {
-    let err = calibrate("Bambu P1S", "pla", &COUPON, &report()).unwrap_err();
+    let err = calibrate("Bambu P1S", "pla", &COUPON, &report(), &pla(), None).unwrap_err();
     assert!(message(err).contains("lowercase words"));
 }
 
@@ -474,6 +697,11 @@ fn a_report_reads_from_json() {
     )
     .unwrap();
     assert_eq!(r, report());
+    let r: CouponReport = serde_json::from_str(
+        r#"{ "peg": ["no_fit", "sliding", "loose", "loose", "loose", "loose", "loose", "loose"] }"#,
+    )
+    .unwrap();
+    assert_eq!(r, peg(&[NoFit, Sliding]));
 }
 
 #[test]
@@ -493,6 +721,7 @@ fn a_hole_shrinks_less_the_larger_it_is() {
         sliding_mm: 0.15,
         loose_mm: 0.30,
         hole_shrink_mm: 0.10,
+        not_measured: BTreeMap::new(),
     };
     assert!((table.hole_shrink_at_mm(6.0) - 0.10).abs() < 1e-12);
     assert!((table.hole_shrink_at_mm(22.0) - 0.10 * 0.088 / 0.18615).abs() < 1e-12);

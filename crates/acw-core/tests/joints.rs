@@ -158,7 +158,7 @@ fn a_pins_hole_grows_by_the_fit_from_the_table() {
     let fit = &build.fits[0];
     assert_eq!((fit.feature.as_str(), fit.target.as_str()), ("j", TARGET));
     assert_eq!(fit.fit_source, "default:bambu-lab-p1s/pla");
-    assert!(!fit.calibrated);
+    assert!(!fit.is_calibrated());
     assert_eq!(fit.size.uses(), [FitValue::Sliding]);
     let FitSize::Pin(size) = &fit.size else {
         panic!("not a pin: {:?}", fit.size)
@@ -171,7 +171,7 @@ fn a_pins_hole_grows_by_the_fit_from_the_table() {
     table.sliding_mm = 0.15;
     let calibrated = built(pin("pin", json!({})), Some(&table));
     assert_eq!(request(&calibrated)["diameter_mm"], json!(4.3));
-    assert!(calibrated.fits[0].calibrated);
+    assert!(calibrated.fits[0].is_calibrated());
     assert_ne!(request(&build)["hash"], request(&calibrated)["hash"]);
 
     let press = built(pin("pin", json!({ "fit": "press" })), Some(&pla_default()));

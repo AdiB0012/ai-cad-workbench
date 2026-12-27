@@ -25,7 +25,7 @@ use acw_rules::fit::FitTable;
 
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
-use crate::target::{imported_printer, in_use, pinned};
+use crate::target::{imported_printer, in_use, pinned, source_of};
 use crate::tools::apply_calibration::{
     ApplyCalibrationInput, CalibrationMeasure, MovedTarget, SizeMeasure,
 };
@@ -146,7 +146,7 @@ pub fn apply_calibration(
     let mut moving = movable(model, catalog);
     if let Some(named) = &input.targets {
         if let Some(name) = named.iter().find(|n| moving.iter().all(|m| m.name != **n)) {
-            return Err(stays(model, name));
+            return Err(stays(model, name, catalog));
         }
         moving.retain(|m| named.contains(&m.name));
     }
@@ -171,8 +171,8 @@ pub fn apply_calibration(
         .map(|m| MovedTarget {
             target: m.name.clone(),
             made_for: m.target.made_for(),
-            was: m.target.fit_table.fit_source(),
-            fit_source: m.table.fit_source(),
+            was: source_of(model, &m.name, &m.target.fit_table),
+            fit_source: source_of(&moved.after, &m.name, m.table),
         })
         .collect();
     let mut outcome = Outcome::measured(&CalibrationMeasure {
@@ -188,7 +188,7 @@ pub fn apply_calibration(
 }
 
 /// Why the target a call named does not move.
-fn stays(model: &ProjectState, name: &str) -> ToolError {
+fn stays(model: &ProjectState, name: &str, catalog: &Catalog) -> ToolError {
     let refuse = |message: String| ToolError::invalid("targets", message);
     if model.target(name).is_none() {
         return refuse(no_target(model, name));
@@ -202,8 +202,14 @@ fn stays(model: &ProjectState, name: &str) -> ToolError {
         Err(err) => refuse(format!("{err}; set_target sets it again")),
         Ok(target) => {
             let source = target.fit_table.fit_source();
+            let kept = catalog.calibration_for(&target);
             let why = if target.fit_table.is_calibrated() {
-                format!("no other calibration than the one it pins ({source})")
+                match kept.filter(|kept| **kept != target.fit_table) {
+                    Some(_) => format!(
+                        "only a fit table that has measured less than the one it pins ({source})"
+                    ),
+                    None => format!("no other calibration than the one it pins ({source})"),
+                }
             } else {
                 format!(
                     "no calibration for its printer and material ({source}): calibrate them \
@@ -251,24 +257,29 @@ fn nothing_moves(model: &ProjectState) -> ToolError {
 }
 
 /// `FIT_UNCALIBRATED` for each part that still takes numbers from a
-/// default table after the move, at its first such feature (F-501), as
-/// every fit-critical tool warns. It says what the part waits for.
+/// default table after the move, or a value the calibration has not
+/// measured, at its first such feature (F-501), as every fit-critical tool
+/// warns. It says what the part waits for.
 fn still_uncalibrated(after: &ProjectState, catalog: &Catalog) -> Vec<Warning> {
     let ready = movable(after, catalog);
     fits::uses(after)
         .into_iter()
         .filter_map(|(part, uses)| {
-            let fit = uses.into_iter().find(|f| !f.calibrated)?;
+            let fit = uses.into_iter().find(|f| !f.is_calibrated())?;
             let why = if ready.iter().any(|m| m.name == fit.target) {
                 "the library has a calibration for it, but the call did not name it"
             } else if pinned(after, &fit.target).is_err() {
                 "it breaks a rule, so set_target has to set it again first"
+            } else if fit.on_calibration {
+                "trying that piece of the coupon gives it (Settings, Printers and calibration)"
             } else {
                 "the library has no calibration for its printer and material yet"
             };
             let message = format!(
-                "{} takes its numbers from the default table of target {:?}: {why} (F-501)",
-                fit.feature, fit.target
+                "{} takes its numbers from target {:?}, {}: {why} (F-501)",
+                fit.feature,
+                fit.target,
+                fit.why_open()
             );
             Some(
                 Warning::new("FIT_UNCALIBRATED")

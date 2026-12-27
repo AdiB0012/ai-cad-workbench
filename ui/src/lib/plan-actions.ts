@@ -79,7 +79,7 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
 const BESIDE = ['chat', 'chats', 'cost', 'model.menu', 'offer', 'pictures'];
 /** What of the palette is neither there nor in the workspace: the plan's own, the header's and the status bar's, settings and dialogs. */
 const APART = [
-  'assistant', 'component.library', 'edit', 'fits.coupon', 'language', 'lastRun', 'library', 'model', 'notice', 'panel',
+  'assistant', 'component.library', 'edit', 'fits.coupon', 'fits.rest', 'language', 'lastRun', 'library', 'model', 'notice', 'panel',
   'privacy', 'problem', 'project', 'proposal', 'recent', 'settings', 'status', 'theme',
 ];
 

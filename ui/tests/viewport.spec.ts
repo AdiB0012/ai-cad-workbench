@@ -353,10 +353,10 @@ test('a click selects a face or an edge as a named reference, and a part from th
   );
   expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 1, part: 'motor_mount' } }, add: false }]);
 
-  // Shift adds; the core names each.
+  // Shift adds; the core names each. Beside the middle, which the size of the picked top covers (F-107).
   await canvas(page).click({
     position: await page.evaluate(() => {
-      const [x, y] = window.__acwScene?.screenPoint([30, -20, 2]) ?? [0, 0];
+      const [x, y] = window.__acwScene?.screenPoint([50, -20, 2]) ?? [0, 0];
       return { x, y };
     }),
     modifiers: ['Shift'],
@@ -365,7 +365,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
   await expect(canvas(page)).toHaveAttribute('data-marked', '2');
 
   // On an edge, the edge: it lies between the top and the front.
-  await clickAt(page, [30, -20, 4]);
+  await clickAt(page, [50, -20, 4]);
   await expect(selection.getByRole('listitem')).toHaveText([
     'Motor mount: the edge between base.end and base.side[front]',
   ]);
@@ -444,22 +444,26 @@ test('with a project open, every button runs an action the palette lists (NF-20)
     }
     return ids;
   };
-  // The selection's and the measure panel's buttons show only with something picked.
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  const listedNow = async () => {
+    await page.keyboard.press('Control+K');
+    const ids = await palette.getByRole('option').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
+    await page.keyboard.press('Escape');
+    await expect(palette).toHaveCount(0);
+    return ids;
+  };
+  // The selection's and the measure panel's buttons show only with something picked, and its sizes not while measuring.
   await clickAt(page, [30, 0, 4]);
+  await expect(page.locator('[data-action="size.edit.base.distance_mm"]')).toBeVisible();
   const shown = new Set(await actionsOf());
+  const listed = new Set(await listedNow());
   await page.getByRole('button', { name: 'Measure' }).click();
   await clickAt(page, [30, 0, 4]);
   for (const id of await actionsOf()) shown.add(id);
   expect(shown).toContain('selection.part.motor_mount');
   expect(shown).toContain('measure.clear');
 
-  await page.keyboard.press('Control+K');
-  const listed = new Set(
-    await page
-      .getByRole('dialog', { name: 'Command palette' })
-      .getByRole('option')
-      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
-  );
+  for (const id of await listedNow()) listed.add(id);
   const notListed = new Set(['settings.close', 'palette.toggle', 'language.toggle']);
   // "Why?" of a check that passes is left out too (F-208): a car of thirty parts has hundreds.
   const passes = (id: string) => id.startsWith('checks.why.');

@@ -26,12 +26,16 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
-use acw_core::{ChangeSet, ProjectState, fits};
+use acw_core::{ChangeSet, ProjectState};
 use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
 use acw_rules::component::Component;
+use acw_rules::fit::FitTable;
+use acw_rules::hole::FitValue;
 use serde_json::{Value, json};
 
+use crate::add::uncalibrated;
 use crate::core_executor::CoreExecutor;
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
@@ -280,10 +284,10 @@ fn pin(
         .collect();
 
     let mut outcome = Outcome::measured(&TargetMeasure {
-        target: name,
+        target: name.clone(),
         made_for: target.made_for(),
         was: current.and_then(|(_, target)| Some(target.ok()?.made_for())),
-        fit_source: target.fit_table.fit_source(),
+        fit_source: source_of(&after, &name, &target.fit_table),
         parts: parts.clone(),
         sizes: SizeMeasure::of(&fits::moved_sizes(model, &after)),
     });
@@ -295,8 +299,32 @@ fn pin(
     }
     outcome.affected = parts;
     outcome.affected.extend(part.map(str::to_string));
+    // A calibration without the steel pin's row, say, leaves the size of an
+    // insert's hole open (F-501).
+    for (part, uses) in fits::uses(&after) {
+        let open = |f: &&FitUse| f.target == name && f.on_calibration && !f.is_calibrated();
+        if let Some(fit) = uses.iter().find(open)
+            && outcome.affected.contains(&part)
+        {
+            let warning = uncalibrated(&part, &fit.feature, fit);
+            outcome.warnings.push(warning);
+        }
+    }
     outcome.change = serde_json::to_value(&change).ok();
     Ok((outcome, target.printer.imported.is_some()))
+}
+
+/// Where the numbers of the parts made for target `name` come from, which
+/// pins `table`: `estimated:<printer>/<material>` when one of them uses a
+/// value the calibration has not measured yet (F-501).
+pub(crate) fn source_of(model: &ProjectState, name: &str, table: &FitTable) -> String {
+    let open: Vec<FitValue> = fits::uses(model)
+        .into_iter()
+        .flat_map(|(_, uses)| uses)
+        .filter(|f| f.target == name)
+        .flat_map(|f| f.open)
+        .collect();
+    table.fit_source_of(&open)
 }
 
 /// The project's default target, for a part that drops its own.

@@ -4,6 +4,7 @@
 // rules engine (AD-04); this file only words the flag and the numbers.
 // Names come from the model and show as text (F-810).
 import type { CalibrationSize, FeatureCorrection, FeatureView, FitFlag, FitVerdict, MadeFor, PartView, PastFit, WaitingCorrection } from './core';
+import type { Piece } from './calibration';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { featureName, partName } from './names.svelte';
 
@@ -73,26 +74,46 @@ function what(flag: FitFlag, part: PartView | undefined): { text: string; one: b
 
 /** How a fit source begins when the table is a default one corrected from the user's prints (F-904). */
 const CORRECTED = 'corrected:';
+/** The same for a calibration that has not measured the value yet. */
+const ESTIMATED = 'estimated:';
 
 const corrected = (flag: FitFlag) => flag.fit_source.startsWith(CORRECTED);
+/** The part's own calibration has not measured a value yet, and neither has the one in Settings. */
+const waits = (flag: FitFlag) => flag.open.length > 0 && flag.ready.length === 0;
+/** The part is on a calibration, and Settings holds another one, such as the same with the steel pin's row. */
+const other = (flag: FitFlag) => flag.calibrated || (flag.open.length > 0 && flag.ready.length > 0);
 
 /**
- * The row's label: default fits, or another calibration than the one in
- * Settings. A calibration holds no date, so the row never says which of
- * the two is newer.
+ * The row's label: default fits, a calibration that has not measured a value
+ * yet, or another calibration than the one in Settings. A calibration holds
+ * no date, so the row never says which of the two is newer.
  */
 export function fitsLabel(flag: FitFlag): string {
   if (corrected(flag)) return t('fits.label.corrected');
-  return t(flag.calibrated ? 'fits.label.other' : 'fits.label.default');
+  if (waits(flag)) return t('fits.label.open');
+  return t(other(flag) ? 'fits.label.other' : 'fits.label.default');
 }
 
 /**
  * What the user can do about the flag: move the targets to the library's
- * calibration, set a target that cannot be used again, or print the coupon.
+ * calibration, set a target that cannot be used again, try the piece of the
+ * coupon that nobody tried yet, or print the coupon.
  */
-export function fitsStep(flag: FitFlag, madeFor: MadeFor | null): 'apply' | 'target' | 'coupon' {
+export function fitsStep(flag: FitFlag, madeFor: MadeFor | null): 'apply' | 'target' | 'rest' | 'coupon' {
   if (flag.ready.length > 0) return 'apply';
-  return madeFor && !madeFor.target ? 'target' : 'coupon';
+  if (madeFor && !madeFor.target) return 'target';
+  return flag.open.length > 0 ? 'rest' : 'coupon';
+}
+
+/**
+ * The calibration a flag with open values waits for: its printer and
+ * material, and the piece of the coupon that measures them. The steel pin
+ * measures the hole shrink, the printed peg the clearances.
+ */
+export function openCalibrationOf({ fit_source, open }: Pick<FitFlag, 'fit_source' | 'open'>): { printer: string; material: string; piece: Piece } | null {
+  if (open.length === 0 || !fit_source.startsWith(ESTIMATED)) return null;
+  const [printer = '', material = ''] = fit_source.slice(ESTIMATED.length).split('/');
+  return { printer, material, piece: open.some((value) => value !== 'hole_shrink') ? 'peg' : 'steel' };
 }
 
 /**
@@ -101,15 +122,18 @@ export function fitsStep(flag: FitFlag, madeFor: MadeFor | null): 'apply' | 'tar
  */
 export function fitsDetail(flag: FitFlag, part: PartView | undefined, madeFor: MadeFor | null): string {
   const { text, one } = what(flag, part);
-  const [several, single]: [MessageKey, MessageKey] = flag.calibrated
+  const [several, single]: [MessageKey, MessageKey] = other(flag)
     ? ['fits.detail.other', 'fits.detail.otherOne']
     : corrected(flag)
       ? ['fits.detail.corrected', 'fits.detail.correctedOne']
-      : ['fits.detail.default', 'fits.detail.defaultOne'];
+      : waits(flag)
+        ? ['fits.detail.open', 'fits.detail.openOne']
+        : ['fits.detail.default', 'fits.detail.defaultOne'];
   const first = one ? single : several;
   const then: Record<ReturnType<typeof fitsStep>, MessageKey> = {
-    apply: flag.ready_corrected ? 'fits.detail.readyCorrected' : flag.calibrated ? 'fits.detail.move' : 'fits.detail.ready',
+    apply: flag.ready_corrected ? 'fits.detail.readyCorrected' : other(flag) ? 'fits.detail.move' : 'fits.detail.ready',
     target: 'fits.detail.target',
+    rest: `fits.detail.rest.${openCalibrationOf(flag)?.piece ?? 'steel'}`,
     coupon: corrected(flag) ? 'fits.detail.calibrateRest' : 'fits.detail.calibrate',
   };
   return `${t(first, { what: text, material: flag.material })} ${t(then[fitsStep(flag, madeFor)])}`;
@@ -167,9 +191,10 @@ export function partSizeLine(size: CalibrationSize): string {
   return t('fitCorrect.changed', sizeWords(size));
 }
 
-/** How a fit table came to be: a default one, one corrected from prints or the user's calibration. */
-export function fitOrigin(source: string): 'default' | 'corrected' | 'calibrated' {
+/** Where a number's fit comes from: a default table, one corrected from prints, the user's calibration, or a value of that one that is not measured yet. */
+export function fitOrigin(source: string): 'default' | 'corrected' | 'calibrated' | 'estimated' {
   if (source.startsWith(CORRECTED)) return 'corrected';
+  if (source.startsWith(ESTIMATED)) return 'estimated';
   return source.startsWith('calibrated:') ? 'calibrated' : 'default';
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lineEnd, placeLabels, type Point, type Rect, type Wanted } from './label-places';
+import { heldIn, lineEnd, placeBeside, placeLabels, type Point, type Rect, type Wanted } from './label-places';
 
 const CANVAS: Point = [800, 600];
 const MIDDLE: Point = [400, 300];
@@ -52,6 +52,13 @@ describe('placeLabels', () => {
     });
   });
 
+  it('covers no point that has to stay clear', () => {
+    const [there] = placeLabels([name(MIDDLE)], CANVAS, [], MIDDLE);
+    const click: Point = [there!.left + 20, there!.top + 10];
+    const [place] = placeLabels([name(MIDDLE)], CANVAS, [], MIDDLE, [click]);
+    expect(place && !holds(place, click)).toBe(true);
+  });
+
   it('leaves a label out that finds no room, and one whose spot lies under a panel', () => {
     const wall: Rect = { left: 0, top: 0, width: 800, height: 600 };
     expect(placeLabels([name(MIDDLE)], CANVAS, [wall], MIDDLE)).toEqual([null]);
@@ -75,5 +82,36 @@ describe('lineEnd', () => {
     expect(lineEnd([40, 110], box)).toEqual([100, 110]);
     // A spot inside the box needs no line.
     expect(lineEnd([150, 112], box)).toEqual([150, 112]);
+  });
+});
+
+describe('placeBeside', () => {
+  const FIELD: Point = [236, 140];
+  const model: Rect = { left: 250, top: 200, width: 300, height: 200 };
+
+  it('puts a field beside the model, on the side nearest to its spot', () => {
+    const right = placeBeside([540, 300], FIELD, CANVAS, [], model)!;
+    expect(right.left).toBeGreaterThan(550);
+    const below = placeBeside([400, 390], FIELD, CANVAS, [], model)!;
+    expect(below.top).toBeGreaterThan(400);
+    for (const place of [right, below]) expect(inside(place) && apart(place, model)).toBe(true);
+  });
+
+  it('takes another side where a panel stands or the picture ends, and none without room', () => {
+    const panel: Rect = { left: 0, top: 410, width: 800, height: 190 };
+    const place = placeBeside([400, 390], FIELD, CANVAS, [panel], model)!;
+    expect(apart(place, panel) && apart(place, model)).toBe(true);
+    expect(placeBeside([400, 300], FIELD, CANVAS, [], { left: 10, top: 10, width: 780, height: 580 })).toBeNull();
+  });
+});
+
+describe('heldIn', () => {
+  it('moves a box back into the picture, and leaves one that lies in it', () => {
+    const box = { left: 300, top: 200, width: 236, height: 140 };
+    expect(heldIn(box, CANVAS)).toEqual(box);
+    const [low, high] = [heldIn({ ...box, left: 700, top: 580 }, CANVAS), heldIn({ ...box, left: -40, top: -9 }, CANVAS)];
+    expect(inside(low) && inside(high)).toBe(true);
+    // One that is higher than the picture shows its top.
+    expect(heldIn({ ...box, height: 900 }, CANVAS).top).toBeGreaterThanOrEqual(0);
   });
 });

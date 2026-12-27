@@ -137,7 +137,7 @@ fn a_heat_insert_takes_the_inserts_hole_plus_the_hole_shrink() {
     assert_eq!(fit.feature, "h");
     assert_eq!(fit.target, TARGET);
     assert_eq!(fit.fit_source, "default:bambu-lab-p1s/pla");
-    assert!(!fit.calibrated);
+    assert!(!fit.is_calibrated());
     assert_eq!(hole_size(fit).kind, HoleKind::HeatInsert);
     assert_eq!(hole_size(fit).part, "M3x5.7");
     assert_eq!(fit.size.uses(), [FitValue::HoleShrink]);
@@ -151,7 +151,7 @@ fn a_calibrated_table_changes_the_numbers_and_the_hash() {
     table.hole_shrink_mm = 0.1;
     let calibrated = built(json!({}), &table);
     assert_eq!(hole_request(&calibrated)["diameter_mm"], json!(4.217));
-    assert!(calibrated.fits[0].calibrated);
+    assert!(calibrated.fits[0].is_calibrated());
     assert_eq!(
         calibrated.fits[0].fit_source,
         "calibrated:bambu-lab-p1s/pla"
@@ -452,7 +452,7 @@ fn uses_lists_each_part_with_numbers_from_its_fit_table() {
     assert_eq!(fits.len(), 1);
     assert_eq!(fits[0].feature, "h");
     assert_eq!(fits[0].target, TARGET);
-    assert!(!fits[0].calibrated);
+    assert!(!fits[0].is_calibrated());
     assert_eq!(fits[0].fit_source, "default:bambu-lab-p1s/pla");
     assert_eq!(
         fits[0].size.numbers(),
@@ -486,7 +486,7 @@ fn changes_lists_each_number_a_new_table_changes() {
         (change.part.as_str(), change.now.feature.as_str()),
         ("plate", "h")
     );
-    assert!(!change.was.calibrated && change.now.calibrated);
+    assert!(!change.was.is_calibrated() && change.now.is_calibrated());
     assert_eq!(change.now.fit_source, "calibrated:bambu-lab-p1s/pla");
     // The insert's hole follows the hole shrink at 4 mm; its depth is the
     // maker's.

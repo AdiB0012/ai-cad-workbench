@@ -15,8 +15,9 @@
 //! material, marked uncalibrated. The tables are TOML files in
 //! `data/fits/`, one per printer, compiled into the app; every value cites
 //! its sources. [`calibrate`] turns a coupon report into a calibrated
-//! table. A project pins the table it builds with in `targets.lock`,
-//! values included (AD-13).
+//! table, which notes the values the coupon has not measured
+//! ([`FitTable::not_measured`]). A project pins the table it builds with in
+//! `targets.lock`, values included (AD-13).
 
 mod calibrate;
 
@@ -25,9 +26,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::hole::FitValue;
 use crate::source::{self, Source};
 
-pub use calibrate::{COUPON, Coupon, CouponReport, StepFit, calibrate};
+pub use calibrate::{COUPON, Coupon, CouponReport, Refusal, StepFit, calibrate};
 
 /// The version of the default-table layout this crate reads.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -77,9 +79,38 @@ pub enum Calibration {
     /// built on it stay flagged until the coupon is printed.
     Corrected,
     /// Measured with the fit-test coupon on the user's printer. A value
-    /// corrected from a print since then leaves it calibrated.
+    /// corrected from a print since then leaves it calibrated. The table
+    /// names the values the coupon has not measured
+    /// ([`FitTable::not_measured`]).
     Calibrated,
 }
+
+/// What a calibrated table holds for a value the coupon has not measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandIn {
+    /// No hole of the coupon showed the fit, so it lies between two holes
+    /// that did show how tight they are. The user's own print decides it,
+    /// as closely as a measured value: within one step of the coupon.
+    BetweenHoles,
+    /// The steel pin was not tried. A printed peg moves in a hole with this
+    /// much room, so the hole cannot shrink by more: less than the default.
+    PegRoom,
+    /// The default table's value: that piece of the coupon was not tried.
+    Default,
+}
+
+impl StandIn {
+    /// Whether the user's print decides the value although no hole showed
+    /// it. Parts built on it are not flagged (F-501).
+    fn is_settled(self) -> bool {
+        self == Self::BetweenHoles
+    }
+}
+
+/// How [`FitTable::fit_source_of`] begins for a value a calibrated table
+/// does not know from the user's printer yet.
+pub const ESTIMATED: &str = "estimated";
 
 /// The hole compensation Bambu Studio gives a circular hole of `d_mm`, in
 /// mm per side, for every filament with no values of its own, as on a P1:
@@ -114,6 +145,11 @@ pub struct FitTable {
     pub sliding_mm: f64,
     pub loose_mm: f64,
     pub hole_shrink_mm: f64,
+    /// The values of a calibrated table the coupon has not measured, and
+    /// what stands in for each. Empty for a full calibration, and for a
+    /// default table, none of whose values is measured.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_measured: BTreeMap<FitValue, StandIn>,
 }
 
 impl FitTable {
@@ -138,9 +174,20 @@ impl FitTable {
     }
 
     /// Whether the table was measured on the user's printer. Parts built
-    /// on a table that was not are flagged (F-501).
+    /// on a table that was not are flagged (F-501), and so are those that
+    /// use a value it does not know yet ([`FitTable::knows`]).
     pub fn is_calibrated(&self) -> bool {
         self.calibration == Calibration::Calibrated
+    }
+
+    /// Whether the user's own print decides `value`: a hole of the coupon
+    /// showed it, or it lies between two that did.
+    pub fn knows(&self, value: FitValue) -> bool {
+        self.is_calibrated()
+            && self
+                .not_measured
+                .get(&value)
+                .is_none_or(|stand_in| stand_in.is_settled())
     }
 
     /// Where a tool's numbers came from, for its result, such as
@@ -154,13 +201,26 @@ impl FitTable {
         format!("{kind}:{}/{}", self.printer, self.material)
     }
 
+    /// [`FitTable::fit_source`] for a number that uses `values`:
+    /// `estimated:<printer>/<material>` when the table is a calibration that
+    /// does not know one of them yet.
+    pub fn fit_source_of(&self, values: &[FitValue]) -> String {
+        if self.is_calibrated() && !values.iter().all(|value| self.knows(*value)) {
+            return format!("{ESTIMATED}:{}/{}", self.printer, self.material);
+        }
+        self.fit_source()
+    }
+
     /// Check the rules every table keeps, default or calibrated:
     ///
     /// - every value is a finite number;
     /// - the clearances are zero or more, no larger than
     ///   [`MAX_CLEARANCE_MM`], and grow from press to sliding to loose;
     /// - the hole shrink is zero or more and no larger than
-    ///   [`MAX_HOLE_SHRINK_MM`].
+    ///   [`MAX_HOLE_SHRINK_MM`];
+    /// - only a calibrated table names values that are not measured, it
+    ///   knows at least one ([`FitTable::knows`]), and only the hole shrink
+    ///   rests on the peg's room.
     ///
     /// Printer and material ids are not looked up here: the rules engine
     /// does not know the printer profiles, and a calibrated table may be
@@ -223,7 +283,27 @@ impl FitTable {
             self.sliding_mm,
             self.loose_mm,
             self.hole_shrink_mm,
-        )
+        )?;
+        if self.not_measured.is_empty() {
+            return Ok(());
+        }
+        if !self.is_calibrated() {
+            return Err("only a calibrated table names values that are not measured".into());
+        }
+        if !FitValue::ALL.into_iter().any(|value| self.knows(value)) {
+            return Err("a calibrated table knows at least one value from the coupon".into());
+        }
+        match self
+            .not_measured
+            .iter()
+            .find(|(value, by)| **by == StandIn::PegRoom && **value != FitValue::HoleShrink)
+        {
+            Some((value, _)) => Err(format!(
+                "the {} does not rest on the room the peg needs",
+                value.words()
+            )),
+            None => Ok(()),
+        }
     }
 }
 
@@ -366,6 +446,7 @@ impl DefaultFits {
             sliding_mm: t.sliding.mm,
             loose_mm: t.loose.mm,
             hole_shrink_mm: t.hole_shrink.mm,
+            not_measured: BTreeMap::new(),
         })
     }
 }

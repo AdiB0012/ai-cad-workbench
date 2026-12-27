@@ -4,6 +4,7 @@
 // of the checks here are the core's own answers in `explained.json`, which a
 // test of `acw-tools` writes; the numbers of a hole are those the mock draws
 // it with.
+import { inputAt } from '../edit/fields';
 import EXPLAINED from '../explained.json';
 import type { MockPoint } from './mock-calibration';
 import { shrinkAt } from './mock-calibration';
@@ -15,6 +16,7 @@ import type {
   Explanation,
   FeatureView,
   FitTableView,
+  FitValue,
   HistoryEntry,
   InputValue,
   ParameterBehind,
@@ -40,7 +42,8 @@ export interface Records {
   /** The part's holes as they are drawn, and the table they are drawn with. */
   points: (part: PartView) => MockPoint[];
   table: (part: PartView) => FitTableView | undefined;
-  fitSource: (part: PartView) => string;
+  /** Where the values `uses` of the part's table come from. */
+  fitSource: (part: PartView, uses: FitValue[]) => string;
   /** The newest step in place that `wanted` picks; `null` when the history does not tell. */
   step: (wanted: (entry: HistoryEntry) => boolean) => HistoryEntry | null;
 }
@@ -67,21 +70,6 @@ function numbersOf(point: MockPoint | undefined): WorkedNumber[] {
 /** What stands in the feature's properties as worked out by the app. */
 export function mockWorked(feature: FeatureView, points: MockPoint[]): WorkedSize[] {
   return numbersOf(points.find((p) => p.feature === feature.id)).map(({ name, value_resolved }) => ({ name, value: value_resolved }));
-}
-
-/** The value at `path` in a feature's inputs, such as `on.offset_mm` or `entities[r].rect.length_mm`. */
-function at(inputs: InputValue, path: string): InputValue | undefined {
-  let value: InputValue | undefined = inputs;
-  for (const step of path.split(/\.|(?=\[)/)) {
-    const entry = /^\[(.+)\]$/.exec(step)?.[1];
-    if (entry !== undefined && Array.isArray(value)) {
-      const items: InputValue[] = value;
-      value = /^\d+$/.test(entry) ? items[Number(entry)] : items.find((one) => (one as { id?: InputValue } | null)?.id === entry);
-    } else {
-      value = (value as Record<string, InputValue> | undefined)?.[step];
-    }
-  }
-  return value;
 }
 
 function refuse(field: string, message: string): EditResult {
@@ -135,7 +123,7 @@ export function mockExplain(question: WhyQuestion, records: Records): EditResult
   const feature = part.features.find((f) => f.id === question.feature);
   if (!feature) return refuse('feature', `part "${part.id}" has no feature "${question.feature}"`);
   const { field } = question;
-  const given = field === undefined ? undefined : at(feature.inputs, field);
+  const given = field === undefined ? undefined : inputAt(feature.inputs, field);
   const point = records.points(part).find((p) => p.feature === feature.id);
   const all = field === undefined || ['kind', 'size', 'fit'].includes(field);
   const numbers = numbersOf(point).filter((number) => all || number.name === field);
@@ -155,14 +143,16 @@ export function mockExplain(question: WhyQuestion, records: Records): EditResult
     const recorded = recordedRule('heat_insert')!;
     const table = records.table(part);
     const [row] = recorded.fits ?? [];
+    const standIn = table?.not_measured.hole_shrink;
+    const open = standIn === 'peg_room' || standIn === 'default';
     Object.assign(measure, {
       numbers,
       rule: 'heat_insert',
       standard_part: point.size === 'M3' ? recorded.standard_part : point.size,
       made_for,
-      fits: row && table ? [{ ...row, table_mm: table.hole_shrink_mm, per_side_mm: Math.round(shrinkAt(table, point.bare) * 1000) / 1000, at_mm: point.bare }] : [],
-      fit_source: point.own ? 'fit_report:' : records.fitSource(part),
-      calibrated: target?.calibrated ?? false,
+      fits: row && table ? [{ ...row, table_mm: table.hole_shrink_mm, per_side_mm: Math.round(shrinkAt(table, point.bare) * 1000) / 1000, at_mm: point.bare, not_measured: standIn }] : [],
+      fit_source: point.own ? 'fit_report:' : records.fitSource(part, ['hole_shrink']),
+      calibrated: (target?.calibrated ?? false) && !open,
       corrected: point.own || undefined,
     });
   }

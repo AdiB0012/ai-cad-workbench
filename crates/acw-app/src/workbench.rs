@@ -70,6 +70,7 @@ use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_tools::geometry::{Aside, Question};
 use acw_tools::mass::Weight;
+use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
@@ -1672,21 +1673,24 @@ impl Workbench {
     }
 
     /// The fit table a coupon report gives for one of the printers and a
-    /// built-in material (F-501). It changes nothing.
+    /// built-in material (F-501), with what the pair's last calibration
+    /// measured where the report says nothing. It changes nothing.
     pub fn preview_calibration(
         &self,
         printer: &str,
         material: &str,
         report: &acw_rules::fit::CouponReport,
     ) -> Result<acw_rules::fit::FitTable, Failure> {
-        crate::calibration::preview(&self.printers.readable(), printer, material, report)
+        let printers = self.printers.readable();
+        crate::calibration::preview(&printers, &self.calibrated, printer, material, report)
     }
 
     /// Calibrates a printer and a built-in material from the user's coupon
     /// report (F-501): the library keeps the table the rules engine gives,
-    /// and it replaces the default in the fits slice. `calibration_invalid`
-    /// says why a report is refused; `library_unavailable` that the table
-    /// cannot be kept, and then nothing changes.
+    /// and it replaces the default in the fits slice. A code that starts
+    /// with `calibration_` says why a report is refused;
+    /// `library_unavailable` that the table cannot be kept, and then nothing
+    /// changes.
     pub fn calibrate(
         &mut self,
         printer: &str,
@@ -2998,6 +3002,21 @@ impl Workbench {
             at,
         };
         Ok(path.read(request, log).into())
+    }
+
+    /// The sizes of what `reference` names in `part` of the committed model,
+    /// at the faces of the mesh in view, for the user to change them there
+    /// (ACW-151; F-107, F-109). None without an open project.
+    pub fn model_sizes(&self, part: &str, reference: &Value) -> Vec<ModelSize> {
+        let Phase::Open(open) = &self.phase else {
+            return Vec::new();
+        };
+        let state = open.path.transactions().state();
+        let bodies = self.view.iter().find(|v| v.mesh.part == part);
+        let bodies = bodies.into_iter().flat_map(|v| &v.mesh.bodies);
+        let names = bodies.flat_map(|body| &body.faces).flatten();
+        let values = state.params().evaluate();
+        sizes_at(state, part, &values, reference, names.map(String::as_str))
     }
 
     /// An export tool the user picked, such as `export`, on the committed
@@ -9785,8 +9804,12 @@ mod tests {
         assert!(!default_target(&wb).fit_table.is_calibrated());
 
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
         assert!(!default_target(&wb).fit_table.is_calibrated());
@@ -9938,8 +9961,12 @@ mod tests {
         assert!(!refused.ok);
 
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
         wb.publish();
@@ -10165,8 +10192,12 @@ mod tests {
         run_checks(&mut wb);
 
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
         wb.publish();
@@ -11221,8 +11252,12 @@ mod tests {
         // A calibration is the imported printer's own (F-501).
         use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
         let report = acw_rules::fit::CouponReport {
-            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
-            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+            peg: Some(vec![
+                NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose,
+            ]),
+            steel: Some(vec![
+                NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose,
+            ]),
         };
         wb.calibrate(&id, "pla", &report).unwrap();
         let fresh = retarget(&mut wb, serde_json::json!({ "refresh": true }));

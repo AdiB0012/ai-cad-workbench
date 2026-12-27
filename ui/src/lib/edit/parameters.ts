@@ -77,7 +77,7 @@ export function suggestName(part: string, feature: Pick<FeatureView, 'id' | 'kin
 }
 
 /** What a size is, in words: an outline's extent along an axis, a place along it, or the field that holds it. */
-export function sizeLabel(size: Size, t: (key: MessageKey, params?: Record<string, string>) => string): string {
+export function sizeLabel(size: Pick<Size, 'field' | 'axis' | 'centred'>, t: (key: MessageKey, params?: Record<string, string>) => string): string {
   if (size.axis !== null) {
     return t(size.centred ? 'size.along' : 'size.place', { axis: size.axis.toUpperCase() });
   }

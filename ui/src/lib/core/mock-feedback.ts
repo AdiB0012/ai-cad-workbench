@@ -7,6 +7,7 @@
 import {
   calibrationOf,
   fitSource,
+  knows,
   mockPoints,
   sameTable,
   shrinkAt,
@@ -268,7 +269,7 @@ function tableChange(
   if (kept && !sameTable(kept, base)) {
     return { why: 'the library holds another fit table for this printer and material: move the project to it first, then print again' };
   }
-  const table: FitTableView = { ...base, corrected: !base.calibrated };
+  const table: FitTableView = { ...base, corrected: !base.calibrated, not_measured: { ...base.not_measured } };
   const values: FitTableCorrection['values'] = [];
   const corrects: string[] = [];
   const leaves: FitTableCorrection['leaves'] = [];
@@ -300,10 +301,19 @@ function tableChange(
     const now_mm = um(Math.max(0, was_mm + (first.row.fit === 'too_tight' ? 1 : -1) * Math.max(STEP_MM, mean)));
     values.push({ value, was_mm, now_mm });
     table[`${value}_mm`] = now_mm;
+    // The user's own print shows the value now.
+    delete table.not_measured[value];
     corrects.push(...wrong.map(({ point }) => point.feature));
   }
   if (values.length === 0) {
     return { why: `the fit table stays as it is. ${leaves.map(({ feature, why }) => `${feature}: ${why}`).join('; ')}` };
+  }
+  // Before the steel pin was tried, the hole shrink rests on the room the peg moves in.
+  if (table.calibrated && !knows(table, 'hole_shrink') && knows(table, 'sliding')) {
+    const now_mm = Math.min(defaultOf(target)?.hole_shrink_mm ?? Infinity, table.sliding_mm);
+    if (now_mm !== table.hole_shrink_mm) values.push({ value: 'hole_shrink', was_mm: table.hole_shrink_mm, now_mm });
+    table.hole_shrink_mm = now_mm;
+    table.not_measured.hole_shrink = now_mm === table.sliding_mm ? 'peg_room' : 'default';
   }
   const same = (p: PartView) => {
     const pinned = tableOf(p.made_for, pins, defaultOf);
