@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::DeserializeOwned;
 
 use super::{
-    Bearing, Head, Insert, Nut, NutStyle, SCHEMA_VERSION, ScrewHead, StandardParts, Texts, Thread,
+    Bearing, Head, Insert, Key, Nut, NutStyle, SCHEMA_VERSION, ScrewHead, StandardParts, Texts,
+    Thread,
 };
 use crate::error::Error;
 use crate::source::{self, Source};
@@ -14,12 +15,15 @@ use crate::source::{self, Source};
 /// takes. A larger value is a typing error.
 const MAX_MM: f64 = 100.0;
 
+/// The longest soldering iron the table takes, in mm.
+const MAX_IRON_MM: f64 = 300.0;
+
 /// How far a countersunk head's height may lie from its 90 degree cone's,
 /// in mm: ISO 10642 rounds both to 0.01 mm.
 const CONE_MM: f64 = 0.011;
 
 impl StandardParts {
-    /// Read the five tables and check them. Every table keeps these rules:
+    /// Read the six tables and check them. Every table keeps these rules:
     ///
     /// - its layout version is the one this crate reads;
     /// - every value is a finite number above zero, and no larger than
@@ -27,7 +31,8 @@ impl StandardParts {
     /// - every head and every nut style is there, and no two names of a
     ///   table differ in case alone, since a lookup ignores case;
     /// - the values of a size fit together: a socket fits in its head, a
-    ///   bore in its bearing, a thread in its nut;
+    ///   bore in its bearing, a thread in its nut, and every socket has a
+    ///   key;
     /// - every size cites at least one source, every cited source is
     ///   listed, and every listed source is cited.
     pub(super) fn parse(texts: Texts<'_>) -> Result<Self, Error> {
@@ -37,6 +42,7 @@ impl StandardParts {
             inserts: read("inserts.toml", texts.inserts)?,
             bearings: read("bearings.toml", texts.bearings)?,
             shafts: read("shafts.toml", texts.shafts)?,
+            tools: read("tools.toml", texts.tools)?,
         };
         for (table, result) in [
             ("screws.toml", parts.check_screws()),
@@ -44,6 +50,7 @@ impl StandardParts {
             ("inserts.toml", parts.check_inserts()),
             ("bearings.toml", parts.check_bearings()),
             ("shafts.toml", parts.check_shafts()),
+            ("tools.toml", parts.check_tools()),
         ] {
             result.map_err(|message| refuse(table, message))?;
         }
@@ -153,6 +160,41 @@ impl StandardParts {
         cited.check(&file.sources)
     }
 
+    fn check_tools(&self) -> Result<(), String> {
+        let file = &self.tools;
+        version(file.schema_version)?;
+        let mut cited = Cited::default();
+        for (name, key) in &file.keys {
+            let label = format!("key {name}");
+            check_key(key).map_err(|m| format!("{label}: {m}"))?;
+            if *name != key.hex_mm.to_string() {
+                return Err(format!("{label} is {} mm across flats", key.hex_mm));
+            }
+            cited.add(label, &key.cite);
+        }
+        for (head, standard) in &self.screws.heads {
+            for (size, screw) in &standard.sizes {
+                if self.key(screw.hex_mm).is_none() {
+                    return Err(format!(
+                        "there is no key for a {} screw {size}, {} mm across flats",
+                        head.name(),
+                        screw.hex_mm
+                    ));
+                }
+            }
+        }
+        let iron = &file.iron;
+        positive(&[("the iron's d", iron.d_mm)])?;
+        if !(iron.length_mm > iron.d_mm && iron.length_mm <= MAX_IRON_MM) {
+            return Err(format!(
+                "the iron is {} mm long, not above its width and up to {MAX_IRON_MM} mm",
+                iron.length_mm
+            ));
+        }
+        cited.add("iron".into(), &iron.cite);
+        cited.check(&file.sources)
+    }
+
     fn known_thread(&self, name: &str, label: &str) -> Result<&Thread, String> {
         self.screws
             .threads
@@ -211,6 +253,21 @@ fn check_insert(thread: &Thread, i: &Insert) -> Result<(), String> {
     below("smooth end", i.pilot_d_mm, "hole", i.hole_d_mm)?;
     below("hole", i.hole_d_mm, "knurls", i.outer_d_mm)?;
     below("insert", i.length_mm, "hole's depth", i.hole_depth_mm)
+}
+
+fn check_key(key: &Key) -> Result<(), String> {
+    positive(&[
+        ("hex", key.hex_mm),
+        ("across", key.across_mm),
+        ("arm", key.arm_mm),
+    ])?;
+    below(
+        "width across flats",
+        key.hex_mm,
+        "one across corners",
+        key.across_mm,
+    )?;
+    below("key", key.across_mm, "arm", key.arm_mm)
 }
 
 fn check_bearing(b: &Bearing) -> Result<(), String> {

@@ -7,6 +7,7 @@
 pub mod analysis;
 pub mod args;
 pub mod assembly;
+pub mod assembly_order;
 pub mod build_plates;
 pub mod calibration;
 pub mod chat;

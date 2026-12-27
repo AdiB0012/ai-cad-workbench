@@ -43,7 +43,7 @@ const BATCH: usize = 16;
 /// below what a kernel or a printer resolves. Two parts that moved together
 /// then stand to each other as before, whatever the arithmetic left over.
 const MOVE_STEPS: f64 = 1e6;
-const TURN_STEPS: f64 = 1e12;
+pub(super) const TURN_STEPS: f64 = 1e12;
 
 /// One of two things that meet: a placed part's body, or a bought part in
 /// it.
@@ -142,16 +142,7 @@ impl Collisions {
 }
 
 /// What the gate remembers of the pairs it asked about.
-#[derive(Default)]
-pub(super) struct Pairs {
-    kept: acw_checks::Kept<Failed, Compared>,
-    /// Pairs from a question that came to nothing as a whole. Each is asked
-    /// alone, so that the one that stops the worker takes no other with it.
-    alone: BTreeSet<String>,
-    /// How many answers stay at least: a few times the pairs there are, so
-    /// that an undo finds those of the model as it was.
-    room: usize,
-}
+pub(super) type Pairs = super::answers::Answers<Compared>;
 
 /// One pair of a question, by the key its answer is kept under.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,33 +155,35 @@ struct Asked {
 }
 
 /// A part's shape as the worker takes it.
-struct Solid {
-    part: String,
-    call: Value,
+pub(super) struct Solid {
+    pub(super) part: String,
+    pub(super) call: Value,
+    /// What its rebuild came to.
+    pub(super) rebuilt: Value,
     /// The box of each body and of the bought parts of each feature.
-    boxes: Vec<([f64; 3], [f64; 3])>,
+    pub(super) boxes: Vec<([f64; 3], [f64; 3])>,
     /// It holds bought parts.
     bought: bool,
 }
 
 /// A part at a place.
-struct Standing {
-    place: String,
-    pose: Pose,
+pub(super) struct Standing {
+    pub(super) place: String,
+    pub(super) pose: Pose,
     /// The digest of its shape.
-    solid: String,
+    pub(super) solid: String,
     boxes: Vec<([f64; 3], [f64; 3])>,
 }
 
 /// The pairs to compare in one state of the model.
 #[derive(Default)]
-struct Wanted {
-    solids: BTreeMap<String, Solid>,
-    standing: Vec<Standing>,
+pub(super) struct Wanted {
+    pub(super) solids: BTreeMap<String, Solid>,
+    pub(super) standing: Vec<Standing>,
     /// The two places of each pair, one twice for a look inside its part.
     pairs: Vec<(usize, usize, Asked)>,
-    not_compared: Vec<NotCompared>,
-    waiting_parts: BTreeSet<String>,
+    pub(super) not_compared: Vec<NotCompared>,
+    pub(super) waiting_parts: BTreeSet<String>,
 }
 
 /// What the worker is to be asked about some pairs.
@@ -222,7 +215,7 @@ impl Gate {
                 .iter()
                 .filter(|(_, _, asked)| {
                     !matches!(
-                        self.pairs.kept.get(&asked.key),
+                        self.pairs.get(&asked.key),
                         Some(Ok(_) | Err(Failed { lasting: true, .. }))
                     )
                 })
@@ -301,7 +294,7 @@ impl Gate {
 
     /// The pairs of `wanted` without an answer, a failure being one.
     fn open_pairs(&mut self, wanted: &Wanted) -> Vec<Asked> {
-        let kept = &mut self.pairs.kept;
+        let kept = &mut self.pairs;
         wanted
             .pairs
             .iter()
@@ -312,65 +305,26 @@ impl Gate {
 
     /// The next pairs to ask about in one go, each once.
     fn batch(&self, open: &[Asked]) -> Vec<Asked> {
-        let alone = &self.pairs.alone;
-        let Some(first) = open.first() else {
-            return Vec::new();
-        };
-        if alone.contains(&first.key) {
-            return vec![first.clone()];
-        }
-        let mut batch: Vec<Asked> = Vec::new();
-        for asked in open {
-            if batch.len() == BATCH {
-                break;
-            }
-            if !alone.contains(&asked.key) && !batch.iter().any(|b| b.key == asked.key) {
-                batch.push(asked.clone());
-            }
-        }
-        batch
+        self.pairs.batch(open, |asked| asked.key.as_str(), BATCH)
     }
 
-    /// Keeps the worker's answer about the pairs `keys`. What failed for one
-    /// pair is kept as its answer; with `keep_trouble`, also when it is the
-    /// worker's trouble and not the pair's. What failed for several says
-    /// nothing about any one of them.
+    /// Keeps the worker's answer about the pairs `keys`
+    /// ([`super::answers::Answers::keep`]).
     fn keep_pairs(
         &mut self,
         keys: &[String],
         answer: Result<Value, ToolError>,
         keep_trouble: bool,
     ) -> Result<(), ToolError> {
-        let answer = answer.and_then(|answer| {
+        let compared = answer.and_then(|answer| {
             collisions::read(&answer, keys.len())
                 .map_err(|err| ToolError::new(ErrorCode::WorkerCrashed, err.to_string()))
         });
-        let room = self.pairs.room;
-        match answer {
-            Ok(compared) => {
-                for (key, compared) in keys.iter().zip(compared) {
-                    self.pairs.alone.remove(key);
-                    self.pairs.kept.put(key.clone(), Ok(compared), room);
-                }
-                Ok(())
-            }
-            Err(err) => {
-                if let [key] = keys {
-                    let failed = Failed::of(err.clone());
-                    if failed.lasting || keep_trouble {
-                        self.pairs.alone.remove(key);
-                        self.pairs.kept.put(key.clone(), Err(failed), room);
-                    }
-                } else {
-                    self.pairs.alone.extend(keys.iter().cloned());
-                }
-                Err(err)
-            }
-        }
+        self.pairs.keep(keys, compared, keep_trouble)
     }
 
     /// The pairs of `state` that are near enough to be compared.
-    fn wanted_pairs(
+    pub(super) fn wanted_pairs(
         &mut self,
         state: &ProjectState,
         clearance_mm: Option<f64>,
@@ -452,7 +406,7 @@ impl Gate {
                 wanted.pairs.push((i, j, asked));
             }
         }
-        self.pairs.room = self.pairs.room.max(4 * wanted.pairs.len());
+        self.pairs.make_room(wanted.pairs.len());
         wanted
     }
 
@@ -513,6 +467,7 @@ impl Gate {
             Solid {
                 part,
                 call,
+                rebuilt,
                 boxes,
                 bought,
             },
@@ -549,7 +504,6 @@ impl Gate {
                 Some(err) => Some(Err(err.clone())),
                 None => self
                     .pairs
-                    .kept
                     .get(&asked.key)
                     .map(|kept| kept.map_err(|failed| failed.err)),
             };
@@ -647,7 +601,11 @@ fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &
 }
 
 /// Whether a box of the one lies within `reach` of a box of the other.
-fn near(one: &[([f64; 3], [f64; 3])], other: &[([f64; 3], [f64; 3])], reach: f64) -> bool {
+pub(super) fn near(
+    one: &[([f64; 3], [f64; 3])],
+    other: &[([f64; 3], [f64; 3])],
+    reach: f64,
+) -> bool {
     one.iter().any(|(min, max)| {
         other.iter().any(|(low, high)| {
             (0..3).all(|i| min[i] <= high[i] + reach && low[i] <= max[i] + reach)
@@ -656,7 +614,7 @@ fn near(one: &[([f64; 3], [f64; 3])], other: &[([f64; 3], [f64; 3])], reach: f64
 }
 
 /// `pose` without what the arithmetic left over.
-fn settled(pose: &Pose) -> Pose {
+pub(super) fn settled(pose: &Pose) -> Pose {
     let to = |steps: f64| move |c: f64| (c * steps).round() / steps + 0.0;
     Pose {
         rotation: pose.rotation.map(|row| row.map(to(TURN_STEPS))),

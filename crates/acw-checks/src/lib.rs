@@ -31,13 +31,15 @@
 //! [`explain`] says what each limit is made of (F-208).
 //!
 //! What placed parts come to where they stand is no check of a part against a
-//! target: [`collisions`] says what counts there (F-112).
+//! target: [`collisions`] says what counts there, and [`apart`] whether they
+//! can be put together (F-112).
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17). It
 //! holds the part's status until the user accepts it, which only a warning
 //! allows: [`acceptance`].
 
 pub mod acceptance;
+pub mod apart;
 pub mod collisions;
 pub mod explain;
 pub mod orientation;
