@@ -1,0 +1,67 @@
+{
+  "replies": [
+    {
+      "text": "The bore lies on its side, and 13 mm is too wide for that without supports. I look for the best way to lay the bracket down, with the changes it still needs then.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The bracket laid the best way for printing, with the changes that keep it free of supports",
+            "steps": [
+              "Lay the bracket the way it prints best",
+              "Make the changes the print checks still ask for"
+            ],
+            "tools": [
+              "optimize_part"
+            ],
+            "assertions": [
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "motor_bracket",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "motor_bracket",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "motor_bracket",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "prints",
+                "kind": "checks_pass",
+                "part": "motor_bracket"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The bracket gets ready to print.",
+      "calls": [
+        {
+          "tool": "optimize_part",
+          "input": {
+            "part": "motor_bracket"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The bracket prints without supports now. It lies on another side, where the bore stands upright, and its edges on the plate have a small chamfer. All holes and the outside size are as they were."
+    }
+  ]
+}

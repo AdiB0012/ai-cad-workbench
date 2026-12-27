@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-64 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 53 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+65 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 54 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
@@ -13,6 +13,7 @@
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |
 | `planning`, `memory`, `reasons` | 3 | The plan of a whole car, a decision that holds over several conversations, and why a value is what it is |
 | `exports`, `materials` | 2 | A part as a file and in the slicer, and parts whose filament the user leaves open |
+| `optimizing` | 1 | A bracket that prints badly as it stands, made ready to print |
 | `car` | 11 | The second set: bodywork, a wing named by its profile, longer parts, and two changes of each |
 
 | Folder | Holds |

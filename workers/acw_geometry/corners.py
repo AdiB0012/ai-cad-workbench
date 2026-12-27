@@ -18,10 +18,17 @@ dovetail, and the corners of a text's letters.
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
+from acw_geometry.rebuild import Body
 from acw_geometry.skin import Skin
+
+# The axes of the model a load runs along, by the names the core gives them.
+LOADS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+# The features whose size is a fit: their corners stay as they are.
+FITTED = ("hole", "pin", "alignment_pin", "dovetail", "snap_fit", "split_joint")
 
 # An edge closer than this to the load's axis, in degrees, runs along it.
 ALONG_DEG = 45.0
@@ -60,6 +67,20 @@ def sharp_corners(skin: Skin, load: tuple[float, float, float], max_turn_deg: fl
     sharp = ((turn > max_turn_deg + ANGLE_SLACK_DEG) & (ahead > TINY_MM) & (length > TINY_MM) & ~bottom
              & (along < length * math.cos(math.radians(ALONG_DEG + ANGLE_SLACK_DEG))))
     return sorted({(int(min(p, q)), int(max(p, q))) for p, q in zip(f[sharp], g[sharp], strict=True)})
+
+
+def rounded_off(bodies: list[Body], skin: Skin, fitted: set[str]) -> set[int]:
+    """The faces of `skin` whose corners nobody rounds: a letter's, and those
+    that a feature of `fitted` made."""
+    return {i for i, held in enumerate(skin.faces)
+            if held.juts_mm > 0.0
+            or any(made_by(name) in fitted for name in bodies[held.body].names.names_of(held.face))}
+
+
+def made_by(name: str) -> str:
+    """The feature that first made the face `name`: a copy's name ends in the
+    name of the face it copies (Appendix B, 5.1)."""
+    return re.split(r"[\[.]", name.rsplit("/", 1)[-1], maxsplit=1)[0]
 
 
 def _round_wall(skin: Skin, faces: np.ndarray, at: np.ndarray, edge: np.ndarray) -> np.ndarray:

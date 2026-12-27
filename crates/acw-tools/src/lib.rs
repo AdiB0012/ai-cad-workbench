@@ -44,6 +44,7 @@ mod moves;
 pub mod naming;
 mod numbers;
 pub mod on_model;
+pub mod optimize;
 pub mod orientation;
 pub mod parameter;
 pub mod plates;

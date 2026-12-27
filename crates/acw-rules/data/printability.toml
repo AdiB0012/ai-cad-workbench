@@ -71,6 +71,35 @@ cite = ["prusa-modeling"]
 max_turn_deg = 45.0
 cite = ["protolabs-corners", "efunda-radius"]
 
+# How a sharp inside corner is rounded where the part is optimized for
+# printing (F-505): with a radius of `wall_share` times the thinner of the two
+# walls that meet there, which is what Protolabs asks for (above). A washer
+# must still lie flat beside it: the washers of ISO 7089 are two to two and a
+# half times as wide as their screw, so a round hole near the corner keeps a
+# ring of `washer_share` times its diameter clear. A radius under
+# `least_nozzles` nozzle diameters does not show in a print.
+[corner_rounding]
+wall_share = 0.5
+washer_share = 2.1
+least_nozzles = 1.0
+cite = ["protolabs-corners", "iso-7089", "prusa-thin-walls"]
+
+# The bevel along the outer edges a part stands on (F-505). The first layer is
+# pressed flat onto the plate and stands out at its rim, the elephant's foot. A
+# small 45 degree chamfer gives it room: QIDI asks for 0.2 to 0.5 mm, printpal
+# for 0.4 to 0.6 mm, and 3Dnatives for a slight 45 degree bevel. Taken here as
+# one nozzle diameter, 0.4 mm with the usual one. Only a wall that stands up
+# from the plate gets one: a face that leans further than `max_lean_deg` from
+# the vertical has room for the first layer, or none for a bevel. And a part
+# that would lose more than `max_contact_share` of what holds it on the plate
+# gets none, such as a thin rib that stands on its edge. Both limits are this
+# app's own choice.
+[foot_chamfer]
+nozzles = 1.0
+max_lean_deg = 20.0
+max_contact_share = 0.25
+cite = ["qidi-elephant-foot", "printpal-elephant-foot", "3dnatives-elephant-foot"]
+
 # What counts as a wall for the minimum wall and the smallest feature: a
 # face that leans at most this far from the vertical. Each layer lays a
 # wall's perimeters side by side, so its thickness is the width of the
@@ -185,6 +214,26 @@ checked = "2026-12-23"
 title = "Plastic design, radius: the stress factor against radius over wall thickness (eFunda)"
 url = "https://www.efunda.com/designstandards/plastic_design/radius.cfm"
 checked = "2026-12-23"
+
+[sources.iso-7089]
+title = "Standard metric flat washer sizes: outside diameters of ISO 7089 (Amesweb)"
+url = "https://amesweb.info/Fasteners/Washers/Standard-Metric-Flat-Washer-Sizes-Dimensions-Chart.aspx"
+checked = "2026-12-27"
+
+[sources.qidi-elephant-foot]
+title = "How to fix a 3D print's elephant foot, on a 0.2 to 0.5 mm chamfer round the base (QIDI)"
+url = "https://qidi3d.com/blogs/news/fix-3d-print-elephant-foot"
+checked = "2026-12-27"
+
+[sources.printpal-elephant-foot]
+title = "Elephant's foot, on a 0.4 to 0.6 mm 45 degree chamfer (printpal)"
+url = "https://printpal.io/wiki/elephants-foot"
+checked = "2026-12-27"
+
+[sources.3dnatives-elephant-foot]
+title = "How to avoid the elephant's foot effect in FDM 3D printing (3Dnatives)"
+url = "https://www.3dnatives.com/en/how-to-avoid-the-elephant-foot-effect-in-fdm-3d-printing-2607234/"
+checked = "2026-12-27"
 
 [sources.protolabs-network-rules]
 title = "Design rules for 3D printing, row Embossed and engraved details: at least 0.6 mm wide for FDM (Protolabs Network, formerly 3D Hubs)"

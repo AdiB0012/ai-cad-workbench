@@ -4,7 +4,8 @@
   // faces has a Show button, which selects them and frames them in the
   // viewport. A note, such as a sharp corner, shows one too, but leaves the
   // part green. A warning and a failure have a Fix button, which looks for
-  // what helps; the card over the model shows it (F-505). The checks that found nothing of their kind, such as no
+  // what helps; the card over the model shows it (F-505). "Optimize for
+  // printing" beside the part's name does all of it at once. The checks that found nothing of their kind, such as no
   // bridge, share one line. A check that could not run shows an empty badge
   // and why.
   // A part whose holes take their size from a default fit table, or from
@@ -44,7 +45,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { isMade } from '../lib/references';
-  import { showsOrientation } from '../lib/orientation';
+  import { betterWay, showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
@@ -304,6 +305,8 @@
   // waits while a change does, as the core does: a fix needs the staged model.
   const fixId = (part: string, check: CheckName) => `checks.fix.${part}.${check}`;
   const fixes = (part: PartChecks, result: CheckResult) => fixable(result) && !acceptedOf(part, result.check);
+  /** Whether "Optimize for printing" has something to go by: a finding, or a way to lie that prints better. */
+  const improvable = (part: PartChecks) => part.results.some((result) => fixes(part, result)) || betterWay(part.orientation) !== null;
   $effect.pre(() => {
     const removes = core.checks.flatMap((part) =>
       part.results
@@ -445,6 +448,7 @@
             <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
+          {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
         </div>
         {#if part.error}
           <p class="error">{checksError(part.error)}</p>
@@ -645,7 +649,8 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  .part :global(li .tb:not(.btn)) {
+  .part :global(li .tb:not(.btn)),
+  .head :global(.tb) {
     padding: 4px 8px;
     color: var(--accent);
     font-weight: 500;

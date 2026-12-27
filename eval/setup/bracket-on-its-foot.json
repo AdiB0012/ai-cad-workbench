@@ -1,0 +1,70 @@
+[
+  {"tool": "create_part", "input": {"part": "motor_bracket"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "motor_bracket",
+      "id": "foot_outline",
+      "intent": "The outline of the foot",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "f", "rect": {"centre_mm": [0, -15], "length_mm": 40, "width_mm": 30}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "motor_bracket",
+      "id": "foot",
+      "intent": "Stands on the chassis",
+      "profile": "foot_outline",
+      "distance_mm": 5,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "motor_bracket",
+      "id": "upright_outline",
+      "intent": "The outline of the upright",
+      "on": {"plane": "XZ"},
+      "entities": [{"id": "u", "rect": {"centre_mm": [0, 20], "length_mm": 40, "width_mm": 40}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "motor_bracket",
+      "id": "upright",
+      "intent": "Carries the motor",
+      "profile": "upright_outline",
+      "distance_mm": 5,
+      "operation": "add"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "motor_bracket",
+      "id": "bore",
+      "intent": "Room for the motor's boss",
+      "on": {"face": "upright.end"},
+      "kind": "plain",
+      "at": [{"id": "middle", "at_mm": [0, 23]}],
+      "diameter_mm": 13,
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "motor_bracket",
+      "id": "foot_screws",
+      "intent": "Two M3 screws hold the foot on the chassis",
+      "on": {"face": "foot.end"},
+      "kind": "clearance",
+      "size": "M3",
+      "at": [{"id": "left", "at_mm": [-14, -20]}, {"id": "right", "at_mm": [14, -20]}]
+    }
+  }
+]

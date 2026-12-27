@@ -38,6 +38,7 @@ import type {
   FitsView,
   Bought,
   FixesView,
+  OptimizeView,
   History,
   ImportsView,
   ParameterView,
@@ -241,19 +242,23 @@ export class CoreState {
   get fixPreviewed(): boolean {
     return this.fixes !== null && this.fixes.previewing !== null;
   }
+  /** The best way to print a part with every change it needs, while the user looks at it (F-505, F-506): the core's optimize slice. */
+  optimize = $state<OptimizeView | null>(null);
   /** The kept version that is held against the project (F-114). It holds the staged workspace as a fix does. */
   get compared(): VersionView | null {
     const at = this.versions.comparing?.id;
     return this.versions.versions.find((version) => version.id === at) ?? null;
   }
-  /** What the user looks at in the view before the assistant can go on: a fix, or a kept version. */
-  get previewed(): 'fix' | 'version' | null {
+  /** What the user looks at in the view before the assistant can go on: a fix, an optimization, or a kept version. */
+  get previewed(): 'fix' | 'optimize' | 'version' | null {
     if (this.versions.comparing !== null) return 'version';
+    if (this.optimize?.previewing) return 'optimize';
     return this.fixPreviewed ? 'fix' : null;
   }
   /** What to do first while a change waits as a preview, which holds every other edit; `null` when none does. */
   get waits(): MessageKey | null {
     if (this.versions.comparing !== null) return 'versions.waiting';
+    if (this.optimize?.previewing) return 'failure.optimize_waiting';
     return this.pendingChange !== null || this.fixPreviewed ? 'design.waiting' : null;
   }
   /** The component library (F-400, F-402): the core's components slice. */
@@ -504,6 +509,7 @@ export class CoreState {
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.parts !== undefined || set.preview !== undefined) learnNames(this.parts, this.pendingChange);
     if (set.fixes !== undefined) this.fixes = set.fixes;
+    if (set.optimize !== undefined) this.optimize = set.optimize;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
@@ -1031,6 +1037,31 @@ export class CoreState {
     // The last good state is what the user chose, so its values show again.
     if (done) this.forgetRefusal();
     return done;
+  }
+
+  /** Looks for the best way to print `part` with every change it needs, and previews it (F-505, F-506). */
+  startOptimizing(part: string): Promise<boolean> {
+    return this.run('optimize_start', { part });
+  }
+
+  /** Previews the way to lie at `index` of the optimization, with the changes picked for it. */
+  pickWay(index: number): Promise<boolean> {
+    return this.run('optimize_way', { index });
+  }
+
+  /** Takes the change at `index` of the picked way into the preview, or leaves it out. */
+  keepChange(index: number, keep: boolean): Promise<boolean> {
+    return this.run('optimize_change', { index, keep });
+  }
+
+  /** Accepts what the optimization previews: it commits as one undo step named `label`. */
+  acceptOptimization(label: string): Promise<boolean> {
+    return this.run('optimize_accept', { label });
+  }
+
+  /** Ends the optimization; the model stays as it is. */
+  endOptimizing(): Promise<boolean> {
+    return this.run('optimize_dismiss');
   }
 
   /** Lets go of the answer to the last hand edit if it was refused: nothing says so any more. */

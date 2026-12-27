@@ -77,7 +77,10 @@ comes out of the part there; a hole that is gone ran into another (F-505). A
 hole counts whole, with its wall, its roof and its floor, and so does a circle
 of a profile with its roof. Any other face stands for itself.
 
-The core asks for these three itself; no tool's input names them.
+`foot` and `corners` find the edges that take a bevel or a rounding when a
+part is optimized for printing (F-505); see `finish.py`.
+
+The core asks for these five itself; no tool's input names them.
 
 `mounting` looks at how the part meets a component it holds, for Verify
 (F-404); see `mounting.py`. No tool's input names it either. A component that
@@ -116,7 +119,7 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, 
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import cuts, mounting, near
+from acw_geometry import cuts, finish, mounting, near
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of
@@ -238,6 +241,8 @@ def check(spec: Any) -> str | None:
         return _check_face(spec)
     if isinstance(spec, dict) and spec.get("what") == MOUNTING:
         return _check_mounting(spec)
+    if isinstance(spec, dict) and spec.get("what") in finish.TAKES:
+        return finish.request(spec)
     if isinstance(spec, dict) and spec.get("what") == BESIDE:
         if set(spec) != {"what", "feature"} or not isinstance(spec["feature"], str):
             return "beside takes the id of one feature"
@@ -370,10 +375,13 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         return {"mounting": _mounting(state, spec)}
     if what == BESIDE:
         return {"beside": _beside(state, spec["feature"])}
-    if what == ORIENTATIONS:
+    if what in (ORIENTATIONS, *finish.TAKES):
         if not state.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to lay down")
         try:
+            if what in finish.TAKES:
+                look = finish.foot if what == finish.FOOT else finish.corners
+                return {what: look(state, params)}
             return orientations(state, Unsupported.of(spec), spec.get("face"))
         except Lost as lost:
             raise QueryError(lost.code, lost.detail, lost.reference) from lost

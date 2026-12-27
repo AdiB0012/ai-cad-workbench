@@ -2973,7 +2973,7 @@
         "F-402"
       ],
       "risk": "safe",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
       "version": 1
     },
     {
@@ -10014,7 +10014,7 @@
             "$ref": "#/$defs/id"
           },
           "role": {
-            "description": "A role, such as end, side, wall or floor",
+            "description": "Such as end, side, wall or floor",
             "pattern": "^[a-z][a-z_]*$",
             "type": "string"
           },
@@ -11929,6 +11929,191 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "pump_holder"
+        },
+        "measure": {
+          "after": {
+            "lies": "foot.end",
+            "score": 91.2,
+            "support_mm3": 0.0
+          },
+          "already_good": false,
+          "before": {
+            "lies": "+Z",
+            "score": 78.4,
+            "support_mm3": 512.0
+          },
+          "changes": [
+            {
+              "check": "horizontal_hole",
+              "label": "Give bore a teardrop top"
+            },
+            {
+              "label": "Give the 4 edges the part stands on a chamfer of 0.4 mm"
+            }
+          ],
+          "findings": [],
+          "left_alone": [
+            "rib_sketch's width stays 0.6 mm: cover depends on wall too"
+          ]
+        }
+      },
+      "executor": [
+        "worker",
+        "rules",
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "manufacturing",
+      "id": "optimize_part@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `optimize_part@1` reports.",
+        "properties": {
+          "after": {
+            "additionalProperties": false,
+            "description": "How a part prints one way.",
+            "properties": {
+              "lies": {
+                "description": "The face on the plate, or the direction of the model that points up.",
+                "type": "string"
+              },
+              "score": {
+                "description": "0 to 100, as score_orientations gives it.",
+                "format": "double",
+                "type": "number"
+              },
+              "support_mm3": {
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "lies",
+              "score",
+              "support_mm3"
+            ],
+            "type": "object"
+          },
+          "already_good": {
+            "description": "It prints well as it is, so nothing changed.",
+            "type": "boolean"
+          },
+          "before": {
+            "additionalProperties": false,
+            "description": "How it scored; left out when it could not lie as it was laid.",
+            "properties": {
+              "lies": {
+                "description": "The face on the plate, or the direction of the model that points up.",
+                "type": "string"
+              },
+              "score": {
+                "description": "0 to 100, as score_orientations gives it.",
+                "format": "double",
+                "type": "number"
+              },
+              "support_mm3": {
+                "format": "double",
+                "type": "number"
+              }
+            },
+            "required": [
+              "lies",
+              "score",
+              "support_mm3"
+            ],
+            "type": "object"
+          },
+          "changes": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One change that was made.",
+              "properties": {
+                "check": {
+                  "description": "The check whose finding it is for.",
+                  "enum": [
+                    "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
+                    "min_wall",
+                    "smallest_feature",
+                    "text_size",
+                    "tooth_size",
+                    "sharp_corner",
+                    "build_volume",
+                    null
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What it does, in one sentence.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "findings": {
+            "description": "What the print checks still find.",
+            "items": {
+              "$ref": "#/$defs/CheckResult"
+            },
+            "type": "array"
+          },
+          "left_alone": {
+            "description": "What stays as it is, and why, such as a size other parts depend on.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "already_good",
+          "after",
+          "changes",
+          "findings"
+        ],
+        "type": "object"
+      },
+      "name": "optimize_part",
+      "requirements": [
+        "F-505",
+        "F-506"
+      ],
+      "risk": "safe",
+      "summary": "Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505, F-506).",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
         "REF_NOT_FOUND",
@@ -11993,14 +12178,14 @@
         "properties": {
           "anchor": {
             "$ref": "#/$defs/anchor",
-            "description": "What of the part goes there: a flat face, a round face by its axis,\nor an axis of the part. The part's origin when left out. The part\nturns the shortest way: a flat face against a plane, everything else\nalong the element."
+            "description": "What of the part goes there: a flat face, a round face by its axis,\nor an axis of the part. Default: the part's origin. The part turns\nthe shortest way: a flat face against a plane, all else along the\nelement."
           },
           "component": {
-            "description": "Make the part this bought component and nothing else, to build around:\nadd_hole in another part drills for it.",
+            "description": "Make the part this bought component alone, to build around: add_hole\nin another part drills for it.",
             "type": "string"
           },
           "flip": {
-            "description": "Turns the anchor the other way round, such as for a wheel on the\nright side.",
+            "description": "Turns the anchor the other way round, such as for a right wheel.",
             "type": "boolean"
           },
           "intent": {
@@ -12008,7 +12193,7 @@
             "description": "Why it stands there, in one sentence (F-207)."
           },
           "offset_mm": {
-            "description": "Moves the part from there along the project's X, Y and Z, or the\ninterface's own.",
+            "description": "From there along the project's X, Y and Z, or the interface's own.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -12017,7 +12202,7 @@
             "type": "array"
           },
           "on": {
-            "description": "What the part stands on. Leave it out to take the part out of this\nplace.",
+            "description": "What the part stands on. Left out, the part leaves this place.",
             "oneOf": [
               {
                 "additionalProperties": false,
@@ -12050,10 +12235,10 @@
           },
           "place": {
             "$ref": "#/$defs/id",
-            "description": "The place's name, such as wheel_fl, for a part that stands in\nseveral places. The part's own id when left out. A place of this\nname is replaced."
+            "description": "The place's name, such as wheel_fl, for a part in several places.\nDefault: the part's id. A place of this name is replaced."
           },
           "turn_deg": {
-            "description": "Turns the part about its anchor: about the project's X, then Y, then\nZ, or the interface's own.",
+            "description": "About its anchor: about the project's X, then Y, then Z, or the\ninterface's own.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
@@ -12111,7 +12296,7 @@
         "F-407"
       ],
       "risk": "safe",
-      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners.",
       "version": 1
     },
     {
@@ -13199,7 +13384,7 @@
         "F-506"
       ],
       "risk": "safe",
-      "summary": "The best ways to lay a part on the plate, scored (F-506). set_orientation takes a way by its face, else its up.",
+      "summary": "The best ways to lay a part on the plate, scored (F-506), for set_orientation: by face, else up.",
       "version": 1
     },
     {
@@ -14824,7 +15009,7 @@
           },
           "name": {
             "$ref": "#/$defs/id",
-            "description": "The element's name, such as front_axle. An element of this name is\nreplaced."
+            "description": "Such as front_axle. An element of this name is replaced."
           },
           "plane": {
             "additionalProperties": false,
@@ -14859,7 +15044,7 @@
           },
           "space": {
             "additionalProperties": false,
-            "description": "Make it a space, such as a battery's bay: what is placed on it stands\non the middle of its floor and has to fit in.",
+            "description": "Make it a space, such as a battery's bay: what stands on it is on the\nmiddle of its floor and has to fit in.",
             "properties": {
               "from_mm": {
                 "description": "The smallest x, y and z.",
@@ -14968,7 +15153,7 @@
         "F-411"
       ],
       "risk": "safe",
-      "summary": "Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it.",
+      "summary": "Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it.",
       "version": 1
     },
     {
@@ -15519,6 +15704,7 @@
                 "gear_mesh",
                 "make_parameter",
                 "open_in_slicer",
+                "optimize_part",
                 "place_part",
                 "propose_fit_correction",
                 "rename_parameter",

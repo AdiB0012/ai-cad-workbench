@@ -33,8 +33,7 @@ pub struct SpaceBetween {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetSkeletonInput {
-    /// The element's name, such as front_axle. An element of this name is
-    /// replaced.
+    /// Such as front_axle. An element of this name is replaced.
     pub name: Id,
     /// Make it a plane: XY looks up (+Z), XZ looks along -Y and YZ along
     /// +X. offset_mm moves it the way it looks.
@@ -46,8 +45,8 @@ pub struct SetSkeletonInput {
     /// Make it a point: x, y and z in the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_mm: Option<[Length; 3]>,
-    /// Make it a space, such as a battery's bay: what is placed on it stands
-    /// on the middle of its floor and has to fit in.
+    /// Make it a space, such as a battery's bay: what stands on it is on the
+    /// middle of its floor and has to fit in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<SpaceBetween>,
     /// Why it is there, in one sentence (F-207).
@@ -121,7 +120,7 @@ impl Tool for SetSkeleton {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it.",
+        summary: "Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it.",
         requirements: &["F-117", "F-119", "F-407", "F-411"],
         errors: &PLACING_ERRORS,
     };
