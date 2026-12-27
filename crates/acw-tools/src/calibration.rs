@@ -265,7 +265,7 @@ fn still_uncalibrated(after: &ProjectState, catalog: &Catalog) -> Vec<Warning> {
             } else if pinned(after, &fit.target).is_err() {
                 "it breaks a rule, so set_target has to set it again first"
             } else if fit.on_calibration {
-                "the coupon has not measured it yet (Settings, Printers and calibration)"
+                "trying that piece of the coupon gives it (Settings, Printers and calibration)"
             } else {
                 "the library has no calibration for its printer and material yet"
             };

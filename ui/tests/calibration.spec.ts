@@ -142,6 +142,7 @@ test('a precise print is saved from three answers without a steel pin, which is 
   await card.getByRole('button', { name: 'Enter the steel pin…' }).click();
   await expect(wizard(page).getByRole('heading').first()).toHaveText('Try the steel pin');
   await expect(wizard(page).getByRole('listitem').locator('strong')).toHaveText(['6 mm steel pin']);
+  await expect(wizard(page)).not.toContainText('Leave its column empty');
   await expect(wizard(page).getByRole('button', { name: 'Save coupon…' })).toHaveCount(0);
   await expect(wizard(page).getByLabel(/^Printed peg/)).toHaveCount(0);
   await list('0.05', '6 mm steel pin').selectOption({ label: 'Moves, no wobble' });

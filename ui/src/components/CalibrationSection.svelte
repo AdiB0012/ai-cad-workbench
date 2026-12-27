@@ -398,14 +398,17 @@
           step: mm(example, 2),
         })}
       </p>
-      <ul class="tries">
+      <ul class={only === null ? 'tries' : 'tries alone'}>
         {#each tried as { tried: piece, name, about } (piece)}
           <li>
             <div class="picture">
               <SolidPicture picture={couponPicture(piece)} texts={couponNumbers(shownSteps.map(label))} />
             </div>
-            <strong>{t(name, { peg })}</strong>
-            <span class="note">{t(about)}</span>
+            <div class="how">
+              <strong>{t(name, { peg })}</strong>
+              <span class="note">{t(about)}</span>
+              {#if piece === 'steel' && only === null}<span class="note">{t('calibration.steelLater')}</span>{/if}
+            </div>
           </li>
         {/each}
       </ul>
@@ -572,13 +575,25 @@
     list-style: none;
     font-size: 12px;
   }
-  .tries li {
+  .tries.alone {
+    grid-template-columns: 1fr;
+  }
+  .tries li,
+  .tries .how {
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
+  .tries.alone li {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
   .tries .picture {
     height: 150px;
+  }
+  .tries.alone .picture {
+    flex: 0 0 160px;
   }
   .feels {
     display: grid;

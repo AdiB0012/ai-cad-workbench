@@ -25,8 +25,8 @@
 //! a fit may show in no hole: the peg does not enter hole 00 and slides in
 //! hole 05. Its clearance then lies between the last hole that was tighter
 //! and the first that was looser, and the table takes the middle, or even
-//! shares for two such fits. That is at most half a step off, less than a
-//! value a hole did show. It is no rare case: on the FDM printers GrabCAD
+//! shares for two such fits. That is less than a step off, as a value a hole
+//! did show is. It is no rare case: on the FDM printers GrabCAD
 //! measured, a pin of 10 to 20 mm went from interference to transition to
 //! clearance with 0.10, 0.15 and 0.20 mm of difference in diameter, so
 //! 0.025 mm per side from one fit to the next, half a step of this coupon

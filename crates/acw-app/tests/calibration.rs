@@ -182,7 +182,7 @@ fn a_report_the_rules_refuse_keeps_nothing() {
 fn the_peg_s_row_alone_calibrates_and_the_steel_pin_follows() {
     let dir = tempfile::TempDir::new().unwrap();
     let run = app(Some(dir.path()));
-    let mut save = |report: Value| {
+    let save = |report: Value| {
         let args = json!({ "printer": "bambu-lab-p1s", "material": "pla", "report": report });
         run.invoke("calibration_save", args).unwrap();
         run.table("bambu-lab-p1s", "pla")
