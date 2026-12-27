@@ -457,7 +457,10 @@ mod tests {
             .unwrap();
         let shown = interfaces(&committed, &committed.params().evaluate());
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].input["at_mm"][0], json!({ "expr": "wheelbase / 2" }));
+        assert_eq!(
+            shown[0].input["at_mm"][0],
+            json!({ "expr": "wheelbase / 2" })
+        );
         let a = &shown[0].holes[0];
         assert_eq!(a.id, "a");
         for (is, should) in a.at_mm.iter().zip([215.0, -15.0, 0.0]) {
