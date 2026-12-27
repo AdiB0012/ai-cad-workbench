@@ -1,6 +1,7 @@
 <script lang="ts">
   // The project tree, in the project panel (spec section 7, "Layout"):
-  // sections that open and close, each with its count. The parts, one line
+  // sections that open and close, each with its count. The layout the
+  // project started from, if it has one (F-413); the parts, one line
   // each; the bought parts of the whole project; then the features and the
   // prints (F-903) of the part that is open, which is the one last in view;
   // the parameters (F-102); the files the user brought in (F-700); and what
@@ -22,6 +23,7 @@
   import PartList from './PartList.svelte';
   import PartPrints from './PartPrints.svelte';
   import ReferenceList from './ReferenceList.svelte';
+  import StartingLayout from './StartingLayout.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -54,6 +56,7 @@
     </h3>
   {/if}
   <div id="project-tree" class="tree" hidden={view.treeFolded}>
+    <StartingLayout />
     <PartList />
     {#if view.mode !== 'assemble'}<BoughtList />{/if}
     <FeatureList />

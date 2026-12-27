@@ -18,6 +18,7 @@
   import Inspector from './components/Inspector.svelte';
   import JointPicker from './components/JointPicker.svelte';
   import LastRunNotice from './components/LastRunNotice.svelte';
+  import NewProject from './components/NewProject.svelte';
   import Notice from './components/Notice.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
@@ -76,7 +77,7 @@
   const actions = new Actions();
   const menu = new EditMenu();
   registerShellActions(actions, view);
-  registerProjectActions(actions, coreState);
+  registerProjectActions(actions, coreState, view);
   registerProgramActions(actions, coreState, view);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
@@ -525,6 +526,8 @@
     <JointPicker a={menu.joint.a} b={menu.joint.b} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
+  {:else if view.dialog === 'newProject'}
+    <NewProject />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

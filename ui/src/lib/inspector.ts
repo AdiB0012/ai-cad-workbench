@@ -217,6 +217,7 @@ function parameter({ name, expression, value, error, used_by }: ParameterView): 
     ...used_by.places.map((user) => [user, t('inspector.place')]),
     ...used_by.features.map((user) => [pathName(user), t('inspector.feature')]),
     ...used_by.parameters.map((user) => [user, t('inspector.parameterKind')]),
+    ...used_by.rules.map((user) => [user, t('inspector.rule')]),
   ];
   return {
     ...EMPTY,

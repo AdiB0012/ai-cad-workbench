@@ -68,9 +68,10 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * two pieces (F-507), and `confirm` the question before a tool that needs
  * the user's OK (F-120, F-209). `library` is the component library, which
  * takes almost the whole window (F-400), `ready` the gallery of ready-made
- * parts (ACW-150), and `testPiece` the form of a test piece (F-513).
+ * parts (ACW-150), `testPiece` the form of a test piece (F-513), and
+ * `newProject` what a new project starts from (F-413).
  */
-export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'testPiece' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'testPiece' | 'newProject' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of

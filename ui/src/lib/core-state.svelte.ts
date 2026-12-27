@@ -45,6 +45,9 @@ import type {
   PartMesh,
   PrivacyView,
   KeysView,
+  LayoutOffer,
+  LayoutStart,
+  LayoutView,
   LastRunView,
   Limits,
   ComponentDraft,
@@ -91,6 +94,7 @@ import type {
   TargetChangeView,
   TestPieceChoice,
   TestPieceView,
+  TextLanguage,
   TreeSection,
   VersionsView,
   VersionView,
@@ -158,6 +162,8 @@ export class CoreState {
   decisions = $state.raw<DecisionView[]>([]);
   /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103): the core's imports slice. */
   imports = $state.raw<ImportsView>({ one_to: 1, files: [], blueprints: [] });
+  /** The layout the project started from, with its slots and rules (F-413): the core's layout slice. */
+  layout = $state.raw<LayoutView | null>(null);
   history = $state.raw<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
@@ -471,6 +477,7 @@ export class CoreState {
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.interfaces !== undefined) this.interfaces = set.interfaces;
     if (set.places !== undefined) this.places = set.places;
+    if (set.layout !== undefined) this.layout = set.layout;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
     if (set.plates !== undefined) this.plates = set.plates;
@@ -582,13 +589,29 @@ export class CoreState {
   }
 
   /**
-   * Asks for a folder with the system's picker, then opens or makes the
-   * project there. While the picker is open the user is busy, not the core,
-   * so it does not count as pending.
+   * Asks for a folder with the system's picker, then opens the project
+   * there. While the picker is open the user is busy, not the core, so it
+   * does not count as pending.
    */
-  async pickAnd(command: 'project_open' | 'project_create', title: string): Promise<boolean> {
+  async pickAndOpen(title: string): Promise<boolean> {
     const folder = await this.pickFolder(title);
-    return folder === null ? false : this.run(command, { folder });
+    return folder === null ? false : this.run('project_open', { folder });
+  }
+
+  /** Asks for a folder, then makes a project there: from `layout` (F-413), or an empty one. */
+  async pickAndCreate(title: string, layout: LayoutStart | null): Promise<boolean> {
+    const folder = await this.pickFolder(title);
+    return folder === null ? false : this.run('project_create', { folder, ...(layout && { layout }) });
+  }
+
+  /** The layouts a new project can start from, in `language` (F-413). None when the core does not say, which shows as `failure`. */
+  async offeredLayouts(language: TextLanguage): Promise<LayoutOffer[]> {
+    try {
+      return await this.core.invoke('layouts_offered', { language });
+    } catch (err) {
+      this.failed(err);
+      return [];
+    }
   }
 
   /** The folder the user picks in the system's picker, or `null`. */

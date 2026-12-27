@@ -110,6 +110,7 @@ import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, n
 import MENU_TOOLS from './mock-tools.json';
 import { supportFor } from '../analyze';
 import { brokenInput, evaluated, namesIn, settled, valueOf, volume } from './mock-model';
+import { brokenRules, type MockStart, mockLayoutView, mockOffers, mockRuleChanges, mockSetRule, mockStarted } from './mock-layouts';
 import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } from './mock-parameters';
 import { mockMachine, mockSuggestMaterial, type FilamentQuestion } from './mock-filament';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -269,6 +270,8 @@ interface Model {
   feedback?: MockFeedback;
   /** The skeleton and the places of the parts (F-111, F-117). */
   layout?: MockLayout;
+  /** The layout the project started from, as layout.json holds it (F-413). */
+  start?: MockStart | null;
   /** Whether each part is drawn where it was sketched (see {@link partMeshes}). */
   asSketched?: boolean;
   /** How each part was laid on the plate (F-506). */
@@ -296,10 +299,10 @@ interface Model {
 }
 
 /** What tells two designs apart (F-114): all of the model but the prints, the plan, the decisions, the prices and the variants. */
-function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
+function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, start = null, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
   const written = parts.map(({ id, name, aliases, made_for: own, features }) => [id, name, aliases, own, features.map((f) => [f.id, f.name, f.kind, f.suppressed, f.inputs])]);
   const values = parameters.map(({ name, expression }) => [name, expression]);
-  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, laid, accepted, kept, brought, resolution, plates]);
+  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, start, laid, accepted, kept, brought, resolution, plates]);
 }
 
 /** `now` with the design of `then`. Prints, the plan, decisions and prices stay, as in the core. */
@@ -324,6 +327,7 @@ function alsoDiffers(now: Model, then: Model): AlsoDiffers[] {
     [differs((m) => m.kept ?? {}), 'components'],
     [differs((m) => m.plates ?? []), 'build_plates'],
     [differs((m) => m.resolution ?? 'fine'), 'export_resolution'],
+    [differs((m) => m.start ?? null), 'layout'],
   ];
   return all.flatMap(([is, also]) => (is ? [also] : []));
 }
@@ -422,6 +426,7 @@ const EDITS = [
   'apply_interface',
   'place_part',
   'set_clearance',
+  'set_layout_rule',
   'create_part',
   'add_ready_part',
   'set_name',
@@ -482,7 +487,10 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   // A tool of the layout names each part that takes a side; only the ones that get another shape rebuild.
   const rebuilt = LAYOUT_TOOLS.includes(tool) ? follows.map((part) => part.id) : affected;
   const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places);
-  const warnings = [...result.warnings, ...correctionsWait(model, proposed.model, context.defaultOf)];
+  // F-413: what the user changes goes through, and says which rule of the layout it breaks.
+  const broken = brokenRules(model, proposed.model);
+  const rules = broken.map((rule) => ({ code: 'LAYOUT_RULE', reference: rule, message: `the layout's rule "${rule}" no longer holds` }));
+  const warnings = [...result.warnings, ...correctionsWait(model, proposed.model, context.defaultOf), ...rules];
   return { ...proposed, result: { ...result, affected, rebuilt, moves, warnings } };
 }
 
@@ -501,6 +509,24 @@ function proposeAll(calls: EditCall[], model: Model, context: EditContext): Prop
     all.rebuilt = [...new Set([...all.rebuilt, ...result.rebuilt])].sort();
   }
   return { model: now, result: all };
+}
+
+/** `place_part` with a component: a part that is this component and nothing else comes to the place (F-404). */
+function placeComponent({ component, ...args }: Record<string, unknown>, model: Model): Proposed {
+  const id = String(args.part);
+  const made = model.parts.some((p) => p.id === id) ? { model, result: null } : createPart({ part: id }, model);
+  if (!made.model) return made;
+  const intent = { text: String(args.intent ?? 'Bought, and built around'), author: 'user' as const, at: WRITTEN_AT };
+  const held: FeatureView = { id, name: readable(id), kind: 'component', suppressed: false, inputs: { id, on: { plane: 'XY' }, component: String(component) }, settable: true, sizes: [], gist: null, worked: [], intent };
+  const parts = made.model.parts.map((p) => (p.id === id ? { ...p, bought: true, features: [held] } : p));
+  return layOut('place_part', args, { ...made.model, parts });
+}
+
+/** `set_layout_rule` (F-413): the user lets go of a rule, or keeps it again. */
+function setRule(args: Record<string, unknown>, model: Model): Proposed {
+  const made = mockSetRule(args, model.start ?? null);
+  if ('message' in made) return refusal('set_layout_rule', 'INVALID_INPUT', made.message, { field: made.field });
+  return { model: { ...model, start: made.start }, result: { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** `set_skeleton`, `set_interface` and `place_part` (F-111, F-117, F-118). */
@@ -632,8 +658,11 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return gearMesh(args, model);
     case 'set_skeleton':
     case 'set_interface':
-    case 'place_part':
       return layOut(tool, args, model);
+    case 'place_part':
+      return args.component === undefined ? layOut(tool, args, model) : placeComponent(args, model);
+    case 'set_layout_rule':
+      return setRule(args, model);
     case 'apply_interface':
       return applyInterface(args, model);
     case 'set_clearance':
@@ -2588,6 +2617,7 @@ function emptySlices(): Slices {
     skeleton: [],
     interfaces: [],
     places: [],
+    layout: null,
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
     plates: [],
@@ -3020,6 +3050,7 @@ export function createMockCore(
   let warnedOf: number | null = null;
   /** The skeleton and the places of the open project (F-111, F-117). */
   let layout: MockLayout = NO_LAYOUT;
+  let start: MockStart | null = null;
   let asSketched = false;
   /**
    * The last failure, or the finding to fix, and the fixes found for it
@@ -3449,6 +3480,7 @@ export function createMockCore(
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
       interfaces: mockInterfaceChanges(state.interfaces, laidOut(change).interfaces),
       places: mockPlaceChanges(state.places, laidOut(change).places),
+      rules: mockRuleChanges(start, change.start ?? null),
       blueprints: movedBlueprints(change.brought ?? NOTHING_BROUGHT),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
     };
@@ -3491,7 +3523,7 @@ export function createMockCore(
     // AD-14: whether a print is outdated is derived from the part as it is now.
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, feedback, parameters: state.parameters }, defaultOf));
-    const sized = withSizes({ parts: withPrints(modelNow(), defaultOf), parameters: state.parameters, layout });
+    const sized = withSizes({ parts: withPrints(modelNow(), defaultOf), parameters: state.parameters, layout, start });
     state.parts = sized.parts;
     state.parameters = sized.parameters;
     // F-805: a new target tries again what a crash stopped.
@@ -3514,6 +3546,7 @@ export function createMockCore(
     state.rebuild = state.project && (rebuiltNow(sizesOf) ?? state.rebuild);
     // F-111, F-117: the elements and the places, worked out from the model.
     Object.assign(state, laidOut(modelNow()));
+    state.layout = mockLayoutView(start, modelNow());
     // F-112: the core compares the placed parts after a change; here at once, unless a test holds it.
     const compared = mockCollisions(state.places, boxes, layout.clearance_mm ?? null, meshFiles);
     state.collisions = comparing === 0 || compared.pair_count === 0 ? compared : { ...compared, state: 'checking', findings: [], waiting_count: Math.min(comparing, compared.pair_count) };
@@ -3692,13 +3725,14 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, start, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
   }
 
   function showModel(model: Model): void {
     pins = model.pins ?? {};
     feedback = model.feedback ?? noFeedback();
     layout = model.layout ?? NO_LAYOUT;
+    start = model.start ?? null;
     laid = model.laid ?? {};
     accepted = model.accepted ?? {};
     kept = model.kept ?? {};
@@ -3720,6 +3754,7 @@ export function createMockCore(
     pins = project.pins ?? {};
     feedback = noFeedback();
     layout = structuredClone(project.layout) ?? NO_LAYOUT;
+    start = null;
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
     accepted = {};
@@ -3763,6 +3798,7 @@ export function createMockCore(
       skeleton: [],
       interfaces: [],
       places: [],
+      layout: null,
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,
       plates: [],
@@ -3980,7 +4016,7 @@ export function createMockCore(
       picked = null;
       return Promise.resolve(answer);
     },
-    project_create: ({ folder: at }) => {
+    project_create: async ({ folder: at, layout: from }) => {
       if (projects[at]) {
         return fail('not_empty', `${at} is not empty`);
       }
@@ -3989,8 +4025,16 @@ export function createMockCore(
       const { made: made_for, table } = pinnedNew(mockDefaultTarget(undefined, printers.view()), fitLibrary());
       const pinned = table ? { [made_for.name]: table } : {};
       projects[at] = { name, made_for, parts: [], parameters: [], history: { undo: [], redo: [] }, pins: pinned };
-      return openFolder(at);
+      await openFolder(at);
+      if (!from) return { revision };
+      const started = mockStarted(from.input.layout);
+      if (!started) return fail('layout', `there is no layout "${from.input.layout}"`);
+      // F-413: all of it is one step, which undo takes back to the empty project.
+      const parameters = started.parameters.map((p) => ({ ...p, error: null, used_by: NO_USERS }));
+      commit({ ...modelNow(), ...started, parameters, plan: whole(started.plan) }, from.label);
+      return { revision };
     },
+    layouts_offered: ({ language }) => Promise.resolve(mockOffers(language)),
     project_open: ({ folder: at }) => openFolder(at),
     project_recover: ({ restore }) => {
       const recovery = state.recovery;

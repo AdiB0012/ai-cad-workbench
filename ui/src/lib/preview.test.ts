@@ -7,7 +7,7 @@ import { alsoAffected, previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], blueprints: null, plates: [], checks: [], slicing: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], rules: [], blueprints: null, plates: [], checks: [], slicing: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -435,4 +435,15 @@ describe('what a change does to other parts (F-118, F-119)', () => {
       { label: 'preview.interface(tail)', before: null, after: null, note: 'preview.removed' },
     ]);
   });
+});
+
+it('a rule of the layout that goes shows why, and one that comes back says so (F-413)', () => {
+  const rules = [
+    { rule: 'battery', text: 'The battery lies on the centre line.', why: 'Two packs' },
+    { rule: 'width', text: 'The wheels stay within the width.', why: null },
+  ];
+  expect(previewRows({ ...EMPTY, rules }, t)).toEqual([
+    { label: 'preview.rule(The battery lies on the centre line.)', before: null, after: null, note: 'preview.ruleLeft(Two packs)', warning: true },
+    { label: 'preview.rule(The wheels stay within the width.)', before: null, after: null, note: 'preview.ruleKept' },
+  ]);
 });

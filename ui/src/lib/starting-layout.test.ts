@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ComponentView, LayoutOffer } from './core';
+import { createMockCore } from './core/mock';
+import { CoreState } from './core-state.svelte';
+import { setLocale } from './i18n/index.svelte';
+import { candidates, fillCall, missText, pictureOf } from './starting-layout';
+
+afterEach(() => setLocale('en'));
+
+const component = (id: string, category: string, model: string): ComponentView => ({ id, origin: 'builtin', spec: { maker: 'Maker', model, category }, unmeasured: [], error: null }) as unknown as ComponentView;
+
+describe('what a slot can take', () => {
+  const library = [component('b', 'servo', 'B'), component('a', 'servo', 'A'), component('c', 'battery', 'C'), { ...component('d', 'servo', 'D'), spec: null }];
+
+  it('is what the library has of its kinds, with the proposal first', () => {
+    expect(candidates({ kinds: ['servo'], proposed: 'b' }, library).map((one) => one.id)).toEqual(['b', 'a']);
+    expect(candidates({ kinds: ['servo', 'battery'], proposed: null }, library).map((one) => one.name)).toEqual(['Maker A', 'Maker B', 'Maker C']);
+    expect(candidates({ kinds: ['wheel'], proposed: null }, library)).toEqual([]);
+  });
+});
+
+describe('what a rule misses', () => {
+  const slots = [{ id: 'motor', name: 'Motor' }];
+
+  it('says how much it is and how much it has to be', () => {
+    expect(missText({ why: 'out', is_mm: 210, most_mm: 200 }, slots)).toBe('It is 210.00 mm and may be at most 200.00 mm.');
+    expect(missText({ why: 'out', is_mm: 4, least_mm: 5 }, slots)).toBe('It is 4.00 mm and has to be at least 5.00 mm.');
+    expect(missText({ why: 'out', is_mm: 4, least_mm: 5, most_mm: 6 }, slots)).toBe('It is 4.00 mm and has to be 5.00 to 6.00 mm.');
+    expect(missText({ why: 'out', is_mm: 4, least_mm: 5, most_mm: 5 }, slots)).toBe('It is 4.00 mm and has to be 5.00 mm.');
+    expect(missText({ why: 'elsewhere', slot: 'motor' }, slots)).toBe('It does not stand in its place: Motor.');
+    expect(missText({ why: 'unreadable', message: 'the skeleton has no "deck"' }, slots)).not.toContain('deck');
+    setLocale('de');
+    expect(missText({ why: 'out', is_mm: 210, most_mm: 200 }, slots)).toBe('Es sind 210,00 mm, und es dürfen höchstens 200,00 mm sein.');
+  });
+});
+
+it('the picture of a layout shows it from above, with the left of the car on top', () => {
+  const picture: LayoutOffer['picture'] = [
+    { kind: 'plate', slot: null, at_mm: [0, 0], size_mm: [100, 40] },
+    { kind: 'slot', slot: 'motor', at_mm: [-30, 10], size_mm: [20, 10] },
+  ];
+  expect(pictureOf({ picture })).toEqual({
+    viewBox: '-62 -32 124 64',
+    boxes: [
+      { kind: 'plate', slot: null, x: -50, y: -20, width: 100, height: 40 },
+      { kind: 'slot', slot: 'motor', x: -40, y: -15, width: 20, height: 10 },
+    ],
+  });
+  expect(pictureOf({ picture: [] })).toBeNull();
+});
+
+describe('a project that starts from a layout', () => {
+  async function started() {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    const [offer] = await state.offeredLayouts('en');
+    core.pickFolder('/projects/my-car');
+    expect(await state.pickAndCreate('Choose', { input: { layout: offer!.id, language: 'en' }, label: 'Start from it' })).toBe(true);
+    return { core, state, offer: offer! };
+  }
+
+  it('has the slots, the rules, the skeleton and the open questions, and no part', async () => {
+    const { state, offer } = await started();
+    expect(state.layout?.name).toBe(offer.name);
+    expect(state.layout?.slots.map((slot) => slot.id)).toEqual(offer.components.map((one) => one.slot));
+    expect(state.layout?.slots.every((slot) => slot.component === null)).toBe(true);
+    expect(state.layout?.rules.every((rule) => rule.miss === null && rule.left === null)).toBe(true);
+    expect(state.skeleton.map((element) => element.name)).toContain('rear_axle');
+    expect(state.plan.questions.length).toBeGreaterThan(0);
+    expect(state.parts).toEqual([]);
+    // All of it is one step.
+    expect(state.history.undo).toEqual(['Start from it']);
+    await state.undo();
+    expect(state.layout).toBeNull();
+    expect(state.parameters).toEqual([]);
+  });
+
+  it('takes the proposed component in one step', async () => {
+    const { state } = await started();
+    const slot = state.layout!.slots.find((one) => one.id === 'battery')!;
+    expect(candidates(slot, state.components.components)[0]?.id).toBe(slot.proposed);
+    const { tool, input } = fillCall(slot, slot.proposed!);
+    expect((await state.edit(tool, input, 'Put in'))?.error).toBeNull();
+    expect(state.layout!.slots.find((one) => one.id === 'battery')?.component).toBe(slot.proposed);
+    expect(state.parts.map((part) => [part.id, part.bought])).toEqual([['battery', true]]);
+    expect(state.places.map((place) => place.place)).toEqual(['battery']);
+  });
+
+  it('says which rule a change of the user breaks, and lets go of one only with a click and a reason', async () => {
+    const { state } = await started();
+    const rule = () => state.layout!.rules.find((one) => one.id === 'width')!;
+    const wide = await state.edit('set_parameter', { name: 'rear_track', value: '260 mm' }, 'Wider');
+    expect(wide?.warnings.map((warning) => [warning.code, warning.reference])).toEqual([['LAYOUT_RULE', 'width']]);
+    expect(rule().miss).toMatchObject({ why: 'out' });
+    expect(state.parameters.find((p) => p.name === 'rear_track')?.used_by.rules).toContain('width');
+    const leave = { rule: 'width', keep: false, why: 'Wide tyres' };
+    expect((await state.edit('set_layout_rule', leave, 'Let go'))?.error?.code).toBe('DENIED');
+    expect((await state.edit('set_layout_rule', { rule: 'width', keep: false }, 'Let go', true))?.error?.field).toBe('why');
+    expect((await state.edit('set_layout_rule', leave, 'Let go', true))?.ok).toBe(true);
+    expect(rule()).toMatchObject({ left: 'Wide tyres', miss: null });
+    expect((await state.edit('set_layout_rule', { rule: 'width', keep: true }, 'Keep', true))?.warnings).toHaveLength(1);
+    expect(rule()).toMatchObject({ left: null });
+    // A new name for a size goes into the rules too.
+    await state.edit('rename_parameter', { name: 'rear_track', to: 'track_rear' }, 'Rename');
+    expect(state.parameters.find((p) => p.name === 'track_rear')?.used_by.rules).toContain('width');
+    expect(rule().miss).toMatchObject({ why: 'out' });
+  });
+});

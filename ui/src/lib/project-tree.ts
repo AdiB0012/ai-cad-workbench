@@ -51,6 +51,7 @@ export function changedFeatures(core: CoreState, part: string): Map<string, 'add
 
 /** The section's title. */
 const TITLES: Record<TreeSection, MessageKey> = {
+  layout: 'layouts.title',
   parts: 'project.parts',
   components: 'tree.components',
   features: 'tree.features',
@@ -78,8 +79,13 @@ export function registerTreeActions(actions: Actions, core: CoreState, view: Vie
       id: `tree.section.${section}`,
       label: () => 'tree.fold',
       params: () => ({ section: sectionTitle(section) }),
-      // Print prep has the prints beside the assistant, and a project without imported files no list of them.
-      enabled: () => core.project !== null && (section !== 'prints' || view.mode !== 'print') && (section !== 'imports' || core.imports.files.length > 0),
+      // Print prep has the prints beside the assistant. A project without
+      // imported files has no list of them, and one that started empty no layout.
+      enabled: () =>
+        core.project !== null &&
+        (section !== 'prints' || view.mode !== 'print') &&
+        (section !== 'imports' || core.imports.files.length > 0) &&
+        (section !== 'layout' || core.layout !== null),
       run: () => (view.closed.has(section) || !inSight(section) ? view.showTree(section) : view.fold(section, true)),
     });
   }

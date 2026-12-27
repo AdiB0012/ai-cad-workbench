@@ -4,7 +4,7 @@ import { setLocale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
 import { type Shown, warningNote, warningNotes } from './warnings';
 
-const NOTHING: Shown = { checks: [], parts: [] };
+const NOTHING: Shown = { checks: [], parts: [], layout: null };
 
 /** Every warning an edit can answer with (Appendix A, 2.2). */
 const CODES = [
@@ -27,6 +27,7 @@ const CODES = [
   'MEASURE_INVALID',
   'CHANGE_DROPPED',
   'KEPT_BROKEN',
+  'LAYOUT_RULE',
   'VERSION_NOT_KEPT',
   'LATER_CODE',
 ];
@@ -69,9 +70,15 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     expect(warningNote(warning('LATER_CODE'), NOTHING)).toMatchObject({ tone: 'warn', text: 'Fit M3 hole uses the default table.' });
   });
 
+  it('name a rule of the layout by its sentence', () => {
+    const rules = [{ id: 'width', text: 'The wheels stay within the width of the car.', miss: null, left: null }];
+    const note = warningNote({ code: 'LAYOUT_RULE', reference: 'width' }, { ...NOTHING, layout: { name: 'Pan car', slots: [], rules, sources: [] } });
+    expect(note).toMatchObject({ tone: 'warn', label: 'Rule of the layout', text: 'No longer holds: The wheels stay within the width of the car.' });
+  });
+
   it('use the words of the row in the Checks tab', () => {
     const checks = [{ part: 'cover', fits: null, waiting_corrections: [], components: [{ component: 'servo', name: 'Hitec HS-422', features: ['screw_hole'], unmeasured: [{ size: 'shaft', basis: 'maker' }], outdated: false }] }];
-    const note = warningNote(warning('COMPONENT_UNMEASURED'), { checks: checks as unknown as PartChecks[], parts: [] });
+    const note = warningNote(warning('COMPONENT_UNMEASURED'), { ...NOTHING, checks: checks as unknown as PartChecks[] });
     expect(note).toMatchObject({ tone: 'note', label: 'Hitec HS-422' });
     expect(note.text).toContain('shaft');
   });

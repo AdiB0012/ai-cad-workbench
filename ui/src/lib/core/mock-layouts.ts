@@ -1,0 +1,140 @@
+// The mocked core's layouts to start from (F-413): what the dialog of a new
+// project offers, and the project that starts from one. The layouts are the
+// core's own, as `crates/acw-tools/tests/layouts.rs` keeps them. The mocked
+// core checks the sizes of a rule and where the components stand; that two
+// elements are far enough apart, and that gears mesh, is the core's to tell.
+import type { MockLayout } from './mock-assembly';
+import recorded from './mock-layouts.json';
+import { namesIn, resolve } from './mock-model';
+import type { InputValue, LayoutOffer, LayoutView, ParameterView, PartView, ProjectPlan, Published, RuleChange, RuleMiss, SlotView, TextLanguage } from './types';
+
+/** One thing a rule checks, as layout.json keeps it. */
+type Check =
+  | { kind: 'size'; value: string; least?: string; most?: string }
+  | { kind: 'stands'; slot: string }
+  | { kind: 'apart' | 'mesh'; [field: string]: unknown };
+
+/** The fields of a check that hold a size. */
+const SIZES = ['value', 'least', 'most', 'module', 'pinion_teeth', 'gear_teeth'];
+
+/** The layout a project started from, as layout.json keeps it. */
+export interface MockStart {
+  name: string;
+  slots: Omit<SlotView, 'component'>[];
+  rules: { id: string; text: string; checks: Check[]; left?: string }[];
+  sources: Published[];
+}
+
+interface Recorded {
+  offers: Record<TextLanguage, LayoutOffer[]>;
+  started: {
+    parameters: { name: string; expression: string; value: string }[];
+    skeleton: Record<string, Record<string, InputValue>>;
+    interfaces: Record<string, Record<string, InputValue>>;
+    plan: ProjectPlan;
+    layout: MockStart;
+  };
+}
+const { offers, started } = recorded as unknown as Recorded;
+
+/** What the rules are worked out in. */
+interface Within {
+  parts: PartView[];
+  parameters: ParameterView[];
+  layout?: MockLayout;
+}
+
+export const mockOffers = (language: TextLanguage): LayoutOffer[] => structuredClone(offers[language]);
+
+/** What a project that starts from `layout` holds, or `null` when there is no such layout. Its texts are the English ones. */
+export function mockStarted(layout: string): { parameters: Pick<ParameterView, 'name' | 'expression' | 'value'>[]; layout: MockLayout; plan: ProjectPlan; start: MockStart } | null {
+  if (!offers.en.some((offer) => offer.id === layout)) return null;
+  const { parameters, skeleton, interfaces, plan, layout: start } = structuredClone(started);
+  const entries = (all: Record<string, Record<string, InputValue>>) => Object.fromEntries(Object.entries(all).map(([name, input]) => [name, { input, intent: null }]));
+  return {
+    parameters,
+    layout: { skeleton: entries(skeleton), interfaces: entries(interfaces), places: {} },
+    plan,
+    start,
+  };
+}
+
+/** Why `check` does not hold, as far as the mocked core looks. */
+function missOf(check: Check, { slots }: MockStart, { parameters, layout }: Within): RuleMiss | null {
+  if (check.kind === 'size') {
+    const { value, least, most } = check;
+    const mm = (expr: string | undefined) => (expr === undefined ? undefined : resolve({ expr }, parameters));
+    const [is_mm, least_mm, most_mm] = [mm(value), mm(least), mm(most)];
+    if (is_mm == null || least_mm === null || most_mm === null) return { why: 'unreadable', message: `${value} does not evaluate` };
+    // As the core: less than a thousandth of a mm is no difference.
+    const holds = (least_mm === undefined || is_mm > least_mm - 1e-3) && (most_mm === undefined || is_mm < most_mm + 1e-3);
+    return holds ? null : { why: 'out', is_mm, ...(least_mm !== undefined && { least_mm }), ...(most_mm !== undefined && { most_mm }) };
+  }
+  if (check.kind !== 'stands') return null;
+  const slot = slots.find((one) => one.id === check.slot)!;
+  const place = layout?.places[String(slot.input.part)];
+  return place && JSON.stringify(place.input.on) !== JSON.stringify(slot.input.on) ? { why: 'elsewhere', slot: slot.id } : null;
+}
+
+/** What `rule` misses. One the user let go of misses nothing. */
+const missing = (rule: MockStart['rules'][number], start: MockStart, within: Within): RuleMiss | null =>
+  rule.left === undefined ? (rule.checks.map((check) => missOf(check, start, within)).find((miss) => miss !== null) ?? null) : null;
+
+/** The layout slice (F-413). */
+export function mockLayoutView(start: MockStart | null, within: Within): LayoutView | null {
+  if (!start) return null;
+  const holds = ({ input }: Pick<SlotView, 'input'>) => {
+    const id = String(input.part);
+    const part = within.layout?.places[id] && within.parts.find((p) => p.id === id);
+    return part ? ((part.features.find((f) => f.kind === 'component')?.inputs.component as string | undefined) ?? null) : null;
+  };
+  return {
+    name: start.name,
+    slots: start.slots.map((slot) => ({ ...slot, component: holds(slot) })),
+    rules: start.rules.map((rule) => ({ id: rule.id, text: rule.text, miss: missing(rule, start, within), left: rule.left ?? null })),
+    sources: start.sources,
+  };
+}
+
+/** The rules that held in `was`, or were let go of there, and do not hold in `now`, by their ids. */
+export function brokenRules(was: Within & { start?: MockStart | null }, now: Within & { start?: MockStart | null }): string[] {
+  const missed = ({ start, ...within }: typeof was) => (start?.rules ?? []).filter((rule) => missing(rule, start!, within) !== null).map((rule) => rule.id);
+  const before = missed(was);
+  return missed(now).filter((rule) => !before.includes(rule));
+}
+
+/** The rules that use the parameter `name` in a size. */
+export function rulesUsing(start: MockStart | null | undefined, name: string): string[] {
+  const names = (check: Check) => Object.entries(check).flatMap(([field, value]) => (SIZES.includes(field) && typeof value === 'string' ? namesIn({ expr: value }) : []));
+  return (start?.rules ?? []).filter((rule) => rule.checks.some((check) => names(check).includes(name))).map((rule) => rule.id).sort();
+}
+
+/** The rules once the parameter `from` is called `to`. */
+export function renamedRules(start: MockStart, from: string, to: string): MockStart {
+  const renamed = (check: Check) =>
+    Object.fromEntries(Object.entries(check).map(([field, value]) => [field, SIZES.includes(field) && typeof value === 'string' ? value.replace(new RegExp(`\\b${from}\\b`, 'g'), to) : value])) as Check;
+  return { ...start, rules: start.rules.map((rule) => ({ ...rule, checks: rule.checks.map(renamed) })) };
+}
+
+/** `set_layout_rule@1`: the layout with the rule let go of or taken up again, or why it is refused. */
+export function mockSetRule(args: Record<string, unknown>, start: MockStart | null): { start: MockStart; measure: Record<string, unknown> } | { message: string; field: string } {
+  const rule = start?.rules.find((one) => one.id === args.rule);
+  if (!start || !rule) return { message: `the layout has no rule ${JSON.stringify(args.rule)}`, field: 'rule' };
+  const keep = args.keep === true;
+  if (!keep && typeof args.why !== 'string') return { message: 'say why the project leaves this rule', field: 'why' };
+  const { left: _, ...kept } = rule;
+  const next = keep ? kept : { ...kept, left: String(args.why) };
+  return {
+    start: { ...start, rules: start.rules.map((one) => (one === rule ? next : one)) },
+    measure: { rule: rule.id, text: rule.text, kept: keep },
+  };
+}
+
+/** The rules that `after` lets go of or takes up again (F-205). */
+export function mockRuleChanges(before: MockStart | null, after: MockStart | null): RuleChange[] {
+  return (after?.rules ?? []).flatMap((rule) => {
+    const was = before?.rules.find((one) => one.id === rule.id);
+    if (!was || (was.left === undefined) === (rule.left === undefined)) return [];
+    return [{ rule: rule.id, text: rule.text, why: rule.left ?? null }];
+  });
+}
