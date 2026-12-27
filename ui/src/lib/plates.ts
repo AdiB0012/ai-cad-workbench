@@ -18,6 +18,9 @@ export const pieceKey = ({ part, copy }: PieceId): string => `${part}|${copy}`;
 
 export const samePiece = (a: PieceId | null, b: PieceId | null): boolean => a !== null && b !== null && pieceKey(a) === pieceKey(b);
 
+/** Which pieces lie on `plate`, wherever they lie there. */
+export const piecesKey = (plate: BuildPlateView): string => plate.pieces.map(pieceKey).sort().join(' ');
+
 /** Whether a piece of `part` lies on `plate`. */
 export const holds = (plate: BuildPlateView, part: string): boolean => plate.pieces.some((piece) => piece.part === part);
 

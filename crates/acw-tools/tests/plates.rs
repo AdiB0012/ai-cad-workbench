@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use acw_core::plates::{self, PieceId};
 use acw_core::prints::PrintResult;
 use acw_core::transaction::NoJournal;
-use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions, shopping};
 use acw_print::Catalog;
 use acw_print::packing::APART_MM;
 use acw_tools::geometry::{Blocked, FileLabel, PlateNow};
@@ -185,6 +185,17 @@ fn hand(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
         path.registry().conforms(tool, &envelope).unwrap();
     }
     envelope
+}
+
+/// The user takes the last step back.
+fn undo(path: &mut CommandPath) {
+    let revision = path.transactions().revision();
+    let mut log = MemoryLog::default();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    path.undo(Actor::User, revision, AT, &mut sinks).unwrap();
 }
 
 fn done(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
@@ -875,17 +886,7 @@ fn a_whole_plate_is_recorded_with_what_failed() {
         .collect();
     assert_eq!(notes, ["Came loose", "Fine"]);
     for _ in 0..2 {
-        let revision = path.transactions().revision();
-        path.undo(
-            Actor::User,
-            revision,
-            AT,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut MemoryLog::default(),
-            },
-        )
-        .unwrap();
+        undo(&mut path);
     }
     assert_eq!(*model(&path), before);
 }
@@ -904,26 +905,122 @@ fn a_print_of_one_part_can_be_of_some_pieces() {
     assert_eq!(plates::printed(model(&path), "wheel", &version, 4), 2);
 }
 
-/// A part that is made for something else since, or is gone, lies on no
-/// plate. The next change of the plates forgets it.
+/// A record that names no number keeps how many the project needed when it
+/// was made: a wheel that is printed once and then stands at three more
+/// places is still to print three times.
+#[test]
+fn a_print_counts_only_the_pieces_there_were() {
+    let (mut path, _) = project(&[("wheel", 60.0, 20.0)]);
+    done(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "middle", "point_mm": [0, 0, 0], "intent": "The middle of the car" }),
+    );
+    let place = |path: &mut CommandPath, corner: u32| {
+        done(
+            path,
+            "place_part",
+            json!({ "part": "wheel", "place": format!("wheel_{corner}"), "on": { "skeleton": "middle" },
+                    "offset_mm": [corner * 100, 0, 0], "intent": "A corner of the car" }),
+        );
+    };
+    place(&mut path, 1);
+    let answer = done(
+        &mut path,
+        "record_print",
+        json!({ "part": "wheel", "result": "ok" }),
+    );
+    assert_eq!(answer.measure["piece_count"], 1);
+    for corner in 2..=4 {
+        place(&mut path, corner);
+    }
+    let needed = |path: &CommandPath| {
+        let state = model(path);
+        shopping::pieces(state, &state.params().evaluate())["wheel"]
+    };
+    assert_eq!(needed(&path), 4);
+    let version = version_of(model(&path), "wheel");
+    assert_eq!(plates::printed(model(&path), "wheel", &version, 4), 1);
+    // The next print without a number is of all four.
+    let answer = done(
+        &mut path,
+        "record_print",
+        json!({ "part": "wheel", "result": "ok" }),
+    );
+    assert_eq!(answer.measure["piece_count"], 4);
+    assert_eq!(plates::printed(model(&path), "wheel", &version, 4), 4);
+}
+
+/// A deleted part takes its pieces off the plates, so a new part with its id
+/// lies nowhere. Undo brings the part back to its place.
+#[test]
+fn a_deleted_part_leaves_its_plates() {
+    let (mut path, _) = project(&[("cube", 40.0, 40.0), ("ring", 50.0, 5.0)]);
+    arrange(&mut path, &[("cube", 2), ("ring", 1)]);
+    done(
+        &mut path,
+        "change_plates",
+        json!({ "lock": { "plate": 1, "locked": true } }),
+    );
+    let before = model(&path).plates().clone();
+    done(&mut path, "delete_part", json!({ "part": "ring" }));
+    assert_eq!(
+        on_plates(&path),
+        [(1, vec!["cube 1".to_string(), "cube 2".to_string()])]
+    );
+    undo(&mut path);
+    assert_eq!(*model(&path).plates(), before);
+}
+
+/// A slicer may count from another point than the corner of the area the
+/// printer prints in. The file then holds the pieces in the slicer's
+/// coordinates, and the plates stay in the app's own.
+#[test]
+fn a_file_counts_from_where_the_slicer_does() {
+    let mut state = state(&[("cube", 40.0, 40.0)]);
+    let mut target = state.target(PLA).unwrap().clone();
+    target["printer"]["usable"]["corner_mm"] = json!([-128.0, 25.5]);
+    state
+        .apply(&ChangeSet::default().set_target(PLA, target))
+        .unwrap();
+    let worker = Worker::default();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(worker.clone()),
+        Transactions::new(state, 1),
+    );
+    arrange(&mut path, &[("cube", 1)]);
+    let lies = model(&path)
+        .plates()
+        .find(&piece("cube", 1))
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!([lies.x_mm, lies.y_mm], [128.0, 128.0]);
+    done(&mut path, "export_plate", json!({ "plate": 1 }));
+    let written = worker.written.lock().unwrap()[0].clone();
+    assert_eq!(
+        written["parts"][0]["pieces"],
+        json!([{ "center_mm": [0.0, 153.5], "turn_deg": 0 }])
+    );
+}
+
+/// A part that is made for something else since lies on no plate. The next
+/// change of the plates forgets it.
 #[test]
 fn a_part_that_changed_its_material_leaves_its_plate() {
-    let (mut path, _) = project(&[
-        ("cube", 40.0, 40.0),
-        ("ring", 50.0, 5.0),
-        ("clip_petg", 20.0, 5.0),
-    ]);
-    arrange(&mut path, &[("cube", 2), ("ring", 1), ("clip_petg", 1)]);
+    let (mut path, _) = project(&[("cube", 40.0, 40.0), ("ring", 50.0, 5.0)]);
+    arrange(&mut path, &[("cube", 2), ("ring", 1)]);
     done(
         &mut path,
         "set_target",
         json!({ "part": "ring", "printer": "bambu-lab-p1s", "material": "petg" }),
     );
-    done(&mut path, "delete_part", json!({ "part": "clip_petg" }));
     let plates = now(&mut path);
     assert_eq!(plates.len(), 1);
     assert_eq!(plates[0].pieces.len(), 2);
-    assert_eq!(model(&path).plates().0.len(), 2);
+    assert_eq!(on_plates(&path)[0].1.len(), 3);
     let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
     assert_eq!(file.affected, ["cube"]);
     done(

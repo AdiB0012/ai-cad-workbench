@@ -107,6 +107,8 @@ export interface PrintForm {
 /** The open form that records the print of a whole plate (F-511). */
 export interface PlateForm {
   plate: number;
+  /** What lay on the plate as the form opened, as `piecesKey` has it. */
+  pieces: string;
   /** The project it is in. */
   folder: string;
   /** The pieces that did not come out. */

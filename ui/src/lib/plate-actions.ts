@@ -8,7 +8,7 @@ import type { BuildPlateView, EditCall, EditResult, PieceId, PieceView } from '.
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
-import { freePlate, holds, leftOver, openPieces, pickedPiece, pieceKey, piecesOf, pieceName, plateKey, plateNumbered } from './plates';
+import { freePlate, holds, leftOver, openPieces, pickedPiece, pieceKey, piecesOf, pieceName, piecesKey, plateKey, plateNumbered } from './plates';
 import { partOnPlate, plateShown } from './print-prep';
 import { openInSlicerText, pickSlicer } from './project-actions';
 import { isReference } from './references';
@@ -82,9 +82,11 @@ async function moveTo(core: CoreState, view: View, piece: PieceView, to: number,
 
 /** Opens the form that records the print of plate `number`, below its name in the list. */
 function startRecording(core: CoreState, view: View, number: number): void {
+  const plate = plateNumbered(core, number);
+  if (!plate) return;
   showPlate(core, view, number);
   view.expand('project');
-  view.platePrint = { plate: number, folder: core.project?.folder ?? '', failed: [], note: '', sending: false, answer: null, opened: true };
+  view.platePrint = { plate: number, pieces: piecesKey(plate), folder: core.project?.folder ?? '', failed: [], note: '', sending: false, answer: null, opened: true };
 }
 
 /** Sends the open form as one hand edit: a record for each part on the plate, and one undo step (F-903). */

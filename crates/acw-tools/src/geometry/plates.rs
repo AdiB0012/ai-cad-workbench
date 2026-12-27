@@ -271,7 +271,9 @@ impl Gate {
                 .filter(|now| now.piece.part == part)
                 .map(|now| {
                     let piece = &now.piece;
-                    json!({ "center_mm": [piece.x_mm, piece.y_mm], "turn_deg": piece.turn_deg })
+                    let usable = &plate.target.printer.usable;
+                    let center = usable.in_slicer([piece.x_mm, piece.y_mm]);
+                    json!({ "center_mm": center, "turn_deg": piece.turn_deg })
                 })
                 .collect();
             if let Some(fields) = request.as_object_mut() {

@@ -91,8 +91,8 @@ pub fn settings(target: &Target) -> Option<SlicerSettings> {
 /// Where the part goes on the plate, and why it may not print there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
-    /// The point of the plate the middle of the part's box sits over, in
-    /// the plate coordinates its slicer uses.
+    /// The point of the plate the middle of the part's box sits over,
+    /// counted from the front-left corner of the printable area.
     pub plate_center_mm: [f64; 2],
     /// Why the part does not fit the plate as it lies, in English, for a
     /// `DOES_NOT_FIT` warning. The file is written all the same: the user
@@ -161,7 +161,8 @@ pub fn layout(
     ] {
         metadata.insert(key.to_owned(), Value::String(value.to_owned()));
     }
-    json!({ "plate_center_mm": plate_center_mm, "metadata": metadata })
+    let center = target.printer.usable.in_slicer(plate_center_mm);
+    json!({ "plate_center_mm": center, "metadata": metadata })
 }
 
 /// What the metadata of a file for a slicer says of the target `name` it is

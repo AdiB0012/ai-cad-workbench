@@ -230,6 +230,28 @@ test('records a whole plate with one piece that failed (F-511, F-903)', async ({
   expect(errors).toEqual([]);
 });
 
+test('closes the record form once other pieces lie on its plate (F-511)', async ({ page }) => {
+  await openPrep(page);
+  await tool(page, 'Plate').click();
+  await expect(canvas(page)).toHaveAttribute('data-pieces', '5');
+  await bar(page, 1).getByRole('button', { name: 'Mark plate as printed…' }).click();
+  const form = plate(page, 1).getByRole('group', { name: 'Record the print of plate 1' });
+  await form.getByRole('checkbox', { name: 'Wheel #2' }).uncheck();
+  await form.getByRole('textbox').fill('It came loose');
+  // Arranging the same parts again leaves the same pieces there.
+  await tool(page, 'Plate').click();
+  await expect.poll(async () => (await calls(page)).filter(([name]) => name === 'arrange_plates')).toHaveLength(2);
+  await expect(form.getByRole('textbox')).toHaveValue('It came loose');
+  await row(page, 1, 'wheel').getByRole('button').click();
+  await piece(page).getByRole('button', { name: 'Take off' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-pieces', '4');
+  await expect(plate(page, 1)).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await bar(page, 1).getByRole('button', { name: 'Mark plate as printed…' }).click();
+  await expect(form.getByRole('textbox')).toHaveValue('');
+  for (const box of await form.getByRole('checkbox').all()) await expect(box).toBeChecked();
+});
+
 test('puts one part on a plate, and says how many pieces a print was (F-511, F-903)', async ({ page }) => {
   await openPrep(page);
   await page.getByRole('main').getByRole('button', { name: 'Put on a plate' }).click();

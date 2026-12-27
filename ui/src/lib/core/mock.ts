@@ -825,7 +825,8 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
   }
   const record = Math.max(0, ...model.parts.flatMap((p) => p.prints.map((r) => r.id))) + 1;
   const drawn = drawnSizes(pointsOf(part, model, defaultOf));
-  const pieces = typeof args.piece_count === 'number' ? args.piece_count : null;
+  const stands = Object.values(model.layout?.places ?? {}).filter((place) => place.part === id).length;
+  const pieces = typeof args.piece_count === 'number' ? args.piece_count : Math.max(1, stands);
   const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT, drawn), result, pieces, note };
   const version = print.version;
   const changed = { ...part, prints: [print, ...part.prints] };
@@ -835,7 +836,7 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
     model: { ...model, feedback, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
     result: {
       ok: true,
-      measure: { record, part: id, version, target: made.name, result },
+      measure: { record, part: id, version, target: made.name, result, piece_count: pieces },
       warnings: [],
       affected: [id],
       moves: [],
@@ -872,7 +873,7 @@ function recordPlate(args: Record<string, unknown>, model: Model, context: EditC
       const made = recordPrint({ part, result, piece_count, ...(noted ? { note } : {}) }, now, context);
       if (!made.model) return made;
       now = made.model;
-      prints.push({ ...made.result.measure, piece_count });
+      prints.push(made.result.measure);
     }
   }
   const plates = (model.plates ?? []).map((p) => (p.number === number ? { ...p, pieces: p.pieces.filter(fails) } : p)).filter((p) => p.pieces.length > 0);
@@ -1020,12 +1021,14 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   if (!part) {
     return refusal('delete_part', 'INVALID_INPUT', `no part ${String(args.part)}`, { field: 'part' });
   }
-  // Its places go with it (F-111).
+  // Its places go with it (F-111), and its pieces on build plates (F-511).
+  const plates = (model.plates ?? []).map((p) => ({ ...p, pieces: p.pieces.filter((piece) => piece.part !== part.id) }));
   const places = Object.entries(model.layout?.places ?? {}).filter(([, place]) => place.part !== part.id);
   return dropped({
     model: {
       ...model,
       parts: model.parts.filter((p) => p !== part),
+      ...(model.plates && { plates: plates.filter((p) => p.pieces.length > 0) }),
       ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
       ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places) } }),
     },

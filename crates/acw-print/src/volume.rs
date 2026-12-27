@@ -401,6 +401,7 @@ mod tests {
             y_mm,
             height_mm,
             edge_margin_mm,
+            corner_mm: [0.0; 2],
             cite: vec!["s".into()],
             exclusion_zones: Vec::new(),
         }

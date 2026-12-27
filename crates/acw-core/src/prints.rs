@@ -151,9 +151,9 @@ pub struct PrintRecord {
     /// When it was recorded, as RFC 3339. The command path stamps it; no
     /// tool and no rebuild reads it (NF-09).
     pub at: String,
-    /// How many pieces of the part the record is of, when it says so: some of
-    /// those the project needs, from one plate (F-511). Without it, the
-    /// record is of all of them.
+    /// How many pieces of the part the record is of (F-511). A record from
+    /// before there were build plates does not say so: it is of all the
+    /// project needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pieces: Option<u32>,
     /// The size each hole, seat and joint was drawn at when it was

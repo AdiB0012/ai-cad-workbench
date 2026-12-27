@@ -103,7 +103,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - Only what names the feature goes with it. An alias that points at one of its names is removed with an `ALIAS_REMOVED` warning, which names the alias's face. While a later feature still refers to such an alias, the deletion is refused at that feature (`INVALID_INPUT`), naming the alias. A body that no remaining feature works on, makes or uses as a tool leaves `bodies`.
   - Its intent record stays, since it says why the feature existed (F-207). The call's `intent`, when given, is an edit record beside it.
   - It reports like an edit, over the whole part: `faces_made` lists the names the part has again, such as faces a deleted cut had taken away.
-- **`delete_part`** removes a part and its file. It is `confirm`, so it waits for the user's click, whoever calls it: the AI's turn asks with an Allow card, and the right-click menu asks in a dialog first (F-209). The call fails with `DENIED` without that click, and with `INVALID_INPUT` for a part that does not exist.
+- **`delete_part`** removes a part and its file. The places it stood at and its pieces on build plates go with it (F-111, F-511). It is `confirm`, so it waits for the user's click, whoever calls it: the AI's turn asks with an Allow card, and the right-click menu asks in a dialog first (F-209). The call fails with `DENIED` without that click, and with `INVALID_INPUT` for a part that does not exist.
   - Parts meet only through the skeleton and named interfaces, never through each other's faces (architecture rule 9), so no other part stops the deletion.
   - The part's places go with it, and the result lists them (2.22).
   - Its entry in the project plan stays, with the name the part had, and is Planned again (2.32).
@@ -265,8 +265,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Which version.** The part as the committed model has it when the user records the print. It must rebuild with a body. A part whose features do not resolve has no version. One the kernel cannot make, or one with no body yet, is not what was printed. Each is `INVALID_INPUT` and names why. The core asks the rebuild gate, which answers from the result it keeps where it has one.
 - **A target is needed.** A part made for no target, or for one that breaks a rule, is `INVALID_INPUT`: set the target first (2.9).
 - **The result** is `ok` or `failed`. A failed print stays as history, but the part does not count as printed (F-900).
-- **How many.** `piece_count` says how many pieces of the part the print was, up to 300. Without it, it was all the project needs (2.35).
-- **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change. A whole build plate is recorded with `record_plate` (2.37).
+- **How many.** `piece_count` says how many pieces of the part the print was, up to 300. Without it, it was all the project needs at that moment (2.35). The record keeps the number, so a part that is needed more often later counts as printed only as often as it was.
+- **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change. A whole build plate is recorded with `record_plate` (2.38).
 - **Outdated is derived.** A record is outdated while its part has another version or is gone. Nothing marks it: undoing back to the printed geometry makes it current again (AD-14).
 
 ### 2.17 Mass properties

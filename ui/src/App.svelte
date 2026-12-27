@@ -48,7 +48,7 @@
   import type { ModeId } from './lib/modes';
   import { registerPlanActions, registerPlanRows } from './lib/plan-actions';
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
-  import { pickedPlate, plateNumbered } from './lib/plates';
+  import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -146,10 +146,14 @@
   });
   // A part in view that lies elsewhere ends what the user opened: a plate
   // shows again only when it is asked for (F-511). The form that records a
-  // plate closes with the plate, so its note never reaches another one.
+  // plate closes once other pieces lie there, also under the same number, so
+  // its note and its marks never reach another plate.
   $effect.pre(() => {
     if (view.plate !== null && pickedPlate(coreState, view) === null) view.plate = null;
-    if (view.platePrint !== null && plateNumbered(coreState, view.platePrint.plate) === null) view.platePrint = null;
+    const form = view.platePrint;
+    if (form === null || form.sending) return;
+    const plate = plateNumbered(coreState, form.plate);
+    if (plate === null || piecesKey(plate) !== form.pieces) view.platePrint = null;
   });
 
   // The prints of a part show in one panel: beside the assistant in Print

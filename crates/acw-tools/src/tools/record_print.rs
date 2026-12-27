@@ -87,7 +87,8 @@ pub struct RecordPrintInput {
     pub result: PrintResult,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<Note>,
-    /// How many pieces of the part it was. Default: all the project needs.
+    /// How many pieces of the part it was. Default: all the project needs
+    /// now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 300))]
     pub piece_count: Option<u32>,
@@ -118,9 +119,8 @@ pub struct PrintMeasure {
     /// The target the part was made for, by its name in targets.lock.
     pub target: String,
     pub result: PrintResult,
-    /// How many pieces it was, when the call says so.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub piece_count: Option<u32>,
+    /// How many pieces it was.
+    pub piece_count: u32,
 }
 
 pub struct RecordPrint;
@@ -153,7 +153,8 @@ impl Tool for RecordPrint {
                 "part": "motor_mount",
                 "version": "1a2b3c4d",
                 "target": "p1s_pla",
-                "result": "ok"
+                "result": "ok",
+                "piece_count": 1
             }),
             warnings: vec![],
         }

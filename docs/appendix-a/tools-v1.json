@@ -3856,7 +3856,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 300,
-            "description": "How many pieces of the part it was. Default: all the project needs."
+            "description": "How many pieces of the part it was. Default: all the project needs now."
           }
         }
       },
@@ -3867,7 +3867,8 @@
           "part",
           "version",
           "target",
-          "result"
+          "result",
+          "piece_count"
         ],
         "additionalProperties": false,
         "properties": {
@@ -3897,7 +3898,7 @@
           "piece_count": {
             "type": "integer",
             "minimum": 1,
-            "description": "How many pieces it was, when the call says so."
+            "description": "How many pieces it was."
           }
         }
       },
@@ -3913,6 +3914,7 @@
         },
         "measure": {
           "part": "motor_mount",
+          "piece_count": 1,
           "record": 3,
           "result": "ok",
           "target": "p1s_pla",
@@ -12585,7 +12587,7 @@
                   "type": "string"
                 },
                 "piece_count": {
-                  "description": "How many pieces it was, when the call says so.",
+                  "description": "How many pieces it was.",
                   "minimum": 0,
                   "type": "integer"
                 },
@@ -12623,7 +12625,8 @@
                 "part",
                 "version",
                 "target",
-                "result"
+                "result",
+                "piece_count"
               ],
               "type": "object"
             },

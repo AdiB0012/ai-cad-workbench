@@ -298,7 +298,8 @@ pub fn version(
 
 /// How many good pieces of `part` the user has at `version`, of the
 /// `needed` ones: the sum over its records of that version that came out. A
-/// record that names no number is of all that were needed.
+/// record that names no number, from before there were build plates, is of
+/// all that are needed.
 pub fn printed(state: &ProjectState, part: &str, version: &str, needed: u32) -> u32 {
     let good = |record: &PrintRecord| {
         (record.result == PrintResult::Ok && record.version == version)

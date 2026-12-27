@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use acw_core::plates::PieceId;
 use acw_core::prints::{self, PrintRecord};
 use acw_core::rebuild::{part_build, version};
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, shopping};
 
 use crate::envelope::Outcome;
 use crate::error::ToolError;
@@ -29,10 +29,17 @@ use crate::tools::record_print::{Note, PrintMeasure, PrintResult, RecordPrintInp
 pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Outcome, ToolError> {
     let part = input.part.as_str();
     let id = prints::next_id(model);
+    // How many the project needs may change later without a new version of
+    // the part, such as by another place it stands at. So the record keeps
+    // the number of now.
+    let needed = || {
+        let pieces = shopping::pieces(model, &model.params().evaluate());
+        pieces.get(part).copied().unwrap_or(1)
+    };
     let print = Print {
         part,
         result: input.result,
-        pieces: input.piece_count,
+        pieces: input.piece_count.unwrap_or_else(needed),
         note: input.note.as_ref().map(Note::as_str),
     };
     let (record, measure) = print.record(model, id)?;
@@ -93,7 +100,7 @@ pub fn record_plate(input: &RecordPlateInput, model: &ProjectState) -> Result<Ou
             let print = Print {
                 part,
                 result,
-                pieces: Some(pieces),
+                pieces,
                 note: input.note.as_ref().filter(|_| noted).map(Note::as_str),
             };
             let (record, measure) = print.record(model, id)?;
@@ -124,7 +131,7 @@ pub fn record_plate(input: &RecordPlateInput, model: &ProjectState) -> Result<Ou
 struct Print<'a> {
     part: &'a str,
     result: PrintResult,
-    pieces: Option<u32>,
+    pieces: u32,
     note: Option<&'a str>,
 }
 
@@ -201,7 +208,7 @@ impl Print<'_> {
             note: self.note.map(str::to_string),
             // The command path stamps the time; a tool has no clock (NF-09).
             at: String::new(),
-            pieces: self.pieces,
+            pieces: Some(self.pieces),
             drawn_mm,
             fit: None,
             outdated_by: None,
