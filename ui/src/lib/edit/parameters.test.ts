@@ -58,10 +58,11 @@ it('a size is named by its axis, its entry or its field', () => {
 });
 
 it('the users of a parameter stand with the features first', () => {
-  expect(usersOf({ features: ['plate/base'], parameters: ['half'], elements: ['axle'], places: ['wheel_fl'] })).toEqual([
+  expect(usersOf({ features: ['plate/base'], parameters: ['half'], elements: ['axle'], interfaces: ['deck_mount'], places: ['wheel_fl'] })).toEqual([
     'Plate · Base',
     'half',
     'axle',
+    'deck_mount',
     'wheel_fl',
   ]);
 });

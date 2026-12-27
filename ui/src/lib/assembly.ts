@@ -127,7 +127,18 @@ export function elementCall({ name, kind, plane, offset, axis, at, intent }: Ele
   return { name: name.trim(), ...what, ...intentOf(intent) };
 }
 
-/** What the place form asks. `held` is `origin`, `X`, `Y`, `Z` or `face`. */
+const INTERFACE = 'interface.';
+
+/** What a place stands on, as one text: an element by its name, an interface as `interface.<name>`. */
+export function standsOn(input: Input): string {
+  const on = input.on as { skeleton?: string; interface?: string } | undefined;
+  return on?.interface === undefined ? (on?.skeleton ?? '') : INTERFACE + on.interface;
+}
+
+/** The name in what `standsOn` says. No element has a dot in its name. */
+export const onName = (on: string): string => on.replace(INTERFACE, '');
+
+/** What the place form asks. `held` is `origin`, `X`, `Y`, `Z` or `face`, and `on` as `standsOn` says it. */
 export interface PlaceFields {
   part: string;
   place: string;
@@ -149,7 +160,7 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
     place: name,
     held: own !== '' ? 'face' : (anchor?.axis ?? 'origin'),
     face: own,
-    on: String((input.on as Input | undefined)?.skeleton ?? on),
+    on: standsOn(input) || on,
     flip: input.flip === true,
     offset: three(input.offset_mm),
     turn: three(input.turn_deg),
@@ -166,7 +177,7 @@ export function placeCall({ part, place, held, face, on, flip, offset, turn, int
     part,
     ...(place.trim() === part ? {} : { place: place.trim() }),
     ...(held === 'origin' ? {} : { anchor: held === 'face' ? { face } : { axis: held } }),
-    on: { skeleton: on },
+    on: { [on.startsWith(INTERFACE) ? 'interface' : 'skeleton']: onName(on) },
     ...(flip && held !== 'origin' ? { flip } : {}),
     ...(some(offset) ? { offset_mm: offset.map(quantity) } : {}),
     ...(some(turn) ? { turn_deg: turn.map(quantity) } : {}),

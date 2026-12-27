@@ -1,0 +1,136 @@
+# Two parts that are screwed together (F-118, F-119), and the second half of
+# AC-19: a new wheelbase moves the block, and its holes still lie over those
+# in the deck, which stays where it is. The second message also moves the
+# holes, which has to reach both parts. Holes are found from the lowest corner
+# of each part's box, so the middles tell whether the two patterns meet.
+id = "screwed-on-deck"
+group = "assembly"
+title = "Screw a block to a deck, then move it and its screws"
+covers = ["F-118", "F-119", "F-111", "F-117", "F-503", "F-107"]
+
+[[round]]
+say = "I need two parts that are screwed together. The deck is a plate, 160 mm long, 60 mm wide and 4 mm thick. It lies level, its length along X, with its middle over X = 0 and Y = 0 and its top 40 mm above the ground. The motor block is 50 mm long, 36 mm wide and 10 mm high. It stands on top of the deck, its length along X too, on the centre line, and its middle is 110 mm behind the front axle. The front axle is half a wheelbase in front of X = 0, and the wheelbase is 300 mm; +X is the front. Four M3 screws come from below through the deck and go into heat inserts in the block. They sit at the corners of a rectangle around the middle of the block, 30 mm apart along X and 20 mm apart along Y. I will change the wheelbase later. Then the block moves with the axle, the deck stays where it is, and the screws must still fit."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "placed"
+  mm = [160, 60, 4]
+  middles_mm = [[0, 0, 38]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [50, 36, 10]
+  middles_mm = [[40, 0, 45]]
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [105, 20, 2]
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [135, 40, 2]
+
+  [[round.check]]
+  kind = "hole"
+  part = "block"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "hole"
+  part = "block"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [10, 8, 3.35]
+
+  [[round.check]]
+  kind = "hole"
+  part = "block"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [40, 28, 3.35]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "deck"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "block"
+
+[[round]]
+say = "Make the wheelbase 320 mm, and put the screws 34 mm apart along X instead of 30 mm."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [160, 60, 4]
+  middles_mm = [[0, 0, 38]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [50, 36, 10]
+  middles_mm = [[50, 0, 45]]
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [113, 20, 2]
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [147, 40, 2]
+
+  [[round.check]]
+  kind = "hole"
+  part = "block"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [8, 8, 3.35]
+
+  [[round.check]]
+  kind = "hole"
+  part = "block"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [42, 28, 3.35]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "deck"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "block"

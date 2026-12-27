@@ -3,7 +3,7 @@
   // element of the skeleton, then an offset and a turn. A face is picked in
   // the view while the form is open. It sends `place_part`.
   import { getContext, untrack } from 'svelte';
-  import { freePlace, placeCall, placeFields, unplaced } from '../lib/assembly';
+  import { freePlace, onName, placeCall, placeFields, unplaced } from '../lib/assembly';
   import type { PlaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -84,6 +84,7 @@
       <label for="layout-on">{t('layout.on')}</label>
       <select id="layout-on" bind:value={fields.on}>
         {#each core.skeleton as { name } (name)}<option value={name}>{name}</option>{/each}
+        {#if onName(start.on) !== start.on}<option value={start.on}>{onName(start.on)}</option>{/if}
       </select>
     </div>
     <div class="field">

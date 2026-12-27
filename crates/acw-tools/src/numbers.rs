@@ -170,11 +170,9 @@ impl<'s> Numbers<'s> {
         let name = number.source.trim();
         params.source(name)?;
         let used = params.dependents(name);
-        let (elements, places) = layout_using(self.state, &used);
         let users = features_using(self.state, &used);
         let free = used == BTreeSet::from([name.to_string()])
-            && elements.is_empty()
-            && places.is_empty()
+            && layout_using(self.state, &used).is_empty()
             && users.iter().all(|user| owners.contains(user));
         free.then_some(name)
     }

@@ -116,9 +116,10 @@ function isPlace(kind: FieldKind): boolean {
 /**
  * Tools whose schema alone makes no right form. `place_part` without `on`
  * takes the part out of its place, and no short form asks for a place on
- * the skeleton.
+ * the skeleton. `apply_interface` asks for an interface by its name, which
+ * the menu does not know.
  */
-const NOT_BY_SCHEMA = ['place_part'];
+const NOT_BY_SCHEMA = ['place_part', 'apply_interface'];
 
 /**
  * The fields of the tool bar's form in the order people think of them, where

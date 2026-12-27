@@ -120,6 +120,7 @@ describe('the place form (F-111)', () => {
       { on: { skeleton: 'axle' } },
       { anchor: { axis: 'Z' }, on: { skeleton: 'axle' }, flip: true, offset_mm: [0, { expr: 'track / 2' }, 0] },
       { anchor: { face: 'body.start' }, on: { skeleton: 'floor' }, turn_deg: [0, 0, 90] },
+      { on: { interface: 'floor' }, offset_mm: [0, 0, 5] },
     ] as Record<string, InputValue>[]) {
       const view = place('wheel_fl', 'wheel', input);
       expect(placeCall(placeFields(view, 'wheel', 'wheel_fl', null, ''))).toEqual({ part: 'wheel', place: 'wheel_fl', ...input });

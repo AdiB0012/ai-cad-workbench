@@ -259,6 +259,16 @@ def test_a_snap_fit_takes_no_thickness() -> None:
     assert any("add_snap_fit: takes a raw thickness_mm" in p for p in check(d))
 
 
+def test_an_interface_names_its_pin_and_no_hole() -> None:
+    # F-118: the joint's kind and size say the holes of both sides.
+    for name, group in (("set_interface", "joint"), ("apply_interface", None)):
+        d = copy.deepcopy(DOC)
+        fields = tool(d, name)["input"]["properties"]
+        fields = fields[group]["properties"] if group else fields
+        fields["hole_d_mm"] = {"$ref": "#/$defs/positive_length_mm"}
+        assert any(f"{name}: takes a raw" in p and "hole_d_mm" in p for p in check(d))
+
+
 def test_a_gear_names_its_shaft_and_no_hole() -> None:
     # F-410: the rules engine makes the bore from the shaft's own diameter.
     d = copy.deepcopy(DOC)

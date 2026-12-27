@@ -34,7 +34,7 @@ const FREE: u64 = 6_000;
 const BUDGETS: [(Phase, u64, u64); 3] = [
     (Phase::Clarify, 5_300, 6_800),
     (Phase::Plan, 5_100, 6_620),
-    (Phase::Act, 20_650, 20_650),
+    (Phase::Act, 21_900, 21_900),
 ];
 
 /// The tools a small window goes without: a project plan does not fit there

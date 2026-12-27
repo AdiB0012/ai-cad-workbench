@@ -7,7 +7,7 @@
   // undo or a build changes under an open form starts that form again, so
   // Apply never writes the old values back.
   import { getContext } from 'svelte';
-  import { elementKind, layoutParameters, unplaced } from '../lib/assembly';
+  import { elementKind, layoutParameters, onName, standsOn, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
@@ -115,7 +115,7 @@
         {#if core.parts.length === 0}<p class="empty">{t('layout.noParts')}</p>{/if}
         <ul>
           {#each core.places as place (place.place)}
-            {@const element = String((place.input.on as { skeleton?: string } | undefined)?.skeleton)}
+            {@const element = onName(standsOn(place.input))}
             <li data-place={place.place} class:away={view.hidden.has(place.part)}>
               <div class="line" role="presentation" oncontextmenu={(event) => onmenu(event, place.part, place.place)}>
                 <ActionButton id={`layout.place.${place.place}`} variant="text">

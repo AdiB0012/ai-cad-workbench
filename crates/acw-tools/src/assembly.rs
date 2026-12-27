@@ -37,6 +37,7 @@ pub fn set_skeleton(
         point_mm: None,
         direction_unit: None,
         places: Vec::new(),
+        interfaces: Vec::new(),
     };
     let mut change = ChangeSet::default();
     match element(input)? {
@@ -52,6 +53,7 @@ pub fn set_skeleton(
             measure.point_mm = Some(frame.point);
             measure.direction_unit = frame.direction;
             measure.places = places;
+            measure.interfaces = interfaces_on(model, name);
             change = change.set_element(name, element);
         }
         None => {
@@ -67,7 +69,7 @@ pub fn set_skeleton(
             // What stands on it would stand nowhere (F-106).
             if let Some((first, placement)) = model
                 .placements()
-                .find(|(_, placement)| placement.on.skeleton == name)
+                .find(|(_, placement)| placement.on.skeleton() == Some(name))
             {
                 let mut err = ToolError::new(
                     ErrorCode::RefNotFound,
@@ -82,6 +84,21 @@ pub fn set_skeleton(
                     ),
                 )
                 .in_part(&placement.part)
+                .at_reference(name);
+                err.field = Some("name".into());
+                return Err(err);
+            }
+            // What lies on it would lie nowhere (F-118).
+            let interfaces = interfaces_on(model, name);
+            if !interfaces.is_empty() {
+                let mut err = ToolError::new(
+                    ErrorCode::RefNotFound,
+                    format!(
+                        "on {name:?} lies what two parts share, {}: put it on another plane with \
+                         set_interface first",
+                        interfaces.join(", ")
+                    ),
+                )
                 .at_reference(name);
                 err.field = Some("name".into());
                 return Err(err);
@@ -176,12 +193,21 @@ pub fn place_part(
 pub fn places_on(model: &ProjectState, element: &str) -> Vec<String> {
     model
         .placements()
-        .filter(|(_, placement)| placement.on.skeleton == element)
+        .filter(|(_, placement)| placement.on.skeleton() == Some(element))
         .map(|(id, _)| id.to_string())
         .collect()
 }
 
-fn record(part: Option<&str>, text: &str, ctx: &Context) -> Intent {
+/// The interfaces on an element of the skeleton, in order (F-118).
+pub fn interfaces_on(model: &ProjectState, element: &str) -> Vec<String> {
+    model
+        .interfaces()
+        .filter(|(_, interface)| interface.on.skeleton == element)
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+pub(crate) fn record(part: Option<&str>, text: &str, ctx: &Context) -> Intent {
     Intent {
         part: part.map(str::to_string),
         feature: None,
@@ -233,7 +259,7 @@ fn placement(input: &PlacePartInput) -> Result<Option<Placement>, ToolError> {
 
 /// An input's fields as the project's files store them: units out of the
 /// names, numbers into quantities with their unit.
-fn fields_of<T: Serialize>(input: &T) -> Map<String, Value> {
+pub(crate) fn fields_of<T: Serialize>(input: &T) -> Map<String, Value> {
     match serde_json::to_value(input).map(|value| to_graph("", &value)) {
         Ok(Value::Object(fields)) => fields,
         Ok(_) | Err(_) => Map::new(),
@@ -368,7 +394,11 @@ pub fn place_line(placement: &Placement) -> String {
         }
         Some(Anchor::Face(anchor)) => format!(" by {}", anchor.face),
     };
-    let mut line = format!("{}{by} on {}", placement.part, placement.on.skeleton);
+    let on = match placement.on.interface() {
+        Some(name) => format!("interface {name}"),
+        None => placement.on.name().to_string(),
+    };
+    let mut line = format!("{}{by} on {on}", placement.part);
     if placement.flip {
         line.push_str(", flipped");
     }
@@ -423,7 +453,7 @@ mod tests {
             json!({ "part": "nose", "on": { "skeleton": "nose_tip" } }),
             json!({
                 "part": "wheel",
-                "on": { "skeleton": "axle" },
+                "on": { "interface": "hub" },
                 "anchor": { "face": "bore.wall" },
                 "offset_mm": [0.0, { "expr": "track / 2" }, 0.0],
                 "turn_deg": [0.0, 0.0, 90.0],
