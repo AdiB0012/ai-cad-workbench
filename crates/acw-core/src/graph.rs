@@ -421,6 +421,8 @@ pub enum Entity {
     Rect(RectEntity),
     Slot(SlotEntity),
     Polygon(PolygonEntity),
+    Spline(SplineEntity),
+    Wing(WingEntity),
     Outline(OutlineEntity),
 }
 
@@ -434,6 +436,8 @@ impl Entity {
             Self::Rect(e) => &e.id,
             Self::Slot(e) => &e.id,
             Self::Polygon(e) => &e.id,
+            Self::Spline(e) => &e.id,
+            Self::Wing(e) => &e.id,
             Self::Outline(e) => &e.id,
         }
     }
@@ -659,6 +663,72 @@ pub struct Polygon {
     /// The turn of its first corner from the first axis toward the second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<Quantity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplineEntity {
+    pub id: String,
+    pub spline: Spline,
+}
+
+/// A smooth curve through points. The core works it out ([`crate::spline`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spline {
+    pub points: Vec<Point>,
+    /// Whether it runs on from the last point to the first.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub closed: bool,
+    /// The way it leaves its first point, from the first axis toward the
+    /// second. Absent: as the points near it say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_angle: Option<Quantity>,
+    /// The way it runs on at its last point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_angle: Option<Quantity>,
+    /// The ends that carry on the line or the arc they meet, without a kink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<Smooth>,
+}
+
+/// The ends of a spline that carry on what they meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Smooth {
+    Start,
+    End,
+    Both,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WingEntity {
+    pub id: String,
+    pub wing: Wing,
+}
+
+/// The profile of a wing, by its NACA number ([`acw_rules::airfoil`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wing {
+    /// The four digits, such as `6412`: no value and no expression.
+    pub naca: String,
+    /// The tip of its nose, where the chord starts.
+    pub leading_edge: Point,
+    /// From the nose straight to the tail.
+    pub chord: Quantity,
+    /// The turn of the chord about the nose, from the first axis toward the
+    /// second; none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Quantity>,
+    /// Whether it lies upside down, so that it pushes down, as on a race car.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flipped: bool,
+    /// How thick the tail is. Absent: the thinnest wall the part's target
+    /// prints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailing_edge: Option<Quantity>,
 }
 
 /// Which way an extrusion runs from the sketch plane.

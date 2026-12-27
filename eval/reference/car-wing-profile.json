@@ -1,0 +1,313 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The upper wing, NACA 6412 upside down, 45 mm deep and 230 mm wide",
+            "steps": [
+              "Create the part front_wing_upper",
+              "The section: NACA 6412, upside down, with its nose in front",
+              "Pull it over the width",
+              "Stand it on one end for the print"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "set_orientation"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "X",
+                "min_mm": 229.95,
+                "max_mm": 230.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "Y",
+                "min_mm": 44.9,
+                "max_mm": 45.3
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "Z",
+                "min_mm": 6,
+                "max_mm": 6.6
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_wing_upper"
+              }
+            ],
+            "parameters": [
+              {
+                "name": "span",
+                "value": "230 mm"
+              },
+              {
+                "name": "chord",
+                "value": "45 mm"
+              }
+            ],
+            "call_count": 6
+          }
+        }
+      ]
+    },
+    {
+      "text": "The section by its number, then its width. It prints standing on its left end.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "front_wing_upper"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "span",
+            "value": "230 mm",
+            "intent": "How wide the wing is"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "chord",
+            "value": "45 mm",
+            "intent": "From the nose of the wing to its rear edge"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "front_wing_upper",
+            "id": "section",
+            "intent": "The wing seen from the side, upside down so that it presses the car down",
+            "on": {
+              "plane": "YZ",
+              "offset_mm": {
+                "expr": "-span / 2"
+              }
+            },
+            "entities": [
+              {
+                "id": "profile",
+                "wing": {
+                  "naca": "6412",
+                  "leading_edge_mm": [
+                    0,
+                    0
+                  ],
+                  "chord_mm": {
+                    "expr": "chord"
+                  },
+                  "flipped": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "front_wing_upper",
+            "id": "wing",
+            "intent": "The wing presses the nose down",
+            "profile": "section",
+            "distance_mm": {
+              "expr": "span"
+            },
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "set_orientation",
+          "input": {
+            "part": "front_wing_upper",
+            "face": "wing.start"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wing is built. Its rear edge is as thick as the thinnest wall the nozzle prints."
+    },
+    {
+      "text": "The section turns about its nose.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The wing tilted by 8 degrees, with its rear edge up",
+            "steps": [
+              "Turn the profile by 8 degrees"
+            ],
+            "tools": [
+              "edit_sketch"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "X",
+                "min_mm": 229.95,
+                "max_mm": 230.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "Y",
+                "min_mm": 44.5,
+                "max_mm": 45
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "Z",
+                "min_mm": 9.8,
+                "max_mm": 10.4
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_wing_upper"
+              }
+            ],
+            "parameters": [],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tilt.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "front_wing_upper",
+            "id": "section",
+            "upsert": [
+              {
+                "id": "profile",
+                "wing": {
+                  "naca": "6412",
+                  "leading_edge_mm": [
+                    0,
+                    0
+                  ],
+                  "chord_mm": {
+                    "expr": "chord"
+                  },
+                  "angle_deg": 8,
+                  "flipped": true
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wing stands at 8 degrees now."
+    },
+    {
+      "text": "Two parameters change.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The wing with a chord of 50 mm, 240 mm wide",
+            "steps": [
+              "Set chord to 50 mm and span to 240 mm"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "X",
+                "min_mm": 239.95,
+                "max_mm": 240.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "Y",
+                "min_mm": 49.4,
+                "max_mm": 50
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "front_wing_upper",
+                "axis": "Z",
+                "min_mm": 10.8,
+                "max_mm": 11.4
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_wing_upper"
+              }
+            ],
+            "parameters": [
+              {
+                "name": "span",
+                "value": "240 mm"
+              },
+              {
+                "name": "chord",
+                "value": "50 mm"
+              }
+            ],
+            "call_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both sizes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "chord",
+            "value": "50 mm"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "span",
+            "value": "240 mm"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wing is larger, with the same profile and tilt."
+    }
+  ]
+}

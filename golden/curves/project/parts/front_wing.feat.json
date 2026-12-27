@@ -1,0 +1,42 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "main",
+          "wing": {
+            "angle": "8 deg",
+            "chord": "chord",
+            "flipped": true,
+            "leading_edge": [
+              "0 mm",
+              "0 mm"
+            ],
+            "naca": "6412"
+          }
+        }
+      ],
+      "id": "profile",
+      "intent": "w1",
+      "on": {
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "direction": "symmetric",
+      "distance": "span",
+      "id": "wing",
+      "intent": "w1",
+      "operation": "new",
+      "profile": "profile",
+      "type": "extrude"
+    }
+  ],
+  "part": "front_wing",
+  "schema_version": 1
+}

@@ -1,0 +1,10 @@
+schema_version = 1
+
+[parameters]
+chord = "45 mm"
+duct_d = "12 mm"
+nose_h = "34 mm"
+nose_l = "100 mm"
+nose_w = "50 mm"
+span = "230 mm"
+wall_t = "1.2 mm"

@@ -1,0 +1,172 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "skin",
+          "spline": {
+            "closed": true,
+            "points": [
+              [
+                "0 mm",
+                "-0.5 * nose_h"
+              ],
+              [
+                "0.45 * nose_w",
+                "-0.4 * nose_h"
+              ],
+              [
+                "0.5 * nose_w",
+                "0 mm"
+              ],
+              [
+                "0.3 * nose_w",
+                "0.5 * nose_h"
+              ],
+              [
+                "-0.3 * nose_w",
+                "0.5 * nose_h"
+              ],
+              [
+                "-0.5 * nose_w",
+                "0 mm"
+              ],
+              [
+                "-0.45 * nose_w",
+                "-0.4 * nose_h"
+              ]
+            ]
+          }
+        }
+      ],
+      "id": "root",
+      "intent": "n1",
+      "on": {
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "skin",
+          "spline": {
+            "closed": true,
+            "points": [
+              [
+                "0 mm",
+                "-0.5 * 0.7 * nose_h - 3 mm"
+              ],
+              [
+                "0.45 * 0.72 * nose_w",
+                "-0.4 * 0.7 * nose_h - 3 mm"
+              ],
+              [
+                "0.5 * 0.72 * nose_w",
+                "-3 mm"
+              ],
+              [
+                "0.3 * 0.72 * nose_w",
+                "0.5 * 0.7 * nose_h - 3 mm"
+              ],
+              [
+                "-0.3 * 0.72 * nose_w",
+                "0.5 * 0.7 * nose_h - 3 mm"
+              ],
+              [
+                "-0.5 * 0.72 * nose_w",
+                "-3 mm"
+              ],
+              [
+                "-0.45 * 0.72 * nose_w",
+                "-0.4 * 0.7 * nose_h - 3 mm"
+              ]
+            ]
+          }
+        }
+      ],
+      "id": "middle",
+      "intent": "n1",
+      "on": {
+        "offset": "nose_l / 2",
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "skin",
+          "spline": {
+            "closed": true,
+            "points": [
+              [
+                "0 mm",
+                "-0.5 * 0.3 * nose_h - 8 mm"
+              ],
+              [
+                "0.45 * 0.36 * nose_w",
+                "-0.4 * 0.3 * nose_h - 8 mm"
+              ],
+              [
+                "0.5 * 0.36 * nose_w",
+                "-8 mm"
+              ],
+              [
+                "0.3 * 0.36 * nose_w",
+                "0.5 * 0.3 * nose_h - 8 mm"
+              ],
+              [
+                "-0.3 * 0.36 * nose_w",
+                "0.5 * 0.3 * nose_h - 8 mm"
+              ],
+              [
+                "-0.5 * 0.36 * nose_w",
+                "-8 mm"
+              ],
+              [
+                "-0.45 * 0.36 * nose_w",
+                "-0.4 * 0.3 * nose_h - 8 mm"
+              ]
+            ]
+          }
+        }
+      ],
+      "id": "tip",
+      "intent": "n1",
+      "on": {
+        "offset": "nose_l",
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "nose",
+      "intent": "n1",
+      "operation": "new",
+      "profiles": [
+        "root",
+        "middle",
+        "tip"
+      ],
+      "type": "loft"
+    },
+    {
+      "id": "hollow",
+      "intent": "n2",
+      "open": [
+        {
+          "face": "nose.start"
+        }
+      ],
+      "thickness": "wall_t",
+      "type": "shell"
+    }
+  ],
+  "part": "nose",
+  "schema_version": 1
+}

@@ -424,7 +424,7 @@ fn part_with(state: &ProjectState, part: &str, mut feature: Value) -> ChangeSet 
     feature["id"] = json!("sized");
     feature["intent"] = json!("i-1");
     feature["on"] = json!({ "face": "body.end" });
-    if feature["type"] != "dovetail" && feature["type"] != "gear" {
+    if !["dovetail", "gear", "sketch"].contains(&feature["type"].as_str().unwrap()) {
         let mut point = json!({ "id": "a", "at": ["0 mm", "0 mm"] });
         if feature["type"] == "split_joint" {
             point["toward"] = json!("0 deg");
@@ -573,6 +573,54 @@ fn a_gear_s_bore_names_who_set_what_it_follows_from() {
     session.turn(&[("gear_mesh", mesh)], 6);
     assert_eq!(session.why(about("teeth"))["set_by"], by("ai", 6));
     assert!(session.why(about("width_mm"))["set_by"].is_null());
+}
+
+/// F-101: the tail of a wing that nobody gave a thickness is as thick as two
+/// printed lines, and goes by the step that drew the wing.
+#[test]
+fn a_wing_s_tail_is_the_thinnest_wall_that_prints() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    let wing = |patch: Value| {
+        let mut wing = json!({ "naca": "6412", "leading_edge_mm": [0, 0], "chord_mm": 45 });
+        let patch = patch.as_object().unwrap().clone();
+        wing.as_object_mut().unwrap().extend(patch);
+        json!({ "id": "main", "wing": wing })
+    };
+    let sketch = json!({ "part": "plate", "id": "profile", "intent": "The front wing",
+                         "on": { "plane": "YZ" }, "entities": [wing(json!({}))] });
+    session.hand("add_sketch", sketch, 1);
+    let about = json!({ "part": "plate", "feature": "profile", "field": "trailing_edge_mm" });
+    let why = session.why(about.clone());
+    assert_eq!(why["rule"], "wing_tail");
+    assert_eq!(why["set_by"], by("user", 1));
+    let number = &why["numbers"][0];
+    assert_eq!(number["value_resolved"], json!(0.84));
+    let line = &number["from"][0];
+    assert_eq!(
+        (&line["what"], &line["times"], &line["value_resolved"]),
+        (&json!("line_width"), &json!(2.0), &json!(0.42))
+    );
+    // A smaller wing has no room for that, and nothing adds up to its tail.
+    let edit = |patch: Value| {
+        json!({ "part": "plate", "id": "profile", "intent": "Smaller",
+                "upsert": [wing(patch)] })
+    };
+    session.turn(&[("edit_sketch", edit(json!({ "chord_mm": 10 })))], 2);
+    let why = session.why(about.clone());
+    assert_eq!(why["numbers"][0]["value_resolved"], json!(0.6));
+    assert!(why["numbers"][0].get("from").is_none());
+    assert_eq!(why["set_by"]["by"], "ai");
+    // One the user gives is theirs, and no rule stands behind it.
+    session.hand("edit_sketch", edit(json!({ "trailing_edge_mm": 1 })), 3);
+    let given = session.ask("explain_value", &about);
+    assert!(given.error.is_some(), "{given:?}");
+    let field = "entities[main].wing.trailing_edge_mm";
+    let why = session.why(json!({ "part": "plate", "feature": "profile", "field": field }));
+    assert_eq!(
+        (&why["rule"], &why["set_by"]["by"]),
+        (&Value::Null, &json!("user"))
+    );
 }
 
 #[test]
@@ -898,7 +946,10 @@ fn the_ui_tests_read_the_core_s_own_answers() {
     let gear = json!({ "type": "gear", "teeth": 40, "module": "1 mm", "width": "6 mm",
                        "operation": "add",
                        "bore": { "diameter": "5 mm", "across_flat": "4.5 mm", "fit": "sliding" } });
-    for (n, feature) in sized_features().into_iter().chain([gear]).enumerate() {
+    let wing = json!({ "type": "sketch", "entities": [{ "id": "wing", "wing": {
+        "naca": "6412", "leading_edge": ["0 mm", "0 mm"], "chord": "45 mm" } }] });
+    let sized = sized_features().into_iter().chain([gear, wing]);
+    for (n, feature) in sized.enumerate() {
         let part = format!("part_{n}");
         state.apply(&part_with(&state, &part, feature)).unwrap();
         questions.push(json!({ "part": part, "feature": "sized" }));

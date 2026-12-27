@@ -68,17 +68,23 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
 });
 
 /// The tools that only read and that a build seldom asks: why a number is
-/// what it is (F-208), and the ready-made parts and the filament that suits a
-/// part, which its plan has picked already (ACW-150, F-502). A build in a
-/// small window reaches them through [`USE_TOOL`]. In Clarify and Plan, a
-/// small window does without the first three, and one too small for a build
-/// without the filament too.
-pub(crate) const SELDOM: [&str; 4] = [
+/// what it is (F-208), the ready-made parts and the filament that suits a
+/// part, which its plan has picked already (ACW-150, F-502), and the joints
+/// that fit a cut (F-507). A build in a small window reaches them through
+/// [`USE_TOOL`], or has them when its plan names them or [`ASKED_FIRST`] does.
+/// In Clarify and Plan, a small window does without the first three, and one
+/// too small for a build without the filament too.
+pub(crate) const SELDOM: [&str; 5] = [
     "explain_value",
     "get_fit",
     "find_ready_parts",
     SUGGEST_MATERIAL,
+    SUGGEST_JOINTS,
 ];
+
+/// A tool that says to ask another first, and that other. A plan that names
+/// the one brings both, also when it does not name what only reads.
+const ASKED_FIRST: [(&str, &str); 1] = [("add_joint", SUGGEST_JOINTS)];
 
 /// The tools every build has besides those that read: they repair what is
 /// there, and start a part.
@@ -98,6 +104,7 @@ const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
 
 const EDIT_SKETCH: &str = "edit_sketch";
 pub(crate) const SUGGEST_MATERIAL: &str = "suggest_material";
+const SUGGEST_JOINTS: &str = "suggest_joints";
 
 /// The tool that reaches the tools a build's list leaves out. It is the
 /// assistant's own: the registry does not know it, and [`unwrapped`] puts
@@ -211,6 +218,8 @@ fn without_the_pickers_own(schema: &mut Value) {
 ///   no other field is allowed, a number's storage format, that a text or a
 ///   list is not empty, the pattern of a word its description shows, and a
 ///   limit so high ([`FAR`]) that a call seldom gets there.
+/// - A list with a fixed number of items, such as a point's, says that number
+///   once, and a size does not say that it is above zero.
 /// - A choice between ways to give a thing names the fields each way takes,
 ///   not those it rules out.
 /// - A description is one line, without the documents it points to
@@ -219,9 +228,12 @@ fn shortened(schema: Value) -> Value {
     let Value::Object(map) = schema else {
         return schema;
     };
+    let fixed = map.get("minItems").cloned();
     let mut out = Map::new();
     for (key, value) in map {
         let value = match (key.as_str(), value) {
+            ("maxItems", most) if fixed.as_ref() == Some(&most) => continue,
+            ("exclusiveMinimum", none) if none.as_f64() == Some(0.0) => continue,
             ("properties", Value::Object(fields))
                 if !fields.is_empty() && fields.values().all(|field| *field == false) =>
             {
@@ -360,9 +372,9 @@ pub fn offered(phase: Phase) -> Vec<ToolDef> {
 
 /// The tools a build gets when all of them would fill too much of its
 /// model's window (F-307): those that read, those of [`ALWAYS`], then the
-/// ones the plan names, in its order, as long as the list stays within
-/// `room` tokens, and [`USE_TOOL`] for the rest. The short list has its
-/// tools in name order, too.
+/// ones the plan names, in its order and each with what it asks first
+/// ([`ASKED_FIRST`]), as long as the list stays within `room` tokens, and
+/// [`USE_TOOL`] for the rest. The short list has its tools in name order, too.
 pub fn for_plan(planned: &[&str], room: u64) -> Vec<ToolDef> {
     let toolbox = &*TOOLBOX;
     let planned = if planned.is_empty() {
@@ -379,8 +391,12 @@ pub fn for_plan(planned: &[&str], room: u64) -> Vec<ToolDef> {
     // The list of names in `use_tool` only gets shorter from here on.
     let mut taken =
         list.iter().map(context::tool_tokens).sum::<u64>() + context::tool_tokens(&use_tool(&list));
-    for name in planned {
-        let Some(tool) = toolbox.act.iter().find(|t| t.name == *name) else {
+    let with_first = planned.iter().flat_map(|name| {
+        let first = ASKED_FIRST.iter().filter(move |(tool, _)| tool == name);
+        [*name].into_iter().chain(first.map(|(_, first)| *first))
+    });
+    for name in with_first {
+        let Some(tool) = toolbox.act.iter().find(|t| t.name == name) else {
             continue;
         };
         let tokens = context::tool_tokens(tool);
@@ -648,10 +664,7 @@ mod tests {
         assert_eq!(sketch["properties"]["intent"], json!({ "type": "string" }));
         let entity = &sketch["properties"]["entities"]["items"]["properties"];
         let rect = &entity["rect"]["properties"];
-        assert_eq!(
-            rect["width_mm"],
-            json!({ "type": ["number", "object"], "exclusiveMinimum": 0 })
-        );
+        assert_eq!(rect["width_mm"], json!({ "type": ["number", "object"] }));
         // A field's own words and limits stay.
         assert_eq!(
             rect["length_mm"]["description"],
@@ -733,6 +746,8 @@ mod tests {
                 "\"double\"",
                 "\"pattern\"",
                 "\"minItems\":1,",
+                "\"maxItems\":2,\"minItems\":2",
+                "\"exclusiveMinimum\":0",
             ] {
                 assert!(
                     !text.contains(dropped),
@@ -783,6 +798,13 @@ mod tests {
             assert!(names.contains(&name) != rest.contains(&name), "{name}");
         }
         assert!(!rest.contains(&"start_print"), "{rest:?}");
+
+        // A plan of a joint has what says which joints fit, and no other has.
+        let joint = for_plan(&["add_joint"], 20_000);
+        for name in ["add_joint", "suggest_joints"] {
+            assert!(listed(&joint).contains(&name), "{name}");
+            assert!(rest.contains(&name), "{name}");
+        }
 
         // A plan that names none, as an older one, still gets the usual ones.
         let usual = for_plan(&[], 20_000);

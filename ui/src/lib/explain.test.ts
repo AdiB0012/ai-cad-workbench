@@ -82,6 +82,11 @@ describe("the window's words for the core's answers", () => {
     ]);
   });
 
+  it("says why a wing's tail is as thick as it is (F-101)", () => {
+    expect(ruleLine(ofRule('wing_tail'))).toBe('Tail of a wing');
+    expect(lines(ofRule('wing_tail'))).toEqual(['Tail thickness 0.84 mm = 2 × 0.42 mm printed line']);
+  });
+
   it("says how a snap fit's arm gets its thickness", () => {
     expect(hookLine(ofRule('snap_hook'))).toContain('snapping in once: its root bends by 1.36 %');
     expect(lines(ofRule('snap_hook'))).toEqual(['Arm thickness 2.556 mm']);
