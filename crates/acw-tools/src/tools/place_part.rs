@@ -78,6 +78,58 @@ pub struct OnSkeleton {
     pub skeleton: Id,
 }
 
+/// An interface, by name (F-118).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct OnInterface {
+    pub interface: Id,
+}
+
+/// What a part stands on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum On {
+    Skeleton(OnSkeleton),
+    Interface(OnInterface),
+}
+
+/// As written, before its form is chosen, as for [`RawAnchor`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOn {
+    skeleton: Option<Id>,
+    interface: Option<Id>,
+}
+
+impl<'de> Deserialize<'de> for On {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawOn::deserialize(deserializer)?;
+        match (raw.skeleton, raw.interface) {
+            (Some(skeleton), None) => Ok(Self::Skeleton(OnSkeleton { skeleton })),
+            (None, Some(interface)) => Ok(Self::Interface(OnInterface { interface })),
+            _ => Err(de::Error::custom(
+                "a part stands on {\"skeleton\": \"<element>\"} or on \
+                 {\"interface\": \"<interface>\"}",
+            )),
+        }
+    }
+}
+
+impl JsonSchema for On {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "place_on".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let skeleton = generator.subschema_for::<OnSkeleton>();
+        let interface = generator.subschema_for::<OnInterface>();
+        json_schema!({ "oneOf": [skeleton, interface] })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlacePartInput {
@@ -90,14 +142,15 @@ pub struct PlacePartInput {
     /// What the part stands on. Leave it out to take the part out of this
     /// place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<OnSkeleton>,
+    pub on: Option<On>,
     /// What of the part goes there: a flat face, a round face by its axis,
     /// or an axis of the part. The part's origin when left out. The part
     /// turns the shortest way: a flat face against a plane, everything else
     /// along the element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
-    /// Moves the part from there along the project's X, Y and Z.
+    /// Moves the part from there along the project's X, Y and Z, or along
+    /// the interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<[Length; 3]>,
     /// Turns the part about its anchor: about the project's X, then Y, then

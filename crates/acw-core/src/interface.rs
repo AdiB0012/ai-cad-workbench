@@ -31,6 +31,7 @@ use crate::graph::{FitClass, HoleKind, HolePoint, PinEnd, Point, Quantity};
 use crate::names::is_identifier;
 use crate::params::Evaluation;
 use crate::rebuild::hole_kind;
+use crate::shape;
 use crate::skeleton::Element;
 use crate::state::ProjectState;
 use crate::units::Dimension;
@@ -239,6 +240,16 @@ pub struct Resolved {
     pub pose: Pose,
     /// The hole pattern around its middle, by id.
     pub holes: Vec<(String, [f64; 2])>,
+    pub outline: Option<Drawn>,
+}
+
+/// An interface's outline as numbers, around its middle.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Drawn {
+    /// A rectangle's sides, with its round corners.
+    Sides(Vec<shape::Side>),
+    /// A circle's diameter.
+    Circle(f64),
 }
 
 /// What a quantity of an interface may be.
@@ -415,9 +426,36 @@ impl Interface {
         for hole in &self.holes {
             holes.push((hole.id.clone(), point(&hole.at)?));
         }
+        let mm = |source: &Quantity| number(source, Dimension::LENGTH);
+        let outline = match &self.outline {
+            None => None,
+            Some(Outline::Circle(circle)) => Some(Drawn::Circle(mm(&circle.d)?)),
+            Some(Outline::Rect(rect)) => {
+                let radius = rect.corner_radius.as_ref().map(mm).transpose()?;
+                let place = shape::Place::new([0.0; 2], 0.0);
+                let sides = shape::rect(place, mm(&rect.length)?, mm(&rect.width)?, radius);
+                let sides = sides.map_err(|shape::RadiusTooLarge { largest_mm }| {
+                    let largest = (largest_mm * 1e3 + 1e-6).floor() / 1e3;
+                    Error::Interface {
+                        name: name.to_string(),
+                        field: "outline.rect.corner_radius".into(),
+                        message: format!(
+                            "the corner radius does not fit the outline; the largest that fits \
+                             is {largest} mm, half its shorter side"
+                        ),
+                        gone: None,
+                        why: Some(Box::new(Why::RadiusTooLarge {
+                            largest: largest.to_string(),
+                        })),
+                    }
+                })?;
+                Some(Drawn::Sides(sides))
+            }
+        };
         Ok(Resolved {
             pose: level.then(&Pose::AS_MODELED.turned_about_z(turn).moved([x, y, 0.0])),
             holes,
+            outline,
         })
     }
 }

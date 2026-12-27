@@ -38,7 +38,7 @@ use crate::graph::{
     SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
     TextStyle, Up,
 };
-use crate::interface::{self, HOLE_POINTS, Interface, Made, Outline};
+use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::reference::Format;
@@ -126,6 +126,7 @@ pub struct Laid {
     pub interface: Interface,
     /// The hole pattern around its middle, by id.
     pub holes: Vec<(String, [f64; 2])>,
+    pub outline: Option<Drawn>,
     /// Its own space in the part's.
     pub seat: Pose,
 }
@@ -169,9 +170,11 @@ fn pinned(state: &ProjectState, values: &Evaluation, part: &str, graph: &PartGra
         };
         let laid = || {
             let numbers = shared.resolve(name, state, values);
+            let numbers = numbers.map_err(|err| err.to_string())?;
             Ok(Laid {
                 interface: shared.clone(),
-                holes: numbers.map_err(|err| err.to_string())?.holes,
+                holes: numbers.holes,
+                outline: numbers.outline,
                 seat: interface::seat_in(state, values, name, part)?,
             })
         };
@@ -2024,34 +2027,16 @@ impl<'g> Resolver<'g> {
         entity: &str,
         laid: &Laid,
     ) -> Result<Vec<Value>, Error> {
-        let mm = |source: &str| self.values.resolve(source, Dimension::LENGTH);
-        match &laid.interface.outline {
+        match &laid.outline {
             None => Err(self.slip(
                 id,
                 field,
                 "the interface has no outline; give it one with set_interface",
             )),
-            Some(Outline::Circle(circle)) => {
-                let d = mm(&circle.d)?;
-                Ok(vec![
-                    json!({ "id": entity, "circle": { "centre_mm": [0.0, 0.0], "d_mm": d } }),
-                ])
-            }
-            Some(Outline::Rect(rect)) => {
-                let radius = rect.corner_radius.as_deref().map(mm).transpose()?;
-                let place = shape::Place::new([0.0; 2], 0.0);
-                let sides = shape::rect(place, mm(&rect.length)?, mm(&rect.width)?, radius);
-                let sides = sides.map_err(|shape::RadiusTooLarge { largest_mm }| {
-                    let largest = (largest_mm * 1e3 + 1e-6).floor() / 1e3;
-                    self.error(
-                        id,
-                        field,
-                        format!(
-                            "the interface's corner radius does not fit its outline; the largest \
-                             that fits is {largest} mm, half the shorter side"
-                        ),
-                    )
-                })?;
+            Some(Drawn::Circle(d)) => Ok(vec![
+                json!({ "id": entity, "circle": { "centre_mm": [0.0, 0.0], "d_mm": d } }),
+            ]),
+            Some(Drawn::Sides(sides)) => {
                 Ok(sides.iter().map(|side| drawn(entity, side)).collect())
             }
         }
