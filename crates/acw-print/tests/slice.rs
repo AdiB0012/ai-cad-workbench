@@ -231,6 +231,8 @@ fn a_part_is_sliced_in_a_folder_with_any_name() {
         assert_eq!(sliced.time_s, 130);
         assert_eq!(sliced.grams, 2.5);
         let args = fs::read_to_string(folder.join("args")).unwrap();
+        // The slicer leaves the plate as the file has it.
+        assert!(args.contains("--arrange\n0\n"), "{args}");
         // Both settings files in one argument, as the slicers take them.
         assert!(args.contains("--load-settings\nmachine.json;process.json\n"));
         assert!(args.ends_with(PART), "{args}");

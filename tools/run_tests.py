@@ -132,6 +132,7 @@ IGNORED = {
     "imported_files": "kernel",
     "problem_report": "kernel",
     "shopping": "kernel",
+    "build_plates": "kernel",
     "print_time": "slicer",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
@@ -221,9 +222,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "workflow",
-        "The Single part flow of spec section 2, a message beside running print checks (NF-05), what a part takes to print in a real slicer (F-510), the shopping list of a car (AC-09) and the evaluation suite's tasks, with a scripted model and the real worker",
+        "The Single part flow of spec section 2, a message beside running print checks (NF-05), what a part takes to print in a real slicer (F-510), the shopping list of a car (AC-09), its parts on build plates (F-511) and the evaluation suite's tasks, with a scripted model and the real worker",
         COMMIT,
-        rust=("workflow", "message_after_accept", "print_time", "shopping", "eval_tasks"),
+        rust=("workflow", "message_after_accept", "print_time", "shopping", "build_plates", "eval_tasks"),
     ),
     Layer(
         "ui",

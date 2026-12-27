@@ -12,7 +12,7 @@
   import type { Actions } from '../lib/actions';
   import type { HistoryEntry } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { chatOf, dayOf, detail, fate, goToEntry, listed, maker, moment, said, timeOf } from '../lib/history';
+  import { chatOf, dayOf, detail, fate, goToEntry, listed, maker, moment, printFailed, said, timeOf } from '../lib/history';
   import { t } from '../lib/i18n/index.svelte';
   import { partNames } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
@@ -157,7 +157,7 @@
   );
 
   const icon = (entry: HistoryEntry) =>
-    entry.kind === 'print' ? 'printer' : entry.kind === 'change' ? 'edit' : entry.slicer === null ? 'export' : 'open';
+    entry.kind === 'print' || entry.kind === 'plate' ? 'printer' : entry.kind === 'change' ? 'edit' : entry.slicer === null ? 'export' : 'open';
 
   /** The parts of `entry`: the first two by name, and how many more. */
   function where(entry: HistoryEntry): string {
@@ -198,7 +198,7 @@
           {@const gone = fate(entry)}
           {@const tab = index === stop ? 0 : -1}
           <li
-            class={{ gone, failed: entry.kind === 'print' && entry.result === 'failed' }}
+            class={{ gone, failed: printFailed(entry) }}
             style:top={`${index * ROW}px`}
             data-entry={entry.id}
             aria-setsize={entries.length}

@@ -71,8 +71,9 @@ pub struct OpenedInSlicer {
 /// Opens the file `exported` names in `slicer`, and says so in the answer.
 /// The file stays whatever becomes of the slicer: it counts for the part's
 /// status, and the user can open it by hand. So a slicer that does not
-/// start is a warning, not a failure of the call.
-pub fn open(mut exported: Outcome, part: &str, slicer: &dyn SlicerOpener) -> Outcome {
+/// start is a warning, not a failure of the call; of `part`, unless the file
+/// holds a whole build plate.
+pub fn open(mut exported: Outcome, part: Option<&str>, slicer: &dyn SlicerOpener) -> Outcome {
     let file = exported
         .measure
         .get("file")
@@ -82,11 +83,13 @@ pub fn open(mut exported: Outcome, part: &str, slicer: &dyn SlicerOpener) -> Out
         Ok(name) => {
             exported.measure.insert("slicer".to_owned(), json!(name));
         }
-        Err(why) => exported
-            .warnings
-            .push(Warning::new(NOT_OPENED).in_part(part).saying(format!(
+        Err(why) => {
+            let mut warning = Warning::new(NOT_OPENED).saying(format!(
                 "the file is written, but no slicer opened it: {why}"
-            ))),
+            ));
+            warning.part = part.map(str::to_owned);
+            exported.warnings.push(warning);
+        }
     }
     exported
 }

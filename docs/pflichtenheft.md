@@ -282,7 +282,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | F-508 | Multi-material: a material per part, such as TPU tyres and a PETG chassis, written into the 3MF. | Should | R2 |
 | F-509 | Slicer handoff: a standard 3MF with the part placed and oriented on its target's plate that opens in OrcaSlicer, PrusaSlicer and Bambu Studio. It records the target's printer and material and the suggested settings, and the app shows them. The user picks the printer, filament and print settings in the slicer, since slicers apply those only from their own project files (owner decision, ACW-58). | Must | R1 |
 | F-510 | Slicer metrics through the command line: print time, filament grams, support volume, cost. | Should | R2 |
-| F-511 | Plate packing: arrange parts on build plates. | Could | R3 |
+| F-511 | Plate packing: arrange parts on build plates. The parts that are ready lie on as few plates as the app finds, as each prints, as often as the project needs them, one material per plate, clear of the exclusion zones and at the distance a slicer keeps. The user moves a part, puts it on another plate and locks a plate. Each plate goes to the slicer as one 3MF, and one record covers its print, with the parts that failed. | Could | R3 |
 | F-512 | Other processes: resin printing (drain holes, hollowing) and laser-cut DXF for flat parts. | Could | R4 |
 
 ### 4.6 Analysis and generative design
@@ -394,6 +394,7 @@ my-f1-car/
   plan.json             # project plan: parts, tasks, order, open questions
   decisions.json        # what the user decided for the whole project
   prices.json           # prices, packs and suppliers the user typed in, and the currency
+  plates.json           # build plates: which part lies where, and which plates are locked
   references/           # STEP, STL and image files the user brought in
   references.lock       # their names, sources and licenses, by file hash
   blueprints.json       # images at true scale: plane, position, size, opacity
@@ -430,6 +431,7 @@ my-f1-car/
 | D-16 | Plan item | Part or task, order, dependencies, whether a task is done, open questions. A part's status is derived (F-900) | Project plan; part |
 | D-17 | Decision | What the user decided for the whole project, why, date | Project; every turn of the assistant |
 | D-18 | Reference file | The file, its name, source, license, and whether it may be passed on | The features and blueprints that use it |
+| D-19 | Build plate | Number, whether it is locked, the pieces on it with place and turn | Parts; print records |
 
 ### Component spec example
 

@@ -363,6 +363,16 @@ impl Pose {
         }
     }
 
+    /// This place turned about the project's Z axis through its origin by
+    /// `degrees`, counter-clockwise seen from above.
+    pub fn turned_about_z(&self, degrees: f64) -> Self {
+        let turn = about(2, degrees);
+        Self {
+            rotation: product(&turn, &self.rotation).map(|row| row.map(|c| c + 0.0)),
+            move_mm: times(&turn, self.move_mm).map(|c| c + 0.0),
+        }
+    }
+
     /// Where a point of the part is in the project.
     pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
         let turned = times(&self.rotation, point);

@@ -6,7 +6,8 @@
 //! target, a bought component, a print record, an element of the skeleton,
 //! a placement, a file brought in, a blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
-//! decisions and the prices of the shopping list. Applying a change set returns its exact inverse, so undo
+//! decisions, the prices of the shopping list and the build plates. Applying a
+//! change set returns its exact inverse, so undo
 //! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
@@ -26,6 +27,7 @@ use crate::decisions::{self, Decision};
 use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
+use crate::plates::Plates;
 use crate::prices::Prices;
 use crate::prints::PrintRecord;
 use crate::project_plan::ProjectPlan;
@@ -123,6 +125,10 @@ pub struct ChangeSet {
     /// The prices of `prices.json`, whole, when the change sets them (F-409).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prices: Option<Prices>,
+    /// The build plates of `plates.json`, all of them, when the change sets
+    /// them (F-511). An empty list takes them away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plates: Option<Plates>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -184,6 +190,7 @@ impl ChangeSet {
             && self.blueprints.is_empty()
             && self.decisions.is_none()
             && self.prices.is_none()
+            && self.plates.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -278,6 +285,12 @@ impl ChangeSet {
         self
     }
 
+    /// Lay the parts out on these build plates (F-511).
+    pub fn set_plates(mut self, plates: Plates) -> Self {
+        self.plates = Some(plates);
+        self
+    }
+
     /// Make `plan` the project's plan (F-901).
     pub fn set_plan(mut self, plan: ProjectPlan) -> Self {
         self.plan = Some(plan);
@@ -369,6 +382,9 @@ impl ChangeSet {
         if later.prices.is_some() {
             self.prices.clone_from(&later.prices);
         }
+        if later.plates.is_some() {
+            self.plates.clone_from(&later.plates);
+        }
         self
     }
 }
@@ -394,6 +410,7 @@ pub struct ProjectState {
     blueprints: BTreeMap<String, Blueprint>,
     decisions: Vec<Decision>,
     prices: Prices,
+    plates: Plates,
 }
 
 impl ProjectState {
@@ -521,6 +538,11 @@ impl ProjectState {
     /// no two parts overlap.
     pub fn clearance_mm(&self) -> Option<f64> {
         self.clearance_mm
+    }
+
+    /// What lies on which build plate (F-511).
+    pub fn plates(&self) -> &Plates {
+        &self.plates
     }
 
     /// What the user noted about prices and suppliers (F-409).
@@ -794,6 +816,14 @@ impl ProjectState {
                 inverse.prices = Some(self.prices.clone());
             }
         }
+        if let Some(plates) = &change.plates {
+            if let Some(reason) = plates.problem() {
+                return Err(Error::BadPlates { reason });
+            }
+            if *plates != self.plates {
+                inverse.plates = Some(self.plates.clone());
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -867,6 +897,9 @@ impl ProjectState {
         if let Some(prices) = &change.prices {
             self.prices.clone_from(prices);
         }
+        if let Some(plates) = &change.plates {
+            self.plates.clone_from(plates);
+        }
         Ok(inverse)
     }
 
@@ -910,6 +943,9 @@ impl ProjectState {
         }
         if self.prices != after.prices {
             change.prices = Some(after.prices.clone());
+        }
+        if self.plates != after.plates {
+            change.plates = Some(after.plates.clone());
         }
         change
     }

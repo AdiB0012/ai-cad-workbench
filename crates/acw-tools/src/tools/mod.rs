@@ -29,7 +29,9 @@ pub mod add_standard_part;
 pub mod add_sweep;
 pub mod add_text;
 pub mod apply_calibration;
+pub mod arrange_plates;
 pub mod ask_questions;
+pub mod change_plates;
 pub mod check_collisions;
 pub mod check_printability;
 pub mod correct_checks;
@@ -40,6 +42,7 @@ pub mod delete_part;
 pub mod edit_sketch;
 pub mod explain_value;
 pub mod export;
+pub mod export_plate;
 pub mod export_shopping_list;
 pub mod export_slicer_3mf;
 pub mod find_components;
@@ -58,6 +61,7 @@ pub mod place_part;
 pub mod propose_decision;
 pub mod propose_fit_correction;
 pub mod propose_project_plan;
+pub mod record_plate;
 pub mod record_print;
 pub mod rename_parameter;
 pub mod report_fit;
@@ -177,6 +181,9 @@ catalogue! {
     DeletePart => delete_part::DeletePart,
     RecordPrint => record_print::RecordPrint,
     ReportFit => report_fit::ReportFit,
+    ArrangePlates => arrange_plates::ArrangePlates,
+    ChangePlates => change_plates::ChangePlates,
+    RecordPlate => record_plate::RecordPlate,
     // Modeling
     SetParameter => SetParameter,
     MakeParameter => make_parameter::MakeParameter,
@@ -228,5 +235,6 @@ catalogue! {
     Export => export::Export,
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,
     OpenInSlicer => open_in_slicer::OpenInSlicer,
+    ExportPlate => export_plate::ExportPlate,
     ExportShoppingList => export_shopping_list::ExportShoppingList,
 }

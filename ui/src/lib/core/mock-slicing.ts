@@ -4,7 +4,7 @@
 // The numbers follow the part's estimated mass, so a thicker wall takes
 // longer and weighs more; they are made up, the same each run.
 import { supportFor } from '../analyze';
-import type { Failure, MaterialsView, NotSliced, PartChecks, PartSlicing, PartView, SlicerApp, SlicerInUse, SlicingView, Weight } from './types';
+import type { BuildPlateView, Failure, MaterialsView, NotSliced, PartChecks, PartSlicing, PartView, PlateSlicing, SlicedPart, SlicerApp, SlicerInUse, SlicingView, TargetView, Weight } from './types';
 
 /** What every print takes before the first layer, and each gram after it, in seconds. */
 const START_S = 330;
@@ -41,11 +41,42 @@ export class MockSlicing {
     this.prices = Object.fromEntries(Object.entries(this.prices).filter(([id]) => materials.some((m) => m.id === id)));
   }
 
-  /** The slice for `parts`, each with its estimated mass. */
-  view(parts: { part: PartView; weight: Weight | null }[], checks: PartChecks[], slicers: SlicerInUse): SlicingView {
+  /** The slice for `parts`, each with its estimated mass, and for the build plates they lie on. */
+  view(parts: { part: PartView; weight: Weight | null }[], checks: PartChecks[], slicers: SlicerInUse, on: BuildPlateView[] = []): SlicingView {
     const app = slicers.found.find((s) => s.name === slicers.in_use)?.app ?? slicers.found[0]?.app;
     const rows = this.on && app ? parts.flatMap(({ part, weight }) => this.row(part, weight, checks.find((c) => c.part === part.id), app)) : [];
-    return { on: this.on, currency: this.currency, prices: { ...this.prices }, parts: rows };
+    const plates = this.on && app ? on.filter((plate) => plate.printable).map((plate) => this.plate(plate, parts, app)) : [];
+    return { on: this.on, currency: this.currency, prices: { ...this.prices }, parts: rows, plates };
+  }
+
+  /** What the slicer says of all pieces of a build plate together (F-511). */
+  private plate({ number, supports, pieces, target }: BuildPlateView, parts: { part: PartView; weight: Weight | null }[], app: SlicerApp): PlateSlicing {
+    const waiting = { plate: number, supports: supports === true, sliced: null, not_sliced: null };
+    if (this.fails) return { ...waiting, not_sliced: structuredClone(this.fails) };
+    if (this.waits || supports === null) return waiting;
+    const mass = pieces.reduce((sum, piece) => sum + (parts.find(({ part }) => part.id === piece.part)?.weight?.mass_g ?? 0), 0);
+    return { ...waiting, sliced: this.numbers(target, mass, supports, app) };
+  }
+
+  private numbers(target: TargetView, mass_g: number, supports: boolean, app: SlicerApp): SlicedPart {
+    const support_grams = supports ? SUPPORT_G : 0;
+    const grams = mass_g + support_grams;
+    const price = this.prices[target.material.id];
+    return {
+      time_s: Math.round(START_S + GRAM_S * grams),
+      grams,
+      support_grams,
+      support_cm3: support_grams / PLA_G_PER_CM3,
+      profile: {
+        slicer: app,
+        printer: `${target.printer.name} ${target.nozzle_mm} nozzle`,
+        process: '0.20mm Standard @BBL X1C',
+        filament: `Bambu ${target.material.name} Basic @BBL X1C`,
+        layer_height_mm: 0.2,
+        adjusted: false,
+      },
+      cost: price === undefined ? null : { amount: (price * grams) / 1000, currency: this.currency },
+    };
   }
 
   /** What the slicer says of one part; nothing of one it does not get. */
@@ -62,28 +93,6 @@ export class MockSlicing {
     }
     if (this.fails) return [{ ...waiting, not_sliced: structuredClone(this.fails) }];
     if (this.waits) return [waiting];
-    const support_grams = supports ? SUPPORT_G : 0;
-    const grams = weight.mass_g + support_grams;
-    const price = this.prices[target.material.id];
-    return [
-      {
-        ...waiting,
-        sliced: {
-          time_s: Math.round(START_S + GRAM_S * grams),
-          grams,
-          support_grams,
-          support_cm3: support_grams / PLA_G_PER_CM3,
-          profile: {
-            slicer: app,
-            printer: `${target.printer.name} ${target.nozzle_mm} nozzle`,
-            process: '0.20mm Standard @BBL X1C',
-            filament: `Bambu ${target.material.name} Basic @BBL X1C`,
-            layer_height_mm: 0.2,
-            adjusted: false,
-          },
-          cost: price === undefined ? null : { amount: (price * grams) / 1000, currency: this.currency },
-        },
-      },
-    ];
+    return [{ ...waiting, sliced: this.numbers(target, weight.mass_g, supports, app) }];
   }
 }

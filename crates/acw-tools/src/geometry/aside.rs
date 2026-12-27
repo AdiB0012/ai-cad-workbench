@@ -47,6 +47,8 @@ pub enum Method {
     /// As [`super::Geometry::export_for_slicer`], but the file stays in the
     /// project's cache.
     Export,
+    /// As [`super::Geometry::export_plate`], with its file in the cache too.
+    ExportPlate,
 }
 
 /// What the worker is asked about one part, or about pairs of them, with the
@@ -75,6 +77,8 @@ enum About {
     /// The 3MF a slicer works the part's print time out from, kept under
     /// this key (F-510).
     SlicerFile(String),
+    /// The same for the build plate with this number (F-511).
+    PlateFile { plate: u32, key: String },
 }
 
 impl Question {
@@ -142,6 +146,20 @@ impl Question {
         }
     }
 
+    /// The file of the build plate `plate` for a slicer, as `call` tells the
+    /// worker to write it, kept under `key`.
+    pub(super) fn plate_file(plate: u32, call: Value, key: &str) -> Self {
+        Self {
+            part: super::plates::file_stem(plate),
+            about: About::PlateFile {
+                plate,
+                key: key.to_string(),
+            },
+            call,
+        }
+    }
+
+    /// The part it is about; for a plate, what its file is named after.
     pub fn part(&self) -> &str {
         &self.part
     }
@@ -152,6 +170,7 @@ impl Question {
             About::Ways { .. } => Method::Query,
             About::Collisions(_) => Method::Collide,
             About::SlicerFile(_) => Method::Export,
+            About::PlateFile { .. } => Method::ExportPlate,
         }
     }
 
@@ -178,6 +197,11 @@ impl Gate {
             return self
                 .to_slice(state, &question.part)
                 .is_some_and(|now| now.key == *key && now.file.is_none());
+        }
+        if let About::PlateFile { plate, key } = &question.about {
+            return self
+                .plate_to_slice(state, *plate)
+                .is_some_and(|now| now.plate.key == *key && now.plate.file.is_none());
         }
         let part = question.part.as_str();
         let (Ok(request), Ok(limits)) = (self.wanted(state, part), Self::limits_now(state, part))
@@ -210,7 +234,7 @@ impl Gate {
                     && !matches!(self.ways.get(key), Some(Ok(_)))
             }
             // Answered above: neither asks for the part's limits.
-            About::Collisions(_) | About::SlicerFile(_) => false,
+            About::Collisions(_) | About::SlicerFile(_) | About::PlateFile { .. } => false,
         }
     }
 
@@ -223,6 +247,9 @@ impl Gate {
     ) -> Result<(), ToolError> {
         if let About::Collisions(pairs) = &question.about {
             return self.pairs_answered(pairs, answer);
+        }
+        if let About::PlateFile { key, .. } = &question.about {
+            return self.file_answered(key, answer, |err| err);
         }
         let part = question.part.as_str();
         let answer = answer.map_err(|err| check_error(part, err));
@@ -269,19 +296,30 @@ impl Gate {
                 }
                 failed.map_or(Ok(()), Err)
             }
-            About::SlicerFile(key) => {
-                let file = answer.and_then(|answer| {
-                    super::slicing::file_name(&answer).ok_or_else(|| {
-                        ToolError::new(ErrorCode::WorkerCrashed, "its answer names no file")
-                            .in_part(part)
-                    })
-                });
-                let failed = file.as_ref().err().cloned();
-                self.files
-                    .put(key.clone(), file.map_err(Failed::of), self.room);
-                failed.map_or(Ok(()), Err)
-            }
-            About::Collisions(_) => Ok(()),
+            About::SlicerFile(key) => self.file_answered(key, answer, |err| err.in_part(part)),
+            About::Collisions(_) | About::PlateFile { .. } => Ok(()),
         }
+    }
+
+    /// Keeps the file the worker's `answer` names, or why there is none, under
+    /// `key`. `about` says whose it is in an error of the answer itself.
+    fn file_answered(
+        &mut self,
+        key: &str,
+        answer: Result<Value, ToolError>,
+        about: impl Fn(ToolError) -> ToolError,
+    ) -> Result<(), ToolError> {
+        let file = answer.and_then(|answer| {
+            super::slicing::file_name(&answer).ok_or_else(|| {
+                about(ToolError::new(
+                    ErrorCode::WorkerCrashed,
+                    "its answer names no file",
+                ))
+            })
+        });
+        let failed = file.as_ref().err().cloned();
+        self.files
+            .put(key.to_owned(), file.map_err(Failed::of), self.room);
+        failed.map_or(Ok(()), Err)
     }
 }

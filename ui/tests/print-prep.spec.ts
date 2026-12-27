@@ -229,8 +229,6 @@ test('what cannot run is grey and says why, and an empty plate says so', async (
   const { errors } = await openPrep(page, 'turned');
   await expect(tool(page, 'Split')).toBeDisabled();
   await expect(tool(page, 'Split')).toHaveAttribute('title', 'Parts cannot be split for the printer yet.');
-  await expect(tool(page, 'Plate')).toBeDisabled();
-  await expect(tool(page, 'Plate')).toHaveAttribute('title', 'A plate holds one part for now. Arrange several in the slicer.');
   await expect(tool(page, 'Report fit')).toBeDisabled();
   await expect(tool(page, 'Report fit')).toHaveAttribute('title', 'Print the part and mark it as printed first.');
 
@@ -250,6 +248,8 @@ test('what cannot run is grey and says why, and an empty plate says so', async (
   await expect(offPlate(page)).toHaveText(/^Motor mount is made for no printer yet, so it has no plate\./);
   await expect(canvas(page)).not.toHaveAttribute('data-plate');
   await expect(card(page)).toContainText('No target yet');
+  await expect(tool(page, 'Plate')).toBeDisabled();
+  await expect(tool(page, 'Plate')).toHaveAttribute('title', 'The parts are made for no printer yet.');
   await offPlate(page).getByRole('button', { name: 'Change…' }).click();
   await expect(page.getByRole('dialog', { name: 'What Motor mount is made for' })).toBeVisible();
   expect(errors).toEqual([]);

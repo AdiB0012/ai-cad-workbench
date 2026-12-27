@@ -1,7 +1,8 @@
 //! What a part takes to print, in the app with the real geometry worker and
 //! a real slicer (F-510): time, filament and support of a plate and of a
 //! table that needs support, what a thicker plate adds in the preview, and
-//! what an undo brings back.
+//! what an undo brings back. And a plate with several parts (F-511), whose
+//! pieces the slicer prints where the app put them.
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do, and the program of Bambu Studio or OrcaSlicer in
@@ -17,6 +18,7 @@
 
 mod window;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -67,7 +69,8 @@ fn settings_of(program: &Path, dir: &Path) -> Places {
     }
 }
 
-/// The app with a new project, on a computer with one slicer.
+/// The app with a new project, on a computer with one slicer. The G-code of
+/// its last slicing stays in `dir/last.gcode`.
 fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
     let program = std::env::var_os("ACW_SLICER").expect("set ACW_SLICER to a slicer's program");
     let program = PathBuf::from(program);
@@ -86,7 +89,15 @@ fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
     bench.slice_at(Workshop {
         places: settings_of(&program, dir),
         cache: dir.join("slicing"),
-        run: Arc::new(slicing::run),
+        run: {
+            let last = dir.join("last.gcode");
+            Arc::new(move |command, limit, needed| {
+                let job = command.get_current_dir().unwrap().to_path_buf();
+                let ended = slicing::run(command, limit, needed);
+                let _ = std::fs::copy(job.join("out/plate_1.gcode"), &last);
+                ended
+            })
+        },
         limit: slicing::LIMIT,
         quiet: Duration::from_millis(100),
     });
@@ -317,4 +328,110 @@ fn the_preview_has_the_print_of_a_thicker_plate() {
     run.invoke("chat_accept", json!({ "label": "Assistant: thicker" }))
         .unwrap();
     assert_eq!(of(&run, "plate")["sliced"], after["sliced"]);
+}
+
+/// Where each object of the G-code in `file` is printed: the middle of its
+/// lines, along X and Y. Bambu Studio and OrcaSlicer say where an object
+/// begins and ends, so the lines that prime the nozzle do not count. The
+/// nozzle of a P1S sits 2 mm from where its carriage says it is, and the
+/// slicer takes that `extruder_offset` off every place it sends.
+fn printed_at(file: &Path) -> Vec<[f64; 2]> {
+    const BEGINS: &str = "; start printing object, unique label id: ";
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut objects: BTreeMap<&str, [[f64; 2]; 2]> = BTreeMap::new();
+    let mut now = None;
+    for line in text.lines() {
+        if let Some(id) = line.strip_prefix(BEGINS) {
+            now = Some(id.trim());
+        } else if line.starts_with("; stop printing object") {
+            now = None;
+        }
+        let (Some(id), true) = (now, line.starts_with("G1 ")) else {
+            continue;
+        };
+        let word = |letter: char| {
+            let mut words = line.split(' ');
+            words.find_map(|w| w.strip_prefix(letter)?.parse::<f64>().ok())
+        };
+        if word('E').is_none_or(|e| e <= 0.0) {
+            continue;
+        }
+        let ends = objects.entry(id).or_insert([[f64::MAX, f64::MIN]; 2]);
+        for (i, at) in [word('X'), word('Y')].into_iter().enumerate() {
+            if let Some(at) = at {
+                ends[i] = [ends[i][0].min(at), ends[i][1].max(at)];
+            }
+        }
+    }
+    let offset = text
+        .lines()
+        .find_map(|line| line.strip_prefix("; extruder_offset = "))
+        .unwrap();
+    let mut offset = offset.split('x').map(|n| n.parse::<f64>().unwrap());
+    let offset = [(); 2].map(|()| offset.next().unwrap());
+    let middle = |ends: [[f64; 2]; 2]| {
+        let [x, y] = ends.map(|[from, to]| (from + to) / 2.0);
+        [x + offset[0], y + offset[1]]
+    };
+    objects.into_values().map(middle).collect()
+}
+
+/// F-511: a plate with several parts is sliced as one file, each piece where
+/// the app shows it, also one that the user moved and turned. It takes about
+/// as much filament as its pieces alone.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON and a slicer in ACW_SLICER"]
+fn a_real_slicer_prints_each_piece_where_the_app_put_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = start(dir.path(), None);
+    part(&run, "bar", &[(60.0, 20.0, 0.0, json!(3.0))]);
+    part(&run, "block", &[(30.0, 30.0, 0.0, json!(3.0))]);
+    let alone = [("bar", 1.0), ("block", 3.0)]
+        .map(|(part, count)| count * number(&of(&run, part), "grams"));
+    let pieces = json!([{ "part": "bar", "count": 1 }, { "part": "block", "count": 3 }]);
+    run.edit("arrange_plates", json!({ "pieces": pieces }));
+    let plate = || {
+        let row = |rows: &Value| rows.as_array().and_then(|r| r.first().cloned());
+        sliced("the plate", || {
+            row(&run.slices()["slicing"]["plates"]).unwrap_or(Value::Null)
+        })
+    };
+    let first = plate();
+    // The user puts the bar in the far corner, along the plate's side.
+    run.edit(
+        "change_plates",
+        json!({ "place": { "part": "bar", "copy": 1, "plate": 1, "at_mm": [220, 200], "turn_deg": 90 } }),
+    );
+    let began = Instant::now();
+    while plate() == first {
+        assert!(began.elapsed() < PATIENCE, "still the plate as it was");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let now = plate();
+    println!("F-511 a plate of four: {}", now["sliced"]);
+    // Each piece alone also primes the nozzle, which a plate does once.
+    let (grams, sum) = (number(&now, "grams"), alone.iter().sum::<f64>());
+    assert!(
+        (0.7..1.02).contains(&(grams / sum)),
+        "{grams} g for {sum} g"
+    );
+
+    let shown = run.slices()["build_plates"]["plates"][0]["pieces"].clone();
+    let shown = shown.as_array().unwrap();
+    let mut printed = printed_at(&dir.path().join("last.gcode"));
+    println!("F-511 printed at {printed:.1?}");
+    for piece in shown {
+        let at: [f64; 2] = serde_json::from_value(piece["at_mm"].clone()).unwrap();
+        let near = |p: &[f64; 2]| (0..2).all(|i| (p[i] - at[i]).abs() < 0.2);
+        let found = printed.iter().position(near);
+        let found = found.unwrap_or_else(|| panic!("nothing at {at:?} in {printed:?}"));
+        printed.remove(found);
+    }
+    assert!(printed.is_empty(), "more on the plate: {printed:?}");
+    let bar = shown.iter().find(|p| p["part"] == "bar").unwrap();
+    assert_eq!(
+        (&bar["at_mm"], &bar["turn_deg"]),
+        (&json!([220.0, 200.0]), &json!(90))
+    );
+    run.stop();
 }

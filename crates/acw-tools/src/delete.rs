@@ -25,7 +25,8 @@
 //! refers to a part's faces (architecture rule 9), so nothing else stops
 //! it. The records of its features stay, as a deleted feature's do; the
 //! reason for the deletion, when given, is a record of its own,
-//! `delete.<part>.<n>`. The places the part stood at go with it (F-111).
+//! `delete.<part>.<n>`. The places the part stood at go with it (F-111),
+//! and so do its pieces on build plates (F-511).
 //! The part's own manufacturing target leaves `targets.lock` when nothing
 //! else is made for it (F-800). Its entry in the project plan stays, under
 //! the name the part had: it is planned again (F-901).
@@ -179,6 +180,13 @@ pub fn delete_part(
         .collect();
     for place in &places_removed {
         change = change.remove_placement(place);
+    }
+    // F-511: nor on a build plate, where a new part with its id would find
+    // itself.
+    let plates = model.plates();
+    let left = plates.without(|piece| piece.part == part);
+    if left != *plates {
+        change = change.set_plates(left);
     }
     // F-800: a target of its own goes with it, unless another part is made
     // for it too.

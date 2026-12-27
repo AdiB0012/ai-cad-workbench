@@ -57,6 +57,7 @@
     component: ['M4.5 4.5h7v9h-7z', 'M8 4.5v-3M6.5 7v4M9.5 7v4M4.5 13.5H2.5M11.5 13.5h2'],
     import: ['M8 2v7.5', 'M5 6.5l3 3 3-3', 'M5 4.5H2.5v9h11v-9H11'],
     lock: ['M4 7.5h8v6H4z', 'M5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5'],
+    unlock: ['M4 7.5h8v6H4z', 'M5.5 7.5V5a2.5 2.5 0 0 1 4.8-1'],
   } as const;
 
   /** Dashed lines, as [path, dash pattern], for the icons that have them. */
