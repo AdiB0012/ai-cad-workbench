@@ -24,7 +24,7 @@ use acw_rules::component::edit::Draft;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::analysis::{Analysis, Built};
-use crate::assembly::{ElementView, PlaceView, Stood};
+use crate::assembly::{ElementView, InterfaceView, PlaceView, Stood};
 use crate::assembly_order::AssemblyOrderView;
 use crate::build_plates::BuildPlatesView;
 use crate::chat::{ChatView, to_agent};
@@ -98,6 +98,8 @@ pub struct Slices {
     pub bought: Vec<Bought>,
     /// The project's planes, axes and points, by name (F-117).
     pub skeleton: Vec<ElementView>,
+    /// What parts share where they meet, by name (F-118).
+    pub interfaces: Vec<InterfaceView>,
     /// Where the parts stand, by the place's name (F-111).
     pub places: Vec<PlaceView>,
     /// How each part with a target lies on that target's plate, in the
@@ -3896,6 +3898,7 @@ impl Workbench {
                         .collect(),
                     bought: gist::bought(state, &evaluation),
                     skeleton: crate::assembly::skeleton(state, &evaluation),
+                    interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
                     build_plates,

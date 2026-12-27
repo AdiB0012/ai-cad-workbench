@@ -1,0 +1,184 @@
+<script lang="ts">
+  // The form of one interface between parts (F-118): where it lies on the
+  // skeleton, its holes with what joins the parts there, and its outline. It
+  // sends `set_interface`, and every part that takes a side follows. The
+  // inspector beside it lists those parts.
+  import { getContext, untrack } from 'svelte';
+  import type { InterfaceView } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { t } from '../lib/i18n/index.svelte';
+  import { FITS, freeHole, interfaceCall, interfaceEdit, interfaceFields, INTO } from '../lib/interfaces';
+  import ActionButton from './ActionButton.svelte';
+  import Icon from './Icon.svelte';
+  import LayoutCard from './LayoutCard.svelte';
+  import TripleField from './TripleField.svelte';
+
+  let { shared }: { shared: InterfaceView | null } = $props();
+
+  const core = getContext<CoreState>('core');
+  const planes = $derived(core.skeleton.filter((e) => e.kind === 'plane'));
+  // The card is made for one interface with these values: the panel makes
+  // another card for another one, and when the values change.
+  const start = untrack(() => interfaceFields(shared, core.skeleton.find((e) => e.kind === 'plane')?.name ?? ''));
+  let fields = $state(untrack(() => ({ ...start, at: [...start.at], holes: start.holes.map((hole) => ({ ...hole })) })));
+  const input = $derived(interfaceEdit(interfaceCall(fields), shared));
+  const name = $derived(fields.name.trim());
+  const mm = $derived(t('layout.quantityTitle', { unit: 'mm' }));
+</script>
+
+{#snippet size(id: string, label: string, key: 'diameter' | 'length' | 'long' | 'wide' | 'corner' | 'round', optional = false)}
+  <div class="field">
+    <label for={id}>{label}</label>
+    <input {id} type="text" spellcheck="false" autocomplete="off" title={mm} placeholder={optional ? t('form.optional') : undefined} bind:value={fields[key]} />
+  </div>
+{/snippet}
+
+<LayoutCard
+  title={shared?.name ?? t('interface.new')}
+  tool="set_interface"
+  {input}
+  was={shared && interfaceEdit(interfaceCall(start), shared)}
+  taken={!shared && core.interfaces.some((i) => i.name === name) ? name : null}
+  label={t(shared ? 'edit.setInterface' : 'edit.addInterface', { name })}
+  remove={shared && { input: { name: shared.name }, label: t('edit.removeInterface', { name }), text: 'layout.remove' }}
+>
+  {#if planes.length === 0}
+    <p class="hint">{t('interface.noPlane')}</p>
+    <ActionButton id="layout.addElement" variant="text" tone="secondary">{t('layout.addElementText')}</ActionButton>
+  {:else}
+    {#if !shared}
+      <div class="field">
+        <label for="interface-name">{t('layout.name')}</label>
+        <input id="interface-name" type="text" spellcheck="false" autocomplete="off" placeholder="motor_mount" bind:value={fields.name} />
+      </div>
+    {/if}
+    <div class="field">
+      <label for="interface-on">{t('interface.on')}</label>
+      <select id="interface-on" bind:value={fields.on}>
+        {#each planes as { name } (name)}<option value={name}>{name}</option>{/each}
+      </select>
+    </div>
+    <TripleField name={t('interface.middle')} unit="mm" bind:values={fields.at} />
+    <div class="field">
+      <label for="interface-turn">{t('layout.turn')}</label>
+      <input id="interface-turn" type="text" spellcheck="false" autocomplete="off" title={t('layout.quantityTitle', { unit: '°' })} bind:value={fields.turn} />
+    </div>
+    <div class="holes" role="group" aria-label={t('interface.holes')}>
+      <span class="name">{t('interface.holes')}</span>
+      {#each fields.holes as hole, i (i)}
+        <div class="hole" data-hole={hole.id}>
+          <input class="id" type="text" spellcheck="false" autocomplete="off" aria-label={t('interface.holeName', { n: i + 1 })} bind:value={hole.id} />
+          {#each ['x', 'y'] as const as axis (axis)}
+            <input
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              title={mm}
+              aria-label={t('interface.holeAt', { hole: hole.id, axis: axis.toUpperCase() })}
+              bind:value={hole[axis]}
+            />
+          {/each}
+          <button
+            type="button"
+            class="ib"
+            title={t('interface.removeHole', { hole: hole.id })}
+            aria-label={t('interface.removeHole', { hole: hole.id })}
+            onclick={() => (fields.holes = fields.holes.filter((_, at) => at !== i))}
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      {/each}
+      <button type="button" class="tb more" onclick={() => (fields.holes = [...fields.holes, { id: freeHole(fields.holes), x: '', y: '' }])}>
+        {t('interface.addHole')}
+      </button>
+    </div>
+    {#if fields.holes.length > 0}
+      <div class="field">
+        <label for="interface-joint">{t('interface.joint')}</label>
+        <select id="interface-joint" bind:value={fields.joint}>
+          <option value="screws">{t('interface.kind.screws')}</option>
+          <option value="pins">{t('interface.kind.pins')}</option>
+        </select>
+      </div>
+      {#if fields.joint === 'screws'}
+        <div class="field">
+          <label for="interface-size">{t('interface.size')}</label>
+          <input id="interface-size" type="text" spellcheck="false" autocomplete="off" placeholder="M3" bind:value={fields.size} />
+        </div>
+        <div class="field">
+          <label for="interface-into">{t('interface.into')}</label>
+          <select id="interface-into" bind:value={fields.into}>
+            {#each INTO as into (into)}<option value={into}>{t(`option.${into}`)}</option>{/each}
+          </select>
+        </div>
+      {:else}
+        {@render size('interface-diameter', t('field.diameter_mm'), 'diameter')}
+        {@render size('interface-length', t('field.length_mm'), 'length')}
+        <div class="field">
+          <label for="interface-fit">{t('field.fit')}</label>
+          <select id="interface-fit" bind:value={fields.fit}>
+            {#each FITS as fit (fit)}<option value={fit}>{t(`option.${fit}`)}</option>{/each}
+          </select>
+        </div>
+      {/if}
+    {/if}
+    <div class="field">
+      <label for="interface-outline">{t('interface.outline')}</label>
+      <select id="interface-outline" bind:value={fields.outline}>
+        <option value="none">{t('interface.shape.none')}</option>
+        <option value="rect">{t('interface.shape.rect')}</option>
+        <option value="circle">{t('interface.shape.circle')}</option>
+      </select>
+    </div>
+    {#if fields.outline === 'rect'}
+      {@render size('interface-long', t('field.length_mm'), 'long')}
+      {@render size('interface-wide', t('interface.width'), 'wide')}
+      {@render size('interface-corner', t('interface.corner'), 'corner', true)}
+    {:else if fields.outline === 'circle'}
+      {@render size('interface-round', t('field.diameter_mm'), 'round')}
+    {/if}
+    <div class="field">
+      <label for="interface-why">{t('layout.why')}</label>
+      <input id="interface-why" type="text" autocomplete="off" placeholder={shared?.intent?.text ?? t('form.optional')} bind:value={fields.intent} />
+    </div>
+    {#if shared}<p class="hint">{t('interface.takeHint')}</p>{/if}
+  {/if}
+</LayoutCard>
+
+<style>
+  /* The name above, so the values of a row have room in a narrow panel. */
+  .holes {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .name {
+    color: var(--muted);
+  }
+  .hole {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hole .id {
+    flex: 0 0 38px;
+  }
+  .ib {
+    flex: none;
+    padding: 4px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+  }
+  .ib:hover {
+    background: var(--hover);
+  }
+  .more {
+    align-self: flex-start;
+    padding: 2px 0;
+    font-size: 12px;
+    color: var(--accent);
+  }
+</style>

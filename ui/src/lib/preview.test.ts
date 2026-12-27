@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Frame, MadeFor, PartSlicing, Pose, PreviewView, SlicedPart, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
-import { previewRows } from './preview';
+import { alsoAffected, previewRows } from './preview';
 
 /** Names the message and its values, so a test sees what the list asked for. */
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], places: [], blueprints: null, plates: [], checks: [], slicing: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], blueprints: null, plates: [], checks: [], slicing: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -369,6 +369,70 @@ describe('the preview list (F-205)', () => {
       { label: 'preview.place(wing)', before: null, after: null, note: 'preview.turned' },
       { label: 'preview.place(pod): flip', before: null, after: null, note: 'preview.changed' },
       { label: 'preview.place(duct)', before: null, after: null, note: 'preview.new' },
+    ]);
+  });
+});
+
+describe('what a change does to other parts (F-118, F-119)', () => {
+  const NOWHERE: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 0, 0] };
+  const part = (id: string, features: PreviewView['parts'][number]['features'] = []): PreviewView['parts'][number] => ({
+    part: id,
+    name: id,
+    change: 'changed',
+    fields: [],
+    features,
+    before: null,
+    after: null,
+  });
+  const mesh = (id: string): PreviewView['meshes'][number] => ({ part: id, state: 'ready', bodies: [], error: null });
+  const place = (name: string, of: string, moves = true): PreviewView['places'][number] => ({
+    place: name,
+    part: of,
+    change: 'changed',
+    fields: [],
+    moves,
+    before: NOWHERE,
+    after: { ...NOWHERE, move_mm: [5, 0, 0] },
+  });
+
+  it('names each part that rebuilds or moves and is not written itself', () => {
+    const own = part('mount', [{ id: 'base', name: 'Base', kind: 'extrude', change: 'changed', moved: false, fields: [{ field: 'distance_mm', before: 4, after: 5 }] }]);
+    const preview: PreviewView = {
+      ...EMPTY,
+      // A new material weighs another part again, and builds none (F-600).
+      parts: [part('chassis'), own, part('cover')],
+      meshes: [mesh('chassis'), mesh('mount')],
+      places: [place('mount', 'mount'), place('wheel_fl', 'wheel'), place('wheel_fr', 'wheel'), place('nose', 'nose', false)],
+    };
+    expect(alsoAffected(preview)).toEqual({ parts: ['chassis', 'wheel'], reshaped: ['chassis'], moved: 'Wheel (wheel_fl, wheel_fr)' });
+  });
+
+  it('says nothing for a change that stays in its part', () => {
+    const own = part('mount', [{ id: 'base', name: 'Base', kind: 'extrude', change: 'added', moved: false, fields: [] }]);
+    expect(alsoAffected({ ...EMPTY, parts: [own], meshes: [mesh('mount')] })).toBeNull();
+    expect(alsoAffected(EMPTY)).toBeNull();
+  });
+
+  it('shows one hole of an interface by where it lay and lies', () => {
+    const interfaces: PreviewView['interfaces'] = [
+      {
+        name: 'deck_mount',
+        change: 'changed',
+        fields: [
+          { field: 'holes.a', before: [-15, 10], after: [-15, { expr: 'gap' }] },
+          { field: 'holes.e', before: null, after: [0, 0] },
+          { field: 'at_mm', before: null, after: [{ expr: 'wheelbase / 2' }, 0] },
+          { field: 'turn_deg', before: null, after: 90 },
+        ],
+      },
+      { name: 'tail', change: 'removed', fields: [] },
+    ];
+    expect(previewRows({ ...EMPTY, interfaces }, t)).toEqual([
+      { label: 'preview.interfaceHole(deck_mount,a)', before: '-15, 10', after: '-15, gap', note: null },
+      { label: 'preview.interfaceHole(deck_mount,e)', before: null, after: '0, 0', note: 'preview.new' },
+      { label: 'preview.interfaceMiddle(deck_mount)', before: '0, 0', after: 'wheelbase / 2, 0', note: null },
+      { label: 'preview.interface(deck_mount): turn_deg', before: null, after: 'preview.deg(90.00)', note: 'preview.new' },
+      { label: 'preview.interface(tail)', before: null, after: null, note: 'preview.removed' },
     ]);
   });
 });

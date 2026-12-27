@@ -101,7 +101,7 @@ function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized)
     features: parts.flatMap((p) => p.features.filter((f) => namesIn(f.inputs).includes(name)).map((f) => `${p.id}/${f.id}`)),
     parameters: parameters.filter((p) => namesOf(p).includes(name)).map((p) => p.name),
     elements: using(layout.skeleton),
-    interfaces: [],
+    interfaces: using(layout.interfaces ?? {}),
     places: using(layout.places),
   };
 }
@@ -177,7 +177,9 @@ export function renameParameter<M extends Sized>(args: Record<string, unknown>, 
     features: p.features.map((f) => ({ ...f, inputs: renamed(f.inputs, name, to) as Record<string, InputValue> })),
   }));
   const layout = model.layout && {
+    ...model.layout,
     skeleton: renamedInputs(model.layout.skeleton, name, to),
+    interfaces: renamedInputs(model.layout.interfaces ?? {}, name, to),
     places: renamedInputs(model.layout.places, name, to),
   };
   const affected = [...new Set(used.features.map((f) => f.split('/')[0]!))];
@@ -189,11 +191,12 @@ export function deleteParameter<M extends Sized>(args: Record<string, unknown>, 
   const name = String(args.name);
   const gone = model.parameters.find((p) => p.name === name);
   if (!gone) return refuse(tool, 'INVALID_INPUT', `there is no parameter "${name}"`, { field: 'name' });
-  const { features, parameters, elements, places } = usersOf(name, model);
+  const { features, parameters, elements, interfaces, places } = usersOf(name, model);
   const users = [
     ...features,
     ...parameters.map((p) => `the parameter ${p}`),
     ...elements.map((e) => `the skeleton's ${e}`),
+    ...interfaces.map((i) => `the interface ${i}`),
     ...places.map((p) => `the place ${p}`),
   ];
   if (users.length > 0) {

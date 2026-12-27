@@ -30,6 +30,7 @@ import type {
   EditCall,
   EditResult,
   ElementView,
+  InterfaceView,
   FixesView,
   EventName,
   Events,
@@ -99,6 +100,7 @@ import {
   NO_LAYOUT,
   type MockLayout,
 } from './mock-assembly';
+import { mockInterfaceChanges, mockInterfaces, mockSetInterface, mockTakeSide, seatedParts } from './mock-interfaces';
 import { mockCollisions } from './mock-collisions';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
@@ -284,12 +286,26 @@ interface Model {
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
-function laidOut(model: Model): { skeleton: ElementView[]; places: PlaceView[] } {
-  const { parts, parameters, layout = NO_LAYOUT, asSketched } = model;
-  if (layout === NO_LAYOUT) return { skeleton: [], places: [] };
+function laidOut(model: Model): { skeleton: ElementView[]; interfaces: InterfaceView[]; places: PlaceView[] } {
+  const { parts, parameters, layout = NO_LAYOUT } = model;
+  if (layout === NO_LAYOUT) return { skeleton: [], interfaces: [], places: [] };
+  return {
+    skeleton: mockSkeleton(layout, parameters),
+    interfaces: mockInterfaces(layout, parts, parameters),
+    places: mockPlaces(layout, around(model)),
+  };
+}
+
+/** The model as its layout is worked out in it, with the boxes of its parts. */
+function around({ parts, parameters, asSketched }: Model): { parts: PartView[]; parameters: ParameterView[]; boxes: Map<string, MockBox> } {
   const boxes = new Map<string, MockBox>();
   partMeshes(parts, parameters, new Map(), boxes, asSketched);
-  return { skeleton: mockSkeleton(layout, parameters), places: mockPlaces(layout, { parts, parameters, boxes }) };
+  return { parts, parameters, boxes };
+}
+
+/** The parts of `model`, each with the points of the interfaces it takes a side of (F-118). */
+function seated(model: Model): PartView[] {
+  return model.layout?.interfaces ? seatedParts(model.parts, model.layout, around(model)) : model.parts;
 }
 
 /** What a hand edit makes of `model`: the new model, or none when the tool refuses. */
@@ -355,6 +371,8 @@ const EDITS = [
   'add_joint',
   'gear_mesh',
   'set_skeleton',
+  'set_interface',
+  'apply_interface',
   'place_part',
   'set_clearance',
   'create_part',
@@ -406,9 +424,13 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   const proposed = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
   if (!proposed.model) return proposed;
   const { result } = proposed;
-  const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, result.affected);
+  // A part follows its interface wherever a parameter or the skeleton takes it (F-118).
+  const [was, now] = [seated(model), seated(proposed.model)];
+  const follows = now === proposed.model.parts ? [] : now.filter((part) => JSON.stringify(part) !== JSON.stringify(was.find((p) => p.id === part.id)));
+  const affected = [...new Set([...result.affected, ...follows.map((part) => part.id)])];
+  const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, affected);
   const warnings = [...result.warnings, ...correctionsWait(model, proposed.model, context.defaultOf)];
-  return { ...proposed, result: { ...result, moves, warnings } };
+  return { ...proposed, result: { ...result, affected, moves, warnings } };
 }
 
 /** Runs the calls of one hand edit, each on what the ones before it made: refused by the first refusal (F-902). */
@@ -427,16 +449,16 @@ function proposeAll(calls: EditCall[], model: Model, context: EditContext): Prop
   return { model: now, result: all };
 }
 
-/** `set_skeleton` and `place_part` (F-111, F-117). */
+/** `set_skeleton`, `set_interface` and `place_part` (F-111, F-117, F-118). */
 function layOut(tool: string, args: Record<string, unknown>, model: Model): Proposed {
-  const { parts, parameters, layout = NO_LAYOUT, asSketched } = model;
-  const boxes = new Map<string, MockBox>();
-  partMeshes(parts, parameters, new Map(), boxes, asSketched);
+  const { parameters, layout = NO_LAYOUT } = model;
   const input = args as Record<string, InputValue>;
   const made =
     tool === 'set_skeleton'
       ? mockSetSkeleton(input, layout, parameters, WRITTEN_AT)
-      : mockPlacePart(input, layout, { parts, parameters, boxes }, WRITTEN_AT);
+      : tool === 'set_interface'
+        ? mockSetInterface(input, layout, around(model), WRITTEN_AT)
+        : mockPlacePart(input, layout, around(model), WRITTEN_AT);
   if ('code' in made) {
     const { code, message, ...where } = made;
     // As the core says it: a value that names no parameter says which.
@@ -444,9 +466,16 @@ function layOut(tool: string, args: Record<string, unknown>, model: Model): Prop
     return refusal(tool, code, unknown ? `unknown parameter ${unknown}` : message, where);
   }
   return {
-    model: { ...model, layout: made.layout },
+    model: { ...model, parts: made.parts ?? model.parts, layout: made.layout },
     result: { ok: true, measure: made.measure, warnings: [], affected: made.affected, moves: [], error: null },
   };
+}
+
+/** `apply_interface`: a hole, a pin or a sketch of the part that follows the interface, and its place when it has none (F-118). */
+function applyInterface(args: Record<string, unknown>, model: Model): Proposed {
+  const made = mockTakeSide(args as Record<string, InputValue>, model.layout ?? NO_LAYOUT);
+  if ('code' in made) return refusal('apply_interface', made.code, made.message, { part: String(args.part), field: made.field });
+  return addFeature(made.tool, made.input, { ...model, layout: made.layout });
 }
 
 /** `set_clearance` (F-112): from above 0 to 100 mm, or none. */
@@ -546,8 +575,11 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
     case 'gear_mesh':
       return gearMesh(args, model);
     case 'set_skeleton':
+    case 'set_interface':
     case 'place_part':
       return layOut(tool, args, model);
+    case 'apply_interface':
+      return applyInterface(args, model);
     case 'set_clearance':
       return setClearance(args, model);
     default:
@@ -1934,6 +1966,47 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A plate and a mount that share four screw holes (F-118): each has a side of the interface.
+  const holes = [[-15, 10], [15, 10], [15, -10], [-15, -10]].map((at_mm, i) => ({ id: 'abcd'[i]!, at_mm }));
+  const takes = (side: 'base' | 'attached', face: string, kind: string, why: string): FeatureView =>
+    feature('mount_holes', 'hole', { face, kind, size: 'M3', at: { interface: 'motor_mount', item: 'hole_points', side } }, why);
+  const [deckPlate, motorMount] = [
+    plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 200, width_mm: 80 } }, 6, 'Plate that carries the motor'),
+    plain('mount', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 50, width_mm: 40 } }, 30, 'Holds the motor'),
+  ];
+  const shared: MockProject = {
+    name: 'shared',
+    made_for,
+    asSketched: true,
+    parts: [
+      { ...deckPlate, features: [...deckPlate.features, takes('base', 'body.end', 'clearance', 'The screws of the mount pass here')] },
+      { ...motorMount, features: [...motorMount.features, takes('attached', 'body.start', 'heat_insert', 'Holds the screws from the plate')] },
+    ],
+    parameters: racer.parameters,
+    layout: {
+      skeleton: {
+        deck: { input: { plane: { plane: 'XY', offset_mm: { expr: 'ride_height + 6 mm' } } }, intent: why('The top of the plate') },
+        middle: racer.layout!.skeleton.floor!,
+      },
+      interfaces: {
+        motor_mount: {
+          input: {
+            on: { skeleton: 'deck' },
+            at_mm: [{ expr: '155 mm - wheelbase / 2' }, 0],
+            holes,
+            joint: { kind: 'screws', size: 'M3', into: 'heat_insert' },
+          },
+          intent: why('Four screws from below hold the motor'),
+        },
+      },
+      places: {
+        chassis: { part: 'chassis', input: { on: { skeleton: 'middle' } }, intent: why('The plate is the floor of the car') },
+        mount: { part: 'mount', input: { on: { interface: 'motor_mount' } }, intent: why('The mount stands on its screws') },
+      },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   // A small car put together from ten parts (F-111): the exploded view takes
   // it apart, with the screws and the battery that are bought for it (F-109).
   const box = (id: string, [length_mm, width_mm, high]: [number, number, number], why: string, more: FeatureView[] = []): PartView => {
@@ -2135,6 +2208,7 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/car': car,
     '/projects/racer': racer,
     // Three parts of it, and the plan for the rest (F-901); the wheel is not in it.
+    '/projects/shared': shared,
     '/projects/planned-car': { ...racer, name: 'planned-car', parts: racer.parts.slice(0, 3), layout: undefined, plan: CAR_PLAN },
     // A car half done: parts at every step of their lifecycle, and the plan for the rest (F-901).
     '/projects/rc-f1': rcF1,
@@ -2362,6 +2436,7 @@ function emptySlices(): Slices {
     parameters: [],
     bought: [],
     skeleton: [],
+    interfaces: [],
     places: [],
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
@@ -3176,8 +3251,8 @@ export function createMockCore(
   /** What `change` would do to the model, with its ghost (F-205). */
   function previewOf(change: Model): PreviewView {
     const stagedBoxes = new Map<string, MockBox>();
-    const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept, change.brought?.one_to);
-    const compared = mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view());
+    const ghost = partMeshes(seated(change), change.parameters, meshFiles, stagedBoxes, asSketched, change.kept, change.brought?.one_to);
+    const compared = mockPreview({ ...modelNow(), seated: seated(modelNow()), meshes: state.meshes }, { ...change, seated: seated(change) }, ghost, boxes, stagedBoxes, materials.view());
     const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted, change.parameters)
       .filter(({ part }) => compared.parts.some((p) => p.part === part))
       .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] }));
@@ -3189,6 +3264,7 @@ export function createMockCore(
       // F-510: and what it takes to print then.
       slicing: slicing.view(weighed, altered, slicer.view()).parts,
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
+      interfaces: mockInterfaceChanges(state.interfaces, laidOut(change).interfaces),
       places: mockPlaceChanges(state.places, laidOut(change).places),
       blueprints: movedBlueprints(change.brought ?? NOTHING_BROUGHT),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
@@ -3246,7 +3322,7 @@ export function createMockCore(
     const stopped = new Set(
       state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters, sizesOf(p))).map((p) => p.id),
     );
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched, kept, brought.one_to).map((mesh) => {
+    state.meshes = partMeshes(seated(modelNow()), state.parameters, meshFiles, boxes, asSketched, kept, brought.one_to).map((mesh) => {
       if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
       const drawn = drawnAs.get(mesh.part);
       if (drawn) return { part: mesh.part, state: 'ready', bodies: structuredClone(drawn), error: null };
@@ -3488,6 +3564,7 @@ export function createMockCore(
       parameters: structuredClone(project.parameters),
       bought: [],
       skeleton: [],
+      interfaces: [],
       places: [],
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,

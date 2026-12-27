@@ -1,5 +1,6 @@
 // The skeleton and the places as the mocked core works them out (F-111,
-// F-117, F-119), after crates/acw-core/src/assembly.rs. It is test data, not
+// F-117, F-119), after crates/acw-core/src/assembly.rs. What parts share is
+// in ./mock-interfaces. It is test data, not
 // CAD: a part is a box here, so only a box's faces can hold it. It is just
 // enough for the window to show parts that move when their layout does.
 import { mockSide, type MockBox } from './mock-mesh';
@@ -25,6 +26,8 @@ type Input = Record<string, InputValue>;
 /** The layout of a mocked project: what an edit changes and undo puts back. */
 export interface MockLayout {
   skeleton: Record<string, { input: Input; intent: IntentView | null }>;
+  /** What parts share where they meet (F-118). */
+  interfaces?: Record<string, { input: Input; intent: IntentView | null }>;
   places: Record<string, { part: string; input: Input; intent: IntentView | null }>;
   /** The air the user wants between two placed parts (F-112). */
   clearance_mm?: number;
@@ -33,7 +36,7 @@ export interface MockLayout {
 export const NO_LAYOUT: MockLayout = { skeleton: {}, places: {} };
 
 /** The model a layout is worked out in. */
-interface Around {
+export interface Around {
   parts: PartView[];
   parameters: ParameterView[];
   /** The boxes that stand for the parts, by id. */
@@ -41,12 +44,12 @@ interface Around {
 }
 
 type Matrix = Pose['rotation'];
-type Refused = Pick<ToolError, 'code' | 'message' | 'field' | 'reference' | 'part'>;
+export type Refused = Pick<ToolError, 'code' | 'message' | 'field' | 'reference' | 'part'>;
 
 const AXES: Record<string, Vec3> = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] };
 /** The way each base plane looks. */
 const NORMALS: Record<string, Vec3> = { XY: [0, 0, 1], XZ: [0, -1, 0], YZ: [1, 0, 0] };
-const AS_MODELED: Matrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+export const AS_MODELED: Matrix = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
 const map = (f: (i: 0 | 1 | 2) => number): Vec3 => [f(0), f(1), f(2)];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -85,7 +88,7 @@ function three(value: InputValue | undefined, parameters: ParameterView[]): Vec3
 }
 
 /** Where an element is, or which of its values does not evaluate. */
-function frameOf(input: Input, parameters: ParameterView[]): Frame | { field: string } {
+export function frameOf(input: Input, parameters: ParameterView[]): Frame | { field: string } {
   const plane = input.plane as Input | undefined;
   const axis = input.axis as Input | undefined;
   if (plane) {
@@ -102,7 +105,44 @@ function frameOf(input: Input, parameters: ParameterView[]): Frame | { field: st
 }
 
 const kindOf = (input: Input): Frame['kind'] => (input.plane ? 'plane' : input.axis ? 'axis' : 'point');
-const unread = (field: string) => `${field} does not evaluate`;
+export const unread = (field: string) => `${field} does not evaluate`;
+
+/** The middle of an interface with the ways its X and Y run, or why it lies nowhere (F-118). */
+export function middleOf(input: Input, layout: MockLayout, parameters: ParameterView[]): { point: Vec3; direction: Vec3; x: Vec3; y: Vec3 } | string {
+  const name = String((input.on as Input | undefined)?.skeleton);
+  const element = layout.skeleton[name];
+  if (!element) return `the skeleton has no ${JSON.stringify(name)}`;
+  const on = frameOf(element.input, parameters);
+  if ('field' in on) return unread(on.field);
+  const plane = String((element.input.plane as Input).plane);
+  const [across, up] = [AXES[plane[0]!]!, AXES[plane[1]!]!];
+  const [dx, dy] = ((input.at_mm ?? [0, 0]) as InputValue[]).map((value) => resolve(value, parameters));
+  const turn = input.turn_deg === undefined ? 0 : resolve(input.turn_deg, parameters);
+  if (dx == null || dy == null || turn === null) return unread('at_mm');
+  const [sin, cos] = [Math.sin((turn * Math.PI) / 180), Math.cos((turn * Math.PI) / 180)];
+  return {
+    point: map((i) => on.point[i] + across[i] * dx + up[i] * dy),
+    direction: on.direction!,
+    x: map((i) => across[i] * cos + up[i] * sin),
+    y: map((i) => up[i] * cos - across[i] * sin),
+  };
+}
+
+/** What a place stands on: an element of the skeleton, or the middle of an interface. */
+function standsOn(input: Input, part: string, layout: MockLayout, parameters: ParameterView[]): Frame | Refused {
+  const { skeleton, interface: shared } = (input.on ?? {}) as { skeleton?: string; interface?: string };
+  if (shared !== undefined) {
+    const entry = layout.interfaces?.[shared];
+    if (!entry) return { code: 'REF_NOT_FOUND', message: `the project has no interface ${JSON.stringify(shared)}`, part, reference: shared, field: 'on' };
+    const lies = middleOf(entry.input, layout, parameters);
+    return typeof lies === 'string' ? { code: 'INVALID_INPUT', message: lies, part, field: 'on' } : { kind: 'plane', point: lies.point, direction: lies.direction };
+  }
+  const name = String(skeleton);
+  const element = layout.skeleton[name];
+  if (!element) return { code: 'REF_NOT_FOUND', message: `the skeleton has no ${JSON.stringify(name)}`, part, reference: name, field: 'on' };
+  const on = frameOf(element.input, parameters);
+  return 'field' in on ? { code: 'INVALID_INPUT', message: unread(on.field), part, field: 'on' } : on;
+}
 
 /** What of the part a placement holds it by, in the part's own space. */
 function anchorOf(part: string, input: Input, boxes: Map<string, MockBox>): Frame | Refused {
@@ -121,12 +161,9 @@ function anchorOf(part: string, input: Input, boxes: Map<string, MockBox>): Fram
 }
 
 /** Where the part of a place stands, or why it stands nowhere. */
-function poseOf(part: string, input: Input, layout: MockLayout, { parameters, boxes }: Around): Pose | Refused {
-  const name = String((input.on as Input | undefined)?.skeleton);
-  const element = layout.skeleton[name];
-  if (!element) return { code: 'REF_NOT_FOUND', message: `the skeleton has no ${JSON.stringify(name)}`, part, reference: name, field: 'on' };
-  const on = frameOf(element.input, parameters);
-  if ('field' in on) return { code: 'INVALID_INPUT', message: unread(on.field), part, field: 'on' };
+export function poseOf(part: string, input: Input, layout: MockLayout, { parameters, boxes }: Around): Pose | Refused {
+  const on = standsOn(input, part, layout, parameters);
+  if ('code' in on) return on;
   const [offset, turn] = [three(input.offset_mm, parameters), three(input.turn_deg, parameters)];
   if (typeof offset === 'number') return { code: 'INVALID_INPUT', message: unread(`offset_mm[${offset}]`), part, field: `offset_mm[${offset}]` };
   if (typeof turn === 'number') return { code: 'INVALID_INPUT', message: unread(`turn_deg[${turn}]`), part, field: `turn_deg[${turn}]` };
@@ -164,10 +201,10 @@ export function mockPlaces(layout: MockLayout, around: Around): PlaceView[] {
     });
 }
 
-/** What `set_skeleton` or `place_part` makes of `layout`, with what it measures, or why it is refused. */
-export type LaidOut = { layout: MockLayout; measure: Record<string, unknown>; affected: string[] } | Refused;
+/** What `set_skeleton`, `set_interface` or `place_part` makes of `layout`, and of the parts where they change, with what it measures, or why it is refused. */
+export type LaidOut = { layout: MockLayout; parts?: PartView[]; measure: Record<string, unknown>; affected: string[] } | Refused;
 
-function intentOf(args: Input, was: IntentView | null | undefined, at: string): IntentView | null {
+export function intentOf(args: Input, was: IntentView | null | undefined, at: string): IntentView | null {
   return typeof args.intent === 'string' ? { text: args.intent, author: 'user', at } : (was ?? null);
 }
 
@@ -179,7 +216,12 @@ export function mockSetSkeleton(args: Input, layout: MockLayout, parameters: Par
   }
   const was = layout.skeleton[name];
   const places = Object.entries(layout.places).filter(([, p]) => (p.input.on as Input).skeleton === name).map(([place]) => place);
+  const shared = Object.entries(layout.interfaces ?? {}).filter(([, i]) => (i.input.on as Input).skeleton === name).map(([id]) => id);
   if (Object.keys(input).length === 0) {
+    if (was && shared.length > 0) {
+      const message = `the interface ${shared.join(', ')} lies on "${name}": put it on another plane first`;
+      return { code: 'REF_NOT_FOUND', message, reference: name, field: 'name' };
+    }
     if (!was) return { code: 'INVALID_INPUT', message: `the skeleton has no ${JSON.stringify(name)} to remove`, field: 'name' };
     if (places.length > 0) {
       const [first] = places;
@@ -241,14 +283,14 @@ export function mockMoves(before: PlaceView[], after: PlaceView[], affected: str
     .map(({ place, part }) => ({ place, part }));
 }
 
-function fields(before: Input, after: Input): FieldChange[] {
+export function mockFieldChanges(before: Input, after: Input): FieldChange[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((field) => !same(before[field], after[field]))
     .map((field) => ({ field, before: before[field] ?? null, after: after[field] ?? null }));
 }
 
 /** Each name in either list with its item before and after. */
-function pairs<T>(before: T[], after: T[], name: (item: T) => string): [string, T | undefined, T | undefined][] {
+export function pairs<T>(before: T[], after: T[], name: (item: T) => string): [string, T | undefined, T | undefined][] {
   const names = [...new Set([...before, ...after].map(name))].sort();
   return names.map((n) => [n, before.find((i) => name(i) === n), after.find((i) => name(i) === n)]);
 }
@@ -258,7 +300,7 @@ export function mockElementChanges(before: ElementView[], after: ElementView[]):
   return pairs(before, after, (e) => e.name).flatMap(([name, was, now]) => {
     if (was && now && same(was.input, now.input) && same(was.frame, now.frame)) return [];
     const change = !was ? 'added' : !now ? 'removed' : 'changed';
-    return [{ name, change, fields: was && now ? fields(was.input, now.input) : [], before: was?.frame ?? null, after: now?.frame ?? null }];
+    return [{ name, change, fields: was && now ? mockFieldChanges(was.input, now.input) : [], before: was?.frame ?? null, after: now?.frame ?? null }];
   });
 }
 
@@ -268,7 +310,7 @@ export function mockPlaceChanges(before: PlaceView[], after: PlaceView[]): Place
     const moves = moved(was?.pose ?? null, now?.pose ?? null);
     if (was && now && !moves && same(was.input, now.input)) return [];
     const change = !was ? 'added' : !now ? 'removed' : 'changed';
-    const listed = was && now ? fields(was.input, now.input) : [];
+    const listed = was && now ? mockFieldChanges(was.input, now.input) : [];
     return [{ place, part: (now ?? was)!.part, change, fields: listed, moves, before: was?.pose ?? null, after: now?.pose ?? null }];
   });
 }

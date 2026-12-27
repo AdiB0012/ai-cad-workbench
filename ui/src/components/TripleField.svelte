@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Three quantities along X, Y and Z, as the forms of Assemble mode ask
-  // them: each a number or an expression (F-102).
+  // Quantities along X, Y and Z, or along X and Y where `values` holds two, as
+  // the forms of Assemble mode ask them: each a number or an expression (F-102).
   import { t } from '../lib/i18n/index.svelte';
 
   let { name, unit, values = $bindable() }: { name: string; unit: 'mm' | '°'; values: string[] } = $props();
@@ -9,7 +9,7 @@
 <div class="field triple" role="group" aria-label={name}>
   <span>{name}</span>
   <div class="values">
-    {#each ['X', 'Y', 'Z'] as axis, i (axis)}
+    {#each ['X', 'Y', 'Z'].slice(0, values.length) as axis, i (axis)}
       <label class="one">
         <span class="axis" aria-hidden="true">{axis}</span>
         <input
@@ -28,7 +28,7 @@
 </div>
 
 <style>
-  /* Its name above the three, so an expression has room in a narrow panel. */
+  /* Its name above them, so an expression has room in a narrow panel. */
   .triple {
     display: flex;
     flex-direction: column;
