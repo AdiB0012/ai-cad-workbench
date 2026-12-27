@@ -22,7 +22,7 @@ from test_facets import neck
 from test_rebuild import extrude, part, plate, sketch
 
 from acw_geometry import facets, frame
-from acw_geometry.export import export_part, export_sizes, model_bytes
+from acw_geometry.export import export_part, export_plate, export_sizes, model_bytes
 from acw_geometry.facets import followed, stray_mm
 from acw_geometry.naming import faces_of
 from acw_geometry.rebuild import measure, replay
@@ -188,6 +188,19 @@ def test_without_a_resolution_the_file_is_the_finest_byte_for_byte(tmp_path: Pat
     assert export_part({**step, "resolution": asked(COARSE)}) == export_part(step)
 
 
+def test_a_plate_is_written_at_the_resolution_too(tmp_path: Path) -> None:
+    folder = export_folder_of(tmp_path)
+    knob = {**golden("shapes/knob"), "name": "Knob",
+            "pieces": [{"center_mm": [x, 50.0], "turn_deg": 0} for x in (50.0, 150.0)]}
+    request = {"parts": [knob], "metadata": {"name": "Plate 1"}, "out_dir": str(folder)}
+    plain = export_plate(request)
+    assert export_plate({**request, "resolution": asked(FINEST)}) == plain
+    alone = export_part({**golden("shapes/knob"), "format": "3mf", "out_dir": str(folder),
+                         "resolution": asked(COARSE)})
+    coarse = export_plate({**request, "resolution": asked(COARSE)})
+    assert coarse["triangles"] == 2 * alone["triangles"] < plain["triangles"]
+
+
 def test_a_round_hole_has_the_sides_the_core_works_out() -> None:
     # `Resolution::sides` in acw-core gives the same numbers for the picture
     # of a hole that the window shows.
@@ -220,7 +233,10 @@ def test_a_malformed_resolution_is_refused(tmp_path: Path, bad: Any) -> None:
         resolution_request(bad)
     # Before the kernel has loaded, so the answer does not wait for it.
     request = {**part(*plate()), "format": "stl", "out_dir": str(export_folder_of(tmp_path))}
-    for call in (("export", {**request, "resolution": bad}), ("export_sizes", {**request, "resolutions": [bad]})):
+    lying = {**part(*plate()), "name": "Plate", "pieces": [{"center_mm": [50.0, 50.0], "turn_deg": 0}]}
+    whole = {"parts": [lying], "metadata": {}, "out_dir": request["out_dir"], "resolution": bad}
+    for call in (("export", {**request, "resolution": bad}), ("export_plate", whole),
+                 ("export_sizes", {**request, "resolutions": [bad]})):
         assert reply(*call)["error"]["code"] == INVALID_PARAMS
 
 

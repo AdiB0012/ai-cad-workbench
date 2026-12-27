@@ -44,6 +44,7 @@ describe('mocked core', () => {
     // and what their rebuild took (NF-02).
     expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual([
       'analysis',
+      'build_plates',
       'checks',
       'components',
       'history',

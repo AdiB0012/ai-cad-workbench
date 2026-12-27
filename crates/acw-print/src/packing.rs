@@ -1,0 +1,1037 @@
+//! Several parts on one build plate (F-511; architecture, "Several parts on
+//! one plate").
+//!
+//! [`Usable::pack`] lays pieces out on as few plates as it finds, and
+//! [`Usable::nearest_free`] says where a piece the user drops comes to lie.
+//! Both know a piece by its box as it lies on the plate: X and Y, turned by
+//! nothing or a quarter turn about Z.
+//!
+//! - **The distance** between two pieces is what a slicer leaves. PrusaSlicer
+//!   keeps [`APART_MM`] by default (`ArrangeSettingsView.hpp`, `d_obj`, in
+//!   version 2.9.4). Bambu Studio and OrcaSlicer leave less between plain
+//!   parts, and [`SUPPORT_REACH_MM`] on each side of a part that gets their
+//!   default supports, trees (`ModelArrange.cpp`: `brim_width` 24 mm, halved
+//!   in `Arrange.cpp`, `update_selected_items_inflation`; Bambu Studio at
+//!   9d78c04, OrcaSlicer 2.5.4 at 74449c7).
+//! - **The plate** is the usable area less its margin and its exclusion
+//!   zones (F-802). A piece stays [`ZONE_APART_MM`] off a zone, as Bambu
+//!   Studio's own arranging does (`Arrange.cpp`, `exclusion_gap`), and one
+//!   with supports keeps its reach from the edge and the zones too. Where no
+//!   place is left that way, a hair from the zone will do: OrcaSlicer refuses
+//!   a plate where a part touches one.
+//! - **As few plates as it finds**: the pieces go down one after the other,
+//!   each on the first plate with room, as far to the front as it goes. That
+//!   is tried with the pieces in several orders, and the pieces that needed
+//!   another plate go first in the next try. The best try counts. The fewest
+//!   plates there could be is not worked out, since that takes longer than
+//!   anyone waits.
+//! - **The same every time** (NF-09): lengths are whole hundredths of a
+//!   millimetre, no try is random, and equal pieces go down in the order
+//!   they came.
+
+use crate::profile::Usable;
+use crate::volume::SLACK_MM;
+
+/// What two pieces keep between them, in mm.
+pub const APART_MM: f64 = 6.0;
+
+/// How far around a piece its supports may reach, in mm. Nothing else lies
+/// there.
+pub const SUPPORT_REACH_MM: f64 = 12.0;
+
+/// What a piece keeps to an exclusion zone, in mm.
+pub const ZONE_APART_MM: f64 = 1.0;
+
+/// The least a slicer takes between a piece and an exclusion zone, in mm.
+pub(crate) const HAIR_MM: f64 = 0.01;
+
+/// How much less than its distance a piece may keep before anyone says so, in
+/// mm. A part that grew by a hair need not be laid out again.
+const PLAY_MM: f64 = 0.5;
+
+/// How often the pieces that needed one more plate are tried first.
+const RETRIES: usize = 24;
+
+/// A length in hundredths of a millimetre.
+type Units = i64;
+
+const UNITS_PER_MM: f64 = 100.0;
+
+/// [`HAIR_MM`], the shortest length there is.
+const HAIR: Units = 1;
+
+/// Longer than any plate, and far from where a sum could overflow.
+const LONGEST_MM: f64 = 1e9;
+
+/// A piece to lay on a plate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    /// Its box along X and Y, in mm.
+    pub size_mm: [f64; 2],
+    /// Whether it prints with supports, which need room beside it.
+    pub supports: bool,
+}
+
+/// A piece where it lies on a plate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lying {
+    /// As it lies: turned when it is.
+    pub piece: Piece,
+    /// The middle of its box, from the plate's front-left corner.
+    pub center_mm: [f64; 2],
+}
+
+/// Where [`Usable::pack`] put a piece.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    /// The piece's place in the list it came in.
+    pub piece: usize,
+    pub center_mm: [f64; 2],
+    /// Whether it is turned a quarter turn about Z.
+    pub turned: bool,
+}
+
+/// Pieces laid out on plates.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Packed {
+    /// The pieces on each plate, in the order they came.
+    pub plates: Vec<Vec<Spot>>,
+    /// The pieces that fit no plate, not even alone.
+    pub left: Vec<usize>,
+}
+
+/// What keeps a piece from lying where it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InTheWay {
+    /// It reaches past the usable area, or into an exclusion zone.
+    Plate,
+    /// It runs into this piece of the plate, by its place in the list.
+    Piece(usize),
+    /// It lies nearer to this piece than a slicer puts them.
+    TooNear(usize),
+}
+
+/// A box along X and Y: its front-left corner and its lengths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    at: [Units; 2],
+    size: [Units; 2],
+}
+
+impl Rect {
+    fn end(&self, axis: usize) -> Units {
+        self.at[axis] + self.size[axis]
+    }
+
+    /// Where the corner of a box of `size` may not be, if it is to stay
+    /// `gap` away from this one: from and to along each axis, both open.
+    fn blocks(&self, size: [Units; 2], gap: Units) -> [[Units; 2]; 2] {
+        [0, 1].map(|i| [self.at[i] - size[i] - gap, self.end(i) + gap])
+    }
+}
+
+/// A piece in hundredths of a millimetre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sized {
+    size: [Units; 2],
+    /// What it keeps free around it.
+    reach: Units,
+    /// What it keeps free to the plate's edge.
+    edge: Units,
+    /// What it keeps free to the zones.
+    zone: Units,
+}
+
+impl Sized {
+    fn turned(self) -> Self {
+        Self {
+            size: [self.size[1], self.size[0]],
+            ..self
+        }
+    }
+}
+
+/// A piece on a plate that is being filled.
+#[derive(Debug, Clone, Copy)]
+struct Put {
+    piece: usize,
+    turned: bool,
+    rect: Rect,
+    reach: Units,
+    edge: Units,
+    zone: Units,
+}
+
+/// The area pieces lie on.
+#[derive(Debug, Clone)]
+struct Area {
+    low: [Units; 2],
+    high: [Units; 2],
+    zones: Vec<Rect>,
+}
+
+/// A length a piece takes: rounded up, but not for the kernel's noise.
+fn up(mm: f64) -> Units {
+    ((mm.clamp(-LONGEST_MM, LONGEST_MM) - SLACK_MM) * UNITS_PER_MM).ceil() as Units
+}
+
+/// A length there is room for: rounded down.
+fn down(mm: f64) -> Units {
+    ((mm.clamp(-LONGEST_MM, LONGEST_MM) + SLACK_MM) * UNITS_PER_MM).floor() as Units
+}
+
+fn mm(units: Units) -> f64 {
+    units as f64 / UNITS_PER_MM
+}
+
+/// What two pieces with these reaches keep between them.
+fn gap(a: Units, b: Units) -> Units {
+    a + b
+}
+
+fn reach(supports: bool) -> Units {
+    up(if supports {
+        SUPPORT_REACH_MM
+    } else {
+        APART_MM / 2.0
+    })
+}
+
+impl Area {
+    fn of(usable: &Usable) -> Self {
+        let margin = up(usable.edge_margin_mm);
+        Self {
+            low: [margin; 2],
+            high: [down(usable.x_mm) - margin, down(usable.y_mm) - margin],
+            zones: usable
+                .exclusion_zones
+                .iter()
+                .map(|zone| {
+                    let at = [down(zone.x_min_mm), down(zone.y_min_mm)];
+                    Rect {
+                        at,
+                        size: [up(zone.x_max_mm) - at[0], up(zone.y_max_mm) - at[1]],
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The area with X and Y changed over.
+    fn turned(&self) -> Self {
+        let swap = |[x, y]: [Units; 2]| [y, x];
+        Self {
+            low: swap(self.low),
+            high: swap(self.high),
+            zones: self
+                .zones
+                .iter()
+                .map(|zone| Rect {
+                    at: swap(zone.at),
+                    size: swap(zone.size),
+                })
+                .collect(),
+        }
+    }
+
+    /// From and to where the corner of `piece` may be, or `None` when the
+    /// piece is too long for the area.
+    fn corners(&self, piece: &Sized) -> Option<[[Units; 2]; 2]> {
+        let along = [0, 1].map(|i| {
+            [
+                self.low[i] + piece.edge,
+                self.high[i] - piece.edge - piece.size[i],
+            ]
+        });
+        along.iter().all(|[from, to]| from <= to).then_some(along)
+    }
+
+    /// Where the corner of `piece` may not be, beside `others`.
+    fn blocked(&self, piece: &Sized, others: &[Put]) -> Vec<[[Units; 2]; 2]> {
+        let zones = self.zones.iter().map(|z| z.blocks(piece.size, piece.zone));
+        let pieces = others
+            .iter()
+            .map(|o| o.rect.blocks(piece.size, gap(piece.reach, o.reach)));
+        zones.chain(pieces).collect()
+    }
+
+    /// The corner that puts `piece` as far to the front as it goes, and there
+    /// as far to the left. `None` when there is no room.
+    ///
+    /// A piece that cannot go further left touches the area's edge or
+    /// something on it, so those few places along X are all to try. At each,
+    /// the piece goes back past whatever is in its way.
+    fn front(&self, piece: &Sized, others: &[Put]) -> Option<[Units; 2]> {
+        let [[left, right], [front, back]] = self.corners(piece)?;
+        let mut blocked = self.blocked(piece, others);
+        blocked.sort_unstable_by_key(|[_, [from, _]]| *from);
+        let mut xs: Vec<Units> = std::iter::once(left)
+            .chain(blocked.iter().map(|[[_, to], _]| *to))
+            .filter(|x| (left..=right).contains(x))
+            .collect();
+        xs.sort_unstable();
+        xs.dedup();
+        xs.into_iter()
+            .filter_map(|x| {
+                let mut y = front;
+                for [[x_from, x_to], [y_from, y_to]] in &blocked {
+                    if *x_from < x && x < *x_to && *y_from < y && y < *y_to {
+                        y = *y_to;
+                    }
+                }
+                (y <= back).then_some([x, y])
+            })
+            .min_by_key(|[x, y]| (*y, *x))
+    }
+
+    /// `piece` on this area beside `others`, turned or not: the way that
+    /// ends nearest to the front.
+    fn add(&self, index: usize, piece: &Sized, others: &[Put]) -> Option<Put> {
+        [(false, *piece), (true, piece.turned())]
+            .into_iter()
+            .filter_map(|(turned, piece)| {
+                let at = self.front(&piece, others)?;
+                Some(Put {
+                    piece: index,
+                    turned,
+                    rect: Rect {
+                        at,
+                        size: piece.size,
+                    },
+                    reach: piece.reach,
+                    edge: piece.edge,
+                    zone: piece.zone,
+                })
+            })
+            .min_by_key(|put| (put.rect.end(1), put.rect.end(0), put.turned))
+    }
+
+    /// The free corner nearest `wish` for `piece` beside `others`. Of two
+    /// equally near, the one further left, then further to the front.
+    ///
+    /// The free corners are a closed set, since what blocks one is open. The
+    /// one nearest `wish` is `wish` itself, or lies on an edge of what blocks
+    /// it or of the area, at the wish's own coordinate along that edge or at
+    /// another edge's. Those few points are all to try.
+    fn nearest(&self, piece: &Sized, others: &[Put], wish: [Units; 2]) -> Option<[Units; 2]> {
+        let corners = self.corners(piece)?;
+        let blocked = self.blocked(piece, others);
+        let [xs, ys] = [0, 1].map(|i| {
+            let [from, to] = corners[i];
+            let mut at: Vec<Units> = blocked
+                .iter()
+                .flat_map(|b| b[i])
+                .chain([wish[i].clamp(from, to), from, to])
+                .filter(|v| (from..=to).contains(v))
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            at
+        });
+        let far = |[x, y]: [Units; 2]| {
+            let (dx, dy) = (i128::from(x - wish[0]), i128::from(y - wish[1]));
+            dx * dx + dy * dy
+        };
+        let mut best: Option<[Units; 2]> = None;
+        for x in xs {
+            for y in &ys {
+                let at = [x, *y];
+                if best.is_some_and(|best| far(best) <= far(at)) {
+                    continue;
+                }
+                let free = !blocked
+                    .iter()
+                    .any(|[[x0, x1], [y0, y1]]| *x0 < x && x < *x1 && *y0 < *y && *y < *y1);
+                if free {
+                    best = Some(at);
+                }
+            }
+        }
+        best
+    }
+
+    /// Moves the pieces of a plate together to its middle, or as near to it
+    /// as the zones let them.
+    fn centre(&self, puts: &mut [Put]) {
+        let ends = [0, 1].map(|i| {
+            let low = puts.iter().map(|p| p.rect.at[i]).min().unwrap_or_default();
+            let high = puts.iter().map(|p| p.rect.end(i)).max().unwrap_or_default();
+            [low, high]
+        });
+        // How far they can go together, each keeping its edge.
+        let room = [0, 1].map(|i| {
+            let back = puts
+                .iter()
+                .map(|p| p.rect.at[i] - p.edge - self.low[i])
+                .min();
+            let on = puts
+                .iter()
+                .map(|p| self.high[i] - p.edge - p.rect.end(i))
+                .min();
+            [-back.unwrap_or_default(), on.unwrap_or_default()]
+        });
+        let wish = [0, 1].map(|i| {
+            let [low, high] = ends[i];
+            ((self.low[i] + self.high[i] - low - high) / 2).clamp(room[i][0], room[i][1])
+        });
+        // Every move that puts a piece into a zone is in one of these.
+        let blocked: Vec<[[Units; 2]; 2]> = puts
+            .iter()
+            .flat_map(|put| {
+                self.zones.iter().map(|zone| {
+                    let taken = zone.blocks(put.rect.size, put.zone);
+                    [0, 1].map(|i| taken[i].map(|v| v - put.rect.at[i]))
+                })
+            })
+            .collect();
+        let [xs, ys] = [0, 1].map(|i| {
+            let mut at: Vec<Units> = blocked
+                .iter()
+                .flat_map(|b| b[i])
+                .chain([wish[i], 0])
+                .filter(|v| (room[i][0]..=room[i][1]).contains(v))
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            at
+        });
+        let far = |x: Units, y: Units| {
+            let (dx, dy) = (i128::from(x - wish[0]), i128::from(y - wish[1]));
+            dx * dx + dy * dy
+        };
+        let mut moves: Vec<(i128, Units, Units)> = xs
+            .iter()
+            .flat_map(|x| ys.iter().map(move |y| (far(*x, *y), *x, *y)))
+            .collect();
+        moves.sort_unstable();
+        // Not to move at all is among them, and always free.
+        let free = moves.into_iter().find(|(_, x, y)| {
+            !blocked
+                .iter()
+                .any(|[[x0, x1], [y0, y1]]| x0 < x && x < x1 && y0 < y && y < y1)
+        });
+        if let Some((_, x, y)) = free {
+            for put in puts {
+                put.rect.at[0] += x;
+                put.rect.at[1] += y;
+            }
+        }
+    }
+}
+
+/// How well the pieces were laid out: fewer plates first, then the less room
+/// they take on them.
+type Score = (usize, i128);
+
+/// One way to lay the pieces out.
+struct Try {
+    plates: Vec<Vec<Put>>,
+    score: Score,
+}
+
+/// Lays `pieces` down in `order`, each on the first plate with room.
+fn lay(area: &Area, pieces: &[Sized], order: &[usize]) -> Try {
+    let mut plates: Vec<Vec<Put>> = Vec::new();
+    for &index in order {
+        let piece = &pieces[index];
+        let found = plates
+            .iter()
+            .enumerate()
+            .find_map(|(at, plate)| Some((at, area.add(index, piece, plate)?)));
+        match found {
+            Some((at, put)) => plates[at].push(put),
+            // Whoever calls has seen that it fits an empty plate.
+            None => plates.extend(area.add(index, piece, &[]).map(|put| vec![put])),
+        }
+    }
+    let taken = |plate: &Vec<Put>| {
+        let end = |i: usize| plate.iter().map(|p| p.rect.end(i)).max().unwrap_or(0);
+        i128::from(end(0) - area.low[0]) * i128::from(end(1) - area.low[1])
+    };
+    let score = (plates.len(), plates.iter().map(taken).sum());
+    Try { plates, score }
+}
+
+/// The fewest plates the pieces could need: each takes its box and half the
+/// distance to the next around it.
+fn at_least(area: &Area, pieces: &[Sized], order: &[usize]) -> usize {
+    let most = order.iter().map(|i| pieces[*i].reach).max().unwrap_or(0);
+    let plate = [0, 1]
+        .map(|i| i128::from(area.high[i] - area.low[i] + 2 * most))
+        .iter()
+        .product::<i128>()
+        .max(1);
+    let taken: i128 = order
+        .iter()
+        .map(|i| {
+            let piece = &pieces[*i];
+            i128::from(piece.size[0] + 2 * piece.reach)
+                * i128::from(piece.size[1] + 2 * piece.reach)
+        })
+        .sum();
+    usize::try_from((taken + plate - 1) / plate).unwrap_or(usize::MAX)
+}
+
+impl Usable {
+    /// Lays `pieces` out on as few plates of this kind as it finds
+    /// ([module](self)). A piece may be turned a quarter turn about Z. The
+    /// pieces of a plate lie together in its middle.
+    pub fn pack(&self, pieces: &[Piece]) -> Packed {
+        let area = Area::of(self);
+        let mut left = Vec::new();
+        let mut order = Vec::new();
+        let sized: Vec<Sized> = pieces
+            .iter()
+            .enumerate()
+            .map(|(index, piece)| match self.sized(&area, piece) {
+                Some(piece) => {
+                    order.push(index);
+                    piece
+                }
+                None => {
+                    left.push(index);
+                    Sized {
+                        size: [0; 2],
+                        reach: 0,
+                        edge: 0,
+                        zone: 0,
+                    }
+                }
+            })
+            .collect();
+        if order.is_empty() {
+            return Packed {
+                plates: Vec::new(),
+                left,
+            };
+        }
+
+        let across = area.turned();
+        let turned: Vec<Sized> = sized.iter().map(|p| p.turned()).collect();
+        let long = |i: &usize| sized[*i].size[0].max(sized[*i].size[1]);
+        let short = |i: &usize| sized[*i].size[0].min(sized[*i].size[1]);
+        // The sort is stable, so equal pieces keep the order they came in.
+        let by = |key: &dyn Fn(&usize) -> (Units, Units)| {
+            let mut order = order.clone();
+            order.sort_by_key(|i| std::cmp::Reverse(key(i)));
+            order
+        };
+        let orders = [
+            by(&|i| (long(i), short(i))),
+            by(&|i| (short(i), long(i))),
+            by(&|i| (long(i) * short(i), long(i))),
+            by(&|i| (long(i) + short(i), long(i))),
+        ];
+
+        let mut best: Option<(Try, bool)> = None;
+        let mut take = |found: Try, across: bool| {
+            let better = best
+                .as_ref()
+                .is_none_or(|(best, _)| found.score < best.score);
+            if better {
+                best = Some((found, across));
+            }
+        };
+        for order in &orders {
+            take(lay(&area, &sized, order), false);
+            take(lay(&across, &turned, order), true);
+        }
+        let fewest = at_least(&area, &sized, &order);
+        for (area, pieces, is_across) in [(&area, &sized, false), (&across, &turned, true)] {
+            let mut order = orders[0].clone();
+            for _ in 0..RETRIES {
+                let found = lay(area, pieces, &order);
+                if found.plates.len() <= fewest {
+                    take(found, is_across);
+                    break;
+                }
+                // Whatever needed the last plate goes down first next time.
+                let last: Vec<usize> = found
+                    .plates
+                    .last()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| p.piece)
+                    .collect();
+                order.retain(|i| !last.contains(i));
+                order.splice(0..0, last);
+                take(found, is_across);
+            }
+        }
+
+        let plates = best.map_or_else(Vec::new, |(best, is_across)| {
+            best.plates
+                .into_iter()
+                .map(|mut puts| {
+                    if is_across {
+                        for put in &mut puts {
+                            put.rect.at.reverse();
+                            put.rect.size.reverse();
+                        }
+                    }
+                    area.centre(&mut puts);
+                    puts.sort_by_key(|put| put.piece);
+                    puts.iter()
+                        .map(|put| Spot {
+                            piece: put.piece,
+                            center_mm: middle(put.rect),
+                            turned: put.turned,
+                        })
+                        .collect()
+                })
+                .collect()
+        });
+        Packed { plates, left }
+    }
+
+    /// The free place nearest `wish_mm` for `piece`, as it lies, on a plate
+    /// that holds `others`: the middle of its box. `None` when the plate has
+    /// no room for it.
+    pub fn nearest_free(
+        &self,
+        piece: &Piece,
+        others: &[Lying],
+        wish_mm: [f64; 2],
+    ) -> Option<[f64; 2]> {
+        let area = Area::of(self);
+        let others = puts(others);
+        let wish = |piece: &Sized| {
+            [0, 1].map(|i| {
+                let low = wish_mm[i] - mm(piece.size[i]) / 2.0;
+                (low.clamp(-LONGEST_MM, LONGEST_MM) * UNITS_PER_MM).round() as Units
+            })
+        };
+        let mut piece = as_sized(piece)?;
+        for (edge, zone) in margins(&piece) {
+            (piece.edge, piece.zone) = (edge, zone);
+            if let Some(at) = area.nearest(&piece, &others, wish(&piece)) {
+                return Some(middle(Rect {
+                    at,
+                    size: piece.size,
+                }));
+            }
+        }
+        None
+    }
+
+    /// What is wrong with the way `piece` lies on a plate that holds
+    /// `others`, the worst first. Empty when it lies there as a slicer would
+    /// put it.
+    pub fn in_the_way(&self, piece: &Lying, others: &[Lying]) -> Vec<InTheWay> {
+        let area = Area::of(self);
+        let mut found = Vec::new();
+        let own = puts(std::slice::from_ref(piece));
+        let Some(own) = own.first() else {
+            return vec![InTheWay::Plate];
+        };
+        let outside = [0, 1]
+            .iter()
+            .any(|&i| own.rect.at[i] < area.low[i] || own.rect.end(i) > area.high[i]);
+        if outside || area.zones.iter().any(|zone| meet(zone, &own.rect, HAIR)) {
+            found.push(InTheWay::Plate);
+        }
+        let others: Vec<(usize, Put)> = others
+            .iter()
+            .enumerate()
+            .filter_map(|(i, other)| Some((i, *puts(std::slice::from_ref(other)).first()?)))
+            .collect();
+        for (i, other) in &others {
+            if meet(&other.rect, &own.rect, 0) {
+                found.push(InTheWay::Piece(*i));
+            }
+        }
+        for (i, other) in &others {
+            let apart = gap(own.reach, other.reach) - down(PLAY_MM);
+            if meet(&other.rect, &own.rect, apart) && !meet(&other.rect, &own.rect, 0) {
+                found.push(InTheWay::TooNear(*i));
+            }
+        }
+        found
+    }
+
+    /// `piece` with the distance to the plate's edge and zones it can keep.
+    /// `None` when it fits the plate neither way round.
+    fn sized(&self, area: &Area, piece: &Piece) -> Option<Sized> {
+        let mut piece = as_sized(piece)?;
+        for (edge, zone) in margins(&piece) {
+            (piece.edge, piece.zone) = (edge, zone);
+            if area.add(0, &piece, &[]).is_some() {
+                return Some(piece);
+            }
+        }
+        None
+    }
+}
+
+/// Whether two boxes are nearer than `apart` to each other along both axes.
+fn meet(a: &Rect, b: &Rect, apart: Units) -> bool {
+    [0, 1]
+        .iter()
+        .all(|&i| a.at[i] < b.end(i) + apart && b.at[i] < a.end(i) + apart)
+}
+
+/// What a piece keeps to the plate's edge and to a zone, the best first: room
+/// for its supports, then none for them, then as near as a slicer takes it.
+fn margins(piece: &Sized) -> [(Units, Units); 3] {
+    [(piece.edge, piece.zone), (0, up(ZONE_APART_MM)), (0, HAIR)]
+}
+
+fn as_sized(piece: &Piece) -> Option<Sized> {
+    let ok = piece.size_mm.iter().all(|s| s.is_finite() && *s >= 0.0);
+    let reach = reach(piece.supports);
+    ok.then(|| Sized {
+        size: piece.size_mm.map(up),
+        reach,
+        edge: if piece.supports { reach } else { 0 },
+        zone: if piece.supports {
+            reach
+        } else {
+            up(ZONE_APART_MM)
+        },
+    })
+}
+
+fn puts(lying: &[Lying]) -> Vec<Put> {
+    lying
+        .iter()
+        .enumerate()
+        .filter_map(|(index, lying)| {
+            let piece = as_sized(&lying.piece)?;
+            if !lying.center_mm.iter().all(|c| c.is_finite()) {
+                return None;
+            }
+            let at = [0, 1].map(|i| {
+                let low = lying.center_mm[i] - mm(piece.size[i]) / 2.0;
+                (low.clamp(-LONGEST_MM, LONGEST_MM) * UNITS_PER_MM).round() as Units
+            });
+            Some(Put {
+                piece: index,
+                turned: false,
+                rect: Rect {
+                    at,
+                    size: piece.size,
+                },
+                reach: piece.reach,
+                edge: piece.edge,
+                zone: piece.zone,
+            })
+        })
+        .collect()
+}
+
+/// The middle of a box, in mm. A thousandth holds it exactly.
+fn middle(rect: Rect) -> [f64; 2] {
+    [0, 1].map(|i| ((2 * rect.at[i] + rect.size[i]) * 5) as f64 / 1000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::{ExclusionZone, PrinterProfile};
+
+    fn p1s() -> Usable {
+        let text = include_str!("../data/printers/bambu-lab-p1s.toml");
+        PrinterProfile::parse("bambu-lab-p1s.toml", text)
+            .unwrap()
+            .usable
+    }
+
+    fn plain(x: f64, y: f64) -> Piece {
+        Piece {
+            size_mm: [x, y],
+            supports: false,
+        }
+    }
+
+    fn supported(x: f64, y: f64) -> Piece {
+        Piece {
+            supports: true,
+            ..plain(x, y)
+        }
+    }
+
+    /// The pieces of a plate as they lie.
+    fn lying(pieces: &[Piece], plate: &[Spot]) -> Vec<Lying> {
+        plate
+            .iter()
+            .map(|spot| {
+                let mut piece = pieces[spot.piece];
+                if spot.turned {
+                    piece.size_mm.reverse();
+                }
+                Lying {
+                    piece,
+                    center_mm: spot.center_mm,
+                }
+            })
+            .collect()
+    }
+
+    /// Checks every rule of a layout from its numbers alone, apart from the
+    /// packer's own arithmetic.
+    fn assert_sound(usable: &Usable, pieces: &[Piece], packed: &Packed) {
+        let mut seen: Vec<usize> = packed.left.clone();
+        for plate in &packed.plates {
+            assert!(!plate.is_empty(), "an empty plate");
+            seen.extend(plate.iter().map(|s| s.piece));
+            let boxes: Vec<([f64; 4], bool)> = lying(pieces, plate)
+                .iter()
+                .map(|l| {
+                    let half = l.piece.size_mm.map(|s| s / 2.0);
+                    let [x, y] = l.center_mm;
+                    (
+                        [x - half[0], y - half[1], x + half[0], y + half[1]],
+                        l.piece.supports,
+                    )
+                })
+                .collect();
+            let margin = usable.edge_margin_mm - 1e-6;
+            for (i, (a, supports)) in boxes.iter().enumerate() {
+                assert!(a[0] >= margin && a[1] >= margin, "{a:?}");
+                assert!(a[2] <= usable.x_mm - margin && a[3] <= usable.y_mm - margin);
+                for zone in &usable.exclusion_zones {
+                    let apart = (a[0] - zone.x_max_mm)
+                        .max(zone.x_min_mm - a[2])
+                        .max(a[1] - zone.y_max_mm)
+                        .max(zone.y_min_mm - a[3]);
+                    assert!(apart >= ZONE_APART_MM - 1e-6, "{a:?} by {}", zone.name);
+                }
+                for (b, other) in &boxes[..i] {
+                    let keep = |s: bool| if s { SUPPORT_REACH_MM } else { APART_MM / 2.0 };
+                    let apart = (a[0] - b[2])
+                        .max(b[0] - a[2])
+                        .max(a[1] - b[3])
+                        .max(b[1] - a[3]);
+                    assert!(apart >= keep(*supports) + keep(*other) - 1e-6, "{apart}");
+                }
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, (0..pieces.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn one_piece_lies_where_its_own_file_puts_it() {
+        let usable = p1s();
+        for (x, y) in [(40.0, 20.0), (256.0, 195.0), (150.0, 230.0), (12.345, 7.0)] {
+            let packed = usable.pack(&[plain(x, y)]);
+            let spot = packed.plates[0][0];
+            let alone = usable.spot_on_plate(x, y).unwrap();
+            for i in [0, 1] {
+                assert!(
+                    (spot.center_mm[i] - alone[i]).abs() < 0.011,
+                    "{x} x {y}: {:?} and {alone:?}",
+                    spot.center_mm
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_keep_the_slicers_distance_and_lie_in_the_middle() {
+        let usable = p1s();
+        let pieces = [plain(60.0, 40.0); 4];
+        let packed = usable.pack(&pieces);
+        assert_sound(&usable, &pieces, &packed);
+        assert_eq!(packed.plates.len(), 1);
+        let plate = lying(&pieces, &packed.plates[0]);
+        for i in [0, 1] {
+            let low = plate
+                .iter()
+                .map(|l| l.center_mm[i] - l.piece.size_mm[i] / 2.0)
+                .fold(f64::MAX, f64::min);
+            let high = plate
+                .iter()
+                .map(|l| l.center_mm[i] + l.piece.size_mm[i] / 2.0)
+                .fold(f64::MIN, f64::max);
+            assert!(((low + high) / 2.0 - 128.0).abs() < 0.02, "{low} to {high}");
+        }
+        // Exactly 6 mm between neighbours, not more.
+        let gaps = plate.iter().flat_map(|a| plate.iter().map(move |b| (a, b)));
+        assert!(gaps.into_iter().any(|(a, b)| {
+            let apart = (a.center_mm[0] - b.center_mm[0]).abs()
+                - (a.piece.size_mm[0] + b.piece.size_mm[0]) / 2.0;
+            (apart - APART_MM).abs() < 1e-6
+        }));
+    }
+
+    #[test]
+    fn a_piece_with_supports_keeps_its_reach_free() {
+        let usable = p1s();
+        let pieces = [
+            supported(50.0, 50.0),
+            supported(50.0, 50.0),
+            plain(50.0, 50.0),
+        ];
+        let packed = usable.pack(&pieces);
+        assert_sound(&usable, &pieces, &packed);
+        assert_eq!(packed.plates.len(), 1);
+        // From the edge too, but not when it would not fit the plate then.
+        let wide = usable.pack(&[supported(250.0, 200.0)]);
+        assert_eq!((wide.plates.len(), wide.left.len()), (1, 0));
+        let corner = usable
+            .nearest_free(&supported(20.0, 20.0), &[], [0.0, 256.0])
+            .unwrap();
+        assert_eq!(corner, [22.0, 234.0]);
+    }
+
+    #[test]
+    fn a_piece_stays_off_the_zones_as_far_as_it_can() {
+        let usable = p1s();
+        // Behind the cutter's corner, which is 18 mm wide and 28 mm deep.
+        let front = usable.nearest_free(&plain(180.0, 50.0), &[], [0.0, 0.0]);
+        assert_eq!(front, Some([90.0, 54.0]));
+        // One that is 237.5 mm wide and as deep as the plate leaves less.
+        let packed = usable.pack(&[plain(237.5, 256.0)]);
+        assert_eq!(packed.plates[0][0].center_mm, [136.76, 128.0]);
+        // One that has to touch the corner is refused by the slicer.
+        assert_eq!(usable.pack(&[plain(238.0, 256.0)]).left, [0]);
+    }
+
+    #[test]
+    fn as_few_plates_as_the_pieces_need() {
+        let usable = p1s();
+        // Four squares of 125 mm fill a plate: 125 + 6 + 125 is its length.
+        // The cutter's corner takes the place of one.
+        let squares = vec![plain(125.0, 125.0); 7];
+        let packed = usable.pack(&squares);
+        assert_sound(&usable, &squares, &packed);
+        assert_eq!(packed.plates.len(), 3);
+
+        let mut open = usable.clone();
+        open.exclusion_zones.clear();
+        let squares = vec![plain(125.0, 125.0); 8];
+        let packed = open.pack(&squares);
+        assert_sound(&open, &squares, &packed);
+        assert_eq!(packed.plates.len(), 2);
+
+        // Long pieces lie beside each other, turned where that helps.
+        let long = vec![plain(250.0, 28.0), plain(28.0, 250.0), plain(250.0, 28.0)];
+        let packed = open.pack(&long);
+        assert_sound(&open, &long, &packed);
+        assert_eq!(packed.plates.len(), 1);
+        assert!(packed.plates[0].iter().any(|s| s.turned));
+    }
+
+    #[test]
+    fn a_piece_too_long_for_the_plate_is_left() {
+        let usable = p1s();
+        let pieces = [
+            plain(257.0, 10.0),
+            plain(30.0, 30.0),
+            plain(256.0, 256.0),
+            plain(f64::NAN, 3.0),
+        ];
+        let packed = usable.pack(&pieces);
+        assert_sound(&usable, &pieces[..], &packed);
+        // The whole plate is no place either: the cutter's corner is in it.
+        assert_eq!(packed.left, [0, 2, 3]);
+        assert_eq!(usable.pack(&[]), Packed::default());
+        // The kernel's rounding is no reason.
+        assert!(usable.pack(&[plain(256.0 + 1e-9, 100.0)]).left.is_empty());
+    }
+
+    /// Sizes that look drawn by chance and are the same in every run.
+    fn sizes(count: usize, seed: u64) -> Vec<Piece> {
+        let mut state = seed;
+        let mut next = |from: f64, to: f64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            from + (to - from) * ((state >> 33) as f64 / (1u64 << 31) as f64)
+        };
+        (0..count)
+            .map(|_| Piece {
+                size_mm: [next(5.0, 130.0), next(5.0, 90.0)],
+                supports: next(0.0, 1.0) > 0.8,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn many_pieces_are_laid_out_soundly_and_the_same_every_time() {
+        let mut usable = p1s();
+        usable.edge_margin_mm = 2.5;
+        // A second zone, in the middle of the back edge.
+        usable.exclusion_zones.push(ExclusionZone {
+            name: "clip".into(),
+            x_min_mm: 110.0,
+            y_min_mm: 246.0,
+            x_max_mm: 146.0,
+            y_max_mm: 256.0,
+            cite: Vec::new(),
+        });
+        for seed in 1..=12 {
+            let pieces = sizes(30, seed);
+            let packed = usable.pack(&pieces);
+            assert_sound(&usable, &pieces, &packed);
+            assert_eq!(packed, usable.pack(&pieces));
+            assert!(packed.left.is_empty());
+            assert!(packed.plates.len() <= 4, "{}", packed.plates.len());
+            // Nothing the packer laid down is in its own way.
+            for plate in &packed.plates {
+                let plate = lying(&pieces, plate);
+                for (i, piece) in plate.iter().enumerate() {
+                    let mut others = plate.clone();
+                    others.remove(i);
+                    assert_eq!(usable.in_the_way(piece, &others), []);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dropped_piece_comes_to_lie_at_the_nearest_free_place() {
+        let usable = p1s();
+        let there = [Lying {
+            piece: plain(40.0, 40.0),
+            center_mm: [128.0, 128.0],
+        }];
+        let small = plain(20.0, 20.0);
+        let at = |wish| usable.nearest_free(&small, &there, wish).unwrap();
+        // Free where it was dropped.
+        assert_eq!(at([60.0, 60.0]), [60.0, 60.0]);
+        // Dropped on the other: beside it, 20 + 6 + 10 mm from its middle.
+        assert_eq!(at([140.0, 130.0]), [164.0, 130.0]);
+        assert_eq!(at([128.0, 100.0]), [128.0, 92.0]);
+        // Dropped beside the plate, or into the cutter's corner.
+        assert_eq!(at([400.0, -20.0]), [246.0, 10.0]);
+        assert_eq!(at([12.0, 30.0]), [12.0, 39.0]);
+        // A full plate has no place.
+        let full = [Lying {
+            piece: plain(230.0, 230.0),
+            center_mm: [140.0, 140.0],
+        }];
+        assert_eq!(usable.nearest_free(&small, &full, [10.0, 10.0]), None);
+        assert_eq!(
+            usable.nearest_free(&plain(300.0, 5.0), &[], [10.0, 10.0]),
+            None
+        );
+    }
+
+    #[test]
+    fn what_is_in_a_pieces_way_is_named_the_worst_first() {
+        let usable = p1s();
+        let at = |x: f64, y: f64| Lying {
+            piece: plain(20.0, 20.0),
+            center_mm: [x, y],
+        };
+        let others = [at(100.0, 100.0), at(125.0, 100.0), at(200.0, 200.0)];
+        let found = |x, y| usable.in_the_way(&at(x, y), &others);
+        assert_eq!(found(60.0, 60.0), []);
+        assert_eq!(found(10.0, 10.0), [InTheWay::Plate]);
+        assert_eq!(found(250.0, 100.0), [InTheWay::Plate]);
+        // OrcaSlicer refuses a part that touches the cutter's corner, 18 mm
+        // wide, and takes one that lies a hair beside it.
+        assert_eq!(found(28.0, 10.0), [InTheWay::Plate]);
+        assert_eq!(found(28.01, 10.0), []);
+        assert_eq!(
+            found(100.0, 110.0),
+            [InTheWay::Piece(0), InTheWay::TooNear(1)]
+        );
+        // A part that grew by a hair is not worth a word.
+        assert_eq!(found(74.2, 100.0), []);
+        assert_eq!(found(75.0, 100.0), [InTheWay::TooNear(0)]);
+        assert_eq!(found(f64::NAN, 100.0), [InTheWay::Plate]);
+    }
+}

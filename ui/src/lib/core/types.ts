@@ -355,6 +355,8 @@ export interface PrintView {
   /** When the user recorded it, in UTC as the core stamped it. */
   at: string;
   result: 'ok' | 'failed';
+  /** How many pieces of the part it was, where the user said so (F-511). */
+  pieces: number | null;
   note: string | null;
   /** The target's name in `targets.lock` when it was recorded. */
   target: string;
@@ -437,10 +439,19 @@ export interface Touched {
   features: string[];
 }
 
-/** What an entry of the timeline is: a step of the undo history, the user's word on a print, or a file that was written. */
+/** What came of a part on a build plate that was printed (F-511). */
+export interface PlatePrint {
+  part: string;
+  result: 'ok' | 'failed';
+  pieces: number;
+  version: string;
+}
+
+/** What an entry of the timeline is: a step of the undo history, the user's word on a print or a whole plate, or a file that was written. */
 export type HistoryWhat =
   | { kind: 'change' }
-  | { kind: 'print'; result: 'ok' | 'failed'; note: string | null; version: string }
+  | { kind: 'print'; result: 'ok' | 'failed'; note: string | null; version: string; pieces: number | null }
+  | { kind: 'plate'; plate: number; prints: PlatePrint[]; note: string | null }
   | {
       kind: 'export';
       tool: string;
@@ -568,6 +579,8 @@ export interface Slices {
   collisions: CollisionsView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
   plates: OnPlate[];
+  /** Several parts on one plate: the project's build plates, and what is to be laid out on them (F-511). */
+  build_plates: BuildPlatesView;
   /** The parts' sizes and masses, and what they are together (F-600). */
   analysis: Analysis;
   /** What to print and what to buy, with the user's prices (F-706, F-409). */
@@ -1580,6 +1593,17 @@ export interface SlicingView {
   prices: Record<string, number>;
   /** The parts that are sliced. None without a slicer, and none that is made for nothing or does not rebuild. */
   parts: PartSlicing[];
+  /** The build plates that are sliced (F-511). One that cannot be printed as it is is not among them. */
+  plates: PlateSlicing[];
+}
+
+/** What a slicer says of a build plate, as {@link PartSlicing} of a part. */
+export interface PlateSlicing {
+  plate: number;
+  /** It is sliced with support, since a part on it needs some. */
+  supports: boolean;
+  sliced: SlicedPart | null;
+  not_sliced: NotSliced | null;
 }
 
 /** What a slicer says of one part. While neither `sliced` nor `not_sliced` is there, the part waits for it. */
@@ -1774,6 +1798,61 @@ export interface PlateArea {
   edge_margin_mm: number;
   /** What must stay free, such as the corner of a filament cutter: a rectangle by two corners. */
   zones: { name: string; min_mm: [number, number]; max_mm: [number, number] }[];
+}
+
+/** The project's build plates (F-511): the core's build_plates slice. */
+export interface BuildPlatesView {
+  /** By number. */
+  plates: BuildPlateView[];
+  /** How many pieces of each part there are to print, in the model's order. A part that is made for nothing has none. */
+  parts: PartPieces[];
+  /** What `arrange_plates` is to lay out: the parts that are ready, without what is printed or on a locked plate. */
+  to_arrange: { part: string; count: number }[];
+}
+
+/** One build plate. Everything on it is made for one printer and material. */
+export interface BuildPlateView {
+  number: number;
+  /** It stays as it is: nothing goes on it or off it, and arranging leaves it alone. */
+  locked: boolean;
+  target: TargetView;
+  plate: PlateArea;
+  pieces: PieceView[];
+  /** A piece needs support, so the plate prints with it. `null` while the print checks of a part on it wait. */
+  supports: boolean | null;
+  /** It can be printed as it is. `null` while a part on it rebuilds. */
+  printable: boolean | null;
+  /** Its file for the slicer is written, as the plate is now. */
+  prepared: boolean;
+}
+
+/** Names a piece on a plate: `copy` tells those of one part apart, from 1. */
+export interface PieceId {
+  part: string;
+  copy: number;
+}
+
+export interface PieceView extends PieceId {
+  /** The middle of its box, from the plate's front-left corner. */
+  at_mm: [number, number];
+  /** Its box as it lies there, or `null` for a part that does not rebuild or has no body. */
+  size_mm: [number, number] | null;
+  /** 0, 90, 180 or 270, counter-clockwise from above. */
+  turn_deg: number;
+  /** Where the part's own mesh lies, as {@link OnPlate.pose}. */
+  pose: Pose | null;
+  /** What keeps it from lying there: past the plate's edge, in another piece, or nearer to one than a slicer puts them, which prints all the same. */
+  in_the_way: { what: 'plate' | 'piece' | 'too_near'; piece: PieceId | null }[];
+}
+
+/** How many pieces of a part there are to print. */
+export interface PartPieces {
+  part: string;
+  /** One for each place the part stands at in the project. */
+  needed: number;
+  /** How many of them came out of the printer, as the part is now. */
+  printed: number;
+  on_plates: number;
 }
 
 /** An element a waiting change adds, removes, alters or moves (F-205). */
@@ -2871,7 +2950,8 @@ export type Why =
   | { kind: 'loop'; names: string[] }
   | { kind: 'not_a_choice'; choices: string[] }
   | { kind: 'bad_arguments'; function: string }
-  | { kind: 'not_readable' | 'mixed_units' | 'no_number' };
+  | { kind: 'plate_full' | 'plate_locked'; plate: number }
+  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'fits_no_plate' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
 export interface EditResult {

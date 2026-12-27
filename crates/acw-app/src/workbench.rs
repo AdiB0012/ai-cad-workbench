@@ -25,6 +25,7 @@ use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::analysis::{Analysis, Built};
 use crate::assembly::{ElementView, PlaceView, Stood};
+use crate::build_plates::BuildPlatesView;
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
 use crate::checks::{ChecksState, Of};
@@ -52,7 +53,7 @@ use crate::refusal::Refusal;
 use crate::resolution::ResolutionView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
-use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView};
+use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView, Subject};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
@@ -70,7 +71,7 @@ use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
-use acw_tools::geometry::{Aside, Question};
+use acw_tools::geometry::{Aside, PlateNow, Question};
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
@@ -101,6 +102,9 @@ pub struct Slices {
     /// How each part with a target lies on that target's plate, in the
     /// model's order (F-506, F-801).
     pub plates: Vec<OnPlate>,
+    /// The project's build plates, with what lies on each and what is still
+    /// to be laid out (F-511).
+    pub build_plates: BuildPlatesView,
     /// The size and mass of each part, their sum and their common centre of
     /// mass, for Analyze mode (F-600).
     pub analysis: Analysis,
@@ -872,6 +876,8 @@ pub struct Workbench {
     missing: BTreeSet<String>,
     /// What the parts take to print (F-510).
     slicing: Slicing,
+    /// The build plates as their parts are now (F-511).
+    laid_out: Vec<PlateNow>,
     /// What the last change of target did to the open project's parts
     /// (F-805).
     target_changes: TargetChanges,
@@ -1059,6 +1065,7 @@ impl Workbench {
             ghost_stood: Vec::new(),
             ghost_checks: Vec::new(),
             slicing: Slicing::default(),
+            laid_out: Vec::new(),
             failed: None,
             remade: BTreeSet::new(),
             checks: Vec::new(),
@@ -3806,6 +3813,7 @@ impl Workbench {
         slices.slicing = SlicingView::new(
             &self.settings.printing,
             self.slicing.parts(Of::Saved).to_vec(),
+            self.slicing.plates().to_vec(),
         );
         slices.shopping = slices.shopping.timed(&self.slicing.times());
         slices.last_run = self.last_run.clone();
@@ -3836,6 +3844,21 @@ impl Workbench {
                 let mut users = acw_tools::parameter::all_users(state);
                 let parts = self.part_views(state, &evaluation, &exports);
                 let built = self.built();
+                let build_plates = crate::build_plates::view(
+                    state,
+                    &evaluation,
+                    &self.laid_out,
+                    &parts,
+                    |part| {
+                        self.view
+                            .iter()
+                            .find(|v| v.mesh.part == part)?
+                            .lying
+                            .as_ref()
+                    },
+                    |part| self.geometry_of(part) == life::Geometry::Building,
+                    &exports,
+                );
                 Slices {
                     project: Some(ProjectInfo {
                         name: open.session.project().manifest.name.clone(),
@@ -3866,6 +3889,7 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
+                    build_plates,
                     analysis: crate::analysis::of(state, &built, &self.stood),
                     shopping: crate::analysis::shopping(state, &built),
                     history: {
@@ -3920,6 +3944,7 @@ impl Workbench {
     ) -> Vec<PartView> {
         let mut weigher = crate::preview::Weigher::new(state);
         let mut names = display::of_parts(state);
+        let on_prepared = crate::build_plates::prepared(&self.laid_out, exports);
         state
             .part_ids()
             .zip(crate::target::of_parts(state))
@@ -3937,6 +3962,7 @@ impl Workbench {
                         self.geometry_of(id),
                         self.checks.iter().find(|c| c.part == id),
                         exports,
+                        on_prepared.contains(&id),
                     ),
                     aliases: aliases_of(state.part(id)),
                     features: sized(
@@ -4062,6 +4088,7 @@ impl Workbench {
         self.update_view(None);
         self.update_checks(None);
         self.ask_whose_decisions();
+        self.update_plates();
         self.update_slicing();
         // A selection lasts while the model has its names (F-106).
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
@@ -4306,8 +4333,21 @@ impl Workbench {
             .follow(Of::Staged, &self.ghost_checks, printing, |part| {
                 path.staged_to_slice(part)
             });
+        self.slicing
+            .follow_plates(&self.laid_out, printing, |plate| path.plate_to_slice(plate));
         let selected: Vec<String> = self.selection.iter().map(|s| s.part.clone()).collect();
         self.slicing.sort(&selected);
+    }
+
+    /// Bring the build plates up to the committed model: how large each
+    /// piece on them is now, and what is in its way (F-511). It comes after
+    /// [`Workbench::update_checks`], which says whether a part needs
+    /// support.
+    fn update_plates(&mut self) {
+        self.laid_out = match &mut self.phase {
+            Phase::Open(open) => open.path.plates_now(),
+            Phase::Closed | Phase::Recovering(_) => Vec::new(),
+        };
     }
 
     /// Whether a part's file is there for the slicer (F-510).
@@ -4469,13 +4509,14 @@ impl Workbench {
 
     /// The next file for a slicer that the second worker is to write.
     fn next_slicer_file(&mut self) -> NextCheck {
-        let (Phase::Open(open), Some((of, part))) = (&mut self.phase, self.slicing.wants_file())
+        let (Phase::Open(open), Some((of, subject))) = (&mut self.phase, self.slicing.wants_file())
         else {
             return NextCheck::Nothing;
         };
-        let question = match of {
-            Of::Saved => open.path.slicer_file_question(part),
-            Of::Staged => open.path.staged_slicer_file_question(part),
+        let question = match (subject, of) {
+            (Subject::Part(part), Of::Saved) => open.path.slicer_file_question(part),
+            (Subject::Part(part), Of::Staged) => open.path.staged_slicer_file_question(part),
+            (Subject::Plate(number), _) => open.path.plate_file_question(*number),
         };
         match (open.path.aside(), question) {
             (Some(aside), Some(question)) => NextCheck::Ask(aside, Box::new(question)),
@@ -5240,9 +5281,10 @@ mod tests {
         exports: Option<Arc<Exports>>,
     }
 
-    /// A second worker that writes a part's file for a slicer: one byte for
-    /// each tenth of a millimetre of the plate's thickness. It counts them,
-    /// and answers `fails` instead, if there is one.
+    /// A second worker that writes the file of a part or of a build plate
+    /// for a slicer: one byte for each tenth of a millimetre of each piece's
+    /// thickness. It counts them, and answers `fails` instead, if there is
+    /// one.
     #[derive(Default)]
     struct Exports {
         root: std::sync::Mutex<PathBuf>,
@@ -5256,16 +5298,25 @@ mod tests {
             question: &Question,
             _needed: &dyn Fn() -> bool,
         ) -> Option<Result<Value, ToolError>> {
-            assert_eq!(question.method(), acw_tools::geometry::Method::Export);
+            use acw_tools::geometry::Method;
             *self.written.lock().unwrap() += 1;
             if let Some(err) = self.fails.lock().unwrap().clone() {
                 return Some(Err(err));
             }
             let call = question.call();
-            let t = call["features"][1]["distance_mm"].as_f64().unwrap();
+            let height = |part: &Value| part["features"][1]["distance_mm"].as_f64().unwrap();
+            let (name, t) = match question.method() {
+                Method::Export => (question.part().to_string(), height(call)),
+                Method::ExportPlate => {
+                    let parts = call["parts"].as_array().unwrap().iter();
+                    let pieces = |part: &Value| part["pieces"].as_array().unwrap().len() as f64;
+                    ("plate".into(), parts.map(|p| pieces(p) * height(p)).sum())
+                }
+                other => panic!("it is asked for {other:?}"),
+            };
             let folder = acw_store::layout::export_cache_dir(&self.root.lock().unwrap());
             fs::create_dir_all(&folder).unwrap();
-            let name = format!("{}-{t}.3mf", question.part());
+            let name = format!("{name}-{t}.3mf");
             fs::write(folder.join(&name), vec![b'x'; (t * 10.0) as usize]).unwrap();
             Some(Ok(serde_json::json!({ "file": name })))
         }
@@ -5384,6 +5435,26 @@ mod tests {
                 "orientations": [way(1.0, "+Z", "body.start", ledge),
                     way(-1.0, "-Z", "body.end", 0.0)] }),
             )
+        }
+
+        /// The file of a build plate, by the name the worker's gets.
+        fn export_plate(
+            &mut self,
+            request: &Value,
+            label: &acw_tools::geometry::FileLabel,
+        ) -> Result<acw_tools::tools::export::Exported, ToolError> {
+            assert!(!request["parts"].as_array().unwrap().is_empty());
+            let exports = self.root.clone().unwrap().join("exports");
+            fs::create_dir_all(&exports).unwrap();
+            let file = format!("{}-{}-print.3mf", label.name, label.version);
+            fs::write(exports.join(&file), b"3mf").unwrap();
+            Ok(acw_tools::tools::export::Exported {
+                file: format!("exports/{file}"),
+                version: label.version.clone(),
+                bytes: 3,
+                triangles: None,
+                volume_mm3: None,
+            })
         }
 
         /// Two plates that stand square to each other share 400 mm² of
@@ -6300,7 +6371,8 @@ mod tests {
         assert_eq!(lifecycle_of(&wb, "plate"), modeled);
         assert!(wb.build_checks());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["checks", "parts"]);
+        // A part that passed is there to be laid out on a build plate.
+        assert_eq!(keys(&patch), ["build_plates", "checks", "parts"]);
         run_checks(&mut wb);
         let checked = Lifecycle {
             status: Status::Checked,
@@ -7861,7 +7933,10 @@ mod tests {
             assert!(wb.still_slices(&order));
             wb.sliced(&order, Some(with(&order)));
             assert!(!order.file.exists(), "the part's file stays behind");
-            sliced.push(order.part);
+            sliced.push(match order.subject {
+                Subject::Part(part) => part,
+                Subject::Plate(number) => format!("plate {number}"),
+            });
             wb.publish();
         }
         assert!(!wb.slicing_ready());
@@ -7962,6 +8037,161 @@ mod tests {
         let big = now(&wb)[0].not_sliced.clone().unwrap();
         assert_eq!((big.code, big.slicer), ("too_big", None));
         assert_eq!(*exports.written.lock().unwrap(), 2);
+    }
+
+    /// F-511: a part that is needed twice is laid out twice once its checks
+    /// passed. The plate shows what it takes to print, its file makes the
+    /// part Print-ready, and a print of it is recorded with what failed.
+    /// Everything on the plate is one undo step.
+    #[test]
+    fn a_build_plate_is_laid_out_sliced_exported_and_recorded() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let (geometry, exports) = exporting();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        placed(&mut wb);
+        let second = json!({ "part": "plate", "place": "second", "on": { "skeleton": "deck" },
+                             "anchor": { "face": "body.start" }, "offset_mm": [60, 0, 0] });
+        assert!(clicked(&mut wb, "place_part", &second).ok);
+        let laid = |wb: &Workbench| wb.snapshot().slices.build_plates;
+        let count = |wb: &Workbench| {
+            let parts = laid(wb).parts;
+            assert_eq!(parts.len(), 1);
+            (parts[0].needed, parts[0].printed, parts[0].on_plates)
+        };
+        assert_eq!(count(&wb), (2, 0, 0));
+        // It is ready once its checks passed.
+        assert_eq!(laid(&wb).to_arrange, []);
+        run_checks(&mut wb);
+        let arrange = |wb: &mut Workbench| {
+            let pieces = serde_json::to_value(laid(wb).to_arrange).unwrap();
+            let done = clicked(wb, "arrange_plates", &json!({ "pieces": pieces }));
+            assert!(done.ok, "{:?}", done.error);
+            pieces
+        };
+        assert_eq!(arrange(&mut wb), json!([{ "part": "plate", "count": 2 }]));
+        assert_eq!(count(&wb), (2, 0, 2));
+
+        let plates = laid(&wb).plates;
+        assert_eq!(plates.len(), 1);
+        let plate = &plates[0];
+        assert_eq!((plate.number, plate.locked), (1, false));
+        assert_eq!((plate.printable, plate.supports), (Some(true), Some(false)));
+        assert!(!plate.prepared);
+        assert_eq!(plate.target.material.id, "pla");
+        assert_eq!(plate.plate.size_mm, [256.0, 256.0]);
+        let across: Vec<f64> = plate.pieces.iter().map(|p| p.at_mm[0]).collect();
+        let along: Vec<f64> = plate.pieces.iter().map(|p| p.at_mm[1]).collect();
+        let apart = (across[0] - across[1])
+            .abs()
+            .max((along[0] - along[1]).abs());
+        assert!(apart >= 20.0 + acw_print::packing::APART_MM, "{plates:?}");
+        for piece in &plate.pieces {
+            assert_eq!(piece.size_mm, Some([20.0, 20.0]));
+            assert_eq!(piece.in_the_way, []);
+            // The mesh stands where the piece does.
+            let (low, high) = piece
+                .pose
+                .unwrap()
+                .box_of([-10.0, -10.0, 0.0], [10.0, 10.0, 4.0]);
+            let middle = [0, 1].map(|axis| (low[axis] + high[axis]) / 2.0);
+            assert_eq!((middle, low[2]), (piece.at_mm, 0.0));
+        }
+
+        // The slicer works out the part alone, and the plate as a whole.
+        assert_eq!(slice_all(&mut wb), ["plate 1", "plate"]);
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        let slicing = wb.snapshot().slices.slicing;
+        let sliced = slicing.plates[0].sliced.as_ref().unwrap();
+        assert_eq!((slicing.plates[0].plate, sliced.sliced.time_s), (1, 80));
+        assert_eq!(*exports.written.lock().unwrap(), 2);
+
+        // Its file makes the part Print-ready, until a piece is moved.
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+        let answer = wb
+            .export("export_plate", &json!({ "plate": 1 }), "Export", true, AT)
+            .unwrap();
+        assert!(answer.ok, "{:?}", answer.error);
+        wb.publish();
+        assert!(laid(&wb).plates[0].prepared);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::PrintReady);
+        let there =
+            json!({ "place": { "part": "plate", "copy": 2, "plate": 1, "at_mm": [200, 200] } });
+        assert!(clicked(&mut wb, "change_plates", &there).ok);
+        assert!(!laid(&wb).plates[0].prepared);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+        undo(&mut wb);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::PrintReady);
+
+        // One of the two came loose: it stays on the plate.
+        let print = json!({ "plate": 1, "failed": [{ "part": "plate", "copy": 2 }] });
+        assert!(clicked(&mut wb, "record_plate", &print).ok);
+        assert_eq!(count(&wb), (2, 1, 1));
+        assert_eq!(laid(&wb).plates[0].pieces[0].copy, 2);
+        assert_eq!(laid(&wb).to_arrange[0].count, 1);
+        assert_eq!(wb.snapshot().slices.parts[0].prints.len(), 2);
+        undo(&mut wb);
+        assert_eq!(count(&wb), (2, 0, 2));
+        assert_eq!(wb.snapshot().slices.parts[0].prints.len(), 0);
+
+        // Nothing is left to lay out once both are printed.
+        assert!(clicked(&mut wb, "record_plate", &json!({ "plate": 1 })).ok);
+        assert_eq!(count(&wb), (2, 2, 0));
+        assert_eq!((laid(&wb).plates, laid(&wb).to_arrange), (vec![], vec![]));
+    }
+
+    /// F-511: a plate on which two pieces run into each other says which,
+    /// and is neither sliced nor exported.
+    #[test]
+    fn a_build_plate_that_cannot_be_printed_says_why() {
+        use crate::build_plates::{InTheWay, Obstacle};
+        use acw_core::plates::PieceId;
+        let dir = TempDir::new().unwrap();
+        let (geometry, _) = exporting();
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        // The app puts no piece there: a part that grew does, or a project
+        // from elsewhere.
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        let piece =
+            |copy: u32, x: f64| json!({ "part": "plate", "copy": copy, "x_mm": x, "y_mm": 100 });
+        let pieces = [piece(1, 100.0), piece(2, 110.0), piece(3, 250.0)];
+        fs::write(
+            folder.join(acw_store::layout::PLATES),
+            json!({ "schema_version": 1, "plates": [{ "number": 1, "pieces": pieces }] })
+                .to_string(),
+        )
+        .unwrap();
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        let waits = &wb.snapshot().slices.build_plates.plates[0];
+        assert_eq!((waits.printable, waits.pieces[0].pose), (None, None));
+        run_checks(&mut wb);
+        let plate = wb.snapshot().slices.build_plates.plates.remove(0);
+        // Its ledge needs support.
+        assert_eq!((plate.printable, plate.supports), (Some(false), Some(true)));
+        let other = |copy| InTheWay {
+            what: Obstacle::Piece,
+            piece: Some(PieceId {
+                part: "plate".into(),
+                copy,
+            }),
+        };
+        let edge = InTheWay {
+            what: Obstacle::Plate,
+            piece: None,
+        };
+        let why: Vec<_> = plate.pieces.into_iter().map(|p| p.in_the_way).collect();
+        assert_eq!(why, [vec![other(2)], vec![other(1)], vec![edge]]);
+        assert_eq!(slice_all(&mut wb), ["plate"]);
+        assert_eq!(wb.snapshot().slices.slicing.plates, []);
+        let answer = wb
+            .export("export_plate", &json!({ "plate": 1 }), "Export", true, AT)
+            .unwrap();
+        assert_eq!(answer.error.unwrap().code, ErrorCode::InvalidInput);
     }
 
     /// F-510: a slicer that fails is a note beside the part. It is not run

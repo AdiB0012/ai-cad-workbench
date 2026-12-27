@@ -18,6 +18,7 @@
     minimizedLabel,
     icon,
     flush = false,
+    foot = 0,
     tabs,
     extra,
     children,
@@ -31,6 +32,8 @@
     icon: 'cube' | 'chat';
     /** Whether the content fills the panel and scrolls its own parts, as the assistant does. */
     flush?: boolean;
+    /** How much of the content's lower end something covers, in px, so what is scrolled to stops above it. */
+    foot?: number;
     /** What the open panel's head shows in the title's place, such as tabs. */
     tabs?: Snippet;
     /** What the open panel's head shows before the minimize button. */
@@ -53,7 +56,7 @@
       {@render extra?.()}
       <ActionButton id={`panel.${panel}.minimize`}><Icon name={toward} /></ActionButton>
     </div>
-    <div class="content" class:flush>{@render children()}</div>
+    <div class="content" class:flush style:scroll-padding-bottom={foot ? `${foot}px` : null}>{@render children()}</div>
     <ResizeGrip {panel} edge={side === 'left' ? 'right' : 'left'} label={`panel.${panel}.resize`} />
   </aside>
 {:else if state === 'minimized'}

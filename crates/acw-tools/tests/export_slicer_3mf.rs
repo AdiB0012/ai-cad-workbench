@@ -257,7 +257,20 @@ fn a_part_the_middle_puts_on_a_no_go_zone_moves_clear_of_it() {
     let done = hand(&mut path, &plate());
     assert!(done.ok && done.warnings.is_empty(), "{done:?}");
     let layout = files.asked.lock().unwrap()[0].1.clone();
-    assert_eq!(layout["plate_center_mm"], json!([128.0, 138.0]));
+    assert_eq!(layout["plate_center_mm"], json!([128.0, 139.0]));
+}
+
+#[test]
+fn the_file_counts_from_where_the_slicer_does() {
+    // Some presets count from the middle of the bed.
+    let mut p1s = target("bambu-lab-p1s", "pla");
+    p1s.printer.usable.corner_mm = [-128.0, -128.0];
+    let files = Files::default();
+    let mut path = project(&files, Some(&p1s), None);
+    let done = hand(&mut path, &plate());
+    assert!(done.ok && done.warnings.is_empty(), "{done:?}");
+    let layout = files.asked.lock().unwrap()[0].1.clone();
+    assert_eq!(layout["plate_center_mm"], json!([0.0, 0.0]));
 }
 
 #[test]

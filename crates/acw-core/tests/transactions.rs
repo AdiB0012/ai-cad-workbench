@@ -501,6 +501,7 @@ fn printed_plate(log: &mut Log) -> Transactions {
         result: PrintResult::Ok,
         note: None,
         at: "2026-12-23T10:00:00Z".into(),
+        pieces: None,
         drawn_mm: std::collections::BTreeMap::new(),
         fit: None,
         outdated_by: None,

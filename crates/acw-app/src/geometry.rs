@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_core::Resolution;
 use acw_core::rebuild::lies;
 use acw_store::{files, layout, references};
 use acw_tools::geometry::{Aside, FileLabel, Method, Question};
@@ -362,7 +363,7 @@ impl Exporter {
         let folder = self.folder.as_ref().ok_or_else(|| {
             ToolError::new(ErrorCode::InvalidInput, "the app's cache folder is unknown")
         })?;
-        let params = export_params(request, format, folder)?;
+        let params = export_params(request, Some(format), folder)?;
         let result = self
             .supervisor
             .call(WORKER, EXPORT, params)
@@ -373,8 +374,9 @@ impl Exporter {
 }
 
 /// `request`, a rebuild request, as the worker's `export` takes it: with
-/// the format and the folder it writes to.
-fn export_params(request: &Value, format: &str, folder: &Path) -> Result<Value, ToolError> {
+/// the format and the folder it writes to. For `export_plate`, whose file is
+/// a 3MF always, `format` is `None`.
+fn export_params(request: &Value, format: Option<&str>, folder: &Path) -> Result<Value, ToolError> {
     let out_dir = mesh_dir_text(folder).ok_or_else(|| {
         // No path in the message: it may hold the user's name (NF-13).
         ToolError::new(
@@ -385,7 +387,9 @@ fn export_params(request: &Value, format: &str, folder: &Path) -> Result<Value, 
     })?;
     let mut params = request.clone();
     if let Some(fields) = params.as_object_mut() {
-        fields.insert("format".into(), Value::from(format));
+        if let Some(format) = format {
+            fields.insert("format".into(), Value::from(format));
+        }
         fields.insert("out_dir".into(), Value::from(out_dir));
     }
     Ok(params)
@@ -495,6 +499,10 @@ pub const QUERY: &str = "query";
 /// The worker's method that runs a part's print checks (F-504).
 pub const CHECK: &str = "check";
 
+/// The worker's method that writes several parts as one file, each piece
+/// where it lies on a build plate (F-511).
+pub const EXPORT_PLATE: &str = "export_plate";
+
 /// The worker's method that compares placed parts (F-112).
 pub const COLLIDE: &str = "collide";
 
@@ -556,11 +564,12 @@ impl Aside for CheckWorker {
             Method::Query => QUERY,
             Method::Collide => COLLIDE,
             Method::Export => EXPORT,
+            Method::ExportPlate => EXPORT_PLATE,
         };
         let call = match question.method() {
             Method::Collide => with_meshes(question.call(), self.meshes.as_deref()),
             Method::Check | Method::Query => question.call().clone(),
-            Method::Export => match self.export_call(question.call()) {
+            Method::Export | Method::ExportPlate => match self.export_call(question) {
                 Ok(call) => call,
                 Err(err) => return Some(Err(err)),
             },
@@ -583,7 +592,7 @@ impl Aside for CheckWorker {
         match answer {
             Err(WorkerError::Cancelled { .. }) => None,
             Err(err) => Some(Err(tool_error(&err))),
-            Ok(answer) if question.method() == Method::Export => {
+            Ok(answer) if matches!(question.method(), Method::Export | Method::ExportPlate) => {
                 // The name goes into a path later.
                 Some(
                     named_file(&answer, PRINT_FORMAT)
@@ -600,16 +609,18 @@ impl Aside for CheckWorker {
 const PRINT_FORMAT: &str = "3mf";
 
 impl CheckWorker {
-    /// `call` with the format and the folder in the project's cache that the
-    /// worker writes a file for a slicer to.
-    fn export_call(&self, call: &Value) -> Result<Value, ToolError> {
+    /// The call of `question` with the format and the folder in the project's
+    /// cache that the worker writes a file for a slicer to. A plate is a 3MF
+    /// always, so its call names no format.
+    fn export_call(&self, question: &Question) -> Result<Value, ToolError> {
         let root = self.project.as_deref().ok_or_else(|| {
             ToolError::new(
                 ErrorCode::InvalidInput,
                 "this part belongs to no project folder, so its file has no place to go to",
             )
         })?;
-        export_params(call, PRINT_FORMAT, &layout::export_cache_dir(root))
+        let format = (question.method() == Method::Export).then_some(PRINT_FORMAT);
+        export_params(question.call(), format, &layout::export_cache_dir(root))
     }
 }
 
@@ -788,6 +799,26 @@ impl Geometry for WorkerGeometry {
         self.write_export(request, PRINT_FORMAT, label, Some(layout))
     }
 
+    /// As [`WorkerGeometry::export`], with every piece of a build plate in
+    /// one file (F-511). `label` holds the plate's name and version, and how
+    /// fine the triangles are, which `request` asks for already.
+    fn export_plate(&mut self, request: &Value, label: &FileLabel) -> Result<Exported, ToolError> {
+        let cache = layout::export_cache_dir(folder_of(self.project.as_deref())?);
+        let params = export_params(request, None, &cache)?;
+        let stem = format!(
+            "{}-{}{}-{}",
+            label.name,
+            label.version,
+            resolution::tag(label.resolution),
+            export_slicer_3mf::SUFFIX
+        );
+        let written = self.write_file(EXPORT_PLATE, params, PRINT_FORMAT, &stem)?;
+        Ok(Exported {
+            volume_mm3: written.answer.get("volume_mm3").and_then(Value::as_f64),
+            ..written.exported(label)
+        })
+    }
+
     fn aside(&self) -> Option<Arc<dyn Aside>> {
         self.aside.then(|| {
             Arc::new(CheckWorker {
@@ -842,56 +873,89 @@ impl WorkerGeometry {
         label: &FileLabel,
         print: Option<&Value>,
     ) -> Result<Exported, ToolError> {
-        let root = folder_of(self.project.as_deref())?;
-        let exports = exports_dir(root)?;
-        let cache = layout::export_cache_dir(root);
-        let mut params = export_params(request, extension, &cache)?;
-        let FileLabel {
-            name,
-            version,
-            resolution,
-        } = label;
+        let cache = layout::export_cache_dir(folder_of(self.project.as_deref())?);
+        let mut params = export_params(request, Some(extension), &cache)?;
         // A STEP file holds the exact surfaces, so none is finer (F-702).
-        let meshed = extension != Format::Step.extension();
+        let resolution = if extension == Format::Step.extension() {
+            Resolution::Fine
+        } else {
+            label.resolution
+        };
         if let Some(fields) = params.as_object_mut() {
             if let Some(print) = print {
                 fields.insert("print".into(), print.clone());
             }
-            if meshed && let Some(resolution) = resolution::worker_field(*resolution) {
+            if let Some(resolution) = resolution::worker_field(resolution) {
                 fields.insert("resolution".into(), resolution);
             }
         }
-        let result = self
-            .call_method(EXPORT, params, Tries::Two)
-            .map_err(|err| tool_error(&err))?;
-        let cached = cache.join(named_file(&result, extension)?);
+        let FileLabel { name, version, .. } = label;
         let laid = laid_tag(&lies(request));
-        let fine = if meshed {
-            resolution::tag(*resolution)
-        } else {
-            String::new()
-        };
+        let fine = resolution::tag(resolution);
         let stem = match print {
             None => format!("{name}-{version}{laid}{fine}"),
             Some(_) => format!("{name}-{version}{laid}{fine}-{}", export_slicer_3mf::SUFFIX),
         };
-        let (name, bytes) =
-            place_export(&cached, &exports, &stem, extension).map_err(|err| unwritten(&err))?;
+        let written = self.write_file(EXPORT, params, extension, &stem)?;
+        let volume_mm3 = written
+            .answer
+            .get("bodies")
+            .and_then(Value::as_object)
+            .map(|bodies| {
+                bodies
+                    .values()
+                    .filter_map(|body| body.get("volume_mm3")?.as_f64())
+                    .sum()
+            });
         Ok(Exported {
-            file: format!("{}/{name}", layout::EXPORTS),
-            version: version.clone(),
-            bytes,
-            triangles: result.get("triangles").and_then(Value::as_u64),
-            volume_mm3: result
-                .get("bodies")
-                .and_then(Value::as_object)
-                .map(|bodies| {
-                    bodies
-                        .values()
-                        .filter_map(|body| body.get("volume_mm3")?.as_f64())
-                        .sum()
-                }),
+            volume_mm3,
+            ..written.exported(label)
         })
+    }
+
+    /// Has the worker's `method` write a file to the project's
+    /// `.cache/export/`, and copies it to `exports/` as `<stem>.<extension>`.
+    fn write_file(
+        &mut self,
+        method: &str,
+        params: Value,
+        extension: &str,
+        stem: &str,
+    ) -> Result<Written, ToolError> {
+        let root = folder_of(self.project.as_deref())?;
+        let exports = exports_dir(root)?;
+        let answer = self
+            .call_method(method, params, Tries::Two)
+            .map_err(|err| tool_error(&err))?;
+        let cached = layout::export_cache_dir(root).join(named_file(&answer, extension)?);
+        let (name, bytes) =
+            place_export(&cached, &exports, stem, extension).map_err(|err| unwritten(&err))?;
+        Ok(Written {
+            file: format!("{}/{name}", layout::EXPORTS),
+            bytes,
+            answer,
+        })
+    }
+}
+
+/// A file in `exports/`, and what the worker said of it.
+struct Written {
+    file: String,
+    bytes: u64,
+    answer: Value,
+}
+
+impl Written {
+    /// The file as the export tools report it, without its volume, which
+    /// each of the worker's methods words its own way.
+    fn exported(self, label: &FileLabel) -> Exported {
+        Exported {
+            file: self.file,
+            version: label.version.clone(),
+            bytes: self.bytes,
+            triangles: self.answer.get("triangles").and_then(Value::as_u64),
+            volume_mm3: None,
+        }
     }
 }
 

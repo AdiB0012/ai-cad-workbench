@@ -1,5 +1,6 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`export`, `export_sizes`, `read_import`, `health` and `shutdown` (Worker API).
+`export`, `export_plate`, `export_sizes`, `read_import`, `health` and
+`shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -8,7 +9,8 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-All but `health` and `shutdown` wait until the kernel has loaded. `preview_change` follows; until then it answers "method not found".
+All but `health` and `shutdown` wait until the kernel has loaded.
+`preview_change` follows; until then it answers "method not found".
 
 The core may name the app's own cache folder with `--app-cache`. Work
 outside a project, such as the calibration coupon (F-501), writes to the
@@ -36,7 +38,7 @@ from acw_geometry import cache
 from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder, set_files
 from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
 from acw_geometry.resolution import resolution_request
-from acw_geometry.slicer import print_layout
+from acw_geometry.slicer import plate_request, print_layout
 
 # JSON-RPC 2.0 error codes.
 PARSE_ERROR = -32700
@@ -308,20 +310,43 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
             resolution_request(params["resolution"])
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
+    return _written(id_, params, kernel, [params], "export_part")
+
+
+def export_plate(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `export_plate`: the parts of a plate as one 3MF for a
+    slicer in the cache folder the call names (F-511), or the error that
+    stopped it."""
+    try:
+        plate_request(params)
+        # It names where this worker may write (architecture rule 7).
+        export_folder(params.get("out_dir"))
+        if "resolution" in params:
+            resolution_request(params["resolution"])
+    except ValueError as err:
+        return error(id_, INVALID_PARAMS, str(err))
+    return _written(id_, params, kernel, params["parts"], "export_plate")
+
+
+def _written(id_: Any, params: dict[str, Any], kernel: Kernel, parts: list[dict[str, Any]],
+             function: str) -> dict[str, Any]:
+    """The reply with what the `function` of `export.py` made of `params`,
+    which hold `parts`: a file, or what files would come to."""
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
         # The worker's own failure, not a finding about the part or its file.
         data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry import export as files  # noqa: PLC0415 - after the kernel
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
-    from acw_geometry.export import export_part  # noqa: PLC0415 - after the kernel
 
-    refused = _orientation_refused(params)
-    if refused:
-        return error(id_, INVALID_PARAMS, refused)
+    for part in parts:
+        refused = _orientation_refused(part)
+        if refused:
+            return error(id_, INVALID_PARAMS, refused)
     try:
-        return {"jsonrpc": "2.0", "id": id_, "result": export_part(params)}
+        return {"jsonrpc": "2.0", "id": id_, "result": getattr(files, function)(params)}
     except RebuildError as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except OSError as err:
@@ -349,22 +374,7 @@ def sizes(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
             resolution_request(value)
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
-    kernel.wait()
-    state, reason = kernel.status()
-    if state != "ready":
-        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
-        return error(id_, REBUILD_FAILED, data["message"], data)
-    from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
-    from acw_geometry.export import export_sizes  # noqa: PLC0415 - after the kernel
-
-    try:
-        return {"jsonrpc": "2.0", "id": id_, "result": export_sizes(params)}
-    except RebuildError as err:
-        return error(id_, REBUILD_FAILED, str(err), err.data())
-    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
-        data = {"code": "WORKER_CRASHED", "feature": None,
-                "message": worker_bug(err)}
-        return error(id_, REBUILD_FAILED, data["message"], data)
+    return _written(id_, params, kernel, [params], "export_sizes")
 
 
 def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
@@ -418,6 +428,7 @@ def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]
         "check": printability,
         "collide": collisions,
         "export": export,
+        "export_plate": export_plate,
         "export_sizes": sizes,
         "read_import": look,
     }

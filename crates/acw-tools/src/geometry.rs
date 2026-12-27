@@ -68,6 +68,7 @@ mod collisions;
 mod measuring;
 mod orientation;
 mod places;
+mod plates;
 mod slicing;
 pub mod swing;
 
@@ -76,6 +77,8 @@ pub use checks::PartChecked;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use orientation::PartOrientations;
 pub use places::Placed;
+pub use plates::{Blocked, Footprint, PieceNow, PlateNow, PlateToSlice};
+pub(crate) use plates::{lying, too_tall};
 pub use slicing::ToSlice;
 
 /// What the name of an exported file says of its part.
@@ -145,6 +148,21 @@ pub trait Geometry {
         &mut self,
         _request: &Value,
         _layout: &Value,
+        _label: &FileLabel,
+    ) -> Result<Exported, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be exported",
+        ))
+    }
+
+    /// The worker's `export_plate`: the parts of `request`, each with where
+    /// its pieces lie, as one 3MF for a slicer (`export_plate@1`, F-511), in
+    /// a file named as for [`Geometry::export_for_slicer`]. A geometry that
+    /// cannot export refuses.
+    fn export_plate(
+        &mut self,
+        _request: &Value,
         _label: &FileLabel,
     ) -> Result<Exported, ToolError> {
         Err(ToolError::new(
@@ -263,7 +281,7 @@ pub struct Gate {
 
 /// How far a look at a part goes for what the gate has not kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Run {
+pub(crate) enum Run {
     /// Nothing is made: what is not kept waits.
     Kept,
     /// The rebuild is made. What only the worker's checks can say waits, as

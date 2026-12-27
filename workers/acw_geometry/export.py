@@ -22,6 +22,13 @@ middle of their box over the point of the plate the core names. The file
 names this app as its maker, and the core's metadata goes under the app's
 own namespace, which slicers leave alone.
 
+The 3MF of a whole plate (`export_plate`, F-511) holds one object per part,
+and one build item for each of its pieces. So a part that lies there four
+times is in the file once. A part of several bodies is one object made of
+them: a slicer that found bodies at different heights would take everything
+on the plate for one object. Each piece is turned about Z and centred where
+the core says, its lowest point on the plate.
+
 With an `orientation`, the bodies are turned the way the part prints before
 they are written, in every format (F-506, `orient.py`). A part that cannot
 lie that way is not exported.
@@ -58,7 +65,7 @@ from acw_geometry.mesh import write_file
 from acw_geometry.orient import Lost, laid
 from acw_geometry.rebuild import measure, replay
 from acw_geometry.resolution import FINEST, Resolution, resolution_request
-from acw_geometry.slicer import print_layout
+from acw_geometry.slicer import plate_request, print_layout
 
 # The namespace of the UUIDs in a 3MF (RFC 4122, name-based).
 UUID_ROOT = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/AdiB0012/ai-cad-workbench/export")
@@ -75,7 +82,6 @@ STEP_TIME_STAMP = "1970-01-01T00:00:00"
 # part gives the same bytes in a warm worker as in a fresh one.
 _STEP_USAGE_ID = re.compile(rb"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+'")
 
-
 # A binary STL is a header and its count, then so many bytes a triangle.
 STL_HEAD_BYTES = 84
 STL_TRIANGLE_BYTES = 50
@@ -90,18 +96,70 @@ def _uuid(part: str, *names: str) -> str:
     return str(uuid.uuid5(UUID_ROOT, "/".join((part, *names))))
 
 
-def _placement(meshes: dict[str, tuple[list[tuple[float, float, float]], Any]],
-               centre: list[float]) -> tuple[float, float, float]:
-    """The move that puts `meshes` on the plate: their lowest point at zero,
-    the middle of their box over `centre`. Rounded like the points, so the
-    same part gives the same bytes."""
+# The points and the triangles of a body, by the body's name.
+Meshes = dict[str, tuple[list[tuple[float, float, float]], Any]]
+
+
+def _box(meshes: Meshes) -> tuple[list[float], list[float]]:
     points = [p for mesh_points, _ in meshes.values() for p in mesh_points]
-    low = [min(p[i] for p in points) for i in range(3)]
-    high = [max(p[i] for p in points) for i in range(3)]
+    return ([min(p[i] for p in points) for i in range(3)],
+            [max(p[i] for p in points) for i in range(3)])
+
+
+def _placement(meshes: Meshes, centre: list[float],
+               turn_deg: int = 0) -> tuple[float, float, float]:
+    """The move that puts `meshes`, turned by `turn_deg` about Z, on the
+    plate: their lowest point at zero, the middle of their box over `centre`.
+    Rounded like the points, so the same part gives the same bytes."""
+    low, high = _box(meshes)
+    cos, sin = _QUARTERS[turn_deg]
+    x, y = ((low[i] + high[i]) / 2 for i in (0, 1))
     # Adding 0.0 turns a negative zero into zero, so it reads "0" in the file.
-    return (round(centre[0] - (low[0] + high[0]) / 2, WELD_DIGITS) + 0.0,
-            round(centre[1] - (low[1] + high[1]) / 2, WELD_DIGITS) + 0.0,
+    return (round(centre[0] - (cos * x - sin * y), WELD_DIGITS) + 0.0,
+            round(centre[1] - (sin * x + cos * y), WELD_DIGITS) + 0.0,
             round(-low[2], WELD_DIGITS) + 0.0)
+
+
+# The cosine and the sine of the turns a piece may lie at.
+_QUARTERS = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
+
+
+def _turned(turn_deg: int, move: tuple[float, float, float]) -> Any:
+    """The 3MF transform that turns by `turn_deg` about Z and then moves by
+    `move`. A 3MF multiplies a point, as a row, with the matrix."""
+    cos, sin = _QUARTERS[turn_deg]
+    transform = Lib3MF.Transform()
+    for i, row in enumerate(((cos, sin, 0), (-sin, cos, 0), (0, 0, 1), move)):
+        for j, value in enumerate(row):
+            transform.Fields[i][j] = value
+    return transform
+
+
+def _add_mesh(model: Any, name: str, uid: str, mesh: tuple[list[Any], Any], body: str) -> Any:
+    """`mesh` as an object of `model`. Raises `RebuildError` when it is not a
+    closed, outward surface."""
+    points, tris = mesh
+    added = model.AddMeshObject()
+    added.SetName(name)
+    added.SetUUID(uid)
+    added.SetGeometry([Lib3MF.Position((ctypes.c_float * 3)(*p)) for p in points],
+                      [Lib3MF.Triangle((ctypes.c_uint * 3)(*t)) for t in tris])
+    if not added.IsValid() or not added.IsManifoldAndOriented():
+        raise RebuildError(
+            "KERNEL_FAILED", None,
+            f"body {body!r} does not mesh to a closed surface, so a slicer would have to"
+            " repair it")
+    return added
+
+
+def _describe(model: Any, title: str, metadata: dict[str, str]) -> None:
+    """Names this app as the maker of `model`, `title` as what it shows, and
+    the core's metadata."""
+    group = model.GetMetaDataGroup()
+    group.AddMetaData("", "Application", APPLICATION, "string", False)
+    group.AddMetaData("", "Title", title, "string", False)
+    for key, text in sorted(metadata.items()):
+        group.AddMetaData(PRINT_NAMESPACE, key, text, "string", False)
 
 
 def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
@@ -116,8 +174,6 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
     model = wrapper.CreateModel()
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
     counts: dict[str, int] = {}
-    position = Lib3MF.Position
-    triangle = Lib3MF.Triangle
     meshes = {name: followed(shape, resolution) for name, shape in sorted(bodies.items())}
     called = part
     if layout is None:
@@ -126,32 +182,58 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
         called = layout["metadata"].get("name", part)
         transform = wrapper.GetTranslationTransform(
             *_placement(meshes, layout["plate_center_mm"]))
-        metadata = model.GetMetaDataGroup()
-        metadata.AddMetaData("", "Application", APPLICATION, "string", False)
-        metadata.AddMetaData("", "Title", called, "string", False)
-        for key, text in sorted(layout["metadata"].items()):
-            metadata.AddMetaData(PRINT_NAMESPACE, key, text, "string", False)
-    for name, (points, tris) in meshes.items():
-        mesh = model.AddMeshObject()
-        if layout is None:
-            mesh.SetName(name)
-        else:
+        _describe(model, called, layout["metadata"])
+    for name, mesh in meshes.items():
+        shown = name
+        if layout is not None:
             # The slicer lists the part, which is what the user knows.
-            mesh.SetName(called if len(meshes) == 1 else f"{called} {name}")
-        mesh.SetUUID(_uuid(part, "body", name))
-        mesh.SetGeometry([position((ctypes.c_float * 3)(*p)) for p in points],
-                         [triangle((ctypes.c_uint * 3)(*t)) for t in tris])
-        if not mesh.IsValid() or not mesh.IsManifoldAndOriented():
-            raise RebuildError(
-                "KERNEL_FAILED", None,
-                f"body {name!r} does not mesh to a closed surface, so a slicer would have to"
-                " repair it")
-        item = model.AddBuildItem(mesh, transform)
+            shown = called if len(meshes) == 1 else f"{called} {name}"
+        added = _add_mesh(model, shown, _uuid(part, "body", name), mesh, name)
+        item = model.AddBuildItem(added, transform)
         item.SetUUID(_uuid(part, "item", name))
-        counts[name] = len(tris)
+        counts[name] = len(mesh[1])
     model.SetBuildUUID(_uuid(part, "build"))
     writer = model.QueryWriter(file_format)
     return bytes(writer.WriteToBuffer()), counts
+
+
+def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
+                metadata: dict[str, str],
+                resolution: Resolution = FINEST) -> tuple[bytes, dict[str, int]]:
+    """The 3MF of a plate: each of `parts` as `export_plate` names it, with
+    its bodies as they lie, meshed at `resolution`. Also each part's number of
+    triangles, for one piece. Raises `RebuildError` as `model_bytes` does,
+    with the part."""
+    wrapper = _wrapper()
+    model = wrapper.CreateModel()
+    model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
+    _describe(model, metadata.get("name", "Plate"), metadata)
+    counts: dict[str, int] = {}
+    for spec, bodies in parts:
+        part, called = spec["part"], spec["name"]
+        meshes = {name: followed(shape, resolution) for name, shape in sorted(bodies.items())}
+        try:
+            added = {name: _add_mesh(model, called if len(meshes) == 1 else f"{called} {name}",
+                                     _uuid(part, "body", name), mesh, name)
+                     for name, mesh in meshes.items()}
+        except RebuildError as err:
+            raise RebuildError(err.code, None, f"{part}: {err.detail}") from err
+        if len(added) == 1:
+            (whole,) = added.values()
+        else:
+            whole = model.AddComponentsObject()
+            whole.SetName(called)
+            whole.SetUUID(_uuid(part, "part"))
+            for name, body in added.items():
+                component = whole.AddComponent(body, wrapper.GetIdentityTransform())
+                component.SetUUID(_uuid(part, "component", name))
+        for n, piece in enumerate(spec["pieces"], start=1):
+            move = _placement(meshes, piece["center_mm"], piece["turn_deg"])
+            item = model.AddBuildItem(whole, _turned(piece["turn_deg"], move))
+            item.SetUUID(_uuid(part, "piece", str(n)))
+        counts[part] = sum(len(tris) for _, tris in meshes.values())
+    model.SetBuildUUID(_uuid("plate", "build"))
+    return bytes(model.QueryWriter("3mf").WriteToBuffer()), counts
 
 
 def step_bytes(part: str, bodies: dict[str, TopoDS_Shape]) -> bytes:
@@ -173,6 +255,24 @@ def step_bytes(part: str, bodies: dict[str, TopoDS_Shape]) -> bytes:
         lambda _: b"NEXT_ASSEMBLY_USAGE_OCCURRENCE('%d'" % next(ids), out.getvalue())
 
 
+def _laid_bodies(params: dict[str, Any]) -> dict[str, TopoDS_Shape]:
+    """The bodies of the part of `params` as they lie on the plate."""
+    state, _features = replay(params)
+    try:
+        shapes = {name: body.shape
+                  for name, body in laid(state, params.get("orientation")).items()}
+    except Lost as lost:
+        raise RebuildError(lost.code, None, lost.detail, reference=lost.reference) from lost
+    if not shapes:
+        raise RebuildError("INVALID_INPUT", None, "the part has no body to export")
+    return shapes
+
+
+def _resolution(params: dict[str, Any]) -> Resolution:
+    """How closely the triangles of the file of `params` follow the surfaces."""
+    return resolution_request(params["resolution"]) if "resolution" in params else FINEST
+
+
 def export_part(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the features of `params`, write its bodies as one file in
     `params["format"]` to the folder `params["out_dir"]` names, and describe
@@ -184,21 +284,13 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
     layout = print_layout(params["print"]) if "print" in params else None
     if layout is not None and file_format != "3mf":
         raise ValueError("print takes the 3mf format")
-    state, _features = replay(params)
-    try:
-        shapes = {name: body.shape
-                  for name, body in laid(state, params.get("orientation")).items()}
-    except Lost as lost:
-        raise RebuildError(lost.code, None, lost.detail, reference=lost.reference) from lost
-    if not shapes:
-        raise RebuildError("INVALID_INPUT", None, "the part has no body to export")
+    shapes = _laid_bodies(params)
     volumes = {name: measure(shapes[name])["volume_mm3"] for name in sorted(shapes)}
     if file_format == "step":
         data = step_bytes(params["part"], shapes)
         counts = None
     else:
-        resolution = resolution_request(params["resolution"]) if "resolution" in params else FINEST
-        data, counts = model_bytes(params["part"], shapes, file_format, layout, resolution)
+        data, counts = model_bytes(params["part"], shapes, file_format, layout, _resolution(params))
     handle = write_file(data, folder, f".{file_format}")
     result: dict[str, Any] = {
         "part": params["part"],
@@ -212,6 +304,33 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
         for name in sorted(shapes):
             result["bodies"][name]["triangles"] = counts[name]
     return result
+
+
+def export_plate(params: dict[str, Any]) -> dict[str, Any]:
+    """Write the parts of a plate, each piece where `params` puts it, as one
+    3MF for a slicer (F-511), and describe the file. `params["resolution"]`
+    is as in `export_part`. A failure names the part."""
+    folder: Path = export_folder(params["out_dir"])
+    plate_request(params)
+    parts = []
+    volumes: dict[str, float] = {}
+    for spec in params["parts"]:
+        try:
+            shapes = _laid_bodies(spec)
+        except RebuildError as err:
+            raise RebuildError(err.code, err.feature, f"{spec['part']}: {err.detail}",
+                               reference=err.reference) from err
+        volumes[spec["part"]] = sum(measure(shape)["volume_mm3"] for shape in shapes.values())
+        parts.append((spec, shapes))
+    data, counts = plate_bytes(parts, params["metadata"], _resolution(params))
+    pieces = {spec["part"]: len(spec["pieces"]) for spec in params["parts"]}
+    return {
+        "format": "3mf",
+        "file": f"{write_file(data, folder, '.3mf')}.3mf",
+        "bytes": len(data),
+        "triangles": sum(counts[part] * n for part, n in pieces.items()),
+        "volume_mm3": sum(volumes[part] * n for part, n in pieces.items()),
+    }
 
 
 def export_sizes(params: dict[str, Any]) -> dict[str, Any]:

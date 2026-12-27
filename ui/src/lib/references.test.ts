@@ -43,6 +43,7 @@ describe('the files the user brought in (F-700, F-709)', () => {
     expect(printGroups(core.parts).flatMap(({ parts }) => parts.map(({ id }) => id))).not.toContain('wheel');
     expect(core.analysis.parts.map(({ part }) => part)).not.toContain('wheel');
     expect(core.shopping.printed.map(({ part }) => part)).not.toContain('wheel');
+    expect(core.buildPlates.parts.map(({ part }) => part)).not.toContain('wheel');
     // The motor stands beside a mount that is printed.
     expect(isReference(core.parts.find((part) => part.id === 'motor_mount')!)).toBe(false);
     // A file that is missing says that instead, and a suppressed feature counts for nothing.
