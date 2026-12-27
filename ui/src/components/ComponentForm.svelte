@@ -3,10 +3,13 @@
   // to enter a new one: its sizes from the mounting face, its mounting
   // holes, the room it needs, weight, electrical data, price and license.
   // Each group of values says what it rests on: a source, the user's ruler,
-  // or nothing. The library holds what is typed and saves it.
-  import { getContext } from 'svelte';
+  // or nothing. With the maker's files (F-403), each field says where its
+  // value stands, and one that waits for the user shows what to pick from.
+  // The library holds what is typed and saves it.
+  import { getContext, type Snippet } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ComponentFeature, ComponentSpec } from '../lib/core';
+  import type { ComponentFeature, ComponentSpec, FileField, FileOffer } from '../lib/core';
+  import { fileName, groupsFromFiles, mayBeEmpty, originOf } from '../lib/component-files';
   import {
     CATEGORIES,
     draftOf,
@@ -26,7 +29,7 @@
     type HolesNumber,
     type Presence,
   } from '../lib/component-form';
-  import { componentTitle } from '../lib/component-text';
+  import { componentTitle, originText, quotesOf, sizeNumber, titleOf, valueText } from '../lib/component-text';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
   import ComponentDrawing from './ComponentDrawing.svelte';
@@ -36,8 +39,15 @@
     spec,
     bad,
     editable,
+    files = [],
+    waiting = [],
+    aside,
+    url = null,
     onedit,
     onenter,
+    onpick,
+    onleave,
+    onurl,
   }: {
     form: ComponentForm;
     /** What the library holds of the component now; `null` for a new one. */
@@ -46,9 +56,22 @@
     bad: ReadonlySet<string>;
     /** Whether the library can keep changes. */
     editable: boolean;
+    /** What the maker's files say of the fields (F-403). */
+    files?: readonly FileField[];
+    /** Those of them that wait for the user to decide. */
+    waiting?: readonly FileField[];
+    /** What stands over the drawing. */
+    aside?: Snippet;
+    /** Where the maker's files are from, as the user typed it; `null` without files. */
+    url?: string | null;
     onedit: (change: (form: ComponentForm) => void) => void;
     /** Enter in a field. */
     onenter: () => void;
+    /** The user picks one of the values the files give for the field. */
+    onpick?: (name: string, offer: FileOffer) => void;
+    /** The user takes none of them, and the field stays empty. */
+    onleave?: (name: string) => void;
+    onurl?: (url: string) => void;
   } = $props();
 
   const actions = getContext<Actions>('actions');
@@ -114,6 +137,53 @@
     return () => removes.forEach((r) => r());
   });
 
+  /** What the user can do for each field that waits: one button for each value, and one for none of them. */
+  $effect.pre(() => {
+    const removes = waiting.flatMap((field) => {
+      const words = (value: string) => ({ value, field: fieldLabel(field.name) });
+      return [
+        ...field.offers.map((offer, i) =>
+          actions.register({
+            id: `components.files.use.${field.name}.${i}`,
+            label: () => 'components.files.use',
+            title: () => 'components.files.useTitle',
+            params: () => words(valueText(field.name, offer.value)),
+            palette: false,
+            enabled: () => editable,
+            run: () => onpick?.(field.name, offer),
+          }),
+        ),
+        actions.register({
+          id: `components.files.leave.${field.name}`,
+          label: () => 'components.files.leave',
+          title: () => 'components.files.leaveTitle',
+          params: () => words(''),
+          palette: false,
+          enabled: () => editable,
+          run: () => onleave?.(field.name),
+        }),
+      ];
+    });
+    return () => removes.forEach((r) => r());
+  });
+
+  /** What the form calls the files' field `name`. */
+  function fieldLabel(name: string): string {
+    const key = name.split('.').at(-1)!;
+    if (name === 'maker' || name === 'model' || name === 'category') return t(`components.${name}`);
+    if (name.startsWith('mount.')) return t(key === 'thread' || key === 'kind' || key === 'layout' ? `components.holes.${key}` : HOLES_LABELS[key as HolesNumber]);
+    const field = FIELDS[name.split('.')[0] as keyof typeof FIELDS].find((f) => f.key === key);
+    return t(field!.label);
+  }
+
+  const waits = (name: string): FileField | undefined => {
+    const at = fileName(form, name);
+    return waiting.find((field) => field.name === at);
+  };
+  /** The words under the field, if the files say anything of its value. */
+  const described = (name: string): string | undefined => (waits(name) || originOf(form, name, files) ? `from-${name}` : undefined);
+  const cited = $derived(files.length > 0 ? groupsFromFiles(form, files) : {});
+
   function onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
@@ -142,7 +212,7 @@
     if (values(typed) !== values(saved) || componentTitle(form) !== componentTitle(spec)) return [];
     return (spec[group]?.cite ?? []).flatMap((key) => {
       const source = spec.sources?.[key];
-      return source ? [t('components.source', { title: source.title })] : [];
+      return source ? [t('components.source', { title: titleOf(key, source) })] : [];
     });
   }
 </script>
@@ -159,17 +229,52 @@
       autocomplete="off"
       spellcheck="false"
       class:bad={bad.has(name)}
+      class:waits={waits(name) !== undefined}
       aria-invalid={bad.has(name)}
+      aria-describedby={described(name)}
       disabled={!editable}
       bind:value={() => value, (next) => set(String(next ?? ''))}
       onkeydown={onKeydown}
     />
     {#if unit}<span class="unit">{t(unit)}</span>{/if}
   </div>
+  {@render fromFiles(name)}
+{/snippet}
+
+<!-- Where the value stands in the maker's files, or what to pick from. The words of a datasheet show as text (F-810). -->
+{#snippet fromFiles(name: string)}
+  {@const wait = waits(name)}
+  {#if wait}
+    <div class="wait" id={`from-${name}`} role="group" aria-label={t('components.files.choices', { field: fieldLabel(wait.name) })}>
+      <p>
+        {wait.hole_mm !== undefined
+          ? t('components.files.whichScrew', { size: sizeNumber(wait.hole_mm) })
+          : t(wait.state === 'check' ? 'components.files.check' : 'components.files.differs')}
+      </p>
+      {#each wait.offers as offer, i (i)}
+        <div class="offer">
+          <ActionButton id={`components.files.use.${wait.name}.${i}`} variant="text" tone="secondary" />
+          <span title={quotesOf(offer)}>{originText(offer)}</span>
+        </div>
+      {/each}
+      {#if mayBeEmpty(form, wait.name)}<div class="offer"><ActionButton id={`components.files.leave.${wait.name}`} variant="text" /></div>{/if}
+    </div>
+  {:else if files.length > 0}
+    {@const origin = originOf(form, name, files)}
+    {#if origin}<p class="from" id={`from-${name}`} title={quotesOf(origin)}>{originText(origin)}</p>{/if}
+  {/if}
 {/snippet}
 
 {#snippet options(name: string, value: string, choices: { value: string; label: string }[], set: (value: string) => void, label?: string)}
-  <select id={`component-${name}`} aria-label={label} disabled={!editable} bind:value={() => value, (next) => set(String(next))}>
+  <select
+    id={`component-${name}`}
+    class:waits={waits(name) !== undefined}
+    aria-label={label}
+    aria-describedby={described(name)}
+    disabled={!editable}
+    bind:value={() => value, (next) => set(String(next))}
+  >
+    {#if value === ''}<option value="" disabled>{t('components.files.choose')}</option>{/if}
     {#each choices as choice (choice.value)}<option value={choice.value}>{choice.label}</option>{/each}
   </select>
 {/snippet}
@@ -179,6 +284,7 @@
     <label for={`component-${name}`}>{label}</label>
     {@render options(name, value, choices, set)}
   </div>
+  {@render fromFiles(name)}
 {/snippet}
 
 {#snippet provenance(group: GroupId)}
@@ -197,12 +303,13 @@
   {#each sourcesOf(group) as line, i (i)}
     <p class="source">{line}</p>
   {:else}
-    {#if !form.measured[group]}<p class="source user">{t('components.entered')}</p>{/if}
+    {#if !form.measured[group] && !cited[group]}<p class="source user">{t('components.entered')}</p>{/if}
   {/each}
 {/snippet}
 
 <div class="edit">
-  <div class="beside">
+  <div class="beside" class:long={aside}>
+    {@render aside?.()}
     <div class="card drawn">
       {#if now.envelope}<ComponentDrawing spec={{ ...now, envelope: now.envelope }} height={Math.round(Math.min(340, Math.max(210, tall * 0.33)))} />{/if}
       <p class="note">{t('components.frame')}</p>
@@ -331,6 +438,7 @@
       {@render input('price.amount', t('components.price'), form.amount, (v) => onedit((f) => (f.amount = v)), null)}
       {@render input('price.currency', t('components.currency'), form.currency, (v) => onedit((f) => (f.currency = v)), null, false)}
       {@render input('note', t('components.note'), form.note, (v) => onedit((f) => (f.note = v)), null, false)}
+      {#if url !== null}{@render input('files.url', t('components.files.url'), url, (v) => onurl?.(v), null, false)}{/if}
       {@render input('license', t('components.license'), form.license, (v) => onedit((f) => (f.license = v)), null, false)}
     </div>
   </div>
@@ -345,6 +453,18 @@
   }
   /* The drawing follows what is typed, so it stays in sight. */
   .beside {
+    position: sticky;
+    top: 0;
+  }
+  /* With the files over the drawing, the drawing alone stays in sight. */
+  .long {
+    position: static;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .long .drawn {
     position: sticky;
     top: 0;
   }
@@ -363,7 +483,8 @@
     .edit {
       grid-template-columns: minmax(0, 1fr);
     }
-    .beside {
+    .beside,
+    .long .drawn {
       position: static;
     }
   }
@@ -436,6 +557,48 @@
   }
   .field input.bad {
     border-color: var(--bad);
+  }
+  .field input.waits,
+  select.waits {
+    border-color: var(--warn);
+  }
+  /* Under the field, where its value starts. */
+  .from {
+    margin: -4px 0 2px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wait {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--warn-soft);
+    font-size: 12px;
+  }
+  .wait p {
+    margin: 0;
+  }
+  .offer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .offer :global(.tb) {
+    flex: none;
+    max-width: 60%;
+    padding: 3px 9px;
+    min-height: 0;
+    overflow-wrap: anywhere;
+  }
+  .offer span {
+    min-width: 0;
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   .unit {
     color: var(--muted);

@@ -6,11 +6,13 @@
   // opens only on Edit, New component and Copy. The window sends the
   // values; the core decides which still cite a source and keeps the user's
   // components in the library database. Nothing is saved before Save, and
-  // what is typed is not dropped before the user says so.
+  // what is typed is not dropped before the user says so. An empty form also
+  // takes the maker's files, which fill it in (F-403).
   import { getContext, onMount, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ComponentView, Failure } from '../lib/core';
+  import type { ComponentView, Failure, FileOffer } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { decidedBy, filled, goodUrl, pickedFor, UNDECIDED, waitingFor, type Decided } from '../lib/component-files';
   import { copyOf, draftOf, formOf, type ComponentForm as Form } from '../lib/component-form';
   import { byCategory, categoryOf, nameOf } from '../lib/component-list';
   import { bodyText, componentTitle } from '../lib/component-text';
@@ -19,6 +21,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import ComponentFiles from './ComponentFiles.svelte';
   import ComponentForm from './ComponentForm.svelte';
   import ComponentPage from './ComponentPage.svelte';
   import Icon from './Icon.svelte';
@@ -45,12 +48,32 @@
 
   /**
    * The open form: what it holds, what it held at first, and the component
-   * it changes, or `null` for a new one. `null` while the user reads.
+   * it changes, or `null` for a new one. `null` while the user reads. `files`
+   * is there while the maker's files can fill it in: what the user decided
+   * over them, and where they are from.
    */
-  let open = $state.raw<{ id: string | null; start: Form; form: Form } | null>(null);
+  interface Open {
+    id: string | null;
+    start: Form;
+    form: Form;
+    files: { decided: Decided; url: string } | null;
+  }
+  let open = $state.raw<Open | null>(null);
+  const fields = $derived(open?.files ? core.componentFiles.fields : []);
+  /** What the form shows: what the files say, under what the user typed and picked. */
+  const form = $derived(open?.files ? filled(open.form, open.start, open.files.decided, fields) : (open?.form ?? null));
+  /** The fields the files leave to the user. */
+  const waiting = $derived(open?.files && form ? waitingFor(form, open.files.decided, fields) : []);
+  /** The core takes the files of an open form only. */
+  const takesFiles = $derived(open !== null && open.files !== null);
+  $effect(() => {
+    if (!takesFiles) return;
+    core.openComponentFiles(true);
+    return () => core.openComponentFiles(false);
+  });
   const changes = $derived(open === null || open.id === null ? null : (list.find((c) => c.id === open!.id) ?? null));
   /** Whether the user changed something in the open form. */
-  const touched = $derived(open !== null && JSON.stringify(open.form) !== JSON.stringify(open.start));
+  const touched = $derived(open !== null && (JSON.stringify(form) !== JSON.stringify(open.start) || (open.files?.url ?? '') !== ''));
 
   const busy = $derived(core.changingComponent);
   /** Why the core refused the last command, until the next one works, and the component it was about if another one shows. */
@@ -95,9 +118,9 @@
     content?.scrollTo({ top: 0 });
   }
 
-  /** Opens the form with `form`, to change the component `id` or to add one. */
-  function write(id: string | null, form: Form): void {
-    open = { id, start: form, form };
+  /** Opens the form with `form`, to change the component `id` or to add one, from its maker's files if `files` says so. */
+  function write(id: string | null, form: Form, files = false): void {
+    open = { id, start: form, form, files: files ? { decided: UNDECIDED, url: '' } : null };
     refused = null;
     asking = null;
     content?.scrollTo({ top: 0 });
@@ -106,10 +129,35 @@
 
   /** Changes the form: from here on it holds the user's values. */
   function edit(change: (form: Form) => void): void {
-    if (!open) return;
-    const next = structuredClone(open.form);
+    if (!open || !form) return;
+    const next = structuredClone(form);
     change(next);
-    open = { ...open, form: next };
+    open = { ...open, form: next, files: open.files && { ...open.files, decided: decidedBy(open.files.decided, form, next) } };
+  }
+
+  /** The user takes `offer` for the field `name`, or leaves the field empty with none. */
+  function decide(name: string, offer: FileOffer | null): void {
+    if (!open?.files || !form) return;
+    const { decided } = open.files;
+    const next = offer ? pickedFor(decided, name, offer) : { ...decided, typed: [...decided.typed, name] };
+    open = { ...open, form, files: { ...open.files, decided: next } };
+    // The button is gone: the next field to decide on has the focus, or Save.
+    void tick().then(() => showNext() || root?.querySelector<HTMLElement>('[data-action="components.save"]')?.focus());
+  }
+
+  /** Brings the first field that waits into sight, with the focus on what to pick there. */
+  function showNext(): boolean {
+    const next = root?.querySelector<HTMLElement>('.wait button, select.waits');
+    next?.closest('.wait')?.scrollIntoView({ block: 'center' });
+    next?.focus();
+    return next != null;
+  }
+
+  const unchecked = $derived(waiting.filter((field) => field.state === 'check'));
+  function takeAll(): void {
+    if (!open?.files || !form) return;
+    const decided = unchecked.reduce((all, field) => pickedFor(all, field.name, field.offers[0]!), open.files.decided);
+    open = { ...open, form, files: { ...open.files, decided } };
   }
 
   /** What had the focus when the question came. */
@@ -151,27 +199,34 @@
     focusBack(asked, open ? '#component-model' : '[data-action="components.edit"]');
   }
 
-  const checked = $derived(open ? draftOf(open.form) : null);
+  const hasFiles = $derived(open?.files !== null && (core.componentFiles.step_file !== null || core.componentFiles.datasheet !== null));
+  const badUrl = $derived(hasFiles && open?.files ? !goodUrl(open.files.url) : false);
+  const checked = $derived(form ? draftOf(form) : null);
   /** The fields that hold no number yet. A form nobody typed in does not start out red. */
-  const bad = $derived(new Set(touched ? checked?.bad : []));
+  const bad = $derived(new Set([...(touched ? (checked?.bad ?? []) : []), ...(badUrl ? ['files.url'] : [])]));
   const reason = $derived<MessageKey>(
     bad.has('model')
       ? 'components.needsModel'
-      : [...bad].every((name) => name.endsWith('.count'))
-        ? 'components.notWhole'
-        : 'components.notANumber',
+      : badUrl
+        ? 'components.files.badUrl'
+        : [...bad].every((name) => name.endsWith('.count'))
+          ? 'components.notWhole'
+          : 'components.notANumber',
   );
   const editable = $derived(core.components.editable && !busy);
   /** Whether the form holds a component the library does not: saving it would change something. */
   const savable = $derived(
-    !!checked?.draft && (!changes?.spec || JSON.stringify(checked.draft) !== JSON.stringify(draftOf(formOf(changes.spec)).draft)),
+    !!checked?.draft &&
+      waiting.length === 0 &&
+      !badUrl &&
+      (!changes?.spec || JSON.stringify(checked.draft) !== JSON.stringify(draftOf(formOf(changes.spec)).draft)),
   );
-  const title = $derived(open ? componentTitle(open.form) || (changes ? nameOf(changes) : t('components.new')) : shown ? nameOf(shown) : '');
+  const title = $derived(form ? componentTitle(form) || (changes ? nameOf(changes) : t('components.new')) : shown ? nameOf(shown) : '');
 
   async function save(): Promise<void> {
     if (!open || !checked?.draft) return;
     const from = focused();
-    const id = await core.saveComponent(open.id, checked.draft);
+    const id = await core.saveComponent(open.id, checked.draft, open.files?.url.trim());
     if (id !== null) {
       show(id);
       focusOn('[data-action="components.edit"]');
@@ -215,7 +270,7 @@
       add('components.new', () => 'components.new', {
         title: () => 'components.newTitle',
         enabled: () => editable,
-        run: () => leave(() => write(null, formOf(null))),
+        run: () => leave(() => write(null, formOf(null), true)),
       }),
       add('components.use', () => 'components.use', {
         title: () => 'components.useTitle',
@@ -261,6 +316,11 @@
         title: () => 'components.discardTitle',
         enabled: () => open !== null && !busy,
         run: () => leave(read),
+      }),
+      add('components.files.next', () => 'components.files.next', {
+        title: () => 'components.files.nextTitle',
+        enabled: () => waiting.length > 0,
+        run: () => void showNext(),
       }),
       // The two answers to the question that waits.
       add('components.confirm', () => (asking ? (`components.${asking.kind}` as const) : 'components.discard'), {
@@ -328,6 +388,12 @@
 {#snippet refusal()}
   {#if refused}
     <p class="bad" role="alert">{refused.about ? `${refused.about}: ` : ''}{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
+  {/if}
+{/snippet}
+
+{#snippet files()}
+  {#if open?.files}
+    <ComponentFiles {editable} unchecked={unchecked.length} onall={takeAll} />
   {/if}
 {/snippet}
 
@@ -410,8 +476,22 @@
               {/if}
             </div>
           {/if}
-          {#if open}
-            <ComponentForm form={open.form} spec={changes?.spec ?? null} {bad} {editable} onedit={edit} onenter={() => actions.run('components.save')} />
+          {#if open && form}
+            <ComponentForm
+              {form}
+              spec={changes?.spec ?? null}
+              {bad}
+              {editable}
+              files={fields}
+              {waiting}
+              aside={open.files ? files : undefined}
+              url={hasFiles ? (open.files?.url ?? null) : null}
+              onedit={edit}
+              onenter={() => actions.run('components.save')}
+              onpick={decide}
+              onleave={(name) => decide(name, null)}
+              onurl={(url) => (open = open?.files ? { ...open, files: { ...open.files, url } } : open)}
+            />
           {:else if shown}
             {@render question()}
             {@render refusal()}
@@ -432,7 +512,12 @@
               {@render question()}
             {:else}
               <div class="why">
-                {#if bad.size > 0}<p class="bad" role="alert">{t(reason)}</p>{/if}
+                {#if waiting.length > 0}
+                  <p class="undecided" role="status">{t(waiting.length === 1 ? 'components.files.waits' : 'components.files.waitMany', { count: String(waiting.length) })}</p>
+                  <ActionButton id="components.files.next" variant="text" />
+                {:else if bad.size > 0}
+                  <p class="bad" role="alert">{t(reason)}</p>
+                {/if}
                 {@render refusal()}
               </div>
               <ActionButton id="components.discard" variant="text" tone="secondary" />
@@ -660,8 +745,15 @@
   }
   .why {
     flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
   }
-  .why .bad {
+  .why p {
     margin: 0;
+  }
+  .why .undecided {
+    color: var(--warn);
   }
 </style>

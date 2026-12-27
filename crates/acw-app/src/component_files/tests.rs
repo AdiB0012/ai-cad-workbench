@@ -407,3 +407,116 @@ fn the_reading_is_held_to_what_the_user_set() {
     assert_eq!((costs.month.tokens, costs.month.cost_usd), (100_000, 1.0));
     assert_eq!(wb.datasheet_start(AT).err().unwrap().code, "budget_reached");
 }
+
+/// A motor measured from both of its sides, as the geometry worker does it for
+/// `golden/datasheets/motor.step`.
+fn motor() -> Measured {
+    let body = json!({ "shape": "cylinder", "diameter_mm": 28.0, "length_mm": 30.0 });
+    let shaft = |side: &str| {
+        json!({ "diameter_mm": 4.0, "length_mm": 14.0, "side": side, "flat_mm": 3.5,
+                "flat_length_mm": 10.0 })
+    };
+    let holes = |d: f64, circle: f64, count: u32| {
+        json!({ "d_mm": d, "depth_mm": 5.0, "through": false, "pitch_circle_mm": circle,
+                "count": count, "first_deg": 45.0 })
+    };
+    let front = json!({
+        "body": body, "boss": { "diameter_mm": 8.0, "height_mm": 2.0 }, "shaft": shaft("mount"),
+        "holes": [holes(2.5, 16.0, 4)],
+    });
+    let back = json!({
+        "body": body, "shaft": shaft("away"), "holes": [holes(3.9, 19.0, 2)], "odd_holes": 1,
+    });
+    serde_json::from_value(json!({ "solids": 1, "faces": 24, "sides": [front, back] })).unwrap()
+}
+
+/// What an attentive model finds in the motor's datasheet, whose third page
+/// is a picture.
+fn motor_values() -> Vec<Found> {
+    let pages = [
+        "Musterwerk Datasheet, rev. B\nMW-2830 brushless motor\n3200 rpm/V\n2-3S LiPo\n78 g",
+        "Body Ø28 x 30 mm\nWith cables 41 mm wide\nMounting holes 4 x M3, depth 5 mm\n\
+         Pitch circle Ø16 mm\nShaft Ø4 x 12.5 mm",
+        "",
+    ];
+    let mut sheet = Sheet::new(&pages.map(String::from));
+    sheet.shown(3);
+    let holes = "Mounting holes 4 x M3, depth 5 mm";
+    [
+        ("maker", "Musterwerk", "none", 1, "Musterwerk Datasheet"),
+        ("model", "MW-2830", "none", 1, "MW-2830 brushless motor"),
+        (
+            "category",
+            "motor_brushless",
+            "none",
+            1,
+            "MW-2830 brushless motor",
+        ),
+        ("kv", "3200", "rpm/V", 1, "3200 rpm/V"),
+        ("voltage_min", "2", "cells", 1, "2-3S LiPo"),
+        ("voltage_max", "3", "cells", 1, "2-3S LiPo"),
+        ("weight", "78", "g", 1, "78 g"),
+        ("current", "32", "A", 3, "Continuous current 32 A"),
+        ("body_diameter", "28", "mm", 2, "Body Ø28 x 30 mm"),
+        ("body_length", "30", "mm", 2, "Body Ø28 x 30 mm"),
+        ("body_width", "41", "mm", 2, "With cables 41 mm wide"),
+        ("holes_thread", "M3", "none", 2, holes),
+        ("holes_count", "4", "none", 2, holes),
+        ("holes_depth", "5", "mm", 2, holes),
+        ("holes_circle", "16", "mm", 2, "Pitch circle Ø16 mm"),
+        ("shaft_diameter", "4", "mm", 2, "Shaft Ø4 x 12.5 mm"),
+        ("shaft_length", "12.5", "mm", 2, "Shaft Ø4 x 12.5 mm"),
+    ]
+    .into_iter()
+    .map(|(fact, value, unit, page, quote)| {
+        let claim =
+            json!({ "fact": fact, "value": value, "unit": unit, "page": page, "quote": quote });
+        sheet
+            .check(&serde_json::from_value(claim).unwrap())
+            .unwrap_or_else(|why| panic!("{fact}: {why}"))
+    })
+    .collect()
+}
+
+/// The UI's mocked core fills in the form from a checked-in file with this
+/// slice; run with `ACW_UPDATE_GOLDEN=1` to write it, then check the diff.
+#[test]
+fn the_ui_mock_shows_the_core_s_files() {
+    let mut files = Files::default();
+    files.open(true);
+    let step = files.take(&[brought(Kind::Step)], None)[0];
+    files.measured(step, Ok(motor()));
+    let measured = files.view();
+    files.choose_side(1);
+    let back = files.view();
+    files.choose_side(0);
+    let sheet = files.take(&[brought(Kind::Pdf)], None)[0];
+    let pages = vec!["Musterwerk Datasheet".to_string(); 3];
+    files.opened(sheet, Ok((pages, Vec::new())));
+    files.start("Claude Sonnet 5.5").unwrap();
+    files.found(sheet, motor_values());
+    files.ended(sheet, End::Read);
+    let read = files.view();
+    files.choose_side(1);
+    let back_read = files.view();
+    files.remove(Which::StepFile);
+    let read_alone = files.view();
+    let views = json!({
+        "measured": measured, "back": back, "read": read, "back_read": back_read,
+        "read_alone": read_alone,
+    });
+    let mut text = serde_json::to_string_pretty(&views).unwrap();
+    text.push('\n');
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../ui/src/lib/core/mock-component-files.json");
+    if std::env::var("ACW_UPDATE_GOLDEN").is_ok_and(|v| v == "1") {
+        std::fs::write(&path, &text).unwrap();
+        return;
+    }
+    let stored = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        stored == text,
+        "{} is out of date: run with ACW_UPDATE_GOLDEN=1 and check the diff",
+        path.display()
+    );
+}
