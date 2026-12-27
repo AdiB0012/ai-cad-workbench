@@ -105,6 +105,7 @@ import MENU_TOOLS from './mock-tools.json';
 import { supportFor } from '../analyze';
 import { brokenInput, evaluated, namesIn, settled, valueOf, volume } from './mock-model';
 import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } from './mock-parameters';
+import { mockMachine, mockSuggestMaterial, type FilamentQuestion } from './mock-filament';
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
@@ -4518,6 +4519,12 @@ export function createMockCore(
         const answer = formRefusal ?? mockReadyParts(input as Parameters<typeof mockReadyParts>[0], modelNow());
         if ('message' in answer) return Promise.resolve(readyRefusal(tool, answer as ReadyRefusal).result);
         return Promise.resolve({ ok: true, measure: answer, warnings: [], affected: [], moves: [], error: null });
+      }
+      if (tool === 'suggest_material') {
+        const question = input as FilamentQuestion;
+        const made = state.parts.find((p) => p.id === question.part)?.made_for ?? state.project.made_for;
+        const measure = mockSuggestMaterial(question, materials.view(), mockMachine(question, made, printers.view()));
+        return Promise.resolve({ ok: true, measure: { ...measure }, warnings: [], affected: [], moves: [], error: null });
       }
       if (tool === 'explain_value') {
         const { defaultOf } = editContext();

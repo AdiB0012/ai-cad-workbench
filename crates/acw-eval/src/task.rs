@@ -44,7 +44,8 @@ pub struct Task {
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
 /// a part that is there, mounts for bought components, the plan of a whole
 /// project, a part asked for as a file, what the project remembers, why a
-/// value is what it is, and the harder tasks from the reference car.
+/// value is what it is, the filament for a part, and the harder tasks from
+/// the reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -83,6 +84,9 @@ pub enum Group {
     /// Why a value that is there is what it is, and who set it: the
     /// project's own records answer, not the model's memory (F-208).
     Reasons,
+    /// Parts whose filament the user leaves open, and says what they have to
+    /// stand (F-502).
+    Materials,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
@@ -90,7 +94,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -104,6 +108,7 @@ impl Group {
         Self::Exports,
         Self::Memory,
         Self::Reasons,
+        Self::Materials,
         Self::Car,
     ];
 
@@ -128,6 +133,7 @@ impl Group {
             Self::Exports => "exports",
             Self::Memory => "memory",
             Self::Reasons => "reasons",
+            Self::Materials => "materials",
             Self::Car => "car",
         }
     }
@@ -177,6 +183,10 @@ pub struct Round {
     /// one that was opened.
     #[serde(default)]
     pub opens_slicer: bool,
+    /// Whether the user leaves the filament to the model (F-502): they allow
+    /// the call that changes what a part is made for.
+    #[serde(default)]
+    pub takes_filament: bool,
     /// Whether the user asks for the plan of the whole project, or a change
     /// to it (F-901): the round ends when they accept the card the model
     /// proposed, and nothing is built.
@@ -407,6 +417,13 @@ pub enum Check {
         #[serde(default)]
         part: PartName,
     },
+    /// The part's target, its own or the project's, names one of these
+    /// materials, by id (F-502, F-800).
+    MadeFor {
+        #[serde(default)]
+        part: PartName,
+        materials: Vec<String>,
+    },
     /// One print check has the status `status` (`pass`, `warn`, `fail`).
     PrintCheck {
         #[serde(default)]
@@ -629,6 +646,7 @@ impl Check {
             Self::Feature { .. } => "feature",
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
+            Self::MadeFor { .. } => "made_for",
             Self::PrintCheck { .. } => "print_check",
             Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",
@@ -693,6 +711,9 @@ impl Check {
                 || names_nothing(says)
                 || (!never.is_empty() && names_nothing(never)))
             .then_some("an answer check names what the answer says, each in a word or more"),
+            Self::MadeFor { materials, .. } => {
+                names_nothing(materials).then_some("a made_for check names the materials that suit")
+            }
             Self::Decisions { says } => says
                 .iter()
                 .any(|list| names_nothing(list))

@@ -345,7 +345,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 - **An element** is a plane level with a base plane, an axis along X, Y or Z, or a point. The call gives exactly one of `plane`, `axis` and `point_mm`. Without any, it removes the element. An element of that name is replaced as a whole.
 - **Values are expressions** of the project's parameters, such as `{"expr": "wheelbase / 2"}`. Elements never name each other: what two of them share is a parameter. The layout values of F-411, such as the wheelbase and the ride height, are therefore parameters the elements use.
-- **A place** holds one part by an anchor on one element, `on`, or on an interface (2.41). The anchor is a flat face, a round face by its axis, or an axis of the part, and the part's origin when left out. `offset_mm` and `turn_deg` go along and about the project's axes, or the interface's own on an interface, and `flip` turns the anchor the other way round.
+- **A place** holds one part by an anchor on one element, `on`, or on an interface (2.42). The anchor is a flat face, a round face by its axis, or an axis of the part, and the part's origin when left out. `offset_mm` and `turn_deg` go along and about the project's axes, or the interface's own on an interface, and `flip` turns the anchor the other way round.
 - **A part may stand in several places,** such as one wheel at four corners. `place` names each one, and is the part's id when left out. A call without `on` takes the part out of the place.
 - **Names stay names.** A place on an element or a face that does not exist is `REF_NOT_FOUND`, and a face whose pieces lie on no one plane or axis is `REF_AMBIGUOUS`. A face that is neither flat nor round is `INVALID_INPUT`. A part is never put at the nearest face or element (F-106).
 - **A change may not break a place.** A call that takes away an element or a face that a part stands by is refused with `REF_NOT_FOUND`, whichever tool it is. The error names the part, its places and what is gone. A place that was broken before, as after a hand edit of the files, blocks no change elsewhere.
@@ -652,7 +652,22 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 - **`GEAR_CONTACT_LOW`** warns when fewer than 1.2 pairs of teeth touch on average, since the pair would run unevenly. More teeth, or a smaller pressure angle, mend it.
 - **Refused** with `INVALID_INPUT` at the field: a feature that is no gear, a gear with itself, two pitches or two pressure angles that differ, a play larger than the teeth allow, and pinions that no gear can be. A `name` is refused when a parameter of it is the user's or another pair's, or gives a third gear its teeth. A call that would remove slots in use is refused at `pinion_teeth`.
 
-### 2.41 Interfaces between parts
+### 2.41 Which filament suits a part
+
+`suggest_material` ranks the materials of the user's library for what a part has to stand, and says why (F-502). It changes nothing: `set_target` makes the part for the one the user picks (2.9). The grades and the order come from the rules engine and its cited values, never from a model (AD-04; architecture, "Rules engine", "Which filament suits").
+
+- **`needs`** names one or more of eight things: `heat`, `knocks`, `load` (weight and pull), `stiff` (it must not bend), `flexible` (it has to), `rubbing`, `sun` and `lightweight`. `temperature_c` is how hot the part gets. It counts as `heat` by itself, and without it heat means a place beside a motor.
+- **`materials`** lists every filament the printer prints, the best first. `reasons` has one entry for each need, in the order of the list above: the `grade`, `good`, `fair`, `poor` or `unknown`, and the value it goes by, such as `softens_at_c`. `unknown` means that no maker publishes the value. Rubbing and sun have a grade and no value, since makers compare them in words.
+- **`wet_mpa`** is the strength or the stiffness of a filament that took up water, where that costs it a grade, as with nylon.
+- **`recommended`** marks the first one when it is known to stand every need: `poor` and `unknown` at nothing. When none is marked, the first comes closest.
+- **`flexes`** marks a filament that bends like rubber when nobody asked for that. It is never recommended.
+- **`care`** is what to see to before it prints well: `closed_chamber`, `dry` and `hard_nozzle`.
+- **`left_out`** lists what the printer cannot print, each with `why`: `hard_nozzle`, `wider_nozzle`, with `least_nozzle_mm`, or `closed_chamber`. The printer and the nozzle are those of the part's target, or of the project's without `part`. Without a target nothing is left out.
+- **The target picker** names the `printer`, `nozzle_mm` and `nozzle_material` picked in its form, before they are set. A model does not read these three fields. They are held to the rules of `set_target`.
+- **Words.** The answer is data. The window words each reason in the user's language (NF-19), and the assistant words it in its reply.
+- **Refused** with `INVALID_INPUT`: no need and no temperature, `stiff` together with `flexible`, a part that does not exist, and a printer or a nozzle that `set_target` would refuse too.
+
+### 2.42 Interfaces between parts
 
 `set_interface` says once what two parts share where they meet, and `apply_interface` gives a part its side of it (F-118). What an interface is, and where it lies in a part, is in the architecture, "Interfaces between parts".
 
@@ -666,7 +681,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 
 ## 3. Catalogue
 
-"Full" marks the 81 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, and the ready-made parts. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, the four tools that bring files in and the four of the build plates join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 82 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, and the ready-made parts. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, the four tools that bring files in and the four of the build plates join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -738,6 +753,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734). | F-503, F-501, F-101 |
 | `get_fit@1` | yes | read | safe | What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501). | F-501, F-503, F-208 |
 | `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
+| `suggest_material@1` | yes | read | safe | Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why. | F-502, F-800 |
 
 ### 3.5 Components
 

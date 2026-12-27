@@ -280,6 +280,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "score_orientations@1",
         "submit_plan@1",
         "suggest_joints@1",
+        "suggest_material@1",
     ];
     assert_eq!(ids(&Context::agent(Phase::Clarify)), early);
     assert_eq!(ids(&Context::agent(Phase::Plan)), early[1..]);
@@ -300,7 +301,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // F-109, F-903, F-904, F-900, F-901, F-212, F-112, F-409, F-702, F-706,
     // F-700, F-511).
     let all = registry.entries().count();
-    assert_eq!(all, 81);
+    assert_eq!(all, 82);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 22);
     assert!(act.contains(&"correct_checks@1".to_string()));

@@ -15,6 +15,8 @@
 //!   their sources, and the ids of the materials the user adds.
 //! - [`catalog`]: the materials the user sees, built-in, edited and
 //!   added, from the rows of the library database.
+//! - [`filament`]: which of the materials suits a part, by what it has to
+//!   stand, with the reasons (ACW-155).
 //! - [`component`]: a bought component to design around (F-402), such as a
 //!   motor or a servo: its sizes, its mounting holes, and what each value
 //!   rests on.
@@ -62,6 +64,7 @@ pub mod component;
 pub mod edit;
 pub mod error;
 pub mod feedback;
+pub mod filament;
 pub mod fit;
 pub mod gear;
 pub mod hole;

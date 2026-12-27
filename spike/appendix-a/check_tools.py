@@ -87,7 +87,7 @@ FEATURE_TYPES = [
 ]
 # A score runs from 0 to 100, 100 the best (Appendix A, 2.2). `one_to` is a
 # scale, such as 7 for 1:7 (F-103), and `_px` a place on an image (F-704).
-UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|px|deg|g|g_mm2|pct|unit)$|(^|_)score$|^one_to$")
+UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|px|deg|g|g_mm2|g_per_cm3|kj_per_m2|mpa|c|pct|unit)$|(^|_)score$|^one_to$")
 # Integers are counts. Their names must say so. `version`, `record` and
 # `replaces` number rather than count: a tool's version, a print record's id
 # in prints.jsonl, and a decision's place in the list (F-212). `strength`
@@ -148,7 +148,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 81
+FULL_COUNT = 82
 
 
 def load() -> dict[str, Any]:

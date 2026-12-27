@@ -15,7 +15,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_ten_groups_beside_them_and_the_car_apart() {
+fn the_suite_has_the_20_tasks_of_r1_eleven_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -34,13 +34,14 @@ fn the_suite_has_the_20_tasks_of_r1_ten_groups_beside_them_and_the_car_apart() {
     assert_eq!(tasks(Group::Exports), 1);
     assert_eq!(tasks(Group::Memory), 1);
     assert_eq!(tasks(Group::Reasons), 1);
+    assert_eq!(tasks(Group::Materials), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 49);
+    assert_eq!(suite.tasks.len(), 50);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 39);
+    assert_eq!(run(&[]), 40);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 49);
+    assert_eq!(run(&Group::ALL), 50);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
