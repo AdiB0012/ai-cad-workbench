@@ -31,7 +31,7 @@ fn about(name: &str) -> About {
         name: Some(name.into()),
         reason: Reason::Kept,
         variant: None,
-        prints: BTreeSet::new(),
+        prints: BTreeMap::new(),
     }
 }
 
@@ -305,18 +305,20 @@ fn a_name_and_a_print_are_noted_without_touching_the_design() {
             id: "short".into(),
             name: "Short nose".into(),
         }),
-        prints: BTreeSet::from([3]),
+        prints: BTreeMap::from([(3, AT.into())]),
         ..about("")
     };
     let kept = versions::keep(&root, printed.clone(), &car(80.0)).unwrap();
     versions::rename(&root, ID, "On the car").unwrap();
-    versions::add_print(&root, ID, 4).unwrap();
-    let version = versions::add_print(&root, ID, 4).unwrap();
+    let later = "2026-12-28T08:00:00Z";
+    versions::add_print(&root, ID, 4, AT).unwrap();
+    // An undo took that record, and the next one got its id.
+    let version = versions::add_print(&root, ID, 4, later).unwrap();
     assert_eq!(
         version.about,
         About {
             name: Some("On the car".into()),
-            prints: BTreeSet::from([3, 4]),
+            prints: BTreeMap::from([(3, AT.into()), (4, later.into())]),
             ..printed
         }
     );
@@ -400,9 +402,126 @@ fn git_knows_the_files_of_the_kept_versions() {
     save_state(&mut project, &now).unwrap();
     assert!(ignored().contains(&format!("!/{own}")));
     assert!(!ignored().contains(&format!("!/{taken_back}")));
+    // Also once the project no longer knows the file.
+    now = car(90.0);
+    save_state(&mut project, &now).unwrap();
+    assert!(ignored().contains(&format!("!/{own}")));
+    assert!(!ignored().contains(&format!("!/{taken_back}")));
     versions::delete(&root, &kept.id).unwrap();
     save_state(&mut project, &now).unwrap();
     assert!(!ignored().contains(&own));
+}
+
+/// A version that cannot be opened now may open in a newer app, so what it
+/// uses stays: the files it names, or all of them when nobody can tell.
+#[test]
+fn the_files_of_a_version_that_cannot_be_read_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let mut project = Project::open(&root).unwrap();
+    let [its, stray] = [b"own", b"two"].map(|bytes| {
+        let file = references::stage(&root, Format::Step, bytes).unwrap();
+        references::keep(&root, &file).unwrap();
+        file
+    });
+    let mut state = car(80.0);
+    state
+        .apply(&ChangeSet::default().set_reference(&its, reference(true)))
+        .unwrap();
+    save_state(&mut project, &state).unwrap();
+    versions::keep(&root, about("with a file"), &state).unwrap();
+    // The project uses no file any more, but it had one: the lock is there.
+    let now = car(90.0);
+    let path = root.join(layout::VERSIONS).join(format!("{ID}.json"));
+    let good = fs::read_to_string(&path).unwrap();
+    let part = root.join("versions/parts").join(&graphs(&root)[0]);
+    let kept_part = fs::read(&part).unwrap();
+    let there = |file: &String| references::folder(&root).join(file).is_file();
+    let shared = || {
+        let text = fs::read_to_string(root.join("references/.gitignore")).unwrap();
+        text.contains(&format!("!/{its}\n"))
+    };
+
+    // It names its files, though a part of it is gone or unknown.
+    fs::remove_file(&part).unwrap();
+    assert_eq!(listed(&root).1.len(), 1);
+    save_state(&mut project, &now).unwrap();
+    assert!(shared());
+    fs::write(&part, &kept_part).unwrap();
+    let unknown = good.replacen("\"parts\"", "\"wheels\": {}, \"parts\"", 1);
+    fs::write(&path, &unknown).unwrap();
+    assert_eq!(listed(&root).1.len(), 1);
+    save_state(&mut project, &now).unwrap();
+    assert!(shared());
+    let used = versions::references(&root);
+    assert!(!used.any);
+    assert_eq!(
+        used.files,
+        BTreeMap::from([(its.clone(), Some(reference(true)))])
+    );
+    references::tidy(&root, &BTreeSet::new()).unwrap();
+    assert!(there(&its) && !there(&stray));
+
+    // What a newer app or a damage left says nothing for sure.
+    references::keep(&root, &stray).unwrap();
+    let newer = good.replacen("\"schema_version\": 1", "\"schema_version\": 2", 1);
+    assert_ne!(newer, good);
+    for text in [newer.as_str(), "{ \"half\": "] {
+        fs::write(&path, text).unwrap();
+        assert!(versions::references(&root).any);
+        save_state(&mut project, &now).unwrap();
+        assert!(shared());
+        assert!(
+            references::tidy(&root, &BTreeSet::new())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(there(&its) && there(&stray));
+    }
+    // What the project says of a file now still counts more.
+    state
+        .apply(&ChangeSet::default().set_reference(&its, reference(false)))
+        .unwrap();
+    save_state(&mut project, &state).unwrap();
+    assert!(!shared());
+}
+
+/// Git reads the names in `references/.gitignore`, and a shared project may
+/// hold any name.
+#[test]
+fn a_version_names_no_file_but_one_of_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    versions::keep(&root, about("x"), &car(80.0)).unwrap();
+    let path = root.join(layout::VERSIONS).join(format!("{ID}.json"));
+    let mut file: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let record = serde_json::to_value(reference(true)).unwrap();
+    file["design"]["references"] = json!({ "a\n!/*.step": record, "../x.step": record });
+    fs::write(&path, file.to_string()).unwrap();
+    assert_eq!(listed(&root).0.len(), 1);
+    assert_eq!(versions::references(&root), versions::Used::default());
+}
+
+/// A design counts as kept only while its version opens (F-209).
+#[test]
+fn a_version_with_a_changed_graph_holds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let state = car(80.0);
+    let first = versions::keep(&root, about("first"), &state).unwrap();
+    let holding = |state: &ProjectState| versions::holding(&root, state).unwrap().map(|v| v.id);
+    assert_eq!(holding(&state), Some(first.id.clone()));
+    assert_eq!(holding(&car(90.0)), None);
+    // A formatter rewrote it: the same JSON, but not the same text.
+    let part = root.join("versions/parts").join(&graphs(&root)[0]);
+    let text = fs::read_to_string(&part).unwrap();
+    fs::write(&part, format!("{text}\n")).unwrap();
+    assert_eq!(listed(&root).0.len(), 1);
+    assert_eq!(holding(&state), None);
+    // The next version brings the graph back, for both.
+    let second = versions::keep(&root, about("second"), &state).unwrap();
+    assert_eq!(holding(&state), Some(second.id));
+    assert!(versions::design(&root, &first.id).is_ok());
 }
 
 /// A shared project could otherwise have the app write outside it.

@@ -3057,6 +3057,7 @@
   "failure.version_name": "That name cannot be used. Type 1 to 60 characters on one line.",
   "failure.version_not_kept": "The version could not be kept: the project folder cannot be written. Nothing was changed.",
   "failure.version_unreadable": "That version cannot be read. The project stays as it is.",
+  "failure.compare_failed": "The comparison did not work this time. The project stays as it is. Try it again.",
   "failure.version_held": "A variant is in that version. Open the variant or remove it first.",
   "failure.no_comparison": "No version is compared any more.",
   "failure.print_not_kept": "The print is recorded, but the app could not keep the version it was made from: the project folder cannot be written.",

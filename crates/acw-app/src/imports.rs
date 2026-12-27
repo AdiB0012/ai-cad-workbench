@@ -170,13 +170,8 @@ fn tidy_scale(one_to: f64) -> f64 {
 /// says so in the log and lacks what is not seen in it. What a kept version
 /// uses stays too, so going back to it finds the file (F-114).
 pub fn missing(root: &Path, listed: &BTreeSet<String>) -> BTreeSet<String> {
-    let mut used = crate::versions::files(root);
-    used.extend(listed.iter().cloned());
-    match references::tidy(root, &used) {
-        Ok(missing) => missing
-            .into_iter()
-            .filter(|file| listed.contains(file))
-            .collect(),
+    match references::tidy(root, listed) {
+        Ok(missing) => missing.into_iter().collect(),
         Err(err) => {
             crate::report!("the files the project brought in are not tidied: {err}");
             let listed = listed.iter().map(String::as_str);

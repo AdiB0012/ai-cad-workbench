@@ -23,6 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::display::tidy;
+use acw_core::reference::Format;
 use acw_core::variants::{is_version_id, name_problem};
 use acw_core::{ChangeSet, ProjectState, ReferenceFile};
 use serde::{Deserialize, Serialize};
@@ -75,9 +76,10 @@ pub struct About {
     /// The variant that was open. None for the original.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<InVariant>,
-    /// The print records of what was printed from it, by id.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub prints: BTreeSet<u64>,
+    /// The print records of what was printed from it, by id, each with the
+    /// time it was recorded: an undo gives an id free again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prints: BTreeMap<u64, String>,
 }
 
 impl About {
@@ -103,6 +105,27 @@ pub struct Version {
 pub struct Listed {
     pub id: String,
     pub version: Result<Version, Error>,
+}
+
+/// The files of `references/` the kept versions use.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Used {
+    /// Each with what the newest version says of it. `None` when this app
+    /// cannot read that.
+    pub files: BTreeMap<String, Option<ReferenceFile>>,
+    /// One of the versions cannot be read, so it may use any file.
+    pub any: bool,
+}
+
+impl Used {
+    /// Whether git may go on taking `file`, which only the versions use: the
+    /// newest one that names it says so, or nobody can tell.
+    pub(crate) fn shares(&self, file: &str) -> bool {
+        match self.files.get(file) {
+            Some(record) => record.as_ref().is_none_or(|record| record.may_share),
+            None => self.any,
+        }
+    }
 }
 
 /// `versions/<id>.json`. What is said of it is a field of its own, not
@@ -211,10 +234,11 @@ pub fn rename(root: &Path, id: &str, name: &str) -> Result<Version, Error> {
     change(root, id, |about| about.name = Some(name))
 }
 
-/// Notes that print record `print` was printed from a version.
-pub fn add_print(root: &Path, id: &str, print: u64) -> Result<Version, Error> {
+/// Notes that print record `print`, recorded at the time `at`, was printed
+/// from a version.
+pub fn add_print(root: &Path, id: &str, print: u64, at: &str) -> Result<Version, Error> {
     change(root, id, |about| {
-        about.prints.insert(print);
+        about.prints.insert(print, at.to_string());
     })
 }
 
@@ -233,14 +257,51 @@ pub fn digest(state: &ProjectState) -> Result<String, Error> {
     packed(state).map(|packed| digest_of(&packed.design))
 }
 
-/// The files the kept versions use, each with what the newest of them says
-/// of it. `references/` keeps them as long as a version does.
-pub fn references(root: &Path) -> BTreeMap<String, ReferenceFile> {
-    list(root)
-        .into_iter()
-        .filter_map(|listed| listed.version.ok())
-        .flat_map(|version| version.references)
-        .collect()
+/// The newest version that holds the design of `state`, and opens. One that
+/// lost a feature graph, or whose graph was changed from outside, does not
+/// hold it any more.
+pub fn holding(root: &Path, state: &ProjectState) -> Result<Option<Version>, Error> {
+    let digest = digest(state)?;
+    let good = list(root).into_iter().rev().flat_map(|one| one.version);
+    let mut same = good.filter(|version| version.digest == digest);
+    Ok(same.find(|version| design(root, &version.id).is_ok()))
+}
+
+/// The files the kept versions use. `references/` keeps them as long as a
+/// version does, also one that cannot be opened: a newer app may open it.
+pub fn references(root: &Path) -> Used {
+    let mut used = Used::default();
+    for listed in list(root) {
+        match listed.version {
+            Ok(version) => {
+                let files = version.references.into_iter();
+                used.files.extend(files.map(|(file, it)| (file, Some(it))));
+            }
+            Err(_) => match named(root, &listed.id) {
+                Some(files) => used.files.extend(files),
+                None => used.any = true,
+            },
+        }
+    }
+    // A shared project may name anything here, and git reads these names.
+    used.files.retain(|file, _| Format::of(file).is_some());
+    used
+}
+
+/// The files a version names that cannot be opened. `None` when nobody can
+/// tell: a newer app may name them elsewhere.
+fn named(root: &Path, id: &str) -> Option<BTreeMap<String, Option<ReferenceFile>>> {
+    let path = existing(root, id).ok()?;
+    let file: Value = from_json(&path, &read_text(&path).ok()?).ok()?;
+    if file.get("schema_version")?.as_u64()? != u64::from(SCHEMA_VERSION) {
+        return None;
+    }
+    let files = match file.get("design")?.as_object()?.get("references") {
+        Some(files) => files.as_object()?.clone(),
+        None => serde_json::Map::new(),
+    };
+    let read = |(file, it)| (file, serde_json::from_value(it).ok());
+    Some(files.into_iter().map(read).collect())
 }
 
 fn folder(root: &Path) -> PathBuf {

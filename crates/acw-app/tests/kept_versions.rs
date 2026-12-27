@@ -15,6 +15,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use acw_app::geometry::{session, worker_spec};
@@ -22,7 +23,7 @@ use acw_app::turn::Halt;
 use acw_app::versions::{Also, Held, VersionView, VersionsView};
 use acw_app::workbench::{EditResult, Slices, Workbench};
 use acw_store::versions::Reason;
-use acw_tools::{Geometry, ToolError};
+use acw_tools::{ErrorCode, Geometry, ToolError};
 use common::golden;
 use serde_json::{Value, json};
 
@@ -37,11 +38,18 @@ impl Clock {
     }
 }
 
-/// A stand-in for the geometry worker: every part rebuilds, to one block.
-struct Blocks;
+/// A stand-in for the geometry worker: every part rebuilds, to one block,
+/// while the worker is not `down`.
+#[derive(Clone, Default)]
+struct Blocks {
+    down: Arc<AtomicBool>,
+}
 
 impl Geometry for Blocks {
     fn rebuild_part(&mut self, _: &Value) -> Result<Value, ToolError> {
+        if self.down.load(Ordering::Relaxed) {
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "it died"));
+        }
         Ok(json!({ "bodies": { "main": {
             "volume_mm3": 1000.0,
             "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [20.0, 10.0, 5.0] },
@@ -49,9 +57,9 @@ impl Geometry for Blocks {
     }
 }
 
-fn blocks() -> Workbench {
+fn blocks(worker: Blocks) -> Workbench {
     let mut wb = Workbench::new();
-    wb.set_geometry(Arc::new(|_: &Path| Box::new(Blocks)));
+    wb.set_geometry(Arc::new(move |_: &Path| Box::new(worker.clone())));
     wb
 }
 
@@ -67,7 +75,7 @@ impl App {
     /// With a stand-in for the geometry worker, for which every part is a
     /// block.
     fn new() -> Self {
-        Self::with(blocks())
+        Self::with(blocks(Blocks::default()))
     }
 
     /// With the real one.
@@ -404,6 +412,72 @@ fn a_print_keeps_its_version_and_a_second_one_shares_it() {
     assert_eq!(app.named("Longer").printed, ["Nose"]);
 }
 
+/// An undo gives the id of a print free, so the next one takes it: a version
+/// must not claim what was printed later from another.
+#[test]
+fn a_print_that_was_undone_leaves_its_version() {
+    let mut app = App::new();
+    app.for_a_printer();
+    app.keep("Short");
+    app.edit("record_print", printed("ok"));
+    assert_eq!(app.named("Short").printed, ["Nose"]);
+    let (based_on, at) = (app.revision(), app.clock.tick());
+    app.wb.undo(based_on, &at).unwrap();
+    app.wb.publish();
+    assert!(app.named("Short").printed.is_empty());
+    app.set("nose_l", "110 mm");
+    app.keep("Long");
+    app.edit("record_print", printed("ok"));
+    assert_eq!(app.named("Long").printed, ["Nose"]);
+    assert!(app.named("Short").printed.is_empty());
+}
+
+/// The version that holds a design was changed from outside, as by a program
+/// that formats JSON: the design must not be left in one nobody can open.
+#[test]
+fn a_design_is_never_left_in_a_version_that_does_not_open() {
+    let mut app = App::new();
+    let first = app.keep("First");
+    let length = app.value("nose_l");
+    for (path, bytes) in files(&app.root) {
+        if path.parent().unwrap().ends_with("parts") {
+            std::fs::write(path, [&bytes[..], b"\n"].concat()).unwrap();
+        }
+    }
+    app.edit("start_variant", json!({ "name": "Long" }));
+    assert_eq!(app.versions().versions.len(), 2);
+    let left = app.versions().variants[0].version.clone().unwrap();
+    assert_ne!(left, first);
+    app.set("nose_l", "110 mm");
+    app.edit("open_variant", json!({}));
+    assert_eq!(app.value("nose_l"), length);
+}
+
+/// A worker that died says nothing about the version: the next try may do.
+#[test]
+fn a_comparison_that_fails_does_not_blame_the_version() {
+    let worker = Blocks::default();
+    let mut app = App::with(blocks(worker.clone()));
+    let first = app.keep("First");
+    app.set("nose_l", "110 mm");
+    let before = app.revision();
+    app.restart();
+    worker.down.store(true, Ordering::Relaxed);
+    let at = app.clock.tick();
+    let failed = app.wb.version_compare(&first, &at).unwrap_err();
+    assert_eq!(failed.code, "compare_failed", "{}", failed.detail);
+    let gone = app.wb.version_compare("2020-01-01T00-00-00Z", &at);
+    assert_eq!(gone.unwrap_err().code, "version_unreadable");
+    app.wb.publish();
+    assert_eq!(app.versions().comparing, None);
+    assert_eq!(app.value("nose_l"), "110 mm");
+    worker.down.store(false, Ordering::Relaxed);
+    app.compare(&first);
+    app.accept();
+    assert_ne!(app.value("nose_l"), "110 mm");
+    assert!(app.revision() > before);
+}
+
 /// The print happened, so it is recorded also when the disk is full.
 #[test]
 fn a_print_counts_when_its_version_cannot_be_kept() {
@@ -442,7 +516,7 @@ fn a_crash_while_a_version_is_kept_loses_neither_state() {
     std::fs::remove_file(&second).unwrap();
     std::fs::write(second.with_extension("json.tmp"), &whole[..whole.len() / 2]).unwrap();
     // The app is gone without closing the project.
-    drop(std::mem::replace(&mut app.wb, blocks()));
+    drop(std::mem::replace(&mut app.wb, blocks(Blocks::default())));
     app.wb.open(&app.root, "2026-12-27T11:00:00Z").unwrap();
     app.wb.publish();
     if app.slices().recovery.is_some() {

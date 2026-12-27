@@ -3057,6 +3057,7 @@
   "failure.version_name": "Dieser Name geht nicht. Geben Sie 1 bis 60 Zeichen in einer Zeile ein.",
   "failure.version_not_kept": "Die Version ließ sich nicht behalten: Der Projektordner lässt sich nicht beschreiben. Nichts wurde geändert.",
   "failure.version_unreadable": "Diese Version ist nicht lesbar. Das Projekt bleibt, wie es ist.",
+  "failure.compare_failed": "Der Vergleich hat diesmal nicht funktioniert. Das Projekt bleibt, wie es ist. Versuchen Sie es noch einmal.",
   "failure.version_held": "Eine Variante steckt in dieser Version. Öffnen oder entfernen Sie zuerst die Variante.",
   "failure.no_comparison": "Es wird keine Version mehr verglichen.",
   "failure.print_not_kept": "Der Druck ist erfasst, aber die App konnte die Version nicht behalten, von der er stammt: Der Projektordner lässt sich nicht beschreiben.",

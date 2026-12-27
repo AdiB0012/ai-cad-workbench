@@ -3113,7 +3113,13 @@ impl Workbench {
         let answer = meter.unless(refused, || path.call(&user, request, log));
         if let Some(err) = answer.error {
             let _ = path.reject(&user, at, log);
-            return Err(Failure::new("version_unreadable", err.to_string()));
+            // Only the version itself is an input. The rest is trouble of
+            // the worker's, and the next try may do better.
+            let code = match err.code {
+                ErrorCode::InvalidInput => "version_unreadable",
+                _ => "compare_failed",
+            };
+            return Err(Failure::new(code, err.to_string()));
         }
         if let Phase::Open(open) = &self.phase {
             self.kept.compare(Some((id, open.path.transactions())));

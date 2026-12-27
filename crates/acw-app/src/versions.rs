@@ -125,19 +125,9 @@ impl acw_tools::Versions for InFolder {
     }
 
     fn holding(&self, model: &ProjectState) -> Option<String> {
-        let digest = versions::digest(model).ok()?;
-        let listed = versions::list(&self.0).into_iter().rev();
-        listed
-            .filter_map(|listed| listed.version.ok())
-            .find(|version| version.digest == digest)
-            .map(|version| version.id)
+        let version = versions::holding(&self.0, model).ok()?;
+        version.map(|version| version.id)
     }
-}
-
-/// The files of `references/` the kept versions of the project at `root`
-/// use.
-pub fn files(root: &Path) -> BTreeSet<String> {
-    versions::references(root).into_keys().collect()
 }
 
 /// The kept versions of the open project, as last read.
@@ -170,15 +160,8 @@ impl Kept {
 
     /// The versions the user kept and named, for the timeline.
     pub fn for_timeline(&self) -> Vec<KeptVersion> {
-        self.good().filter_map(in_timeline).collect()
-    }
-
-    fn good(&self) -> impl DoubleEndedIterator<Item = &Version> {
-        let good = |(_, version): &'_ (String, Result<Version, String>)| version.is_ok();
-        self.list
-            .iter()
-            .filter(move |one| good(one))
-            .filter_map(|(_, version)| version.as_ref().ok())
+        let good = self.list.iter().flat_map(|(_, version)| version);
+        good.filter_map(in_timeline).collect()
     }
 
     /// Works out which versions are the project as it is, once for each
@@ -213,26 +196,32 @@ impl Kept {
             name,
             reason,
             variant,
-            prints: BTreeSet::new(),
+            prints: BTreeMap::new(),
         };
         let version = versions::keep(&self.root, about, state).map_err(not_kept)?;
         self.read();
         Ok((version.id.clone(), in_timeline(&version)))
     }
 
-    /// Keeps the committed design, unless a version holds it already. The id
-    /// is of the version this made.
+    /// Keeps the committed design, unless a version that opens holds it
+    /// already. The id is of the version this made.
     pub fn keep_new(
         &mut self,
         state: &ProjectState,
         reason: Reason,
         at: &str,
     ) -> Result<Option<String>, Failure> {
-        let digest = versions::digest(state).map_err(not_kept)?;
-        if self.good().any(|version| version.digest == digest) {
+        if self.holding(state)?.is_some() {
             return Ok(None);
         }
         self.keep(state, reason, None, at).map(|(id, _)| Some(id))
+    }
+
+    /// The newest version that holds the design of `state`. Read from the
+    /// disk: what was listed when the project opened may be broken by now.
+    fn holding(&self, state: &ProjectState) -> Result<Option<String>, Failure> {
+        let version = versions::holding(&self.root, state).map_err(not_kept)?;
+        Ok(version.map(|version| version.id))
     }
 
     /// Takes back a version [`Kept::keep_new`] made for a call that was
@@ -253,13 +242,11 @@ impl Kept {
         state: &ProjectState,
         before: &BTreeSet<u64>,
     ) -> Result<(), Failure> {
-        let digest = versions::digest(state).map_err(not_kept)?;
-        let holding = self.good().rev().find(|version| version.digest == digest);
-        let Some(id) = holding.map(|version| version.id.clone()) else {
+        let Some(id) = self.holding(state)? else {
             return Ok(());
         };
-        for (print, _) in state.prints().filter(|(id, _)| !before.contains(id)) {
-            versions::add_print(&self.root, &id, print).map_err(not_kept)?;
+        for (print, record) in state.prints().filter(|(id, _)| !before.contains(id)) {
+            versions::add_print(&self.root, &id, print, &record.at).map_err(not_kept)?;
         }
         self.read();
         Ok(())
@@ -383,14 +370,17 @@ fn held(transactions: &Transactions) -> BTreeMap<&str, Held> {
 }
 
 /// The parts that were printed from a version, each once, by the name it had
-/// when it was printed.
+/// when it was printed. A record with the id but another time is a later
+/// print: an undo took the one that was noted.
 fn printed(
     about: &About,
     prints: &BTreeMap<u64, &PrintRecord>,
     names: &BTreeMap<String, String>,
 ) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
-    for print in about.prints.iter().filter_map(|id| prints.get(id)) {
+    let noted = about.prints.iter();
+    let noted = noted.filter_map(|(id, at)| prints.get(id).filter(|print| print.at == *at));
+    for print in noted {
         let name = print
             .name
             .clone()

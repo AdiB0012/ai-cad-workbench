@@ -423,12 +423,10 @@ impl Project {
             return Ok(());
         }
         // Before the lock, so no moment has a file git may take that nobody
-        // said may be passed on. A kept version's files lie there too, and
-        // what the project says of a file now counts more (F-114).
-        let mut there = crate::versions::references(&self.root);
-        there.extend(files.clone());
-        let listed = there.iter().map(|(file, record)| (file.as_str(), record));
-        crate::references::write_ignore(&self.root, listed)?;
+        // said may be passed on.
+        let kept = crate::versions::references(&self.root);
+        let listed = files.iter().map(|(file, record)| (file.as_str(), record));
+        crate::references::write_ignore(&self.root, listed, &kept)?;
         let lock = ReferencesLock {
             schema_version: reference::SCHEMA_VERSION,
             files,
