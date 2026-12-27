@@ -1017,14 +1017,15 @@ impl<'a> Measurer<'a> {
             let spec = (self.state.component(bought.component))
                 .ok_or_else(|| format!("{}: the project holds no spec of it", bought.part))
                 .and_then(|spec| acw_core::component::pinned(bought.component, spec))?;
-            let mut corners = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-            for (_, block) in spec.takes() {
-                for i in 0..3 {
-                    let [low, high] = block.reach(std::array::from_fn(|k| f64::from(k == i)));
-                    corners[0][i] = corners[0][i].min(low);
-                    corners[1][i] = corners[1][i].max(high);
-                }
-            }
+            let takes = spec.takes();
+            // How far all its blocks reach along X, Y and Z, below and above.
+            let along = |axis: usize, end: usize| {
+                let way = std::array::from_fn(|i| f64::from(i == axis));
+                let ends = takes.iter().map(|(_, block)| block.reach(way)[end]);
+                ends.reduce(if end == 0 { f64::min } else { f64::max })
+                    .unwrap_or_default()
+            };
+            let corners = [0, 1].map(|end| [0, 1, 2].map(|axis| along(axis, end)));
             boxes.insert(bought.part.to_string(), corners);
         }
         for part in self.made() {

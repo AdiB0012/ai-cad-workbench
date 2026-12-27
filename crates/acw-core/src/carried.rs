@@ -43,10 +43,9 @@ pub fn carried<'s>(state: &'s ProjectState, part: &'s str) -> Option<Carried<'s>
     let moved = ["at", "turn", "offset", "reverse", "suppressed"];
     let as_it_comes = feature["type"] == "component"
         && feature["on"] == json!({ "plane": "XY" })
-        && moved.iter().all(|field| match &feature[*field] {
-            Value::Null | Value::Bool(false) => true,
-            _ => false,
-        });
+        && moved
+            .iter()
+            .all(|field| matches!(&feature[*field], Value::Null | Value::Bool(false)));
     as_it_comes.then_some(Carried {
         part,
         feature: feature["id"].as_str()?,
