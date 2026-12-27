@@ -152,17 +152,18 @@
   }
 </script>
 
-{#snippet size(id: string, name: MessageKey, value: string, change: (text: string) => void, unit: string, optional = false)}
+{#snippet size(id: string, name: MessageKey, value: string, change: (text: string) => void, unit: string, optional = false, hint?: MessageKey)}
   <div class="field">
     <label for={`shape-${id}`}>{t(name)}{#if optional}<span class="optional">{t('form.optional')}</span>{/if}</label>
     <div class="value">
-      {@render quantity(`shape-${id}`, value, change, optional)}
+      {@render quantity(`shape-${id}`, value, change, optional, hint)}
       {#if unit}<span class="unit">{unit}</span>{/if}
     </div>
+    {#if hint}<p class="hint" id={`shape-${id}-hint`}>{t(hint)}</p>{/if}
   </div>
 {/snippet}
 
-{#snippet quantity(id: string, value: string, change: (text: string) => void, optional = false)}
+{#snippet quantity(id: string, value: string, change: (text: string) => void, optional = false, hint?: MessageKey)}
   <input
     {id}
     type="text"
@@ -171,6 +172,7 @@
     autocomplete="off"
     title={t('form.quantityTitle')}
     data-optional={optional ? '' : undefined}
+    aria-describedby={hint ? `${id}-hint` : undefined}
     {value}
     oninput={(event) => change(event.currentTarget.value)}
   />
@@ -299,7 +301,7 @@
             {t('shape.flipped')}
           </label>
         </div>
-        {@render size('tail', 'shape.trailing_edge_mm', values.trailing_edge_mm, (text) => set({ trailing_edge_mm: text }), 'mm', true)}
+        {@render size('tail', 'shape.trailing_edge_mm', values.trailing_edge_mm, (text) => set({ trailing_edge_mm: text }), 'mm', true, 'shape.tailHint')}
       {/if}
       <div class="then">
         <div class="ways" role="radiogroup" aria-label={t('shape.then')}>

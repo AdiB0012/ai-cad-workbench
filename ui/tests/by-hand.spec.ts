@@ -326,6 +326,7 @@ test('a wing goes by the number of its profile and its chord (F-101)', async ({ 
   await expect(shape(page).getByLabel('Nose X')).toHaveValue('0');
   await shape(page).getByLabel('Turned by').fill('8');
   await shape(page).getByRole('checkbox', { name: 'Upside down, to push down' }).check();
+  await expect(shape(page).getByLabel('Tail thickness')).toHaveAccessibleDescription('Left empty, as thin as the nozzle prints');
   await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
   await add(page).click();
   await expect(feature(page, 'motor_mount.boss_1')).toHaveAttribute('aria-selected', 'true');
