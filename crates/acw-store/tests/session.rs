@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Interface, Placement,
-    Plates, Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source, Transactions,
-    Variants,
+    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Interface, MovingJoint,
+    Placement, Plates, Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source,
+    Transactions, Variants,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -507,6 +507,56 @@ fn print_records_are_saved_to_prints_jsonl_and_read_back() {
     assert_eq!(load_state(&project).unwrap(), after);
     assert_eq!(state.prints().count(), 2);
     assert_eq!(after.print(1), state.print(1));
+}
+
+/// The joints stand beside the placements they link, and a project that never
+/// had one keeps its file as it was (NF-22).
+#[test]
+fn the_joints_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let assembly = root.join(layout::ASSEMBLY);
+    let text = || fs::read_to_string(&assembly).unwrap();
+    let wheel: Placement = serde_json::from_value(serde_json::json!({
+        "part": "wheel", "on": {"skeleton": "front_axle"}
+    }))
+    .unwrap();
+    let spin: MovingJoint = serde_json::from_value(serde_json::json!({
+        "kind": "revolute", "moves": "wheel_fl", "at": {"face": "bore[a].wall"},
+        "lowest": "-lock", "highest": "lock"
+    }))
+    .unwrap();
+    {
+        let Opened {
+            mut session,
+            mut transactions,
+        } = ready(&root);
+        let placed = ChangeSet::default().set_placement("wheel_fl", wheel);
+        let joined = ChangeSet::default().set_joint("spin_fl", spin.clone());
+        for (change, joints) in [(placed, false), (joined, true)] {
+            let revision = transactions.revision();
+            transactions
+                .edit(Source::Hand, "Edit", change, revision, session.journal())
+                .unwrap();
+            session.autosave(&transactions).unwrap();
+            assert_eq!(text().contains("joints"), joints);
+        }
+        assert_eq!(
+            load_state(&Project::open(&root).unwrap())
+                .unwrap()
+                .joint("spin_fl"),
+            Some(&spin)
+        );
+        // It is one step to undo, and the file is again what it was before.
+        let revision = transactions.revision();
+        transactions
+            .undo(Source::Hand, revision, session.journal())
+            .unwrap();
+        session.autosave(&transactions).unwrap();
+        assert!(!text().contains("joints"));
+        assert!(transactions.state().placement("wheel_fl").is_some());
+    }
+    assert_eq!(ready(&root).transactions.state().joints().count(), 0);
 }
 
 #[test]
@@ -1146,6 +1196,16 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::ASSEMBLY,
             r#"{"schema_version": 1, "placements": {}, "clearance_mm": 0}"#,
             "above 0 mm",
+        ),
+        (
+            layout::ASSEMBLY,
+            r#"{"schema_version": 1, "placements": {}, "joints": {"a": {"kind": "ball", "moves": "b"}}}"#,
+            "moving joint \"a\": it needs at",
+        ),
+        (
+            layout::ASSEMBLY,
+            r#"{"schema_version": 1, "placements": {}, "joints": {"a": {"kind": "screw", "moves": "b"}}}"#,
+            "unknown variant `screw`",
         ),
         (
             layout::COMPONENTS,

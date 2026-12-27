@@ -30,6 +30,8 @@
 //!   (F-401).
 //! - [`skeleton`]: the project's named planes, axes and points (F-117).
 //! - [`assembly`]: placed parts, and where each one stands (F-111).
+//! - [`motion`]: the joints that move, and where the parts stand once they
+//!   are moved (F-111).
 //! - [`interface`]: what two parts share where they meet (F-118).
 //! - [`reference`]: the files a project refers to, with their source and
 //!   license (F-700, F-709).
@@ -68,6 +70,7 @@ pub mod graph;
 pub mod interface;
 pub mod lifecycle;
 mod memo;
+pub mod motion;
 pub mod names;
 pub mod params;
 pub mod plates;
@@ -96,6 +99,7 @@ pub use decisions::Decision;
 pub use error::Error;
 pub use expr::Expr;
 pub use interface::Interface;
+pub use motion::MovingJoint;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use plates::{BuildPlate, Piece, PieceId, Plates};
 pub use prices::{Price, Prices};
