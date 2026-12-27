@@ -24,6 +24,7 @@ use serde::Deserialize as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::assembly::Pose;
 use crate::component;
 use crate::error::Error;
 use crate::expr::parse;
@@ -32,12 +33,13 @@ use crate::graph::{
     self, AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation,
     Chamfer, Circle, CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail,
     DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass,
-    FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Import, Loft, MAIN_BODY, Mirror,
-    NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect,
-    Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SlotRun,
+    FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Import, InterfaceRef, Loft, MAIN_BODY,
+    Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon,
+    Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SlotRun,
     SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
     TextStyle, Up,
 };
+use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
 use crate::memo::Memo;
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -115,6 +117,20 @@ pub struct Pinned {
     /// The project's scale, for the files of a thing at its real size
     /// (F-103).
     pub scale: f64,
+    /// The interfaces the part takes a side of, by name, each as it lies in
+    /// the part or with why that is not known (F-118).
+    pub interfaces: BTreeMap<String, Result<Laid, String>>,
+}
+
+/// An interface where it lies in a part (F-118).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Laid {
+    pub interface: Interface,
+    /// The hole pattern around its middle, by id.
+    pub holes: Vec<(String, [f64; 2])>,
+    pub outline: Option<Drawn>,
+    /// Its own space in the part's.
+    pub seat: Pose,
 }
 
 impl Default for Pinned {
@@ -123,13 +139,15 @@ impl Default for Pinned {
             components: BTreeMap::new(),
             files: BTreeSet::new(),
             scale: 1.0,
+            interfaces: BTreeMap::new(),
         }
     }
 }
 
-/// What `graph` takes from the project: the components and files it places.
-/// What a lock does not have is left out: the rebuild says so.
-fn pinned(state: &ProjectState, graph: &PartGraph) -> Pinned {
+/// What `graph`, the part `part`, takes from the project: the components
+/// and files it places and the interfaces it meets others at. What the
+/// project does not have is left out: the rebuild says so.
+fn pinned(state: &ProjectState, values: &Evaluation, part: &str, graph: &PartGraph) -> Pinned {
     let mut pinned = Pinned {
         scale: state.scale(),
         ..Pinned::default()
@@ -147,6 +165,22 @@ fn pinned(state: &ProjectState, graph: &PartGraph) -> Pinned {
             }
             _ => {}
         }
+    }
+    for name in interface::named_in(graph) {
+        let Some(shared) = state.interface(name) else {
+            continue;
+        };
+        let laid = || {
+            let numbers = shared.resolve(name, state, values);
+            let numbers = numbers.map_err(|err| err.to_string())?;
+            Ok(Laid {
+                interface: shared.clone(),
+                holes: numbers.holes,
+                outline: numbers.outline,
+                seat: interface::seat_in(state, values, name, part)?,
+            })
+        };
+        pinned.interfaces.insert(name.to_owned(), laid());
     }
     pinned
 }
@@ -383,7 +417,12 @@ pub fn part_build(
             "part {id:?} has no hole by kind, pin hole, dovetail slot, snap fit or split joint"
         ))
     };
-    let built = Arc::new(build(&graph, values, &fits, &pinned(state, &graph))?);
+    let built = Arc::new(build(
+        &graph,
+        values,
+        &fits,
+        &pinned(state, values, id, &graph),
+    )?);
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
     // missing record.
     for feature in &graph.features {
@@ -405,7 +444,10 @@ pub fn part_build(
     }
     if own {
         let intents = graph.features.iter().map(|f| f.common().intent.to_owned());
-        state.builds().keep(id, built.clone(), intents.collect());
+        let meets = !interface::named_in(&graph).is_empty();
+        state
+            .builds()
+            .keep(id, built.clone(), intents.collect(), meets);
     }
     Ok(Some(built))
 }
@@ -726,7 +768,7 @@ fn to_nm(mm: f64) -> f64 {
     (mm * 1e6).round() / 1e6 + 0.0
 }
 
-fn hole_kind(kind: HoleKind) -> &'static str {
+pub(crate) fn hole_kind(kind: HoleKind) -> &'static str {
     match kind {
         HoleKind::Plain => "plain",
         HoleKind::Clearance => "clearance",
@@ -774,6 +816,17 @@ fn rules_kind(kind: HoleKind) -> Option<hole::HoleKind> {
 /// graph gives none (Appendix B, 4.3).
 fn depth_from_rules(kind: HoleKind) -> bool {
     !matches!(kind, HoleKind::Plain | HoleKind::Clearance)
+}
+
+/// Why a feature cannot go at an element of the skeleton (Appendix B, 5.3).
+const NOT_AT_THE_SKELETON: &str = "a feature does not go at the skeleton itself; an interface on \
+                                   it has the points two parts share";
+
+/// Where an interface lies in a part, as the worker gets it: the point of
+/// its middle, its first axis and the way it faces, in the part's space.
+fn seat(pose: &Pose) -> Value {
+    let axis = |j: usize| pose.rotation.map(|row| row[j]);
+    json!({ "origin_mm": pose.move_mm, "x": axis(0), "normal": axis(2) })
 }
 
 fn ids(points: &[HolePoint]) -> Vec<&str> {
@@ -1273,7 +1326,15 @@ impl<'g> Resolver<'g> {
                 let sides = sides.chain(flat.then_some(shape::ROOF_FLAT));
                 ("circle with a roof", sides.map(str::to_owned).collect())
             }
-            Entity::Line(_) | Entity::Arc(_) | Entity::Circle(_) | Entity::Point(_) => {
+            Entity::Outline(e) if self.outline_sides(&e.outline.interface).is_some() => {
+                let sides = self.outline_sides(&e.outline.interface).unwrap_or_default();
+                ("rectangle", sides.into_iter().map(str::to_owned).collect())
+            }
+            Entity::Line(_)
+            | Entity::Arc(_)
+            | Entity::Circle(_)
+            | Entity::Point(_)
+            | Entity::Outline(_) => {
                 return match side {
                     None => Ok(()),
                     Some(_) => Err(format!(
@@ -1304,6 +1365,8 @@ impl<'g> Resolver<'g> {
         let (id, side) = name.split_once('.').unwrap_or((name, ""));
         match sketch.entities.iter().find(|e| e.id() == id)? {
             Entity::Line(e) if side.is_empty() => Some([place(&e.line.from)?, place(&e.line.to)?]),
+            // It is known where the interface lies, not in the sketch.
+            Entity::Outline(_) => None,
             entity => {
                 let sides = self.shape("", "", entity)?.ok()?;
                 match sides.iter().find(|s| s.name == side)?.curve {
@@ -1601,6 +1664,10 @@ impl<'g> Resolver<'g> {
         match at {
             HoleAt::Points(points) => Some(ids(points)),
             HoleAt::Sketch { sketch } => self.sketch_points(sketch),
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
+                let laid = self.pinned.interfaces.get(&on.interface)?.as_ref().ok()?;
+                Some(laid.holes.iter().map(|(id, _)| id.as_str()).collect())
+            }
             // The spec's own ids, which are not in the part: a hole of a
             // name it lacks is found missing by the worker.
             HoleAt::CrossPart(_) => None,
@@ -1938,6 +2005,22 @@ impl<'g> Resolver<'g> {
                     format!("another entity has id {:?}", entity.id()),
                 ));
             }
+            if let Entity::Outline(e) = entity {
+                if f.entities.len() > 1 {
+                    return Err(self.slip(
+                        id,
+                        &field,
+                        "an interface's outline is alone in its sketch: it lies where the \
+                         interface does, and the rest would lie in the sketch's own frame",
+                    ));
+                }
+                let at = format!("{field}.outline.interface");
+                let laid = self.laid(id, &at, &e.outline.interface)?;
+                return Ok(json!({
+                    "id": id, "type": "sketch", "body": body, "on": on,
+                    "entities": self.outline(id, &at, &e.id, laid)?, "seat": seat(&laid.seat),
+                }));
+            }
             // The worker gets a shape as the lines and arcs it is made of.
             if let Some(sides) = self.shape(id, &field, entity) {
                 entities.extend(sides?.iter().map(|side| drawn(entity.id(), side)));
@@ -1960,7 +2043,9 @@ impl<'g> Resolver<'g> {
                 Entity::Point(e) => json!({ "id": e.id, "point": {
                     "at_mm": self.point(id, &format!("{field}.point.at"), &e.point.at)?,
                 }}),
-                Entity::Rect(_) | Entity::Slot(_) | Entity::Polygon(_) => continue,
+                Entity::Rect(_) | Entity::Slot(_) | Entity::Polygon(_) | Entity::Outline(_) => {
+                    continue;
+                }
             });
         }
         if entities.is_empty() {
@@ -1980,7 +2065,7 @@ impl<'g> Resolver<'g> {
         entity: &Entity,
     ) -> Option<Result<Vec<shape::Side>, Error>> {
         match entity {
-            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) => None,
+            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) | Entity::Outline(_) => None,
             Entity::Circle(e) => {
                 let roof = e.circle.roof.as_ref()?;
                 Some(self.roofed(id, &format!("{field}.circle"), &e.circle, roof))
@@ -1989,6 +2074,111 @@ impl<'g> Resolver<'g> {
             Entity::Slot(e) => Some(self.slot(id, &format!("{field}.slot"), &e.slot)),
             Entity::Polygon(e) => Some(self.polygon(id, &format!("{field}.polygon"), &e.polygon)),
         }
+    }
+
+    /// The interface `name` as it lies in the part, for the feature `id` that
+    /// names it in `field` (F-118).
+    fn laid(&self, id: &str, field: &str, name: &str) -> Result<&'g Laid, Error> {
+        match self.pinned.interfaces.get(name) {
+            Some(Ok(laid)) => Ok(laid),
+            Some(Err(reason)) => Err(self.error(id, field, reason.clone())),
+            None => Err(self.slip(id, field, format!("the project has no interface {name:?}"))),
+        }
+    }
+
+    /// The outline of an interface as the entities the worker draws, around
+    /// the interface's middle, all under `entity`.
+    fn outline(
+        &self,
+        id: &str,
+        field: &str,
+        entity: &str,
+        laid: &Laid,
+    ) -> Result<Vec<Value>, Error> {
+        match &laid.outline {
+            None => Err(self.slip(
+                id,
+                field,
+                "the interface has no outline; give it one with set_interface",
+            )),
+            Some(Drawn::Circle(d)) => Ok(vec![
+                json!({ "id": entity, "circle": { "centre_mm": [0.0, 0.0], "d_mm": d } }),
+            ]),
+            Some(Drawn::Sides(sides)) => Ok(sides.iter().map(|side| drawn(entity, side)).collect()),
+        }
+    }
+
+    /// The sides an interface's outline has names for; None for a round one,
+    /// and while the interface is not known.
+    fn outline_sides(&self, interface: &str) -> Option<Vec<&'static str>> {
+        let laid = self.pinned.interfaces.get(interface)?.as_ref().ok()?;
+        let Some(Outline::Rect(rect)) = &laid.interface.outline else {
+            return None;
+        };
+        let round = rect.corner_radius.as_ref().map(|_| shape::CORNERS);
+        let round = round.into_iter().flatten();
+        Some(shape::SIDES.into_iter().chain(round).collect())
+    }
+
+    /// Whether two lengths as written are one: the same expression, or two
+    /// plain numbers that come to the same, such as `3 mm` and `3.0mm`. A
+    /// parameter that happens to have the other's value now is another one.
+    fn same_length(&self, a: &str, b: &str) -> bool {
+        let plain = |source: &str| {
+            let parsed = parse(source).ok()?;
+            let length = self.values.resolve(source, Dimension::LENGTH);
+            length.ok().filter(|_| parsed.names().is_empty())
+        };
+        a == b || matches!((plain(a), plain(b)), (Some(a), Some(b)) if (a - b).abs() < 1e-9)
+    }
+
+    /// The points of an interface for the hole or the pin `id`, whose own
+    /// fields say it is made as `mine`. A side has what the interface's joint
+    /// gives it, so that the two sides go together.
+    fn interface_points(
+        &self,
+        id: &str,
+        on: &InterfaceRef,
+        mine: Made<'_>,
+        out: &mut Value,
+    ) -> Result<(), Error> {
+        let laid = self.laid(id, "at.interface", &on.interface)?;
+        if on.item != HOLE_POINTS {
+            return Err(self.slip(
+                id,
+                "at.item",
+                format!(
+                    "an interface places features at its {HOLE_POINTS:?}, not {:?}",
+                    on.item
+                ),
+            ));
+        }
+        let Some(joint) = &laid.interface.joint else {
+            return Err(self.slip(
+                id,
+                "at.interface",
+                format!("interface {:?} has an outline and no holes", on.interface),
+            ));
+        };
+        let theirs = joint.side(on.side);
+        if !mine.agrees(&theirs, |a, b| self.same_length(a, b)) {
+            return Err(self.error(
+                id,
+                "at.side",
+                format!(
+                    "the {} side of interface {:?} has {theirs}, and this feature makes {mine}; \
+                     both sides follow the interface, so change it there with set_interface",
+                    on.side.word(),
+                    on.interface,
+                ),
+            ));
+        }
+        let points = laid.holes.iter();
+        out["points"] = points
+            .map(|(id, at)| json!({ "id": id, "at_mm": at }))
+            .collect();
+        out["seat"] = seat(&laid.seat);
+        Ok(())
     }
 
     /// A shape's own turn in degrees, none when it is not given.
@@ -2196,6 +2386,7 @@ impl<'g> Resolver<'g> {
             Entity::Rect(_) => Some(("rectangle", e.id())),
             Entity::Slot(_) => Some(("slot", e.id())),
             Entity::Polygon(_) => Some(("polygon", e.id())),
+            Entity::Outline(_) => Some(("interface's outline", e.id())),
             Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) => None,
         });
         if let Some((what, closed)) = closed {
@@ -2436,12 +2627,13 @@ impl<'g> Resolver<'g> {
                     ));
                 }
             }
-            HoleAt::CrossPart(_) => {
-                return Err(self.error(
-                    id,
-                    "at",
-                    "holes at an interface's points come in R2 (Appendix B, 5.3)",
-                ));
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
+                let size = f.size.as_deref().unwrap_or_default();
+                let mine = Made::Hole { kind: f.kind, size };
+                self.interface_points(id, on, mine, &mut out)?;
+            }
+            HoleAt::CrossPart(CrossPartRef::Skeleton { .. }) => {
+                return Err(self.error(id, "at", NOT_AT_THE_SKELETON));
             }
         }
         if let Some(depth) = f.depth.as_deref().filter(|_| !through(f)) {
@@ -2836,12 +3028,27 @@ impl<'g> Resolver<'g> {
         match p.at {
             HoleAt::Points(points) => out["points"] = self.listed_points(id, p.what(), points)?,
             HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
-            HoleAt::CrossPart(_) => {
-                return Err(self.error(
-                    id,
-                    "at",
-                    "pins at an interface's points come in R2 (Appendix B, 5.3)",
-                ));
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
+                if p.kind == PinKind::Alignment {
+                    return Err(self.error(
+                        id,
+                        "at",
+                        "an interface's pins are pin features; alignment pins stand on a cut",
+                    ));
+                }
+                let mine = Made::Pin {
+                    end: p.end,
+                    diameter: p.diameter,
+                    length: p.length,
+                    fit: p.fit,
+                };
+                self.interface_points(id, on, mine, &mut out)?;
+            }
+            HoleAt::CrossPart(CrossPartRef::Component { .. }) => {
+                return Err(self.error(id, "at", "a component's points take holes, not pins"));
+            }
+            HoleAt::CrossPart(CrossPartRef::Skeleton { .. }) => {
+                return Err(self.error(id, "at", NOT_AT_THE_SKELETON));
             }
         }
         if let Some((target, table, sized_by, own)) = table {
@@ -2932,7 +3139,7 @@ impl<'g> Resolver<'g> {
                 return Err(self.error(
                     id,
                     "at",
-                    "snap fits at an interface's points come in R2 (Appendix B, 5.3)",
+                    "a snap fit goes at points of its own or of a sketch",
                 ));
             }
         }
@@ -4830,8 +5037,8 @@ mod tests {
             ),
             (
                 json!({ "at": { "interface": "mount", "item": "hole_points", "side": "base" } }),
-                "at",
-                "come in R2",
+                "at.interface",
+                "the project has no interface \"mount\"",
             ),
             (
                 json!({ "on": { "face": "plate.wall" } }),

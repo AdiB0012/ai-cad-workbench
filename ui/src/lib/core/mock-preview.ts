@@ -31,6 +31,8 @@ import type {
 interface Model {
   parts: PartView[];
   parameters: ParameterView[];
+  /** The parts with the points of the interfaces they take, where they take any (F-118). */
+  seated?: PartView[];
   /** The project's default target (F-800). */
   made_for: MadeFor | null;
   /** How each part was laid on the plate (F-506). */
@@ -50,9 +52,9 @@ export function mockPreview(
   boxes: Map<string, MockBox>,
   stagedBoxes: Map<string, MockBox>,
   materials: MaterialsView,
-): Omit<PreviewView, 'blueprints' | 'skeleton' | 'places' | 'plates' | 'slicing' | 'checks'> {
+): Omit<PreviewView, 'blueprints' | 'skeleton' | 'interfaces' | 'places' | 'plates' | 'slicing' | 'checks'> {
   const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
-  const partOf = (model: Model, id: string) => model.parts.find((p) => p.id === id);
+  const partOf = (model: Model, id: string) => (model.seated ?? model.parts).find((p) => p.id === id);
   const altered = (id: string) => {
     const now = partOf(staged, id);
     const was = partOf(committed, id);

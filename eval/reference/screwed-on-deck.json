@@ -1,0 +1,514 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A deck and a motor block that share one pattern of four M3 screws, both driven by the wheelbase",
+            "steps": [
+              "Parameters for the wheelbase and the distance of the screws",
+              "The deck's underside and its top as planes of the skeleton",
+              "One interface on the deck's top, 110 mm behind the front axle, with the four screws",
+              "The deck, 160 x 60 x 4 mm, with its side of the interface",
+              "The block, 50 x 36 x 10 mm, with the other side; it stands on the interface"
+            ],
+            "tools": [
+              "set_parameter",
+              "set_skeleton",
+              "set_interface",
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "place_part",
+              "apply_interface"
+            ],
+            "assertions": [
+              {
+                "id": "deck_long",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 159.95,
+                "max_mm": 160.05
+              },
+              {
+                "id": "deck_wide",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Y",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "deck_thick",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "block_long",
+                "kind": "size",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "block_wide",
+                "kind": "size",
+                "part": "block",
+                "axis": "Y",
+                "min_mm": 35.95,
+                "max_mm": 36.05
+              },
+              {
+                "id": "block_high",
+                "kind": "size",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {
+                "id": "deck_x",
+                "kind": "position",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "deck_top",
+                "kind": "position",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 37.95,
+                "max_mm": 38.05
+              },
+              {
+                "id": "block_x",
+                "kind": "position",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "block_on_top",
+                "kind": "position",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 44.95,
+                "max_mm": 45.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "deck",
+                "feature": "block_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "block",
+                "feature": "deck_inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks_deck",
+                "kind": "checks_pass",
+                "part": "deck"
+              },
+              {
+                "id": "checks_block",
+                "kind": "checks_pass",
+                "part": "block"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First what the two parts share.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wheelbase",
+            "value": "300 mm"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "screw_spacing",
+            "value": "30 mm"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "deck_underside",
+            "plane": {
+              "plane": "XY",
+              "offset_mm": 36
+            },
+            "intent": "The deck lies on it"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "deck_top",
+            "plane": {
+              "plane": "XY",
+              "offset_mm": 40
+            },
+            "intent": "The block meets the deck there"
+          }
+        },
+        {
+          "tool": "set_interface",
+          "input": {
+            "name": "motor_mount",
+            "on": {
+              "skeleton": "deck_top"
+            },
+            "at_mm": [
+              {
+                "expr": "wheelbase / 2 - 110 mm"
+              },
+              0
+            ],
+            "holes": [
+              {
+                "id": "a",
+                "at_mm": [
+                  {
+                    "expr": "-screw_spacing / 2"
+                  },
+                  -10
+                ]
+              },
+              {
+                "id": "b",
+                "at_mm": [
+                  {
+                    "expr": "screw_spacing / 2"
+                  },
+                  -10
+                ]
+              },
+              {
+                "id": "c",
+                "at_mm": [
+                  {
+                    "expr": "screw_spacing / 2"
+                  },
+                  10
+                ]
+              },
+              {
+                "id": "d",
+                "at_mm": [
+                  {
+                    "expr": "-screw_spacing / 2"
+                  },
+                  10
+                ]
+              }
+            ],
+            "joint": {
+              "kind": "screws",
+              "size": "M3",
+              "into": "heat_insert"
+            },
+            "intent": "Four screws from below hold the motor block on the deck"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two parts, each with its side.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "deck"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "deck",
+            "id": "outline",
+            "intent": "The outline of the deck",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 160,
+                  "width_mm": 60
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "deck",
+            "id": "base",
+            "intent": "Carries the motor block",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "deck",
+            "on": {
+              "skeleton": "deck_underside"
+            },
+            "intent": "Level, over the middle of the car"
+          }
+        },
+        {
+          "tool": "apply_interface",
+          "input": {
+            "part": "deck",
+            "interface": "motor_mount",
+            "side": "base",
+            "id": "block_screws",
+            "intent": "The screws of the block come through from below",
+            "on": {
+              "face": "base.end"
+            }
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "block"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "block",
+            "id": "outline",
+            "intent": "The outline of the block",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 50,
+                  "width_mm": 36
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "block",
+            "id": "base",
+            "intent": "Holds the motor",
+            "profile": "outline",
+            "distance_mm": 10,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "apply_interface",
+          "input": {
+            "part": "block",
+            "interface": "motor_mount",
+            "side": "attached",
+            "id": "deck_inserts",
+            "intent": "Brass threads for the screws from the deck",
+            "on": {
+              "face": "base.start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "The deck and the block are built. They share one pattern of four M3 screws, so it stays the same in both, and the block follows the wheelbase."
+    },
+    {
+      "text": "Both sizes are parameters, and the deck, the block and the screws follow them.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A wheelbase of 320 mm, and the screws 34 mm apart along X",
+            "steps": [
+              "Set the wheelbase to 320 mm",
+              "Set the distance of the screws to 34 mm; both parts follow"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "deck_long",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 159.95,
+                "max_mm": 160.05
+              },
+              {
+                "id": "deck_wide",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Y",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "deck_thick",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "block_long",
+                "kind": "size",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "block_wide",
+                "kind": "size",
+                "part": "block",
+                "axis": "Y",
+                "min_mm": 35.95,
+                "max_mm": 36.05
+              },
+              {
+                "id": "block_high",
+                "kind": "size",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {
+                "id": "deck_x",
+                "kind": "position",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "deck_top",
+                "kind": "position",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 37.95,
+                "max_mm": 38.05
+              },
+              {
+                "id": "block_x",
+                "kind": "position",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "block_on_top",
+                "kind": "position",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 44.95,
+                "max_mm": 45.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "deck",
+                "feature": "block_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "block",
+                "feature": "deck_inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks_deck",
+                "kind": "checks_pass",
+                "part": "deck"
+              },
+              {
+                "id": "checks_block",
+                "kind": "checks_pass",
+                "part": "block"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two sizes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wheelbase",
+            "value": "320 mm"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "screw_spacing",
+            "value": "34 mm"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The block stands 10 mm further forward, and the screws are 34 mm apart in both parts."
+    }
+  ]
+}

@@ -23,7 +23,7 @@
 
 use acw_core::{ChangeSet, Dimension, Intent, ProjectState, expr};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::component;
 use crate::core_executor::author;
@@ -217,6 +217,12 @@ pub(crate) fn apply_set(
             merged.insert(key.clone(), value.clone());
         }
     }
+    // What an interface places has no word in the add tools (F-118), so a
+    // plain one stands in for it while they read the rest.
+    let shared = shared_places(feature).filter(|(field, _)| !set.contains_key(*field));
+    if let Some((field, plain)) = shared {
+        merged.insert(field.into(), plain);
+    }
     let read = read_as(kind, &Value::Object(merged)).map_err(|mut err| {
         // The add tool's input is the call's `set`; its rules are this
         // tool's rules.
@@ -259,6 +265,18 @@ pub(crate) fn apply_set(
     // F-904: a correction is for the fit the print showed.
     keep_correction(feature, &mut out);
     Ok(Value::Object(out))
+}
+
+/// The field of `feature` that takes its places from an interface, as an add
+/// tool's input names it, and a plain value the tool would take there.
+fn shared_places(feature: &Value) -> Option<(&'static str, Value)> {
+    if feature["at"].get("interface").is_some() {
+        return Some(("at", json!([{ "id": "p", "at_mm": [0.0, 0.0] }])));
+    }
+    let entities = feature["entities"].as_array()?;
+    let plain = json!([{ "id": "o", "circle": { "centre_mm": [0.0, 0.0], "d_mm": 1.0 } }]);
+    let shared = entities.iter().any(|e| e.get("outline").is_some());
+    shared.then_some(("entities", plain))
 }
 
 /// The feature types whose inputs `set` can change: every type of Appendix

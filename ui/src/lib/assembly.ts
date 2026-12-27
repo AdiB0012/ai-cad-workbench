@@ -22,14 +22,17 @@ export function namesIn(value: InputValue | undefined): string[] {
 
 const wordsOf = (expression: string): string[] => expression.match(/[A-Za-z_]\w*/g) ?? [];
 
+/** What the core's slices say of the layout. */
+type Layout = Pick<CoreState, 'parameters' | 'skeleton' | 'interfaces' | 'places'>;
+
 /**
  * The parameters the layout hangs on, such as the wheelbase: each one an
- * element or a place names, and each one those are made of. They are what
+ * element, an interface or a place names, and each one those are made of. They are what
  * the skeleton's section shows first, since a change of one moves parts.
  */
-export function layoutParameters(parameters: ParameterView[], skeleton: ElementView[], places: PlaceView[]): ParameterView[] {
+export function layoutParameters({ parameters, skeleton, interfaces, places }: Layout): ParameterView[] {
   const used = new Set<string>();
-  const wait = [...skeleton, ...places].flatMap(({ input }) => namesIn(input));
+  const wait = [...skeleton, ...interfaces, ...places].flatMap(({ input }) => namesIn(input));
   for (let name = wait.pop(); name !== undefined; name = wait.pop()) {
     const parameter = parameters.find((p) => p.name === name);
     if (parameter && !used.has(name)) {
@@ -79,7 +82,7 @@ export function quantity(text: string): number | { expr: string } {
 }
 
 /** A quantity as a form shows it. */
-function shown(value: InputValue | undefined): string {
+export function shown(value: InputValue | undefined): string {
   if (typeof value === 'number') return String(value);
   const expr = (value as { expr?: InputValue } | null | undefined)?.expr;
   return typeof expr === 'string' ? expr : '0';
@@ -127,7 +130,19 @@ export function elementCall({ name, kind, plane, offset, axis, at, intent }: Ele
   return { name: name.trim(), ...what, ...intentOf(intent) };
 }
 
-/** What the place form asks. `held` is `origin`, `X`, `Y`, `Z` or `face`. */
+/** What `standsOn` puts before the name of an interface. */
+export const INTERFACE = 'interface.';
+
+/** What a place stands on, as one text: an element by its name, an interface as `interface.<name>`. */
+export function standsOn(input: Input): string {
+  const on = input.on as { skeleton?: string; interface?: string } | undefined;
+  return on?.interface === undefined ? (on?.skeleton ?? '') : INTERFACE + on.interface;
+}
+
+/** The name in what `standsOn` says. No element has a dot in its name. */
+export const onName = (on: string): string => on.replace(INTERFACE, '');
+
+/** What the place form asks. `held` is `origin`, `X`, `Y`, `Z` or `face`, and `on` as `standsOn` says it. */
 export interface PlaceFields {
   part: string;
   place: string;
@@ -149,7 +164,7 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
     place: name,
     held: own !== '' ? 'face' : (anchor?.axis ?? 'origin'),
     face: own,
-    on: String((input.on as Input | undefined)?.skeleton ?? on),
+    on: standsOn(input) || on,
     flip: input.flip === true,
     offset: three(input.offset_mm),
     turn: three(input.turn_deg),
@@ -166,7 +181,7 @@ export function placeCall({ part, place, held, face, on, flip, offset, turn, int
     part,
     ...(place.trim() === part ? {} : { place: place.trim() }),
     ...(held === 'origin' ? {} : { anchor: held === 'face' ? { face } : { axis: held } }),
-    on: { skeleton: on },
+    on: { [on.startsWith(INTERFACE) ? 'interface' : 'skeleton']: onName(on) },
     ...(flip && held !== 'origin' ? { flip } : {}),
     ...(some(offset) ? { offset_mm: offset.map(quantity) } : {}),
     ...(some(turn) ? { turn_deg: turn.map(quantity) } : {}),
@@ -177,17 +192,21 @@ export function placeCall({ part, place, held, face, on, flip, offset, turn, int
 /**
  * The skeleton as the viewport draws it: each element where it is, the one
  * a form has open in the accent colour, and where a waiting change puts an
- * element, in the accent colour too (F-205).
+ * element, in the accent colour too (F-205). The holes of the interface
+ * whose form is open are marked by their names (F-118).
  */
 export function skeletonMarks(core: CoreState, view: View): SkeletonMark[] {
   const changes = core.pendingChange?.skeleton ?? [];
   const form = view.layoutForm;
   const open = form?.kind === 'element' ? form.name : null;
+  const shared = form?.kind === 'interface' ? core.interfaces.find(({ name }) => name === form.name) : undefined;
   return [
     ...core.skeleton.flatMap(({ name, frame }) => {
       const change = changes.find((c) => c.name === name);
       return frame ? [{ frame, label: change?.after ? null : name, accent: open === name }] : [];
     }),
     ...changes.flatMap(({ name, after }) => (after ? [{ frame: after, label: name, accent: true }] : [])),
+    // The holes the open form is about, so the user sees which one a row moves (F-118).
+    ...(shared?.holes ?? []).map(({ id, at_mm }) => ({ frame: { kind: 'point' as const, point: at_mm }, label: id, accent: true })),
   ];
 }

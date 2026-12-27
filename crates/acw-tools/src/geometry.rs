@@ -427,11 +427,14 @@ impl Gate {
     /// face, a `LOFT_SWINGS` one for each loft that now swings out too far,
     /// and a `CORRECTION_WAITS` one for each feature that a correction from a
     /// print no longer holds for.
+    ///
+    /// Beside them stand the parts the change rebuilds, by id: a change of a
+    /// parameter or of an interface reaches parts it does not name (F-119).
     pub fn check(
         &mut self,
         before: &ProjectState,
         after: &ProjectState,
-    ) -> Result<Vec<Warning>, ToolError> {
+    ) -> Result<(Vec<Warning>, Vec<String>), ToolError> {
         self.make_room(after);
         let values_before = before.params().evaluate();
         let values_after = after.params().evaluate();
@@ -441,6 +444,7 @@ impl Gate {
                 .unwrap_or_else(|| gate.rebuild(build))
         };
         let mut warnings = Vec::new();
+        let mut rebuilt = Vec::new();
         for id in after.part_ids() {
             let now = Self::request(after, id, &values_after);
             if matches!(now, Request::Absent) {
@@ -455,6 +459,7 @@ impl Gate {
             {
                 continue;
             }
+            rebuilt.push(id.to_string());
             // The part as it was comes first: its result is what the change
             // is compared with, and asking for it first keeps it among the
             // kept results while the new one goes in.
@@ -511,7 +516,7 @@ impl Gate {
                 return Err(failure);
             }
         }
-        Ok(warnings)
+        Ok((warnings, rebuilt))
     }
 
     /// Rebuilds what [`Gate::check`] looks at next, side by side where the

@@ -89,6 +89,10 @@ pub struct ModelSummary {
     /// part without one is not placed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub places: Option<Map<String, Value>>,
+    /// What the parts share where they meet (F-118): each interface by name,
+    /// in one line with the parts that take a side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interfaces: Option<Map<String, Value>>,
     /// The project plan (F-901): its entries, in their order, and its
     /// questions. An entry whose part is not among `parts` does not exist
     /// yet. `outline` has the entries' ids alone. None while there is no

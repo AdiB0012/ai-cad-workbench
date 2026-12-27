@@ -111,7 +111,7 @@
   }
 
   // Of an answer that is no refusal, the ghost says what changes: only its notes are left to tell.
-  const told = $derived(answer && (answer.ok ? { ...answer, measure: {}, moves: [] } : answer));
+  const told = $derived(answer && (answer.ok ? { ...answer, measure: {}, rebuilt: [], moves: [] } : answer));
 </script>
 
 <!-- Escape leaves the field, wherever in it the focus is. -->

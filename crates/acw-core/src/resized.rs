@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::graph::{Entity, Feature, PartGraph, SlotRun};
+use crate::interface::{Outline, named_in};
 use crate::names::{FaceName, Role, Tail};
 use crate::params::Evaluation;
 use crate::rebuild::part_build;
@@ -215,6 +216,8 @@ pub fn sizes(
 pub struct SizedPart<'a> {
     features: Vec<(String, Value)>,
     graph: PartGraph,
+    /// The outlines of the interfaces it takes a side of (F-118).
+    outlines: BTreeMap<String, Outline>,
     values: &'a Evaluation,
 }
 
@@ -225,9 +228,13 @@ impl<'a> SizedPart<'a> {
         let built = part_build(state, part, values).ok()??;
         let features = built.request.get("features")?.as_array()?;
         let named = |f: &Value| Some((f.get("id")?.as_str()?.to_string(), f.clone()));
+        let graph = PartGraph::deserialize(state.part(part)?).ok()?;
+        let outline =
+            |name: &str| Some((name.to_string(), state.interface(name)?.outline.clone()?));
         Some(Self {
             features: features.iter().filter_map(named).collect(),
-            graph: PartGraph::deserialize(state.part(part)?).ok()?,
+            outlines: named_in(&graph).into_iter().filter_map(outline).collect(),
+            graph,
             values,
         })
     }
@@ -437,6 +444,22 @@ impl<'a> SizedPart<'a> {
                     "s1",
                 ),
             ]),
+            Entity::Outline(e) => match self.outlines.get(&e.outline.interface) {
+                None => Vec::new(),
+                Some(Outline::Circle(circle)) => {
+                    let d = self.length(&circle.d);
+                    d.map(|mm| ("d_mm", mm, None)).into_iter().collect()
+                }
+                Some(Outline::Rect(rect)) => shape(&[
+                    ("length_mm", Some(&rect.length), "east"),
+                    ("width_mm", Some(&rect.width), "north"),
+                    (
+                        "corner_radius_mm",
+                        rect.corner_radius.as_deref(),
+                        "north_east",
+                    ),
+                ]),
+            },
         }
     }
 

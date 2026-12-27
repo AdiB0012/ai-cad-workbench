@@ -362,7 +362,7 @@ impl CommandPath {
         )
         .map_err(|mut err| {
             err.slip = err.slip && Self::wrote(before, &after, &err);
-            err
+            crate::interfaces::names_another_part(err, &after)
         })
     }
 
@@ -376,7 +376,12 @@ impl CommandPath {
         tool: &str,
         envelope: &mut Envelope,
     ) -> Result<Vec<Warning>, ToolError> {
-        let mut warnings = gate.check(before, after)?;
+        let (mut warnings, rebuilt) = gate.check(before, after)?;
+        // F-119: every part the change rebuilds, beside those it names.
+        envelope.affected.extend_from_slice(&rebuilt);
+        envelope.affected.sort();
+        envelope.affected.dedup();
+        envelope.rebuilt = rebuilt;
         if let Some(part) = envelope.lays.take() {
             gate.lies_as_laid(after, &part)?;
         }

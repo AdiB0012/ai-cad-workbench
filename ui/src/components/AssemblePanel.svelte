@@ -7,8 +7,9 @@
   // undo or a build changes under an open form starts that form again, so
   // Apply never writes the old values back.
   import { getContext } from 'svelte';
-  import { elementKind, layoutParameters, unplaced } from '../lib/assembly';
+  import { elementKind, layoutParameters, onName, standsOn, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { interfaceWord } from '../lib/interfaces';
   import { t } from '../lib/i18n/index.svelte';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName, placeName } from '../lib/names.svelte';
@@ -16,6 +17,7 @@
   import ActionButton from './ActionButton.svelte';
   import BoughtList from './BoughtList.svelte';
   import ElementForm from './ElementForm.svelte';
+  import InterfaceForm from './InterfaceForm.svelte';
   import LayoutParameterForm from './LayoutParameterForm.svelte';
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
@@ -25,19 +27,22 @@
   const menu = getContext<EditMenu>('menu');
 
   const form = $derived(view.layoutForm);
-  const parameters = $derived(layoutParameters(core.parameters, core.skeleton, core.places));
+  const parameters = $derived(layoutParameters(core));
   const nowhere = $derived(unplaced(core.parts, core.places));
+  /** The section each form opens in. */
+  const SECTION = { element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', place: 'places' } as const;
   /** The sections the user folded away. A form that opens in one shows it again. */
-  let folded = $state({ skeleton: false, interfaces: true, places: false });
+  let folded = $state({ skeleton: false, interfaces: false, places: false });
   const open = $derived({
     skeleton: !folded.skeleton || form?.kind === 'element' || form?.kind === 'parameter',
+    interfaces: !folded.interfaces || form?.kind === 'interface',
     places: !folded.places || form?.kind === 'place',
   });
 
   /** Folds a section away, with the form that is open in it, or opens it. */
-  function toggle(section: 'skeleton' | 'places'): void {
+  function toggle(section: 'skeleton' | 'interfaces' | 'places'): void {
     folded[section] = open[section];
-    if (folded[section] && form && (form.kind === 'place') === (section === 'places')) view.layoutForm = null;
+    if (folded[section] && form && SECTION[form.kind] === section) view.layoutForm = null;
   }
 
   /** The menu of a row's part (F-120); the inspector then shows the part at that place. */
@@ -93,11 +98,29 @@
       id="layout-interfaces"
       title={t('layout.interfaces')}
       hint={t('layout.interfacesTitle')}
-      count={0}
-      open={!folded.interfaces}
-      ontoggle={() => (folded.interfaces = !folded.interfaces)}
+      count={core.interfaces.length}
+      open={open.interfaces}
+      ontoggle={() => toggle('interfaces')}
     >
-      <div class="rows"><p class="empty">{t('layout.interfaceLater')}</p></div>
+      <div class="rows">
+        {#if form?.kind === 'interface' && form.name === null}<InterfaceForm shared={null} />{/if}
+        {#if core.interfaces.length === 0}<p class="empty">{t('layout.noInterfaces')}</p>{/if}
+        <ul>
+          {#each core.interfaces as shared (shared.name)}
+            <li data-interface={shared.name}>
+              <ActionButton id={`layout.interface.${shared.name}`} variant="text">
+                <span class="name">{shared.name}</span>
+                <span class="value num">{interfaceWord(shared)}</span>
+              </ActionButton>
+              {#if shared.error}<p class="why">{shared.error}</p>{/if}
+              {#if form?.kind === 'interface' && form.name === shared.name}
+                {#key JSON.stringify(shared.input)}<InterfaceForm {shared} />{/key}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <span class="add"><ActionButton id="layout.interface" variant="text">{t('layout.addInterfaceText')}</ActionButton></span>
+      </div>
     </PanelSection>
     <BoughtList />
     <PanelSection
@@ -115,7 +138,7 @@
         {#if core.parts.length === 0}<p class="empty">{t('layout.noParts')}</p>{/if}
         <ul>
           {#each core.places as place (place.place)}
-            {@const element = String((place.input.on as { skeleton?: string } | undefined)?.skeleton)}
+            {@const element = onName(standsOn(place.input))}
             <li data-place={place.place} class:away={view.hidden.has(place.part)}>
               <div class="line" role="presentation" oncontextmenu={(event) => onmenu(event, place.part, place.place)}>
                 <ActionButton id={`layout.place.${place.place}`} variant="text">

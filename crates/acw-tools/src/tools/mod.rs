@@ -30,6 +30,7 @@ pub mod add_standard_part;
 pub mod add_sweep;
 pub mod add_text;
 pub mod apply_calibration;
+pub mod apply_interface;
 pub mod arrange_plates;
 pub mod ask_questions;
 pub mod change_plates;
@@ -74,6 +75,7 @@ pub mod set_clearance;
 pub mod set_decisions;
 pub mod set_export_resolution;
 pub mod set_feature;
+pub mod set_interface;
 pub mod set_name;
 pub mod set_orientation;
 mod set_parameter;
@@ -214,6 +216,8 @@ catalogue! {
     SetAlias => set_alias::SetAlias,
     SetSkeleton => set_skeleton::SetSkeleton,
     PlacePart => place_part::PlacePart,
+    SetInterface => set_interface::SetInterface,
+    ApplyInterface => apply_interface::ApplyInterface,
     SetClearance => set_clearance::SetClearance,
     // Manufacturing
     AddHole => AddHole,

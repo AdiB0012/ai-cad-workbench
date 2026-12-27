@@ -43,14 +43,14 @@ describe('the layout parameters (F-119)', () => {
       parameter('wheelbase', '3 * base'),
     ];
     const wheel = place('wheel_fl', 'wheel', { on: { skeleton: 'axle' }, offset_mm: [0, { expr: 'track / 2' }, 0] });
-    expect(layoutParameters(parameters, [AXLE], [wheel]).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
-    expect(layoutParameters(parameters, [], [])).toEqual([]);
+    expect(layoutParameters({ parameters, skeleton: [AXLE], interfaces: [], places: [wheel] }).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
+    expect(layoutParameters({ parameters, skeleton: [], interfaces: [], places: [] })).toEqual([]);
   });
 
   it('end with parameters that name each other', () => {
     const parameters = [parameter('a', 'b'), parameter('b', 'a')];
     const point = element('p', 'point', { point_mm: [{ expr: 'a' }, 0, 0] });
-    expect(layoutParameters(parameters, [point], []).map((p) => p.name)).toEqual(['a', 'b']);
+    expect(layoutParameters({ parameters, skeleton: [point], interfaces: [], places: [] }).map((p) => p.name)).toEqual(['a', 'b']);
   });
 });
 
@@ -120,6 +120,7 @@ describe('the place form (F-111)', () => {
       { on: { skeleton: 'axle' } },
       { anchor: { axis: 'Z' }, on: { skeleton: 'axle' }, flip: true, offset_mm: [0, { expr: 'track / 2' }, 0] },
       { anchor: { face: 'body.start' }, on: { skeleton: 'floor' }, turn_deg: [0, 0, 90] },
+      { on: { interface: 'floor' }, offset_mm: [0, 0, 5] },
     ] as Record<string, InputValue>[]) {
       const view = place('wheel_fl', 'wheel', input);
       expect(placeCall(placeFields(view, 'wheel', 'wheel_fl', null, ''))).toEqual({ part: 'wheel', place: 'wheel_fl', ...input });

@@ -55,6 +55,9 @@ struct Kept {
     /// The records the part's features name: a build stands only while the
     /// state has them all (F-207).
     intents: BTreeSet<String>,
+    /// A feature lies on an interface, whose place in the part follows from
+    /// where both stand (F-118).
+    meets: bool,
 }
 
 impl Builds {
@@ -66,8 +69,19 @@ impl Builds {
         self.kept().get(part).map(|kept| kept.build.clone())
     }
 
-    pub(crate) fn keep(&self, part: &str, build: Arc<Build>, intents: BTreeSet<String>) {
-        self.kept().insert(part.to_owned(), Kept { build, intents });
+    pub(crate) fn keep(
+        &self,
+        part: &str,
+        build: Arc<Build>,
+        intents: BTreeSet<String>,
+        meets: bool,
+    ) {
+        let kept = Kept {
+            build,
+            intents,
+            meets,
+        };
+        self.kept().insert(part.to_owned(), kept);
     }
 
     /// Lets go of every build.
@@ -77,6 +91,11 @@ impl Builds {
 
     pub(crate) fn forget(&mut self, part: &str) {
         self.kept().remove(part);
+    }
+
+    /// Lets go of the parts with a feature that lies on an interface.
+    pub(crate) fn forget_meeting(&mut self) {
+        self.kept().retain(|_, kept| !kept.meets);
     }
 
     /// Lets go of the parts with a feature that names the record `intent`.

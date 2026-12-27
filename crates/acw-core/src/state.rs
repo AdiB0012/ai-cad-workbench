@@ -4,7 +4,7 @@
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
-//! a placement, a file brought in, a blueprint, or nothing when it goes away.
+//! an interface, a placement, a file brought in, a blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
 //! decisions, the prices of the shopping list and the build plates. Applying a
 //! change set returns its exact inverse, so undo
@@ -26,6 +26,7 @@ use crate::assembly::Placement;
 use crate::blueprint::Blueprint;
 use crate::decisions::{self, Decision};
 use crate::error::Error;
+use crate::interface::Interface;
 use crate::memo::Builds;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
@@ -95,6 +96,9 @@ pub struct ChangeSet {
     /// The elements of `skeleton.json`, by name (F-117).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skeleton: BTreeMap<String, Option<Element>>,
+    /// The interfaces of `interfaces.json`, by name (F-118).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub interfaces: BTreeMap<String, Option<Interface>>,
     /// The placements of `assembly.json`, by id (F-111).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub placements: BTreeMap<String, Option<Placement>>,
@@ -189,6 +193,7 @@ impl ChangeSet {
             && self.components.is_empty()
             && self.prints.is_empty()
             && self.skeleton.is_empty()
+            && self.interfaces.is_empty()
             && self.placements.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
@@ -268,6 +273,16 @@ impl ChangeSet {
 
     pub fn remove_element(mut self, name: &str) -> Self {
         self.skeleton.insert(name.to_string(), None);
+        self
+    }
+
+    pub fn set_interface(mut self, name: &str, interface: Interface) -> Self {
+        self.interfaces.insert(name.to_string(), Some(interface));
+        self
+    }
+
+    pub fn remove_interface(mut self, name: &str) -> Self {
+        self.interfaces.insert(name.to_string(), None);
         self
     }
 
@@ -372,6 +387,9 @@ impl ChangeSet {
         for (k, v) in &later.skeleton {
             self.skeleton.insert(k.clone(), v.clone());
         }
+        for (k, v) in &later.interfaces {
+            self.interfaces.insert(k.clone(), v.clone());
+        }
         for (k, v) in &later.placements {
             self.placements.insert(k.clone(), v.clone());
         }
@@ -418,6 +436,7 @@ pub struct ProjectState {
     components: BTreeMap<String, Value>,
     prints: BTreeMap<u64, PrintRecord>,
     skeleton: BTreeMap<String, Element>,
+    interfaces: BTreeMap<String, Interface>,
     placements: BTreeMap<String, Placement>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
@@ -553,6 +572,16 @@ impl ProjectState {
         self.skeleton.iter().map(|(k, v)| (k.as_str(), v))
     }
 
+    /// An interface, by name (F-118).
+    pub fn interface(&self, name: &str) -> Option<&Interface> {
+        self.interfaces.get(name)
+    }
+
+    /// Every interface, by name.
+    pub fn interfaces(&self) -> impl Iterator<Item = (&str, &Interface)> {
+        self.interfaces.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     /// A placement of a part, by its id (F-111).
     pub fn placement(&self, id: &str) -> Option<&Placement> {
         self.placements.get(id)
@@ -635,9 +664,10 @@ impl ProjectState {
             components,
             scale,
             references,
+            skeleton,
+            interfaces,
+            placements,
             prints: _,
-            skeleton: _,
-            placements: _,
             clearance_mm: _,
             plan: _,
             export_resolution: _,
@@ -654,6 +684,9 @@ impl ProjectState {
             || !references.is_empty()
         {
             self.builds.clear();
+        }
+        if !skeleton.is_empty() || !interfaces.is_empty() || !placements.is_empty() {
+            self.builds.forget_meeting();
         }
         for part in parts.keys() {
             self.builds.forget(part);
@@ -792,6 +825,23 @@ impl ProjectState {
             let before = self.skeleton.get(name).cloned();
             if before.as_ref() != element.as_ref() {
                 inverse.skeleton.insert(name.clone(), before);
+            }
+        }
+        for (name, interface) in &change.interfaces {
+            let reason = if is_identifier(name) {
+                interface.as_ref().and_then(Interface::problem)
+            } else {
+                Some(NOT_AN_ID.into())
+            };
+            if let Some(reason) = reason {
+                return Err(Error::BadInterface {
+                    name: name.clone(),
+                    reason,
+                });
+            }
+            let before = self.interfaces.get(name).cloned();
+            if before.as_ref() != interface.as_ref() {
+                inverse.interfaces.insert(name.clone(), before);
             }
         }
         for (id, placement) in &change.placements {
@@ -949,6 +999,12 @@ impl ProjectState {
                 None => self.skeleton.remove(name),
             };
         }
+        for (name, interface) in &change.interfaces {
+            match interface {
+                Some(interface) => self.interfaces.insert(name.clone(), interface.clone()),
+                None => self.interfaces.remove(name),
+            };
+        }
         for (id, placement) in &change.placements {
             match placement {
                 Some(placement) => self.placements.insert(id.clone(), placement.clone()),
@@ -1016,6 +1072,7 @@ impl ProjectState {
         diff_maps(&self.components, &after.components, &mut change.components);
         diff_maps(&self.prints, &after.prints, &mut change.prints);
         diff_maps(&self.skeleton, &after.skeleton, &mut change.skeleton);
+        diff_maps(&self.interfaces, &after.interfaces, &mut change.interfaces);
         diff_maps(&self.placements, &after.placements, &mut change.placements);
         if self.clearance_mm != after.clearance_mm {
             change.clearance_mm = Some(after.clearance_mm);
@@ -1044,7 +1101,8 @@ impl ProjectState {
     }
 }
 
-/// Why a name of the skeleton, a placement or a blueprint is refused.
+/// Why a name of the skeleton, an interface, a placement or a blueprint is
+/// refused.
 const NOT_AN_ID: &str = "its name is a lower-case letter, then a-z, 0-9 or _";
 
 /// Whether `id` can name a component: words of a-z and 0-9 joined by single
@@ -1186,6 +1244,39 @@ mod tests {
         }
         let other = state.with_targets_of(&ProjectState::new());
         assert!(!Arc::ptr_eq(&builds(&state)[0], &builds(&other)[0]));
+
+        // Where parts meet and stand counts for the parts that take their
+        // outline from there.
+        let mut meets = plate("lid");
+        let entities = json!([{"id": "r", "outline": {"interface": "seat"}}]);
+        meets["features"][0]["entities"] = entities;
+        let read = |v: Value| serde_json::from_value::<Interface>(v).unwrap();
+        let on = json!({"skeleton": "deck"});
+        let seat = json!({"on": on, "outline": {"circle": {"d": "20 mm"}}});
+        let place = |v: Value| serde_json::from_value::<Placement>(v).unwrap();
+        let deck = |plane: &str| {
+            serde_json::from_value::<Element>(json!({"kind": "plane", "plane": plane})).unwrap()
+        };
+        let mut joined = state.clone();
+        let join = empty()
+            .set_part("lid", meets)
+            .set_element("deck", deck("XY"))
+            .set_interface("seat", read(seat.clone()))
+            .set_placement("lid", place(json!({"part": "lid", "on": on})));
+        joined.apply(&join).unwrap();
+        let before = builds(&joined);
+        let mut moved = seat;
+        moved["outline"]["circle"]["d"] = json!("24 mm");
+        for change in [
+            empty().set_interface("seat", read(moved)),
+            empty().set_element("deck", deck("XZ")),
+            empty().set_placement("tray", place(json!({"part": "tray", "on": on}))),
+        ] {
+            let mut after = joined.clone();
+            after.apply(&change).unwrap();
+            let same = [0, 1].map(|i| Arc::ptr_eq(&before[i], &builds(&after)[i]));
+            assert_eq!(same, [false, true], "{change:?}");
+        }
 
         // What the build says is that of the state it is asked of.
         let length = |state: &ProjectState| {

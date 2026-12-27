@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+use crate::interface::Side;
+
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::hole::FitValue;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
@@ -386,26 +388,26 @@ pub struct SketchLineRef {
 }
 
 /// A reference to the skeleton, an interface or a component of the part
-/// (Appendix B, 5.3). A hole may go at a component's points; the skeleton
-/// and the interfaces are reserved: the file may hold one, and the core
-/// refuses it.
+/// (Appendix B, 5.3). A hole may go at a component's points or an
+/// interface's, and a pin at an interface's. The skeleton is reserved: the
+/// file may hold one, and the core refuses it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CrossPartRef {
-    Skeleton {
-        skeleton: String,
-    },
-    Interface {
-        interface: String,
-        item: String,
-        side: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        frame: Option<String>,
-    },
-    Component {
-        component: String,
-        item: String,
-    },
+    Skeleton { skeleton: String },
+    Interface(InterfaceRef),
+    Component { component: String, item: String },
+}
+
+/// `{"interface": "mount", "item": "hole_points", "side": "base"}`: what an
+/// interface has for one of its sides (F-118).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceRef {
+    pub interface: String,
+    /// [`crate::interface::HOLE_POINTS`].
+    pub item: String,
+    pub side: Side,
 }
 
 /// One sketch entity with its id (Appendix B, 4.3).
@@ -419,6 +421,7 @@ pub enum Entity {
     Rect(RectEntity),
     Slot(SlotEntity),
     Polygon(PolygonEntity),
+    Outline(OutlineEntity),
 }
 
 impl Entity {
@@ -431,8 +434,24 @@ impl Entity {
             Self::Rect(e) => &e.id,
             Self::Slot(e) => &e.id,
             Self::Polygon(e) => &e.id,
+            Self::Outline(e) => &e.id,
         }
     }
+}
+
+/// The outline an interface has, where it lies in the part (F-118). Its
+/// sides are named like a rect's, and a round one like a circle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineEntity {
+    pub id: String,
+    pub outline: OutlineRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineRef {
+    pub interface: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

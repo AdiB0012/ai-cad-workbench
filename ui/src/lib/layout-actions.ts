@@ -1,7 +1,7 @@
-// The actions of Assemble mode (F-111, F-117): the buttons of its tool bar,
-// the tabs of its panel on the right, and the form of each element, place
-// and parameter the layout hangs on. The palette lists them in every mode,
-// and each one switches to Assemble mode (NF-20).
+// The actions of Assemble mode (F-111, F-117, F-118): the buttons of its tool
+// bar, the tabs of its panel on the right, and the form of each element,
+// interface, place and parameter the layout hangs on. The palette lists them
+// in every mode, and each one switches to Assemble mode (NF-20).
 import type { Actions } from './actions';
 import { layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
@@ -44,13 +44,16 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     enabled: () => ready() && core.parts.length > 0,
     run: () => view.openLayout({ kind: 'place', place: null, part: null, face: null }),
   });
-  // What holds two parts together is to come: the buttons say so.
-  for (const [id, why] of [
-    ['layout.joint', 'layout.jointLater'],
-    ['layout.interface', 'layout.interfaceLater'],
-  ] as const) {
-    actions.register({ id, label: () => id, enabled: () => false, why: () => why, run: () => {} });
-  }
+  actions.register({
+    id: 'layout.interface',
+    label: () => 'layout.interface',
+    title: () => 'layout.interfaceTitle',
+    enabled: ready,
+    pressed: () => isOpen(view, { kind: 'interface', name: null }),
+    run: () => view.openLayout({ kind: 'interface', name: null }),
+  });
+  // Joints that move are to come: the button says so.
+  actions.register({ id: 'layout.joint', label: () => 'layout.joint', enabled: () => false, why: () => 'layout.jointLater', run: () => {} });
   actions.register({
     id: 'layout.interference',
     label: () => 'layout.interference',
@@ -112,9 +115,9 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
   });
 }
 
-/** Registers the row of each element, place, part without a place and parameter of the layout. */
+/** Registers the row of each element, interface, place, part without a place and parameter of the layout. */
 export function registerLayoutRows(actions: Actions, core: CoreState, view: View): () => void {
-  const row = (id: string, label: 'layout.elementTitle' | 'layout.parameter' | 'layout.place' | 'layout.placePart', name: string, form: LayoutForm) =>
+  const row = (id: string, label: 'layout.elementTitle' | 'layout.interfaceRow' | 'layout.parameter' | 'layout.place' | 'layout.placePart', name: string, form: LayoutForm) =>
     actions.register({
       id,
       label: () => label,
@@ -124,10 +127,11 @@ export function registerLayoutRows(actions: Actions, core: CoreState, view: View
       run: () => (view.mode === 'assemble' && isOpen(view, form) ? (view.layoutForm = null) : view.openLayout(form)),
     });
   const removes = [
-    ...layoutParameters(core.parameters, core.skeleton, core.places).map(({ name }) =>
+    ...layoutParameters(core).map(({ name }) =>
       row(`layout.parameter.${name}`, 'layout.parameter', name, { kind: 'parameter', name }),
     ),
     ...core.skeleton.map(({ name }) => row(`layout.element.${name}`, 'layout.elementTitle', name, { kind: 'element', name })),
+    ...core.interfaces.map(({ name }) => row(`layout.interface.${name}`, 'layout.interfaceRow', name, { kind: 'interface', name })),
     ...core.places.map(({ place, part }) => row(`layout.place.${place}`, 'layout.place', placeName(place, part), { kind: 'place', place, part, face: null })),
     ...unplaced(core.parts, core.places).map(({ id }) =>
       row(`layout.part.${id}`, 'layout.placePart', partName(id), { kind: 'place', place: null, part: id, face: null }),

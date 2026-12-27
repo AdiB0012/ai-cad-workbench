@@ -87,6 +87,9 @@ pub struct ParameterMeasure {
     /// does. The parts they move are in the result's `moves`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<String>,
+    /// The interfaces that use it (F-118); left out when none does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<String>,
     /// The places whose offset or turn uses it; left out when none does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<String>,

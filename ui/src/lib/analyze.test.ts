@@ -338,7 +338,7 @@ describe('a change that arrives', () => {
   const weight = (mass_g: number) => ({ size_mm: [1, 1, 1], min_mm: [0, 0, 0], volume_mm3: 1, weight: { mass_g } }) as unknown as PartChange['before'];
   const part = (id: string, more: Partial<PartChange> = {}): PartChange => ({ part: id, name: id, change: 'changed', fields: [], features: [], before: weight(1), after: weight(1), ...more });
   const place = (id: string, more: Partial<PlaceChange> = {}): PlaceChange => ({ place: `${id}_1`, part: id, change: 'changed', fields: [], moves: true, before: null, after: null, ...more });
-  const arrives = (more: Partial<Record<keyof PreviewView, unknown>>) => landing({ parts: [], meshes: [], places: [], skeleton: [], ...more } as unknown as PreviewView);
+  const arrives = (more: Partial<Record<keyof PreviewView, unknown>>) => landing({ parts: [], meshes: [], places: [], skeleton: [], interfaces: [], ...more } as unknown as PreviewView);
   const field = (name: string) => ({ field: name, before: null, after: 'x' });
 
   it('shows before and after when it alters parts, a new material included', () => {
@@ -361,6 +361,7 @@ describe('a change that arrives', () => {
     expect(arrives({ ...altered, places: [place('wheel')] })?.at).toBe('assemble');
     expect(arrives({ ...altered, places: [place('nose', { fields: [field('offset_mm')] })] })?.at).toBe('assemble');
     expect(arrives({ ...altered, skeleton: [{}] })?.at).toBe('assemble');
+    expect(arrives({ ...altered, interfaces: [{}] })?.at).toBe('assemble');
     // A place that only follows its part's new shape says nothing new.
     expect(arrives({ ...altered, places: [place('nose')] })?.at).toBe('review');
   });
