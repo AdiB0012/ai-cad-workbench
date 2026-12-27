@@ -581,7 +581,10 @@ fn the_sizes_the_settings_show_are_those_of_the_exports() {
         assert!(done.ok, "{:?}", done.error);
         for (format, bytes) in [("3mf", size.bytes.three_mf), ("stl", size.bytes.stl)] {
             let input = json!({ "part": "mount", "format": format });
-            let made = app.wb.export("export", &input, "Export", false, AT).unwrap();
+            let made = app
+                .wb
+                .export("export", &input, "Export", false, AT)
+                .unwrap();
             assert!(made.ok, "{:?}", made.error);
             assert_eq!(made.measure["triangles"], size.triangles, "{size:?}");
             assert_eq!(made.measure["bytes"], bytes, "{size:?} {format}");
