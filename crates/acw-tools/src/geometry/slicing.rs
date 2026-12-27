@@ -21,7 +21,8 @@ use crate::resolution;
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToSlice {
     /// The part's version, how fine its triangles are, how it lies, and what
-    /// its target puts in the file. A part with the same key gives the same file.
+    /// its target puts in the file. A part with the same key gives the same
+    /// file.
     pub key: String,
     /// What it is made for.
     pub target: Target,

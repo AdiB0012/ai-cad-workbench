@@ -53,10 +53,10 @@ pub fn exports(root: &Path) -> Vec<String> {
 /// gives, `<name>-<digits>-print.3mf`, with the tag before `-print` for a
 /// part that was turned (F-506), with how fine its triangles are after the
 /// tag (F-702), and with `-<n>` at the end when a slicer saved over the
-/// first. A file counts at every resolution, since each holds the part. What the part was called then says nothing: it may
-/// have another name by now (D-03), and a version is of one part alone
-/// (AD-14). So the name is read from its end, which `export`'s plain
-/// `<name>-<digits>.3mf` does not match.
+/// first. A file counts at every resolution, since each holds the part. What
+/// the part was called then says nothing: it may have another name by now
+/// (D-03), and a version is of one part alone (AD-14). So the name is read
+/// from its end, which `export`'s plain `<name>-<digits>.3mf` does not match.
 pub fn slicer_file(file: &str) -> Option<(&str, &str)> {
     let hex = |text: &str| {
         text.bytes()
