@@ -4,25 +4,30 @@
     python3 tools/make_big_car.py FOLDER [--parts 150]
 
 The folder must not exist yet. It holds a project the app opens: 150 parts in
-six kinds, about 25 features each and all of different sizes, with 1,000
-screws, nuts, heat inserts and bearings in them. Every part stands on the
-skeleton, spread over the wheelbase, so a change of `wheelbase` moves them
-all. The parts that reach from axle to axle in a car take their length from
-it too, 45 of the 150: such a change rebuilds these.
+six kinds, about 24 features each and all of different sizes, with 1,000
+screws, nuts, heat inserts and bearings in them, and a million triangles in
+the view. Every part stands on the skeleton, spread over the wheelbase, so a
+change of `wheelbase` moves them all. The parts of the floor take their
+length from it too, 20 of the 150: such a change rebuilds these.
 
 The car is a stand-in: its parts have the features of real ones, and it does
 not drive. The same arguments always write the same files.
+crates/acw-app/tests/assembly_time.rs measures the app with it.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 AT = "2026-12-27T12:00:00Z"
+# A project made for a P1S and PLA: the car takes its printer and material,
+# with the version of their data, from it.
+PRINTER = Path(__file__).parents[1] / "golden/gears/project"
 # The parts stand in rows from the front axle to the rear one, side by side
 # and above each other.
 ROWS, COLUMNS, LAYERS = 10, 5, 4
@@ -323,11 +328,10 @@ KINDS: list[tuple[Callable[[Part], None], int]] = [
 
 def kinds(count: int) -> list[Callable[[Part], None]]:
     """The kind of each of `count` parts, mixed as a car's tree is."""
-    left = [[share * count / 150, kind] for kind, share in KINDS]
     order: list[Callable[[Part], None]] = []
-    owed = [0.0] * len(left)
+    owed = [0.0] * len(KINDS)
     for _ in range(count):
-        owed = [o + float(share) / count for o, (share, _) in zip(owed, left, strict=True)]  # type: ignore[arg-type]
+        owed = [o + share / 150 for o, (_, share) in zip(owed, KINDS, strict=True)]
         most = max(range(len(owed)), key=lambda i: owed[i])
         owed[most] -= 1
         order.append(KINDS[most][0])
@@ -371,14 +375,14 @@ def write(folder: Path, count: int) -> None:
     intents += [record(f"skeleton.{name}", "A row of the car") for name in elements]
     save("skeleton.json", {"schema_version": 1, "elements": elements})
     save("assembly.json", {"schema_version": 1, "placements": places})
-    save("targets.lock", {"schema_version": 1, "targets": {}})
+    shutil.copyfile(PRINTER / "targets.lock", folder / "targets.lock")
     (folder / "prints.jsonl").write_text("", encoding="utf-8")
     (folder / "intent.jsonl").write_text("".join(f"{line}\n" for line in intents), encoding="utf-8")
     (folder / "params.toml").write_text(
         "schema_version = 1\n\n[parameters]\n" + "".join(f'{k} = "{v}"\n' for k, v in sorted(params.items())),
         encoding="utf-8")
     (folder / "project.toml").write_text(
-        'schema_version = 1\nname = "Big car"\nunits = "mm"\nscale = 1.0\n', encoding="utf-8")
+        'schema_version = 1\nname = "Big car"\nunits = "mm"\nscale = 1.0\ntarget = "p1s_pla"\n', encoding="utf-8")
 
 
 def main() -> None:

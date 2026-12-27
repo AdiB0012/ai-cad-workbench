@@ -1,8 +1,8 @@
 //! The app's window for the tests that need the real geometry worker
 //! (`workflow.rs`, `feedback.rs`, `print_fixes.rs`,
-//! `message_after_accept.rs`, `placed_parts.rs` and `build_plates.rs`): the app on Tauri's mock runtime with the
-//! worker and a library, driven through its IPC commands as the UI drives
-//! them.
+//! `message_after_accept.rs`, `placed_parts.rs`, `build_plates.rs` and
+//! `assembly_time.rs`): the app on Tauri's mock runtime with the worker and a
+//! library, driven through its IPC commands as the UI drives them.
 
 // Each of these tests is a program of its own and uses a part of this one.
 #![allow(dead_code)]
@@ -15,6 +15,7 @@ use acw_app::calibration::Coupons;
 use acw_app::commands::Bench;
 use acw_app::geometry::{Exporter, with_app_cache, worker_spec};
 use acw_app::startup::StartClock;
+use acw_app::workbench::Workbench;
 use acw_app::{Options, Shell};
 use acw_gateway::Provider;
 use acw_workers::{Supervisor, WorkerSpec};
@@ -133,6 +134,24 @@ impl Run {
 
     pub fn slices(&self) -> Value {
         self.invoke("project_snapshot", json!({})).unwrap()["slices"].clone()
+    }
+
+    /// Waits until the view shows every part as it is now, and says how long
+    /// that took.
+    pub fn all_built(&self) -> Duration {
+        let began = Instant::now();
+        let bench = self.app.state::<Bench>();
+        while bench.read(Workbench::view_waiting) {
+            assert!(began.elapsed() < Duration::from_secs(600), "still building");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        began.elapsed()
+    }
+
+    /// The geometry workers that run now.
+    pub fn workers_running(&self) -> usize {
+        let running = |name: &&str| self.supervisor.status(name).is_some_and(|it| it.running);
+        self.supervisor.workers().filter(running).count()
     }
 
     fn wait_for_library(&self) {

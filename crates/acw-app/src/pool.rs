@@ -6,7 +6,7 @@
 //! hold no model (AD-15), so it does not matter which of them rebuilds a
 //! part.
 //!
-//! - A helper takes about 390 MB of memory, and its kernel some seconds to
+//! - A helper takes about 440 MB of memory, and its kernel some seconds to
 //!   load. So none starts for a few quick parts, the first worker goes on
 //!   alone until a helper is ready, and a helper that has had nothing to do
 //!   for [`REST`] ends.
