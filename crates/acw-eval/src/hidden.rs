@@ -1012,7 +1012,22 @@ impl<'a> Measurer<'a> {
     /// box as it is modeled. A place that cannot be worked out is an error.
     fn stands(&mut self) -> Result<Vec<Stand>, String> {
         let mut boxes = BTreeMap::new();
-        for part in self.parts() {
+        // A bought component that stands by itself has the size of its spec.
+        for bought in carried::all(&self.state) {
+            let spec = (self.state.component(bought.component))
+                .ok_or_else(|| format!("{}: the project holds no spec of it", bought.part))
+                .and_then(|spec| acw_core::component::pinned(bought.component, spec))?;
+            let mut corners = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+            for (_, block) in spec.takes() {
+                for i in 0..3 {
+                    let [low, high] = block.reach(std::array::from_fn(|k| f64::from(k == i)));
+                    corners[0][i] = corners[0][i].min(low);
+                    corners[1][i] = corners[1][i].max(high);
+                }
+            }
+            boxes.insert(bought.part.to_string(), corners);
+        }
+        for part in self.made() {
             // The rebuild is kept, so the part's places wait for nothing.
             self.path.shown(&[&part]);
             let corners = self
@@ -1148,12 +1163,7 @@ impl<'a> Measurer<'a> {
 
     /// Whether the first part, moved by `pull_mm` from each of its places,
     /// runs into the second, and not before it has gone `air_mm` that way.
-    fn held(
-        &mut self,
-        parts: &[String; 2],
-        pull_mm: [f64; 3],
-        air_mm: Option<f64>,
-    ) -> Measured {
+    fn held(&mut self, parts: &[String; 2], pull_mm: [f64; 3], air_mm: Option<f64>) -> Measured {
         let long = pull_mm.iter().map(|mm| mm * mm).sum::<f64>().sqrt();
         if let Some(air) = air_mm {
             let freely = pull_mm.map(|mm| mm / long * (air - AIR_SLACK_MM).max(0.0));
@@ -1218,12 +1228,7 @@ impl<'a> Measurer<'a> {
     /// Whether the component with the id `wanted` stands in the project by
     /// itself and once, with a hole of a part to make at each of its screws,
     /// the way round and at the place on an axis that are asked for.
-    fn mounted(
-        &mut self,
-        wanted: &str,
-        up: Option<[f64; 3]>,
-        at: Option<(Axis, f64)>,
-    ) -> Measured {
+    fn mounted(&mut self, wanted: &str, up: Option<[f64; 3]>, at: Option<(Axis, f64)>) -> Measured {
         let places: Vec<String> = self
             .state
             .placements()
@@ -1261,8 +1266,12 @@ impl<'a> Measurer<'a> {
         }
         let mut missed = Vec::new();
         for holder in self.made() {
-            let held = json!({ "components": [{ "part": place, "component": wanted,
-                                                "at_mm": origin, "held_by": holder }] });
+            // A plan has an assertion of its own, which nobody reads here.
+            let held = json!({
+                "assertions": [{ "id": "hidden", "kind": "fits_target", "part": holder }],
+                "components": [{ "part": place, "component": wanted, "at_mm": origin,
+                                 "held_by": holder }],
+            });
             match self.verdict(held, Some(&format!("components.{place}"))) {
                 Ok(_) => {
                     let middle = triple(middle);

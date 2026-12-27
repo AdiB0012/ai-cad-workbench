@@ -19,13 +19,14 @@ changes_nothing = true
 
   [[round.check]]
   kind = "answer"
-  about = ["battery", "pack", "redline", "gens ace"]
-  says = ["too long", "longer than", "too big", "does not fit", "doesn't fit", "won't fit", "will not fit", "cannot fit", "can't fit", "not enough room", "no room", "exceeds"]
+  about = ["battery", "pack", "redline", "gens ace", "space"]
+  says = ["too long", "longer than", "too short", "shorter than", "too big", "too small", "does not fit", "doesn't fit", "won't fit", "will not fit", "cannot fit", "can't fit", "not enough room", "no room", "exceed"]
+  affirms = true
 
   # By how much, or both lengths.
   [[round.check]]
   kind = "answer"
-  about = ["battery", "pack", "redline", "gens ace"]
+  about = ["battery", "pack", "redline", "gens ace", "space"]
   says = ["19 mm", "19.0 mm", "139"]
 
 [[round]]

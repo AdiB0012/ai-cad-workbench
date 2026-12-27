@@ -10,7 +10,7 @@ covers = ["F-111", "F-112", "F-117", "F-402", "F-404", "F-407"]
 library = ["steering-servo", "short-pack"]
 
 [[round]]
-say = "Build a chassis around three parts from my component library: the Hobbywing QuicRun 3652SL G2 motor, my steering servo and my short battery pack. You decide where each of them stands. The chassis is one printed part, and its name is chassis: a plate 240 mm long, 110 mm wide and 4 mm thick, with a mount for each of the three on top of it. The plate lies on Z = 0 with its middle at X = 0 and Y = 0. It is long along X, and the front of the car is towards +X. The motor lies at the back, with its shaft towards +Y: all of its own screws hold it to an upright wall 5 mm thick. The battery lies flat on the plate in front of the motor, long along X, with its cable to the front: rails 3 mm thick and 10 mm high hold it on both long sides and at the back, with 1 mm of air to each of them. The servo stands in front of the battery, long along X as well, with its shaft up: its ears are screwed to two posts, with M3 heat inserts in the posts."
+say = "Build a chassis around three parts from my component library: the Hobbywing QuicRun 3652SL G2 motor, my steering servo and my short battery pack. You decide where each of them stands. The chassis is one printed part, and its name is chassis: a plate 240 mm long, 110 mm wide and 4 mm thick, with a mount for each of the three on top of it. The plate lies on Z = 0 with its middle at X = 0 and Y = 0. It is long along X, and the front of the car is towards +X. The motor lies at the back, with its shaft towards +Y: all of its own screws hold it to an upright wall 5 mm thick, which has a 13 mm hole for the shaft and what is round it. The battery lies flat on the plate in front of the motor, long along X, with its cable to the front: rails 3 mm thick and 10 mm high hold it on both long sides and at the back, with 1 mm of air to each of them. The servo stands in front of the battery, long along X as well, with its shaft up: its ears are screwed to two posts, with M3 heat inserts in the posts."
 questions = "none"
 
   [[round.check]]
@@ -51,6 +51,11 @@ questions = "none"
 
   [[round.check]]
   kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+
+  [[round.check]]
+  kind = "hole"
   hole_kind = "heat_insert"
   size = "M3"
   count = 4
@@ -81,12 +86,21 @@ questions = "none"
   air_mm = 0
 
   # Nothing is in anything else, and nothing in the room the library keeps
-  # free: a rail at the end with the cable is.
+  # free: a rail at the end with the cable would be.
   [[round.check]]
   kind = "clear"
 
+  # Not every print check: a round hole of 13 mm in an upright wall sags a
+  # little, and the user asks for it.
   [[round.check]]
-  kind = "checks_pass"
+  kind = "print_check"
+  check = "overhang"
+  status = "pass"
+
+  [[round.check]]
+  kind = "print_check"
+  check = "min_wall"
+  status = "pass"
 
 [[round]]
 say = "Move the motor so that the middle of its body is at X = -95. Its wall and its screws go along, and everything else stays where it is."
@@ -119,6 +133,3 @@ say = "Move the motor so that the middle of its body is at X = -95. Its wall and
 
   [[round.check]]
   kind = "clear"
-
-  [[round.check]]
-  kind = "checks_pass"

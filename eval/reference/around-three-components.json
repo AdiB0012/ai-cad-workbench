@@ -83,7 +83,15 @@
                 "size": "M3"
               },
               {"id": "nothing_collides", "kind": "no_collisions"},
-              {"id": "chassis_prints", "kind": "checks_pass", "part": "chassis"}
+              {
+                "id": "motor_bore",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "motor_bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              }
             ]
           }
         }
@@ -209,7 +217,7 @@
             "intent": "The upright wall the motor is screwed to",
             "profile": "wall_outline",
             "distance_mm": 42,
-            "operation": "join"
+            "operation": "add"
           }
         },
         {
@@ -233,7 +241,7 @@
             "intent": "They hold the battery at its long sides",
             "profile": "rails_outline",
             "distance_mm": 10,
-            "operation": "join"
+            "operation": "add"
           }
         },
         {
@@ -256,7 +264,7 @@
             "intent": "It holds the battery at the back. The front stays open for its cable",
             "profile": "stop_outline",
             "distance_mm": 10,
-            "operation": "join"
+            "operation": "add"
           }
         },
         {
@@ -280,7 +288,7 @@
             "intent": "They carry the servo by its ears",
             "profile": "posts_outline",
             "distance_mm": 28,
-            "operation": "join"
+            "operation": "add"
           }
         }
       ]
@@ -326,10 +334,6 @@
           }
         }
       ]
-    },
-    {
-      "text": "I have looked at the pictures: the wall is beside the motor, the rails are round the battery and the posts under the servo's ears.",
-      "looks": true
     },
     {
       "text": "The chassis is built around your three parts. The motor lies at the back with six screws in its wall, the battery in the middle with its cable to the front, and the servo at the front on two posts. Its front is free where the cable of the battery needs room."
@@ -388,7 +392,15 @@
                 "size": "M3"
               },
               {"id": "nothing_collides", "kind": "no_collisions"},
-              {"id": "chassis_prints", "kind": "checks_pass", "part": "chassis"}
+              {
+                "id": "motor_bore",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "motor_bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              }
             ]
           }
         }
@@ -397,10 +409,6 @@
     {
       "text": "One size, and the wall and the holes follow.",
       "calls": [{"tool": "set_parameter", "input": {"name": "motor_x", "value": "-95 mm"}}]
-    },
-    {
-      "text": "The pictures show the motor and its wall together, a little nearer to the battery.",
-      "looks": true
     },
     {
       "text": "The middle of the motor is at X = -95 now. Its wall and its six screws went along, and nothing else moved."
