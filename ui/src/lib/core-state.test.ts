@@ -5,6 +5,7 @@ import { noAnalysis } from './core/mock-analysis';
 import { noShopping } from './core/mock-shopping';
 import { mockFits } from './core/mock-fits';
 import { MockPrinters } from './core/mock-printers';
+import { mockResolution } from './core/mock-resolution';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
@@ -54,7 +55,7 @@ const EMPTY: Slices = {
 };
 
 function project(name: string, revision = 0): Slices['project'] {
-  return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null, made_for: null };
+  return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null, made_for: null, resolution: mockResolution('fine', null) };
 }
 
 /** A core whose snapshots and patches the test hands out. */

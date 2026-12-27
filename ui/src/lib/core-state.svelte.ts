@@ -21,6 +21,7 @@ import type {
   EditDraft,
   Edited,
   EditResult,
+  ExportSize,
   ElementView,
   ExportKind,
   Failure,
@@ -1287,6 +1288,19 @@ export class CoreState {
       return await this.core.invoke('model_sizes', { part, reference });
     } catch {
       return [];
+    }
+  }
+
+  /**
+   * What the files of `part` come to at each export resolution (F-702). The
+   * worker makes three meshes for it, so it skips the queue: nothing waits
+   * for the answer. A code says why there are none.
+   */
+  async exportSizes(part: string): Promise<ExportSize[] | { code: string }> {
+    try {
+      return await this.core.invoke('export_sizes', { part });
+    } catch (err) {
+      return { code: isFailure(err) ? err.code : 'export_sizes' };
     }
   }
 

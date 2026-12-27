@@ -38,7 +38,7 @@ use acw_tools::{
 };
 use acw_workers::Supervisor;
 use common::{copy_dir, golden, open};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 fn set(path: &mut CommandPath, name: &str, value: &str) -> Envelope {
     let input = json!({ "name": name, "value": value });
@@ -332,6 +332,69 @@ fn a_part_exports_to_the_project_in_every_format() {
     let files = std::fs::read_dir(root.join(layout::EXPORTS)).unwrap();
     assert_eq!(files.count(), 3);
     assert_eq!(path.transactions().revision(), 1);
+}
+
+/// ACW-156 (F-702, NF-09): a coarser export of a version stands beside the
+/// finest one, which stays byte for byte what it was, and STEP knows no
+/// resolution. The same choice gives the same file again.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_coarser_export_is_another_file_of_the_same_version() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("standard-parts", scratch.path());
+    made_for_pla(&mut path);
+    let root = scratch.path().join("standard-parts");
+    let mut call = |tool: &str, input: Value| {
+        let based_on = path.transactions().revision();
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-27T10:00:00Z",
+            },
+            tool,
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(envelope.ok, "{envelope:?}");
+        envelope.measure
+    };
+    let read = |measure: &Map<String, Value>| {
+        let file = measure["file"].as_str().unwrap();
+        std::fs::read(root.join(file)).unwrap()
+    };
+    let part = json!({ "part": "axle_plate" });
+    let as_a = |format: &str| json!({ "part": "axle_plate", "format": format });
+    let fine = call("export", as_a("stl"));
+    let version = fine["version"].as_str().unwrap().to_owned();
+    let bytes = read(&fine);
+    let step = call("export", as_a("step"));
+    let mut triangles = vec![fine["triangles"].as_u64().unwrap()];
+    for name in ["standard", "coarse"] {
+        call("set_export_resolution", json!({ "resolution": name }));
+        let stl = call("export", as_a("stl"));
+        let file = |end: &str| format!("exports/Axle plate-{version}-{name}{end}");
+        assert_eq!(stl["file"], file(".stl"));
+        assert_eq!(read(&call("export", as_a("stl"))), read(&stl));
+        // 84 bytes and 50 for each triangle: the file is the coarser one.
+        triangles.push(stl["triangles"].as_u64().unwrap());
+        assert_eq!(
+            read(&stl).len() as u64,
+            84 + 50 * triangles[triangles.len() - 1]
+        );
+        let print = call("export_slicer_3mf", part.clone());
+        assert_eq!(print["file"], file("-print.3mf"));
+        assert_eq!(print["triangles"], stl["triangles"]);
+        assert_eq!(call("export", as_a("step")), step);
+    }
+    assert!(triangles.is_sorted_by(|a, b| a > b), "{triangles:?}");
+    call("set_export_resolution", json!({ "resolution": "fine" }));
+    assert_eq!(call("export", as_a("stl")), fine);
+    assert_eq!(read(&fine), bytes);
 }
 
 #[test]

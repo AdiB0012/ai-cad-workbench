@@ -3,7 +3,7 @@
 //! A project is a folder of text files that works with git (spec section 5):
 //!
 //! ```text
-//! project.toml    name, units, scale, default target, schema version
+//! project.toml    name, units, scale, export resolution, default target, schema version
 //! params.toml     named parameters and their expressions
 //! targets.lock    the fit table, material and printer profile the project builds with
 //! components.lock the spec of each bought component the project uses, once it has one

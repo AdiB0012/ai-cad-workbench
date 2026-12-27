@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
-use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Resolution, Transactions};
 use acw_tools::geometry::FileLabel;
 use acw_tools::tools::export::{Exported, Format, VERSION_DIGITS};
 use acw_tools::{
@@ -24,6 +24,8 @@ const AT: &str = "2026-12-22T10:00:00Z";
 #[derive(Clone, Default)]
 struct Files {
     asked: Arc<Mutex<Vec<(Value, Format, String)>>>,
+    /// How fine each export was asked for.
+    fine: Arc<Mutex<Vec<Resolution>>>,
     fails: Option<ToolError>,
 }
 
@@ -42,6 +44,7 @@ impl Geometry for Files {
             .lock()
             .unwrap()
             .push((request.clone(), format, label.version.clone()));
+        self.fine.lock().unwrap().push(label.resolution);
         if let Some(err) = &self.fails {
             return Err(err.clone());
         }
@@ -153,6 +156,65 @@ fn an_export_names_the_part_s_version_and_makes_no_undo_step() {
         files.asked.lock().unwrap()[1].0["features"][1]["distance_mm"],
         5.0
     );
+}
+
+/// F-702, AD-14: the project's export resolution is one undo step, reaches
+/// every export from then on, and is no part of a part's version. The
+/// assistant exports at it too and cannot set it.
+#[test]
+fn the_project_s_resolution_goes_with_every_export_and_changes_no_version() {
+    let files = Files::default();
+    let mut path = project(&files);
+    let stl = json!({ "part": "plate", "format": "stl" });
+    let fine = hand(&mut path, "export", &stl);
+    let coarse = json!({ "resolution": "coarse" });
+    let set = hand(&mut path, "set_export_resolution", &coarse);
+    assert!(set.ok && set.warnings.is_empty(), "{set:?}");
+    assert_eq!(set.measure["max_error_mm"], 0.1);
+    assert!(set.affected.is_empty(), "no part is another: {set:?}");
+    assert_eq!(path.transactions().undo_labels().count(), 1);
+    let done = hand(&mut path, "export", &stl);
+    assert_eq!(done.measure["version"], fine.measure["version"]);
+
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    path.begin(&agent, 2, AT, &mut log).unwrap();
+    let mut call = |tool: &str, input: &Value| {
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at: AT,
+        };
+        path.call(&agent, request, &mut log)
+    };
+    assert!(call("export", &stl).ok);
+    let refused = call("set_export_resolution", &json!({ "resolution": "fine" }));
+    assert_eq!(refused.error.unwrap().code, ErrorCode::Denied);
+    path.reject(&agent, AT, &mut log).unwrap();
+
+    let revision = path.transactions().revision();
+    let sinks = &mut Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    path.undo(Actor::User, revision, AT, sinks).unwrap();
+    assert!(hand(&mut path, "export", &stl).ok);
+    let asked = files.fine.lock().unwrap().clone();
+    let (fine, coarse) = (Resolution::Fine, Resolution::Coarse);
+    assert_eq!(asked, [fine, coarse, coarse, fine]);
+
+    // Picking what is set already is no step.
+    let again = hand(
+        &mut path,
+        "set_export_resolution",
+        &json!({ "resolution": "fine" }),
+    );
+    assert!(again.ok, "{again:?}");
+    assert_eq!(path.transactions().undo_labels().count(), 0);
+    let unknown = json!({ "resolution": "finest" });
+    let refused = hand(&mut path, "set_export_resolution", &unknown);
+    assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidInput);
 }
 
 #[test]

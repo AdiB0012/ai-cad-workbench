@@ -26,6 +26,38 @@ export interface ProjectInfo {
   save_error: Failure | null;
   /** The project's default target, which every part without its own follows; `null` for none (F-800). */
   made_for: MadeFor | null;
+  /** How fine its 3MF and STL exports are, and the choices (F-702). */
+  resolution: ResolutionView;
+}
+
+/** How closely the triangles of an export follow the true surfaces (F-702). */
+export type Resolution = 'fine' | 'standard' | 'coarse';
+
+export interface ResolutionView {
+  now: Resolution;
+  /** Every resolution, the finest first. `max_error_mm`: the farthest a triangle may lie from the true surface. */
+  choices: { id: Resolution; max_error_mm: number }[];
+  /** The clearance hole of a common screw, from the project's own fit table; `null` while it is made for nothing. */
+  hole: ScrewHole | null;
+}
+
+export interface ScrewHole {
+  /** The screw's size, such as `M3`. */
+  screw: string;
+  screw_d_mm: number;
+  /** The hole as the model has it. */
+  hole_d_mm: number;
+  /** The hole in a file of each resolution, as `choices` lists them: its flat sides, and the largest round pin that goes through. */
+  cut: { sides: number; admits_mm: number }[];
+}
+
+/** What a part's files come to at one resolution. */
+export interface ExportSize {
+  id: Resolution;
+  /** For this part: above what the resolution promises where the kernel cannot keep to it. */
+  max_error_mm: number;
+  triangles: number;
+  bytes: { '3mf': number; stl: number };
 }
 
 /** A value as a tool takes it: a number in the field's unit, an expression, or a word. */
@@ -3147,6 +3179,8 @@ export interface Commands {
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
   /** The sizes of what `reference` names in `part` of the committed model, as the selection names it (F-107, F-109). It waits for no other command. */
   model_sizes: { args: { part: string; reference: NonNullable<Selected['reference']> }; result: ModelSize[] };
+  /** What the committed `part` comes to at each export resolution: its largest error, its triangles and the bytes of its files (F-702). It waits for no other command. */
+  export_sizes: { args: { part: string }; result: ExportSize[] };
   /**
    * An export tool, such as `export`, on the committed model: it writes a
    * file to the project's `exports/` and names it (F-702). `label` names the
