@@ -146,7 +146,7 @@ test('a size that breaks a rule goes through, and says so beside the rule', asyn
 
   // The checks of the assembly say so too, and lead there.
   const row = page.locator('[data-check="layout"]');
-  await expect(row).toContainText('Does not hold: The wheels stay within the width of the car.');
+  await expect(row).toContainText('Does not hold: The wheels stay within the width of the car, 271 mm at most.');
   await expect(page.locator('[data-check="later"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Print prep', exact: true }).click();
   await page.getByRole('tab', { name: 'Checks' }).click();
@@ -192,7 +192,7 @@ test('the assistant asks before it lets go of a rule, and names the rule', async
   await box.fill('Make the car wider.');
   await box.press('Enter');
   const card = page.getByRole('group', { name: 'A tool waits for your OK' });
-  await expect(card).toContainText('The assistant wants to let go of a rule of the layout: “The wheels stay within the width of the car.”');
+  await expect(card).toContainText('The assistant wants to let go of a rule of the layout: “The wheels stay within the width of the car, 271 mm at most.”');
   await expect(card).toContainText('Wide tyres');
 });
 

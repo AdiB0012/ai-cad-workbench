@@ -1028,10 +1028,15 @@
               "kind": "size",
               "most": "car_width",
               "value": "rear_track + rear_tyre_w"
+            },
+            {
+              "kind": "size",
+              "most": "1900 mm / 7",
+              "value": "car_width"
             }
           ],
           "id": "width",
-          "text": "The wheels stay within the width of the car."
+          "text": "The wheels stay within the width of the car, 271 mm at most."
         },
         {
           "checks": [
@@ -1046,6 +1051,11 @@
               "kind": "size",
               "least": "1 mm",
               "value": "ground_clearance"
+            },
+            {
+              "kind": "size",
+              "least": "1 mm",
+              "value": "axle_h - (drive_gear_teeth + 2) * drive_module / 2"
             }
           ],
           "id": "clearance",

@@ -148,7 +148,8 @@ pub enum Check {
         gear_teeth: Quantity,
     },
     /// The component of a slot, once it has one, stands on what the slot
-    /// names, held the same way.
+    /// names, held the same way
+    /// ([`stands_as`](crate::assembly::Mount::stands_as)).
     Stands { slot: String },
 }
 
@@ -164,7 +165,7 @@ pub enum Miss {
         #[serde(skip_serializing_if = "Option::is_none")]
         most_mm: Option<f64>,
     },
-    /// The component of the slot stands on something else.
+    /// The component of the slot stands on something else, or beside its place.
     Elsewhere { slot: String },
     /// Something the check reads is gone or has no value: the sentence says
     /// what.
@@ -193,7 +194,7 @@ impl fmt::Display for Miss {
                 }
             }
             Self::Elsewhere { slot } => {
-                write!(f, "{slot:?} no longer stands where its slot is")
+                write!(f, "{slot:?} does not stand where its slot is")
             }
             Self::Unreadable { message } => write!(f, "{message}"),
         }
@@ -395,14 +396,22 @@ impl Layout {
                 let Some(slot) = self.slot(id) else {
                     return Err(unreadable(format!("the layout has no slot {id:?}")));
                 };
-                match state.placement(id) {
-                    Some(held)
-                        if (&held.on, &held.anchor, held.flip)
-                            != (&slot.place.on, &slot.place.anchor, slot.place.flip) =>
-                    {
-                        Err(Miss::Elsewhere { slot: id.clone() })
-                    }
-                    _ => Ok(()),
+                let Some(held) = state.placement(id) else {
+                    return Ok(());
+                };
+                // The part the slot's place names may be called otherwise.
+                let mut place = slot.place.clone();
+                place.part.clone_from(&held.part);
+                let mount = |place: &Placement| {
+                    let mount = place.mount(id, state, values);
+                    mount.map_err(|err| unreadable(err.to_string()))
+                };
+                let same = (&held.on, &held.anchor) == (&place.on, &place.anchor)
+                    && mount(held)?.stands_as(&mount(&place)?);
+                if same {
+                    Ok(())
+                } else {
+                    Err(Miss::Elsewhere { slot: id.clone() })
                 }
             }
         }
@@ -577,11 +586,15 @@ mod tests {
         serde_json::from_value(json!({
             "id": "cart",
             "name": "A cart",
-            "slots": [{
-                "id": "motor", "name": "Motor", "kinds": ["motor_brushless"], "held_by": "motor_mount",
-                "place": { "part": "motor", "anchor": { "axis": "Z" },
-                           "on": { "skeleton": "motor_axis" }, "offset": ["0 mm", "gap", "0 mm"] },
-            }],
+            "slots": [
+                { "id": "motor", "name": "Motor", "kinds": ["motor_brushless"],
+                  "held_by": "motor_mount",
+                  "place": { "part": "motor", "anchor": { "axis": "Z" },
+                             "on": { "skeleton": "motor_axis" },
+                             "offset": ["0 mm", "gap", "0 mm"] } },
+                { "id": "battery", "name": "Battery", "kinds": ["battery"],
+                  "place": { "part": "battery", "on": { "skeleton": "bay" } } },
+            ],
             "rules": [
                 { "id": "gears", "text": "The pinion meshes.", "checks": [{
                     "kind": "mesh", "pinion_on": "motor_axis", "gear_on": "rear_axle",
@@ -599,6 +612,8 @@ mod tests {
                     "kind": "size", "value": "gap", "least": "5 mm" }] },
                 { "id": "motor", "text": "The motor stands on its axis.", "checks": [{
                     "kind": "stands", "slot": "motor" }] },
+                { "id": "battery", "text": "The battery lies lengthwise.", "checks": [{
+                    "kind": "stands", "slot": "battery" }] },
             ],
             "sources": [{ "title": "Rules", "url": "https://example.org/rules" }],
         }))
@@ -707,38 +722,64 @@ mod tests {
     #[test]
     fn a_slot_is_filled_by_the_component_at_its_place() {
         let mut state = state();
-        let motor = layout().slots[0].clone();
-        assert_eq!(motor.holds(&state), None);
-        state
-            .apply(
-                &ChangeSet::default()
-                    .set_part("motor", carried::graph("motor", "a-motor", "motor.why"))
-                    .set_placement("motor", motor.place.clone()),
-            )
-            .unwrap();
-        assert_eq!(motor.holds(&state), Some("a-motor"));
+        for slot in layout().slots {
+            assert_eq!(slot.holds(&state), None);
+            let graph = carried::graph(&slot.id, "bought", "slot.why");
+            state
+                .apply(
+                    &ChangeSet::default()
+                        .set_part(&slot.id, graph)
+                        .set_placement(&slot.id, slot.place.clone()),
+                )
+                .unwrap();
+            assert_eq!(slot.holds(&state), Some("bought"));
+        }
         assert_eq!(state.layout().misses(&state), []);
-        // Moved along its axis, it still stands there. On something else it
-        // does not.
-        let mut place = motor.place.clone();
-        place.offset = None;
-        state
-            .apply(&ChangeSet::default().set_placement("motor", place.clone()))
-            .unwrap();
-        assert_eq!(state.layout().misses(&state), []);
-        place.on = serde_json::from_value(json!({ "skeleton": "bay" })).unwrap();
-        state
-            .apply(&ChangeSet::default().set_placement("motor", place))
-            .unwrap();
-        let misses = state.layout().misses(&state);
-        assert_eq!(misses.len(), 1);
-        assert_eq!(misses[0].0.id, "motor");
-        assert_eq!(
-            misses[0].1,
-            Miss::Elsewhere {
-                slot: "motor".into()
+        // Each place with `change` over the slot's own, and whether the
+        // component still stands in its slot there.
+        let mut stands = |slot: &str, change: serde_json::Value| {
+            let mut place = serde_json::to_value(&layout().slot(slot).unwrap().place).unwrap();
+            for (field, value) in change.as_object().unwrap() {
+                place[field] = value.clone();
             }
-        );
+            let place: Placement = serde_json::from_value(place).unwrap();
+            state
+                .apply(&ChangeSet::default().set_placement(slot, place))
+                .unwrap();
+            let misses = state.layout().misses(&state);
+            if let [(rule, miss)] = &misses[..] {
+                assert_eq!(rule.id, slot);
+                assert_eq!(*miss, Miss::Elsewhere { slot: slot.into() });
+            }
+            misses.is_empty()
+        };
+        // Along its axis and about it a motor is free, so that the pinion
+        // reaches the gear and the cables come out where there is room.
+        for (change, held) in [
+            (json!({ "offset": ["0 mm", "gap + 7 mm", "0 mm"] }), true),
+            (json!({ "turn": ["0 deg", "35 deg", "0 deg"] }), true),
+            (json!({ "offset": ["80 mm", "0 mm", "60 mm"] }), false),
+            (json!({ "offset": ["0 mm", "gap", "1 mm"] }), false),
+            (json!({ "turn": ["0 deg", "0 deg", "180 deg"] }), false),
+            (json!({ "flip": true }), false),
+            (json!({ "anchor": { "axis": "X" } }), false),
+            (json!({ "on": { "skeleton": "bay" } }), false),
+            (json!({}), true),
+        ] {
+            assert_eq!(stands("motor", change.clone()), held, "{change}");
+        }
+        // In a space, a tray lifts it, and it goes in either way round.
+        for (change, held) in [
+            (json!({ "offset": ["0 mm", "0 mm", "2 mm"] }), true),
+            (json!({ "turn": ["0 deg", "0 deg", "180 deg"] }), true),
+            (json!({ "offset": ["0 mm", "200 mm", "0 mm"] }), false),
+            (json!({ "offset": ["9 mm", "0 mm", "0 mm"] }), false),
+            (json!({ "turn": ["0 deg", "0 deg", "90 deg"] }), false),
+            (json!({ "turn": ["90 deg", "0 deg", "0 deg"] }), false),
+            (json!({}), true),
+        ] {
+            assert_eq!(stands("battery", change.clone()), held, "{change}");
+        }
     }
 
     #[test]

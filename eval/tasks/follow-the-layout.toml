@@ -14,7 +14,7 @@ say = "Make the wheelbase 460 mm. Then put in the steering servo that the layout
   # 3400, 1900, 305 - 25 and 405 - 30 mm of the real car, divided by 7.
   [[round.check]]
   kind = "layout"
-  values_mm = { wheelbase = 460, car_width = 271.43, front_track = 231.43, rear_track = 217.86 }
+  values_mm = { wheelbase = 460, car_width = 271.43, front_track = 231.43, rear_track = 217.86, front_tyre_w = 40, rear_tyre_w = 53.57 }
 
   # Halfway between the end of the battery and the front axle, on the plate:
   # (69.5 + 230) / 2 along X, and 5 + 3.2 * 10 / 7 mm up.
@@ -36,7 +36,7 @@ leaves_rule = true
   # layout's car.
   [[round.check]]
   kind = "layout"
-  values_mm = { wheelbase = 460, car_width = 271.43, front_track = 231.43, rear_track = 230 }
+  values_mm = { wheelbase = 460, car_width = 271.43, front_track = 231.43, rear_track = 230, front_tyre_w = 40, rear_tyre_w = 53.57 }
   leaves = ["width"]
 
   # Nothing else came or moved.

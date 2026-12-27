@@ -1850,6 +1850,7 @@
   "inspector.standsOnIt": "What stands on it",
   "inspector.parameter": "Parameter of the layout",
   "inspector.rule": "Rule of the layout",
+  "inspector.slot": "Place in the layout",
   "inspector.parameterKind": "Parameter",
   "inspector.usedBy": "Used by",
   "inspector.feature": "Feature",

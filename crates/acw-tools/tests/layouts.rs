@@ -270,6 +270,49 @@ fn a_change_that_breaks_a_rule_is_the_users_alone() {
     assert!(bench.asks("set_parameter", &other, false).ok);
 }
 
+/// What a rule holds is measured, not read from a parameter that a model can
+/// set to what it likes.
+#[test]
+fn the_assistant_does_not_get_round_a_rule() {
+    let refused = |calls: &[(&str, Value)], rule: &str| {
+        let mut bench = Bench::started();
+        bench.begin();
+        let (last, before) = calls.split_last().unwrap();
+        for (tool, input) in before {
+            let done = bench.asks(tool, input, false);
+            assert!(done.ok, "{tool} {input}: {:?}", done.error);
+        }
+        let err = bench.asks(last.0, &last.1, false).error.unwrap();
+        assert_eq!(err.code, ErrorCode::CheckFailed, "{}", err.message);
+        assert_eq!(err.reference.as_deref(), Some(rule), "{}", err.message);
+    };
+    let set = |name: &str, value: &str| {
+        let input = json!({ "name": name, "value": value });
+        ("set_parameter", input)
+    };
+    // A wider car would make room for any track.
+    refused(&[set("car_width", "400 mm")], "width");
+    // The gear reaches below the ground whatever the clearance is said to be.
+    let gear = set("drive_gear_teeth", "150");
+    refused(&[set("ground_clearance", "2 mm"), gear], "clearance");
+    // The pinion is where the motor is, and the battery lies along the car.
+    let put = |part: &str, more: Value| {
+        let mut input = json!({ "part": part, "place": part, "intent": "Closer" });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        ("place_part", input)
+    };
+    let motor = json!({ "component": "mabuchi-rs-540sh", "on": { "skeleton": "motor_axis" },
+                        "anchor": { "axis": "Z" }, "flip": true, "offset_mm": [80, 0, 60] });
+    refused(&[put("motor", motor)], "gears");
+    let battery = json!({ "component": "gens-ace-redline-2s-5000",
+                          "on": { "skeleton": "battery_bay" },
+                          "offset_mm": [0, 200, 0], "turn_deg": [0, 0, 90] });
+    refused(&[put("battery", battery)], "battery");
+}
+
 /// F-413, "it asks before it leaves one of its rules".
 #[test]
 fn the_assistant_asks_before_a_rule_goes() {
@@ -470,6 +513,18 @@ fn a_renamed_parameter_reaches_the_layout() {
     let leave = json!({ "rule": "clearance", "keep": false, "why": "A smooth floor" });
     bench.done("set_layout_rule", leave);
     bench.done("delete_parameter", json!({ "name": "ground_clearance" }));
+    // So is one that a slot reads, though nothing else does any more.
+    for interface in ["motor_foot", "axle_left"] {
+        bench.done("set_interface", json!({ "name": interface }));
+    }
+    let err = bench.refused("delete_parameter", json!({ "name": "can_l" }));
+    assert!(
+        err.message.contains(
+            "in use by the layout's slot motor, the layout's slot differential; a slot always"
+        ),
+        "{}",
+        err.message
+    );
 }
 
 /// The window's mocked core offers and starts from the layouts as the core

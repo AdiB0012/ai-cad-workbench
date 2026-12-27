@@ -1850,6 +1850,7 @@
   "inspector.standsOnIt": "Was daran steht",
   "inspector.parameter": "Parameter der Anordnung",
   "inspector.rule": "Regel des Aufbaus",
+  "inspector.slot": "Platz im Aufbau",
   "inspector.parameterKind": "Parameter",
   "inspector.usedBy": "Verwendet von",
   "inspector.feature": "Feature",

@@ -91,7 +91,7 @@ export function mockSizes(feature: Pick<FeatureView, 'inputs' | 'settable'>): Si
   return feature.settable ? lines(structuredClone(feature.inputs)).map(sizeOf) : [];
 }
 
-export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [], rules: [] };
+export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [], rules: [], slots: [] };
 
 /** The names in a parameter's expression. */
 const namesOf = (p: ParameterView) => namesIn({ expr: p.expression });
@@ -111,6 +111,7 @@ function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT, start }:
     interfaces: using(layout.interfaces ?? {}),
     places: using(layout.places),
     rules: rulesUsing(start, name),
+    slots: (start?.slots ?? []).filter((slot) => namesIn(slot.input).includes(name)).map((slot) => slot.id),
   };
 }
 
@@ -191,7 +192,10 @@ export function renameParameter<M extends Sized>(args: Record<string, unknown>, 
     interfaces: renamedInputs(model.layout.interfaces ?? {}, name, to),
     places: renamedInputs(model.layout.places, name, to),
   };
-  const start = model.start && renamedRules(model.start, name, to);
+  const start = model.start && {
+    ...renamedRules(model.start, name, to),
+    slots: model.start.slots.map((slot) => ({ ...slot, input: renamed(slot.input, name, to) as Record<string, InputValue> })),
+  };
   const affected = [...new Set(used.features.map((f) => f.split('/')[0]!))];
   return { model: { ...model, parts, parameters, ...(layout && { layout }), ...(start && { start }) }, result: done({ name: to, was: name, used_by: used.features }, affected) };
 }
@@ -201,7 +205,7 @@ export function deleteParameter<M extends Sized>(args: Record<string, unknown>, 
   const name = String(args.name);
   const gone = model.parameters.find((p) => p.name === name);
   if (!gone) return refuse(tool, 'INVALID_INPUT', `there is no parameter "${name}"`, { field: 'name' });
-  const { features, parameters, elements, interfaces, places, rules } = usersOf(name, model);
+  const { features, parameters, elements, interfaces, places, rules, slots } = usersOf(name, model);
   const users = [
     ...features,
     ...parameters.map((p) => `the parameter ${p}`),
@@ -209,9 +213,11 @@ export function deleteParameter<M extends Sized>(args: Record<string, unknown>, 
     ...interfaces.map((i) => `the interface ${i}`),
     ...places.map((p) => `the place ${p}`),
     ...rules.map((r) => `the layout's rule ${r}`),
+    ...slots.map((s) => `the layout's slot ${s}`),
   ];
   if (users.length > 0) {
-    return refuse(tool, 'INVALID_INPUT', `${name} is in use by ${users.join(', ')}; give them a value of their own first`, { field: 'name' });
+    const then = slots.length > 0 ? 'a slot always follows its layout, so the parameter stays' : 'give them a value of their own first';
+    return refuse(tool, 'INVALID_INPUT', `${name} is in use by ${users.join(', ')}; ${then}`, { field: 'name' });
   }
   return { model: { ...model, parameters: model.parameters.filter((p) => p !== gone) }, result: done({ name, value: gone.expression }) };
 }

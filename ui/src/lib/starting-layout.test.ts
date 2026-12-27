@@ -137,4 +137,12 @@ describe('a project that starts from a layout', () => {
     expect(state.parameters.find((p) => p.name === 'track_rear')?.used_by.rules).toContain('width');
     expect(rule().miss).toMatchObject({ why: 'out' });
   });
+
+  it('keeps a size that a place for a bought part follows', async () => {
+    const { state } = await started();
+    await state.edit('rename_parameter', { name: 'motor_l', to: 'can_l' }, 'Rename');
+    expect(state.parameters.find((p) => p.name === 'can_l')?.used_by.slots).toEqual(['motor', 'differential']);
+    const gone = await state.edit('delete_parameter', { name: 'can_l' }, 'Delete');
+    expect(gone?.error?.message).toContain("the layout's slot motor");
+  });
 });

@@ -61,6 +61,8 @@ pub struct Users {
     pub places: Vec<String>,
     /// The rules of the project's layout (F-413).
     pub rules: Vec<String>,
+    /// The slots of the project's layout, by their offset or turn.
+    pub slots: Vec<String>,
 }
 
 impl Users {
@@ -79,6 +81,7 @@ impl Users {
             of("the interface ", &self.interfaces),
             of("the place ", &self.places),
             of("the layout's rule ", &self.rules),
+            of("the layout's slot ", &self.slots),
         ]
         .concat()
     }
@@ -149,6 +152,11 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
             if rules.last().is_none_or(|last| last != rule) {
                 rules.push(rule.to_string());
             }
+        }
+    }
+    for slot in &model.layout().slots {
+        for name in names_of(slot.place.quantities()) {
+            all.entry(name).or_default().slots.push(slot.id.clone());
         }
     }
     all
@@ -281,8 +289,7 @@ pub fn rename_parameter(
             change = change.set_placement(place, renamed);
         }
     }
-    // A slot and a rule the user let go of follow as well, and neither counts
-    // as a user of it.
+    // A rule the user let go of follows as well, though it counts as no user.
     let mut layout = model.layout().clone();
     for quantity in layout.quantities_mut() {
         if names_in(quantity).contains(name) {
@@ -310,6 +317,7 @@ pub fn rename_parameter(
         interfaces: used.interfaces,
         places: used.places,
         rules: used.rules,
+        slots: used.slots,
     });
     outcome.affected = parts_of(&used.features);
     outcome.change = serde_json::to_value(&change).ok();
@@ -322,7 +330,8 @@ pub fn delete_parameter(
 ) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
     let source = known(model, name)?;
-    let all = users(model, name).named();
+    let used = users(model, name);
+    let all = used.named();
     if !all.is_empty() {
         let more = all.len().saturating_sub(USERS_NAMED);
         let named = all[..all.len() - more].join(", ");
@@ -331,9 +340,14 @@ pub fn delete_parameter(
         } else {
             String::new()
         };
+        let then = if used.slots.is_empty() {
+            "give them a value of their own first"
+        } else {
+            "a slot always follows its layout, so the parameter stays"
+        };
         return Err(invalid(
             "name",
-            format!("{name} is in use by {named}{rest}; give them a value of their own first"),
+            format!("{name} is in use by {named}{rest}; {then}"),
         ));
     }
     let mut change = ChangeSet::default().remove_parameter(name);

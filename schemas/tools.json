@@ -13127,6 +13127,13 @@
             },
             "type": "array"
           },
+          "slots": {
+            "description": "The slots of the project's layout whose offset or turn uses it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "used_by": {
             "description": "The features that use the parameter, as `part/feature`.",
             "items": {

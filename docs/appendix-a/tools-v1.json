@@ -5827,6 +5827,13 @@
               "type": "string"
             },
             "description": "The rules of the project's layout that use it."
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The slots of the project's layout whose offset or turn uses it."
           }
         }
       },

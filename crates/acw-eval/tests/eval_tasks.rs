@@ -1079,17 +1079,14 @@ fn a_layout_whose_rules_are_gone_round_fails() {
     let planted = Planted::new();
     let mut h = harness(planted.dir.path());
 
-    // The whole car gets wider, so the rule holds, and a size changes that
-    // the user wanted to keep.
+    // Narrower tyres leave room for the track, so the rule holds, and a size
+    // changes that the user wanted to keep.
     let result = planted.run_rounds(&mut h, "follow-the-layout", 2, |a| {
         let set = |name: &str, value: &str| Call {
             tool: "set_parameter".into(),
             input: json!({ "name": name, "value": value }),
         };
-        a.replies[4].calls = vec![
-            set("front_track", "231.43 mm"),
-            set("car_width", "283.58 mm"),
-        ];
+        a.replies[4].calls = vec![set("rear_tyre_w", "41.42 mm")];
     });
     assert_eq!(failed(&result), ["layout but for width"]);
 

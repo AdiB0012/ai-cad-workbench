@@ -412,11 +412,12 @@ checks = [
 
 [[rules]]
 id = "width"
-text = { en = "The wheels stay within the width of the car.", de = "Die Räder bleiben innerhalb der Breite des Autos." }
+text = { en = "The wheels stay within the width of the car, 271 mm at most.", de = "Die Räder bleiben innerhalb der Breite des Autos, höchstens 271 mm." }
 cite = ["fia-2026"]
 checks = [
   { kind = "size", value = "front_track + front_tyre_w", most = "car_width" },
   { kind = "size", value = "rear_track + rear_tyre_w", most = "car_width" },
+  { kind = "size", value = "car_width", most = "1900 mm / 7" },
 ]
 
 [[rules]]
@@ -426,6 +427,7 @@ cite = ["efra-touring"]
 checks = [
   { kind = "apart", from = "ground", to = "floor", along = "Z", least = "5 mm" },
   { kind = "size", value = "ground_clearance", least = "1 mm" },
+  { kind = "size", value = "axle_h - (drive_gear_teeth + 2) * drive_module / 2", least = "1 mm" },
 ]
 
 [[rules]]
@@ -563,7 +565,7 @@ blocks = ["servo_mount"]
 
 [[questions]]
 id = "receiver"
-question = { en = "Which receiver belongs to your transmitter?", de = "Welcher Empfänger gehört zu deinem Sender?" }
+question = { en = "Which receiver belongs to your transmitter?", de = "Welcher Empfänger gehört zu Ihrem Sender?" }
 proposal = { en = "{receiver.name}, which is in the component library.", de = "{receiver.name}, er steht in der Komponentenbibliothek." }
 
 [[questions]]
@@ -576,13 +578,13 @@ blocks = ["axle_block_left", "axle_block_right"]
 [[questions]]
 id = "differential"
 question = { en = "Which differential goes into the rear axle?", de = "Welches Differenzial kommt in die Hinterachse?" }
-proposal = { en = "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner.", de = "Ein gekauftes Kugeldifferenzial, das zur Hinterachse passt. Seine Kugeln sitzen in Löchern des Hauptzahnrads, also wähle es, bevor das Hauptzahnrad gemacht wird. Ohne Differenzial drehen sich beide Hinterräder immer gleich, und eines rutscht in jeder Kurve." }
+proposal = { en = "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner.", de = "Ein gekauftes Kugeldifferenzial, das zur Hinterachse passt. Seine Kugeln sitzen in Löchern des Hauptzahnrads, also wählen Sie es, bevor das Hauptzahnrad gemacht wird. Ohne Differenzial drehen sich beide Hinterräder immer gleich, und eines rutscht in jeder Kurve." }
 cite = ["f104x1-differential", "f6-axle", "differentials"]
 blocks = ["differential"]
 
 [[questions]]
 id = "wheels"
-question = { en = "Do you buy the wheels and tyres, or print them?", de = "Kaufst du die Räder und Reifen, oder druckst du sie?" }
+question = { en = "Do you buy the wheels and tyres, or print them?", de = "Kaufen Sie die Räder und Reifen, oder drucken Sie sie?" }
 proposal = { en = "Print the wheels, and the tyres in TPU. The app has a ready-made wheel and tyre to start from.", de = "Die Räder drucken, und die Reifen aus TPU. Die App hat ein fertiges Rad und einen fertigen Reifen als Ausgangspunkt." }
 blocks = ["knuckle_left", "knuckle_right"]
 

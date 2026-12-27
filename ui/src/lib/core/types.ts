@@ -274,6 +274,8 @@ export interface Users {
   places: string[];
   /** Rules of the layout the project started from (F-413). */
   rules: string[];
+  /** Its places for bought parts, by their offset or turn. */
+  slots: string[];
 }
 
 /** An intent record: why a feature exists, who wrote it and when (D-09). */
