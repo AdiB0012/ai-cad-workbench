@@ -2263,6 +2263,64 @@ pub async fn fix_dismiss<R: Runtime>(
     in_background(app, bench, |wb, at| wb.fix_dismiss(at)).await
 }
 
+/// Looks for the best way to print a part, with every change it needs; the
+/// optimize slice shows how far it is, and then the best way as a preview
+/// (F-505, F-506).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_start<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    part: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.optimize_start(&part, at)).await
+}
+
+/// Previews the way to lie at `index` of the optimize slice in place of the
+/// one shown before.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_way<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    index: usize,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.optimize_way(index, at)).await
+}
+
+/// Takes the change at `index` of the way shown into the preview, with the
+/// changes it needs, or leaves it out with those that need it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_change<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    index: usize,
+    keep: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.optimize_change(index, keep, at)
+    })
+    .await
+}
+
+/// Accepts what the optimization previews: it commits as one undo step named
+/// `label`, in the UI's language.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    label: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.optimize_accept(&label, at)).await
+}
+
+/// Ends the optimization: its preview goes, and the model stays as it is.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, at| wb.optimize_dismiss(at)).await
+}
+
 /// Keeps the project's design as a version called `name` (F-114).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn version_keep<R: Runtime>(

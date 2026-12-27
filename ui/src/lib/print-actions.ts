@@ -182,10 +182,10 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
   });
   actions.register({
     id: 'prep.showAssistant',
-    // Behind the fit report, the tab says that the assistant waits for the user.
-    label: () => (view.showsFit && core.chat.waiting !== null ? 'prep.tab.assistantWaits' : 'panel.assistant'),
+    // Behind another tab, this one says that the assistant waits for the user.
+    label: () => ((view.showsFit || view.showsOptimize) && core.chat.waiting !== null ? 'prep.tab.assistantWaits' : 'panel.assistant'),
     palette: false,
-    pressed: () => !view.showsFit,
+    pressed: () => !view.showsFit && !view.showsOptimize,
     run: () => view.showAssistant(),
   });
   actions.register({

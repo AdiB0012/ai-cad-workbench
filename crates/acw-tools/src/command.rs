@@ -43,9 +43,10 @@ use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Gate, Geometry, NoWorker, Placed, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
+use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_fixes::{self, FindingSearch};
-use crate::recovery::{Bench, FixCall, Search};
+use crate::recovery::{Bench, FixCall, Search, Surroundings};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
@@ -199,6 +200,37 @@ impl Bench for Trials<'_> {
     }
 }
 
+impl Surroundings for Trials<'_> {
+    fn accepted(&mut self, state: &ProjectState, part: &str) -> Result<Vec<Check>, ToolError> {
+        let checked = self.gate.part_checks(state, part, &Check::ALL, true)?;
+        Ok(checked.accepted.iter().map(|one| one.check).collect())
+    }
+
+    fn nozzle_mm(&mut self, state: &ProjectState, part: &str) -> Result<f64, ToolError> {
+        Gate::target_of(state, part).map(|(_, target)| target.nozzle.diameter_mm)
+    }
+
+    fn others(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+        part: &str,
+    ) -> Result<Vec<String>, ToolError> {
+        let mut found: BTreeSet<String> = after
+            .part_ids()
+            .filter(|&other| other != part && Gate::differs(before, after, other))
+            .map(str::to_string)
+            .collect();
+        let moved = self.gate.check_places(before, after)?;
+        found.extend(moved.into_iter().map(|one| one.part));
+        Ok(found.into_iter().collect())
+    }
+
+    fn clashes(&mut self, before: &ProjectState, after: &ProjectState, part: &str) -> bool {
+        crate::collisions::in_the_way(self.gate, before, after, part)
+    }
+}
+
 impl CommandPath {
     pub fn new(
         registry: Registry,
@@ -284,6 +316,19 @@ impl CommandPath {
     /// Runs the next step of the search for a finding's fixes, as
     /// [`CommandPath::search`] does for a failure's.
     pub fn search_finding(&mut self, search: &mut FindingSearch) -> bool {
+        search.step(&mut self.trials());
+        search.is_searching()
+    }
+
+    /// The search for the best way to print `part` of the committed model,
+    /// with every fix it needs (F-505, F-506).
+    pub fn optimization(&self, part: &str) -> Optimization {
+        Optimization::new(Context::user(), self.transactions.state().clone(), part)
+    }
+
+    /// Runs the next step of an optimization, as
+    /// [`CommandPath::search_finding`] does.
+    pub fn optimize(&mut self, search: &mut Optimization) -> bool {
         search.step(&mut self.trials());
         search.is_searching()
     }
@@ -1831,7 +1876,8 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// window and for a turn alike; every other tool goes to the core's executor. `record_print` and `record_plate` ask the gate
 /// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
-/// window does, with the registry's tools. `explain_value` asks the project's
+/// window does, with the registry's tools, and so does `optimize_part`.
+/// `explain_value` asks the project's
 /// history who set a value, and `open_version`, `start_variant` and
 /// `open_variant` read the project's kept versions.
 struct Routed<'a> {
@@ -1885,6 +1931,16 @@ impl Executor for Routed<'_> {
                     gate,
                 };
                 print_fixes::listed(&mut trials, model, input, answer)
+            }
+            // The parts of the project around it say what may change (F-505).
+            Call::OptimizePart(input) => {
+                let gate = &mut **self.gate.borrow_mut();
+                let mut trials = Trials {
+                    registry: self.registry,
+                    executor: self.core,
+                    gate,
+                };
+                crate::optimize::optimize(&mut trials, ctx, model, input.part.as_str())
             }
             Call::CheckCollisions(input) => {
                 crate::collisions::check_collisions(&mut self.gate.borrow_mut(), model, input)

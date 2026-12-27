@@ -78,6 +78,7 @@ mod test_piece;
 pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
+pub(crate) use checks::rules;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use orientation::PartOrientations;
 pub use places::Placed;

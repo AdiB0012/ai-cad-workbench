@@ -412,7 +412,7 @@ impl Gate {
 }
 
 /// The rules the checks and the scores of `part` go by.
-pub(super) fn rules(
+pub(crate) fn rules(
     part: &str,
 ) -> Result<&'static acw_rules::printability::Printability, ToolError> {
     acw_checks::rules()

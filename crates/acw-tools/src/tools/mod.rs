@@ -64,6 +64,7 @@ pub mod measure_cut;
 pub mod open_in_slicer;
 pub mod open_variant;
 pub mod open_version;
+pub mod optimize_part;
 pub mod place_part;
 pub mod propose_decision;
 pub mod propose_fit_correction;
@@ -246,6 +247,7 @@ catalogue! {
     CheckPrintability => check_printability::CheckPrintability,
     ScoreOrientations => score_orientations::ScoreOrientations,
     SetOrientation => set_orientation::SetOrientation,
+    OptimizePart => optimize_part::OptimizePart,
     AcceptWarning => accept_warning::AcceptWarning,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,

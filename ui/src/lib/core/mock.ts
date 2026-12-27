@@ -43,6 +43,7 @@ import type {
   InputValue,
   JointKind,
   LastRunView,
+  LeftAlone,
   Limits,
   MadeFor,
   MenuTool,
@@ -124,6 +125,7 @@ import { MockComponentFiles, type MockFiles, type MockReading } from './mock-com
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
+import { MockOptimization } from './mock-optimize';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
@@ -1458,6 +1460,8 @@ export interface MockCore extends Core {
   misfit(reason: string | null): void;
   /** Breaks the search for the fixes of a finding off after what it finds, for `reason`, or lets it end again with `null` (F-505). */
   breakSearch(reason: string | null): void;
+  /** What the next optimizations leave alone of a part as it lies, and why one breaks off after the first way; it ends by itself with `null` (F-505). */
+  optimizeAs(left: LeftAlone[], reason?: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
   connectModel(model: string | null): void;
   /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
@@ -2554,6 +2558,7 @@ function emptySlices(): Slices {
     models: defaultModels(),
     preview: null,
     fixes: null,
+    optimize: null,
     fits: mockFits(new MockPrinters().view().printers, new Map()),
     costs: new MockCosts().view(defaultModels(), null, null),
     // As in the core: the built-in materials, until the library opens.
@@ -2977,6 +2982,12 @@ export function createMockCore(
   let misfitReason: string | null = null;
   /** Why the search for the fixes of a finding breaks off; `null` when it ends by itself. */
   let brokenOff: string | null = null;
+  /** The best way to print a part, while the user looks at it (F-505, F-506). As a fix's, its preview is the staged model. */
+  let optimizing: MockOptimization<Model> | null = null;
+  let optimizeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What an optimization leaves alone, and why it breaks off; `null` when it ends by itself. */
+  let leftAlone: LeftAlone[] = [];
+  let optimizeBroken: string | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
   let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
@@ -3021,8 +3032,29 @@ export function createMockCore(
     }
   }
 
-  /** Is done with the failure, and with the fix under preview. */
+  /** Tries the ways to print a part one after the other, and previews the best. */
+  function optimizeNext(): void {
+    optimizeTimer = setTimeout(() => {
+      if (!optimizing) return;
+      optimizing.step();
+      if (optimizing.searching && optimizeBroken !== null) optimizing.stopped = optimizeBroken;
+      if (optimizing.searching) optimizeNext();
+      else showOptimized();
+      publish();
+    }, PIECE_MS);
+  }
+
+  /** Stages what is picked of the optimization, in place of what was. */
+  function showOptimized(): void {
+    staged = optimizing?.made() ?? null;
+    if (optimizing) optimizing.previewing = staged !== null;
+  }
+
+  /** Is done with the failure or the optimization, and with what is under preview. */
   function dropFixes(): void {
+    clearTimeout(optimizeTimer);
+    if (optimizing?.previewing) staged = null;
+    optimizing = null;
     for (const timer of failed?.timers ?? []) clearTimeout(timer);
     if (failed && failed.previewing !== null) staged = null;
     failed = null;
@@ -3524,7 +3556,8 @@ export function createMockCore(
       proposals: state.chat.proposals.map((p) => ({ ...p, plan: p.state === 'proposed' ? mockMerged(plan, proposed.get(p.reply)) : null })),
     };
     // The fixes are for the model they were found on (F-214).
-    if (failed && failed.revision !== modelRevision) dropFixes();
+    if ((failed ?? optimizing)?.revision !== modelRevision) dropFixes();
+    state.optimize = optimizing?.view() ?? null;
     state.fixes = failed && {
       error: failed.error,
       finding: failed.finding,
@@ -3536,7 +3569,7 @@ export function createMockCore(
     };
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     // F-114: and so does a kept version that is compared.
-    const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) || versions.comparing ? staged : null;
+    const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) || optimizing?.previewing || versions.comparing ? staged : null;
     state.preview = change ? previewOf(change) : null;
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
@@ -3705,6 +3738,7 @@ export function createMockCore(
       models: structuredClone(models),
       preview: null,
       fixes: null,
+      optimize: null,
       fits: mockFits(printers.view().printers, calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
@@ -3789,7 +3823,21 @@ export function createMockCore(
     const busy = state.project ? chatBusy() : null;
     if (busy) return Promise.reject(busy);
     if (state.fixes?.previewing != null) return fail('fix_waiting', 'apply the previewed fix first');
+    if (optimizing?.previewing) return fail('optimize_waiting', 'apply the previewed optimization first');
     return comparisonWaits();
+  }
+
+  /** Commits the previewed fix or optimization as one undo step named `label`. */
+  function takeStaged(label: string): Promise<Applied> {
+    if (!state.project || !staged) return fail('no_project', 'no project is open');
+    steps = { undo: [modelNow(), ...steps.undo], redo: [] };
+    state.history = { ...state.history, undo: [label, ...state.history.undo], redo: [] };
+    showModel(withCauses(modelNow(), staged, label, editContext().defaultOf));
+    tell(steps.undo[0]!, modelNow(), label, 'recovery');
+    modelRevision += 1;
+    state.project = { ...state.project, revision: modelRevision, saved: false };
+    dropFixes();
+    return applied();
   }
 
   /** As in the core: a version that is compared holds the staged workspace (F-114). */
@@ -3990,6 +4038,7 @@ export function createMockCore(
       }
       // F-305: a used-up budget starts no turn that costs money.
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      if (optimizing?.previewing) return fail('optimize_waiting', 'apply the previewed optimization, or discard it first');
       const waits = comparisonWaits();
       if (waits) return waits;
       const held = costs.startTurn(models, limits);
@@ -4046,6 +4095,7 @@ export function createMockCore(
         );
       }
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      if (optimizing?.previewing) return fail('optimize_waiting', 'apply the previewed optimization, or discard it first');
       const waits = comparisonWaits();
       if (waits) return waits;
       const held = costs.startTurn(models, limits);
@@ -4100,6 +4150,7 @@ export function createMockCore(
       const invalid = edited ? planInvalid(edited) : null;
       if (invalid) return fail('plan_invalid', invalid);
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      if (optimizing?.previewing) return fail('optimize_waiting', 'apply the previewed optimization, or discard it first');
       const waits = comparisonWaits();
       if (waits) return waits;
       const held = costs.startTurn(models, limits);
@@ -4246,6 +4297,7 @@ export function createMockCore(
       if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
       if (!state.project) return fail('no_project', 'no project is open');
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      if (optimizing?.previewing) return fail('optimize_waiting', 'apply the previewed optimization, or discard it first');
       if (staged) return fail('refused', 'a change is waiting: accept or reject it first');
       const checks = state.checks.find((c) => c.part === part);
       const result = checks?.results.find((r) => r.check === check);
@@ -4271,16 +4323,39 @@ export function createMockCore(
     fix_accept: ({ label }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (!failed || failed.previewing === null || !staged) return fail('no_fix', 'that fix is not on offer');
-      steps = { undo: [modelNow(), ...steps.undo], redo: [] };
-      state.history = { ...state.history, undo: [label, ...state.history.undo], redo: [] };
-      showModel(withCauses(modelNow(), staged, label, editContext().defaultOf));
-      tell(steps.undo[0]!, modelNow(), label, 'recovery');
-      modelRevision += 1;
-      state.project = { ...state.project, revision: modelRevision, saved: false };
+      return takeStaged(label);
+    },
+    fix_dismiss: () => {
       dropFixes();
       return applied();
     },
-    fix_dismiss: () => {
+    optimize_start: ({ part }) => {
+      const busy = heldBack();
+      if (busy) return busy;
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (staged) return fail('refused', 'a change is waiting: accept or reject it first');
+      const checks = state.checks.find((c) => c.part === part);
+      if (!checks) return fail('part_gone', `there is no part "${part}"`);
+      dropFixes();
+      optimizing = new MockOptimization(modelNow(), modelRevision, structuredClone(checks), leftAlone);
+      optimizeNext();
+      return applied();
+    },
+    optimize_way: ({ index }) => {
+      if (!optimizing?.pick(index)) return fail('no_optimization', 'there is no such way');
+      showOptimized();
+      return applied();
+    },
+    optimize_change: ({ index, keep }) => {
+      if (!optimizing?.keep(index, keep)) return fail('no_optimization', 'there is no such change');
+      showOptimized();
+      return applied();
+    },
+    optimize_accept: ({ label }) => {
+      if (!optimizing?.previewing) return fail('no_optimization', 'nothing is in the preview');
+      return takeStaged(label);
+    },
+    optimize_dismiss: () => {
       dropFixes();
       return applied();
     },
@@ -5332,6 +5407,10 @@ export function createMockCore(
     },
     breakSearch(reason) {
       brokenOff = reason;
+    },
+    optimizeAs(left, reason = null) {
+      leftAlone = left;
+      optimizeBroken = reason;
     },
     misfit(reason) {
       misfitReason = reason;

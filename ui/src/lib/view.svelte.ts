@@ -36,8 +36,8 @@ export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** The bottom panel's tabs. The print records are Print prep's (F-903). */
 export type BottomTab = 'checks' | 'history' | 'prints' | 'shopping' | 'versions';
-/** The tabs of the panel on the right in Print prep (F-904). */
-export type SideTab = 'assistant' | 'fit';
+/** The tabs of the panel on the right in Print prep (F-904, F-505). */
+export type SideTab = 'assistant' | 'fit' | 'optimize';
 /** The tabs of the panel on the right in Assemble mode (F-111). Design has the assistant alone. */
 export type AssembleTab = 'inspector' | 'assistant';
 /** The tabs of the panel on the right in Analyze mode (F-600). */
@@ -277,6 +277,8 @@ export class View {
    * the others were tried. The calibration section takes it and clears it.
    */
   calibrate = $state<{ printer: string; material: string; piece?: Piece } | null>(null);
+  /** The part whose optimization was applied last, and the model's revision since then: the tab says so until the next change. */
+  optimized = $state<{ part: string; revision: number } | null>(null);
   /** The material whose price Print prep asks for (F-510). The materials section takes it and clears it. */
   priceOf = $state<string | null>(null);
 
@@ -292,6 +294,11 @@ export class View {
   /** Whether the panel on the right shows the fit report in the assistant's place. Beside the plan stands the assistant alone. */
   get showsFit(): boolean {
     return !this.planOpen && this.mode === 'print' && this.sideTab === 'fit';
+  }
+
+  /** Whether the panel on the right shows how to print a part best in the assistant's place. */
+  get showsOptimize(): boolean {
+    return !this.planOpen && this.mode === 'print' && this.sideTab === 'optimize';
   }
 
   /** Whether the panel on the right shows what is selected in the assistant's place. */
@@ -412,6 +419,14 @@ export class View {
       this.expand('project');
       this.fold('prints', false);
     }
+  }
+
+  /** Opens Print prep with how to print a part best (F-505, F-506). */
+  showOptimize(): void {
+    this.planOpen = false;
+    this.mode = 'print';
+    this.sideTab = 'optimize';
+    this.expand('assistant');
   }
 
   /** Opens the project panel with the project tree, which every mode but Design folds away, and with `section` of it. */

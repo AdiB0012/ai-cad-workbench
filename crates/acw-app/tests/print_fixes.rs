@@ -15,13 +15,9 @@ mod common;
 mod printing;
 mod window;
 
-use std::time::{Duration, Instant};
-
-use acw_core::transaction::NoJournal;
-use acw_tools::{Actor, CommandPath, Fix, MemoryLog, Request, Sinks};
-use printing::{AT, checked, finding, found, hand, number, printing};
+use acw_tools::{CommandPath, Fix, MemoryLog, Request};
+use printing::{AT, body, checked, finding, found, hand, make, number, plate, printing, undo};
 use serde_json::{Value, json};
-use window::Run;
 
 const TURN: &str = "Turn the part: lay it on ";
 
@@ -40,24 +36,7 @@ fn labels(fixes: &[Fix]) -> Vec<&str> {
 /// Takes `fix` as one change and says what the checks find of `part` then,
 /// which has to be what the fix promised.
 fn take(path: &mut CommandPath, part: &str, fix: &Fix) -> Vec<(String, String, Vec<String>)> {
-    let requests: Vec<Request<'_>> = fix
-        .calls
-        .iter()
-        .map(|call| Request {
-            tool: &call.tool,
-            input: &call.input,
-            confirmation: None,
-            at: AT,
-        })
-        .collect();
-    let based_on = path.transactions().revision();
-    let mut sinks = Sinks {
-        journal: &mut NoJournal,
-        log: &mut MemoryLog::default(),
-    };
-    for made in path.hand_all(&requests, &fix.label, based_on, AT, &mut sinks) {
-        assert!(made.ok, "{part}: {}: {:?}", fix.label, made.error);
-    }
+    make(path, &fix.label, &fix.calls);
     let now = checked(path, &json!({ "part": part }));
     let promised = serde_json::to_value(&fix.result).unwrap();
     let results = now["results"].as_array().unwrap();
@@ -67,16 +46,6 @@ fn take(path: &mut CommandPath, part: &str, fix: &Fix) -> Vec<(String, String, V
         fix.label
     );
     found(&now)
-}
-
-/// Takes the last change back.
-fn undo(path: &mut CommandPath) {
-    let based_on = path.transactions().revision();
-    let mut sinks = Sinks {
-        journal: &mut NoJournal,
-        log: &mut MemoryLog::default(),
-    };
-    path.undo(Actor::User, based_on, AT, &mut sinks).unwrap();
 }
 
 /// Checks that `part` gets the fixes `offered` for what `check` finds, and
@@ -114,42 +83,6 @@ fn radius(path: &mut CommandPath, part: &str, face: &str) -> f64 {
     );
     assert!(answer.ok, "{:?}", answer.error);
     answer.measure["radius_mm"].as_f64().unwrap()
-}
-
-/// Adds a part of a plate of 40 x 20 x 8 mm, and `features` of it.
-fn plate(path: &mut CommandPath, part: &str, features: &[(&str, Value)]) {
-    let outline =
-        json!({ "id": "r", "rect": { "centre_mm": [20, 10], "length_mm": 40, "width_mm": 20 } });
-    body(path, part, ("plate", "XY", 8, outline), features);
-}
-
-/// Adds a part with a body `(id, plane, distance_mm, outline)`, and
-/// `features` of it.
-fn body(
-    path: &mut CommandPath,
-    part: &str,
-    (id, plane, distance_mm, outline): (&str, &str, u32, Value),
-    features: &[(&str, Value)],
-) {
-    let mut calls = vec![
-        ("create_part", json!({})),
-        (
-            "add_sketch",
-            json!({ "id": "outline", "intent": "The body", "on": { "plane": plane },
-                    "entities": [outline] }),
-        ),
-        (
-            "add_extrude",
-            json!({ "id": id, "intent": "The body", "profile": "outline",
-                    "distance_mm": distance_mm, "operation": "new" }),
-        ),
-    ];
-    calls.extend(features.iter().cloned());
-    for (tool, mut input) in calls {
-        input["part"] = json!(part);
-        let made = hand(path, tool, &input);
-        assert!(made.ok, "{part}: {tool}: {:?}", made.error);
-    }
 }
 
 /// A hole of `fields` in the flat face `on` of a [`plate`], 10 mm from two
@@ -728,19 +661,6 @@ fn a_chamfer_keeps_the_fillet_s_aliases() {
     );
 }
 
-/// Waits until `done` says so of the window's slices.
-fn wait_for(run: &Run, done: impl Fn(&Value) -> bool) -> Value {
-    let asked = Instant::now();
-    loop {
-        let slices = run.slices();
-        if done(&slices) {
-            return slices;
-        }
-        assert!(asked.elapsed() < Duration::from_secs(180), "{slices:#}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 /// The bracket of the ticket, made in the app and fixed there with two
 /// clicks: "Fix…" shows the first fix as a preview, and "Apply" keeps it.
 #[test]
@@ -783,7 +703,7 @@ fn two_clicks_fix_a_motor_bracket_in_the_window() {
                 .clone()
         })
     };
-    let slices = wait_for(&run, |slices| finding(slices).is_some());
+    let slices = run.wait_for(|slices| finding(slices).is_some());
     assert_eq!(finding(&slices).unwrap()["status"], "warn");
     let steps = run.undo();
 
@@ -798,7 +718,7 @@ fn two_clicks_fix_a_motor_bracket_in_the_window() {
     // The first click.
     let args = json!({ "part": part, "check": "horizontal_hole" });
     run.invoke("fix_finding", args.clone()).unwrap();
-    let slices = wait_for(&run, |slices| slices["fixes"]["searching"] == false);
+    let slices = run.wait_for(|slices| slices["fixes"]["searching"] == false);
     let fixes = &slices["fixes"];
     assert_eq!(fixes["error"], Value::Null);
     assert_eq!(fixes["finding"]["part"], part);
@@ -828,7 +748,7 @@ fn two_clicks_fix_a_motor_bracket_in_the_window() {
     // The second click.
     let label = "Give bore a teardrop top";
     run.invoke("fix_accept", json!({ "label": label })).unwrap();
-    let slices = wait_for(&run, |slices| finding(slices).is_some());
+    let slices = run.wait_for(|slices| finding(slices).is_some());
     assert_eq!(finding(&slices).unwrap()["status"], "pass");
     assert_eq!(slices["fixes"], Value::Null);
     assert_eq!(run.undo()[0], label);
@@ -836,9 +756,9 @@ fn two_clicks_fix_a_motor_bracket_in_the_window() {
         run.undo().as_array().unwrap().len(),
         steps.as_array().unwrap().len() + 1
     );
-    wait_for(&run, |_| run.status(part) == "checked");
+    run.wait_for(|_| run.status(part) == "checked");
     // Nothing holds the part back from the slicer any more.
     run.export_slicer(part);
-    wait_for(&run, |_| run.status(part) == "print_ready");
+    run.wait_for(|_| run.status(part) == "print_ready");
     run.stop();
 }

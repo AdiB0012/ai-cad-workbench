@@ -149,7 +149,7 @@ def up_of(state: Replay, spec: dict[str, Any]) -> Vec:
     if any(_angle(normals[0], other) >= SAME_FACING_RAD for other in normals[1:]):
         raise Lost("INVALID_INPUT", "its pieces face different ways", name)
     up = _snapped(_scaled(normals[0], -1.0))
-    lowest = _box([turned(body, up) for _, body in sorted(state.bodies.items())])[0][2]
+    lowest = box_of([turned(body, up) for _, body in sorted(state.bodies.items())])[0][2]
     height = min(_dot(_origin(plane), up) for plane in planes)
     if height - lowest > REACH_MM:
         raise Lost("INVALID_INPUT", f"the part reaches {height - lowest:.2f} mm past it", name)
@@ -186,7 +186,7 @@ def described(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
         return {"lost": lost.data()}
     if not state.bodies:
         return {"up": list(up)}
-    low, high = _box([turned(body, up) for _, body in sorted(state.bodies.items())])
+    low, high = box_of([turned(body, up) for _, body in sorted(state.bodies.items())])
     return {"up": list(up), "bbox_mm": {
         "min": low, "max": high, "size": [b - a for a, b in zip(low, high, strict=True)]}}
 
@@ -250,7 +250,7 @@ def _origin(plane: gp_Pln) -> Vec:
     return at.X(), at.Y(), at.Z()
 
 
-def _box(bodies: list[Body]) -> tuple[list[float], list[float]]:
+def box_of(bodies: list[Body]) -> tuple[list[float], list[float]]:
     """The two corners of the box around `bodies`."""
     box = Bnd_Box()
     for body in bodies:
@@ -380,12 +380,12 @@ def orientations(state: Replay, limits: Unsupported, face: str | None = None) ->
     it. Raises `Lost` when it cannot lie there."""
     bodies = [body for _, body in sorted(state.bodies.items())]
     surface = _Surface.of(bodies)
-    low, high = _box(bodies)
+    low, high = box_of(bodies)
     size = [b - a for a, b in zip(low, high, strict=True)]
     found = []
     if face is not None:
         up = up_of(state, {"face": face})
-        corner, far = _box([turned(body, up) for body in bodies])
+        corner, far = box_of([turned(body, up) for body in bodies])
         around = [b - a for a, b in zip(corner, far, strict=True)]
         axis = next((name for name, way in AXES.items() if way == up), None)
         found.append(_measured(surface, up, axis, _seat(surface, up, corner[2]), around,
@@ -398,7 +398,7 @@ def orientations(state: Replay, limits: Unsupported, face: str | None = None) ->
         found.append(_measured(surface, up, axis, _seat(surface, up, lowest), around,
                                lowest, limits))
     for up, seat in _face_ways(surface) if face is None else ():
-        corner, far = _box([turned(body, up) for body in bodies])
+        corner, far = box_of([turned(body, up) for body in bodies])
         # The mesh said that nothing reaches past the face; the exact box
         # has the last word, as it has for a request's own face.
         if seat.height - corner[2] > REACH_MM:

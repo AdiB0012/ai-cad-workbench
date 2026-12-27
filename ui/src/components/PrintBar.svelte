@@ -1,7 +1,7 @@
 <script lang="ts">
   // Print prep's tool bar above the plate, as the mockup draws it (spec
   // section 7, "Modes"): the steps of the part on the plate, from how it
-  // lies (F-506) to how its print fits (F-904). Plate arranges the parts that
+  // prints best (F-505, F-506) to how its print fits (F-904). Plate arranges the parts that
   // are ready on plates (F-511). Split is to come and says so. "Open in Bambu
   // Studio" and "Mark as printed…" are not in the mockup: with them no step
   // needs another mode. While a build plate shows, its own bar has them for
@@ -22,6 +22,7 @@
 
 <div class="row">
   <div class="bar" role="toolbar" aria-label={t('prep.tools')}>
+    <ActionButton id="prep.optimize" variant="text" />
     <ActionButton id="prep.orient" variant="text" />
     <ActionButton id="prep.split" variant="text" />
     <ActionButton id="prep.plate" variant="text" />

@@ -64,6 +64,8 @@
   const questions = $derived(chat.questions);
   /** The build's change waits for the user's decision: no message until then. */
   const locked = $derived(chat.waiting === 'review');
+  /** What to do first while something else is in the preview. */
+  const LOCKED = { fix: 'fix.locked', optimize: 'optimize.locked', version: 'versions.locked' } as const;
   let deciding = $state(false);
   /** A tool call waits for the user's click: no message until then, but Stop ends the turn. */
   const confirming = $derived(chat.waiting === 'confirmation' ? chat.confirming : null);
@@ -611,8 +613,8 @@
       </div>
     {/if}
     {#if core.previewed}
-      <!-- F-214, F-114: the card of the fix or the version, over the model, has the buttons. -->
-      <p class="note" role="status">{t(core.previewed === 'fix' ? 'fix.locked' : 'versions.locked')}</p>
+      <!-- F-214, F-505, F-114: the card of the fix or the version over the model has the buttons, and the Optimize tab its own. -->
+      <p class="note" role="status">{t(LOCKED[core.previewed])}</p>
     {/if}
     {#if waiting !== null}
       <!-- NF-05: a message starts at once unless the core is at work on the model; then this says on what. -->

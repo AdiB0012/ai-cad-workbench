@@ -6,7 +6,7 @@ import { turnWait } from './turn-wait';
 type Known = Parameters<typeof turnWait>[0];
 
 const mesh = (part: string, state: PartMesh['state']): PartMesh => ({ part, state, bodies: [], error: null });
-const idle: Known = { telling: 'sent', meshes: [mesh('base', 'ready')], pendingChange: null, fixes: null };
+const idle: Known = { telling: 'sent', meshes: [mesh('base', 'ready')], pendingChange: null, fixes: null, optimize: null };
 
 describe('what a message waits for (NF-05)', () => {
   afterEach(() => setLocale('en'));

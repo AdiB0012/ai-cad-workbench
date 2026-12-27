@@ -3,7 +3,7 @@
 // history step an accepted fix makes. The core sends all of it as data; this
 // only words it in the UI's language (NF-19).
 import { resultLabel } from './checks';
-import type { CheckResult, Fix, FixSize, FixesView, ToolError } from './core';
+import type { CheckResult, Fix, FixAction, FixSize, FixesView, ToolError } from './core';
 import { locale, type MessageKey } from './i18n/index.svelte';
 import { featureName, partName } from './names.svelte';
 
@@ -13,7 +13,7 @@ type Translate = (key: MessageKey, params?: Record<string, string | number>) => 
 export const FIX_CARD_PX = 352;
 
 /** "a", "a and b" or "a, b and c", as the language joins them. */
-function listed(items: string[]): string {
+export function listed(items: string[]): string {
   return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items);
 }
 
@@ -58,7 +58,8 @@ export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' |
   return t('fix.failed.values', where);
 }
 
-function numberText(value: number): string {
+/** A length or another number, to three decimals at most, in the UI's language. */
+export function numberText(value: number): string {
   return new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false }).format(value);
 }
 
@@ -92,7 +93,7 @@ export function fixedPart(view: Pick<FixesView, 'error' | 'finding'>): string {
 }
 
 /** What a fix of `part` does. */
-export function fixText(part: string, fix: Fix, t: Translate): string {
+export function fixText(part: string, fix: FixAction, t: Translate): string {
   const name = (feature: string) => featureName(part, feature);
   const sizes = (all: FixSize[]) => listed(all.map((size) => sizeText(part, size, t)));
   switch (fix.kind) {
@@ -127,6 +128,13 @@ export function fixText(part: string, fix: Fix, t: Translate): string {
     }
     case 'turn':
       return fix.face ? t('fix.turnFace', { face: fix.face }) : t('fix.turnUp', { up: fix.up ?? '' });
+    case 'round': {
+      const words = { count: fix.corners, mm: numberText(fix.mm) };
+      if (fix.bevel) return t(fix.corners === 1 ? 'fix.bevelOne' : 'fix.bevel', words);
+      return t(fix.corners === 1 ? 'fix.roundOne' : 'fix.round', words);
+    }
+    case 'foot':
+      return t('fix.foot', { mm: numberText(fix.mm) });
   }
 }
 

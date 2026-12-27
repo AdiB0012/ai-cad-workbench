@@ -1,8 +1,8 @@
 //! The app's window for the tests that need the real geometry worker
-//! (`workflow.rs`, `feedback.rs`, `print_fixes.rs`,
-//! `message_after_accept.rs`, `placed_parts.rs` and `build_plates.rs`): the app on Tauri's mock runtime with the
-//! worker and a library, driven through its IPC commands as the UI drives
-//! them.
+//! (`workflow.rs`, `feedback.rs`, `print_fixes.rs`, `optimize.rs`,
+//! `message_after_accept.rs`, `placed_parts.rs` and `build_plates.rs`): the
+//! app on Tauri's mock runtime with the worker and a library, driven through
+//! its IPC commands as the UI drives them.
 
 // Each of these tests is a program of its own and uses a part of this one.
 #![allow(dead_code)]
@@ -142,6 +142,19 @@ impl Run {
             assert!(materials["error"].is_null(), "{materials}");
             assert!(asked.elapsed() < Duration::from_secs(5), "{materials}");
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Waits until `done` says so of the window's slices.
+    pub fn wait_for(&self, done: impl Fn(&Value) -> bool) -> Value {
+        let asked = Instant::now();
+        loop {
+            let slices = self.slices();
+            if done(&slices) {
+                return slices;
+            }
+            assert!(asked.elapsed() < Duration::from_secs(180), "{slices:#}");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

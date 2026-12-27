@@ -61,6 +61,20 @@ impl<'s> Numbers<'s> {
         features_of(self.state, self.part)
     }
 
+    /// `wanted`, or `wanted_2` and so on when the part has that name.
+    pub(crate) fn free_id(&self, wanted: &str) -> Option<String> {
+        let graph = self.state.part(self.part)?;
+        let bodies = graph.get("bodies").and_then(Value::as_array);
+        let taken = |id: &str| {
+            position(self.features(), id).is_some()
+                || graph.get("aliases").is_some_and(|a| a.get(id).is_some())
+                || bodies.is_some_and(|b| b.iter().any(|body| body.as_str() == Some(id)))
+        };
+        std::iter::once(wanted.to_string())
+            .chain((2..100).map(|n| format!("{wanted}_{n}")))
+            .find(|id| !taken(id))
+    }
+
     /// The feature `id`, when it is of type `kind`.
     pub(crate) fn feature(&self, id: &str, kind: &str) -> Option<&'s Value> {
         let features = self.features();
@@ -175,6 +189,26 @@ impl<'s> Numbers<'s> {
             && layout_using(self.state, &used).is_empty()
             && users.iter().all(|user| owners.contains(user));
         free.then_some(name)
+    }
+
+    /// Who else goes by the parameters that `number` is worked out from: the
+    /// other parts by id, and whether the project's layout does.
+    pub(crate) fn others(&self, number: &Number) -> (Vec<String>, bool) {
+        let named =
+            acw_core::expr::parse(&number.source).map_or_else(|_| BTreeSet::new(), |e| e.names());
+        let params = self.state.params();
+        let used: BTreeSet<String> = named
+            .iter()
+            .flat_map(|name| params.dependents(name))
+            .collect();
+        let parts: BTreeSet<String> = features_using(self.state, &used)
+            .iter()
+            .filter_map(|user| user.split_once('/'))
+            .map(|(part, _)| part.to_string())
+            .filter(|part| part != self.part)
+            .collect();
+        let layout = !layout_using(self.state, &used).is_empty();
+        (parts.into_iter().collect(), layout)
     }
 
     /// `number` itself as a size to set. Lines have none to set in a

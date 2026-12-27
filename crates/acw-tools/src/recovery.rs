@@ -38,8 +38,8 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use acw_checks::CheckResult;
 use acw_checks::orientation::Way as Lay;
+use acw_checks::{Check, CheckResult};
 use acw_core::graph::RoofShape;
 use acw_core::{ChangeSet, Dimension, ProjectState, Quantity};
 use schemars::JsonSchema;
@@ -173,6 +173,18 @@ pub enum FixAction {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seats: Vec<String>,
     },
+    /// Sharp inside corners get rounded, or bevelled where a rounding would
+    /// hang over (F-505).
+    Round {
+        /// How many edges.
+        corners: usize,
+        /// The radius, or the chamfer's distance.
+        mm: f64,
+        bevel: bool,
+    },
+    /// The outer edges the part stands on get a small chamfer, which takes up
+    /// the squash of the first layer (F-505).
+    Foot { edges: usize, mm: f64 },
     /// The part lies on another face, or with another direction up (F-505,
     /// F-506).
     Turn {
@@ -249,6 +261,27 @@ pub(crate) trait Bench {
     /// The ways to lay `part` of `state` on the plate, the best first
     /// (F-506).
     fn ways(&mut self, state: &ProjectState, part: &str) -> Result<Vec<Lay>, ToolError>;
+}
+
+/// What an [`crate::optimize::Optimization`] asks beside that: whether a
+/// change of one part leaves the rest of the project alone.
+pub(crate) trait Surroundings: Bench {
+    /// The checks whose warning on `part` of `state` the user accepted
+    /// (F-900).
+    fn accepted(&mut self, state: &ProjectState, part: &str) -> Result<Vec<Check>, ToolError>;
+    /// What `part` of `state` is made for, or why it cannot be checked.
+    fn nozzle_mm(&mut self, state: &ProjectState, part: &str) -> Result<f64, ToolError>;
+    /// The parts but `part` that a change from `before` to `after` changes or
+    /// moves, by id.
+    fn others(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+        part: &str,
+    ) -> Result<Vec<String>, ToolError>;
+    /// Whether `part` stands in the way of something in `after` that it did
+    /// not in `before`: of another part, or of a bought part in it (F-112).
+    fn clashes(&mut self, before: &ProjectState, after: &ProjectState, part: &str) -> bool;
 }
 
 /// How the refused change stands to a feature.
@@ -1688,6 +1721,18 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
                 (false, false) => format!("{closed}, and build the shoulder of {seat} in steps"),
             }
         }
+        FixAction::Round { corners, mm, bevel } => {
+            let what = if *bevel { "Bevel" } else { "Round" };
+            let by = if *bevel { "a chamfer" } else { "a radius" };
+            match corners {
+                1 => format!("{what} one inside corner with {by} of {mm} mm"),
+                n => format!("{what} {n} inside corners with {by} of {mm} mm"),
+            }
+        }
+        FixAction::Foot { edges, mm } => match edges {
+            1 => format!("Give the edge the part stands on a chamfer of {mm} mm"),
+            n => format!("Give the {n} edges the part stands on a chamfer of {mm} mm"),
+        },
         FixAction::Turn { face, up } => match (face, up) {
             (Some(face), _) => format!("Turn the part: lay it on {face}"),
             (None, up) => format!(

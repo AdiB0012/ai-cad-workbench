@@ -710,6 +710,8 @@ export interface Slices {
   preview: PreviewView | null;
   /** The last failure, or the finding the user wants fixed, and the fixes the core found for it, or `null` (F-214, F-505). */
   fixes: FixesView | null;
+  /** The best way to print a part with every change it needs, while the user looks at it, or `null` (F-505, F-506). */
+  optimize: OptimizeView | null;
   /** Each printer and material's fit table, and the calibration coupon (F-501). */
   fits: FitsView;
   /** What the assistant's replies cost, the budgets and the prices (F-305). */
@@ -1377,7 +1379,10 @@ export type FixAction =
   | { kind: 'thicker'; sizes: FixSize[] }
   /** `holes` get a layer to drill out, `seats` a shoulder in steps; one of the two may be left out. */
   | { kind: 'bridge'; holes?: string[]; seats?: string[] }
-  | { kind: 'turn'; face?: string; up?: string };
+  | { kind: 'turn'; face?: string; up?: string }
+  // What "Optimize for printing" adds: a radius in sharp inside corners across the main load, or a chamfer where one would hang over, and the chamfer at the plate.
+  | { kind: 'round'; corners: number; mm: number; bevel: boolean }
+  | { kind: 'foot'; edges: number; mm: number };
 
 /**
  * A fix the core tried and that rebuilds (F-214). `change` says what becomes
@@ -1403,6 +1408,71 @@ export interface FixesView {
   stopped?: string;
   /** The fix whose preview the viewport shows, by its place in `fixes`. */
   previewing: number | null;
+}
+
+/** A change of an optimization, which the user may leave out. */
+export type OptimizeChange = FixAction & {
+  /** The same in one plain English sentence. */
+  label: string;
+  /** The print check whose finding it is for; left out for the chamfer at the plate, which no check asks for. */
+  check?: CheckName;
+  /** Which of the changes before it, by place, it cannot do without. */
+  needs: number[];
+};
+
+/** What an optimization leaves alone, and why. */
+export type LeftAlone =
+  /** A size that other parts, or their places, go by. */
+  | { kind: 'shared'; feature: string; field: string; mm: number; expression: string; parts: string[]; layout: boolean }
+  /** A change that would change or move other parts. */
+  | { kind: 'moves'; change: FixAction; parts: string[] }
+  /** A change that would put the part in the way of another. */
+  | { kind: 'clashes'; change: FixAction }
+  /** The corners and the edges on the plate of features whose size is a fit. */
+  | { kind: 'fitted'; features: string[] }
+  /** An inside corner between two faces: a screw's washer needs the room, or no rounding fits. */
+  | { kind: 'corner'; faces: [string, string]; washer: boolean }
+  /** The edges on the plate: a chamfer would leave too little of the part there. */
+  | { kind: 'foot' };
+
+/** One way to lay a part down, with every change it needs there. */
+export interface OptimizeChoice {
+  /** How the part scores laid so, as it is, and with every change. */
+  way: OrientationWay;
+  after: OrientationWay;
+  /** Whether the part has to be turned for it. */
+  turned: boolean;
+  /** Whether anything here is needed; else its changes are only good practice. */
+  needed: boolean;
+  changes: OptimizeChange[];
+  left: LeftAlone[];
+  /** What the checks still find with every change. */
+  open: CheckResult[];
+}
+
+/** The optimize slice: the ways to lie the core tried for a part, each with its changes, and what the user picked of them (F-505, F-506). */
+export interface OptimizeView {
+  part: string;
+  searching: boolean;
+  /** How many ways were tried with their changes, and how many are to be; the second is 0 until that is known. */
+  tried: number;
+  to_try: number;
+  /** How many ways to lie were compared by their score. */
+  compared: number;
+  /** How the part lies now; `null` for one that cannot lie as it was laid. */
+  now: OrientationWay | null;
+  /** What the checks find of the part as it is, but what the user accepted; `null` until they said so. */
+  findings: CheckResult[] | null;
+  choices: OptimizeChoice[];
+  /** The place in `choices` of the one the core would take, and of the one that is picked. */
+  best: number;
+  picked: number;
+  /** The changes of the picked one that go with it, by place. */
+  kept: number[];
+  /** Whether what is picked shows as a preview; without a change there is none. */
+  previewing: boolean;
+  /** Why the search ended early, or its result does not show, in the core's words; left out when all was well. */
+  stopped?: string;
 }
 
 /** What a change does to an item (F-205). */
@@ -3567,6 +3637,16 @@ export interface Commands {
   fix_accept: { args: { label: string }; result: Applied };
   /** Keeps the last good state and clears the fixes slice (F-214). */
   fix_dismiss: { args: NoArgs; result: Applied };
+  /** Looks for the best way to print a part, with every change it needs; once found it shows as a preview by itself (F-505, F-506). */
+  optimize_start: { args: { part: string }; result: Applied };
+  /** Previews the way to lie at `index` of the optimize slice, with the changes picked for it. `no_optimization` when there is none. */
+  optimize_way: { args: { index: number }; result: Applied };
+  /** Takes the change at `index` of the picked way into the preview with what it needs, or leaves it out with what needs it. */
+  optimize_change: { args: { index: number; keep: boolean }; result: Applied };
+  /** Accepts what the optimization previews: it commits as one undo step named `label`. */
+  optimize_accept: { args: { label: string }; result: Applied };
+  /** Ends the optimization: its preview goes, and the model stays as it is. */
+  optimize_dismiss: { args: NoArgs; result: Applied };
   /** Keeps the project's design as a version called `name` (F-114). It is no step of the undo history. */
   version_keep: { args: { name: string }; result: Applied };
   version_rename: { args: { id: string; name: string }; result: Applied };
@@ -3724,6 +3804,11 @@ export type ChangeCommand =
   | 'fix_back'
   | 'fix_accept'
   | 'fix_dismiss'
+  | 'optimize_start'
+  | 'optimize_way'
+  | 'optimize_change'
+  | 'optimize_accept'
+  | 'optimize_dismiss'
   | 'version_keep'
   | 'version_rename'
   | 'version_delete'
