@@ -76,10 +76,12 @@ import type {
   TargetView,
   ToolWarning,
   ToolError,
+  Unreachable,
   Verdict,
   Why,
   WhyQuestion,
 } from './types';
+import { NO_ORDER } from '../assembly-order';
 import { NO_COLLISIONS } from '../collisions';
 import { literal } from '../edit/slider';
 import { nameTaken, readable, tidied } from '../names.svelte';
@@ -1320,6 +1322,8 @@ export interface MockCore extends Core {
   breakHistory(count: number): void;
   /** Leaves up to `count` pairs of placed parts uncompared, as while the core compares them, or none with 0 (F-112). */
   comparing(count: number): void;
+  /** What cannot be put in where it stands, of the open project (F-112). */
+  unreachable(findings: Unreachable[]): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -2359,6 +2363,7 @@ function emptySlices(): Slices {
     skeleton: [],
     places: [],
     collisions: NO_COLLISIONS,
+    assembly_order: NO_ORDER,
     plates: [],
     build_plates: { plates: [], parts: [], to_arrange: [] },
     analysis: noAnalysis(),
@@ -2639,6 +2644,7 @@ export function createMockCore(
   let builtParts: Set<string> | null = null;
   /** How many pairs of placed parts still wait to be compared (F-112). */
   let comparing = 0;
+  let unreachable: Unreachable[] = [];
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report, calibrated.get(`${printer} ${material}`));
@@ -3251,6 +3257,15 @@ export function createMockCore(
     // F-112: the core compares the placed parts after a change; here at once, unless a test holds it.
     const compared = mockCollisions(state.places, boxes, layout.clearance_mm ?? null, meshFiles);
     state.collisions = comparing === 0 || compared.pair_count === 0 ? compared : { ...compared, state: 'checking', findings: [], waiting_count: Math.min(comparing, compared.pair_count) };
+    // F-112: how the parts go together takes the real shapes, so a test says what comes of it.
+    const looking = state.collisions.state === 'checking';
+    const atPlace = state.places.filter((place) => place.pose);
+    state.assembly_order = {
+      ...NO_ORDER,
+      state: atPlace.length === 0 ? 'nothing' : looking ? 'checking' : 'checked',
+      waits: looking,
+      ...(looking ? {} : { part_count: atPlace.length, screw_count: atPlace.filter(({ part }) => boxes.get(part)?.bought?.some(({ item }) => item.startsWith('screws['))).length, findings: unreachable }),
+    };
     // F-107, F-401: what each feature is in one line, and the bought parts.
     state.parts = state.parts.map((part) => ({
       ...part,
@@ -3474,6 +3489,7 @@ export function createMockCore(
       skeleton: [],
       places: [],
       collisions: NO_COLLISIONS,
+      assembly_order: NO_ORDER,
       plates: [],
       build_plates: { plates: [], parts: [], to_arrange: [] },
       analysis: noAnalysis(),
@@ -4881,6 +4897,10 @@ export function createMockCore(
     },
     comparing(count) {
       comparing = count;
+      publish();
+    },
+    unreachable(findings) {
+      unreachable = findings;
       publish();
     },
     saveCouponAs(answer) {

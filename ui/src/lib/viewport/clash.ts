@@ -1,6 +1,6 @@
-// What two parts share, or the air between them where it is too thin
-// (F-112): the one finding the view shows. Its two things are drawn
-// see-through and all else faint (see the scene); here is what lies over
+// What two parts share, the air between them where it is too thin, or how far
+// a tool gets (F-112): the one finding the view shows. Its two things are
+// drawn see-through and all else faint (see the scene); here is what lies over
 // them: the shared solid, or the line across the gap, and a ring that keeps
 // its size on the screen, so a spot of a tenth of a millimetre is found on a
 // whole car. It takes no click, and it lives apart from the scene so that it
@@ -29,17 +29,18 @@ import type { FaceAt } from './scene';
 
 /** A finding as the scene draws it. Every point is where the parts stand. */
 export interface ClashDrawing {
+  /** `close` also for what cannot be put in: both are warnings. */
   kind: 'overlap' | 'close';
   /** The bodies of its two things, by key. */
   things: [ReadonlySet<string>, ReadonlySet<string>];
   /** What the two share, or `null` for a gap and while its mesh is not there. */
   shape: { mesh: ParsedMesh; pose: Pose } | null;
-  /** The shortest way across a gap. */
+  /** The shortest way across a gap, or the way of a tool to what stops it. */
   gap: [Vec3, Vec3] | null;
   /** The faces a gap lies between: they show in its colour. */
   faces: FaceAt[];
-  /** Where the ring stands, and how far what it marks reaches from there, in mm. */
-  at: Vec3;
+  /** Where the ring stands, or `null` without one, and how far what it marks reaches from there, in mm. */
+  at: Vec3 | null;
   reach: number;
 }
 
@@ -107,8 +108,8 @@ export class ClashLayer {
       const line = new BufferGeometry().setFromPoints(gap.map((point) => new Vector3(...point)));
       this.group.add(new LineSegments(line, new LineBasicMaterial({ color, transparent: true, depthTest: false })));
     }
-    const ring = ringSprite(color, this.colors.behind, this.pixel);
-    if (ring) {
+    const ring = at && ringSprite(color, this.colors.behind, this.pixel);
+    if (at && ring) {
       ring.position.set(...at);
       this.group.add(ring);
     }

@@ -674,11 +674,11 @@ def _beside(item: Item, faces: list[TopoDS_Face], near: list[TopoDS_Face],
 
 
 def _held(item: Item, at: TopLoc_Location, others: list[TopoDS_Face],
-          there: TopLoc_Location, gap: float) -> bool:
+          there: TopLoc_Location, gap: float, levels: int = LEVELS) -> bool:
     """Whether the standard part `item`, which stands at `at`, sits in a hole
     or a slot of the item with the faces `others`, which stands at `there`:
-    at some level along its axis they lie all round it, or about as near as
-    `gap` on two sides that face each other."""
+    at some of the `levels` along its axis they lie all round it, or about as
+    near as `gap` on two sides that face each other."""
     if not item.round:
         return False
     role, face = item.round[0]
@@ -711,8 +711,8 @@ def _held(item: Item, at: TopLoc_Location, others: list[TopoDS_Face],
     ways = [gp_Dir(x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn))))
             for turn in (math.tau * i / AROUND for i in range(AROUND))]
     low, high = surface.FirstVParameter(), surface.LastVParameter()
-    for level in range(LEVELS):
-        along = low + (high - low) * (level + 0.5) / LEVELS
+    for level in range(levels):
+        along = low + (high - low) * (level + 0.5) / levels
         middle = axis.Location().Translated(gp_Vec(axis.Direction()).Multiplied(along))
         hits = []
         for way in ways:

@@ -580,6 +580,8 @@ export interface Slices {
   places: PlaceView[];
   /** Which placed parts run into each other or come too near (F-112). */
   collisions: CollisionsView;
+  /** Whether the placed parts can be put together, and in which order (F-112, F-708). */
+  assembly_order: AssemblyOrderView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
   plates: OnPlate[];
   /** Several parts on one plate: the project's build plates, and what is to be laid out on them (F-511). */
@@ -1776,6 +1778,42 @@ export interface CollisionsView {
   waiting_count: number;
   /** The placed parts that wait for their rebuild. */
   waiting_parts: string[];
+}
+
+/** Something that cannot be put in where it stands, and what is in its way (F-112). Every point is in the project's space. */
+export interface Unreachable {
+  /** `screw`: no key reaches it. `insert`: no soldering iron does. `bought` and `part`: no straight way in. */
+  kind: 'screw' | 'insert' | 'bought' | 'part';
+  /** What it is. When its own part is in the way, it is so at every place of that part. */
+  what: CollisionSide;
+  by: CollisionSide[];
+  /** The way with the least in it, for a bought part and a part. */
+  way: Vec3 | null;
+  /** How far a key or an iron gets, from where to what stops it, and how long it is. */
+  tool: { from_mm: Vec3; at_mm: Vec3; free_mm: number; needs_mm: number } | null;
+}
+
+/** One step of taking the assembly apart (F-708). */
+export type OrderStep =
+  | { kind: 'screws'; screws: CollisionSide[] }
+  | { kind: 'parts'; parts: { place: string; part: string }[]; way: Vec3 }
+  | { kind: 'bought'; item: CollisionSide; way: Vec3 };
+
+/** Whether the placed parts can be put together, and in which order (F-112, F-708). */
+export interface AssemblyOrderView {
+  /** `nothing`: no part has a place. */
+  state: 'nothing' | 'checking' | 'checked';
+  findings: Unreachable[];
+  /** How it comes apart. To put it together is the same backwards. */
+  steps: OrderStep[];
+  /** How many screws, heat inserts and parts were looked at, at every place. */
+  screw_count: number;
+  insert_count: number;
+  part_count: number;
+  not_looked_at: { places: string[]; message: string }[];
+  /** The rest is not known yet, and how many questions to the geometry worker are open. */
+  waits: boolean;
+  open_count: number;
 }
 
 /** A part on the plate it is made for (F-506, F-801, F-802). */

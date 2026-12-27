@@ -62,6 +62,8 @@ use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSli
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 
+mod answers;
+mod apart;
 mod aside;
 mod checks;
 mod collisions;
@@ -72,6 +74,7 @@ mod plates;
 mod slicing;
 pub mod swing;
 
+pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
@@ -207,6 +210,16 @@ pub trait Geometry {
         ))
     }
 
+    /// The worker's `apart`: what stands in the way of the parts in `request`
+    /// and of the tools for their screws and inserts, when they are taken
+    /// apart (F-112). A geometry that cannot look refuses.
+    fn apart(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nobody can say how the parts come apart",
+        ))
+    }
+
     /// Who answers the questions the caller asks while it lets go of the
     /// model, such as the print checks after a commit ([`Aside`]). A
     /// geometry with one worker has nobody for them: they are asked with
@@ -271,6 +284,8 @@ pub struct Gate {
     /// What each pair of placed parts came to, as the worker compared them
     /// (F-112).
     pairs: collisions::Pairs,
+    /// What stands in the way when the placed parts are taken apart (F-112).
+    apart: apart::Dismantling,
     /// The files the worker wrote for a slicer to work the print time out
     /// from, by name in the project's cache (F-510).
     files: acw_checks::Kept<checks::Failed, String>,
@@ -341,6 +356,7 @@ impl Gate {
             files: acw_checks::Kept::default(),
             times: crate::shopping::PrintTimes::new(),
             pairs: collisions::Pairs::default(),
+            apart: apart::Dismantling::default(),
         }
     }
 

@@ -7,6 +7,7 @@ fn texts() -> Texts<'static> {
         inserts: include_str!("../../data/standard/inserts.toml"),
         bearings: include_str!("../../data/standard/bearings.toml"),
         shafts: include_str!("../../data/standard/shafts.toml"),
+        tools: include_str!("../../data/standard/tools.toml"),
     }
 }
 
@@ -24,13 +25,14 @@ fn refused(pick: &str, from: &str, to: &str) -> String {
     };
     let (screws, nuts) = (edit("screws", t.screws), edit("nuts", t.nuts));
     let (inserts, bearings) = (edit("inserts", t.inserts), edit("bearings", t.bearings));
-    let shafts = edit("shafts", t.shafts);
+    let (shafts, tools) = (edit("shafts", t.shafts), edit("tools", t.tools));
     StandardParts::parse(Texts {
         screws: &screws,
         nuts: &nuts,
         inserts: &inserts,
         bearings: &bearings,
         shafts: &shafts,
+        tools: &tools,
     })
     .unwrap_err()
     .to_string()
@@ -257,10 +259,44 @@ fn a_table_that_breaks_a_rule_is_refused_with_the_size_it_breaks_at() {
             "cite = []",
             "shafts cites no source",
         ),
+        (
+            "tools",
+            "hex_mm = 2.5",
+            "hex_mm = 2.6",
+            "key 2.5 is 2.6 mm across flats",
+        ),
+        (
+            "tools",
+            "[keys.\"2.5\"]\nhex_mm = 2.5",
+            "[keys.\"2.6\"]\nhex_mm = 2.6",
+            "there is no key for a",
+        ),
+        ("tools", "across_mm = 2.82", "across_mm = 2.4", "key 2.5: "),
+        (
+            "tools",
+            "length_mm = 217.0",
+            "length_mm = 2170.0",
+            "the iron is 2170 mm long",
+        ),
+        (
+            "tools",
+            "cite = [\"virtjoule-insert-tips\", \"hakko-fx-888d\"]",
+            "cite = [\"hakko-fx-888d\"]",
+            "virtjoule-insert-tips",
+        ),
     ] {
         let err = refused(table, from, to);
         assert!(err.contains(message), "{table} {to:?}: {err}");
     }
+}
+
+#[test]
+fn every_screw_has_a_key_and_an_insert_an_iron() {
+    let parts = StandardParts::parse(texts()).unwrap();
+    let key = parts.key(2.5).unwrap();
+    assert_eq!((key.across_mm, key.arm_mm), (2.82, 58.5));
+    assert!(parts.key(2.6).is_none());
+    assert!(parts.iron().length_mm > parts.iron().d_mm);
 }
 
 #[test]
