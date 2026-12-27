@@ -95,7 +95,8 @@ pub fn drawn(state: &ProjectState, id: &str, values: &Evaluation) -> Result<Vec<
     };
     // Reading the target costs a little, so only a part that took something
     // from it reads it.
-    if built.fits.is_empty() && built.arms.is_empty() && built.points.is_empty() {
+    let took = !(built.fits.is_empty() && built.arms.is_empty() && built.tails.is_empty());
+    if !took && built.points.is_empty() {
         return Ok(Vec::new());
     }
     let fits = Fits::of_part(state, id);
