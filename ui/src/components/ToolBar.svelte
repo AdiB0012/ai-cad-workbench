@@ -64,9 +64,10 @@
     else timer = setTimeout(() => show(tool, button, 'pointer'), REST);
   }
 
-  function click(tool: BarTool, id: string, button: HTMLElement): void {
+  function click(tool: BarTool, id: string, event: MouseEvent & { currentTarget: HTMLElement }): void {
     if (!actions.isEnabled(id)) {
-      if (shown?.tool !== tool) show(tool, button, 'pointer');
+      // Enter and Space click too, without a pointer to count the clicks of.
+      if (shown?.tool !== tool) show(tool, event.currentTarget, event.detail === 0 ? 'keyboard' : 'pointer');
       return;
     }
     // The card stays away until the pointer comes back to the tool.
@@ -104,7 +105,7 @@
         onpointerleave={leave}
         onfocus={({ currentTarget }) => currentTarget.matches(':focus-visible') && show(tool, currentTarget, 'keyboard')}
         onblur={hide}
-        onclick={({ currentTarget }) => click(tool, id, currentTarget)}
+        onclick={(event) => click(tool, id, event)}
       >
         <ToolIcon {tool} />{name}
       </button>
@@ -160,6 +161,9 @@
   button[aria-disabled='true'] {
     opacity: 0.4;
     cursor: default;
+  }
+  /* One whose form is open stays marked while it is grey. */
+  button[aria-disabled='true']:not([aria-pressed='true']) {
     background: none;
   }
   /* A narrow view takes the room between the tools first, and then puts them
@@ -171,6 +175,13 @@
     button {
       min-width: 44px;
       padding-inline: 4px;
+    }
+  }
+  /* A low window needs the height of two or three rows for the form below them. */
+  @media (max-height: 720px) {
+    button {
+      gap: 1px;
+      padding-block: 3px 1px;
     }
   }
 </style>

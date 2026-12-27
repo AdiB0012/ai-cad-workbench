@@ -122,6 +122,55 @@ for (const language of ['English', 'Deutsch'] as const) {
   });
 }
 
+test('in the smallest window the form below three rows of tools still says what to pick', async ({ page }) => {
+  const { errors } = await openGearbox(page, 'Deutsch');
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await tool(page, 'Skizze').click();
+  const sketch = form(page, 'Form hinzufügen');
+  await sketch.getByLabel('Teil').selectOption('motor_mount');
+  const says = sketch.getByText('Klicken Sie eine ebene Fläche in der Ansicht an.');
+  // Its first line is in sight, and not under the buttons that stay at the form's foot.
+  const reads = () =>
+    says.evaluate((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(left + 4, top + 12));
+    });
+  await expect.poll(reads).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('the tool whose form is open stays marked while the bar waits', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await tool(page, 'Fillet').click();
+  await expect(tool(page, 'Fillet')).toHaveAttribute('aria-pressed', 'true');
+  const marked = await tool(page, 'Fillet').evaluate((button) => getComputedStyle(button).backgroundColor);
+  // The assistant's reply holds the bar.
+  await page.evaluate(() => {
+    window.__acwMockCore?.connectModel('Mock model');
+    window.__acwMockCore?.scriptReply({ pieces: ['Let me think'], end: 'hang' });
+  });
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await assistant.getByRole('textbox', { name: 'Message to the assistant' }).fill('Make the base thicker.');
+  await page.keyboard.press('Enter');
+  await expect(tool(page, 'Fillet')).toBeDisabled();
+  await expect(tool(page, 'Fillet')).toHaveCSS('background-color', marked);
+  await expect(tool(page, 'Hole')).not.toHaveCSS('background-color', marked);
+
+  // Enter brings back the card that Escape took, and the next Escape is for that card too.
+  await tool(page, 'Fillet').focus();
+  await page.keyboard.press('Tab');
+  await expect(tool(page, 'Hole')).toBeFocused();
+  await expect(card(page)).toHaveAttribute('data-tool', 'hole');
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(card(page)).toHaveAttribute('data-tool', 'hole');
+  await page.keyboard.press('Escape');
+  await expect(card(page)).toHaveCount(0);
+  await expect(form(page, 'Fillet')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('resting on a tool shows its card, which goes with the pointer and with the click', async ({ page }) => {
   const { errors } = await openGearbox(page);
   await tool(page, 'Fillet').hover();

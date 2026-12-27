@@ -554,7 +554,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 
 - The project tree, with each part's lifecycle status, stays in the left panel (F-900).
 - The AI panel stays beside the viewport. When an AI turn shows a preview, the AI panel comes to the front.
-- Each tool of the toolbar has an icon beside its name. Resting on it, or reaching it by keyboard, shows a small card with a picture of before and after and one plain sentence, so that a beginner can tell what it does. A tool that cannot be used yet says there what it needs first.
+- Each tool of the toolbar has an icon above its name. Resting on it, or reaching it by keyboard, shows a small card with a picture of before and after and one plain sentence, so that a beginner can tell what it does. A tool that cannot be used yet says there what it needs first.
 
 ### Key interactions
 
