@@ -2,7 +2,7 @@
 //! holds, or would hold after `git add`, has the shape of a credential, and
 //! one session that saves keys and sends one to a model writes neither to
 //! any file, nor to the window. A problem report of such a session holds
-//! none either, and no name, no printer's code and nothing said (NF-16).
+//! none either, and no name, no printer's code and nothing said (F-121).
 //!
 //! The secrets layer runs it: `cargo test --workspace --locked --test secrets`.
 
@@ -180,7 +180,7 @@ fn no_file_in_the_repository_holds_a_credential() {
 /// like a credential.
 /// The reference projects and the tasks' projects hold nothing private, so
 /// in a report they are as they are here: whoever gets one opens the model
-/// the user had (NF-16).
+/// the user had (F-121).
 #[test]
 fn a_project_with_nothing_private_goes_into_a_report_unchanged() {
     let (root, files) = repository_files();
@@ -562,11 +562,11 @@ fn unzipped(file: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// ACW-158, "Done when" (NF-13, NF-16): a session with two saved keys, a
-/// project below the user's own folder and a conversation, in which keys, a
-/// printer's code and paths get into errors, a tool call, the worker's log
-/// and the project's files. The report that comes of it, with the project,
-/// holds none of them, and nothing anybody said.
+/// AC-24 (NF-13, F-121): a session with two saved keys, a project below the
+/// user's own folder and a conversation, in which keys, a printer's code and
+/// paths get into errors, a tool call, the worker's log and the project's
+/// files. The report that comes of it, with the project, holds none of them,
+/// nothing anybody said, and nothing the window did not show.
 #[test]
 fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -670,10 +670,14 @@ fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
         }
         assert_eq!(credentials(text), Vec::<String>::new(), "{name}");
     }
-    // What the window showed is what is in the file.
+    // What the window showed is what is in the file, and nothing else is.
     for file in &view.files {
         assert!(files.contains(&(file.name.clone(), file.text.clone())));
     }
+    let mut shown: Vec<String> = view.files.iter().map(|file| file.name.clone()).collect();
+    let listed = &view.project.as_ref().unwrap().files;
+    shown.extend(listed.iter().map(|name| format!("project/{name}")));
+    assert_eq!(names, shown);
     // What helps to find the bug is still there.
     let text = |name: &str| &files.iter().find(|(n, _)| n == name).unwrap().1;
     for (name, kept) in [

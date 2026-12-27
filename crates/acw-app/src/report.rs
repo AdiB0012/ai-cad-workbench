@@ -10,7 +10,7 @@
 //!
 //! The release app on Windows has no standard error to read, so once
 //! [`keep`] has been called each line and each panic also goes to the app's
-//! error log, for a problem report (NF-16).
+//! error log, for a problem report (F-121).
 
 use std::backtrace::{Backtrace, BacktraceStatus};
 use std::io::Write;

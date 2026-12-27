@@ -7,7 +7,7 @@ function noted(core: ReturnType<typeof createMockCore>): string[] {
   return core.calls.filter((c) => c.command === 'problem_note').map((c) => (c.args as { text: string }).text);
 }
 
-describe('notes for the app’s error log (NF-16)', () => {
+describe('notes for the app’s error log (F-121)', () => {
   it('keep what the core refuses, without the arguments of the command', async () => {
     const mock = createMockCore();
     const { core } = withNotes(mock, () => 0);

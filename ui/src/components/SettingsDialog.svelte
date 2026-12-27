@@ -320,7 +320,7 @@
             <ActionButton id={`settings.section.${item}`} variant="text" />
           {/each}
         </nav>
-        <!-- NF-16: below the sections, so it is there for an error in any of them. -->
+        <!-- F-121: below the sections, so it is there for an error in any of them. -->
         <div class="report"><ActionButton id="problem.open" variant="text" /></div>
       </div>
       <section aria-labelledby="settings-section-title">
