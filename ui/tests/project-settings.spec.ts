@@ -72,7 +72,7 @@ test('a resolution says what it does before it is used, as one undo step', async
   await openSettings(page);
   const choice = (name: string) => fineness(page).getByRole('radio', { name });
   await expect(choice('Fine')).toBeChecked();
-  await expect(picture(page)).toContainText(/M3 screw hole, Ø.3\.40.mm: 144 flat sides\./);
+  await expect(picture(page)).toContainText(/M3 screw hole, Ø.3\.80.mm: 144 flat sides\./);
   // The sizes come a moment later, for the part the user picks.
   const coarse = fineness(page).locator('label', { hasText: 'Coarse' });
   await expect(coarse).toContainText('At most 0.10\u00a0mm off');
@@ -87,9 +87,9 @@ test('a resolution says what it does before it is used, as one undo step', async
   const change = fineness(page).getByTestId('resolution-change');
   await expect(change.getByRole('button', { name: 'Use Coarse' })).toBeInViewport({ ratio: 1 });
   await expect(change).toContainText('What changing to Coarse does');
-  await expect(change).toContainText(/An M3 screw hole lets a pin of Ø.3\.37.mm through, instead of Ø.3\.40.mm\./);
+  await expect(change).toContainText(/An M3 screw hole lets a pin of Ø.3\.77.mm through, instead of Ø.3\.80.mm\./);
   await expect(picture(page)).toContainText('24 flat sides');
-  await expect(picture(page).getByRole('img')).toHaveAccessibleName(/3\.40 mm wide, has 24 flat sides .* 3\.37 mm\.$/);
+  await expect(picture(page).getByRole('img')).toHaveAccessibleName(/3\.80 mm wide, has 24 flat sides .* 3\.77 mm\.$/);
   await change.getByRole('button', { name: 'Keep Fine' }).click();
   await expect(change).toBeHidden();
   await expect(choice('Fine')).toBeChecked();
@@ -136,7 +136,7 @@ test('the page fits its dialog in German and in the dark', async ({ page }) => {
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Einstellungen' });
   await dialog.getByRole('radio', { name: 'Grob' }).check();
-  await expect(dialog.getByTestId('hole-edge')).toContainText(/Ein Stift bis Ø.3,37.mm passt\./);
+  await expect(dialog.getByTestId('hole-edge')).toContainText(/Ein Stift bis Ø.3,77.mm passt\./);
   // Nothing is cut off at the side.
   const section = dialog.locator('section');
   expect(await section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);

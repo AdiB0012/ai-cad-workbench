@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 
 use acw_core::ProjectState;
 use acw_core::gist::Named;
-use acw_rules::component::builtin;
+use acw_rules::component::{Component, builtin};
 
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
@@ -115,6 +115,11 @@ impl Entry {
     /// Why the tool cannot read `input`; `None` when it can.
     pub(crate) fn refusal(&self, input: &Value) -> Option<ToolError> {
         (self.read)(input).err()
+    }
+
+    /// Reads and checks `input` into a typed call.
+    pub(crate) fn call(&self, input: &Value) -> Result<Call, ToolError> {
+        (self.read)(input)
     }
 
     /// The tool's example call.
@@ -245,6 +250,12 @@ fn names_in(input: &Value) -> (Option<String>, Option<String>) {
 /// itself. Only the transaction manager commits (architecture, rule 3).
 pub trait Executor {
     fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError>;
+
+    /// The components of the user's library. Without one, those that ship
+    /// with the app (F-400).
+    fn components(&self) -> Vec<Component> {
+        builtin().unwrap_or_default()
+    }
 
     /// Whether the user's component library holds a component under this
     /// name. Any other name came with the project, so an answer that quotes

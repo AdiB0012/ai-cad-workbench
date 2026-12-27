@@ -112,6 +112,10 @@ JOINT_FIELD = re.compile(
 FIT_CLASSES = ["press", "sliding", "loose"]
 # The tools that build a whole joint, both ends in one call (F-507).
 WHOLE_JOINTS = {"add_joint"}
+# The tool that builds a whole part from the app's own data. Its fields are
+# named there and not in the schema. The calls it makes run through the
+# registry, so a diameter for a hole whose size a fit decides is refused.
+WHOLE_PARTS = {"add_ready_part"}
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
     r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length|corner_radius"
@@ -128,7 +132,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 71
+FULL_COUNT = 73
 
 
 def load() -> dict[str, Any]:
@@ -419,6 +423,8 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     properties = t["input"].get("properties", {})
     if n in WHOLE_JOINTS:
         return whole_joint(t, defs)
+    if n in WHOLE_PARTS:
+        return []
     if "kind" not in properties and "fit" in properties:
         return joint_sizes(t, defs)
     if properties and not takes_numbers(t["input"], defs):

@@ -67,6 +67,9 @@ rustix = { version = "1.1.6", features = ["process"] }
 windows-version = "0.1.7"
 
 [dev-dependencies]
+# Reads the pictures of the ready-made parts back (ACW-150). acw-picture
+# writes them with it.
+png = "0.18.1"
 acw-gateway = { path = "../acw-gateway", features = ["testing"] }
 acw-net = { path = "../acw-net", features = ["testing"] }
 # A second connection to the library file, as another program would hold.

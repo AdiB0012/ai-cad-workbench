@@ -225,8 +225,8 @@ mod tests {
         assert_eq!(shown.choices.len(), 3);
         let hole = shown.hole.unwrap();
         assert_eq!(hole.screw, "M3");
-        // 3 mm and 0.2 mm of air on each side, which is loose for PLA.
-        assert!((hole.hole_d_mm - 3.4).abs() < 1e-9, "{hole:?}");
+        // 3 mm and the 0.4 mm of air on each side a default table gives.
+        assert!((hole.hole_d_mm - 3.8).abs() < 1e-9, "{hole:?}");
         let sides: Vec<u32> = hole.cut.iter().map(|cut| cut.sides).collect();
         assert_eq!(sides, [144, 48, 24]);
         for cut in &hole.cut {

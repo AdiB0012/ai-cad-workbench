@@ -1,0 +1,803 @@
+//! Fills in a ready-made part's form: the values the user or the assistant
+//! gave, what the library, the fit table or another part gives already, and
+//! what the form starts with for the rest.
+//!
+//! Every length is held against its bounds here, before a single
+//! feature is made. The tests build each part over the whole of these
+//! bounds, so a form that is filled in makes a part that prints.
+
+use std::collections::BTreeMap;
+
+use acw_core::units::Dimension;
+use acw_core::{ChangeSet, ProjectState, Why, display, expr};
+use acw_rules::component::{Category, Component, MountingHole};
+use acw_rules::fit::FitClass;
+use acw_rules::standard::{self, Head};
+use serde_json::{Value, json};
+
+use super::recipe::{Ask, Bound, Field, Recipe, Words};
+use crate::error::ToolError;
+use crate::tools::add_ready_part::{Language, ReadyValue};
+use crate::types;
+
+/// What a field holds that no parameter can: a word.
+const NONE: &str = "none";
+
+/// What the new part is called, and the words its reasons are written in.
+#[derive(Debug, Clone, Copy)]
+pub struct Making<'a> {
+    pub part: &'a str,
+    pub name: &'a str,
+    pub language: Language,
+}
+
+/// Where a field's value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// The caller gave it.
+    Typed,
+    /// The library, the fit table or another part gives it.
+    Given,
+    /// The form starts with it.
+    Default,
+}
+
+/// One field as it is filled in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filled<'r> {
+    pub field: &'r Field,
+    /// The word, or the expression the parameter gets.
+    pub text: String,
+    pub origin: Origin,
+    /// Something else could give this value, and does not know it: the
+    /// user has to measure.
+    pub not_known: bool,
+    /// What a length comes to, and its bounds.
+    pub mm: Option<f64>,
+    pub range_mm: Option<[f64; 2]>,
+    /// The words any other field takes.
+    pub options: Vec<String>,
+}
+
+/// A parameter the part is built with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parameter {
+    pub name: String,
+    pub value: String,
+    /// Its reason in the caller's language.
+    pub why: String,
+    /// The reason in each language: what another part of the same kind
+    /// wrote.
+    pub reasons: [String; 2],
+}
+
+/// What a name in braces stands for.
+#[derive(Debug, Clone)]
+enum Answer {
+    /// A component of the library, or none.
+    Component(Option<Box<Component>>),
+    /// A part of the project, or none.
+    Part(Option<String>),
+    Word(String),
+    Parameter(String),
+}
+
+/// A form that is being filled in, field by field.
+pub struct Form<'r, 'm> {
+    recipe: &'r Recipe,
+    making: Making<'m>,
+    answers: BTreeMap<String, Answer>,
+    pub fields: Vec<Filled<'r>>,
+    pub parameters: Vec<Parameter>,
+    /// The model with the parameters so far, to work out expressions.
+    model: ProjectState,
+}
+
+/// Fills in `recipe`'s form with `values`. A component the project places
+/// already has the sizes the project holds of it, as the part will be drawn
+/// with those (F-402). Every problem names its field.
+pub fn fill<'r, 'm>(
+    recipe: &'r Recipe,
+    making: Making<'m>,
+    values: &BTreeMap<String, ReadyValue>,
+    model: &ProjectState,
+    library: &[Component],
+) -> Result<Form<'r, 'm>, ToolError> {
+    if let Some(unknown) = values
+        .keys()
+        .find(|id| recipe.fields.iter().all(|field| field.id != **id))
+    {
+        let fields: Vec<&str> = recipe.fields.iter().map(|f| f.id.as_str()).collect();
+        return Err(refused(
+            unknown,
+            format!("{} asks for {}", recipe.id, fields.join(", ")),
+        ));
+    }
+    let library = crate::component::in_project(library, model);
+    let mut form = Form {
+        recipe,
+        making,
+        answers: BTreeMap::new(),
+        fields: Vec::new(),
+        parameters: Vec::new(),
+        model: model.clone(),
+    };
+    for field in &recipe.fields {
+        if form.holds(field.when.as_deref())? {
+            form.ask(field, values.get(&field.id), &library)?;
+        }
+    }
+    for size in &recipe.sizes {
+        if form.holds(size.when.as_deref())? {
+            let value = settled(form.text(&size.value)?);
+            form.keep(&size.id, value, &size.why)?;
+        }
+    }
+    Ok(form)
+}
+
+/// The refusal of the value of `field`.
+fn refused(field: &str, message: impl Into<String>) -> ToolError {
+    ToolError::invalid(format!("values.{field}"), message)
+}
+
+/// The ready-made part's own file is wrong. A test reads and builds every
+/// one, so a user never sees it.
+fn broken(recipe: &Recipe, message: impl std::fmt::Display) -> ToolError {
+    ToolError::denied(format!("the ready-made part {}: {message}", recipe.id))
+}
+
+impl Form<'_, '_> {
+    /// The id of the part it is for.
+    pub fn part_id(&self) -> &str {
+        self.making.part
+    }
+
+    fn broken(&self, message: impl std::fmt::Display) -> ToolError {
+        broken(self.recipe, message)
+    }
+}
+
+impl<'r> Form<'r, '_> {
+    /// Fills in one field.
+    fn ask(
+        &mut self,
+        field: &'r Field,
+        typed: Option<&ReadyValue>,
+        library: &[Component],
+    ) -> Result<(), ToolError> {
+        match &field.ask {
+            Ask::Component { of, sizes, default } => {
+                self.component(field, typed, library, (of, sizes, default.as_deref()))
+            }
+            Ask::Part { made_from, sizes } => self.part(field, typed, (made_from, sizes)),
+            Ask::Choice { any, default } => {
+                let word = word(field, typed)?.unwrap_or_else(|| default.clone());
+                if !any.contains(&word) {
+                    return Err(no_choice(&field.id, &word, any));
+                }
+                self.answers
+                    .insert(field.id.clone(), Answer::Word(word.clone()));
+                self.filled(field, typed.is_some(), word, any.clone());
+                Ok(())
+            }
+            Ask::Count { min, max, default } => {
+                let any: Vec<String> = (*min..=*max).map(|count| count.to_string()).collect();
+                let count = word(field, typed)?.unwrap_or_else(|| default.to_string());
+                if !any.contains(&count) {
+                    return Err(no_choice(&field.id, &count, &any));
+                }
+                self.keep(&field.id, count.clone(), &field.why)?;
+                self.filled(field, typed.is_some(), count, any);
+                Ok(())
+            }
+            Ask::Length { .. } => self.length(field, typed),
+        }
+    }
+
+    fn component(
+        &mut self,
+        field: &'r Field,
+        typed: Option<&ReadyValue>,
+        library: &[Component],
+        (of, sizes, default): (&[String], &BTreeMap<String, [f64; 2]>, Option<&str>),
+    ) -> Result<(), ToolError> {
+        let kind = |category: Category| {
+            let name = json!(category);
+            of.iter().any(|wanted| name == *wanted)
+        };
+        let fits =
+            |component: &Component| kind(component.category) && unfit(component, sizes).is_none();
+        let mut options: Vec<String> = library
+            .iter()
+            .filter(|component| fits(component))
+            .map(|component| component.id.clone())
+            .collect();
+        // The one it starts with may be gone from the user's library.
+        let start = match default {
+            Some(default) => options.iter().find(|id| *id == default).or(options.first()),
+            None => None,
+        };
+        let id = match (word(field, typed)?, start) {
+            (Some(id), _) => id,
+            (None, Some(id)) => id.clone(),
+            (None, None) if default.is_none() => NONE.to_string(),
+            (None, None) => {
+                return Err(refused(
+                    &field.id,
+                    "the component library has none that this part can hold; the user adds one there",
+                ));
+            }
+        };
+        let component = if default.is_none() && id == NONE {
+            None
+        } else {
+            let Some(component) = library.iter().find(|c| c.id == id) else {
+                return Err(refused(
+                    &field.id,
+                    format!(
+                        "the library has no component {id:?}; it has {}",
+                        options.join(", ")
+                    ),
+                ));
+            };
+            if !kind(component.category) {
+                return Err(refused(
+                    &field.id,
+                    format!("{id:?} is of another kind; it takes {}", options.join(", ")),
+                ));
+            }
+            if let Some(why) = unfit(component, sizes) {
+                return Err(refused(&field.id, format!("{id:?} does not fit: {why}")));
+            }
+            Some(Box::new(component.clone()))
+        };
+        if default.is_none() {
+            options.push(NONE.to_string());
+        }
+        self.answers
+            .insert(field.id.clone(), Answer::Component(component));
+        self.filled(field, typed.is_some(), id, options);
+        Ok(())
+    }
+
+    /// A part of the project whose parameters say that it was made from the
+    /// ready-made part `made_from`: the caller's, or the newest one. One
+    /// whose `sizes` the new part is not made for is no choice.
+    fn part(
+        &mut self,
+        field: &'r Field,
+        typed: Option<&ReadyValue>,
+        (made_from, sizes): (&str, &BTreeMap<String, [f64; 2]>),
+    ) -> Result<(), ToolError> {
+        let of = super::recipe(made_from).ok_or_else(|| self.broken(made_from))?;
+        let made: Vec<String> = self
+            .model
+            .part_ids()
+            .filter(|part| *part != self.making.part && made_like(&self.model, part, of))
+            .map(str::to_string)
+            .collect();
+        let misfit = |part: &String| misfit(&self.model, part, sizes);
+        let mut options: Vec<String> = made
+            .iter()
+            .filter(|part| misfit(part).is_none())
+            .cloned()
+            .collect();
+        let part = match word(field, typed)? {
+            Some(word) if word == NONE => None,
+            Some(part) if options.contains(&part) => Some(part),
+            Some(part) => {
+                let why = made
+                    .contains(&part)
+                    .then(|| misfit(&part))
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        format!("it is no part made from the ready-made {made_from}")
+                    });
+                return Err(refused(
+                    &field.id,
+                    format!("{part:?} does not fit: {why}; use {NONE:?} without one"),
+                ));
+            }
+            None => options
+                .iter()
+                .max_by_key(|part| made_at(&self.model, part))
+                .cloned(),
+        };
+        options.push(NONE.to_string());
+        let text = part.clone().unwrap_or_else(|| NONE.to_string());
+        self.answers.insert(field.id.clone(), Answer::Part(part));
+        self.filled(field, typed.is_some(), text, options);
+        Ok(())
+    }
+
+    /// A length: the caller's, the one something else gives, or the one the
+    /// form starts with. It becomes a parameter.
+    fn length(&mut self, field: &'r Field, typed: Option<&ReadyValue>) -> Result<(), ToolError> {
+        let given = match &field.given {
+            Some(text) => self.known(text)?.map(settled),
+            None => None,
+        };
+        let (text, origin) = match (typed, &given) {
+            (Some(ReadyValue::Quantity(value)), _) => (written(value), Origin::Typed),
+            (Some(ReadyValue::Word(_)), _) => {
+                return Err(refused(
+                    &field.id,
+                    "it takes a number of mm, or an expression as {\"expr\": \"...\"}",
+                ));
+            }
+            (None, Some(given)) => (given.clone(), Origin::Given),
+            (None, None) => (self.start(field)?, Origin::Default),
+        };
+        let mm = self
+            .model
+            .params()
+            .evaluate()
+            .resolve(&text, Dimension::LENGTH)
+            .map_err(|e| ToolError::invalid_value(format!("values.{}", field.id), &e))?;
+        let [least, most] = self.range(field)?;
+        // A length that is worked out may miss its bound by rounding alone.
+        if !(least - SLACK_MM..=most + SLACK_MM).contains(&mm) {
+            let [least, most, mm] = [least, most, mm].map(plain);
+            let message = format!("it takes {least} mm to {most} mm, not {mm} mm");
+            let mut err = refused(&field.id, message);
+            err.why = Some(Why::OutOfRange { least, most });
+            return Err(err);
+        }
+        self.keep(&field.id, text.clone(), &field.why)?;
+        self.fields.push(Filled {
+            field,
+            text,
+            origin,
+            not_known: given.is_none() && self.lacks(field),
+            mm: Some(mm),
+            range_mm: Some([least, most]),
+            options: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Whether a component was picked that could give `field` its value and
+    /// does not know it. No component and no part give nothing to measure.
+    fn lacks(&self, field: &Field) -> bool {
+        field.given.as_deref().is_some_and(|given| {
+            self.answers.iter().any(|(id, answer)| {
+                matches!(answer, Answer::Component(Some(_))) && given.contains(&format!("{{{id}."))
+            })
+        })
+    }
+
+    /// Keeps a field that holds a word.
+    fn filled(&mut self, field: &'r Field, typed: bool, text: String, options: Vec<String>) {
+        self.fields.push(Filled {
+            field,
+            text,
+            origin: if typed {
+                Origin::Typed
+            } else {
+                Origin::Default
+            },
+            not_known: false,
+            mm: None,
+            range_mm: None,
+            options,
+        });
+    }
+
+    /// Makes `value` the parameter `id` of the new part.
+    fn keep(&mut self, id: &str, value: String, why: &Words) -> Result<(), ToolError> {
+        let name = format!("{}_{id}", self.making.part);
+        let change = ChangeSet::default().set_parameter(&name, &value);
+        self.model
+            .apply(&change)
+            .map_err(|e| ToolError::invalid("part", e.to_string()))?;
+        self.answers
+            .insert(id.to_string(), Answer::Parameter(name.clone()));
+        self.parameters.push(Parameter {
+            name,
+            value,
+            why: self.says(why)?,
+            reasons: [self.text(&why.en)?, self.text(&why.de)?],
+        });
+        Ok(())
+    }
+
+    /// What the form starts with for a length.
+    fn start(&self, field: &Field) -> Result<String, ToolError> {
+        match &field.ask {
+            Ask::Length { default, .. } => {
+                let mm = self.bound(default)?;
+                let [least, most] = self.range(field)?;
+                Ok(format!("{} mm", plain(mm.clamp(least, most))))
+            }
+            _ => Err(self.broken(format_args!("{} is no length", field.id))),
+        }
+    }
+
+    /// The least and the most a length may be.
+    fn range(&self, field: &Field) -> Result<[f64; 2], ToolError> {
+        match &field.ask {
+            Ask::Length { min, max, .. } => {
+                let [mut least, most] = [self.bound(min)?, self.bound(max)?];
+                if let Some(text) = &field.at_least
+                    && let Some(known) = self.known(text)?
+                {
+                    least = least.max(self.number(&known, Dimension::LENGTH)?);
+                }
+                if least > most {
+                    return Err(refused(
+                        &field.id,
+                        format!(
+                            "nothing fits: it would take at least {} and at most {} mm",
+                            plain(least),
+                            plain(most)
+                        ),
+                    ));
+                }
+                Ok([least, most])
+            }
+            _ => Err(self.broken(format_args!("{} is no length", field.id))),
+        }
+    }
+
+    /// A bound in mm. One that is worked out goes to the tenth.
+    fn bound(&self, bound: &Bound) -> Result<f64, ToolError> {
+        match bound {
+            Bound::Mm(mm) => Ok(*mm),
+            Bound::Expr(text) => {
+                let mm = self.number(text, Dimension::LENGTH)?;
+                Ok((mm * 10.0).round() / 10.0)
+            }
+        }
+    }
+
+    fn number(&self, text: &str, dimension: Dimension) -> Result<f64, ToolError> {
+        let text = self.text(text)?;
+        self.model
+            .params()
+            .evaluate()
+            .resolve(&text, dimension)
+            .map_err(|e| self.broken(format_args!("{text}: {e}")))
+    }
+
+    /// Whether the condition `when` holds: `known {servo.pitch}`,
+    /// `unknown {servo.pitch}`, `{tread} = grooved`, `{rows} > 0 mm` or
+    /// `target`, when the project is made for a printer. Several are joined
+    /// by `and`. No condition always holds.
+    pub fn holds(&self, when: Option<&str>) -> Result<bool, ToolError> {
+        for condition in when.into_iter().flat_map(|when| when.split(" and ")) {
+            if !self.one_holds(condition)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn one_holds(&self, when: &str) -> Result<bool, ToolError> {
+        if when == "target" {
+            return Ok(self.model.default_target().is_some());
+        }
+        if let Some(text) = when.strip_prefix("known ") {
+            return Ok(self.known(text)?.is_some());
+        }
+        if let Some(text) = when.strip_prefix("unknown ") {
+            return Ok(self.known(text)?.is_none());
+        }
+        if let Some((left, right)) = when.split_once(" = ") {
+            return Ok(self.text(left)? == right);
+        }
+        if let Some((left, right)) = when.split_once(" > ") {
+            let [left, right] = [left, right].map(|side| self.number(side, Dimension::LENGTH));
+            return Ok(left? > right?);
+        }
+        Err(self.broken(format_args!("{when:?} is no condition")))
+    }
+
+    /// `text` with everything in braces filled in, or `None` when a size it
+    /// names is not known.
+    fn known(&self, text: &str) -> Result<Option<String>, ToolError> {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some((before, after)) = rest.split_once('{') {
+            let (name, after) = after
+                .split_once('}')
+                .ok_or_else(|| self.broken(format_args!("{text:?} has an open brace")))?;
+            out.push_str(before);
+            match self.stands_for(name)? {
+                Some(value) => out.push_str(&value),
+                None => return Ok(None),
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        Ok(Some(out))
+    }
+
+    /// `text` with everything in braces filled in.
+    fn text(&self, text: &str) -> Result<String, ToolError> {
+        self.known(text)?
+            .ok_or_else(|| self.broken(format_args!("{text:?} names a size nobody knows")))
+    }
+
+    /// What `name` in braces stands for.
+    fn stands_for(&self, name: &str) -> Result<Option<String>, ToolError> {
+        let Some((of, size)) = name.split_once('.') else {
+            return match (name, self.answers.get(name)) {
+                ("part", _) => Ok(Some(self.making.part.to_string())),
+                ("name", _) => Ok(Some(self.making.name.to_string())),
+                (_, Some(Answer::Component(component))) => Ok(Some(
+                    component
+                        .as_ref()
+                        .map_or_else(|| NONE.to_string(), |component| component.id.clone()),
+                )),
+                (_, Some(Answer::Part(part))) => {
+                    Ok(Some(part.clone().unwrap_or_else(|| NONE.to_string())))
+                }
+                (_, Some(Answer::Word(text) | Answer::Parameter(text))) => Ok(Some(text.clone())),
+                (_, None) => Err(self.broken(format_args!("{name:?} is no field and no size"))),
+            };
+        };
+        let number = match (of, self.answers.get(of)) {
+            ("fit", _) => return self.clearance(size).map(Some),
+            (_, Some(Answer::Component(component))) => component
+                .as_ref()
+                .and_then(|component| component_size(component, size)),
+            (_, Some(Answer::Word(word))) => Some(
+                standard_size(word, size)
+                    .ok_or_else(|| self.broken(format_args!("{word} has no {size}")))?,
+            ),
+            (_, Some(Answer::Part(part))) => {
+                return Ok(part.as_ref().map(|part| format!("{part}_{size}")));
+            }
+            _ => return Err(self.broken(format_args!("{of:?} has no sizes"))),
+        };
+        Ok(number.map(|size| match size {
+            Known::Mm(mm) => format!("{} mm", plain(mm)),
+            Known::Word(word) => word,
+        }))
+    }
+
+    /// The clearance on each side of the fit `class`, from the fit table of
+    /// what the project is made for.
+    fn clearance(&self, class: &str) -> Result<String, ToolError> {
+        let class: FitClass = serde_json::from_value(json!(class)).map_err(|e| self.broken(e))?;
+        let name = self.model.default_target().ok_or_else(|| {
+            ToolError::invalid(
+                "part",
+                "the project has no manufacturing target, and this part needs one for its fits: \
+                 set the printer and the material first",
+            )
+        })?;
+        let target = crate::target::pinned(&self.model, name)
+            .map_err(|e| ToolError::invalid("part", e.to_string()))?;
+        Ok(format!(
+            "{} mm",
+            plain(target.fit_table.clearance_mm(class))
+        ))
+    }
+
+    /// `words` in the caller's language, filled in.
+    fn says(&self, words: &Words) -> Result<String, ToolError> {
+        self.text(self.language(words))
+    }
+
+    fn language<'w>(&self, words: &'w Words) -> &'w str {
+        match self.making.language {
+            Language::En => &words.en,
+            Language::De => &words.de,
+        }
+    }
+
+    /// What another part that comes along is called, such as the lid of a
+    /// box: `words`, whose `{name}` is cut where the whole would be too
+    /// long, and with a number behind it once a part of the project is
+    /// called so.
+    pub fn name_of(&self, part: &str, words: &Words) -> Result<String, ToolError> {
+        let words = self.language(words);
+        let (before, after) = words.split_once("{name}").unwrap_or((words, ""));
+        let mut name = String::new();
+        for count in 1..=self.model.part_ids().count() + 1 {
+            let number = match count {
+                1 => String::new(),
+                count => format!(" {count}"),
+            };
+            let around = [before, after, &number].map(|text| text.chars().count());
+            let room = display::MAX_NAME_CHARS.saturating_sub(around.iter().sum());
+            let cut: String = self.making.name.chars().take(room).collect();
+            name = format!("{before}{}{after}{number}", cut.trim_end());
+            if display::taken(&self.model, part, &name).is_none() {
+                break;
+            }
+        }
+        Ok(name)
+    }
+
+    /// The input of a step, filled in.
+    pub fn input(&self, value: &Value) -> Result<Value, ToolError> {
+        Ok(match value {
+            Value::String(text) => match text.strip_prefix('=') {
+                Some(expr) => json!({ "expr": self.text(expr.trim())? }),
+                None => json!(self.text(text)?),
+            },
+            Value::Array(items) => items
+                .iter()
+                .map(|item| self.input(item))
+                .collect::<Result<_, _>>()?,
+            Value::Object(map) => match serde_json::from_value::<Words>(value.clone()) {
+                Ok(words) => json!(self.says(&words)?),
+                Err(_) => Value::Object(
+                    map.iter()
+                        .map(|(key, item)| Ok((key.clone(), self.input(item)?)))
+                        .collect::<Result<_, ToolError>>()?,
+                ),
+            },
+            other => other.clone(),
+        })
+    }
+}
+
+/// How far past a bound a length may be, in mm: rounding, and nothing a
+/// printer shows.
+const SLACK_MM: f64 = 1e-6;
+
+/// The word a caller gave for a field that takes one. A bearing may come as
+/// the number 625.
+fn word(field: &Field, typed: Option<&ReadyValue>) -> Result<Option<String>, ToolError> {
+    match typed {
+        None => Ok(None),
+        Some(ReadyValue::Word(word)) => Ok(Some(word.clone())),
+        Some(ReadyValue::Quantity(types::Value::Number(number))) => Ok(Some(plain(*number))),
+        Some(ReadyValue::Quantity(_)) => Err(refused(
+            &field.id,
+            "it takes one of its words, not an expression",
+        )),
+    }
+}
+
+/// The refusal of `word` where only `choices` count.
+fn no_choice(field: &str, word: &str, choices: &[String]) -> ToolError {
+    let mut err = refused(field, format!("{word:?} is none of {}", choices.join(", ")));
+    err.why = Some(Why::NotAChoice {
+        choices: choices.to_vec(),
+    });
+    err
+}
+
+/// A caller's length as the parameter keeps it, with its unit.
+fn written(value: &types::Value) -> String {
+    match value {
+        types::Value::Number(mm) => format!("{} mm", plain(*mm)),
+        types::Value::Expr(text) => {
+            expr::with_unit(text, Dimension::LENGTH).unwrap_or_else(|| text.clone())
+        }
+    }
+}
+
+/// A length that names no parameter, worked out: nothing it follows from
+/// can change, so `21 mm` says as much as `16 mm + 5 mm`.
+fn settled(text: String) -> String {
+    let worked_out = expr::parse(&text)
+        .ok()
+        .filter(|expr| expr.names().is_empty());
+    match worked_out.and_then(|expr| expr.eval(&|_| None).ok()) {
+        Some(quantity) if quantity.dimension == Dimension::LENGTH => {
+            format!("{} mm", plain(quantity.value))
+        }
+        _ => text,
+    }
+}
+
+/// A number without needless digits: `4`, `36.5`.
+fn plain(number: f64) -> String {
+    let rounded = (number * 1e4).round() / 1e4;
+    format!("{}", rounded + 0.0)
+}
+
+/// Whether `part` has the parameters a part made from `recipe` gets. A part
+/// keeps no word of where it came from: its parameters say it, and one that
+/// lost them is a part like any other.
+fn made_like(model: &ProjectState, part: &str, recipe: &Recipe) -> bool {
+    recipe
+        .parameters()
+        .all(|id| model.params().source(&format!("{part}_{id}")).is_some())
+}
+
+/// When `part` was made, by the first reason it has. The log's clock wrote
+/// it into the project, so the same project gives the same answer.
+fn made_at<'m>(model: &'m ProjectState, part: &str) -> Option<&'m str> {
+    let of = |intent: &&acw_core::Intent| intent.part.as_deref() == Some(part);
+    let reasons = model.intents().map(|(_, intent)| intent).filter(of);
+    reasons.map(|intent| intent.at.as_str()).min()
+}
+
+/// Why a new part is not made for `part`: one of its parameters is out of
+/// what `sizes` gives, as after an edit of the part.
+fn misfit(model: &ProjectState, part: &str, sizes: &BTreeMap<String, [f64; 2]>) -> Option<String> {
+    let values = model.params().evaluate();
+    sizes.iter().find_map(|(size, [least, most])| {
+        let name = format!("{part}_{size}");
+        match values.resolve(&name, Dimension::LENGTH) {
+            Ok(mm) if (least - SLACK_MM..=most + SLACK_MM).contains(&mm) => None,
+            Ok(mm) => Some(format!(
+                "{name} is {} mm, and this part is made for {least} to {most} mm",
+                plain(mm)
+            )),
+            Err(_) => Some(format!("{name} has no value")),
+        }
+    })
+}
+
+/// Why a ready-made part cannot hold `component`: a size it needs that the
+/// library does not know, or one it is not made for.
+fn unfit(component: &Component, sizes: &BTreeMap<String, [f64; 2]>) -> Option<String> {
+    sizes.iter().find_map(
+        |(size, [least, most])| match component_size(component, size) {
+            Some(Known::Mm(mm)) if (*least..=*most).contains(&mm) => None,
+            Some(Known::Mm(mm)) => Some(format!(
+                "its {size} is {} mm, and this part is made for {least} to {most} mm",
+                plain(mm)
+            )),
+            _ => Some(format!(
+                "the library does not know its {size}; the user measures it"
+            )),
+        },
+    )
+}
+
+/// A size of something that is no parameter.
+enum Known {
+    Mm(f64),
+    Word(String),
+}
+
+/// The size `name` of a component, when its spec gives it.
+fn component_size(component: &Component, name: &str) -> Option<Known> {
+    let envelope = &component.envelope;
+    let holes = component.mounting_holes();
+    // From the middle of the body to the holes, along one side.
+    let reach =
+        |of: fn(&MountingHole) -> f64| holes.iter().map(|hole| of(hole).abs()).reduce(f64::max);
+    let mm = match name {
+        "diameter" => envelope.diameter_mm?,
+        "length" => envelope.length_mm,
+        "width" => envelope.width_mm?,
+        "height" => envelope.height_mm?,
+        "sinks" => envelope.sinks_mm?,
+        "ears" => component.flange.as_ref()?.length_mm,
+        "boss" => component.boss.as_ref()?.diameter_mm,
+        "shaft" => component.shaft.as_ref()?.diameter_mm,
+        // Between two holes that lie opposite each other: those nearest to
+        // the axis, and those farthest from it.
+        "pitch" => across(holes.as_slice()).reduce(f64::min)?,
+        "spread" => across(holes.as_slice()).reduce(f64::max)?,
+        "holes_x" => 2.0 * reach(|hole| hole.x_mm)?,
+        "holes_y" => 2.0 * reach(|hole| hole.y_mm)?,
+        "thread" => return Some(Known::Word(holes.first()?.thread.clone())),
+        "thread_d" => return standard_size(&holes.first()?.thread, "d"),
+        _ => return None,
+    };
+    Some(Known::Mm(mm))
+}
+
+/// Twice the way from the axis to each hole.
+fn across(holes: &[MountingHole]) -> impl Iterator<Item = f64> {
+    holes.iter().map(|hole| 2.0 * hole.x_mm.hypot(hole.y_mm))
+}
+
+/// The size `name` of a thread or a bearing.
+fn standard_size(size: &str, name: &str) -> Option<Known> {
+    let parts = standard::builtin().ok()?;
+    let mm = match name {
+        "d" => parts.thread(size).ok()?.1.d_mm,
+        "head" => parts.screw(Head::SocketHead, size).ok()?.1.head_d_mm,
+        "flat_head" => parts.screw(Head::Countersunk, size).ok()?.1.head_d_mm,
+        "insert" => parts.insert(size).ok()?.1.outer_d_mm,
+        "insert_depth" => parts.insert(size).ok()?.1.hole_depth_mm,
+        "insert_wall" => parts.insert(size).ok()?.1.wall_mm,
+        "bore" => parts.bearing(size).ok()?.1.bore_d_mm,
+        "outer" => parts.bearing(size).ok()?.1.outer_d_mm,
+        "width" => parts.bearing(size).ok()?.1.width_mm,
+        _ => return None,
+    };
+    Some(Known::Mm(mm))
+}

@@ -13,11 +13,11 @@ const CHOICES: ResolutionView['choices'] = [
 /** The project's resolution and its choices, with a screw's hole while the project is made for something. */
 export function mockResolution(now: Resolution, made: MadeFor | null): ResolutionView {
   const cut = [
-    { sides: 144, admits_mm: 3.3992 },
-    { sides: 48, admits_mm: 3.3927 },
-    { sides: 24, admits_mm: 3.3709 },
+    { sides: 144, admits_mm: 3.7991 },
+    { sides: 48, admits_mm: 3.7919 },
+    { sides: 24, admits_mm: 3.7675 },
   ];
-  return { now, choices: CHOICES, hole: made?.target ? { screw: 'M3', screw_d_mm: 3, hole_d_mm: 3.4, cut } : null };
+  return { now, choices: CHOICES, hole: made?.target ? { screw: 'M3', screw_d_mm: 3, hole_d_mm: 3.8, cut } : null };
 }
 
 /** `set_export_resolution`: the resolution, or `null` for a word that is none. */

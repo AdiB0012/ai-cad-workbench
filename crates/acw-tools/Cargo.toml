@@ -22,6 +22,8 @@ schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"
+# Reads the ready-made parts' files. Already in the lock.
+toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"

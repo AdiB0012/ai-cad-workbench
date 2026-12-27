@@ -1,0 +1,120 @@
+# A block for one ball bearing (ACW-150): the bearing stands upright over a
+# foot with a screw on each side, for an axle that runs along Y.
+#
+# It prints lying on its back, so the seat opens upward and is round.
+
+schema_version = 1
+id = "bearing_block"
+about = "Holds a ball bearing upright over a plate, for an axle that runs level, with a screw on each side."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "bearing"
+ask.choice = { any = ["MR115ZZ", "624", "625", "688ZZ", "626", "608"], default = "625" }
+why = { en = "The ball bearing it holds", de = "Das Kugellager, das er hält" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 2.4, max = 8.0, default = 3.0, step = 0.2 }
+why = { en = "The wall round the bearing", de = "Die Wand um das Lager" }
+
+[[fields]]
+id = "axis_h"
+ask.length = { min = "{bearing.outer} / 2 + {wall}", max = 80.0, default = 20.0, step = 0.5 }
+why = { en = "How high the axle is above the underside", de = "Wie hoch die Achse über der Unterseite liegt" }
+
+[[fields]]
+id = "screw"
+ask.choice = { any = ["M3", "M4"], default = "M3" }
+why = { en = "The screws through the foot", de = "Die Schrauben durch den Fuß" }
+
+[[sizes]]
+id = "round"
+value = "{bearing.outer} / 2 + {wall}"
+why = { en = "The radius of the block round the bearing", de = "Der Radius des Blocks um das Lager" }
+
+[[sizes]]
+id = "depth"
+value = "max({bearing.width} + 2.5 mm, {screw.head} + 3 mm)"
+why = { en = "Room for the bearing, its shoulder and a screw head", de = "Platz für das Lager, seine Schulter und einen Schraubenkopf" }
+
+[[sizes]]
+id = "length"
+value = "2 * ({round} + {screw.head} + 3 mm)"
+why = { en = "Room for a screw head on each side of the block", de = "Platz für einen Schraubenkopf auf jeder Seite des Blocks" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "block_outline"
+intent = { en = "The block from the front, round over the bearing", de = "Der Block von vorn, rund über dem Lager" }
+on = { plane = "XZ" }
+entities = [
+  { id = "bottom", line = { from_mm = ["=-{round}", 0], to_mm = ["={round}", 0] } },
+  { id = "right", line = { from_mm = ["={round}", 0], to_mm = ["={round}", "={axis_h}"] } },
+  { id = "top", arc = { from_mm = ["={round}", "={axis_h}"], through_mm = [0, "={axis_h} + {round}"], to_mm = ["=-{round}", "={axis_h}"] } },
+  { id = "left", line = { from_mm = ["=-{round}", "={axis_h}"], to_mm = ["=-{round}", 0] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "block"
+intent = { en = "The block carries the bearing", de = "Der Block trägt das Lager" }
+profile = "block_outline"
+distance_mm = "={depth}"
+direction = "reverse"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "foot_outline"
+intent = { en = "The foot from above", de = "Der Fuß von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, "={depth} / 2"], length_mm = "={length}", width_mm = "={depth}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "foot"
+intent = { en = "The foot is screwed down on both sides", de = "Der Fuß wird auf beiden Seiten festgeschraubt" }
+profile = "foot_outline"
+distance_mm = 5
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "seat"
+intent = { en = "The bearing is pressed in from the front, against a shoulder", de = "Das Lager wird von vorn gegen eine Schulter eingepresst" }
+on = { face = "block.start" }
+at = [{ id = "axle", at_mm = [0, "={axis_h}"] }]
+kind = "bearing_seat"
+size = "{bearing}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "screws"
+intent = { en = "One screw on each side of the block", de = "Eine Schraube auf jeder Seite des Blocks" }
+on = { face = "foot.end", expect = "all" }
+at = [
+  { id = "left", at_mm = ["=-({length} / 2 - {screw.head} / 2 - 1.5 mm)", "={depth} / 2"] },
+  { id = "right", at_mm = ["={length} / 2 - {screw.head} / 2 - 1.5 mm", "={depth} / 2"] },
+]
+kind = "clearance"
+size = "{screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "block.end" }

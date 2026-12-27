@@ -1,0 +1,156 @@
+{
+  "replies": [
+    {
+      "text": "I look for a ready-made mount to start from.",
+      "calls": [
+        {
+          "tool": "find_ready_parts",
+          "input": {
+            "ready_part": "servo_mount",
+            "values": {
+              "servo": "hitec-hs-422",
+              "ears": 53,
+              "holes_x": 48.5,
+              "holes_y": 10
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "The app has a servo mount that takes your sizes, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A servo mount for the Hitec HS-422, started from the app's ready-made one with the sizes you measured",
+            "steps": [
+              "The ready-made servo mount, with the ears 53 mm long and their holes 48.5 x 10 mm apart",
+              "M3 clearance holes in the ears' plate and in the foot"
+            ],
+            "tools": [
+              "add_ready_part"
+            ],
+            "assertions": [
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "servo_mount",
+                "axis": "Y",
+                "min_mm": 31.95,
+                "max_mm": 32.05
+              },
+              {
+                "id": "ears",
+                "kind": "hole",
+                "part": "servo_mount",
+                "feature": "ear_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "foot",
+                "kind": "hole",
+                "part": "servo_mount",
+                "feature": "foot_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "servo_mount"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount, from the ready-made one.",
+      "calls": [
+        {
+          "tool": "add_ready_part",
+          "input": {
+            "ready_part": "servo_mount",
+            "part": "servo_mount",
+            "values": {
+              "servo": "hitec-hs-422",
+              "ears": 53,
+              "holes_x": 48.5,
+              "holes_y": 10
+            },
+            "language": "en"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount is built from the app's ready-made servo mount, with the sizes you measured. How far the servo reaches below its ears is not measured, so its body is drawn about where it sits."
+    },
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The mount 40 mm from front to back, with a longer foot",
+            "steps": [
+              "The foot takes what the plate leaves of 40 mm; its screw holes follow"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "servo_mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "ears",
+                "kind": "hole",
+                "part": "servo_mount",
+                "feature": "ear_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "foot",
+                "kind": "hole",
+                "part": "servo_mount",
+                "feature": "foot_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "servo_mount"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One size changes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "servo_mount_foot",
+            "value": "40 mm - servo_mount_wall",
+            "intent": "The whole mount is 40 mm from front to back"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount is 40 mm from front to back now, and the holes in the foot moved with it."
+    }
+  ]
+}

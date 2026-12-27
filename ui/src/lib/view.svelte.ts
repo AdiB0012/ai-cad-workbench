@@ -67,9 +67,10 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * of a tool from the right-click menu, `joint` the picker of a joint between
  * two pieces (F-507), and `confirm` the question before a tool that needs
  * the user's OK (F-120, F-209). `library` is the component library, which
- * takes almost the whole window (F-400).
+ * takes almost the whole window (F-400), and `ready` the gallery of
+ * ready-made parts (ACW-150).
  */
-export type Dialog = 'palette' | 'settings' | 'library' | 'recovery' | 'tool' | 'joint' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of

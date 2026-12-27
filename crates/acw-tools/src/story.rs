@@ -354,14 +354,8 @@ impl Call {
             path,
         } = field;
         match self.name() {
-            "add_joint" => {
-                let added = self.result.measure.get("added").and_then(Value::as_array);
-                added.into_iter().flatten().any(|added| {
-                    let made = added.get("features").and_then(Value::as_array);
-                    added.get("part").and_then(Value::as_str) == Some(part)
-                        && made.is_some_and(|ids| ids.iter().any(|id| id == feature))
-                })
-            }
+            "add_joint" => self.made("added", part, feature),
+            "add_ready_part" => self.made("parts", part, feature),
             "propose_fit_correction" => self.given("part") == Some(part) && path == FIT_CORRECTION,
             _ if self.given("part") != Some(part) || self.given("id") != Some(feature) => false,
             "set_feature" => {
@@ -386,6 +380,17 @@ impl Call {
             }
             tool => tool.starts_with("add_"),
         }
+    }
+
+    /// Whether the call measured under `key` that it made `feature` in
+    /// `part`.
+    fn made(&self, key: &str, part: &str, feature: &str) -> bool {
+        let made = self.result.measure.get(key).and_then(Value::as_array);
+        made.into_iter().flatten().any(|made| {
+            let features = made.get("features").and_then(Value::as_array);
+            made.get("part").and_then(Value::as_str) == Some(part)
+                && features.is_some_and(|ids| ids.iter().any(|id| id == feature))
+        })
     }
 
     /// The reason the call wrote for what `wanted` picks.

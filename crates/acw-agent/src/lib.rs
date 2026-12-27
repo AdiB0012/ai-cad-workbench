@@ -337,8 +337,7 @@ times is one part in four places.
 
 A size the user gave, or will want to change, is a key size: it becomes a parameter, and the \
 features use it: with an edge at plate_length / 2 and a hole at plate_length / 2 - \
-edge_distance, one slider moves both. Two sizes that only happen to be equal are two \
-parameters.
+edge_distance, one slider moves both. Two sizes equal by chance are two parameters.
 
 Each turn begins with that summary; the tools read more, such as face names.
 
@@ -3463,12 +3462,14 @@ const PROPOSE_DECISION: &str = "propose_decision";
 /// The tools a small window goes without in Clarify and Plan: it holds no
 /// project plan of some use (F-901), and what the user decided they add in
 /// the project panel there (F-212). The turn starts with it all the same.
-/// Why a value is what it is stands in the window without a model (F-208).
-const FOR_LARGE: [&str; 4] = [
+/// Why a value is what it is stands in the window without a model (F-208),
+/// and so does the gallery of ready-made parts (ACW-150).
+const FOR_LARGE: [&str; 5] = [
     PROPOSE_PROJECT_PLAN,
     PROPOSE_DECISION,
-    toolbox::EXPLAINING[0],
-    toolbox::EXPLAINING[1],
+    toolbox::SELDOM[0],
+    toolbox::SELDOM[1],
+    toolbox::SELDOM[2],
 ];
 
 /// What a call does to the model: the tool and its input, without the reason

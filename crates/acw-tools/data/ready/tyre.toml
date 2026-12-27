@@ -1,0 +1,131 @@
+# A tyre for the ready-made wheel, printed in TPU (ACW-150): a ring that is
+# a little smaller than the rim, so it holds without glue, with a recess at
+# each side for the rim's lips.
+#
+# Its sizes are those of the wheel it is made for, so the tyre follows when
+# the wheel changes. Every slope inside leans by less than 45 degrees, so it
+# prints standing on its side without support.
+
+schema_version = 1
+id = "tyre"
+about = "A soft tyre for the ready-made wheel, printed in TPU: smooth, or with grooves across the tread. It takes its sizes from the wheel."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "wheel"
+ask.part = { made_from = "wheel", sizes = { rim_d = [40.0, 110.0], width = [16.0, 60.0], lip = [1.0, 2.0] } }
+why = { en = "The wheel it goes on", de = "Das Rad, auf das er kommt" }
+
+[[fields]]
+id = "rim_d"
+given = "{wheel.rim_d}"
+ask.length = { min = 40.0, max = 110.0, default = 56.0, step = 1.0 }
+why = { en = "The diameter of the rim it goes on", de = "Der Durchmesser der Felge, auf die er kommt" }
+
+[[fields]]
+id = "width"
+given = "{wheel.width}"
+ask.length = { min = 16.0, max = 60.0, default = 26.0, step = 1.0 }
+why = { en = "How wide the tyre is, the same as the wheel", de = "Wie breit der Reifen ist, so breit wie das Rad" }
+
+[[fields]]
+id = "height"
+# Above the lip there is a wall that prints, beside the chamfer.
+at_least = "{wheel.lip} + 2.5 mm"
+ask.length = { min = 4.0, max = 20.0, default = 8.0, step = 0.5 }
+why = { en = "How far the tyre stands out over the rim", de = "Wie weit der Reifen über die Felge hinaussteht" }
+
+[[fields]]
+id = "tread"
+ask.choice = { any = ["slick", "grooved"], default = "slick" }
+why = { en = "A smooth tread, or grooves across it", de = "Eine glatte Lauffläche oder Rillen quer darüber" }
+
+[[sizes]]
+id = "lip"
+when = "known {wheel.lip}"
+value = "{wheel.lip}"
+why = { en = "The lips of the wheel's rim", de = "Die Ränder der Felge" }
+
+[[sizes]]
+id = "lip"
+when = "unknown {wheel.lip}"
+value = "1.5 mm"
+why = { en = "The lips of the ready-made wheel's rim", de = "Die Ränder der Felge des fertigen Rads" }
+
+[[sizes]]
+id = "grip"
+value = "0.5 mm"
+why = { en = "The tyre is this much smaller than the rim all round, so it holds by itself", de = "Um so viel ist der Reifen ringsum kleiner als die Felge, damit er von selbst hält" }
+
+[[sizes]]
+id = "inside"
+value = "{rim_d} / 2 - {grip}"
+why = { en = "The radius inside the tyre", de = "Der Radius innen im Reifen" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "tyre_profile"
+intent = { en = "Half of the tyre, cut through", de = "Der halbe Reifen im Schnitt" }
+on = { plane = "XZ" }
+entities = [
+  { id = "bottom", line = { from_mm = ["={inside} + {lip}", 0], to_mm = ["={inside} + {height} - 1.2 mm", 0] } },
+  { id = "edge_low", line = { from_mm = ["={inside} + {height} - 1.2 mm", 0], to_mm = ["={inside} + {height}", 1.6] } },
+  { id = "tread", line = { from_mm = ["={inside} + {height}", 1.6], to_mm = ["={inside} + {height}", "={width} - 1.6 mm"] } },
+  { id = "edge_high", line = { from_mm = ["={inside} + {height}", "={width} - 1.6 mm"], to_mm = ["={inside} + {height} - 1.2 mm", "={width}"] } },
+  { id = "top", line = { from_mm = ["={inside} + {height} - 1.2 mm", "={width}"], to_mm = ["={inside} + {lip}", "={width}"] } },
+  { id = "lip_high", line = { from_mm = ["={inside} + {lip}", "={width}"], to_mm = ["={inside} + {lip}", "={width} - 2 mm"] } },
+  { id = "slope_high", line = { from_mm = ["={inside} + {lip}", "={width} - 2 mm"], to_mm = ["={inside}", "={width} - 2 mm - {lip} * 1.25"] } },
+  { id = "bed", line = { from_mm = ["={inside}", "={width} - 2 mm - {lip} * 1.25"], to_mm = ["={inside}", "=2 mm + {lip} * 1.25"] } },
+  { id = "slope_low", line = { from_mm = ["={inside}", "=2 mm + {lip} * 1.25"], to_mm = ["={inside} + {lip}", 2] } },
+  { id = "lip_low", line = { from_mm = ["={inside} + {lip}", 2], to_mm = ["={inside} + {lip}", 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}"
+id = "tyre"
+intent = { en = "The tyre is one ring", de = "Der Reifen ist ein Ring" }
+profile = "tyre_profile"
+axis = { axis = "Z" }
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+when = "{tread} = grooved"
+[steps.input]
+part = "{part}"
+id = "groove_outline"
+intent = { en = "One groove from the side", de = "Eine Rille von der Seite" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = ["={inside} + {height}", 0], length_mm = "=({height} - {lip}) * 0.7", width_mm = 2 } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{tread} = grooved"
+[steps.input]
+part = "{part}"
+id = "groove"
+intent = { en = "The first groove across the tread", de = "Die erste Rille quer über die Lauffläche" }
+profile = "groove_outline"
+distance_mm = "through"
+operation = "cut"
+
+[[steps]]
+tool = "add_pattern"
+when = "{tread} = grooved"
+[steps.input]
+part = "{part}"
+id = "grooves"
+intent = { en = "Grooves all round give grip on a loose or wet floor", de = "Rillen ringsum geben Halt auf losem oder nassem Boden" }
+features = ["groove"]
+polar = { axis = { axis = "Z" }, count = 24 }
+
+[[steps]]
+tool = "set_target"
+when = "target"
+input = { part = "{part}", material = "tpu" }
