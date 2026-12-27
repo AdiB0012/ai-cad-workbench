@@ -186,6 +186,19 @@ test('the clearance is one undo step, and finds the gaps that are too narrow (F-
   expect(errors).toEqual([]);
 });
 
+test('a gap of exactly the clearance is no finding (F-112)', async ({ page }) => {
+  const { errors } = await openCar(page);
+  await moveWheel(page, 44.7);
+  await clearance(page).fill('0.31');
+  await clearance(page).press('Enter');
+  await expect(rowOf(page, 'collision')).toHaveText(/Gap 0\.30 mm/);
+  await clearance(page).fill('0.3');
+  await clearance(page).press('Enter');
+  await expect(rowOf(page, 'collisions')).toHaveText(/none are nearer than 0\.30 mm\s*Clearance\s*mm\s*Pass/);
+  await expect(rowOf(page, 'collision')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('while the parts are compared, nothing says that all is well', async ({ page }) => {
   const { errors } = await openCar(page);
   await page.evaluate(() => window.__acwMockCore!.comparing(3));
