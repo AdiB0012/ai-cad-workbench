@@ -45,6 +45,9 @@ describe('what an optimization comes to, in plain words (F-505, F-506)', () => {
   it('names a way with its points and what stays', () => {
     expect(choiceText(choice())).toBe('As it lies now, as modeled');
     expect(choiceText(choice({ turned: true, way: way({ face: 'base.end', up: '-Z' }) }))).toBe('Lay it on base.end');
+    setLocale('de');
+    expect(choiceText(choice({ turned: true, way: way({ face: 'base.end', up: '-Z' }) }))).toBe('Auf base.end legen');
+    setLocale('en');
     expect(choiceNote(choice())).toBe('80 of 100 points · No support');
     expect(choiceNote(choice({ open: [hole] }))).toMatch(/ · 1 warning stays$/);
     expect(choiceNote(choice({ open: [hole, hole] }))).toMatch(/ · 2 warnings stay$/);

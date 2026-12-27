@@ -6,6 +6,7 @@
 import { chatHeld } from './chats';
 import type { CheckResult, FixAction, LeftAlone, OptimizeChange, OptimizeChoice, OptimizeView, OrientationWay, PartChecks, PartSlicing } from './core';
 import type { CoreState } from './core-state.svelte';
+import { capitalised } from './fits';
 import { fixable, fixText, listed, numberText } from './fixes';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { featureName, partName } from './names.svelte';
@@ -40,7 +41,7 @@ export function isGood(view: OptimizeView): boolean {
 
 /** A way to lie, as the row to pick it says it. */
 export function choiceText({ turned, way }: OptimizeChoice): string {
-  return t(turned ? 'orientation.lay' : 'optimize.asItLies', { way: wayText(way) });
+  return capitalised(t(turned ? 'orientation.lay' : 'optimize.asItLies', { way: wayText(way) }));
 }
 
 /** What a way comes to with its changes: its points, and what is left of the support and the findings. */
