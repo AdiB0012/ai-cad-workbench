@@ -21,7 +21,8 @@ pub const UNDER_MM: f64 = 3.0;
 
 /// How much of a deep hole or of a joint's run a block takes, in mm. Along
 /// it the cross-section stays the same, and twenty millimetres guide a pin
-/// or a rail well enough to tell tight from loose.
+/// or a rail well enough to tell tight from loose. The worker leaves a pin
+/// whole all the same, with the foot it stands on.
 pub const MOST_MM: f64 = 20.0;
 
 /// The numbers of a block, as the geometry worker takes them (AD-04).

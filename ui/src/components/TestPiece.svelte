@@ -43,6 +43,10 @@
   let asking = $state(true);
   let asked = 0;
 
+  /** What the last file was written of from this form: its answer says nothing of another choice. */
+  let sent = $state<string | null>(null);
+  const answers = $derived(sent !== null && sent === JSON.stringify(choice));
+
   let recording = $state(false);
   /** Why the print was not recorded. */
   let refused = $state.raw<EditResult | null>(null);
@@ -94,6 +98,7 @@
 
   async function send(open: boolean): Promise<void> {
     if (!choice) return;
+    sent = JSON.stringify(choice);
     await core.exportTestPiece(choice, open, t(open ? 'testPiece.open' : 'testPiece.save', named));
     failed = core.exported?.part !== TEST_PIECE;
   }
@@ -150,7 +155,7 @@
         id: `export.show.${TEST_PIECE}`,
         label: () => 'export.show',
         palette: false,
-        enabled: () => core.exportedFile(TEST_PIECE) !== null,
+        enabled: () => answers && core.exportedFile(TEST_PIECE) !== null,
         run: () => {
           const file = core.exportedFile(TEST_PIECE);
           if (file) void core.showExport(file);
@@ -234,7 +239,7 @@
     </div>
 
     <footer>
-      {#if core.exporting === TEST_PIECE || core.exported?.part === TEST_PIECE}
+      {#if answers && (core.exporting === TEST_PIECE || core.exported?.part === TEST_PIECE)}
         <div class="answer"><ExportAnswer part={TEST_PIECE} madeAs={part} /></div>
       {/if}
       {#if refused}<EditResultLine result={refused} />{/if}

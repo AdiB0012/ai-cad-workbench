@@ -91,7 +91,13 @@ def test_a_block_stands_the_way_the_part_prints() -> None:
     assert size(block)[2] == pytest.approx(3 + 22.076 + 5, abs=1e-3)
 
 
-def test_a_hole_that_looks_aslant_gives_a_straight_block() -> None:
+def normal(shape: Any) -> tuple[float, float, float]:
+    """The way the flat face `shape` looks, up to its sign."""
+    way = BRepAdaptor_Surface(shape).Plane().Axis().Direction()
+    return way.X(), way.Y(), way.Z()
+
+
+def test_a_hole_that_looks_aslant_lies_as_in_the_part() -> None:
     # A square turned by 30 degrees, with a hole in one of its sides.
     c, s = math.cos(math.radians(30)), math.sin(math.radians(30))
     corners = [(x * c - y * s, x * s + y * c) for x, y in ((-30, -30), (30, -30), (30, 30), (-30, 30))]
@@ -100,9 +106,36 @@ def test_a_hole_that_looks_aslant_gives_a_straight_block() -> None:
     whole = part(sketch("outline", lines), extrude("plate", "outline", 40.0),
                  hole("h", [("a", 0.0, -20.0)], 6.0, 12.0, on="plate.side[e1]"))
     for point in ({}, {"point": "a"}):
-        found = size(cut(whole, "h", **point))
-        assert sorted(found[:2]) == pytest.approx([6 + 10, 12 + 5], abs=1e-3)
-        assert found[2] == pytest.approx(3 + 6 + 5, abs=1e-3)
+        block = cut(whole, "h", **point)
+        # The block lies along the hole, 17 mm by 16 mm, and looks the way
+        # the hole does in the part.
+        long, across = 12 + 5, 6 + 10
+        assert size(block) == pytest.approx(
+            [long * c + across * s, long * s + across * c, 3 + 6 + 5], abs=1e-3)
+        axis = cylinder(block, "h[a].wall").Axis().Direction()
+        assert (abs(axis.X()), abs(axis.Y()), abs(axis.Z())) == pytest.approx((c, s, 0), abs=1e-9)
+        volume = main(rebuild_part(block))["volume_mm3"]
+        assert volume == pytest.approx(
+            long * across * 14 - math.pi * 9 * 12, rel=1e-6)
+
+
+def test_a_nut_s_flats_look_the_way_they_do_in_the_part() -> None:
+    whole = slab(60, 60, 20, sized("captive_nut", "n", [("a", 0.0, 0.0)], 3.4, None,
+                                   nut_flats_mm=5.7, nut_depth_mm=2.6))
+    state, _ = replay(whole)
+    block = cut_out(state, cut(whole, "n"))["main"]
+    drawn, there = ([normal(face) for face in body.names.faces["n[a].nut"]]
+                    for body in (state.bodies["main"], block))
+    assert len(drawn) == len(there) == 7, "six sides and the floor"
+    for way in drawn:
+        assert any(way == pytest.approx(other, abs=1e-9) for other in there), way
+
+
+def test_a_long_pin_keeps_the_foot_it_stands_on() -> None:
+    whole = slab(60, 60, 10, pin("p", "pin", [("a", 0.0, 0.0)], 4.0, 30.0))
+    made = main(rebuild_part(cut(whole, "p")))
+    assert made["bbox_mm"]["size"] == pytest.approx([14, 14, 30 + 3], abs=1e-3)
+    assert made["bbox_mm"]["max"][2] == pytest.approx(40)
 
 
 def test_a_deep_hole_is_cut_from_its_mouth_and_a_joint_round_its_middle() -> None:

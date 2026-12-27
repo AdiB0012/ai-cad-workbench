@@ -13,8 +13,8 @@ the body the feature lies on:
 
 - The box stands on the plate. It is turned about the vertical alone, to
   lie along the axis of a hole that lies on its side, or along a joint's
-  run, and the block is turned back with it, so that it is no larger on the
-  plate than it is.
+  run. The block itself is not: it lies on the plate the way the part does,
+  since a printer is not equally exact along X and along Y.
 - Its sides lie `side_mm` past the feature's faces, and its floor `under_mm`
   below them. On the side the feature opens to, or stands out to, it ends
   with them.
@@ -22,7 +22,8 @@ the body the feature lies on:
   length: from the mouth of a hole, and round the middle of a joint. Along
   that way its cross-section stays the same, so the rest would fit the same.
   Without a `most_mm` it stays whole, as a snap fit does: the arm bends over
-  all its length.
+  all its length. A pin always does, since the foot it stands on is at the
+  other end than its tip.
 - Where the part ends inside the box, the block ends with the part's own
   surface. So a wall thinner than `side_mm` is as thin in the block.
 - What the box holds of the body without a face of the feature, such as a
@@ -107,19 +108,23 @@ def cut_out(state: Replay, params: dict[str, Any]) -> dict[str, Body]:
     laid = moved(body, trsf)
     faces = _faces(laid, prefix, roles)
     opens = None if anchor is None else _vec(anchor.normal.Transformed(trsf))
-    run = _run(feature["type"], opens, faces, _faces(laid, prefix, None, ENDS))
-    turn = _level_turn(opens, run, faces)
+    run = _run(feature, opens, faces, _faces(laid, prefix, None, ENDS))
+    # A round thing that stands upright fits a box along X and Y as well as
+    # any, also with the flats of a nut or a shaft.
+    flats = [] if feature["type"] in (*DRILLED, "gear") else faces
+    turn = _level_turn(opens, run, flats)
+    about = gp_Trsf()
     if turn:
-        about = gp_Trsf()
         about.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), -turn)
         trsf = about.Multiplied(trsf)
         laid = moved(body, trsf)
         faces = _faces(laid, prefix, roles)
         opens = None if anchor is None else _vec(anchor.normal.Transformed(trsf))
-        run = _run(feature["type"], opens, faces, _faces(laid, prefix, None, ENDS))
+        run = _run(feature, opens, faces, _faces(laid, prefix, None, ENDS))
     point = None if anchor is None else _coords(anchor.point.Transformed(trsf))
     low, high = _limits(faces, opens, run, point, cut)
-    return {name: _kept(laid, prefix, roles, _open_ended(laid.shape, low, high), fid)}
+    block = _kept(laid, prefix, roles, _open_ended(laid.shape, low, high), fid)
+    return {name: moved(block, about.Inverted()) if turn else block}
 
 
 def _anchor(state: Replay, fid: str, point: str | None) -> Anchor | None:
@@ -165,10 +170,11 @@ class _Run:
     drilled: bool
 
 
-def _run(kind: str, opens: Vec | None, faces: list[TopoDS_Face],
+def _run(feature: dict[str, Any], opens: Vec | None, faces: list[TopoDS_Face],
          along: list[TopoDS_Face]) -> _Run | None:
-    """The run of a feature of type `kind` that opens to `opens`. `along`
-    are its faces without those that end a seam."""
+    """The run of `feature`, which opens to `opens`. `along` are its faces
+    without those that end a seam. A pin has none: it stays whole."""
+    kind = feature["type"]
     if kind == "gear":
         cylinders = [BRepAdaptor_Surface(face) for face in faces]
         axes = [_vec(c.Cylinder().Axis().Direction()) for c in cylinders
@@ -177,7 +183,7 @@ def _run(kind: str, opens: Vec | None, faces: list[TopoDS_Face],
     if opens is None:
         return None
     if kind in DRILLED:
-        return _Run(opens, True)
+        return None if feature.get("end") == "pin" else _Run(opens, True)
     if kind not in RUNNING:
         return None
     # The largest face beside the seam lies along it.

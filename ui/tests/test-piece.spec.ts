@@ -127,6 +127,17 @@ test('a joint has both sides on the plate, and the user can say which two go tog
   await what(page).selectOption({ label: 'Vent' });
   await expect(mate(page)).toHaveCount(0);
   await expect(form(page).locator('figure')).toHaveCount(1);
+  // The last file is not one of it, and not of what the form opens for next.
+  const saved = form(page).getByText(/^Saved exports\//);
+  await expect(saved).toHaveCount(0);
+  await button(page, 'Save the file').click();
+  await expect(saved).toContainText('test-piece-vent-');
+  await page.keyboard.press('Escape');
+  await panel(page).getByRole('button', { name: 'Lid', exact: true }).click();
+  await prints(page).getByRole('button', { name: 'Print a test piece…' }).click();
+  await expect(what(page, 'Lid')).toHaveValue('knob');
+  await expect(button(page, 'Save the file')).toBeEnabled();
+  await expect(saved).toHaveCount(0);
 });
 
 test('it says why there is no print time, and why there is no test piece', async ({ page }) => {
