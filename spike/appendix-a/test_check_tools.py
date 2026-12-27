@@ -142,8 +142,10 @@ def test_the_appendix_table_cannot_drift_from_the_json() -> None:
 
 def test_the_appendix_has_the_path_the_rules_name() -> None:
     assert APPENDIX.name == "appendix-a-tools.md"
-    for rule in ("CLAUDE.md", ".claude/rules/tools.md", ".claude/rules/specification.md"):
+    for rule in ("CLAUDE.md", ".claude/rules/tools.md"):
         assert "docs/appendix-a-tools.md" in (REPO / rule).read_text(encoding="utf-8")
+    # The rule for the documents covers them all, so a renamed appendix keeps it.
+    assert '"docs/**"' in (REPO / ".claude/rules/specification.md").read_text(encoding="utf-8")
 
 
 def test_the_table_check_compares_what_a_tool_does_and_cites() -> None:

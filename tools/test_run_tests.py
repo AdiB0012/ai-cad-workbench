@@ -4,7 +4,10 @@ layer fails a run. They read no repository and run no suite:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -281,6 +284,46 @@ class Files(unittest.TestCase):
                 self.assertEqual(run_tests.staged_from(), before, "a cache is not the worker's code")
                 (workers / "acw_geometry" / "server.py").write_text("two", encoding="utf-8")
                 self.assertNotEqual(run_tests.staged_from(), before)
+
+
+class Quiet(unittest.TestCase):
+    def run_it(self, *scripts: str) -> tuple[run_tests.Result, str]:
+        commands = tuple((sys.executable, "-c", script) for script in scripts)
+        suite = run_tests.Suite("unit", "some", "python", ROOT, commands)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = run_tests.run_suite(suite, dict(os.environ), quiet=True)
+        return result, out.getvalue()
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.logs = Path(folder.name) / "test-logs"
+        patch = mock.patch.object(run_tests, "LOGS", self.logs)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_what_a_suite_prints_goes_to_its_log(self) -> None:
+        result, shown = self.run_it("print('one')", "import sys; print('two', file=sys.stderr)")
+        self.assertEqual((result.status, shown), ("passed", ""))
+        self.assertEqual((self.logs / "some.log").read_text(encoding="utf-8").strip(), "one")
+        self.assertEqual((self.logs / "some-2.log").read_text(encoding="utf-8").strip(), "two")
+
+    def test_a_failed_suite_shows_the_end_of_its_log(self) -> None:
+        result, shown = self.run_it("import sys; [print('line', n) for n in range(100)]; sys.exit(3)")
+        self.assertEqual((result.status, result.note), ("failed", "exit 3"))
+        self.assertIn("line 99", shown)
+        self.assertNotIn("line 39\n", shown)
+
+
+class Cloud(unittest.TestCase):
+    def test_a_cloud_container_builds_without_debug_information(self) -> None:
+        env = run_tests.for_this_computer({"CLAUDE_CODE_REMOTE": "true", "CARGO_INCREMENTAL": "1"})
+        self.assertEqual(env["CARGO_PROFILE_TEST_DEBUG"], "0")
+        self.assertEqual(env["CARGO_INCREMENTAL"], "1", "what is set stays")
+
+    def test_any_other_computer_keeps_its_own(self) -> None:
+        self.assertEqual(run_tests.for_this_computer({"PATH": "x"}), {"PATH": "x"})
 
 
 if __name__ == "__main__":
