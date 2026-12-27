@@ -54,8 +54,8 @@ async fn claude_code_answers_on_the_plan() {
 /// Windows. What Claude Code adds to a request says nothing of the user's
 /// language: neither the one in its own settings and memory, nor the
 /// system's, nor the time zone. The email address of the sign-in and the
-/// path of the app's folder do reach the model, which `memory.md` tells the
-/// owner: when an update of Claude Code changes that, this test says so.
+/// path of the app's folder do reach the model, as the owner knows from
+/// ACW-224: when an update of Claude Code changes that, this test says so.
 #[tokio::test]
 #[ignore = "live: needs Claude Code on this computer"]
 async fn claude_code_tells_the_model_of_no_language() {

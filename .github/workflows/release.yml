@@ -113,8 +113,8 @@ jobs:
         with:
           pattern: installers-*
           path: installers
-      # NF-14: releases are signed. Until the signing keys exist (memory.md,
-      # "Waiting on the owner"), the installers are unsigned and the release
+      # NF-14: releases are signed. Until the signing keys exist (ACW-76),
+      # the installers are unsigned and the release
       # stays a draft that says so; the owner publishes it.
       - name: Draft release with the installers
         env:

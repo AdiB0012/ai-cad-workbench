@@ -1,7 +1,7 @@
 # The agent evaluation suite on one Claude model, by hand (spec section 10,
 # ACW-74; eval/README.md). A run spends API credits. Spec section 10 also
 # wants it nightly: that schedule waits for the owner's decision on its cost
-# (memory.md), so there is no `schedule` here.
+# (ACW-74), so there is no `schedule` here.
 name: Agent evaluation
 
 on:
