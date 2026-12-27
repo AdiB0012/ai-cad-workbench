@@ -176,8 +176,9 @@ export function replacedBy(stands: Stand[], parts: ReadonlySet<string>, changes:
 
 /** The bodies to draw: each stand with its loaded mesh. One whose mesh did not load is left out. */
 export function sceneBodies(stands: Stand[], loaded: LoadedBody[]): SceneBody[] {
+  const bodies = new Map(loaded.map((body) => [`${body.part}|${body.handle}`, body]));
   return stands.flatMap(({ key, part, handle, pose }) => {
-    const body = loaded.find((b) => b.part === part && b.handle === handle);
+    const body = bodies.get(`${part}|${handle}`);
     return body ? [{ key, pose, mesh: body.mesh, waiting: body.waiting, standard: body.standard }] : [];
   });
 }

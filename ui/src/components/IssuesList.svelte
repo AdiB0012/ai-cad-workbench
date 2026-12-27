@@ -41,6 +41,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep, openCalibrationOf, waitingDetail } from '../lib/fits';
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
+  import { Gradual } from '../lib/gradual.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { isReference } from '../lib/references';
@@ -69,6 +70,7 @@
       ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && isReference(one)),
     ),
   );
+  const list = new Gradual(() => checks.length);
 
   const showId = (part: string, result: CheckResult) => `checks.show.${part}.${result.check}`;
   /**
@@ -93,6 +95,7 @@
     const want = view.reveal;
     if (want === null || typeof want === 'string' || !('check' in want) || !root) return;
     untrack(() => (view.reveal = null));
+    list.all();
     void tick().then(async () => {
       if (want.check === 'orientation') {
         // The ways to lie show side by side for who asks to turn the part (F-506).
@@ -260,6 +263,7 @@
   async function openAccept(part: string, check: CheckName): Promise<void> {
     const [folder, revision] = [core.project?.folder ?? '', core.project?.revision];
     accepting = { part, check, folder, revision, reason: '', sending: false, answer: null };
+    list.all();
     await tick();
     // The palette opens it too, wherever the list stands.
     const row = rowOf(part, check);
@@ -434,7 +438,7 @@
     {#if refused}
       <div class="refused"><EditResultLine result={refused} /></div>
     {/if}
-    {#each checks as part (part.part)}
+    {#each checks.slice(0, list.drawn) as part (part.part)}
       {@const nothing = part.results.filter(foundNothing)}
       <section class="part" aria-label={partName(part.part)} data-part={part.part} data-state={part.state} tabindex="-1">
         <div class="head">

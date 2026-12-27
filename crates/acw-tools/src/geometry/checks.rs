@@ -10,10 +10,11 @@
 //! crash or a time limit is not kept, as a rebuild's is not: the next ask
 //! tries again.
 
+use std::sync::Arc;
+
 use acw_checks::{Check, Kept, Limits, NotChecked, PartChecks};
 use acw_core::ProjectState;
-use acw_core::rebuild::{lies, request_key, version};
-use serde_json::Value;
+use acw_core::rebuild::Build;
 
 use super::aside::Question;
 use super::{Gate, Request, Run};
@@ -119,7 +120,7 @@ impl Gate {
     ) -> Result<(PartChecked, Option<Question>), ToolError> {
         let request = self.wanted(state, part)?;
         let against = Self::limits_of(state, part)?;
-        let wanted = against.limits.concerning(&request, wanted);
+        let wanted = against.limits.concerning(&request.request, wanted);
         self.checks_of(part, &request, &against, &wanted, run)
     }
 
@@ -143,7 +144,7 @@ impl Gate {
     }
 
     /// The request of `part` in `state`, or why the part cannot be checked.
-    pub(super) fn wanted(&self, state: &ProjectState, part: &str) -> Result<Value, ToolError> {
+    pub(super) fn wanted(&self, state: &ProjectState, part: &str) -> Result<Arc<Build>, ToolError> {
         match Self::request(state, part, &state.params().evaluate()) {
             Request::Made(request) => Ok(request),
             Request::Absent => Err(ToolError::invalid(
@@ -188,7 +189,7 @@ impl Gate {
     fn checks_of(
         &mut self,
         part: &str,
-        request: &Value,
+        build: &Build,
         against: &Against,
         wanted: &[Check],
         run: Run,
@@ -199,8 +200,8 @@ impl Gate {
             limits,
             accepted,
         } = against;
-        let version = version(request);
-        let lies = lies(request);
+        let request = &build.request;
+        let (version, lies) = (build.version(), build.lies());
         let asked: Vec<Check> = Check::ALL
             .into_iter()
             .filter(|c| wanted.contains(c) && c.runs())
@@ -220,11 +221,11 @@ impl Gate {
             .into_iter()
             .filter(|&c| limits.unknown(c).is_none())
             .collect();
-        let key = |check: Check| Kept::key(&version, &lies, check, limits);
+        let key = |check: Check| Kept::key(version, &lies, check, limits);
         let mut checked = PartChecked {
             checks: PartChecks {
                 part: part.to_string(),
-                version: version.clone(),
+                version: version.to_owned(),
                 target: name.clone(),
                 results: Vec::new(),
                 not_checked,
@@ -235,8 +236,8 @@ impl Gate {
             failed: None,
         };
         let rebuilt = match run {
-            Run::Kept => self.kept(&request_key(request)),
-            Run::Rebuild | Run::All => Some(self.rebuild(request)),
+            Run::Kept => self.kept(build.key()),
+            Run::Rebuild | Run::All => Some(self.rebuild(build)),
         };
         // A part that cannot lie on its face is checked no other way
         // (F-106): the user lays it down again.
@@ -302,7 +303,7 @@ impl Gate {
                 Some(Err(_)) | None => missing.push(check),
             }
         }
-        let mut question = Question::checks(part, request, limits, &missing);
+        let mut question = Question::checks(part, build, limits, &missing);
         if run == Run::All {
             if let Some(asked) = question.take() {
                 let answer = self.geometry.check(asked.call());
@@ -320,7 +321,7 @@ impl Gate {
         }
         let order = |check: Check| Check::ALL.iter().position(|&c| c == check);
         checked.checks.results.sort_by_key(|r| order(r.check));
-        checked.accepted = accepted.covered(&checked.checks.results, &version, &lies);
+        checked.accepted = accepted.covered(&checked.checks.results, version, &lies);
         checked.waiting.sort_by_key(|&c| order(c));
         Ok((checked, question))
     }
@@ -333,7 +334,7 @@ impl Gate {
         &mut self,
         state: &ProjectState,
         part: &str,
-        request: &Value,
+        request: &Build,
     ) -> bool {
         let Ok(against) = Self::limits_of(state, part) else {
             return false;
@@ -352,13 +353,12 @@ impl Gate {
     /// part's target asks for a new look, so it calls this (F-805).
     pub fn retry_checks(&mut self, state: &ProjectState, part: &str) {
         if let Request::Made(request) = Self::request(state, part, &state.params().evaluate()) {
-            let version = version(&request);
+            let version = request.version();
             self.checks
-                .forget_failures(&version, |failed| !failed.lasting);
-            self.ways
-                .forget_failures(&version, |failed| !failed.lasting);
+                .forget_failures(version, |failed| !failed.lasting);
+            self.ways.forget_failures(version, |failed| !failed.lasting);
             self.files
-                .forget_failures(&version, |failed| !failed.lasting);
+                .forget_failures(version, |failed| !failed.lasting);
         }
     }
 
@@ -386,7 +386,7 @@ impl Gate {
         // it did not run.
         let wanted = match &input.checks {
             Some(asked) => asked.clone(),
-            None => against.limits.concerning(&request, &Check::ALL),
+            None => against.limits.concerning(&request.request, &Check::ALL),
         };
         let (checked, _) = self.checks_of(part, &request, &against, &wanted, Run::All)?;
         if let Some(err) = checked.failed {

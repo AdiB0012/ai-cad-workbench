@@ -169,11 +169,15 @@ fn is_import(feature: &Value) -> bool {
 
 /// Every feature of the project, with its part, a suppressed one included.
 fn features(model: &ProjectState) -> impl Iterator<Item = (&str, &Value)> {
-    model.part_ids().flat_map(|part| {
-        let list = model.part(part).and_then(|graph| graph.get("features"));
-        let list = list.and_then(Value::as_array);
-        list.into_iter().flatten().map(move |f| (part, f))
-    })
+    model
+        .part_ids()
+        .flat_map(|part| features_of(model, part).map(move |f| (part, f)))
+}
+
+/// Every feature of `part`, a suppressed one included.
+fn features_of<'m>(model: &'m ProjectState, part: &str) -> impl Iterator<Item = &'m Value> {
+    let list = model.part(part).and_then(|graph| graph.get("features"));
+    list.and_then(Value::as_array).into_iter().flatten()
 }
 
 /// The file an import names.
@@ -210,10 +214,7 @@ pub(crate) fn without_unused(mut change: ChangeSet, model: &ProjectState) -> Cha
 /// The files the imports of `part` name, a suppressed one's too. Each once,
 /// by name.
 pub fn imported<'m>(model: &'m ProjectState, part: &str) -> Vec<&'m str> {
-    let files: BTreeSet<&str> = features(model)
-        .filter(|(of, _)| *of == part)
-        .filter_map(|(_, feature)| file_of(feature))
-        .collect();
+    let files: BTreeSet<&str> = features_of(model, part).filter_map(file_of).collect();
     files.into_iter().collect()
 }
 
@@ -221,11 +222,9 @@ pub fn imported<'m>(model: &'m ProjectState, part: &str) -> Vec<&'m str> {
 /// such as a motor to design around. Nothing of it is printed, so no list of
 /// what to print, to weigh or to plan names it.
 pub fn is_reference(model: &ProjectState, part: &str) -> bool {
-    let mut built = features(model)
-        .filter(|(of, feature)| {
-            *of == part && feature.get("suppressed") != Some(&Value::Bool(true))
-        })
-        .map(|(_, feature)| is_import(feature))
+    let mut built = features_of(model, part)
+        .filter(|feature| feature.get("suppressed") != Some(&Value::Bool(true)))
+        .map(is_import)
         .peekable();
     built.peek().is_some() && built.all(|import| import)
 }

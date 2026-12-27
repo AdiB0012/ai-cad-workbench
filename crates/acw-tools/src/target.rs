@@ -23,8 +23,8 @@
 //! change only with the same library. The change holds every value it
 //! pinned: undo, the journal and other machines never ask the library.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
@@ -126,13 +126,32 @@ pub fn made_for(model: &ProjectState, part: &str) -> Option<(String, Result<Targ
 
 /// The target `targets.lock` holds under `name`.
 pub fn pinned(model: &ProjectState, name: &str) -> Result<Target, Error> {
-    match model.target(name) {
-        Some(value) => Target::read(name, value),
+    match model.target_held(name) {
+        Some(value) => read(name, value),
         None => Err(Error::Target {
             target: name.to_string(),
             message: "is not in targets.lock".into(),
         }),
     }
+}
+
+/// So many targets are kept as they were read: a project has one or two.
+const KEPT: usize = 8;
+/// The targets read last, each beside the values it was read from.
+static READ: Mutex<VecDeque<(Arc<Value>, Target)>> = Mutex::new(VecDeque::new());
+
+/// Reads a target, once for as long as the model holds its values: every
+/// command asks several times for that of each part (NF-03).
+fn read(name: &str, value: &Arc<Value>) -> Result<Target, Error> {
+    let kept = || READ.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, target)) = kept().iter().find(|(from, _)| Arc::ptr_eq(from, value)) {
+        return Ok(target.clone());
+    }
+    let target = Target::read(name, value)?;
+    let mut kept = kept();
+    kept.truncate(KEPT - 1);
+    kept.push_front((Arc::clone(value), target.clone()));
+    Ok(target)
 }
 
 /// Whether the target `targets.lock` holds under `name` pins a printer
@@ -437,5 +456,40 @@ pub(crate) fn refused(err: Error) -> ToolError {
     match err {
         Error::Choice { field, message } => ToolError::invalid(field, message),
         other => ToolError::invalid("printer", other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use acw_print::Catalog;
+
+    use super::*;
+
+    /// NF-03: what was read of a target stands while the model holds its
+    /// values, and no longer.
+    #[test]
+    fn a_target_is_read_again_when_its_values_change() {
+        let catalog = Catalog::builtin().unwrap();
+        let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+        let target = catalog.resolve(&selection).unwrap();
+        let mut value = serde_json::to_value(&target).unwrap();
+        let mut model = ProjectState::new();
+        let set = |value: &Value| ChangeSet::default().set_target("printer", value.clone());
+        model.apply(&set(&value)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(pinned(&model, "printer").unwrap(), target);
+        }
+        let before = model.clone();
+        value["fit_table"]["hole_shrink_mm"] = json!(0.31);
+        model.apply(&set(&value)).unwrap();
+        let now = pinned(&model, "printer").unwrap();
+        assert_eq!(now.fit_table.hole_shrink_mm, 0.31);
+        assert_eq!(pinned(&before, "printer").unwrap(), target);
+        // One that cannot be read says so each time.
+        value["fit_table"] = json!("gone");
+        model.apply(&set(&value)).unwrap();
+        for _ in 0..2 {
+            assert!(pinned(&model, "printer").is_err());
+        }
     }
 }

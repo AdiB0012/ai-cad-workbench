@@ -204,7 +204,7 @@ fn report(path: &mut CommandPath, record: u64, fits: Value) -> Envelope {
     )
 }
 
-fn build(path: &CommandPath, part: &str) -> Build {
+fn build(path: &CommandPath, part: &str) -> Arc<Build> {
     let model = state(path);
     part_build(model, part, &model.params().evaluate())
         .unwrap()

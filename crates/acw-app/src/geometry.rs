@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use acw_core::Resolution;
 use acw_core::rebuild::lies;
 use acw_store::{files, layout, references};
-use acw_tools::geometry::{Aside, FileLabel, Method, Question};
+use acw_tools::geometry::{Aside, FileLabel, GoOn, Method, Question};
 use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
 use acw_tools::{ErrorCode, Geometry, ToolError, resolution};
@@ -32,6 +32,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+use crate::pool::{self, Helper};
 use crate::problems::{Problems, checks_log, worker_log};
 use crate::turn::Halt;
 use crate::workbench::MakeGeometry;
@@ -287,7 +288,7 @@ pub fn start<R: tauri::Runtime>(
     if let Some(folder) = &app_cache {
         spec = with_app_cache(spec, folder);
     }
-    let (supervisor, make) = session(spec, halt);
+    let (supervisor, make) = session(spec, pool::size(), halt);
     supervisor.on_failure(move |err, said| problems.worker_failed(err, said));
     let exporter = Exporter::new(Arc::clone(&supervisor), app_cache.as_deref());
     Ok(Started {
@@ -297,34 +298,49 @@ pub fn start<R: tauri::Runtime>(
     })
 }
 
+/// The worker [`CHECKS`] beside the one that `first` runs. It gives way, so
+/// no part's rebuild waits for a processor core that a check has.
+fn checks_spec(first: &WorkerSpec) -> WorkerSpec {
+    WorkerSpec {
+        name: CHECKS.into(),
+        call_limit: first.call_limit.max(CHECKS_LIMIT),
+        log_file: first.log_file.as_deref().map(checks_log),
+        gives_way: true,
+        ..first.clone()
+    }
+}
+
 /// The supervisor of the worker `spec` runs, and what makes each project's
 /// geometry with it. `halt` is connected to the supervisor, and each
 /// project's geometry watches it too, so a stopped AI turn ends the
 /// worker's running call (F-209, F-309). A second worker of the same
 /// program, [`CHECKS`], runs the print checks after a commit; it starts
 /// with the first of them. No turn waits for it, so `halt` leaves it alone.
+/// `workers` of the same program rebuild parts side by side (AD-12): the
+/// first, and its helpers ([`pool`]).
 /// [`start`] uses this for the app's session; a test can give its own
 /// worker the same wiring.
-pub fn session(spec: WorkerSpec, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) {
+pub fn session(spec: WorkerSpec, workers: usize, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) {
     let runtime = tauri::async_runtime::handle().inner().clone();
-    let mut checks = spec.clone();
-    checks.name = CHECKS.into();
-    checks.call_limit = checks.call_limit.max(CHECKS_LIMIT);
-    checks.log_file = spec.log_file.as_deref().map(checks_log);
+    let checks = checks_spec(&spec);
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
-        Arc::new(Supervisor::new([spec, checks]))
+        let helpers = pool::specs(&spec, workers);
+        Arc::new(Supervisor::new(helpers.into_iter().chain([spec, checks])))
     };
     let cancel = Arc::clone(&supervisor);
     halt.connect(move || {
-        // The only error is an unknown worker, and this one is known.
-        let _ = cancel.cancel(WORKER);
+        for worker in pool::helpers(workers).chain([WORKER.to_owned()]) {
+            // The only error is an unknown worker, and these are known.
+            let _ = cancel.cancel(&worker);
+        }
     });
     let worker = Arc::clone(&supervisor);
     let make: MakeGeometry = Arc::new(move |root: &Path| {
         Box::new(
             WorkerGeometry::new(Arc::clone(&worker), runtime.clone())
+                .with_helpers(workers)
                 .with_halt(halt.clone())
                 .with_checks_aside()
                 .with_meshes(&layout::mesh_dir(root))
@@ -533,6 +549,8 @@ pub struct WorkerGeometry {
     /// While a stopped AI turn's call unwinds, calls fail at once instead of
     /// starting the worker again (F-209).
     halt: Option<Halt>,
+    /// The workers that rebuild parts beside the first one (AD-12).
+    helpers: Vec<Helper>,
     /// The supervisor has the second worker, which answers beside the model
     /// (NF-05).
     aside: bool,
@@ -637,8 +655,17 @@ impl WorkerGeometry {
             meshes: None,
             project: None,
             halt: None,
+            helpers: Vec::new(),
             aside: false,
         }
+    }
+
+    /// `workers` rebuild parts side by side (AD-12). The supervisor must
+    /// know the helpers of the first one: [`pool::specs`].
+    #[must_use]
+    pub fn with_helpers(mut self, workers: usize) -> Self {
+        self.helpers = pool::helpers(workers).map(Helper::new).collect();
+        self
     }
 
     /// The print checks after a commit go to the worker [`CHECKS`], which
@@ -687,9 +714,19 @@ impl WorkerGeometry {
         request: Value,
         tries: Tries,
     ) -> Result<Value, WorkerError> {
+        self.call_worker(WORKER, method, request, tries)
+    }
+
+    fn call_worker(
+        &self,
+        worker: &str,
+        method: &str,
+        request: Value,
+        tries: Tries,
+    ) -> Result<Value, WorkerError> {
         if self.halt.as_ref().is_some_and(Halt::held) {
             return Err(WorkerError::Cancelled {
-                worker: WORKER.into(),
+                worker: worker.into(),
                 method: method.into(),
             });
         }
@@ -699,11 +736,11 @@ impl WorkerGeometry {
         self.runtime.block_on(async move {
             let call = async {
                 match tries {
-                    Tries::One => supervisor.call(WORKER, method, request).await,
-                    Tries::Two => supervisor.call_with_retry(WORKER, method, request).await,
+                    Tries::One => supervisor.call(worker, method, request).await,
+                    Tries::Two => supervisor.call_with_retry(worker, method, request).await,
                     Tries::TwoWithin(limit) => {
                         supervisor
-                            .retry_with_limit(WORKER, method, request, limit)
+                            .retry_with_limit(worker, method, request, limit)
                             .await
                     }
                 }
@@ -722,7 +759,7 @@ impl WorkerGeometry {
                 out = &mut call => out,
                 () = halt.until_held() => {
                     // The only error is an unknown worker, and this one is known.
-                    let _ = supervisor.cancel(WORKER);
+                    let _ = supervisor.cancel(worker);
                     call.await
                 }
             }
@@ -731,19 +768,26 @@ impl WorkerGeometry {
 }
 
 impl Geometry for WorkerGeometry {
-    /// A call that crashed or ran out of time is tried once more on a fresh
-    /// worker. A second crash is found at its feature (see [`crashed_at`]).
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
-        let with_meshes = with_meshes(request, self.meshes.as_deref());
-        match self.call_method(REBUILD, with_meshes, Tries::Two) {
-            Ok(result) => Ok(result),
-            Err(err @ (WorkerError::Crashed { .. } | WorkerError::Protocol { .. })) => {
-                Err(crashed_at(request, &err, |prefix| {
-                    self.call_method(REBUILD, prefix, Tries::One)
-                }))
-            }
-            Err(err) => Err(tool_error(&err)),
-        }
+        self.rebuild_alone(request, Tries::Two)
+    }
+
+    fn rebuild_parts(
+        &mut self,
+        requests: &[&Value],
+        go_on: GoOn<'_>,
+    ) -> Vec<Option<Result<Value, ToolError>>> {
+        pool::rebuild(
+            (&self.supervisor, &self.runtime),
+            &self.helpers,
+            requests,
+            go_on,
+            |worker, request| {
+                let request = with_meshes(request, self.meshes.as_deref());
+                self.call_worker(worker, REBUILD, request, Tries::One)
+            },
+            |request| self.rebuild_alone(request, Tries::One),
+        )
     }
 
     /// A query writes no mesh. A crash is tried once more on a fresh
@@ -871,6 +915,22 @@ fn folder_of(project: Option<&Path>) -> Result<&Path, ToolError> {
 }
 
 impl WorkerGeometry {
+    /// Rebuilds a part on the first worker, as often as `tries` says while it
+    /// crashes or runs out of time, each on a fresh one. The last crash is
+    /// found at its feature (see [`crashed_at`]).
+    fn rebuild_alone(&self, request: &Value, tries: Tries) -> Result<Value, ToolError> {
+        let with_meshes = with_meshes(request, self.meshes.as_deref());
+        match self.call_method(REBUILD, with_meshes, tries) {
+            Ok(result) => Ok(result),
+            Err(err @ (WorkerError::Crashed { .. } | WorkerError::Protocol { .. })) => {
+                Err(crashed_at(request, &err, |prefix| {
+                    self.call_method(REBUILD, prefix, Tries::One)
+                }))
+            }
+            Err(err) => Err(tool_error(&err)),
+        }
+    }
+
     /// Has the worker write the part of `request` as `extension` to the
     /// project's `.cache/export/`, and copies the file to `exports/` as
     /// `<name>-<version>.<extension>`, as `label` gives both. With `print`,
@@ -1148,6 +1208,8 @@ pub fn run_check(package_info: &tauri::PackageInfo) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -1566,5 +1628,203 @@ mod tests {
         assert_eq!(err.feature.as_deref(), Some("boom"));
         // The worker is fit for the next rebuild.
         assert!(geometry.rebuild_part(&part(&["outline"])).is_ok());
+    }
+
+    /// As [`fake_geometry`], with `workers` that rebuild side by side.
+    fn fake_pool(workers: usize) -> (Arc<Supervisor>, WorkerGeometry, Halt) {
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let mut spec = fake_worker("loads");
+        spec.backoff_first = Duration::from_millis(10);
+        let supervisor = {
+            let _entered = runtime.enter();
+            let helpers = pool::specs(&spec, workers);
+            Arc::new(Supervisor::new(helpers.into_iter().chain([spec])))
+        };
+        let halt = Halt::default();
+        let geometry = WorkerGeometry::new(Arc::clone(&supervisor), runtime)
+            .with_helpers(workers)
+            .with_halt(halt.clone());
+        (supervisor, geometry, halt)
+    }
+
+    /// `count` parts that take `ms` each, and the folder that shows who
+    /// rebuilt them.
+    fn slow_parts(count: usize, ms: u64, seen: &Path) -> Vec<Value> {
+        let one = |n: usize| {
+            json!({ "part": format!("part_{n}"), "features": [{ "id": "plate" }],
+                    "sleep_ms": ms, "seen": seen.to_str().unwrap() })
+        };
+        (0..count).map(one).collect()
+    }
+
+    /// The processes that rebuilt something, and the parts they rebuilt.
+    fn seen(folder: &Path) -> (std::collections::BTreeSet<String>, Vec<String>) {
+        let names = std::fs::read_dir(folder).unwrap().map(|file| {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            let (process, part) = name.split_once('-').unwrap();
+            (process.to_owned(), part.to_owned())
+        });
+        let (processes, mut parts): (_, Vec<String>) = names.unzip();
+        parts.sort();
+        (processes, parts)
+    }
+
+    type Answers = Vec<Option<Result<Value, ToolError>>>;
+
+    fn all(geometry: &mut WorkerGeometry, parts: &[Value]) -> Answers {
+        geometry.rebuild_parts(&parts.iter().collect::<Vec<_>>(), &|_, _| true)
+    }
+
+    /// AD-12, NF-09: a part that fails, one that kills every worker, and one
+    /// that only the first worker with it dies at or runs out of memory at,
+    /// come to the same with one worker and with four, in the order they were
+    /// asked for.
+    #[test]
+    fn four_workers_give_what_one_gives() {
+        let answers = |workers: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let seen_in = dir.path().join("seen");
+            std::fs::create_dir(&seen_in).unwrap();
+            let mut parts = slow_parts(24, 40, &seen_in);
+            parts[5]["features"] = json!([{ "id": "plate" }, { "id": "bad" }]);
+            parts[11]["features"] = json!([{ "id": "plate" }, { "id": "boom" }, { "id": "rib" }]);
+            for (at, how) in [(2, "once"), (8, "short"), (17, "once"), (19, "short")] {
+                let file = dir.path().join(format!("{how}-{at}"));
+                parts[at][how] = Value::from(file.to_str().unwrap());
+            }
+            let (_supervisor, mut geometry, _) = fake_pool(workers);
+            let answers = all(&mut geometry, &parts);
+            (answers, seen(&seen_in))
+        };
+        let (one, (alone, parts)) = answers(1);
+        let (four, (together, _)) = answers(4);
+        assert_eq!(one, four);
+        // One that fails is not tried again, one whose worker had trouble is.
+        let tries = |part: &str| parts.iter().filter(|seen| *seen == part).count();
+        assert_eq!(["part_1", "part_2", "part_5"].map(tries), [1, 2, 1]);
+        // A worker that dies comes back as another process.
+        assert!(alone.len() > 1 && together.len() > alone.len());
+        for (at, answer) in four.into_iter().enumerate() {
+            match (at, answer.unwrap()) {
+                (5, Err(err)) => assert_eq!(err.feature.as_deref(), Some("bad")),
+                (11, Err(err)) => assert_eq!(err.feature.as_deref(), Some("boom")),
+                (at, Ok(built)) => assert_eq!(built["part"], format!("part_{at}")),
+                (at, Err(err)) => panic!("part {at}: {err:?}"),
+            }
+        }
+    }
+
+    /// AD-12: a helper costs memory and the start of a kernel, so a few
+    /// quick parts do without. Many parts, or slow ones, do not.
+    #[test]
+    fn helpers_start_only_for_many_or_slow_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let starts = |supervisor: &Supervisor| {
+            ["geometry", "geometry-2", "geometry-3"]
+                .map(|worker| supervisor.status(worker).unwrap().starts)
+        };
+        let (supervisor, mut geometry, _) = fake_pool(3);
+        all(&mut geometry, &slow_parts(4, 20, dir.path()));
+        assert_eq!(starts(&supervisor), [1, 0, 0]);
+        let began = Instant::now();
+        all(&mut geometry, &slow_parts(30, 50, dir.path()));
+        assert_eq!(starts(&supervisor), [1, 1, 1]);
+        assert!(
+            began.elapsed() < Duration::from_millis(30 * 50),
+            "{began:?}"
+        );
+        assert_eq!(seen(dir.path()).0.len(), 3);
+        // Two slow ones, on helpers that do not run yet.
+        let (supervisor, mut geometry, _) = fake_pool(3);
+        all(&mut geometry, &slow_parts(3, 800, dir.path()));
+        assert_eq!(starts(&supervisor), [1, 1, 1]);
+        // One part alone has nobody beside it.
+        let (supervisor, mut geometry, _) = fake_pool(3);
+        all(&mut geometry, &slow_parts(1, 1200, dir.path()));
+        assert_eq!(starts(&supervisor), [1, 0, 0]);
+    }
+
+    /// F-104: once a part refuses the change, no other is begun, and every
+    /// part before it has its answer.
+    #[test]
+    fn no_part_is_begun_after_the_one_that_ends_it() {
+        for workers in [1, 4] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut parts = slow_parts(40, 30, dir.path());
+            parts[12]["features"] = json!([{ "id": "bad" }]);
+            let (_supervisor, mut geometry, _) = fake_pool(workers);
+            let requests: Vec<&Value> = parts.iter().collect();
+            // How many had begun when the answer that ends it came: under load
+            // the others may be far ahead of it.
+            let ended = AtomicUsize::new(0);
+            let answers = geometry.rebuild_parts(&requests, &|_, err| {
+                if err.is_some() {
+                    ended.store(seen(dir.path()).1.len(), Ordering::Release);
+                }
+                err.is_none()
+            });
+            assert!(answers[..12].iter().all(|a| matches!(a, Some(Ok(_)))));
+            assert!(matches!(&answers[12], Some(Err(_))));
+            let begun = answers.iter().flatten().count();
+            // Each other worker may have had its next part in hand.
+            let ended = ended.into_inner();
+            assert!(begun <= ended + workers, "{begun}, {ended} with {workers}");
+            assert_eq!(seen(dir.path()).1.len(), begun);
+        }
+    }
+
+    /// F-209: a stop ends the calls of all workers, and starts no other.
+    #[test]
+    fn a_stop_ends_the_rebuilds_of_every_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_supervisor, mut geometry, halt) = fake_pool(3);
+        // The helpers are up.
+        all(&mut geometry, &slow_parts(20, 60, dir.path()));
+        let began = Instant::now();
+        let stop = std::thread::spawn({
+            let halt = halt.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                halt.hold();
+            }
+        });
+        let answers = all(&mut geometry, &slow_parts(9, 20_000, dir.path()));
+        stop.join().unwrap();
+        assert!(began.elapsed() < Duration::from_secs(10));
+        for answer in answers.into_iter().flatten() {
+            assert_eq!(answer.unwrap_err().code, ErrorCode::LimitExceeded);
+        }
+    }
+
+    #[test]
+    fn a_helper_has_a_log_of_its_own_and_ends_when_it_rests() {
+        let spec = worker_spec(
+            PathBuf::from("py"),
+            Some(PathBuf::from("logs/geometry.log")),
+        );
+        let helpers = pool::specs(&spec, 3);
+        let of = |spec: &WorkerSpec| (spec.name.clone(), spec.log_file.clone().unwrap());
+        assert_eq!(
+            helpers.iter().map(of).collect::<Vec<_>>(),
+            [2, 3].map(|n| (
+                format!("geometry-{n}"),
+                PathBuf::from(format!("logs/geometry-{n}.log"))
+            ))
+        );
+        assert!(helpers.iter().all(|spec| spec.rest_after.is_some()));
+        assert_eq!(spec.rest_after, None, "the first worker stays warm");
+        assert!(pool::specs(&spec, 1).is_empty());
+        assert!((1..=pool::MOST).contains(&pool::size()));
+    }
+
+    /// NF-03: a check beside a rebuild must not slow it down.
+    #[test]
+    fn only_the_worker_of_the_checks_gives_way() {
+        let spec = worker_spec(PathBuf::from("py"), None);
+        let checks = checks_spec(&spec);
+        assert_eq!(checks.name, CHECKS);
+        assert!(checks.gives_way);
+        assert!(!spec.gives_way);
+        assert!(pool::specs(&spec, 4).iter().all(|spec| !spec.gives_way));
     }
 }

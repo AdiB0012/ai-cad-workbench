@@ -3,7 +3,7 @@ import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicMaterial, R
 import { describe, expect, it } from 'vitest';
 import { boxMesh } from '../core/mock-mesh';
 import { Cover, type Vec3 } from './cover';
-import { parseMesh, type ParsedMesh } from './mesh';
+import { faceOf, parseMesh, type ParsedMesh } from './mesh';
 
 /** A mesh as the geometry worker wrote it. */
 function fixture(name: string): ParsedMesh {
@@ -57,7 +57,45 @@ describe('Cover', () => {
     expect(cover.crosses([20, 5, 110], [20, 5, 0], 1)).toBe(false);
   });
 
+  it('finds the first face a click meets as Three.js does, from every side of a real mesh (F-110)', () => {
+    for (const mesh of [fixture('rounded-plate'), fixture('plate-with-hole')]) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(mesh.positions, 3));
+      geometry.setIndex(new BufferAttribute(mesh.triangles, 1));
+      const body = new Mesh(geometry, new MeshBasicMaterial());
+      const cover = new Cover(mesh);
+      let met = 0;
+      for (let i = 0; i < 400; i += 1) {
+        const [turn, height] = [i * 2.4, 1 - (2 * i + 1) / 400];
+        const round = Math.sqrt(1 - height * height);
+        const from = new Vector3(150 * round * Math.cos(turn), 150 * round * Math.sin(turn), 150 * height);
+        // Off the edges of the plate, where the last digits decide.
+        const way = new Vector3((i % 7) * 11 - 32.83, (i % 5) * 9 - 17.71, (i % 4) * 2.1 - 0.15).sub(from).normalize();
+        const hit = new Raycaster(from, way).intersectObject(body)[0];
+        const found = cover.first(from.toArray(), way.toArray(), Infinity);
+        expect(found?.share, `way ${i}`).toEqual(hit && expect.closeTo(hit.distance, 3));
+        // On an edge between two triangles either may be the first.
+        if (hit && found) expect(faceOf(mesh.faceStart, found.triangle)).toBe(faceOf(mesh.faceStart, hit.faceIndex!));
+        met += hit ? 1 : 0;
+      }
+      expect(met).toBeGreaterThan(50);
+      expect(met).toBeLessThan(400);
+    }
+  });
+
+  it('gives no face from behind, past the reach or cut off as the first', () => {
+    const cover = new Cover(parseMesh(boxMesh([0, 0, 0], [10, 10, 10])));
+    const down: Vec3 = [0, 0, -1];
+    expect(cover.first([5, 5, 110], down, Infinity)?.share).toBeCloseTo(100);
+    expect(cover.first([5, 5, 110], down, 99)).toBeNull();
+    // From inside, the bottom shows its back.
+    expect(cover.first([5, 5, 5], down, Infinity)).toBeNull();
+    expect(cover.first([5, 5, 110], down, Infinity, (share) => share < 105)).toBeNull();
+  });
+
   it('holds a mesh without a triangle', () => {
-    expect(new Cover({ positions: new Float32Array(), triangles: new Uint32Array() }).crosses([0, 0, 1], [0, 0, 0], 1)).toBe(false);
+    const empty = new Cover({ positions: new Float32Array(), triangles: new Uint32Array() });
+    expect(empty.crosses([0, 0, 1], [0, 0, 0], 1)).toBe(false);
+    expect(empty.first([0, 0, 1], [0, 0, -1], 1)).toBeNull();
   });
 });

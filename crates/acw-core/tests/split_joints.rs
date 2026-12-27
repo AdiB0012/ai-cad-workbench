@@ -6,6 +6,8 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
 use acw_core::fits::FitSize;
 use acw_core::rebuild::{Build, part_build, part_request, part_version};
 use acw_core::{ChangeSet, Error, Intent, ProjectState};
@@ -84,12 +86,12 @@ fn state(graph: Value, table: Option<&FitTable>) -> ProjectState {
     state
 }
 
-fn build(state: &ProjectState) -> Build {
+fn build(state: &ProjectState) -> Arc<Build> {
     let values = state.params().evaluate();
     part_build(state, "plate", &values).unwrap().unwrap()
 }
 
-fn built(patch: Value) -> Build {
+fn built(patch: Value) -> Arc<Build> {
     build(&state(graph(joint(patch)), Some(&table())))
 }
 

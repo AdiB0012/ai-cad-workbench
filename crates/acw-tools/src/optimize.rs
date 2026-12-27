@@ -1171,6 +1171,8 @@ pub(crate) fn optimize(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::recovery::{Bench, Size};
 
@@ -1215,7 +1217,7 @@ mod tests {
                 .extend(text(&call.input, "face").map(str::to_string));
             self.answer(state.clone())
         }
-        fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Value>, ToolError> {
+        fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Arc<Value>>, ToolError> {
             self.answer(None)
         }
         fn query(&mut self, _: &ProjectState, _: &str, asked: Value) -> Result<Value, ToolError> {

@@ -5,6 +5,8 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
 use acw_core::component::Spec;
 use acw_core::rebuild::{Build, part_build, part_request, version};
 use acw_core::{ChangeSet, Error, Intent, ProjectState};
@@ -97,7 +99,7 @@ fn state(specs: &[Spec], features: Vec<Value>) -> ProjectState {
     state
 }
 
-fn built(state: &ProjectState) -> Build {
+fn built(state: &ProjectState) -> Arc<Build> {
     part_build(state, "mount", &state.params().evaluate())
         .unwrap()
         .unwrap()

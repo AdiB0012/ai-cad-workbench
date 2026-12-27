@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use acw_print::PrinterProfile;
@@ -56,6 +56,7 @@ use crate::refusal::Refusal;
 use crate::resolution::ResolutionView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
+use crate::shared::Shared;
 use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView, Subject};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
@@ -76,7 +77,7 @@ use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
-use acw_tools::geometry::{Aside, PlateNow, Question, TestPiece};
+use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
@@ -97,10 +98,10 @@ pub struct Slices {
     /// The open project, or `None` while none is open.
     pub project: Option<ProjectInfo>,
     pub parts: Vec<PartView>,
-    pub parameters: Vec<ParameterView>,
+    pub parameters: Shared<Vec<ParameterView>>,
     /// The screws, nuts, inserts, bearings, shafts and components of the
     /// whole project, each kind once with how many there are (F-401, F-407).
-    pub bought: Vec<Bought>,
+    pub bought: Shared<Vec<Bought>>,
     /// The project's planes, axes and points, by name (F-117).
     pub skeleton: Vec<ElementView>,
     /// What parts share where they meet, by name (F-118).
@@ -245,7 +246,7 @@ pub struct PartView {
     /// The part's short names for faces, such as `top`, and the face name
     /// each stands for (Appendix B, 5.1, rule 5).
     pub aliases: BTreeMap<String, String>,
-    pub features: Vec<FeatureView>,
+    pub features: Shared<Vec<FeatureView>>,
     /// The part's print records, newest first, each marked outdated once
     /// the part has changed since (F-903, AD-14).
     pub prints: Vec<PrintView>,
@@ -363,7 +364,7 @@ pub struct PartMesh {
     pub state: MeshState,
     /// Each body that has a mesh, by body name, then each feature that
     /// places standard parts and has one (F-401).
-    pub bodies: Vec<BodyMesh>,
+    pub bodies: Shared<Vec<BodyMesh>>,
     /// Why the part failed, or why a body has no mesh.
     pub error: Option<String>,
 }
@@ -394,7 +395,7 @@ pub struct BodyMesh {
 }
 
 impl PartMesh {
-    fn building(part: String, bodies: Vec<BodyMesh>) -> Self {
+    fn building(part: String, bodies: Shared<Vec<BodyMesh>>) -> Self {
         Self {
             part,
             state: MeshState::Building,
@@ -407,7 +408,7 @@ impl PartMesh {
         Self {
             part,
             state: MeshState::Failed,
-            bodies: Vec::new(),
+            bodies: Shared::default(),
             error: Some(why),
         }
     }
@@ -432,7 +433,7 @@ impl PartMesh {
         Self {
             part,
             state: MeshState::Ready,
-            bodies,
+            bodies: bodies.into(),
             error: (!errors.is_empty()).then(|| errors.join("; ")),
         }
     }
@@ -485,6 +486,8 @@ impl BodyMesh {
 #[derive(Debug, Clone)]
 struct Viewed {
     key: Option<String>,
+    /// The rebuild it shows, as the gate keeps it.
+    of: Option<Arc<Value>>,
     mesh: PartMesh,
     /// What the rebuild it shows measured, once known.
     measured: Option<Measured>,
@@ -590,6 +593,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
     match shown {
         Shown::Refused(err) => Viewed {
             key: None,
+            of: None,
             mesh: PartMesh::failed(part, err.message.clone()),
             measured: None,
             lying: None,
@@ -600,19 +604,25 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             key,
             outcome: Some(outcome),
         } => match outcome {
-            Ok(result) => Viewed {
-                key: Some(key),
-                measured: Measured::of(&result),
-                lying: Lying::of(&result).ok(),
-                built: result
-                    .get("bodies")
-                    .and_then(Value::as_object)
-                    .is_some_and(|bodies| !bodies.is_empty()),
-                mesh: PartMesh::built(part, &result),
-                broken: false,
+            // Read once, however often it is shown.
+            Ok(result) => match was {
+                Some(was) if was.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, &result)) => was,
+                _ => Viewed {
+                    key: Some(key),
+                    measured: Measured::of(&result),
+                    lying: Lying::of(&result).ok(),
+                    built: result
+                        .get("bodies")
+                        .and_then(Value::as_object)
+                        .is_some_and(|bodies| !bodies.is_empty()),
+                    mesh: PartMesh::built(part, &result),
+                    broken: false,
+                    of: Some(result),
+                },
             },
             Err(err) => Viewed {
                 key: Some(key),
+                of: None,
                 broken: !matches!(
                     err.code,
                     ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
@@ -637,6 +647,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             }
             was => Viewed {
                 key: Some(key),
+                of: None,
                 lying: was.as_ref().and_then(|w| w.lying),
                 mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
                 measured: None,
@@ -802,6 +813,49 @@ struct Open {
     session: Session,
     path: CommandPath,
     log: SessionLog,
+    /// What the slices last said of the model alone.
+    of_model: Mutex<Option<Arc<OfModel>>>,
+}
+
+/// What the slices say of the model alone, whatever its rebuilds and checks
+/// came to. It is worked out once for each revision, since most commands
+/// change nothing of it: the rebuild of a part, a selection, a message
+/// (NF-03).
+struct OfModel {
+    revision: u64,
+    /// The features of each part, in the model's order.
+    features: Vec<Shared<Vec<FeatureView>>>,
+    parameters: Shared<Vec<ParameterView>>,
+    bought: Shared<Vec<Bought>>,
+}
+
+impl OfModel {
+    fn read(state: &ProjectState, revision: u64) -> Self {
+        let evaluation = state.params().evaluate();
+        let mut users = acw_tools::parameter::all_users(state);
+        let features = state.part_ids().map(|id| {
+            let gists = gist::of_part(state, id, &evaluation);
+            let features = features_of(state.part(id), state, gists);
+            sized(features, id, state, &evaluation).into()
+        });
+        let parameters: Vec<ParameterView> = state
+            .params()
+            .names()
+            .map(|name| ParameterView {
+                used_by: users.remove(name).unwrap_or_default(),
+                name: name.to_string(),
+                expression: state.params().source(name).unwrap_or_default().to_string(),
+                value: evaluation.value(name).map(|q| q.display()),
+                error: evaluation.errors.get(name).map(ToString::to_string),
+            })
+            .collect();
+        Self {
+            revision,
+            features: features.collect(),
+            parameters: parameters.into(),
+            bought: gist::bought(state, &evaluation).into(),
+        }
+    }
 }
 
 impl Open {
@@ -829,6 +883,22 @@ impl Open {
             .with_versions(Box::new(crate::versions::InFolder::new(root))),
             session: opened.session,
             log,
+            of_model: Mutex::default(),
+        }
+    }
+
+    /// What the slices say of the committed model alone, as it is now.
+    fn of_model(&self) -> Arc<OfModel> {
+        let transactions = self.path.transactions();
+        let revision = transactions.revision();
+        let mut last = self.of_model.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*last {
+            Some(read) if read.revision == revision => read.clone(),
+            _ => {
+                let read = Arc::new(OfModel::read(transactions.state(), revision));
+                *last = Some(read.clone());
+                read
+            }
         }
     }
 
@@ -2706,7 +2776,9 @@ impl Workbench {
         if open.path.transactions().undo_labels().next().is_none() {
             return Err(Failure::new("nothing_to_undo", "there is nothing to undo"));
         }
-        let Open { session, path, log } = open;
+        let Open {
+            session, path, log, ..
+        } = open;
         check_base(path, based_on)?;
         let mut sinks = Sinks {
             journal: session.journal(),
@@ -2758,7 +2830,9 @@ impl Workbench {
         if open.path.transactions().redo_labels().next().is_none() {
             return Err(Failure::new("nothing_to_redo", "there is nothing to redo"));
         }
-        let Open { session, path, log } = open;
+        let Open {
+            session, path, log, ..
+        } = open;
         check_base(path, based_on)?;
         let mut sinks = Sinks {
             journal: session.journal(),
@@ -2797,7 +2871,9 @@ impl Workbench {
         an_edit(path, tool)?;
         check_base(path, based_on)?;
         let kept_before = self.keep_before(tool, based_on, at)?;
-        let Open { session, path, log } = self.open_mut()?;
+        let Open {
+            session, path, log, ..
+        } = self.open_mut()?;
         let confirmation = clicked(path, confirmed, tool, input);
         let request = Request {
             tool,
@@ -3046,7 +3122,9 @@ impl Workbench {
 
     /// Commits the staged workspace as one undo step named `label`.
     fn accept_staged(&mut self, label: &str, at: &str) -> Result<(), Failure> {
-        let Open { session, path, log } = self.open_mut()?;
+        let Open {
+            session, path, log, ..
+        } = self.open_mut()?;
         let mut sinks = Sinks {
             journal: session.journal(),
             log,
@@ -3282,7 +3360,9 @@ impl Workbench {
         let Phase::Open(open) = &mut self.phase else {
             return Err(no_project());
         };
-        let Open { session, path, log } = &mut **open;
+        let Open {
+            session, path, log, ..
+        } = &mut **open;
         let state = path.transactions().state();
         let made = self.kept.keep_new(state, Reason::Replaced, at)?;
         let mut sinks = Sinks {
@@ -3404,7 +3484,9 @@ impl Workbench {
     ) -> Result<EditResult, Failure> {
         self.nothing_compared()?;
         let meter = self.meter.clone();
-        let Open { session, path, log } = self.open_mut()?;
+        let Open {
+            session, path, log, ..
+        } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
         // F-700: a file the edit brings in is in its place before the edit
@@ -3506,7 +3588,8 @@ impl Workbench {
                 && holders.contains(&view.mesh.part)
             {
                 open.path.forget_rebuild(key);
-                view.mesh = PartMesh::building(view.mesh.part.clone(), Vec::new());
+                view.mesh = PartMesh::building(view.mesh.part.clone(), Shared::default());
+                view.of = None;
                 view.measured = None;
             }
         }
@@ -3575,7 +3658,9 @@ impl Workbench {
         at: &str,
     ) -> Result<EditResult, Failure> {
         let times = self.slicing.times();
-        let Open { session, path, log } = self.open_mut()?;
+        let Open {
+            session, path, log, ..
+        } = self.open_mut()?;
         an_export(path, tool)?;
         path.set_print_times(times);
         let based_on = path.transactions().revision();
@@ -3681,7 +3766,9 @@ impl Workbench {
     /// once the commit is made: a refused commit leaves the change waiting.
     pub fn chat_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
         self.review_waiting()?;
-        let Open { session, path, log } = self.open_mut()?;
+        let Open {
+            session, path, log, ..
+        } = self.open_mut()?;
         let mut sinks = Sinks {
             journal: session.journal(),
             log,
@@ -4345,8 +4432,8 @@ impl Workbench {
                 let state = transactions.state();
                 let evaluation = state.params().evaluate();
                 let exports = crate::lifecycle::exports(open.root());
-                let mut users = acw_tools::parameter::all_users(state);
-                let parts = self.part_views(state, &evaluation, &exports);
+                let of_model = open.of_model();
+                let parts = self.part_views(state, &evaluation, &exports, &of_model.features);
                 let built = self.built();
                 let build_plates = crate::build_plates::view(
                     state,
@@ -4378,18 +4465,8 @@ impl Workbench {
                     plan: crate::project_plan::view(state.plan(), &parts),
                     decisions: self.own.view(state.decisions()),
                     parts,
-                    parameters: state
-                        .params()
-                        .names()
-                        .map(|name| ParameterView {
-                            used_by: users.remove(name).unwrap_or_default(),
-                            name: name.to_string(),
-                            expression: state.params().source(name).unwrap_or_default().to_string(),
-                            value: evaluation.value(name).map(|q| q.display()),
-                            error: evaluation.errors.get(name).map(ToString::to_string),
-                        })
-                        .collect(),
-                    bought: gist::bought(state, &evaluation),
+                    parameters: of_model.parameters.clone(),
+                    bought: of_model.bought.clone(),
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
@@ -4444,12 +4521,14 @@ impl Workbench {
         }
     }
 
-    /// Each part of the committed model `state`, in its order.
+    /// Each part of the committed model `state`, in its order, as are their
+    /// `features`.
     fn part_views(
         &self,
         state: &ProjectState,
         evaluation: &Evaluation,
         exports: &[String],
+        features: &[Shared<Vec<FeatureView>>],
     ) -> Vec<PartView> {
         let mut weigher = crate::preview::Weigher::new(state);
         let mut names = display::of_parts(state);
@@ -4457,7 +4536,8 @@ impl Workbench {
         state
             .part_ids()
             .zip(crate::target::of_parts(state))
-            .map(|(id, made_for)| {
+            .zip(features)
+            .map(|((id, made_for), features)| {
                 let printed = crate::prints::of_part(state, id, evaluation);
                 PartView {
                     id: id.to_string(),
@@ -4474,12 +4554,7 @@ impl Workbench {
                         on_prepared.contains(&id),
                     ),
                     aliases: aliases_of(state.part(id)),
-                    features: sized(
-                        features_of(state.part(id), state, gist::of_part(state, id, evaluation)),
-                        id,
-                        state,
-                        evaluation,
-                    ),
+                    features: features.clone(),
                     prints: printed.prints,
                     fits_off: printed.off,
                 }
@@ -4598,7 +4673,7 @@ impl Workbench {
             .take()
             .filter(|optimizing| Some(optimizing.revision()) == revision);
         self.check_targets_again();
-        self.update_view(None);
+        self.update_view(Build::Nothing);
         self.update_checks(None);
         self.ask_whose_decisions();
         self.update_plates();
@@ -4679,21 +4754,22 @@ pub enum NextCheck {
     Ask(Arc<dyn Aside>, Box<Question>),
 }
 
-/// The part a view update may rebuild: of the committed model, or of the
+/// The parts a view update may rebuild: of the committed model, or of the
 /// ghost (F-205).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 enum Build<'a> {
-    Model(&'a str),
-    Ghost(&'a str),
+    Nothing,
+    Model(&'a [&'a str], Enough<'a>),
+    Ghost(&'a [&'a str], Enough<'a>),
 }
 
 impl Workbench {
     /// Bring the viewport's parts up to the model, from the rebuilds the
-    /// gate kept. A part with none waits as `building`; only the part
-    /// `build` names is rebuilt now. While a change waits for the user, a
+    /// gate kept. A part with none waits as `building`; only parts
+    /// `build` names are rebuilt now. While a change waits for the user, a
     /// build's or a fix's, the ghost holds each part whose rebuild the change alters, as
     /// the staged workspace builds it (F-205).
-    fn update_view(&mut self, build: Option<Build<'_>>) {
+    fn update_view(&mut self, build: Build<'_>) {
         let reviewing = self.reviewing();
         let Phase::Open(open) = &mut self.phase else {
             self.view.clear();
@@ -4703,10 +4779,10 @@ impl Workbench {
             self.ghost_stood.clear();
             return;
         };
-        let (model, ghost) = match build {
-            Some(Build::Model(part)) => (Some(part), None),
-            Some(Build::Ghost(part)) => (None, Some(part)),
-            None => (None, None),
+        let (model, ghost, enough): (&[&str], &[&str], Enough<'_>) = match build {
+            Build::Nothing => (&[], &[], &|| false),
+            Build::Model(parts, enough) => (parts, &[], enough),
+            Build::Ghost(parts, enough) => (&[], parts, enough),
         };
         let mut was: BTreeMap<String, Viewed> = std::mem::take(&mut self.view)
             .into_iter()
@@ -4714,7 +4790,7 @@ impl Workbench {
             .collect();
         self.view = open
             .path
-            .shown(model)
+            .shown_until(model, enough)
             .into_iter()
             .map(|(part, shown)| {
                 let before = was.remove(&part);
@@ -4725,7 +4801,8 @@ impl Workbench {
             .into_iter()
             .map(|v| (v.mesh.part.clone(), v))
             .collect();
-        if let Some(staged) = open.path.staged_shown(ghost).filter(|_| reviewing) {
+        let staged = open.path.staged_shown_until(ghost, enough);
+        if let Some(staged) = staged.filter(|_| reviewing) {
             self.ghost = altered(&viewed_keys(&self.view), staged)
                 .into_iter()
                 .map(|(part, shown)| {
@@ -4774,6 +4851,9 @@ impl Workbench {
                 .bodies
                 .iter()
                 .any(|body| !crate::mesh::file(root, &body.handle).is_file());
+            if gone {
+                view.of = None;
+            }
             if !gone {
                 self.remade.remove(&key);
             } else if self.remade.insert(key.clone()) {
@@ -5173,21 +5253,33 @@ impl Workbench {
             .any(|v| v.mesh.state == MeshState::Building)
     }
 
-    /// Rebuild the first part that waits for its meshes, as a command of
-    /// its own (AD-16), and say whether there was one. The model's parts
-    /// come before the ghost's, and both before the next step of a search
-    /// for fixes (F-214, F-505).
+    /// Rebuild the first parts that wait for their meshes, as a command of
+    /// its own (AD-16), and say whether there was one. It takes as many as
+    /// are begun within half a second, so the window shows them as they come.
+    /// The model's parts come before the ghost's, and both before the next
+    /// step of a search for fixes (F-214, F-505).
     pub fn build_view(&mut self) -> bool {
-        let waiting = |parts: &[Viewed]| {
+        self.build_view_until(&|| false)
+    }
+
+    /// As [`Workbench::build_view`], and begins with no other part once
+    /// `enough` says so: a command that waits for this one then waits for
+    /// the parts that are running, and no more (NF-05).
+    pub fn build_view_until(&mut self, enough: Enough<'_>) -> bool {
+        let waiting = |parts: &[Viewed]| -> Vec<String> {
             parts
                 .iter()
-                .find(|v| v.mesh.state == MeshState::Building)
+                .filter(|v| v.mesh.state == MeshState::Building)
                 .map(|v| v.mesh.part.clone())
+                .collect()
         };
-        if let Some(part) = waiting(&self.view) {
-            self.update_view(Some(Build::Model(&part)));
-        } else if let Some(part) = waiting(&self.ghost) {
-            self.update_view(Some(Build::Ghost(&part)));
+        let (model, ghost) = (waiting(&self.view), waiting(&self.ghost));
+        if !model.is_empty() {
+            let parts: Vec<&str> = model.iter().map(String::as_str).collect();
+            self.update_view(Build::Model(&parts, enough));
+        } else if !ghost.is_empty() {
+            let parts: Vec<&str> = ghost.iter().map(String::as_str).collect();
+            self.update_view(Build::Ghost(&parts, enough));
         } else if let Phase::Open(open) = &mut self.phase
             && let Some(failed) = self.failed.as_mut().filter(|f| f.is_searching())
         {
@@ -5438,14 +5530,14 @@ impl Host for TurnHost<'_> {
 /// A part whose rebuild the gate let go of is built again. One without a
 /// rebuild has no picture, and is named.
 fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
-    let committed = path.shown(None);
-    let changed: Vec<String> = altered(&keys(&committed), path.staged_shown(None)?)
+    let committed = path.shown(&[]);
+    let changed: Vec<String> = altered(&keys(&committed), path.staged_shown(&[])?)
         .into_iter()
         .map(|(part, _)| part)
         .collect();
     let mut meshes = Vec::new();
     for part in changed {
-        let shown = path.staged_shown(Some(&part))?;
+        let shown = path.staged_shown(&[&part])?;
         let of_part = shown.into_iter().find(|(id, _)| *id == part);
         meshes.extend(of_part.map(|(id, shown)| viewed(id, shown, None).mesh));
     }
@@ -5825,16 +5917,71 @@ fn text(value: &Value, key: &str) -> String {
 }
 
 /// The slices of `after` that differ from `before`, by name.
+///
+/// They are compared as they are, and only one that changed is written out:
+/// every slice of a car with 150 parts is megabytes of text (NF-03).
 fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
-    let (Ok(Value::Object(before)), Ok(Value::Object(after))) =
-        (serde_json::to_value(before), serde_json::to_value(after))
-    else {
-        return None;
-    };
-    let changed: Map<String, Value> = after
-        .into_iter()
-        .filter(|(key, value)| before.get(key) != Some(value))
-        .collect();
+    let mut changed = Map::new();
+    macro_rules! compare {
+        ($($slice:ident),+ $(,)?) => {
+            // It names every field, so a new slice cannot be forgotten.
+            let Slices { $($slice),+ } = after;
+            $(if before.$slice != *$slice {
+                let now = serde_json::to_value($slice).ok()?;
+                // What the window does not get may be all that changed.
+                if serde_json::to_value(&before.$slice).ok().as_ref() != Some(&now) {
+                    changed.insert(stringify!($slice).to_string(), now);
+                }
+            })+
+        };
+    }
+    compare!(
+        project,
+        parts,
+        parameters,
+        bought,
+        skeleton,
+        interfaces,
+        places,
+        plates,
+        build_plates,
+        analysis,
+        shopping,
+        plan,
+        decisions,
+        history,
+        versions,
+        recovery,
+        meshes,
+        selection,
+        chat,
+        chats,
+        privacy,
+        keys,
+        models,
+        preview,
+        fixes,
+        optimize,
+        fits,
+        materials,
+        printers,
+        components,
+        component_files,
+        costs,
+        targets,
+        checks,
+        collisions,
+        assembly_order,
+        imports,
+        slicing,
+        rebuild,
+        target_change,
+        first_run,
+        slicer,
+        last_run,
+        recent,
+        panel
+    );
     (!changed.is_empty()).then_some(changed)
 }
 
@@ -8453,6 +8600,7 @@ mod tests {
             "area_centre_mm": [5.0, 5.0, 5.0], "area_inertia_mm4": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0] } } });
         let viewed = |part: &str, measured: bool| Viewed {
             key: Some(format!("{part}-key")),
+            of: None,
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: measured.then(|| Measured::of(&cube).unwrap()),
             lying: None,
@@ -8491,6 +8639,7 @@ mod tests {
     fn the_ghost_holds_the_parts_whose_rebuild_differs() {
         let viewed = |part: &str, key: Option<&str>| Viewed {
             key: key.map(str::to_string),
+            of: None,
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: None,
             lying: None,
@@ -10751,7 +10900,9 @@ mod tests {
         let Phase::Open(open) = &mut wb.phase else {
             panic!("no project is open");
         };
-        let Open { session, path, log } = &mut **open;
+        let Open {
+            session, path, log, ..
+        } = &mut **open;
         let click = path.user_clicked(&Context::user(), "set_target", &input);
         let request = Request {
             tool: "set_target",
@@ -12666,7 +12817,7 @@ mod tests {
     fn standard_parts_alone_are_no_body() {
         let shown = |result: Value| Shown::Request {
             key: "plate".into(),
-            outcome: Some(Ok(result)),
+            outcome: Some(Ok(Arc::new(result))),
         };
         let mesh = serde_json::json!({ "mesh": { "handle": "h2", "triangles": 4,
             "faces": [["axle[c].outer"]], "edges": [[0, 0]] } });
@@ -13573,7 +13724,7 @@ mod tests {
         let (mut wb, _) = edited(&dir);
         let shown = wb.snapshot();
         assert_eq!(
-            shown.slices.parameters,
+            *shown.slices.parameters,
             [ParameterView {
                 name: "base_t".into(),
                 expression: "4 mm".into(),

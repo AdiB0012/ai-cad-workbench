@@ -328,7 +328,7 @@ whole_forms!(
 
 /// The picture of `part`, which `path` has built.
 fn picture(path: &mut CommandPath, root: &Path, part: &str) -> Vec<u8> {
-    let shown = path.shown(Some(part));
+    let shown = path.shown(&[part]);
     let of_part = shown.iter().find(|(id, _)| id == part);
     let Some((
         _,

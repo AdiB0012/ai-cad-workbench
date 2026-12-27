@@ -682,7 +682,7 @@ mod tests {
         PartMesh {
             part: part.into(),
             state: MeshState::Ready,
-            bodies: Vec::new(),
+            bodies: Default::default(),
             error: None,
         }
     }

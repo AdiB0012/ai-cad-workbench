@@ -18,11 +18,12 @@
 //! Nothing here changes the model or holds a commit (AD-17).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use acw_checks::collisions::{self, Compared, Counts, How, Met};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
-use acw_core::rebuild::{as_modeled, request_key, shape_key};
+use acw_core::rebuild::as_modeled;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -157,9 +158,10 @@ struct Asked {
 /// A part's shape as the worker takes it.
 pub(super) struct Solid {
     pub(super) part: String,
+    digest: String,
     pub(super) call: Value,
     /// What its rebuild came to.
-    pub(super) rebuilt: Value,
+    pub(super) rebuilt: Arc<Value>,
     /// The box of each body and of the bought parts of each feature.
     pub(super) boxes: Vec<([f64; 3], [f64; 3])>,
     /// It holds bought parts.
@@ -178,7 +180,7 @@ pub(super) struct Standing {
 /// The pairs to compare in one state of the model.
 #[derive(Default)]
 pub(super) struct Wanted {
-    pub(super) solids: BTreeMap<String, Solid>,
+    pub(super) solids: BTreeMap<String, Arc<Solid>>,
     pub(super) standing: Vec<Standing>,
     /// The two places of each pair, one twice for a look inside its part.
     pairs: Vec<(usize, usize, Asked)>,
@@ -332,13 +334,15 @@ impl Gate {
         run: Run,
     ) -> Wanted {
         let mut wanted = Wanted::default();
+        self.solids.retain(|part, _| state.part(part).is_some());
         // One part stands nowhere near another, but may hold bought parts.
         let parts: BTreeSet<&str> = state.placements().map(|(_, p)| p.part.as_str()).collect();
         let values = state.params().evaluate();
         let mut digests: BTreeMap<&str, Result<Option<String>, String>> = BTreeMap::new();
         for part in parts {
             let digest = self.solid(state, part, &values, run).map(|solid| {
-                solid.map(|(digest, solid)| {
+                solid.map(|solid| {
+                    let digest = solid.digest.clone();
                     wanted.solids.insert(digest.clone(), solid);
                     digest
                 })
@@ -419,14 +423,14 @@ impl Gate {
         part: &str,
         values: &acw_core::Evaluation,
         run: Run,
-    ) -> Result<Option<(String, Solid)>, String> {
+    ) -> Result<Option<Arc<Solid>>, String> {
         let request = match Self::request(state, part, values) {
             Request::Made(request) => request,
             Request::Absent => return Err(format!("there is no part {part:?}")),
             Request::Refused(err) => return Err(err.message.clone()),
         };
         let rebuilt = match run {
-            Run::Kept => self.kept(&request_key(&request)),
+            Run::Kept => self.kept(request.key()),
             Run::Rebuild | Run::All => Some(self.rebuild(&request)),
         };
         let rebuilt = match rebuilt {
@@ -436,9 +440,14 @@ impl Gate {
                 return Err(format!("{part} does not rebuild: {}", err.message));
             }
         };
-        let mut call = as_modeled(&request);
-        let digest = shape_key(&request);
-        let fits = collisions::fits(&request).map_err(|err| err.to_string())?;
+        if let Some((key, solid)) = self.solids.get(part)
+            && key == request.key()
+            && Arc::ptr_eq(&solid.rebuilt, &rebuilt)
+        {
+            return Ok(Some(solid.clone()));
+        }
+        let mut call = as_modeled(&request.request);
+        let fits = collisions::fits(&request.request).map_err(|err| err.to_string())?;
         if let Some(fields) = call.as_object_mut() {
             fields.insert("fits_mm".into(), Value::Object(fits));
         }
@@ -461,17 +470,17 @@ impl Gate {
         let of_bought = boxes_of("standard_parts");
         let bought = !of_bought.is_empty();
         boxes.extend(of_bought);
-        let part = part.to_string();
-        Ok(Some((
-            digest,
-            Solid {
-                part,
-                call,
-                rebuilt,
-                boxes,
-                bought,
-            },
-        )))
+        let solid = Arc::new(Solid {
+            part: part.to_string(),
+            digest: request.shape().to_owned(),
+            call,
+            rebuilt,
+            boxes,
+            bought,
+        });
+        let known = (request.key().to_owned(), solid.clone());
+        self.solids.insert(part.to_string(), known);
+        Ok(Some(solid))
     }
 
     /// The answers there are to `wanted`, where the parts stand. `trouble`
@@ -628,7 +637,7 @@ fn keys_of(batch: &[Asked]) -> Vec<String> {
 
 /// The worker's `collide` request for the pairs of `batch`.
 fn question_call(
-    solids: &BTreeMap<String, Solid>,
+    solids: &BTreeMap<String, Arc<Solid>>,
     batch: &[Asked],
     clearance_mm: Option<f64>,
 ) -> Value {

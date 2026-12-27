@@ -101,9 +101,9 @@ impl Gate {
             let asks = match &spec {
                 Some((point, numbers)) => {
                     let id = side.map_or("", |side| side.feature.as_str());
-                    test_piece::cut_out(&request, id, point.as_deref(), *numbers)
+                    test_piece::cut_out(&request.request, id, point.as_deref(), *numbers)
                 }
-                None => request,
+                None => request.request.clone(),
             };
             let key = json!([version(&asks), lies(&asks), asks[test_piece::CUT]]).to_string();
             let Some(cut) = self.cut(state, part, &asks, &key, run)? else {

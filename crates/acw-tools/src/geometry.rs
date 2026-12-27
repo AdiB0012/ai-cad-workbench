@@ -44,10 +44,11 @@
 //!
 //! Where the parts stand is worked out here too ([`Gate::check_places`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use acw_core::rebuild::{lies, part_request, request_key, version};
+use acw_core::rebuild::{Build, part_build};
 use acw_core::{ProjectState, Resolution, display};
 use serde_json::{Map, Value, json};
 
@@ -100,9 +101,9 @@ pub struct FileLabel {
 
 impl FileLabel {
     /// The label of `part` as `state` calls it, in the version `request` is.
-    fn of(state: &ProjectState, part: &str, request: &Value) -> Self {
+    fn of(state: &ProjectState, part: &str, request: &Build) -> Self {
         // Appendix A: an export carries the version's first digits.
-        let mut version = version(request);
+        let mut version = request.version().to_owned();
         version.truncate(VERSION_DIGITS);
         Self {
             name: display::file_stem(&display::of_part(state, part), part),
@@ -112,12 +113,42 @@ impl FileLabel {
     }
 }
 
+/// Says that no other part is to be begun, since somebody waits for the ones
+/// that are rebuilt now.
+pub type Enough<'a> = &'a (dyn Fn() -> bool + Sync);
+
+/// Says of a part that [`Geometry::rebuild_parts`] is done with, by its place
+/// in the list and with its error if it has one, whether another is begun.
+pub type GoOn<'a> = &'a (dyn Fn(usize, Option<&ToolError>) -> bool + Sync);
+
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
 /// API"). The app's geometry worker in a session; a stand-in in tests.
 pub trait Geometry {
     /// The worker's result, or the error that stopped the rebuild. The
     /// error names the feature and, for a reference, the face name.
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError>;
+
+    /// Rebuilds several parts and gives what each came to, in the order of
+    /// `requests`: the same as [`Geometry::rebuild_part`] on one after the
+    /// other, since no part reads another's shape. A geometry with several
+    /// workers rebuilds them side by side (AD-12).
+    ///
+    /// The parts are begun in that order. Once `go_on` says no to one that
+    /// is done, no other is begun; a part that was not begun is `None`.
+    fn rebuild_parts(
+        &mut self,
+        requests: &[&Value],
+        go_on: GoOn<'_>,
+    ) -> Vec<Option<Result<Value, ToolError>>> {
+        let mut answers: Vec<_> = requests.iter().map(|_| None).collect();
+        for (at, (request, slot)) in requests.iter().zip(&mut answers).enumerate() {
+            let answer = slot.insert(self.rebuild_part(request));
+            if !go_on(at, answer.as_ref().err()) {
+                break;
+            }
+        }
+        answers
+    }
 
     /// The worker's `query`: `measure@1` on the part `request` carries, as
     /// [`Geometry::rebuild_part`] takes it, with its `measure` added
@@ -269,14 +300,25 @@ pub const KEPT: usize = 64;
 /// How many faces of a file the user brought in one answer lists (F-700).
 const FILE_FACES: usize = 60;
 
-type Outcome = Result<Value, ToolError>;
+/// For how long one look at the model begins with another part that waits for
+/// its rebuild. The window shows the parts once the look has ended.
+const BUILD_FOR: Duration = Duration::from_millis(500);
+
+/// What a rebuild came to. Whoever reads the result shares it with the gate.
+pub type Rebuilt = Result<Arc<Value>, ToolError>;
+
+/// A rebuild the gate keeps, and when it was used last.
+struct Used {
+    outcome: Rebuilt,
+    at: u64,
+}
 
 /// The geometry and the results it gave.
 pub struct Gate {
     geometry: Box<dyn Geometry + Send>,
-    kept: BTreeMap<String, Outcome>,
-    /// The keys in `kept`, the one used longest ago first.
-    order: VecDeque<String>,
+    kept: BTreeMap<String, Used>,
+    /// How often a kept result was used.
+    uses: u64,
     /// How many results `kept` holds at most.
     room: usize,
     /// The worker checks' results, by part version, check and limits.
@@ -287,6 +329,9 @@ pub struct Gate {
     /// What each pair of placed parts came to, as the worker compared them
     /// (F-112).
     pairs: collisions::Pairs,
+    /// Each placed part's shape as those questions take it, by part, with the
+    /// key of the request it was made of.
+    solids: BTreeMap<String, (String, Arc<collisions::Solid>)>,
     /// What stands in the way when the placed parts are taken apart (F-112).
     apart: apart::Dismantling,
     /// The files the worker wrote for a slicer to work the print time out
@@ -316,7 +361,7 @@ pub(crate) enum Run {
 enum Last {
     /// The change adds the part.
     Absent,
-    Built(Value),
+    Built(Arc<Value>),
     /// The part's own failure: the core could not make its request, or the
     /// kernel stopped at a feature.
     Failed,
@@ -336,7 +381,7 @@ pub enum Shown {
     /// neither.
     Request {
         key: String,
-        outcome: Option<Outcome>,
+        outcome: Option<Rebuilt>,
     },
 }
 
@@ -344,18 +389,30 @@ pub enum Shown {
 enum Request {
     /// The state has no such part.
     Absent,
-    Made(Value),
+    Made(Arc<Build>),
     /// The core could not make the request: the graph breaks a rule of
     /// Appendix B, section 6, or a parameter does not resolve.
     Refused(ToolError),
 }
+
+impl Request {
+    fn made(&self) -> Option<&Build> {
+        match self {
+            Self::Made(build) => Some(build),
+            Self::Absent | Self::Refused(_) => None,
+        }
+    }
+}
+
+/// What the rebuilds came to that were made together, by the requests' keys.
+type Made = BTreeMap<String, Rebuilt>;
 
 impl Gate {
     pub fn new(geometry: Box<dyn Geometry + Send>) -> Self {
         Self {
             geometry,
             kept: BTreeMap::new(),
-            order: VecDeque::new(),
+            uses: 0,
             room: KEPT,
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
@@ -363,6 +420,7 @@ impl Gate {
             cuts: acw_checks::Kept::default(),
             times: crate::shopping::PrintTimes::new(),
             pairs: collisions::Pairs::default(),
+            solids: BTreeMap::new(),
             apart: apart::Dismantling::default(),
         }
     }
@@ -387,6 +445,11 @@ impl Gate {
         self.make_room(after);
         let values_before = before.params().evaluate();
         let values_after = after.params().evaluate();
+        let mut made = self.rebuild_altered((before, &values_before), (after, &values_after));
+        let mut outcome = |gate: &mut Self, build: &Build| {
+            made.remove(build.key())
+                .unwrap_or_else(|| gate.rebuild(build))
+        };
         let mut warnings = Vec::new();
         let mut rebuilt = Vec::new();
         for id in after.part_ids() {
@@ -399,7 +462,7 @@ impl Gate {
             warnings.extend(fit_feedback::waits_now(before, after, id));
             let was = Self::request(before, id, &values_before);
             if let (Request::Made(old), Request::Made(request)) = (&was, &now)
-                && request_key(old) == request_key(request)
+                && old.key() == request.key()
             {
                 continue;
             }
@@ -410,7 +473,7 @@ impl Gate {
             let last = match &was {
                 Request::Absent => Last::Absent,
                 Request::Refused(_) => Last::Failed,
-                Request::Made(old) => match self.rebuild(old) {
+                Request::Made(old) => match outcome(self, old) {
                     Ok(result) => Last::Built(result),
                     Err(err) if lasting(&err) => Last::Failed,
                     Err(err) => Last::Unknown(err),
@@ -419,17 +482,17 @@ impl Gate {
             let failure = match &now {
                 Request::Absent => continue,
                 Request::Refused(err) => err.clone(),
-                Request::Made(request) => match self.rebuild(request) {
+                Request::Made(request) => match outcome(self, request) {
                     Ok(result) => {
                         let old = match &was {
-                            Request::Made(old) => Some(lies(old)),
+                            Request::Made(old) => Some(old.lies()),
                             Request::Absent | Request::Refused(_) => None,
                         };
                         let last_good = match &last {
-                            Last::Built(last) => Some(last),
+                            Last::Built(last) => Some(last.as_ref()),
                             Last::Absent | Last::Failed | Last::Unknown(_) => None,
                         };
-                        let laid = old != Some(lies(request));
+                        let laid = old != Some(request.lies());
                         warnings.extend(orientation::lost_now(id, laid, last_good, &result)?);
                         warnings.extend(swing::too_far_now(id, last_good, &result));
                         match &last {
@@ -463,6 +526,51 @@ impl Gate {
         Ok((warnings, rebuilt))
     }
 
+    /// Rebuilds what [`Gate::check`] looks at next, side by side where the
+    /// geometry can (AD-12, NF-03): the parts the change alters, first as
+    /// they were and then as they are. The gate looks at them one by one
+    /// afterwards, so its answer is the same with any number of workers.
+    fn rebuild_altered(
+        &mut self,
+        (before, values_before): (&ProjectState, &acw_core::Evaluation),
+        (after, values_after): (&ProjectState, &acw_core::Evaluation),
+    ) -> Made {
+        let altered: Vec<(Request, Request)> = after
+            .part_ids()
+            .map(|id| {
+                let was = Self::request(before, id, values_before);
+                (was, Self::request(after, id, values_after))
+            })
+            // The gate goes no further than a part that has no request now
+            // and had one, or that is new.
+            .take_while(|parts| {
+                !matches!(
+                    parts,
+                    (Request::Absent | Request::Made(_), Request::Refused(_))
+                )
+            })
+            .filter(|(was, now)| was.made().map(Build::key) != now.made().map(Build::key))
+            .collect();
+        let was: Vec<&Build> = altered.iter().filter_map(|(was, _)| was.made()).collect();
+        let mut made = self.rebuild_all(&was, &|_, _| true);
+        let failed: Vec<bool> = altered
+            .iter()
+            .map(|(was, _)| match was {
+                Request::Absent => false,
+                Request::Refused(_) => true,
+                Request::Made(build) => made
+                    .get(build.key())
+                    .cloned()
+                    .or_else(|| self.kept(build.key()))
+                    .is_some_and(|last| last.as_ref().is_err_and(lasting)),
+            })
+            .collect();
+        let now: Vec<&Build> = altered.iter().filter_map(|(_, now)| now.made()).collect();
+        // A part that fails now and did not before refuses the change.
+        made.extend(self.rebuild_all(&now, &|at, err| err.is_none() || failed[at]));
+        made
+    }
+
     /// [`Gate::check`] for a change that brings a kept version back
     /// (F-114). What the version holds was looked at when it was made, and
     /// comparing it with what stands there now says nothing. A part that
@@ -477,11 +585,23 @@ impl Gate {
         self.make_room(after);
         let values_before = before.params().evaluate();
         let values_after = after.params().evaluate();
+        let parts: Vec<(&str, Request, Request)> = after
+            .part_ids()
+            .map(|id| {
+                let was = Self::request(before, id, &values_before);
+                (id, was, Self::request(after, id, &values_after))
+            })
+            .collect();
+        let altered: Vec<&Build> = parts
+            .iter()
+            .filter(|(_, was, now)| was.made().map(Build::key) != now.made().map(Build::key))
+            .filter_map(|(_, _, now)| now.made())
+            .collect();
+        let mut made = self.rebuild_all(&altered, &|_, err| err.is_none_or(lasting));
         let mut warnings = Vec::new();
         let mut rebuilt = Vec::new();
-        for id in after.part_ids() {
-            let was = Self::request(before, id, &values_before);
-            let failure = match Self::request(after, id, &values_after) {
+        for (id, was, now) in parts {
+            let failure = match now {
                 Request::Absent => continue,
                 Request::Refused(err) => {
                     if matches!(&was, Request::Refused(was) if was.message == err.message) {
@@ -490,11 +610,13 @@ impl Gate {
                     err
                 }
                 Request::Made(request) => {
-                    if matches!(&was, Request::Made(was) if request_key(was) == request_key(&request))
-                    {
+                    if matches!(&was, Request::Made(was) if was.key() == request.key()) {
                         continue;
                     }
-                    match self.rebuild(&request) {
+                    let outcome = made
+                        .remove(request.key())
+                        .unwrap_or_else(|| self.rebuild(&request));
+                    match outcome {
                         Ok(_) => {
                             rebuilt.push(id.to_string());
                             continue;
@@ -548,7 +670,7 @@ impl Gate {
                 names_of(r, &at.feature)
             }
         };
-        let had = was.as_ref().map(names).unwrap_or_default();
+        let had = was.as_deref().map(names).unwrap_or_default();
         let faces_made: Vec<String> = names(&result)
             .into_iter()
             .filter(|name| !had.contains(name))
@@ -556,7 +678,7 @@ impl Gate {
         // A part that has held standard parts only is no body to measure
         // (F-401); one that lost its last body has no measurements.
         let no_body = was.iter().chain([&result]).all(|r| part_size(r).is_none())
-            && was.iter().chain([&result]).any(has_standard_parts);
+            && was.iter().chain([&result]).any(|r| has_standard_parts(r));
         if at.faces_only
             && let Some(measured) = imported(&result, &at.feature)
         {
@@ -567,7 +689,7 @@ impl Gate {
         }
         let (volume, bbox) = part_size(&result)
             .ok_or_else(|| format!("part {:?} has no body after this change", at.part))?;
-        let was_volume = was.as_ref().and_then(part_size).map_or(0.0, |(v, _)| v);
+        let was_volume = was.as_deref().and_then(part_size).map_or(0.0, |(v, _)| v);
         let measure = json!({
             "volume_mm3": volume,
             "volume_change_mm3": volume - was_volume,
@@ -584,28 +706,40 @@ impl Gate {
     }
 
     /// Each part of `state` as the viewport shows it, in the state's order
-    /// of parts. It reads only kept results, except for the part `build`
-    /// names: that part is rebuilt when no result is kept. The view checks
-    /// nothing; a rebuild it makes is kept as the gate's own are, so the
-    /// next change finds it.
-    pub fn shown(&mut self, state: &ProjectState, build: Option<&str>) -> Vec<(String, Shown)> {
+    /// of parts. It reads only kept results, except for the parts `build`
+    /// names: those are rebuilt when no result is kept, as many as are begun
+    /// within half a second and before `enough` says so, and at least one.
+    /// The view checks nothing; a rebuild it makes is kept as the gate's own
+    /// are, so the next change finds it.
+    pub fn shown(
+        &mut self,
+        state: &ProjectState,
+        build: &[&str],
+        enough: Enough<'_>,
+    ) -> Vec<(String, Shown)> {
         // A project may open with more parts than any change has brought yet.
         self.make_room(state);
         let values = state.params().evaluate();
+        let parts: Vec<(&str, Request)> = state
+            .part_ids()
+            .map(|id| (id, Self::request(state, id, &values)))
+            .collect();
+        let builds: Vec<&Build> = parts
+            .iter()
+            .filter(|(id, _)| build.contains(id))
+            .filter_map(|(_, request)| request.made())
+            .collect();
+        let began = Instant::now();
+        let mut made = self.rebuild_all(&builds, &|_, _| began.elapsed() < BUILD_FOR && !enough());
         let mut shown = Vec::new();
-        for id in state.part_ids() {
-            let part = match Self::request(state, id, &values) {
+        for (id, request) in parts {
+            let part = match request {
                 Request::Absent => continue,
                 Request::Refused(err) => Shown::Refused(err),
-                Request::Made(request) => {
-                    let key = request_key(&request);
-                    let outcome = if build == Some(id) {
-                        Some(self.rebuild(&request))
-                    } else {
-                        self.kept(&key)
-                    };
-                    Shown::Request { key, outcome }
-                }
+                Request::Made(request) => Shown::Request {
+                    key: request.key().to_owned(),
+                    outcome: (made.remove(request.key())).or_else(|| self.kept(request.key())),
+                },
             };
             shown.push((id.to_string(), part));
         }
@@ -619,8 +753,8 @@ impl Gate {
     }
 
     fn request(state: &ProjectState, id: &str, values: &acw_core::Evaluation) -> Request {
-        match part_request(state, id, values) {
-            Ok(Some(request)) => Request::Made(request),
+        match part_build(state, id, values) {
+            Ok(Some(build)) => Request::Made(build),
             Ok(None) => Request::Absent,
             Err(err) => Request::Refused(from_core(err)),
         }
@@ -723,7 +857,7 @@ impl Gate {
         let label = FileLabel::of(state, part, &request);
         let exported = self
             .geometry
-            .export(&request, input.format, &label)
+            .export(&request.request, input.format, &label)
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&exported);
         outcome.affected = vec![part.to_string()];
@@ -837,7 +971,7 @@ impl Gate {
         let supports = self.wants_supports(state, part, &request).then_some(true);
         let exported = self
             .geometry
-            .export_for_slicer(&request, &layout, &label)
+            .export_for_slicer(&request.request, &layout, &label)
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&ExportedForSlicer {
             file: exported.file,
@@ -870,7 +1004,7 @@ impl Gate {
         &mut self,
         state: &ProjectState,
         part: &str,
-    ) -> Result<Option<Value>, ToolError> {
+    ) -> Result<Option<Arc<Value>>, ToolError> {
         match Self::request(state, part, &state.params().evaluate()) {
             Request::Made(request) => self.rebuild(&request).map(Some),
             Request::Absent => Ok(None),
@@ -883,9 +1017,9 @@ impl Gate {
     /// kept, so it takes no room from the results the model needs.
     pub(crate) fn rebuilds(&mut self, state: &ProjectState, part: &str) -> Result<(), ToolError> {
         match Self::request(state, part, &state.params().evaluate()) {
-            Request::Made(request) => match self.kept(&request_key(&request)) {
+            Request::Made(request) => match self.kept(request.key()) {
                 Some(outcome) => outcome.map(|_| ()),
-                None => self.geometry.rebuild_part(&request).map(|_| ()),
+                None => self.geometry.rebuild_part(&request.request).map(|_| ()),
             },
             Request::Absent => Ok(()),
             Request::Refused(err) => Err(err),
@@ -910,7 +1044,7 @@ impl Gate {
     /// The key of the request `part` rebuilds from, when there is one.
     fn key_of(state: &ProjectState, part: &str) -> Option<String> {
         match Self::request(state, part, &state.params().evaluate()) {
-            Request::Made(request) => Some(request_key(&request)),
+            Request::Made(request) => Some(request.key().to_owned()),
             Request::Absent | Request::Refused(_) => None,
         }
     }
@@ -925,7 +1059,7 @@ impl Gate {
         measure: Value,
     ) -> Result<Value, ToolError> {
         let mut request = match Self::request(state, part, &state.params().evaluate()) {
-            Request::Made(request) => request,
+            Request::Made(build) => build.request.clone(),
             Request::Absent => {
                 return Err(ToolError::invalid(
                     "part",
@@ -989,7 +1123,7 @@ impl Gate {
             }
         };
         let mut request = match Self::request(state, part, &values) {
-            Request::Made(request) => request,
+            Request::Made(build) => build.request.clone(),
             Request::Absent => {
                 return Err(ToolError::invalid(
                     "part",
@@ -1097,38 +1231,76 @@ impl Gate {
     /// from the project's cache.
     pub fn forget(&mut self, key: &str) {
         self.kept.remove(key);
-        self.order.retain(|k| k != key);
     }
 
     /// The kept result under `key`, which counts as used now.
-    fn kept(&mut self, key: &str) -> Option<Outcome> {
-        let outcome = self.kept.get(key)?.clone();
-        if let Some(at) = self.order.iter().position(|k| k == key) {
-            self.order.remove(at);
-        }
-        self.order.push_back(key.to_string());
-        Some(outcome)
+    fn kept(&mut self, key: &str) -> Option<Rebuilt> {
+        let used = self.kept.get_mut(key)?;
+        self.uses += 1;
+        used.at = self.uses;
+        Some(used.outcome.clone())
     }
 
     /// The rebuild's outcome, from the kept results when the same request
     /// was rebuilt before.
-    fn rebuild(&mut self, request: &Value) -> Outcome {
-        let key = request_key(request);
-        if let Some(outcome) = self.kept(&key) {
+    fn rebuild(&mut self, build: &Build) -> Rebuilt {
+        if let Some(outcome) = self.kept(build.key()) {
             return outcome;
         }
-        let outcome = self.geometry.rebuild_part(request);
-        if outcome.as_ref().err().is_none_or(lasting) {
-            while self.order.len() >= self.room {
-                let Some(oldest) = self.order.pop_front() else {
-                    break;
-                };
-                self.kept.remove(&oldest);
-            }
-            self.order.push_back(key.clone());
-            self.kept.insert(key, outcome.clone());
-        }
+        let outcome = self.geometry.rebuild_part(&build.request).map(Arc::new);
+        self.keep(build.key(), &outcome);
         outcome
+    }
+
+    /// Rebuilds those of `builds` that have no kept result, in their order,
+    /// and gives what they came to. No other is begun once `go_on` says no
+    /// to one of `builds`, by its place among them.
+    fn rebuild_all(&mut self, builds: &[&Build], go_on: GoOn<'_>) -> Made {
+        let mut waiting: Vec<(usize, &Build)> = Vec::new();
+        for (at, build) in builds.iter().enumerate() {
+            match self.kept(build.key()) {
+                None => waiting.push((at, build)),
+                Some(outcome) if go_on(at, outcome.as_ref().err()) => {}
+                Some(_) => break,
+            }
+        }
+        if waiting.is_empty() {
+            return Made::new();
+        }
+        let requests: Vec<&Value> = waiting.iter().map(|(_, build)| &build.request).collect();
+        let answers = self
+            .geometry
+            .rebuild_parts(&requests, &|at, err| go_on(waiting[at].0, err));
+        let mut made = Made::new();
+        for ((_, build), answer) in waiting.iter().zip(answers) {
+            if let Some(answer) = answer {
+                let outcome = answer.map(Arc::new);
+                self.keep(build.key(), &outcome);
+                made.insert(build.key().to_owned(), outcome);
+            }
+        }
+        made
+    }
+
+    /// Keeps what a rebuild came to, unless it says nothing about the part,
+    /// and lets go of the results used longest ago once there is no room.
+    fn keep(&mut self, key: &str, outcome: &Rebuilt) {
+        if !outcome.as_ref().err().is_none_or(lasting) {
+            return;
+        }
+        while self.kept.len() >= self.room {
+            let oldest = self.kept.iter().min_by_key(|(_, used)| used.at);
+            let Some(oldest) = oldest.map(|(key, _)| key.clone()) else {
+                break;
+            };
+            self.kept.remove(&oldest);
+        }
+        self.uses += 1;
+        let used = Used {
+            outcome: outcome.clone(),
+            at: self.uses,
+        };
+        self.kept.insert(key.to_owned(), used);
     }
 }
 
@@ -1138,7 +1310,7 @@ impl Gate {
 fn on_plate(
     state: &ProjectState,
     part: &str,
-    request: &Value,
+    request: &Build,
     rebuilt: &Value,
     name: &str,
     target: &acw_print::Target,
@@ -1148,11 +1320,11 @@ fn on_plate(
     let layout = export_slicer_3mf::layout(
         part,
         &display::of_part(state, part),
-        &version(request),
+        request.version(),
         name,
         target,
         placed.plate_center_mm,
-        &lies(request),
+        &request.lies(),
     );
     (placed, layout)
 }
