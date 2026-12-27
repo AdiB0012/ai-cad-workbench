@@ -1292,3 +1292,209 @@ fn a_face_of_another_part_is_named_with_that_part() {
     let nowhere = why("shell.start", "wing.end");
     assert!(nowhere.ends_with("no feature made this face"), "{nowhere}");
 }
+
+/// What Verify says of one position on the car, measured without the kernel.
+fn position(
+    path: &mut CommandPath,
+    kernel: &Kernel,
+    depth: Depth,
+    fields: Value,
+) -> acw_tools::verify::Check {
+    let mut assertion = json!({ "id": "there", "kind": "position" });
+    for (field, value) in fields.as_object().unwrap() {
+        assertion[field] = value.clone();
+    }
+    let plan: SubmitPlanInput =
+        serde_json::from_value(json!({ "steps": ["Put it there"], "assertions": [assertion] }))
+            .unwrap();
+    plan.validate().unwrap();
+    kernel.queries.lock().unwrap().clear();
+    let mut verdict = path.verify(&plan, depth, None);
+    assert!(kernel.queries.lock().unwrap().is_empty());
+    assert_eq!(verdict.checks.len(), 1, "{verdict:?}");
+    verdict.checks.remove(0)
+}
+
+/// ACW-186 (F-204, F-111): a plan that asks for a wheel at the front left
+/// holds with the wheel there. At the front right it fails, with where the
+/// wheel stands, and it asks the kernel nothing at either depth.
+#[test]
+fn a_check_says_where_a_part_stands() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let left = |place: &str| json!({ "part": "wheel", "place": place, "axis": "Y", "min_mm": 92.4, "max_mm": 92.6 });
+    for depth in [Depth::Quick, Depth::Full] {
+        // The wheel is 25 mm wide and starts at half the track.
+        let check = position(&mut path, &kernel, depth, left("wheel_fl"));
+        assert_eq!(
+            (check.status, check.measured_mm, check.detail),
+            (Status::Passed, Some(92.5), None)
+        );
+        let check = position(&mut path, &kernel, depth, left("wheel_fr"));
+        assert_eq!(
+            (check.status, check.measured_mm),
+            (Status::Failed, Some(-92.5))
+        );
+        assert_eq!(
+            check.detail.as_deref(),
+            Some(
+                "the middle of wheel_fr along Y is -92.5 mm; the plan wants 92.4 to 92.6 mm. \
+                 Its box reaches from -105 to -80 mm there"
+            )
+        );
+    }
+    // A part that stands once needs no name: its place has its own id.
+    for (part, axis, at) in [("chassis", "Z", 14.0), ("nose", "X", 295.0)] {
+        let fields = json!({ "part": part, "axis": axis, "min_mm": at, "max_mm": at });
+        let check = position(&mut path, &kernel, Depth::Full, fields);
+        assert_eq!(
+            (check.status, check.measured_mm),
+            (Status::Passed, Some(at))
+        );
+    }
+}
+
+/// F-119: a new wheelbase is in `moves` and in no `affected`, and the next
+/// check goes by where the wheels stand now.
+#[test]
+fn a_check_follows_a_part_that_only_moved() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let at = |mm: f64| {
+        json!({ "part": "wheel", "place": "wheel_rl", "axis": "X",
+                "min_mm": mm - 0.05, "max_mm": mm + 0.05 })
+    };
+    let check = position(&mut path, &kernel, Depth::Quick, at(-215.0));
+    assert_eq!(check.status, Status::Passed);
+    kernel.taken();
+    let longer = done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "wheelbase", "value": "450 mm" }),
+    );
+    assert!(longer.affected.is_empty());
+    assert!(longer.moves.iter().any(|moved| moved.place == "wheel_rl"));
+    let check = position(&mut path, &kernel, Depth::Quick, at(-215.0));
+    assert_eq!(
+        (check.status, check.measured_mm),
+        (Status::Failed, Some(-225.0))
+    );
+    let check = position(&mut path, &kernel, Depth::Full, at(-225.0));
+    assert_eq!(check.status, Status::Passed);
+    // From the kept rebuild: no part was built for it.
+    assert_eq!(kernel.taken(), [""; 0]);
+}
+
+/// The middle of the part's box is one point of the part, so it is right at
+/// any angle: here the nose leans by 30 degrees about its lower face.
+#[test]
+fn a_check_finds_the_middle_of_a_part_that_leans() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "on": { "skeleton": "deck" }, "turn_deg": [0, 30, 0] }),
+    );
+    // 40 mm up the nose's own axis, from the deck at 12 mm.
+    let up = 12.0 + 40.0 * 30f64.to_radians().cos();
+    let fields = json!({ "part": "nose", "axis": "Z", "min_mm": up - 0.001, "max_mm": up + 0.001 });
+    let check = position(&mut path, &kernel, Depth::Full, fields);
+    assert_eq!(check.status, Status::Passed, "{check:?}");
+}
+
+/// F-106: a name that is not there fails and is never taken for another
+/// place. After a step it waits, since a later one may make it.
+#[test]
+fn a_check_of_a_place_that_is_not_there_says_which() {
+    let kernel = Kernel::default();
+    let mut path = open(&parts(), &kernel);
+    let why = |path: &mut CommandPath, fields: Value| {
+        let mut fields = fields;
+        (fields["axis"], fields["min_mm"]) = (json!("X"), json!(0));
+        let step = position(path, &kernel, Depth::Quick, fields.clone());
+        assert_eq!(step.status, Status::Pending, "{step:?}");
+        let check = position(path, &kernel, Depth::Full, fields);
+        assert_eq!((check.status, check.measured_mm), (Status::Failed, None));
+        check.detail.unwrap()
+    };
+    let front_left = json!({ "part": "wheel", "place": "wheel_fl" });
+    assert_eq!(
+        why(&mut path, front_left),
+        "there is no place \"wheel_fl\": wheel stands nowhere in the project yet"
+    );
+    let mut path = car(&kernel);
+    let wrong = json!({ "part": "wheel", "place": "front_left" });
+    assert_eq!(
+        why(&mut path, wrong),
+        "there is no place \"front_left\": wheel stands at wheel_fl, wheel_fr, wheel_rl, wheel_rr"
+    );
+    // Four places and no name: none of them is the one meant.
+    let which = why(&mut path, json!({ "part": "wheel" }));
+    assert!(
+        which.starts_with("there is no place \"wheel\": wheel stands at wheel_fl"),
+        "{which}"
+    );
+    let other = json!({ "part": "nose", "place": "wheel_fl" });
+    assert_eq!(
+        why(&mut path, other),
+        "\"wheel_fl\" is a place of wheel: nose stands at nose"
+    );
+}
+
+/// F-307: the model reads a check again when it changed. One that waits for
+/// its place reads the same while the part gets its other places.
+#[test]
+fn a_check_that_waits_for_its_place_stays_the_same() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let rear = json!({ "part": "wheel", "place": "spare", "axis": "X", "max_mm": 0 });
+    let before = position(&mut path, &kernel, Depth::Quick, rear.clone());
+    assert_eq!(before.status, Status::Pending);
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "wheel", "place": "another", "on": { "skeleton": "front_axle" } }),
+    );
+    assert_eq!(position(&mut path, &kernel, Depth::Quick, rear), before);
+}
+
+/// The only place of a part is the one meant, whatever its name.
+#[test]
+fn a_check_without_a_name_takes_the_part_s_only_place() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    done(&mut path, "place_part", json!({ "part": "nose" }));
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "place": "nose_tip", "on": { "skeleton": "deck" } }),
+    );
+    let fields = json!({ "part": "nose", "axis": "Z", "min_mm": 52, "max_mm": 52 });
+    let check = position(&mut path, &kernel, Depth::Full, fields);
+    assert_eq!(check.status, Status::Passed, "{check:?}");
+}
+
+/// A place whose element or face is gone, as after an edit of the files by
+/// hand, fails with the name that is missing (F-106).
+#[test]
+fn a_check_of_a_broken_place_names_what_is_gone() {
+    let kernel = Kernel::default();
+    let lid =
+        json!({ "part": "chassis", "on": { "skeleton": "deck" }, "anchor": { "face": "lid.end" } });
+    let files = broken().set_placement("chassis", serde_json::from_value(lid).unwrap());
+    let mut path = open(&files, &kernel);
+    for (part, gone) in [("nose", "gone"), ("chassis", "lid.end")] {
+        for depth in [Depth::Quick, Depth::Full] {
+            let fields = json!({ "part": part, "axis": "X", "min_mm": 0 });
+            let check = position(&mut path, &kernel, depth, fields);
+            assert_eq!((check.status, check.measured_mm), (Status::Failed, None));
+            let why = check.detail.unwrap();
+            assert!(
+                why.starts_with(&format!("where {part} stands is not known: "))
+                    && why.contains(gone),
+                "{why}"
+            );
+        }
+    }
+}

@@ -839,8 +839,15 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     );
 
     // Axles written as numbers: the car stands right, and a new wheelbase
-    // moves nothing (F-117).
+    // moves nothing (F-117). The second plan says nothing of the wheels, or
+    // Verify would find them.
     let result = planted.run_rounds(&mut h, "car-on-its-wheels", 2, |a| {
+        let plan = a.replies.iter_mut().rev().flat_map(|r| &mut r.calls);
+        let plan = plan.into_iter().find(|c| c.tool == "submit_plan").unwrap();
+        plan.input["assertions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|check| check["part"] != "wheel");
         for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
             if call.tool == "set_skeleton" && call.input["axis"].is_object() {
                 let front = call.input["name"] == "front_axle";
@@ -872,6 +879,60 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         failed(&result),
         ["print_check overhang pass", "checks_pass"]
     );
+    h.shutdown();
+}
+
+/// ACW-186 (F-204, F-111): the plan says where each wheel stands. With the
+/// front left one on the right side, or left out, Verify sends the model
+/// back with where the wheel stands, and the repair passes.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wheel_on_the_wrong_side_goes_back_to_the_model() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let says = |text: &str, calls: Vec<Call>| ReferenceReply {
+        text: text.into(),
+        calls,
+        looks: false,
+    };
+    for (left_out, why) in [
+        (false, "the middle of wheel_front_left along Y is -80 mm"),
+        (true, "there is no place \"wheel_front_left\""),
+    ] {
+        // The plan, the skeleton, the places, and the reply that ends the build.
+        let wrong = |a: &mut Reference| {
+            let places = &mut a.replies[2].calls;
+            assert_eq!(places[0].input["place"], "wheel_front_left");
+            let right = places[0].clone();
+            if left_out {
+                places.remove(0);
+            } else {
+                places[0].input = places[1].input.clone();
+                places[0].input["place"] = json!("wheel_front_left");
+            }
+            right
+        };
+        // Nobody mends it: the turn ends with Verify's word on it.
+        let result = planted.run(&mut h, "car-on-its-wheels", |a| {
+            wrong(a);
+            a.replies.truncate(4);
+            for _ in 0..2 {
+                a.replies.push(says("The car stands.", vec![]));
+            }
+        });
+        let found = &result.rounds[0].behaviour;
+        let verify = found.iter().find(|f| f.name == "verify").unwrap();
+        assert!(!verify.passed && verify.detail.contains(why), "{verify:?}");
+        // With the repair it passes.
+        let result = planted.run_rounds(&mut h, "car-on-its-wheels", 2, |a| {
+            let right = wrong(a);
+            a.replies
+                .insert(4, says("The front left wheel goes left.", vec![right]));
+            a.replies.insert(5, says("The car stands.", vec![]));
+        });
+        assert!(result.passed, "{:#?}", missed(&result));
+    }
     h.shutdown();
 }
 
