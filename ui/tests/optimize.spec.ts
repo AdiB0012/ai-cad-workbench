@@ -151,6 +151,25 @@ test('a part that is good says so and changes nothing (F-505)', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('the main load is named in the panel, and the search goes by it (F-506)', async ({ page }) => {
+  const { errors } = await openPrep(page);
+  await withWideHoles(page);
+  await optimize(page);
+  const load = panel(page).getByRole('combobox', { name: 'Main load' });
+  await expect(load).toHaveValue('auto');
+  await expect(panel(page)).toContainText('Name the axis the part is pulled or pushed along');
+  await load.focus();
+  await load.selectOption('Z');
+  // The axis is a step of its own, and the ways are tried anew.
+  await expect(button(page, 'Apply 2 changes')).toBeEnabled();
+  await expect(load).toHaveValue('Z');
+  await expect(load).toBeFocused();
+  await expect(panel(page)).toContainText('The inside corners across this load are rounded');
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(steps(page).first()).toHaveText('Main load of Motor mount: Along Z');
+  expect(errors).toEqual([]);
+});
+
 test('the preview waits in another mode, and holds other changes back (F-209, F-505)', async ({ page }) => {
   const { errors } = await openPrep(page);
   await withWideHoles(page);

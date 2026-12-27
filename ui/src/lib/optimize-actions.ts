@@ -76,16 +76,6 @@ export function registerOptimizeActions(actions: Actions, core: CoreState, view:
     enabled: () => core.optimize !== null,
     run: () => view.showOptimize(),
   });
-  // The main load is chosen where the ways to lie are compared (F-506).
-  actions.register({
-    id: 'optimize.load',
-    label: () => 'optimize.load',
-    title: () => 'optimize.loadTitle',
-    params: () => ({ part: partName(core.optimize?.part ?? '') }),
-    palette: false,
-    enabled: () => core.optimize !== null,
-    run: () => view.show({ part: core.optimize!.part, check: 'orientation' }),
-  });
 }
 
 /** Registers "Optimize for printing" of each part, for its checks, and returns what takes them out again. */

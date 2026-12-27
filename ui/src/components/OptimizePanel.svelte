@@ -12,6 +12,7 @@
   import { fixText } from '../lib/fixes';
   import { partName } from '../lib/names.svelte';
   import { changeReason, choiceNote, choiceText, facts, findingsThen, isGood, leftText, pickedChoice } from '../lib/optimize';
+  import { AXES, loadText } from '../lib/orientation';
   import { partShown } from '../lib/print-prep';
   import { plainMessage } from '../lib/refusal';
   import { slicedBy, sliceState, whyNotSliced } from '../lib/slicing';
@@ -32,8 +33,8 @@
   const left = $derived(found ? findingsThen(core, found) : null);
   const sliced = $derived(core.slicing.parts.find((row) => row.part === part));
   const noSlicer = $derived(core.slicing.on && core.slicer.looked && core.slicer.in_use === null && core.slicer.found.length === 0);
-  /** The main load decides which inside corners are weak. Without one the app rounds none, and says how to get there. */
-  const noLoad = $derived(core.checks.find((row) => row.part === part)?.orientation.load === null);
+  /** The main load decides which inside corners are weak. Until the user names its axis, the app rounds none. */
+  const load = $derived(core.checks.find((row) => row.part === part)?.orientation.load ?? null);
   const applied = $derived(found === null && view.optimized !== null && view.optimized.part === part && view.optimized.revision === core.project?.revision);
 
   // Who applied or discarded with a button of the panel goes on in the panel.
@@ -49,10 +50,29 @@
     had = open;
   });
 
+  // Who named the load goes on there once the ways were tried anew.
+  let loading = $state(false);
+  $effect(() => {
+    if (!choice || !loading) return;
+    loading = false;
+    void tick().then(() => {
+      if (document.activeElement === panel) panel?.querySelector('select')?.focus();
+    });
+  });
+
   /** The core has the ticks: a box shows what it says, also after a refusal. */
   function keep(event: Event & { currentTarget: HTMLInputElement }, index: number): void {
     const box = event.currentTarget;
     void core.keepChange(index, box.checked).then(() => (box.checked = core.optimize?.kept.includes(index) ?? false));
+  }
+  /** Names the main load, which is a step of its own, and looks again: other corners are weak then. */
+  async function setLoad(axis: string): Promise<void> {
+    if (part === null) return;
+    const id = part;
+    await core.endOptimizing();
+    const label = t('edit.load', { part: partName(id), load: loadText(axis) });
+    await core.edit('set_orientation', { part: id, load: axis }, label);
+    loading = await core.startOptimizing(id);
   }
   function pick(event: Event & { currentTarget: HTMLInputElement }, index: number): void {
     const { form } = event.currentTarget;
@@ -130,7 +150,13 @@
         {:else}
           <p class="why">{t('optimize.noChanges')}</p>
         {/each}
-        {#if noLoad}<p class="why load">{t('optimize.noLoad')} <ActionButton id="optimize.load" variant="text" /></p>{/if}
+        <div class="load">
+          <label for="optimize-load">{t('optimize.load')}</label>
+          <select id="optimize-load" value={load ?? 'auto'} aria-describedby="optimize-load-why" onchange={(event) => void setLoad(event.currentTarget.value)}>
+            {#each ['auto', ...AXES] as axis (axis)}<option value={axis}>{axis === 'auto' ? t('optimize.loadOpen') : loadText(axis)}</option>{/each}
+          </select>
+          <p class="why" id="optimize-load-why">{t(load === null ? 'optimize.noLoad' : 'optimize.withLoad')}</p>
+        </div>
       </section>
 
       {#if choice.left.length > 0}
@@ -266,7 +292,24 @@
     overflow-wrap: anywhere;
   }
   .load {
-    padding-top: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--divider);
+  }
+  select {
+    padding: 3px 6px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+  }
+  select:focus-visible {
+    outline: 2px solid var(--accent);
   }
   .why :global(.tb) {
     padding: 0;
