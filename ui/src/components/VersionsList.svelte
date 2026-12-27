@@ -165,7 +165,7 @@
     color: var(--muted);
   }
   tbody th {
-    width: 60%;
+    width: 50%;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
@@ -174,7 +174,9 @@
     font-weight: 500;
     color: var(--text);
   }
+  /* Room for a name: cells that break anywhere are otherwise as narrow as a letter. */
   .of {
+    width: 20%;
     overflow-wrap: anywhere;
   }
   .tag {

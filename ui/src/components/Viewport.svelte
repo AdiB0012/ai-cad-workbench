@@ -1814,7 +1814,7 @@
     <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
     {#snippet legend()}
       {#if ghosted > 0 && core.compared}
-        <p class="legend"><span class="dash" aria-hidden="true"></span>{t('versions.legend', { name: versionName(core.compared) })}</p>
+        <p class="legend beside"><span class="dash" aria-hidden="true"></span>{t('versions.legend', { name: versionName(core.compared) })}</p>
       {:else if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
         <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
       {/if}
@@ -2105,6 +2105,12 @@
     color: var(--accent);
     pointer-events: none;
     box-shadow: var(--elev-2);
+  }
+  /* Out from under the card that compares the version. */
+  .legend.beside {
+    align-self: flex-start;
+    max-width: 45%;
+    overflow-wrap: anywhere;
   }
   .hint {
     flex: none;

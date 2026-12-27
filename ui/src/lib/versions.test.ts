@@ -5,7 +5,7 @@ import { Actions } from './actions';
 import { brokenParts, comparedRows } from './compared';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
-import type { VersionView } from './core';
+import type { PartChecks, VersionView } from './core';
 import { setLocale } from './i18n/index.svelte';
 import { EditMenu } from './menu/edit-menu.svelte';
 import { registerVersionRows } from './version-actions';
@@ -21,6 +21,9 @@ async function open(project: string) {
 }
 
 const KEPT: VersionView = { id: '2026-12-22T10-00-00Z', at: '2026-12-22T10:00:00Z', name: null, reason: 'kept', variant: null, printed: [], same: false, held: null, error: null };
+
+/** What a comparison reads of the state, to be changed for a test. */
+const plain = ({ versions, slicing, project, parts }: CoreState) => ({ versions, slicing, project, parts });
 
 afterEach(() => setLocale('en'));
 
@@ -67,6 +70,28 @@ describe('a comparison', () => {
     await state.run('version_back');
     expect(state.previewed).toBeNull();
     expect(comparedRows(state)).toEqual([]);
+  });
+
+  it('leaves out a check that only one side ran and that passes', async () => {
+    const { state } = await open('no-target');
+    await state.run('version_keep', { name: 'For no printer' });
+    await state.edit('set_parameter', { name: 'base_t', value: '6 mm' }, 'Set base_t');
+    await state.run('version_compare', { id: state.versions.versions[0]!.id });
+    const part = 'motor_mount';
+    const of = (results: PartChecks['results']): PartChecks[] => [{ part, state: results.length > 0 ? 'checked' : 'unchecked', results, not_checked: [] } as unknown as PartChecks];
+    const ran = of([
+      { check: 'bridge', status: 'pass' },
+      { check: 'island', status: 'fail' },
+    ] as unknown as PartChecks['results']);
+    // As when one of the two is made for no printer yet, in either direction.
+    for (const [here, there] of [
+      [of([]), ran],
+      [ran, of([])],
+    ] as const) {
+      const checked = (row: { label: string }) => row.label.startsWith('Motor mount · ');
+      const core = { ...plain(state), checks: here, pendingChange: { ...state.pendingChange!, checks: there } } as unknown as CoreState;
+      expect(comparedRows(core).filter(checked)).toHaveLength(1);
+    }
   });
 
   it('gives its place to the comparison with another version', async () => {

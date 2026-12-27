@@ -30,7 +30,8 @@
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
   const rows = $derived(given ?? (core.pendingChange ? previewRows(core.pendingChange, t, core.slicing.parts) : []));
-  const also = $derived(core.pendingChange && alsoAffected(core.pendingChange));
+  // What a change does to other parts says nothing of a kept version, which has all of them.
+  const also = $derived(given || !core.pendingChange ? null : alsoAffected(core.pendingChange));
 
   $effect.pre(() =>
     actions.register({
@@ -41,8 +42,8 @@
       run: () => {
         if (!also) return;
         view.mode = 'assemble';
-        // The card with the decision stays in sight beside the parts. A kept version's is over the view.
-        if (core.versions.comparing === null) view.showAssistant();
+        // The card with the decision stays in sight beside the parts.
+        view.showAssistant();
         view.setHidden(also.parts, false);
         view.frame(also.parts[0]!, null);
       },

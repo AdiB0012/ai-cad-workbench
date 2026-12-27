@@ -104,6 +104,10 @@ test('a version is kept under a name, compared with the project, and gone back t
   await expect(card(page)).toContainText('Motor mount');
   await expect(ghost(page)).not.toHaveAttribute('data-ghost', '0');
   await expect(page.getByText('Kept version “Thin base”')).toBeVisible();
+  // The card leaves the list free, so that another version can be compared.
+  const below = (await bottom(page).boundingBox())!;
+  const over = (await card(page).boundingBox())!;
+  expect(over.y + over.height).toBeLessThanOrEqual(below.y);
   // Looking changes nothing.
   expect(await value(page, 'base_t')).toBe('6 mm');
 

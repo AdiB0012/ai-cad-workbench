@@ -175,6 +175,8 @@
   const printing = $derived(view.mode === 'print');
   /** How high the printer's card is, which covers the lower end of Print prep's lists. */
   let cardHeight = $state(0);
+  /** How high the panel below the model is, which the card of a compared version keeps clear of. */
+  let belowHeight = $state(0);
   let printsIn = $state<'tree' | 'side'>('tree');
   $effect(() => {
     printsIn = printing ? 'side' : 'tree';
@@ -469,7 +471,7 @@
     <main class="centre">
       {#if coreState.firstRun.open && !coreState.recovery}<FirstRun />{/if}
       <Viewport theme={view.theme} />
-      <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
+      <div class="below" bind:clientHeight={belowHeight}><ChecksPanel state={view.panels.checks} tab={view.shownTab} /></div>
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
       {#if (coreState.failure || coreState.lastRun) && view.dialog !== 'recovery' && !starting}
@@ -479,7 +481,7 @@
         </div>
       {/if}
       {#if coreState.compared}
-        <div class="fixes"><CompareCard version={coreState.compared} /></div>
+        <div class="fixes version" style:--below={`${belowHeight}px`}><CompareCard version={coreState.compared} /></div>
       {:else if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {/if}
@@ -637,5 +639,12 @@
     display: flex;
     flex-direction: column;
     z-index: 9;
+  }
+  /* It leaves the list of the versions free, so that another one can be compared. */
+  .fixes.version {
+    max-height: max(min(300px, calc(100% - 64px)), calc(100% - 64px - var(--below)));
+  }
+  .below {
+    flex: none;
   }
 </style>

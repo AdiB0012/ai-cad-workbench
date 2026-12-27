@@ -8,7 +8,11 @@ import { t } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { previewRows, type PreviewRow } from './preview';
 
-/** The checks of the altered parts that come out otherwise in the version. */
+/**
+ * The checks of the altered parts that come out otherwise in the version. One
+ * that passes there and never ran here, as in a project that is made for no
+ * printer yet, is no news.
+ */
 function checkRows(core: CoreState, preview: PreviewView): PreviewRow[] {
   return preview.parts.flatMap(({ part, change }) => {
     if (change !== 'changed') return [];
@@ -16,7 +20,7 @@ function checkRows(core: CoreState, preview: PreviewView): PreviewRow[] {
     // A part whose shape and target are the same has the checks it has now.
     const then = preview.checks.find((checks) => checks.part === part) ?? now;
     return comparedChecks(now, then)
-      .filter((row) => row.differs)
+      .filter(({ differs, statuses }) => differs && !(statuses?.includes(null) && statuses.includes('pass')))
       .map(({ label, values: [before, after], statuses }) => ({
         label: `${partName(part)} · ${label}`,
         before,
