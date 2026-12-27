@@ -80,6 +80,30 @@ test('the window answers within 100 ms (NF-05, NF-07)', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('a long list below the model is drawn bit by bit, down to its last row (NF-05, NF-07)', async ({ page }) => {
+  const { errors } = await openCar(page);
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true });
+  /** How many rows there are at the first frame after a click on the tab. */
+  const atOnce = (name: string, rows: string) =>
+    tab(name).evaluate(async (button: HTMLElement, rows) => {
+      button.click();
+      await new Promise((done) => requestAnimationFrame(done));
+      return document.querySelectorAll(rows).length;
+    }, rows);
+  const printed = '[role="tabpanel"] tr[data-part]';
+  const checked = '[role="tabpanel"] section[data-part]';
+  expect(await atOnce('Shopping list', printed)).toBe(10);
+  await expect(page.locator(printed)).toHaveCount(200);
+  expect(await atOnce('Checks', checked)).toBe(10);
+  await expect(page.locator(checked)).toHaveCount(200);
+  // Who asks for the finding of the last part need not wait for its row (F-906).
+  await page.locator('[data-action="selection.part.part_200"]').click();
+  await tab('Shopping list').click();
+  await page.locator('[data-action="next.finding.part_200.overhang"]').click();
+  await expect(page.locator('section[data-part="part_200"] li[data-check="overhang"]')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test('what a frame draws of a whole car is little more than its bodies (NF-01)', async ({ page }) => {
   const { errors } = await openCar(page);
   const calls = () => page.evaluate(() => window.__acwScene!.calls);
