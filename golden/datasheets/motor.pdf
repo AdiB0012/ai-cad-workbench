@@ -1,0 +1,84 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 0 /Resources << /Font << /F 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 676 >>
+stream
+BT /F 20 Tf 60 770 Td (MW-2830 brushless motor) Tj ET
+BT /F 11 Tf 60 748 Td (Musterwerk   Datasheet, rev. B) Tj ET
+BT /F 14 Tf 60 700 Td (Specification) Tj ET
+BT /F 11 Tf 60 672 Td (KV) Tj ET
+BT /F 11 Tf 60 654 Td (Input) Tj ET
+BT /F 11 Tf 60 636 Td (Max. continuous current) Tj ET
+BT /F 11 Tf 60 618 Td (No-load current \(10 V\)) Tj ET
+BT /F 11 Tf 60 600 Td (Weight) Tj ET
+BT /F 11 Tf 60 582 Td (Operating temperature) Tj ET
+BT /F 11 Tf 300 672 Td (3200 rpm/V) Tj ET
+BT /F 11 Tf 300 654 Td (2-3S LiPo \(7.4-11.1 V\)) Tj ET
+BT /F 11 Tf 300 636 Td (32 A) Tj ET
+BT /F 11 Tf 300 618 Td (1.8 A) Tj ET
+BT /F 11 Tf 300 600 Td (78 g) Tj ET
+BT /F 11 Tf 300 582 Td (-10 to 80 °C) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 0 /Resources << /Font << /F 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 1914 >>
+stream
+BT /F 14 Tf 60 770 Td (Dimensions) Tj ET
+BT /F 11 Tf 60 740 Td (Body) Tj ET
+BT /F 11 Tf 60 722 Td (Mounting holes) Tj ET
+BT /F 11 Tf 60 704 Td (Pitch circle) Tj ET
+BT /F 11 Tf 60 686 Td (Shaft diameter) Tj ET
+BT /F 11 Tf 60 668 Td (Shaft length) Tj ET
+BT /F 11 Tf 300 740 Td (Ø28 x 30 mm) Tj ET
+BT /F 11 Tf 300 722 Td (4 x M3, depth 5 mm) Tj ET
+BT /F 11 Tf 300 704 Td (Ø16 mm) Tj ET
+BT /F 11 Tf 300 686 Td (Ø4 mm, flat 3.5 mm) Tj ET
+BT /F 11 Tf 300 668 Td (12.5 mm) Tj ET
+0.8 w
+226 330 m 226 360.928 200.928 386 170 386 c 139.072 386 114 360.928 114 330 c 114 299.072 139.072 274 170 274 c 200.928 274 226 299.072 226 330 c S
+186 330 m 186 338.837 178.837 346 170 346 c 161.163 346 154 338.837 154 330 c 154 321.163 161.163 314 170 314 c 178.837 314 186 321.163 186 330 c S
+178 330 m 178 334.418 174.418 338 170 338 c 165.582 338 162 334.418 162 330 c 162 325.582 165.582 322 170 322 c 174.418 322 178 325.582 178 330 c S
+[6 4] 0 d
+202 330 m 202 347.673 187.673 362 170 362 c 152.327 362 138 347.673 138 330 c 138 312.327 152.327 298 170 298 c 187.673 298 202 312.327 202 330 c S
+[] 0 d
+208 330 m 208 333.314 205.314 336 202 336 c 198.686 336 196 333.314 196 330 c 196 326.686 198.686 324 202 324 c 205.314 324 208 326.686 208 330 c S
+176 362 m 176 365.314 173.314 368 170 368 c 166.686 368 164 365.314 164 362 c 164 358.686 166.686 356 170 356 c 173.314 356 176 358.686 176 362 c S
+144 330 m 144 333.314 141.314 336 138 336 c 134.686 336 132 333.314 132 330 c 132 326.686 134.686 324 138 324 c 141.314 324 144 326.686 144 330 c S
+176 298 m 176 301.314 173.314 304 170 304 c 166.686 304 164 301.314 164 298 c 164 294.686 166.686 292 170 292 c 173.314 292 176 294.686 176 298 c S
+340 274 m 460 274 l 460 386 l 340 386 l 340 274 l S
+340 322 m 290 322 l 290 338 l 340 338 l S
+BT /F 10 Tf 162 392 Td (Ø28) Tj ET
+BT /F 10 Tf 392 392 Td (30) Tj ET
+BT /F 10 Tf 302 344 Td (12.5) Tj ET
+BT /F 10 Tf 210 278 Td (4x M3) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000353 00000 n 
+0000001080 00000 n 
+0000001215 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+3181
+%%EOF

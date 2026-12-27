@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use acw_rules::Origin;
 use acw_rules::component::catalog::{Entry, catalog};
 use acw_rules::component::edit::{Draft, edited, new_id};
+use acw_rules::component::reading::{self, Filled};
 use acw_rules::component::{Component, Unmeasured, builtin_component};
 use acw_store::{ComponentRow, Library};
 use serde::Serialize;
@@ -64,6 +65,16 @@ pub struct Components {
     loaded: bool,
     /// Why they are not.
     error: Option<Failure>,
+}
+
+/// What a new component was filled in from (F-403).
+#[derive(Debug)]
+pub struct FromFiles<'f> {
+    pub filled: &'f Filled,
+    /// Where the files can be had, or empty.
+    pub url: &'f str,
+    /// The day they were read, as `2026-12-27`.
+    pub day: &'f str,
 }
 
 impl Default for Components {
@@ -144,12 +155,15 @@ impl Components {
 
     /// Saves the user's `draft` for the component `id`, or as a new
     /// component without one, and answers its id. An edit that gives a
-    /// built-in component back its own values removes the edit.
+    /// built-in component back its own values removes the edit. A new one
+    /// names the files it was filled in `from` as the source of what they
+    /// said (F-403).
     pub fn save(
         &mut self,
         library: &Library,
         id: Option<&str>,
         draft: Draft,
+        from: Option<&FromFiles<'_>>,
     ) -> Result<String, Failure> {
         self.ready_to_write(library)?;
         let component = match id {
@@ -161,7 +175,12 @@ impl Components {
             }
             None => {
                 let id = new_id(&draft.title(), |id| self.entries.iter().any(|e| e.id == id));
-                edited(id, None, None, draft).map_err(invalid)?
+                let mut component = edited(id, None, None, draft).map_err(invalid)?;
+                if let Some(FromFiles { filled, url, day }) = from {
+                    reading::cite(&mut component, filled, url, day);
+                    component.validate_edited().map_err(invalid)?;
+                }
+                component
             }
         };
         if builtin_component(&component.id).map_err(invalid)?.as_ref() == Some(&component) {
@@ -250,7 +269,7 @@ mod tests {
         let (mut components, library) = open();
         let mut servo = draft(&components, SERVO);
         servo.envelope.measured = true;
-        let id = components.save(&library, Some(SERVO), servo).unwrap();
+        let id = components.save(&library, Some(SERVO), servo, None).unwrap();
         assert_eq!(id, SERVO);
         let entry = components.entry(SERVO).unwrap();
         assert_eq!(entry.origin, Origin::Edited);
@@ -260,7 +279,7 @@ mod tests {
         // Its own values again: the row goes.
         let mut servo = draft(&components, SERVO);
         servo.envelope.measured = false;
-        components.save(&library, Some(SERVO), servo).unwrap();
+        components.save(&library, Some(SERVO), servo, None).unwrap();
         assert_eq!(components.entry(SERVO).unwrap().origin, Origin::BuiltIn);
         assert!(library.components().unwrap().is_empty());
         let err = components.remove(&library, SERVO).unwrap_err();
@@ -273,8 +292,10 @@ mod tests {
         let mut servo = draft(&components, SERVO);
         servo.maker = String::new();
         servo.model = "My servo".into();
-        let first = components.save(&library, None, servo.clone()).unwrap();
-        let second = components.save(&library, None, servo).unwrap();
+        let first = components
+            .save(&library, None, servo.clone(), None)
+            .unwrap();
+        let second = components.save(&library, None, servo, None).unwrap();
         assert_eq!(
             (first.as_str(), second.as_str()),
             ("user-my-servo", "user-my-servo-2")
@@ -302,7 +323,9 @@ mod tests {
         let (mut components, library) = open();
         let mut servo = draft(&components, SERVO);
         servo.model = " ".into();
-        let err = components.save(&library, Some(SERVO), servo).unwrap_err();
+        let err = components
+            .save(&library, Some(SERVO), servo, None)
+            .unwrap_err();
         assert_eq!(err.code, "component_invalid");
         assert!(err.detail.contains("model must not be empty"), "{err:?}");
         assert!(library.components().unwrap().is_empty());
@@ -327,7 +350,9 @@ mod tests {
         assert!(broken.error.as_ref().unwrap().contains("does not parse"));
         let mut servo = draft(&components, SERVO);
         servo.model = "Mended".into();
-        components.save(&library, Some("user-a"), servo).unwrap();
+        components
+            .save(&library, Some("user-a"), servo, None)
+            .unwrap();
         assert!(components.entry("user-a").unwrap().component.is_ok());
         components.remove(&library, "user-b").unwrap();
         assert_eq!(library.components().unwrap().len(), 1);

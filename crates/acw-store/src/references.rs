@@ -204,7 +204,7 @@ pub fn write_ignore<'f>(
 }
 
 /// The SHA-256 of `bytes` as lowercase hex.
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(bytes) {
         let _ = write!(hex, "{byte:02x}");
@@ -225,7 +225,7 @@ fn is_folder(path: &Path) -> bool {
 
 /// Makes `dir`, or refuses one that is a link: a shared project could
 /// otherwise have the app write outside it.
-fn own_folder(dir: &Path) -> Result<(), Error> {
+pub(crate) fn own_folder(dir: &Path) -> Result<(), Error> {
     if fs::symlink_metadata(dir).is_ok_and(|there| !there.is_dir()) {
         return Err(Error::Invalid {
             path: dir.to_path_buf(),

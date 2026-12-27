@@ -106,6 +106,9 @@ export const THREADS = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'] as const;
 
 /** One group of mounting holes. Only the fields of its layout and kind count. */
 export interface HolesRow {
+  /** Which holes of the maker's files the row is about, as the core names them; none for a row of the user's own (F-403). */
+  file?: string;
+  /** Empty until the user says which screw a hole of the maker's file is for. */
   thread: string;
   layout: 'circle' | 'grid';
   kind: 'threaded' | 'plain';
@@ -117,7 +120,7 @@ export interface HolesRow {
   depth_mm: string;
   diameter_mm: string;
 }
-export type HolesNumber = Exclude<keyof HolesRow, 'thread' | 'layout' | 'kind'>;
+export type HolesNumber = Exclude<keyof HolesRow, 'file' | 'thread' | 'layout' | 'kind'>;
 
 export const ZONE_KINDS = ['cooling', 'cables', 'connector', 'moving'] as const;
 export const ZONE_SIDES = ['mount', 'away', 'around', 'east', 'west', 'north', 'south'] as const;
@@ -132,7 +135,8 @@ export interface ZoneRow {
 export interface ComponentForm {
   maker: string;
   model: string;
-  category: ComponentCategory;
+  /** Empty until the user picks one of those the maker's datasheet gives. */
+  category: ComponentCategory | '';
   note: string;
   license: string;
   presence: Record<GroupId, Presence>;
@@ -277,6 +281,7 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; gr
   const single = (group: keyof typeof FIELDS) => (known(group) ? values(group) : null);
 
   if (form.model.trim() === '') bad.push('model');
+  if (form.category === '') bad.push('category');
   const groups = {
     envelope: values('envelope'),
     flange: single('flange'),
@@ -287,6 +292,7 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; gr
       ? {
           holes: form.holes.map((row, i) => {
             const hole: Record<string, unknown> = { thread: row.thread };
+            if (row.thread === '') bad.push(`mount.${i}.thread`);
             for (const { key, optional } of numbersOf(row)) {
               const name = `mount.${i}.${key}`;
               const value = read(name, row[key], optional);
