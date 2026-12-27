@@ -62,7 +62,7 @@
                 "min_mm": 21.95,
                 "max_mm": 22.05
               },
-              {"id": "clear", "kind": "no_collisions", "min_mm": 4.99}
+              {"id": "clear", "kind": "no_collisions", "min_mm": 5}
             ]
           }
         }
