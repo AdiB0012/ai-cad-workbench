@@ -355,6 +355,15 @@ impl Call {
         } = field;
         match self.name() {
             "add_joint" => self.made("added", part, feature),
+            // The teeth of both gears become parameters (F-410).
+            "gear_mesh" => {
+                path == "teeth"
+                    && ["pinion", "gear"].iter().any(|key| {
+                        self.input
+                            .get(key)
+                            .is_some_and(|at| at["part"] == part && at["id"] == feature)
+                    })
+            }
             "add_ready_part" => self.made("parts", part, feature),
             "propose_fit_correction" => self.given("part") == Some(part) && path == FIT_CORRECTION,
             _ if self.given("part") != Some(part) || self.given("id") != Some(feature) => false,

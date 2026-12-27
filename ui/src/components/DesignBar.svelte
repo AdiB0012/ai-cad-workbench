@@ -55,8 +55,17 @@
   .bar :global(.tb[aria-pressed='true'] .icon) {
     color: inherit;
   }
-  /* A narrow view keeps the names, as the mockup shows them. The German ones are longer. */
-  @container (min-width: 880px) {
+  /* A narrow view keeps the names, as the mockup shows them. The German ones
+     are longer: they stand closer, so that the window's first size has them in one row. */
+  .bar:lang(de) :global(.tb) {
+    padding: 5px 3px;
+  }
+  @container (min-width: 865px) {
+    .bar:lang(de) :global(.tb) {
+      padding: 5px;
+    }
+  }
+  @container (min-width: 940px) {
     .icon {
       display: flex;
     }
@@ -64,7 +73,7 @@
       display: none;
     }
   }
-  @container (min-width: 975px) {
+  @container (min-width: 1060px) {
     .bar:not(:lang(de)) {
       gap: 2px;
     }
@@ -72,16 +81,16 @@
       padding: 5px 9px;
     }
   }
-  @container (min-width: 1000px) {
+  @container (min-width: 1100px) {
     .icon:lang(de) {
       display: flex;
     }
   }
-  @container (min-width: 1100px) {
+  @container (min-width: 1210px) {
     .bar {
       gap: 2px;
     }
-    .bar :global(.tb) {
+    .bar:lang(de) :global(.tb) {
       padding: 5px 9px;
     }
   }

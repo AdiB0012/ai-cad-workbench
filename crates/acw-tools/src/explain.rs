@@ -60,9 +60,13 @@ fn follows(rule: Rule, number: &str) -> &'static [&'static str] {
         (Rule::Dovetail, "extend_mm") => &["end", "fit", "fit_correction"],
         (Rule::Dovetail, "depth_mm") => &["end", "depth_mm", "fit", "fit_correction"],
         (Rule::Dovetail, _) => &["end", "depth_mm", "width_mm", "fit", "fit_correction"],
-        (Rule::GearBore, "bore.across_flat_mm") => {
-            &["bore.across_flat_mm", "bore.fit", "fit_correction"]
-        }
+        // The hole shrink goes by the size of the shaft.
+        (Rule::GearBore, "bore.across_flat_mm") => &[
+            "bore.diameter_mm",
+            "bore.across_flat_mm",
+            "bore.fit",
+            "fit_correction",
+        ],
         (Rule::GearBore, _) => &["bore.diameter_mm", "bore.fit", "fit_correction"],
         (Rule::SnapHook, _) => &["end", "length_mm", "undercut_mm", "use"],
         (Rule::SnapCatch, "width_mm") => &["end", "width_mm", "fit", "fit_correction"],

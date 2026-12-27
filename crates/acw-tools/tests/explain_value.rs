@@ -424,7 +424,7 @@ fn part_with(state: &ProjectState, part: &str, mut feature: Value) -> ChangeSet 
     feature["id"] = json!("sized");
     feature["intent"] = json!("i-1");
     feature["on"] = json!({ "face": "body.end" });
-    if feature["type"] != "dovetail" {
+    if feature["type"] != "dovetail" && feature["type"] != "gear" {
         let mut point = json!({ "id": "a", "at": ["0 mm", "0 mm"] });
         if feature["type"] == "split_joint" {
             point["toward"] = json!("0 deg");
@@ -532,6 +532,46 @@ fn a_number_nobody_typed_names_the_last_input_that_moves_it() {
     ] {
         assert!(moved.contains(each), "{each} is not in {moved:#?}");
     }
+}
+
+/// F-410: a gear's bore is one input that holds three values, so each number
+/// goes by the ones it needs and not by the whole bore.
+#[test]
+fn a_gear_s_bore_names_who_set_what_it_follows_from() {
+    let gear = json!({ "part": "spur", "id": "gear", "intent": "Drives the axle",
+        "on": { "plane": "XY" }, "teeth": 40, "module_mm": 1, "width_mm": 6,
+        "bore": { "diameter_mm": 5, "across_flat_mm": 4.5, "fit": "sliding" } });
+    let set = |set: Value| json!({ "part": "spur", "id": "gear", "set": set });
+    let about = |field: &str| json!({ "part": "spur", "feature": "gear", "field": field });
+    let flat = |mm: f64| json!({ "bore": { "diameter_mm": 5, "across_flat_mm": mm, "fit": "sliding" } });
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", start(), false);
+    session.hand("create_part", json!({ "part": "spur" }), 1);
+    session.hand("add_gear", gear.clone(), 2);
+    session.turn(&[("set_feature", set(flat(4.0)))], 3);
+    session.turn(&[("set_feature", set(json!({ "width_mm": 8 })))], 4);
+    let why = session.why(about("bore.diameter_mm"));
+    assert_eq!(why["set_by"], by("user", 2));
+    assert_eq!(why["numbers"][0]["name"], "bore.diameter_mm");
+    let why = session.why(about("bore.across_flat_mm"));
+    assert_eq!(why["set_by"], by("ai", 3));
+    assert_eq!(why["numbers"][0]["name"], "bore.across_flat_mm");
+
+    // The first step of a session names its author for what it gives itself:
+    // working out a pair puts the teeth of both gears into parameters.
+    let mut pinion = gear;
+    pinion["id"] = json!("pinion");
+    pinion["teeth"] = json!(20);
+    pinion["operation"] = json!("add");
+    session.hand("add_gear", pinion, 5);
+    let (dir, state) = (tempfile::tempdir().unwrap(), session.state());
+    let mut session = Session::open(dir.path(), "b", state, false);
+    let at = |id: &str| json!({ "part": "spur", "id": id });
+    let mesh = json!({ "name": "drive", "pinion": at("pinion"), "gear": at("gear") });
+    session.turn(&[("gear_mesh", mesh)], 6);
+    assert_eq!(session.why(about("teeth"))["set_by"], by("ai", 6));
+    assert!(session.why(about("width_mm"))["set_by"].is_null());
 }
 
 #[test]
@@ -854,7 +894,10 @@ fn the_ui_tests_read_the_core_s_own_answers() {
     let mut state = start();
     let mut lines = Vec::new();
     let mut questions = Vec::new();
-    for (n, feature) in sized_features().into_iter().enumerate() {
+    let gear = json!({ "type": "gear", "teeth": 40, "module": "1 mm", "width": "6 mm",
+                       "operation": "add",
+                       "bore": { "diameter": "5 mm", "across_flat": "4.5 mm", "fit": "sliding" } });
+    for (n, feature) in sized_features().into_iter().chain([gear]).enumerate() {
         let part = format!("part_{n}");
         state.apply(&part_with(&state, &part, feature)).unwrap();
         questions.push(json!({ "part": part, "feature": "sized" }));

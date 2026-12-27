@@ -139,6 +139,12 @@
     if (kind.kind === 'component') return componentHint(text(field));
     if (kind.kind === 'base' && text(field) === '') return t(kind.takes === 'edge' ? 'form.orEdge' : 'form.orFace');
     if (field === 'height_mm') return t('form.capital');
+    if (field === 'diametral_pitch') return t('form.perInch');
+    if (field === 'module_mm') return t('form.module');
+    if (field === 'bore.diameter_mm') return t(values.bought === true ? 'form.shaftBought' : 'form.shaft');
+    if (field === 'bore.across_flat_mm') return t('form.acrossFlat');
+    if (field === 'bought') return t('form.boughtGear');
+    if (field === 'pressure_angle_deg') return t('form.pressureAngle');
     if (field.endsWith('angle_deg')) return t(form.tool.name === 'add_text' ? 'form.upright' : 'form.fullTurn');
     if (field === 'direction' && form.tool.name === 'add_extrude' && cutsAway(values, part)) return t('form.cutsAway');
     return field === 'alias' && moved !== null ? t('form.aliasMoves', { alias: text(field).trim(), face: moved }) : null;
