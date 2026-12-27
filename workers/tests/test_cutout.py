@@ -207,6 +207,17 @@ def test_a_pin_s_hole_is_tried_as_any_hole() -> None:
     assert size(cut(whole, "p")) == pytest.approx([14.1, 14.1, 11], abs=1e-3)
 
 
+def test_a_pin_s_hole_at_an_interface_is_tried_where_it_lies() -> None:
+    # The interface's own place in the part, a quarter turn about its middle.
+    seat = {"origin_mm": [5.0, 3.0, 25.0], "x": [0.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0]}
+    holes = pin("p", "hole", [("a", 0.0, 0.0), ("b", 12.0, 0.0)], 4.1, 8.0)
+    whole = slab(60, 60, 20, {**holes, "seat": seat})
+    for point, y in (("a", 3.0), ("b", 15.0)):
+        box = main(rebuild_part(cut(whole, "p", point=point)))["bbox_mm"]
+        assert box["size"] == pytest.approx([14.1, 14.1, 11], abs=1e-3)
+        assert (box["min"][1] + box["max"][1]) / 2 == pytest.approx(y, abs=1e-3)
+
+
 def test_the_checks_look_at_the_block_alone() -> None:
     # The seat stands under a roof that needs support; the block round it
     # does not.

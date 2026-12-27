@@ -3,12 +3,13 @@
 //!
 //! A test piece is a block cut out of the part round one feature, as it will
 //! print there. For a joint it needs both sides, which are features of two
-//! parts, and nothing in the project says which two belong together. So the
-//! other side is found:
+//! parts, and the project says which two belong together only where they
+//! meet at an interface. The other side is found:
 //!
 //! - **By its name**, where `add_joint` made both. The features of one joint
 //!   begin with the joint's id, and end in the words of [`ENDS`]. An id never
 //!   changes (D-03).
+//! - **By the interface** the pins of both sides stand at (F-118).
 //! - **By its size** otherwise: the same type of feature with the opposite
 //!   end, drawn from the same width and depth. There may be several, such as
 //!   four rails alike, so the user can pick another.
@@ -21,7 +22,7 @@ use acw_rules::test_piece::{self, Cut};
 use serde_json::{Value, json};
 
 use crate::gist::Graph;
-use crate::graph::{Feature, SnapEnd, SplitEnd};
+use crate::graph::{CrossPartRef, Feature, HoleAt, SnapEnd, SplitEnd};
 use crate::params::Evaluation;
 use crate::state::ProjectState;
 
@@ -75,14 +76,16 @@ pub fn others(state: &ProjectState, values: &Evaluation, side: &Side) -> Vec<Sid
                 continue;
             }
             let by_name = named.as_deref() == Some(id) && alike(this, feature);
-            if by_name || goes_into(this, feature, values) {
-                found.push((!by_name, part != side.part, Side::new(part, id)));
+            let fits = goes_into(this, feature, values);
+            if by_name || fits {
+                let known = by_name || meet(this, feature);
+                found.push((!known, part != side.part, Side::new(part, id)));
             }
         }
     }
-    // The one of the same name first. A joint within one part is the
-    // exception: its bodies print together.
-    found.sort_by_key(|(unnamed, apart, _)| (*unnamed, !*apart));
+    // What the project knows to belong together first. A joint within one
+    // part is the exception: its bodies print together.
+    found.sort_by_key(|(guessed, apart, _)| (*guessed, !*apart));
     found.into_iter().map(|(_, _, side)| side).collect()
 }
 
@@ -117,6 +120,18 @@ fn other_name(id: &str) -> Option<String> {
     let other = if *a == end { b } else { a };
     let number = id.get(joint.len() + 1 + end.len()..)?;
     Some(format!("{joint}_{other}{number}"))
+}
+
+/// Whether both are pins or their holes at one interface.
+fn meet(a: &Feature, b: &Feature) -> bool {
+    let interface = |feature: &Feature| match feature {
+        Feature::Pin(pin) => match &pin.at {
+            HoleAt::CrossPart(CrossPartRef::Interface(on)) => Some(on.interface.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    interface(a).is_some_and(|name| interface(b) == Some(name))
 }
 
 /// Whether both are of one type, as the two sides of a joint are.
@@ -326,6 +341,38 @@ mod tests {
         );
         assert_eq!(holder(&state, &Side::new("nose", "j2_holes_a")), None);
         assert_eq!(holder(&state, &Side::new("tub", "dowel")), None);
+    }
+
+    /// Two motors on pins alike: each mount goes with the pins at its own
+    /// interface, whatever the parts are called.
+    #[test]
+    fn pins_at_an_interface_know_their_other_side() {
+        let at_interface = |id: &str, interface: &str, end: &str, side: &str| {
+            let mut f = pin(id, end, "3 mm");
+            f["type"] = json!("pin");
+            f["at"] = json!({ "interface": interface, "item": "hole_points", "side": side });
+            f
+        };
+        let holes = vec![
+            at_interface("front_holes", "front", "hole", "base"),
+            at_interface("rear_holes", "rear", "hole", "base"),
+        ];
+        let state = model(&[
+            (
+                "a_mount",
+                vec![at_interface("p", "front", "pin", "attached")],
+            ),
+            (
+                "b_mount",
+                vec![at_interface("p", "rear", "pin", "attached")],
+            ),
+            ("tub", holes),
+        ]);
+        assert_eq!(
+            of(&state, "tub", "rear_holes"),
+            [at("b_mount", "p"), at("a_mount", "p")]
+        );
+        assert_eq!(of(&state, "b_mount", "p")[0], at("tub", "rear_holes"));
     }
 
     #[test]
