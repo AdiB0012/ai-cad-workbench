@@ -166,7 +166,8 @@
       </ul>
     {/if}
     {#if refused?.feature === null}<EditResultLine result={refused.result} />{/if}
-    {#if canAll}
+    <!-- A test piece mostly shows one hole or joint: one word on it is all there is. -->
+    {#if canAll && (print.test_piece === null || open.length > 1)}
       <div class="buttons"><ActionButton id={`fit.all.${print.id}`} variant="text" tone="secondary" /></div>
     {/if}
   </div>

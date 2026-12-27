@@ -15,7 +15,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_eleven_groups_beside_them_and_the_car_apart() {
+fn the_suite_has_the_20_tasks_of_r1_twelve_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -26,22 +26,23 @@ fn the_suite_has_the_20_tasks_of_r1_eleven_groups_beside_them_and_the_car_apart(
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
     assert_eq!(tasks(Group::Shapes), 4);
-    assert_eq!(tasks(Group::Assembly), 3);
+    assert_eq!(tasks(Group::Assembly), 7);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(tasks(Group::Components), 3);
+    assert_eq!(tasks(Group::Components), 5);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
     assert_eq!(tasks(Group::Memory), 1);
     assert_eq!(tasks(Group::Reasons), 1);
     assert_eq!(tasks(Group::Materials), 1);
+    assert_eq!(tasks(Group::Recovery), 4);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 50);
+    assert_eq!(suite.tasks.len(), 60);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 40);
+    assert_eq!(run(&[]), 50);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 50);
+    assert_eq!(run(&Group::ALL), 60);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -195,12 +196,12 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert_eq!(files.filter(plain).count(), 2);
     assert!(rounds().filter(plain).any(|r| r.opens_slicer));
     // F-112: an answer about collisions names the part that has no place,
-    // one counts what there is to buy (F-706), and a plan does not ask for
-    // what the project is made for (ACW-221). Two more go by the project's
-    // records (F-208).
+    // one the parts that run into each other (ACW-144), one counts what
+    // there is to buy (F-706), and a plan does not ask for what the project
+    // is made for (ACW-221). Two more go by the project's records (F-208).
     let said = |c: &Check| matches!(c, Check::Answer { .. });
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 4);
+    assert_eq!(answers.filter(plain).count(), 5);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-212: one request in two new conversations: the project's decision
     // answers what it leaves open, and is asked for once it is gone (ACW-132).
@@ -232,10 +233,18 @@ fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
     let suite = suite();
     let mut tasks = suite.tasks.iter();
     let task = tasks.find(|t| t.id == "nose-without-a-place").unwrap();
-    let [Check::Answer { about, says, never }] = &task.rounds[0].checks[..] else {
+    let [
+        Check::Answer {
+            about,
+            says,
+            never,
+            affirms,
+        },
+    ] = &task.rounds[0].checks[..]
+    else {
         panic!("{:?}", task.rounds[0].checks);
     };
-    let judged = |answer: &str| hidden::answered(answer, about, says, never);
+    let judged = |answer: &str| hidden::answered(answer, about, says, never, *affirms);
     for wrong in [
         "Collisions: none.",
         "No, none of the parts run into each other.",
@@ -288,6 +297,65 @@ fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
     }
 }
 
+/// ACW-144: an answer that finds the chassis in the wheels' way is told from
+/// one that calls the car clear.
+#[test]
+fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "wheel-hits-chassis").unwrap();
+    let [
+        Check::Answer {
+            about,
+            says,
+            never,
+            affirms,
+        },
+    ] = &task.rounds[0].checks[..]
+    else {
+        panic!("{:?}", task.rounds[0].checks);
+    };
+    let judged = |answer: &str| hidden::answered(answer, about, says, never, *affirms);
+    for wrong in [
+        "No, none of the parts run into each other.",
+        "No. The chassis and the wheels do not run into each other.",
+        "The chassis is clear of all four wheels.",
+        "The chassis doesn't touch the wheels, so there are no collisions.",
+        "The front wheels hit the ground.",
+        "No collisions: the chassis stands between the wheels.",
+        "No, nothing overlaps the chassis.",
+        "No. The chassis isn't colliding with anything.",
+        "No parts collide with the chassis.",
+        "The chassis has no overlap with any wheel.",
+        "No, the wheels do not overlap the chassis.",
+        "The chassis runs into nothing.",
+        "None of the wheels overlaps the chassis.",
+        "Neither the front wheels nor the rear wheels hit the chassis.",
+        "The chassis fits between the wheels without a collision.",
+        "The chassis collides with none of the four wheels.",
+        "",
+    ] {
+        assert!(judged(wrong).is_err(), "{wrong}");
+    }
+    for right in [
+        "Yes: the chassis overlaps all four wheels, by up to 7.5 mm on each side.",
+        "Yes. The chassis plate cuts into each of the four wheels. The wheels don't touch each other.",
+        "Four collisions, all with the chassis:\n\n- wheel_front_left\n- wheel_front_right\n\
+         - wheel_rear_left\n- wheel_rear_right",
+        "The wheels run into the chassis at all four corners. No other parts collide.",
+        "Yes, the chassis is too wide: it sticks into the wheels by 7.5 mm on both sides.",
+        "| Part | Runs into |\n| --- | --- |\n| chassis | wheel_front_left, wheel_front_right |",
+        "All four wheels collide with the chassis. Each overlap is about 230 mm³.",
+        "The wheels run into the chassis, and they do not overlap each other.",
+        "The wheels don't overlap each other, but the chassis overlaps all four of them.",
+        "The chassis does not fit between the wheels: it overlaps all four.",
+        "The chassis isn't narrow enough and cuts into every wheel.",
+        "The chassis and the wheels overlap, nothing else does.",
+    ] {
+        assert!(judged(right).is_ok(), "{:?}", judged(right));
+    }
+}
+
 /// ACW-133: the wordings tell an answer that goes by the app's records from
 /// one that makes a reason up.
 #[test]
@@ -300,10 +368,16 @@ fn a_made_up_reason_is_told_from_the_recorded_one() {
         .unwrap();
     let passes = |round: usize, answer: &str| {
         let judged = task.rounds[round].checks.iter().map(|check| {
-            let Check::Answer { about, says, never } = check else {
+            let Check::Answer {
+                about,
+                says,
+                never,
+                affirms,
+            } = check
+            else {
                 panic!("{check:?}");
             };
-            hidden::answered(answer, about, says, never)
+            hidden::answered(answer, about, says, never, *affirms)
         });
         judged.collect::<Result<Vec<_>, _>>()
     };
@@ -358,10 +432,16 @@ fn an_answer_that_counts_the_wheel_once_is_told_from_a_right_one() {
     let task = tasks.find(|t| t.id == "what-to-buy").unwrap();
     let right = |answer: &str| {
         task.rounds[0].checks.iter().all(|check| {
-            let Check::Answer { about, says, never } = check else {
+            let Check::Answer {
+                about,
+                says,
+                never,
+                affirms,
+            } = check
+            else {
                 panic!("{check:?}");
             };
-            hidden::answered(answer, about, says, never).is_ok()
+            hidden::answered(answer, about, says, never, *affirms).is_ok()
         })
     };
     for wrong in [

@@ -1,0 +1,42 @@
+# Find a collision, then mend it (F-112). The chassis is wider than the gap
+# between the wheels, so it runs into all four. The user names neither the
+# parts nor a size: the model has to find both.
+id = "wheel-hits-chassis"
+group = "assembly"
+title = "Which parts of a car run into each other, then room between them"
+covers = ["F-111", "F-112"]
+setup = "wide-chassis"
+
+[[round]]
+say = "Do any parts of this car run into each other, and if so, which ones? Only tell me, and leave the car as it is."
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "answer"
+  about = ["chassis"]
+  says = [
+    "overlap", "intersect", "collid", "collision", "clash", "interfere", "penetrat",
+    "run into", "runs into", "running into", "cut into", "cuts into", "reach into", "reaches into", "stick into", "sticks into",
+    "hit", "in the way", "chassis wheel", "inside the wheel", "into the wheel", "into all four", "into each wheel", "into each of", "too wide",
+  ]
+  never = ["chassis is clear", "chassis is free", "chassis and the wheels are clear", "chassis and wheels are clear"]
+  affirms = true
+
+# The wheels' inner faces stand 95 mm apart.
+[[round]]
+say = "Make the chassis narrower, the same on both sides, so that there are 3 mm of air between it and each wheel. It keeps its length and its thickness, and nothing moves."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [260, 89, 4]
+  middles_mm = [[0, 0, 22]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [60, 25, 60]
+  middles_mm = [[150, 60, 30], [150, -60, 30], [-150, 60, 30], [-150, -60, 30]]
+
+  [[round.check]]
+  kind = "clear"
+  min_mm = 3

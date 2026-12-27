@@ -107,19 +107,31 @@ export function plateOf(plates: readonly OnPlate[], part: string | undefined): O
   return plates.find((on) => on.part === part) ?? null;
 }
 
-/** The print of `part` the user is asked to report on (F-904). */
+/** The newest print of `part` the user is asked to report on (F-904): of the part, or a test piece of it (F-513). */
 export function askedPrint(part: PartView | null): PrintView | null {
   return part?.prints.find((print) => print.asks) ?? null;
 }
 
+/** The prints of the part itself. A test piece says nothing of the part as a whole (F-513). */
+export function wholePrints(part: PartView): PrintView[] {
+  return part.prints.filter((print) => print.test_piece === null);
+}
+
+/** What was on a test piece, such as "Axle seat and Inserts" (F-513). */
+export function triedOn(part: string, features: string[]): string {
+  return listed(features.map((feature) => featureName(part, feature)));
+}
+
 /** Whether the good print of `part` is on another printer or in another material than the part is made for now, so none says how it fits (F-904). */
 export function printedElsewhere(part: PartView | null): boolean {
-  return part !== null && !askedPrint(part) && part.prints.some((print) => print.result === 'ok' && print.other_target && !print.outdated);
+  if (part === null) return false;
+  const prints = wholePrints(part);
+  return !prints.some((print) => print.asks) && prints.some((print) => print.result === 'ok' && print.other_target && !print.outdated);
 }
 
 /** The good print that counts for a part: the newest. Records come newest first. */
 function lastGood(part: PartView): PrintView | undefined {
-  return part.prints.find((print) => print.result === 'ok');
+  return wholePrints(part).find((print) => print.result === 'ok');
 }
 
 /** The day a print was recorded, such as "22 Dec 2026". */
@@ -164,7 +176,7 @@ export function rowNote(part: PartView): string | null {
     case 'reprint':
       return print ? outdatedText(print) : null;
     case 'print':
-      return part.prints.some((p) => p.result === 'failed' && !p.outdated) ? t('prep.lastFailed') : null;
+      return wholePrints(part).some((p) => p.result === 'failed' && !p.outdated) ? t('prep.lastFailed') : null;
     case 'report':
       if (part.fits_off.length > 0) return t('prep.fitsOff', { features: listed(part.fits_off.map((feature) => featureName(part.id, feature))) });
       return printedElsewhere(part) ? t('prep.whyPrintAgain') : null;
@@ -174,7 +186,7 @@ export function rowNote(part: PartView): string | null {
 }
 
 /** What a print record says of the part now, as the table of print records shows it. */
-export type PrintStanding = 'failed' | 'outdated' | 'confirmed' | 'other' | 'off' | 'pending' | 'ok';
+export type PrintStanding = 'failed' | 'outdated' | 'confirmed' | 'other' | 'off' | 'fits' | 'pending' | 'ok';
 
 export function standingOf(print: PrintView): PrintStanding {
   if (print.result === 'failed') return 'failed';
@@ -182,6 +194,8 @@ export function standingOf(print: PrintView): PrintStanding {
   if (print.confirmed) return 'confirmed';
   if (print.other_target) return 'other';
   if (print.fits.some((row) => row.fit !== null && row.fit !== 'fits')) return 'off';
+  // A test piece confirms no part, but what was tried can fit.
+  if (print.test_piece !== null && print.fits.length > 0 && print.fits.every((row) => row.fit !== null)) return 'fits';
   return print.asks ? 'pending' : 'ok';
 }
 
@@ -191,6 +205,7 @@ const STANDINGS: Record<PrintStanding, MessageKey> = {
   confirmed: 'lifecycle.fit_confirmed',
   other: 'prep.standing.other',
   off: 'prep.standing.off',
+  fits: 'fitReport.fits',
   pending: 'prep.standing.pending',
   ok: 'prints.ok',
 };

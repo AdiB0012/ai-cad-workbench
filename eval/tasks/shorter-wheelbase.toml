@@ -1,0 +1,31 @@
+# A car that no longer fits after a change (F-111, F-112): the wheels come
+# closer together and reach into the side pods, which have to give way. The
+# user gives the air, and the model works out the length.
+id = "shorter-wheelbase"
+group = "assembly"
+title = "A shorter wheelbase, with side pods that still fit between the wheels"
+covers = ["F-111", "F-112", "F-117", "F-411"]
+setup = "car-with-pods"
+
+# Between a front and a rear wheel are 240 - 60 = 180 mm.
+[[round]]
+say = "Make the wheelbase 240 mm. The side pods are too long for that: shorten them, the same at both ends, so that there are 5 mm of air between them and each wheel. Everything else stays as it is."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [60, 25, 60]
+  middles_mm = [[120, 80, 30], [120, -80, 30], [-120, 80, 30], [-120, -80, 30]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [170, 20, 30]
+  middles_mm = [[0, 70, 35], [0, -70, 35]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [200, 90, 4]
+  middles_mm = [[0, 0, 22]]
+
+  [[round.check]]
+  kind = "clear"
+  min_mm = 5

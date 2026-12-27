@@ -76,7 +76,10 @@ export function said(entry: HistoryEntry): string {
       if (failed === 0) return t('history.plate', { plate });
       return failed === count ? t('history.plateAllFailed', { plate }) : t('history.plateFailed', { plate, failed, count });
     }
+    case 'test_piece':
+      return t('history.testPiece');
     case 'export':
+      if (entry.tool === 'export_test_piece') return entry.slicer === null ? t('history.exportedTestPiece') : t('history.openedTestPiece', { slicer: entry.slicer });
       if (entry.tool === 'export_shopping_list') return t('history.exportedList', { format: t(entry.format === 'xlsx' ? 'shopping.xlsx' : 'shopping.csv') });
       if (entry.slicer !== null) return t('history.opened', { slicer: entry.slicer });
       if (entry.format !== null) return t('history.exported', { format: entry.format.toUpperCase() });
@@ -86,7 +89,7 @@ export function said(entry: HistoryEntry): string {
 
 /** What stands beside it in grey: a print's note, or an exported file. */
 export function detail(entry: HistoryEntry): string {
-  if (entry.kind === 'print' || entry.kind === 'plate') return entry.note ?? '';
+  if (entry.kind === 'print' || entry.kind === 'plate' || entry.kind === 'test_piece') return entry.note ?? '';
   if (entry.kind === 'export') return entry.file?.split('/').at(-1) ?? '';
   return '';
 }
