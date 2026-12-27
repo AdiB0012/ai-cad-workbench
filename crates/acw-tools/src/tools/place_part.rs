@@ -13,7 +13,7 @@ use crate::tools::add_component::{ComponentId, ComponentMade};
 use crate::tools::set_skeleton::PLACING_ERRORS;
 use crate::types::*;
 
-/// An axis of the part, through its origin.
+// An axis of the part, through its origin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -140,9 +140,8 @@ pub struct PlacePartInput {
     /// name is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
-    /// Make the part this bought component, to build around: it stands there
-    /// by itself, and add_hole of another part drills its mounting holes. A
-    /// part that is a component already becomes this one.
+    /// Make the part this bought component and nothing else, to build around:
+    /// add_hole in another part drills for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<ComponentId>,
     /// What the part stands on. Leave it out to take the part out of this
@@ -242,7 +241,7 @@ impl Tool for PlacePart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). With component, the part is that bought component by itself, so its place is settled before anything is built around it (F-404). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners.",
         requirements: &["F-111", "F-117", "F-119", "F-404", "F-407"],
         errors: &PLACING_ERRORS,
     };

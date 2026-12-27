@@ -1859,7 +1859,8 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
 /// window does, with the registry's tools. `explain_value` asks the project's
-/// history who set a value, and `open_version`, `start_variant` and
+/// history who set a value, `submit_plan` compares the components it puts in
+/// place first, and `open_version`, `start_variant` and
 /// `open_variant` read the project's kept versions.
 struct Routed<'a> {
     registry: &'a Registry,
@@ -1915,6 +1916,12 @@ impl Executor for Routed<'_> {
             }
             Call::CheckCollisions(input) => {
                 crate::collisions::check_collisions(&mut self.gate.borrow_mut(), model, input)
+            }
+            // What a plan is built around has to go together (F-407).
+            Call::SubmitPlan(input) => {
+                let library = self.core.components();
+                crate::layout::go_together(input, &mut self.gate.borrow_mut(), model, &library)?;
+                self.core.run(call, ctx, model)
             }
             Call::ScoreOrientations(input) => {
                 self.gate.borrow_mut().score_orientations(model, input)

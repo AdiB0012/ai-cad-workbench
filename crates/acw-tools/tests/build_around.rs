@@ -331,8 +331,8 @@ fn a_mount_in_another_part_follows_the_component() {
     bench.done(
         "set_feature",
         json!({ "part": "chassis", "id": "motor_screws",
-                "set": { "at": { "component": "motor" }, "kind": "tapped" },
-                "intent": "Threads in the plate" }),
+                "set": { "at": { "component": "motor", "item": "mount.holes" } },
+                "intent": "As before" }),
     );
     let hole = &bench.state().part("chassis").unwrap()["features"][2];
     assert_eq!(hole["at"]["placed"], "motor");
@@ -484,4 +484,179 @@ fn verify_finds_the_part_that_holds_a_component() {
     assert_eq!(asked["part"], "chassis");
     assert_eq!(asked["at"]["move_mm"], json!([-50.0, 0.0, 0.0]));
     assert_eq!(asked["solid"]["holes"].as_array().unwrap().len(), 6);
+}
+
+/// A plan that puts a motor, and a battery in its bay, around no part yet.
+fn plan(patch: Value) -> Value {
+    let mut plan = json!({
+        "steps": ["Place the motor and the battery", "Build the chassis round them"],
+        "parameters": [{ "name": "motor_x", "value": "-60 mm" }],
+        "spaces": [{ "name": "bay", "from_mm": [0, -25, 0], "to_mm": [145, 25, 30] }],
+        "components": [
+            { "part": "motor", "component": MOTOR, "at_mm": [{ "expr": "motor_x" }, 0, 5],
+              "held_by": "chassis" },
+            { "part": "battery", "component": BATTERY, "space": "bay" }
+        ],
+        "assertions": [{ "id": "long", "kind": "size", "part": "chassis", "axis": "X",
+                         "min_mm": 220, "max_mm": 220 }]
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        plan[key] = value.clone();
+    }
+    plan
+}
+
+/// F-407: what does not fit is said when the plan is made, with the numbers,
+/// and before any call builds something.
+#[test]
+fn a_plan_says_what_does_not_fit_before_anything_is_built() {
+    let mut bench = Bench::new();
+    bench.done("submit_plan", plan(json!({})));
+    let short = json!([{ "name": "bay", "from_mm": [0, -25, 0], "to_mm": [120, 25, 30] }]);
+    let err = bench.refused("submit_plan", plan(json!({ "spaces": short })));
+    assert_eq!(err.code, ErrorCode::CheckFailed);
+    assert_eq!(err.field.as_deref(), Some("components"));
+    assert!(
+        err.message
+            .contains("battery needs 139 mm along X and bay has 120: 19 mm too long"),
+        "{}",
+        err.message
+    );
+    // A bay that is only turned the wrong way says so.
+    let across = json!([{ "name": "bay", "from_mm": [0, -72, 0], "to_mm": [50, 72, 30] }]);
+    let err = bench.refused("submit_plan", plan(json!({ "spaces": across })));
+    assert!(
+        err.message
+            .contains("turned a quarter turn about Z it fits"),
+        "{}",
+        err.message
+    );
+    // Nothing of the plan is in the project.
+    assert_eq!(bench.state().placements().count(), 0);
+    assert_eq!(bench.state().skeleton_element("bay"), None);
+}
+
+#[test]
+fn a_plan_with_a_layout_that_does_not_read_names_the_field() {
+    let mut bench = Bench::new().with_chassis();
+    let bought = |patch: Value| {
+        let mut one = json!({ "part": "servo", "component": MOTOR, "at_mm": [0, 0, 5] });
+        for (key, value) in patch.as_object().unwrap() {
+            one[key] = value.clone();
+        }
+        one.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        json!({ "components": [one] })
+    };
+    for (patch, field, why) in [
+        (
+            bought(json!({ "component": "no-such-servo" })),
+            "components[0].component",
+            "the library has no component",
+        ),
+        (
+            bought(json!({ "part": "chassis" })),
+            "components[0].part",
+            "chassis is a part to make",
+        ),
+        (
+            bought(json!({ "space": "nowhere" })),
+            "components[0].space",
+            "nowhere",
+        ),
+        (
+            bought(json!({ "at_mm": [0, { "expr": "no_such * 2" }, 5] })),
+            "components[0].at_mm[1]",
+            "no_such",
+        ),
+        (
+            bought(json!({ "at_mm": null })),
+            "components[0].at_mm",
+            "has a place in the plan",
+        ),
+        (
+            bought(json!({ "held_by": "servo" })),
+            "components[0].held_by",
+            "does not hold itself",
+        ),
+        (
+            json!({ "spaces": [{ "name": "bay", "from_mm": [0, 0, 0], "to_mm": [10, -5, 9] }] }),
+            "spaces[0].to_mm[1]",
+            "is not above",
+        ),
+    ] {
+        let err = bench.refused("submit_plan", plan(patch));
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{}", err.message);
+        assert_eq!(err.field.as_deref(), Some(field), "{}", err.message);
+        assert!(err.message.contains(why), "{}", err.message);
+    }
+}
+
+/// Verify holds the build to the places the user approved (AD-18).
+#[test]
+fn verify_holds_the_build_to_the_planned_places() {
+    let mut bench = Bench::new();
+    let plan: SubmitPlanInput = serde_json::from_value(plan(json!({}))).unwrap();
+    let mut said = |bench: &mut Bench, id: &str| {
+        let mut checks = bench.path.verify(&plan, Depth::Full, None).checks;
+        checks.retain(|check| check.id == id);
+        let check = checks.remove(0);
+        (check.status, check.detail.unwrap_or_default())
+    };
+    let (status, why) = said(&mut bench, "layout.motor");
+    assert_eq!(status, Status::Failed);
+    assert!(why.contains("does not stand at a place motor yet"), "{why}");
+    let (_, why) = said(&mut bench, "spaces.bay");
+    assert!(why.contains("the skeleton has no space bay"), "{why}");
+
+    bench.done(
+        "set_parameter",
+        json!({ "name": "motor_x", "value": "-60 mm" }),
+    );
+    let bay = |long: f64| json!({ "name": "bay", "space": { "from_mm": [0, -25, 0], "to_mm": [long, 25, 30] } });
+    bench.done("set_skeleton", bay(150.0));
+    let rear = |x: Value| json!({ "name": "rear", "point_mm": [x, 0, 5] });
+    bench.done("set_skeleton", rear(json!(-61)));
+    bench.done("place_part", motor());
+    bench.done(
+        "place_part",
+        json!({ "part": "battery", "component": BATTERY, "on": { "skeleton": "rear" } }),
+    );
+    let (_, why) = said(&mut bench, "layout.motor");
+    assert_eq!(
+        why,
+        "it stands at (-61, 0, 5), and the plan says (-60, 0, 5)"
+    );
+    let (_, why) = said(&mut bench, "layout.battery");
+    assert!(why.contains("it has to stand on the space bay"), "{why}");
+    let (_, why) = said(&mut bench, "spaces.bay");
+    assert_eq!(
+        why,
+        "it runs from (0, -25, 0) to (150, 25, 30), and the plan says from (0, -25, 0) to \
+         (145, 25, 30)"
+    );
+
+    bench.done("set_skeleton", bay(145.0));
+    bench.done("set_skeleton", rear(json!({ "expr": "motor_x" })));
+    bench.done(
+        "place_part",
+        json!({ "part": "battery", "on": { "skeleton": "bay" } }),
+    );
+    for id in ["layout.motor", "layout.battery", "spaces.bay"] {
+        assert_eq!(
+            said(&mut bench, id),
+            (Status::Passed, String::new()),
+            "{id}"
+        );
+    }
+    // The plan has the chassis hold the motor, and there is none.
+    let (status, why) = said(&mut bench, "components.motor");
+    assert_eq!(status, Status::Failed);
+    assert!(why.contains("the plan has chassis hold it"), "{why}");
+    // Turned round, it is not where the plan has it.
+    bench.done(
+        "place_part",
+        json!({ "part": "motor", "on": { "skeleton": "rear" }, "turn_deg": [0, 0, 90] }),
+    );
+    let (_, why) = said(&mut bench, "layout.motor");
+    assert_eq!(why, "it is turned another way than in the plan");
 }

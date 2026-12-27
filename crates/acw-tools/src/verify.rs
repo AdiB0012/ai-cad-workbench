@@ -61,7 +61,7 @@
 //!   a hole feature or a place a later step makes, wait for
 //!   [`Depth::Full`], when the build is done.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use acw_checks::{Check as PrintCheck, CheckResult, Status as PrintStatus};
 use acw_core::{ChangeSet, ProjectState};
@@ -215,7 +215,8 @@ pub fn verify(
             .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
             .collect();
         checks.extend(crate::mounting::checks(&named, before, state, gate));
-        let held_by = BTreeMap::new();
+        checks.extend(crate::layout::checks(plan, state));
+        let held_by = crate::layout::held_by(plan);
         checks.extend(crate::mounting::beside(
             &named, &held_by, before, state, gate,
         ));

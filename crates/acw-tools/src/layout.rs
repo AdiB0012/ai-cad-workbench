@@ -1,0 +1,356 @@
+//! The places a plan gives to what is bought, before anything is built
+//! (F-404, F-407; architecture, "Components to build around").
+//!
+//! A plan names the components the build is made around, where each will
+//! stand, and the spaces they have to fit in ([`PlanComponent`],
+//! [`PlanSpace`]). [`tried`] puts them into a copy of the model and compares
+//! them there with their real sizes: `submit_plan@1` refuses a plan that
+//! cannot be built and says by how much, and the plan card shows the same for
+//! the user's own edits. Nothing of the copy is kept.
+//!
+//! Only components are compared with each other here. A part to make may
+//! still get a pocket, so what a component meets of one, Verify says at the
+//! end of the build.
+//!
+//! [`checks`] is Verify's part of it: the build has each component where the
+//! approved plan says, and each space as large.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use acw_core::assembly::{Placement, Pose};
+use acw_core::component::Spec;
+use acw_core::{ChangeSet, Element, ProjectState, carried};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::assembly::fields_of;
+use crate::component;
+use crate::core_executor::from_core;
+use crate::error::{ErrorCode, ToolError};
+use crate::geometry::{Collision, Gate};
+use crate::spaces::NoRoom;
+use crate::tools::submit_plan::{PlanComponent, PlanSpace, SubmitPlanInput};
+use crate::verify::{Check, round};
+
+/// How far (mm) a component may stand from where the plan has it, and a
+/// space's wall from its own.
+const OFF_MM: f64 = 0.01;
+
+/// How far a component may be turned from the plan's way: the length by which
+/// a direction differs, a hundredth of a degree.
+const TURNED: f64 = 2e-4;
+
+/// What does not go together where the plan puts it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Tried {
+    /// Two components that share room, or one in the room another keeps free.
+    pub collisions: Vec<Collision>,
+    /// A component that does not fit its space.
+    pub no_room: Vec<NoRoom>,
+}
+
+impl Tried {
+    fn sentences(&self) -> Vec<String> {
+        let no_room = self.no_room.iter().map(crate::spaces::sentence);
+        let met = self.collisions.iter().map(crate::collisions::sentence);
+        no_room.chain(met).collect()
+    }
+}
+
+/// `submit_plan@1`: refuse a plan whose components do not go together where
+/// it puts them.
+pub(crate) fn go_together(
+    plan: &SubmitPlanInput,
+    gate: &mut Gate,
+    model: &ProjectState,
+    library: &[Spec],
+) -> Result<(), ToolError> {
+    let wrong = tried(plan, gate, model, library)?.sentences();
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    let mut err = ToolError::new(
+        ErrorCode::CheckFailed,
+        format!(
+            "the components do not go together where the plan puts them: {}. Move or turn them, or \
+             plan more room. Where the user's own sizes leave no room, plan nothing: tell the user \
+             what is missing, with these numbers",
+            wrong.join("; ")
+        ),
+    );
+    err.field = Some("components".into());
+    Err(err)
+}
+
+/// What of the components of `plan` does not go together, with all of them at
+/// their real size and beside those `model` has already. A component the
+/// worker could not compare is left out: Verify looks at the build.
+pub fn tried(
+    plan: &SubmitPlanInput,
+    gate: &mut Gate,
+    model: &ProjectState,
+    library: &[Spec],
+) -> Result<Tried, ToolError> {
+    let state = laid(plan, model, library)?;
+    let planned: BTreeSet<String> = plan
+        .bought()
+        .map(|one| one.part.as_str().to_string())
+        .collect();
+    if planned.is_empty() {
+        return Ok(Tried::default());
+    }
+    let by_itself = |place: &str| carried::at(&state, place).is_ok();
+    let mut collisions = gate.collisions(&state, None, Some(&planned), true).findings;
+    collisions.retain(|found| by_itself(&found.a.place) && by_itself(&found.b.place));
+    let mut no_room = crate::spaces::no_room(gate, &state);
+    no_room.retain(|found| planned.contains(&found.place));
+    Ok(Tried {
+        collisions,
+        no_room,
+    })
+}
+
+/// `model` with the key sizes, the spaces and the components of `plan` in it.
+/// The error names the field of the plan that does not hold.
+fn laid(
+    plan: &SubmitPlanInput,
+    model: &ProjectState,
+    library: &[Spec],
+) -> Result<ProjectState, ToolError> {
+    let mut state = model.clone();
+    if plan.bought().next().is_none() && plan.rooms().next().is_none() {
+        return Ok(state);
+    }
+    let mut sizes = ChangeSet::default();
+    for size in plan.key_sizes() {
+        sizes = sizes.set_parameter(size.name.as_str(), size.value.as_str());
+    }
+    state.apply(&sizes).map_err(from_core)?;
+    for (n, space) in plan.rooms().enumerate() {
+        let name = space.name.as_str();
+        let element = element(space)?;
+        element
+            .resolve(name, &state.params().evaluate())
+            .map_err(|err| {
+                let mut out = crate::assembly::at_input(err, &element);
+                let field = out.field.take().unwrap_or_default();
+                let field = field.strip_prefix("space.").unwrap_or(&field);
+                out.field = Some(format!("spaces[{n}].{field}"));
+                out
+            })?;
+        state
+            .apply(&ChangeSet::default().set_element(name, element))
+            .map_err(from_core)?;
+    }
+    for (n, one) in plan.bought().enumerate() {
+        let at = |field: &str| format!("components[{n}].{field}");
+        let part = one.part.as_str();
+        if state.part(part).is_some() && carried::carried(&state, part).is_none() {
+            return Err(ToolError::invalid(
+                at("part"),
+                format!("{part} is a part to make: the component needs a part of its own"),
+            ));
+        }
+        let id = one.component.as_str();
+        let (change, _) =
+            component::chosen(ChangeSet::default(), &state, library, id).map_err(|mut err| {
+                err.field = Some(at("component"));
+                err
+            })?;
+        let change = change.set_part(part, carried::graph(part, id, part));
+        state.apply(&change).map_err(from_core)?;
+        let (placement, stands_on) = placement(one, &state)?;
+        let mut change = ChangeSet::default();
+        if let Some((name, element)) = stands_on {
+            change = change.set_element(&name, element);
+        }
+        let change = change.set_placement(part, placement);
+        state.apply(&change).map_err(from_core)?;
+        let values = state.params().evaluate();
+        let placed = state
+            .placement(part)
+            .map_or(Ok(()), |held| held.mount(part, &state, &values).map(drop));
+        placed.map_err(|err| {
+            let mut out = crate::assembly::at_place(err);
+            // A space the plan forgot is a slip in the plan, whatever a place
+            // without its element is elsewhere.
+            out.code = ErrorCode::InvalidInput;
+            let field = out.field.take().unwrap_or_default();
+            out.field = Some(match (field.strip_prefix("offset_mm"), field.as_str()) {
+                (Some(index), _) => at(&format!("at_mm{index}")),
+                (None, "on.skeleton") => at("space"),
+                (None, field) => at(field),
+            });
+            out
+        })?;
+    }
+    Ok(state)
+}
+
+/// The space as `skeleton.json` would hold it.
+fn element(space: &PlanSpace) -> Result<Element, ToolError> {
+    let mut fields = fields_of(space);
+    fields.remove("name");
+    fields.insert("kind".into(), json!("space"));
+    serde_json::from_value(Value::Object(fields))
+        .map_err(|err| ToolError::invalid("spaces", err.to_string()))
+}
+
+/// Where the plan puts a component, as a placement on its space, or on the
+/// project's middle, which comes with it as an element no project has.
+fn placement(
+    one: &PlanComponent,
+    state: &ProjectState,
+) -> Result<(Placement, Option<(String, Element)>), ToolError> {
+    let fields = fields_of(one);
+    let mut held = json!({ "part": one.part });
+    for (field, name) in [("at", "offset"), ("turn", "turn")] {
+        if let Some(value) = fields.get(field) {
+            held[name] = value.clone();
+        }
+    }
+    let middle = match &one.space {
+        Some(space) => {
+            held["on"] = json!({ "skeleton": space });
+            None
+        }
+        None => {
+            let name = (1..)
+                .map(|n| format!("middle_{n}"))
+                .find(|name| state.skeleton_element(name).is_none())
+                .unwrap_or_default();
+            held["on"] = json!({ "skeleton": name });
+            let origin = Element::Point {
+                at: std::array::from_fn(|_| "0 mm".to_string()),
+            };
+            Some((name, origin))
+        }
+    };
+    let held = serde_json::from_value(held)
+        .map_err(|err| ToolError::invalid("components", err.to_string()))?;
+    Ok((held, middle))
+}
+
+/// Which part the plan has hold the component at each place.
+pub(crate) fn held_by(plan: &SubmitPlanInput) -> BTreeMap<&str, &str> {
+    plan.bought()
+        .filter_map(|one| Some((one.part.as_str(), one.held_by.as_ref()?.as_str())))
+        .collect()
+}
+
+/// Verify's checks that the build in `state` has each component of `plan`
+/// where the plan says, as `layout.<part>`, and each space as large, as
+/// `spaces.<name>`.
+pub(crate) fn checks(plan: &SubmitPlanInput, state: &ProjectState) -> Vec<Check> {
+    let check = |id: String, came: Result<(), String>| match came {
+        Ok(()) => Check::passed(&id, None),
+        Err(why) => Check::failed(&id, None, why),
+    };
+    let spaces = plan.rooms().map(|space| {
+        let name = space.name.as_str();
+        check(format!("spaces.{name}"), as_large(space, state))
+    });
+    let components = plan.bought().map(|one| {
+        let part = one.part.as_str();
+        check(format!("layout.{part}"), as_planned(one, state))
+    });
+    spaces.chain(components).collect()
+}
+
+fn as_large(space: &PlanSpace, state: &ProjectState) -> Result<(), String> {
+    let name = space.name.as_str();
+    let values = state.params().evaluate();
+    let of = |element: &Element| -> Result<[[f64; 3]; 2], String> {
+        let room = element.room(name, &values).map_err(|err| err.to_string())?;
+        room.ok_or_else(|| format!("{name} is no space"))
+    };
+    let made = state
+        .skeleton_element(name)
+        .ok_or_else(|| format!("the skeleton has no space {name}: make it with set_skeleton"))?;
+    let (made, planned) = (
+        of(made)?,
+        of(&element(space).map_err(|e| e.message.clone())?)?,
+    );
+    let off = made
+        .iter()
+        .flatten()
+        .zip(planned.iter().flatten())
+        .any(|(a, b)| (a - b).abs() > OFF_MM);
+    if off {
+        return Err(format!(
+            "it runs from {} to {}, and the plan says from {} to {}",
+            point(made[0]),
+            point(made[1]),
+            point(planned[0]),
+            point(planned[1])
+        ));
+    }
+    Ok(())
+}
+
+fn as_planned(one: &PlanComponent, state: &ProjectState) -> Result<(), String> {
+    let (part, id) = (one.part.as_str(), one.component.as_str());
+    let Ok(there) = carried::at(state, part) else {
+        return Err(format!(
+            "{id} does not stand at a place {part} yet: put it there with place_part"
+        ));
+    };
+    if there.component != id {
+        return Err(format!(
+            "{} stands there, and the plan says {id}",
+            there.component
+        ));
+    }
+    if let Some(space) = &one.space
+        && state.placement(part).and_then(|held| held.on.skeleton()) != Some(space.as_str())
+    {
+        return Err(format!(
+            "it has to stand on the space {}, or nobody sees whether it fits in",
+            space.as_str()
+        ));
+    }
+    let values = state.params().evaluate();
+    let stands = carried::stands(state, &values, part)?;
+    let planned = planned(one, state)?;
+    let gap = |a: [f64; 3], b: [f64; 3]| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max)
+    };
+    if gap(stands.move_mm, planned.move_mm) > OFF_MM {
+        return Err(format!(
+            "it stands at {}, and the plan says {}",
+            point(stands.move_mm),
+            point(planned.move_mm)
+        ));
+    }
+    let turned = stands
+        .rotation
+        .iter()
+        .zip(planned.rotation)
+        .any(|(a, b)| gap(*a, b) > TURNED);
+    if turned {
+        return Err("it is turned another way than in the plan".into());
+    }
+    Ok(())
+}
+
+/// Where the plan has the component, with the sizes `state` has.
+fn planned(one: &PlanComponent, state: &ProjectState) -> Result<Pose, String> {
+    let plain = |err: ToolError| err.message.clone();
+    let part = one.part.as_str();
+    let (placement, middle) = placement(one, state).map_err(plain)?;
+    let mut state = state.clone();
+    let mut change = ChangeSet::default().set_placement(part, placement);
+    if let Some((name, element)) = middle {
+        change = change.set_element(&name, element);
+    }
+    state.apply(&change).map_err(|err| err.to_string())?;
+    carried::stands(&state, &state.params().evaluate(), part)
+}
+
+fn point(at: [f64; 3]) -> String {
+    let [x, y, z] = at.map(round);
+    format!("({x}, {y}, {z})")
+}
