@@ -75,7 +75,7 @@ export function mockCollisions(places: PlaceView[], boxes: Map<string, MockBox>,
         findings.push({ a, b, kind: 'overlap', volume_mm3: rounded(size[0] * size[1] * size[2]), size_mm, deep_mm: size_mm[2], at_mm: middle, shape: { mesh, pose } });
       } else if (gap <= TOUCH_MM) {
         touching.push({ a, b });
-      } else {
+      } else if (gap < (clearance_mm ?? 0)) {
         // The two points that come nearest, in the middle of what faces each other.
         const from = map((i) => (size[i] < 0 ? (one.max[i] < other.min[i] ? one.max[i] : one.min[i]) : middle[i]));
         const to = map((i) => (size[i] < 0 ? (one.max[i] < other.min[i] ? other.min[i] : other.max[i]) : middle[i]));

@@ -222,6 +222,12 @@ fn a_wheel_in_the_chassis_is_found_with_its_volume() {
     assert_eq!(found["kind"], "close", "{tight}");
     let gap = found["gap_mm"].as_f64().unwrap();
     assert!((gap - 0.3).abs() < 1e-6, "{tight}");
+
+    // What it has is all that is asked for now (ACW-236).
+    car.edit("set_clearance", json!({ "clearance_mm": 0.3 }));
+    assert_eq!(car.compared()["findings"], json!([]));
+    car.edit("set_clearance", json!({ "clearance_mm": 0.301 }));
+    assert_eq!(car.compared()["findings"][0]["kind"], "close");
     car.run.stop();
 }
 
