@@ -112,6 +112,20 @@ def test_a_wheel_with_0_3_mm_of_air_is_found_at_a_clearance_of_0_5_mm() -> None:
     assert found(CHASSIS, WHEEL, near, clearance_mm=0.0) == []
 
 
+@pytest.mark.parametrize("gap", [0.3, 1 / 3, 3.0, 5.0])
+@pytest.mark.parametrize("off", [0.0, 6.0])
+def test_a_gap_of_exactly_the_clearance_is_as_asked(gap: float, off: float) -> None:
+    # The core settles a move to a millionth of a millimetre. The wheel stands
+    # beside the chassis's flat side, or beside another wheel, on a slant.
+    reach = 60.0 + gap
+    slant = at(round(math.sqrt(reach**2 - off**2), 6), off)
+    for one, where in ((CHASSIS, at(round(50.0 + gap, 6), off, 10.0)), (WHEEL, slant)):
+        assert found(one, WHEEL, where, clearance_mm=gap) == []
+        # One that is really smaller is found, however little it lacks.
+        (near,) = found(one, WHEEL, where, clearance_mm=gap + 1e-5)
+        assert near["gap_mm"] == pytest.approx(gap, abs=1e-6)
+
+
 @pytest.mark.parametrize("x", [50.0, 50.005, 49.995])
 def test_two_parts_that_touch_say_no_more(x: float) -> None:
     # Flat on flat, where a layer of a hundredth is their touching too.
