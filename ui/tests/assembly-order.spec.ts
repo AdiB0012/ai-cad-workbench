@@ -52,7 +52,11 @@ test('a screw out of reach shows with the way of its key, until the parts go tog
   await expect(card(page)).toContainText('No key reaches this screw. Screws s1 in Motor mount: blocked by Engine cover');
   // The screws and the cover stand out, and the other bodies are faint.
   await expect(canvas(page)).toHaveAttribute('data-clash', '2,13,0,0');
-  // The ring is where the key stops, at the top of what shows: the line over the view leaves it free.
+  // The ring is where the key stops, at the top of what shows. Also in a low window the line over the view leaves it free.
+  await show.click();
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await show.click();
+  await expect(card(page)).toBeVisible();
   const [ring, top] = [await page.evaluate((at) => window.__acwScene!.screenPoint(at)[1], SCREW.tool!.at_mm), (await canvas(page).boundingBox())!.y];
   const line = (await card(page).boundingBox())!;
   expect(top + ring - 22).toBeGreaterThan(line.y + line.height);
