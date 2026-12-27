@@ -86,6 +86,8 @@ import type {
   SlicerView,
   Slices,
   TargetChangeView,
+  TestPieceChoice,
+  TestPieceView,
   TreeSection,
   WindowInfo,
 } from './core';
@@ -97,6 +99,7 @@ import { decisionsOf, sameList, type DecisionsChange } from './decisions';
 import { plateKey } from './plates';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { itemPrice, notedOf, SHOPPING_LIST, type Noted, type SheetFormat } from './prices';
+import { TEST_PIECE } from './test-piece';
 import { Timeline } from './timeline.svelte';
 
 /** How often a resync asks again while patches keep overtaking it. */
@@ -239,7 +242,7 @@ export class CoreState {
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
   slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
-  slicing = $state.raw<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [] });
+  slicing = $state.raw<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null });
   /** How the run before this one ended, when it did not end as it should (NF-16): the core's last_run slice. */
   lastRun = $state.raw<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
@@ -300,7 +303,7 @@ export class CoreState {
    */
   tools = $state.raw<MenuTool[]>([]);
 
-  /** What is being exported: a part, a build plate by its {@link plateKey}, or {@link SHOPPING_LIST}, if any (F-702). */
+  /** What is being exported: a part, a build plate by its {@link plateKey}, {@link TEST_PIECE} or {@link SHOPPING_LIST}, if any (F-702). */
   exporting = $state<string | null>(null);
   /** The core's answer to the last export, for the row of what was exported. It holds until the model or the project changes. */
   exported = $state<{ part: string; result: EditResult } | null>(null);
@@ -1375,6 +1378,26 @@ export class CoreState {
   async exportPlate(plate: number, open: boolean, label: string): Promise<void> {
     const input = { plate, ...(open ? { open } : {}) };
     await this.sendExport(plateKey(plate), { tool: 'export_plate', input, label });
+  }
+
+  /**
+   * The test piece of a hole or a joint (F-513), or `null` when the core did
+   * not answer; `failure` says why. The slicer works out the print time of
+   * the one asked for last: ask for `null` once its form closes.
+   */
+  async testPiece(choice: TestPieceChoice | null): Promise<TestPieceView | null> {
+    try {
+      const { piece } = await this.core.invoke('test_piece', { choice });
+      return piece;
+    } catch (err) {
+      this.failed(err);
+      return null;
+    }
+  }
+
+  /** Writes a test piece as one 3MF for the slicer, and opens it there with `open` (F-513), as {@link exportPlate} does with a plate. `exported` holds the result under {@link TEST_PIECE}. */
+  async exportTestPiece(choice: TestPieceChoice, open: boolean, label: string): Promise<void> {
+    await this.sendExport(TEST_PIECE, { tool: 'export_test_piece', input: { ...choice, ...(open ? { open } : {}) }, label });
   }
 
   /** Writes the shopping list to the project's `exports/`, in the window's language (F-706). `exported` holds the result under {@link SHOPPING_LIST}. */

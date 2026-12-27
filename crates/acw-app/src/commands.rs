@@ -33,6 +33,7 @@ use crate::selection::Target;
 use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
 use crate::slicing::{self, Order, Workshop};
 use crate::startup::SmokeReport;
+use crate::test_piece::TestPieceView;
 use crate::turn::TurnControl;
 use crate::workbench::{
     Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, NextCheck, Snapshot,
@@ -2314,6 +2315,39 @@ pub async fn chat_confirm<R: Runtime>(
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// What [`test_piece`] answers: the view revision the choice reached, as
+/// [`Applied`], and the test piece.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tried {
+    pub revision: u64,
+    pub piece: Option<TestPieceView>,
+}
+
+/// Cuts the test piece round the hole, seat or joint of `choice` and shows
+/// it (F-513). The slicer works its print time out from then on, until
+/// `choice` is `None`: the user closed the form.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn test_piece<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    choice: Option<crate::test_piece::Choice>,
+) -> Result<Tried, Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || {
+        let (tried, applied) = bench.change_with(&app, |wb, _| wb.try_first(choice))?;
+        // Drawing takes a moment, and needs the files alone.
+        let piece = tried.map(|tried| match tried {
+            Ok((project, piece)) => crate::test_piece::view(&project, &piece),
+            Err(err) => crate::test_piece::refused(err),
+        });
+        Ok(Tried {
+            revision: applied.revision,
+            piece,
+        })
+    })
+    .await?
 }
 
 /// The pictures of the build that waits for the user's Accept or Reject, as

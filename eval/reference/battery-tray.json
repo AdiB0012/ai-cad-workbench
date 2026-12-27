@@ -1,0 +1,173 @@
+{
+  "replies": [
+    {
+      "text": "I look the battery up in the library first.",
+      "calls": [{"tool": "find_components", "input": {"text": "Gens Ace Redline"}}]
+    },
+    {
+      "text": "It is 139 x 47 mm, so with 1 mm of room the inside is 141 x 49 mm.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "An open tray for the battery, 147 x 55 x 15 mm outside, with 3 mm walls and floor",
+            "steps": [
+              "A block of 147 x 55 x 15 mm",
+              "Hollow it out from the top, 141 x 49 mm and 12 mm deep",
+              "The battery from the library on the floor of the tray"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_shell", "add_component"],
+            "assertions": [
+              {
+                "id": "battery_tray_x",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "X",
+                "min_mm": 146.95,
+                "max_mm": 147.05
+              },
+              {
+                "id": "battery_tray_y",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Y",
+                "min_mm": 54.95,
+                "max_mm": 55.05
+              },
+              {
+                "id": "battery_tray_z",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {"id": "battery_tray_prints", "kind": "checks_pass", "part": "battery_tray"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The block, the hollow, and the battery in it.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "battery_tray"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "battery_tray",
+            "id": "outline",
+            "intent": "The outline of the battery tray",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 147, "width_mm": 55}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "battery_tray",
+            "id": "block",
+            "intent": "The outside of the tray",
+            "profile": "outline",
+            "distance_mm": 15,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_shell",
+          "input": {
+            "part": "battery_tray",
+            "id": "hollow",
+            "intent": "The battery lies in it",
+            "open": [{"face": "block.end"}],
+            "thickness_mm": 3
+          }
+        },
+        {
+          "tool": "add_component",
+          "input": {
+            "part": "battery_tray",
+            "id": "battery",
+            "intent": "The battery the tray is for",
+            "component": "gens-ace-redline-2s-5000",
+            "on": {"plane": "XY", "offset_mm": 3}
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tray is built, with 1 mm of room round the battery. The maker allows its size to differ by a few millimetres, so it goes by the size you said your pack has."
+    },
+    {
+      "text": "One cut through the wall.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The tray with an opening for the cable, 20 mm wide, in the middle of one short side",
+            "steps": ["Cut 20 mm wide through one short wall, from its top edge down to the floor"],
+            "tools": ["add_sketch", "add_extrude"],
+            "assertions": [
+              {
+                "id": "battery_tray_x",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "X",
+                "min_mm": 146.95,
+                "max_mm": 147.05
+              },
+              {
+                "id": "battery_tray_y",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Y",
+                "min_mm": 54.95,
+                "max_mm": 55.05
+              },
+              {
+                "id": "battery_tray_z",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {"id": "battery_tray_prints", "kind": "checks_pass", "part": "battery_tray"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The opening.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "battery_tray",
+            "id": "cable_outline",
+            "intent": "Where the cable leaves",
+            "on": {"plane": "XY", "offset_mm": 3},
+            "entities": [
+              {"id": "gap", "rect": {"centre_mm": [73, 0], "length_mm": 5, "width_mm": 20}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "battery_tray",
+            "id": "cable_gap",
+            "intent": "The cable leaves through it",
+            "profile": "cable_outline",
+            "distance_mm": 12,
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {"text": "The cable leaves through a 20 mm wide opening in the middle of one short side."}
+  ]
+}

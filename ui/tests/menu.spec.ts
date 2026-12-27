@@ -658,7 +658,7 @@ test('the palette lists the menu\'s entries for the selection (NF-20)', async ({
 
   // An entry runs from there as from the menu.
   await page.keyboard.press('Control+K');
-  await palette.getByRole('combobox').fill('Fillet on the selection');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Fillet on the selection');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Fillet' }).getByLabel('Radius')).toBeFocused();
 });

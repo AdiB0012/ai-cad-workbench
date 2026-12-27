@@ -1,0 +1,57 @@
+[
+  {"tool": "create_part", "input": {"part": "plate"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "plate",
+      "id": "outline",
+      "intent": "The outline of the plate",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 50, "width_mm": 50}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "plate",
+      "id": "plate",
+      "intent": "The plate",
+      "profile": "outline",
+      "distance_mm": 6,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "plate",
+      "id": "boss_outline",
+      "intent": "Where the boss stands",
+      "on": {"face": "plate.end"},
+      "entities": [{"id": "boss", "circle": {"centre_mm": [10, 5], "d_mm": 20}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "plate",
+      "id": "boss",
+      "intent": "Room for a longer screw",
+      "profile": "boss_outline",
+      "distance_mm": 8,
+      "operation": "add"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "plate",
+      "id": "screw",
+      "intent": "The screw goes through the boss and the plate",
+      "on": {"face": "boss.end"},
+      "kind": "clearance",
+      "at": [{"id": "a", "at_mm": [10, 5]}],
+      "size": "M3"
+    }
+  }
+]

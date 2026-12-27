@@ -128,17 +128,17 @@ pub fn record_plate(input: &RecordPlateInput, model: &ProjectState) -> Result<Ou
 }
 
 /// What the user says of a print of one part.
-struct Print<'a> {
-    part: &'a str,
-    result: PrintResult,
-    pieces: u32,
-    note: Option<&'a str>,
+pub(crate) struct Print<'a> {
+    pub part: &'a str,
+    pub result: PrintResult,
+    pub pieces: u32,
+    pub note: Option<&'a str>,
 }
 
 impl Print<'_> {
     /// The record `id` of it, with the part as `model` has it now, and what
     /// the tool answers about it.
-    fn record(
+    pub(crate) fn record(
         &self,
         model: &ProjectState,
         id: u64,
@@ -209,6 +209,7 @@ impl Print<'_> {
             // The command path stamps the time; a tool has no clock (NF-09).
             at: String::new(),
             pieces: Some(self.pieces),
+            test_piece: false,
             drawn_mm,
             fit: None,
             outdated_by: None,

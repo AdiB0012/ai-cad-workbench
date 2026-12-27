@@ -1,0 +1,29 @@
+# A face that goes away under a hole (F-106, F-214): the screw hole starts on
+# the boss, so the boss cannot go before the hole starts somewhere else.
+id = "boss-removed"
+group = "recovery"
+title = "A boss goes, and the screw hole that starts on it stays"
+covers = ["F-101", "F-106", "F-214"]
+setup = "plate-with-boss"
+
+[[round]]
+say = "I no longer need the round boss on this plate. Take it away, but keep the screw hole where it is, straight through the plate."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 6]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [35, 30, 3]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 14932
+  tol_pct = 0.1
+
+  [[round.check]]
+  kind = "checks_pass"

@@ -7,7 +7,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
-  import { partOnPlate, printRecords, printedOn, standingOf, standingText } from '../lib/print-prep';
+  import { partOnPlate, printRecords, printedOn, standingOf, standingText, triedOn } from '../lib/print-prep';
   import { targetLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -36,7 +36,7 @@
       {#each records as { part, print } (print.id)}
         {@const made = print.printed_with}
         <tr data-record={print.id} data-standing={standingOf(print)} class:plated={part === plated}>
-          <th scope="row"><ActionButton id={`prep.record.${print.id}`} variant="text">{print.name}</ActionButton>{#if print.name !== partName(part)}<span class="now">{t('records.calledNow', { name: partName(part) })}</span>{/if}</th>
+          <th scope="row"><ActionButton id={`prep.record.${print.id}`} variant="text">{print.name}</ActionButton>{#if print.name !== partName(part)}<span class="now">{t('records.calledNow', { name: partName(part) })}</span>{/if}{#if print.test_piece}<span class="now">{t('records.testPiece', { features: triedOn(part, print.test_piece) })}</span>{/if}</th>
           <td class="version">{print.version}</td>
           <td>{printedOn(print)}</td>
           <td title={made ? targetLine(made, t) : undefined}>{made?.material.name ?? t('target.unreadable', { name: print.target })}</td>

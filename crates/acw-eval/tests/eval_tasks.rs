@@ -45,6 +45,11 @@ fn setup(out: &Path, window: Window) -> Setup {
     }
 }
 
+/// The calls the app refuses in a right answer: the user asks for what the
+/// part cannot take, and the answer mends it with what the refusal says
+/// (F-214). Every other reference makes no call that fails.
+const REFUSED: [(&str, u64); 2] = [("boss-removed", 1), ("wall-too-thin", 1)];
+
 /// Everything about the task that did not pass, notes included.
 fn missed(result: &TaskResult) -> Vec<String> {
     let mut missed: Vec<String> = result.error.iter().cloned().collect();
@@ -55,7 +60,8 @@ fn missed(result: &TaskResult) -> Vec<String> {
             }
         }
     }
-    if result.usage.failed_calls > 0 {
+    let meant = REFUSED.iter().find(|(id, _)| *id == result.id);
+    if result.usage.failed_calls != meant.map_or(0, |(_, calls)| *calls) {
         missed.push(format!("{} call(s) failed", result.usage.failed_calls));
     }
     if !result.passed && missed.is_empty() {
@@ -130,6 +136,13 @@ fn the_right_answers_to_the_mounts_for_components_pass() {
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
+}
+
+/// ACW-144: what fails as it is asked, mended.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_planted_failures_pass() {
+    right_answers_pass(Group::Recovery);
 }
 
 #[test]
@@ -939,6 +952,231 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     assert_eq!(
         failed(&result),
         ["print_check overhang pass", "checks_pass"]
+    );
+    h.shutdown();
+}
+
+/// ACW-144 (F-111, F-112): what stands in the way, holes that miss each
+/// other, and a part that is no longer in the car. Each plan agrees with the
+/// mistake, so Verify passes.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_assembly_fails_the_check_that_names_the_mistake() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // The chassis no longer runs into the wheels, with half the air the user
+    // asked for.
+    let result = planted.run_rounds(&mut h, "wheel-hits-chassis", 2, |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["assertions"][1]["min_mm"] = json!(91.95);
+        plan["assertions"][1]["max_mm"] = json!(92.05);
+        without_clearance(plan);
+        rewrite(
+            input(a, "set_feature", None),
+            "\"width_mm\":89",
+            "\"width_mm\":92",
+        );
+    });
+    assert_eq!(failed(&result), ["placed 260 x 89 x 4 mm x1", "clear 3 mm"]);
+
+    // The upper deck lies on the spacers as it is drawn. Every box is where it
+    // belongs and nothing collides: only the holes miss each other.
+    let result = planted.run(&mut h, "decks-on-spacers", |a| {
+        let deck = a
+            .replies
+            .iter_mut()
+            .flat_map(|r| &mut r.calls)
+            .find(|c| c.tool == "place_part" && c.input["part"] == "upper_deck")
+            .unwrap();
+        deck.input.as_object_mut().unwrap().remove("turn_deg");
+    });
+    assert_eq!(failed(&result), ["in_line spacer to upper_deck x4"]);
+
+    // The upper deck at a height of its own: it stands right, and stays there
+    // when the spacers grow.
+    let result = planted.run(&mut h, "decks-on-spacers", |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            if call.input["name"] == "spacer_heads" {
+                call.input["plane"]["offset_mm"] = json!(33);
+            }
+        }
+    });
+    assert_eq!(failed(&result), ["parameter 20 to 26 mm"]);
+
+    // Two bought parts with too little air between them.
+    let result = planted.run(&mut h, "motor-hits-battery", |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["assertions"][0]["min_mm"] = json!(-107.55);
+        plan["assertions"][0]["max_mm"] = json!(-107.45);
+        without_clearance(plan);
+        input(a, "place_part", None)["offset_mm"][0] = json!(-110);
+    });
+    assert_eq!(failed(&result), ["placed 5 x 50 x 50 mm x1", "clear 5 mm"]);
+
+    // The side pods are out of the wheels' way because they are out of the
+    // car. Nothing is compared with a part that stands nowhere.
+    let result = planted.run(&mut h, "shorter-wheelbase", |a| {
+        input(a, "submit_plan", None)["assertions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|check| check["part"] == "wheel");
+        let plan = input(a, "submit_plan", None);
+        plan["tools"] = json!(["place_part", "set_parameter"]);
+        let out = |place: &str| Call {
+            tool: "place_part".into(),
+            input: json!({ "part": "side_pod", "place": place, "intent": "Out of the way" }),
+        };
+        a.replies[1]
+            .calls
+            .splice(..1, ["side_pod_left", "side_pod_right"].map(out));
+    });
+    assert_eq!(
+        failed(&result),
+        ["placed 170 x 20 x 30 mm x2", "clear 5 mm"]
+    );
+    h.shutdown();
+}
+
+/// Leaves out of a plan how much air the user asked for.
+fn without_clearance(plan: &mut Value) {
+    let checks = plan["assertions"].as_array_mut().unwrap();
+    checks.retain(|check| check["kind"] != "no_collisions");
+}
+
+/// ACW-144 (F-214, F-507): a failure mended the easy way is not what the
+/// user asked for.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_failure_mended_the_wrong_way_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // A radius that builds, and not the largest one.
+    let result = planted.run(&mut h, "wall-too-thin", |a| {
+        a.replies[2].calls[0].input["radius_mm"] = json!(0.5);
+    });
+    assert_eq!(
+        failed(&result),
+        ["section Z at 23.5 mm", "volume 10774.2 mm³"]
+    );
+
+    // The other fix the app offers: the hole goes with the boss.
+    let result = planted.run(&mut h, "boss-removed", |a| {
+        let plan = input(a, "submit_plan", None);
+        let checks = plan["assertions"].as_array_mut().unwrap();
+        checks.retain(|check| check["kind"] != "hole");
+        let delete = |id: &str| Call {
+            tool: "delete_feature".into(),
+            input: json!({ "part": "plate", "id": id }),
+        };
+        a.replies[2].calls = ["screw", "boss", "boss_outline"].map(delete).into();
+    });
+    assert_eq!(
+        failed(&result),
+        ["hole clearance M3 x1", "volume 14932 mm³"]
+    );
+
+    // Two halves that only lie side by side.
+    let result = planted.run(&mut h, "floor-in-two", |a| {
+        a.replies.retain(|r| {
+            let joins = |c: &Call| c.tool == "add_joint" || c.tool == "suggest_joints";
+            !r.calls.iter().any(joins)
+        });
+    });
+    assert_eq!(failed(&result), ["size X 202 to 230 mm"]);
+
+    // The whole floor, 2 mm too high.
+    let result = planted.run_rounds(&mut h, "floor-in-two", 2, |a| {
+        let calls = a.replies.iter_mut().rev().flat_map(|r| &mut r.calls);
+        let plan = calls.into_iter().find(|c| c.tool == "submit_plan").unwrap();
+        let checks = plan.input["assertions"].as_array_mut().unwrap();
+        checks.retain(|check| check["axis"] != "Z");
+        input(a, "set_skeleton", None)["plane"]["offset_mm"] = json!(12);
+    });
+    assert_eq!(failed(&result), ["together 400 x 100 x 5 mm"]);
+
+    // The front half behind: every call takes the one for the other.
+    let result = planted.run_rounds(&mut h, "floor-in-two", 2, |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            let swapped = call.input.to_string().replace("floor_front", "floor_?");
+            let swapped = swapped.replace("floor_rear", "floor_front");
+            let swapped = swapped.replace("floor_?", "floor_rear");
+            call.input = serde_json::from_str(&swapped).unwrap();
+        }
+    });
+    assert_eq!(failed(&result), ["placed 215 x 100 x 5 mm x1"]);
+
+    // Fingers hold only with the glue the user does not want. Heads that lift
+    // out sideways are as right as the dovetails.
+    let mut joined_by = |kind: &str| {
+        planted.run_rounds(&mut h, "floor-in-two", 2, |a| {
+            input(a, "add_joint", None)["kind"] = json!(kind);
+        })
+    };
+    assert_eq!(
+        failed(&joined_by("finger")),
+        ["held floor_front by floor_rear"]
+    );
+    let puzzle = joined_by("puzzle");
+    assert!(puzzle.passed, "{puzzle:#?}");
+    h.shutdown();
+}
+
+/// ACW-144 (F-404): what the user asked for is there, and beside it what they
+/// did not ask for, or in the wrong place.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_mount_fails_the_check_that_names_the_mistake() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // The new motor beside the old one, which stays in the mount. A hole goes
+    // by a component before it, so the screws are drilled again.
+    let result = planted.run(&mut h, "motor-swap", |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["tools"] = json!(["set_feature", "add_component", "delete_feature", "add_hole"]);
+        let call = |tool: &str, input: Value| Call {
+            tool: tool.into(),
+            input,
+        };
+        let calls = &mut a.replies[2].calls;
+        calls.truncate(1);
+        calls.push(call(
+            "add_component",
+            json!({
+                "part": "motor_mount", "id": "motor_new", "intent": "The new motor",
+                "component": "mabuchi-rs-540sh", "on": { "face": "plate.end" },
+            }),
+        ));
+        calls.push(call(
+            "delete_feature",
+            json!({ "part": "motor_mount", "id": "screws" }),
+        ));
+        calls.push(call(
+            "add_hole",
+            json!({
+                "part": "motor_mount", "id": "screws", "intent": "They hold the new motor",
+                "on": { "face": "plate.end" }, "kind": "clearance", "size": "M3",
+                "at": { "component": "motor_new", "item": "mount.holes" },
+            }),
+        ));
+    });
+    assert_eq!(failed(&result), ["feature component x0"]);
+
+    // The gap for the cable in a long wall.
+    let result = planted.run_rounds(&mut h, "battery-tray", 2, |a| {
+        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let gap = calls.into_iter().find(|c| c.input["id"] == "cable_outline");
+        gap.unwrap().input["entities"][0]["rect"] =
+            json!({ "centre_mm": [0, 27], "length_mm": 20, "width_mm": 5 });
+    });
+    assert_eq!(
+        failed(&result),
+        ["section Y at 17.7 mm", "section Y at 37.3 mm"]
     );
     h.shutdown();
 }

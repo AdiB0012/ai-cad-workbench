@@ -1,0 +1,59 @@
+[
+  {"tool": "create_part", "input": {"part": "motor_mount"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "motor_mount",
+      "id": "outline",
+      "intent": "The outline of the motor mount",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 50, "width_mm": 50}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "motor_mount",
+      "id": "plate",
+      "intent": "The plate that holds the motor",
+      "profile": "outline",
+      "distance_mm": 5,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_component",
+    "input": {
+      "part": "motor_mount",
+      "id": "motor",
+      "intent": "The motor this mount holds",
+      "component": "hobbywing-quicrun-3652sl-g2",
+      "on": {"face": "plate.end"}
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "motor_mount",
+      "id": "bore",
+      "intent": "The motor's shaft goes through",
+      "on": {"face": "plate.end"},
+      "kind": "plain",
+      "at": {"component": "motor", "item": "shaft"},
+      "diameter_mm": 13,
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "motor_mount",
+      "id": "screws",
+      "intent": "The motor's own screws hold it",
+      "on": {"face": "plate.end"},
+      "kind": "clearance",
+      "at": {"component": "motor", "item": "mount.holes"},
+      "size": "M3"
+    }
+  }
+]

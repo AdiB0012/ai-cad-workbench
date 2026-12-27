@@ -671,6 +671,35 @@ impl CommandPath {
             .plate_file_question(self.transactions.state(), number)
     }
 
+    /// The test piece `asked` for, cut out of the committed model: see
+    /// [`Gate::test_piece`].
+    pub fn test_piece(
+        &mut self,
+        asked: &crate::test_piece::Asked,
+    ) -> Result<crate::geometry::TestPiece, ToolError> {
+        self.gate.test_piece(self.transactions.state(), asked)
+    }
+
+    /// That test piece as a slicer gets it, and whether it prints with
+    /// supports: see [`Gate::test_piece_to_slice`].
+    pub fn test_piece_to_slice(
+        &mut self,
+        asked: &crate::test_piece::Asked,
+    ) -> Option<(crate::geometry::ToSlice, bool)> {
+        self.gate
+            .test_piece_to_slice(self.transactions.state(), asked)
+    }
+
+    /// What the worker is to be asked for its file: see
+    /// [`Gate::test_piece_file_question`].
+    pub fn test_piece_file_question(
+        &mut self,
+        asked: &crate::test_piece::Asked,
+    ) -> Option<crate::geometry::Question> {
+        self.gate
+            .test_piece_file_question(self.transactions.state(), asked)
+    }
+
     /// Lets go of the files for a slicer: see [`Gate::forget_slicer_files`].
     pub fn forget_slicer_files(&mut self) {
         self.gate.forget_slicer_files();
@@ -1877,6 +1906,24 @@ impl Executor for Routed<'_> {
                 } else {
                     exported
                 })
+            }
+            Call::ExportTestPiece(input) => {
+                let exported = self
+                    .gate
+                    .borrow_mut()
+                    .export_test_piece(model, &input.asked())?;
+                Ok(if input.open {
+                    open_in_slicer::open(exported, None, self.slicer)
+                } else {
+                    exported
+                })
+            }
+            // A block is cut out of a part that rebuilds with a body (F-513).
+            Call::RecordTestPiece(input) => {
+                for side in crate::test_piece::trial(model, &input.asked())?.sides {
+                    self.gate.borrow_mut().printable(model, &side.part)?;
+                }
+                self.core.run(call, ctx, model)
             }
             Call::RecordPlate(input) => {
                 for part in crate::plates::parts_on(model, input.plate) {

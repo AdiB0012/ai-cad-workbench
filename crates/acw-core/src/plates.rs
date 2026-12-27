@@ -25,7 +25,7 @@ use serde_json::json;
 
 use crate::names::is_identifier;
 use crate::params::Evaluation;
-use crate::prints::{PrintRecord, PrintResult};
+use crate::prints::PrintRecord;
 use crate::rebuild::{self, part_build};
 use crate::state::ProjectState;
 
@@ -299,10 +299,11 @@ pub fn version(
 /// How many good pieces of `part` the user has at `version`, of the
 /// `needed` ones: the sum over its records of that version that came out. A
 /// record that names no number, from before there were build plates, is of
-/// all that are needed.
+/// all that are needed. A test piece is none.
 pub fn printed(state: &ProjectState, part: &str, version: &str, needed: u32) -> u32 {
     let good = |record: &PrintRecord| {
-        (record.result == PrintResult::Ok && record.version == version)
+        record
+            .is_of(version)
             .then(|| record.pieces.unwrap_or(needed))
     };
     state
@@ -316,7 +317,7 @@ pub fn printed(state: &ProjectState, part: &str, version: &str, needed: u32) -> 
 mod tests {
     use super::*;
     use crate::ChangeSet;
-    use crate::prints::VERSION_LEN;
+    use crate::prints::{PrintResult, VERSION_LEN};
 
     fn piece(part: &str, copy: u32, x_mm: f64, y_mm: f64) -> Piece {
         Piece {
@@ -542,6 +543,7 @@ mod tests {
             drawn_mm: BTreeMap::new(),
             fit: None,
             outdated_by: None,
+            test_piece: false,
         };
         let mut state = state();
         assert_eq!(printed(&state, "wheel", &version, 4), 0);

@@ -59,13 +59,14 @@ from lib3mf import Lib3MF
 from OCP.TopoDS import TopoDS_Shape
 
 from acw_geometry.cache import export_folder
+from acw_geometry.cutout import cut_out
 from acw_geometry.errors import RebuildError
 from acw_geometry.facets import MEASURED_SHARE, WELD_DIGITS, followed, stray_mm
 from acw_geometry.mesh import write_file
 from acw_geometry.orient import Lost, laid
 from acw_geometry.rebuild import measure, replay
 from acw_geometry.resolution import FINEST, Resolution, resolution_request
-from acw_geometry.slicer import plate_request, print_layout
+from acw_geometry.slicer import piece_key, plate_request, print_layout
 
 # The namespace of the UUIDs in a 3MF (RFC 4122, name-based).
 UUID_ROOT = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/AdiB0012/ai-cad-workbench/export")
@@ -199,22 +200,23 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
 
 def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
                 metadata: dict[str, str],
-                resolution: Resolution = FINEST) -> tuple[bytes, dict[str, int]]:
+                resolution: Resolution = FINEST) -> tuple[bytes, list[int]]:
     """The 3MF of a plate: each of `parts` as `export_plate` names it, with
-    its bodies as they lie, meshed at `resolution`. Also each part's number of
-    triangles, for one piece. Raises `RebuildError` as `model_bytes` does,
-    with the part."""
+    its bodies as they lie, meshed at `resolution`. Also the number of
+    triangles of each, for one piece. Raises `RebuildError` as `model_bytes`
+    does, with the part."""
     wrapper = _wrapper()
     model = wrapper.CreateModel()
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
     _describe(model, metadata.get("name", "Plate"), metadata)
-    counts: dict[str, int] = {}
+    counts: list[int] = []
     for spec, bodies in parts:
         part, called = spec["part"], spec["name"]
+        key = piece_key(spec)
         meshes = {name: followed(shape, resolution) for name, shape in sorted(bodies.items())}
         try:
             added = {name: _add_mesh(model, called if len(meshes) == 1 else f"{called} {name}",
-                                     _uuid(part, "body", name), mesh, name)
+                                     _uuid(*key, "body", name), mesh, name)
                      for name, mesh in meshes.items()}
         except RebuildError as err:
             raise RebuildError(err.code, None, f"{part}: {err.detail}") from err
@@ -223,15 +225,15 @@ def plate_bytes(parts: list[tuple[dict[str, Any], dict[str, TopoDS_Shape]]],
         else:
             whole = model.AddComponentsObject()
             whole.SetName(called)
-            whole.SetUUID(_uuid(part, "part"))
+            whole.SetUUID(_uuid(*key, "part"))
             for name, body in added.items():
                 component = whole.AddComponent(body, wrapper.GetIdentityTransform())
-                component.SetUUID(_uuid(part, "component", name))
+                component.SetUUID(_uuid(*key, "component", name))
         for n, piece in enumerate(spec["pieces"], start=1):
             move = _placement(meshes, piece["center_mm"], piece["turn_deg"])
             item = model.AddBuildItem(whole, _turned(piece["turn_deg"], move))
-            item.SetUUID(_uuid(part, "piece", str(n)))
-        counts[part] = sum(len(tris) for _, tris in meshes.values())
+            item.SetUUID(_uuid(*key, "piece", str(n)))
+        counts.append(sum(len(tris) for _, tris in meshes.values()))
     model.SetBuildUUID(_uuid("plate", "build"))
     return bytes(model.QueryWriter("3mf").WriteToBuffer()), counts
 
@@ -256,8 +258,11 @@ def step_bytes(part: str, bodies: dict[str, TopoDS_Shape]) -> bytes:
 
 
 def _laid_bodies(params: dict[str, Any]) -> dict[str, TopoDS_Shape]:
-    """The bodies of the part of `params` as they lie on the plate."""
+    """The bodies of the part of `params` as they lie on the plate, or of the
+    block its `cut` asks for."""
     state, _features = replay(params)
+    if "cut" in params:
+        return {name: body.shape for name, body in cut_out(state, params).items()}
     try:
         shapes = {name: body.shape
                   for name, body in laid(state, params.get("orientation")).items()}
@@ -309,27 +314,29 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
 def export_plate(params: dict[str, Any]) -> dict[str, Any]:
     """Write the parts of a plate, each piece where `params` puts it, as one
     3MF for a slicer (F-511), and describe the file. `params["resolution"]`
-    is as in `export_part`. A failure names the part."""
+    is as in `export_part`. An entry with a `cut` is a block of its part
+    (F-513). A failure names the part."""
     folder: Path = export_folder(params["out_dir"])
     plate_request(params)
     parts = []
-    volumes: dict[str, float] = {}
+    volume = 0.0
     for spec in params["parts"]:
         try:
             shapes = _laid_bodies(spec)
         except RebuildError as err:
             raise RebuildError(err.code, err.feature, f"{spec['part']}: {err.detail}",
                                reference=err.reference) from err
-        volumes[spec["part"]] = sum(measure(shape)["volume_mm3"] for shape in shapes.values())
+        one = sum(measure(shape)["volume_mm3"] for shape in shapes.values())
+        volume += one * len(spec["pieces"])
         parts.append((spec, shapes))
     data, counts = plate_bytes(parts, params["metadata"], _resolution(params))
-    pieces = {spec["part"]: len(spec["pieces"]) for spec in params["parts"]}
     return {
         "format": "3mf",
         "file": f"{write_file(data, folder, '.3mf')}.3mf",
         "bytes": len(data),
-        "triangles": sum(counts[part] * n for part, n in pieces.items()),
-        "volume_mm3": sum(volumes[part] * n for part, n in pieces.items()),
+        "triangles": sum(count * len(spec["pieces"])
+                         for count, spec in zip(counts, params["parts"], strict=True)),
+        "volume_mm3": volume,
     }
 
 

@@ -71,8 +71,10 @@ impl Car {
     /// showed the car with it.
     fn wheelbase(&self, value: &str) -> Duration {
         let began = Instant::now();
-        self.run
-            .edit("set_parameter", json!({ "name": "wheelbase", "value": value }));
+        self.run.edit(
+            "set_parameter",
+            json!({ "name": "wheelbase", "value": value }),
+        );
         self.run.all_built();
         began.elapsed()
     }
@@ -80,9 +82,16 @@ impl Car {
     /// What the window shows of the model: a mesh's handle names its content.
     fn shown(&self) -> Value {
         let mut slices = self.run.slices();
-        ["parts", "meshes", "places", "bought", "analysis", "collisions"]
-            .map(|slice| slices[slice].take())
-            .into()
+        [
+            "parts",
+            "meshes",
+            "places",
+            "bought",
+            "analysis",
+            "collisions",
+        ]
+        .map(|slice| slices[slice].take())
+        .into()
     }
 
     fn close(self) {

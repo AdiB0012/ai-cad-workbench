@@ -32,11 +32,12 @@ use crate::tools::export::VERSION_DIGITS;
 
 /// The tools whose calls write or open a file outside the model. A test
 /// holds them against the registry.
-const EXPORTS: [&str; 5] = [
+const EXPORTS: [&str; 6] = [
     "export",
     "export_plate",
     "export_shopping_list",
     "export_slicer_3mf",
+    "export_test_piece",
     "open_in_slicer",
 ];
 
@@ -129,6 +130,8 @@ pub enum What {
         prints: Vec<PlatePrint>,
         note: Option<String>,
     },
+    /// The user's word that a test piece was printed (F-513).
+    TestPiece { note: Option<String> },
     /// A file written, or opened in the slicer (F-700, F-509).
     Export {
         tool: String,
@@ -664,6 +667,9 @@ impl Reader {
                         note: field("note"),
                     })
             }
+            "record_test_piece" => Some(What::TestPiece {
+                note: field("note"),
+            }),
             _ => None,
         };
         let what = what.unwrap_or(What::Change);
@@ -708,18 +714,28 @@ impl Past {
         let reader = &mut self.0;
         for print in prints {
             let known = reader.entries.iter().any(|entry| {
-                matches!(entry.what, What::Print { .. } | What::Plate { .. })
+                let of_a_print = matches!(
+                    entry.what,
+                    What::Print { .. } | What::Plate { .. } | What::TestPiece { .. }
+                );
+                of_a_print
                     && entry.at == print.at
                     && entry.parts.iter().any(|t| t.part == print.part)
             });
             if known {
                 continue;
             }
-            let what = What::Print {
-                result: print.result,
-                note: print.note.clone(),
-                version: print.version.chars().take(VERSION_DIGITS).collect(),
-                pieces: print.pieces,
+            let what = if print.test_piece {
+                What::TestPiece {
+                    note: print.note.clone(),
+                }
+            } else {
+                What::Print {
+                    result: print.result,
+                    note: print.note.clone(),
+                    version: print.version.chars().take(VERSION_DIGITS).collect(),
+                    pieces: print.pieces,
+                }
             };
             let last = reader.push(print.at.clone(), Source::Hand, what, String::new());
             reader.entries[last].parts = vec![Touched {

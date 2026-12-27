@@ -109,6 +109,15 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
 
     let before = record.fit.as_ref();
     if input.fits.is_empty() {
+        if record.test_piece {
+            return Err(ToolError::invalid(
+                "fits",
+                format!(
+                    "print {id} is a test piece of part {part:?}, so it does not show how the \
+                     whole part fits: name what fits, or does not"
+                ),
+            ));
+        }
         // The whole part's word: only where no feature could give it.
         if record.is_outdated(Some(now)) {
             return Err(refuse(format!(
@@ -222,6 +231,15 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
 fn not_shown(points: &[FitPoint], record: &PrintRecord, feature: &str, id: u64) -> String {
     let part = &record.part;
     match points.iter().find(|p| p.feature == feature) {
+        Some(_) if record.test_piece && !record.drawn_mm.contains_key(feature) => format!(
+            "print {id} is a test piece of {}, and {feature} is not on it",
+            record
+                .drawn_mm
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Some(_) if !record.drawn_mm.contains_key(feature) => format!(
             "print {id} is of another version of the part and holds no size for {feature}: \
              report on a print of the part as it is now"
