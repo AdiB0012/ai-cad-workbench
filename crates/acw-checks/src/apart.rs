@@ -372,6 +372,8 @@ struct Search<'a> {
     stops: BTreeMap<(usize, usize, usize), Vec<(usize, usize)>>,
     /// Each item's number in its place.
     nth: Vec<usize>,
+    /// The bodies at each place.
+    bodies: Vec<Vec<usize>>,
 }
 
 /// Something went on that was not allowed to: the search is stuck.
@@ -400,6 +402,12 @@ impl<'a> Search<'a> {
                 *count - 1
             })
             .collect();
+        let mut bodies = vec![Vec::new(); places.len()];
+        for (i, item) in items.iter().enumerate() {
+            if item.kind == Kind::Body {
+                bodies[item.place].push(i);
+            }
+        }
         Self {
             items,
             places,
@@ -412,6 +420,7 @@ impl<'a> Search<'a> {
             grown: BTreeSet::new(),
             stops: BTreeMap::new(),
             nth,
+            bodies,
         }
     }
 
@@ -511,7 +520,7 @@ impl<'a> Search<'a> {
     /// apart.
     fn solve(&mut self, level: &Level) -> Result<Apart, Waits> {
         let mut forced: Vec<Stuck> = Vec::new();
-        let mut out = match self.run(level, None, &mut forced) {
+        let out = match self.run(level, &[], None, &mut forced) {
             Ok(out) => out,
             Err(End::Waits) => return Err(Waits),
             // It lets go of whatever is stuck, so it does not end so.
@@ -519,22 +528,28 @@ impl<'a> Search<'a> {
         };
         // One mistake may have stopped several things. Whatever comes out
         // once the others do is no mistake of its own.
-        for n in (0..forced.len()).rev() {
+        let first = forced.len();
+        for n in (0..first).rev() {
             if forced.len() < 2 {
                 break;
             }
             let mut fewer = forced.clone();
             fewer.remove(n);
-            match self.run(level, Some(&fewer), &mut Vec::new()) {
-                Ok(less) => {
-                    out = less;
-                    forced = fewer;
-                }
+            match self.run(level, &fewer, Some(&[]), &mut Vec::new()) {
+                Ok(_) => forced = fewer,
                 Err(End::Stuck) => {}
                 Err(End::Waits) => return Err(Waits),
             }
         }
-        Ok(out)
+        if forced.len() == first {
+            return Ok(out);
+        }
+        match self.run(level, &[], Some(&forced), &mut Vec::new()) {
+            Ok(fewest) => Ok(fewest),
+            Err(End::Waits) => Err(Waits),
+            // They were enough, so they are again.
+            Err(End::Stuck) => Ok(out),
+        }
     }
 
     /// The things of `level` as they are together at first.
@@ -578,16 +593,21 @@ impl<'a> Search<'a> {
         }
     }
 
-    /// Takes `level` apart. What is stuck is let go and noted in `forced`;
-    /// with `allowed`, only what is in there may be.
+    /// Takes `level` without `gone` apart. What is stuck is let go and noted
+    /// in `forced`; with `allowed`, only what is in there may be.
     fn run(
         &mut self,
         level: &Level,
+        gone: &[Stuck],
         allowed: Option<&[Stuck]>,
         forced: &mut Vec<Stuck>,
     ) -> Result<Apart, End> {
         let mut out = Apart::default();
-        let mut open = vec![self.start(level)];
+        let mut whole = self.start(level);
+        for stuck in gone {
+            self.let_go(*stuck, &mut whole);
+        }
+        let mut open = vec![whole];
         let alone = matches!(level, Level::Part(_));
         while let Some(mut group) = open.pop() {
             loop {
@@ -681,12 +701,9 @@ impl<'a> Search<'a> {
     /// The nodes that `screw` holds together, of those `node` gives for each
     /// item. It is drawn in its own part, so it belongs there too.
     fn held(&self, screw: usize, node: &[Option<usize>]) -> BTreeSet<usize> {
-        let home = |i: &usize| {
-            self.items[*i].kind == Kind::Body && self.items[*i].place == self.items[screw].place
-        };
-        let through = self.holds.get(&screw).into_iter().flatten().copied();
-        let own = (0..self.items.len()).filter(home);
-        through.chain(own).filter_map(|item| node[item]).collect()
+        let through = self.holds.get(&screw).into_iter().flatten();
+        let own = &self.bodies[self.items[screw].place];
+        through.chain(own).filter_map(|item| node[*item]).collect()
     }
 
     /// The ways that may take something out of `group`.
