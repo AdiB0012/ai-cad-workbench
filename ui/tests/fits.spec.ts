@@ -132,6 +132,62 @@ test('a part on another calibration than the library\'s is flagged, and the move
   expect(errors).toEqual([]);
 });
 
+test('a calibration without the steel pin says which features wait for it, and takes it later', async ({ page }) => {
+  const { errors } = await open(page);
+  await openEnclosure(page);
+  const note = fits(page, 'lid');
+  await note.getByRole('button', { name: 'Print fit coupon' }).click();
+  await settings(page).getByLabel('Material', { exact: true }).selectOption('petg');
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  const answer = (piece: string, hole: string, feels: string) =>
+    wizard(page).getByLabel(`${piece} in the ${hole} mm hole`).selectOption({ label: feels });
+  await answer('Printed peg', '0.00', 'Does not go in');
+  await answer('Printed peg', '0.05', 'Goes in with force');
+  await answer('Printed peg', '0.10', 'Wobbles');
+  await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
+  await settings(page).getByRole('button', { name: 'Close settings' }).click();
+  await note.getByRole('button', { name: 'Use calibrated fits' }).click();
+
+  // The inserts take the hole shrink, which only a steel pin measures.
+  await expect(note).toContainText('Fit not measured yet');
+  await expect(note).toContainText(
+    'Heat-insert holes need a value that your PETG calibration has not measured yet. ' +
+      'Try a steel pin in the holes of the coupon to measure it.',
+  );
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  await project.getByRole('button', { name: called('lid'), exact: true }).click();
+  await page.locator('[data-feature="lid.inserts"]').click();
+  await project.getByRole('button', { name: /^Why is Diameter / }).click();
+  const why = project.getByRole('group', { name: /^Why: Diameter/ });
+  await expect(why).toContainText('Your calibration, which has not measured every value yet');
+  await expect(why).toContainText('Not measured yet: a hole shrinks by no more than the room your printed peg moves in');
+
+  // Print prep says it too, and leads to the same form.
+  const mode = page.getByRole('navigation', { name: 'Mode' });
+  await mode.getByRole('button', { name: 'Print prep' }).click();
+  const printer = project.getByRole('region', { name: 'Printer', exact: true });
+  await expect(printer).toContainText('Fit table: calibrated in part');
+  await printer.getByRole('button', { name: 'Enter the steel pin' }).click();
+  await expect(wizard(page).getByRole('heading').first()).toHaveText('Try the steel pin');
+  await wizard(page).getByRole('button', { name: 'Cancel' }).click();
+  await settings(page).getByRole('button', { name: 'Close settings' }).click();
+  await mode.getByRole('button', { name: 'Design' }).click();
+
+  // The form asks for the steel pin alone, for the printer and the material of the part.
+  await note.getByRole('button', { name: 'Enter the steel pin' }).click();
+  await expect(settings(page).getByLabel('Material', { exact: true })).toHaveValue('petg');
+  await expect(wizard(page).getByLabel(/^Printed peg/)).toHaveCount(0);
+  await answer('6 mm steel pin', '0.00', 'Does not go in');
+  await answer('6 mm steel pin', '0.05', 'Moves, no wobble');
+  await answer('6 mm steel pin', '0.10', 'Wobbles');
+  await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
+  await settings(page).getByRole('button', { name: 'Close settings' }).click();
+  await expect(note).toContainText('Your calibration is ready to use.');
+  await note.getByRole('button', { name: 'Use calibrated fits' }).click();
+  await expect(note).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('the palette offers the move only while a calibration is ready (NF-20)', async ({ page }) => {
   const { errors } = await open(page);
   await openEnclosure(page);

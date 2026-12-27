@@ -340,6 +340,10 @@
           "format": "double",
           "type": "number"
         },
+        "not_measured": {
+          "description": "Set when the user's calibration has not measured the value:\nbetween_holes (it lies between two holes of the coupon that were),\npeg_room (no steel pin yet, so the room the printed peg needs) or\ndefault.",
+          "type": "string"
+        },
         "per_side_mm": {
           "description": "What the hole takes from it: the hole shrink depends on the size.",
           "format": "double",

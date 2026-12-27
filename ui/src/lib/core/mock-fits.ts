@@ -68,7 +68,7 @@ export function mockCalibrate(
   report: CouponReport,
   kept?: FitTableView,
 ): FitTableView | Failure {
-  const profile = printers.find((p) => p.id === printer && p.profile);
+  const profile = printers.find((p) => p.id === printer)?.profile;
   if (!profile) {
     return { code: 'calibration_invalid', detail: `there is no printer "${printer}"` };
   }

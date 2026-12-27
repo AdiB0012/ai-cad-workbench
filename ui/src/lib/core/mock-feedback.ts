@@ -268,7 +268,7 @@ function tableChange(
   if (kept && !sameTable(kept, base)) {
     return { why: 'the library holds another fit table for this printer and material: move the project to it first, then print again' };
   }
-  const table: FitTableView = { ...base, corrected: !base.calibrated };
+  const table: FitTableView = { ...base, corrected: !base.calibrated, not_measured: { ...base.not_measured } };
   const values: FitTableCorrection['values'] = [];
   const corrects: string[] = [];
   const leaves: FitTableCorrection['leaves'] = [];
@@ -300,6 +300,8 @@ function tableChange(
     const now_mm = um(Math.max(0, was_mm + (first.row.fit === 'too_tight' ? 1 : -1) * Math.max(STEP_MM, mean)));
     values.push({ value, was_mm, now_mm });
     table[`${value}_mm`] = now_mm;
+    // The user's own print shows the value now.
+    delete table.not_measured[value];
     corrects.push(...wrong.map(({ point }) => point.feature));
   }
   if (values.length === 0) {

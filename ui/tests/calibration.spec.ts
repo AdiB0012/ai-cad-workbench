@@ -1,9 +1,10 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { open } from './app';
 
 // Settings > Printers and calibration (F-501): the fit table of a printer
 // and material, and the wizard that saves the coupon, takes the report of
-// each hole and saves the table the core's rules engine gives for it.
+// each hole and saves the table the core's rules engine gives for it. The
+// printed peg and the steel pin are reported together or one at a time.
 
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
 const wizard = (page: Page) => settings(page).getByRole('region', { name: 'Calibration', exact: true });
@@ -28,6 +29,9 @@ async function report(page: Page, peg: string[], steel: string[]): Promise<void>
     }
   }
 }
+
+/** Where each value of a calibrated table comes from: measured, between two holes, or not measured yet. */
+const basis = (table: Locator) => table.locator('[data-basis]');
 
 async function calls(page: Page, command: string): Promise<unknown[]> {
   return page.evaluate(
@@ -72,7 +76,7 @@ test('the wizard saves the coupon, previews the report and saves the calibration
 
   const save = wizard(page).getByRole('button', { name: 'Save calibration' });
   await expect(save).toBeDisabled();
-  await expect(wizard(page)).toContainText('Choose a fit for every hole to see the table.');
+  await expect(wizard(page)).toContainText('Answer for the printed peg, the steel pin or both to see the table.');
   await report(page, PEG, STEEL);
 
   const result = wizard(page).getByRole('table', { name: 'The calibrated table' });
@@ -81,6 +85,7 @@ test('the wizard saves the coupon, previews the report and saves the calibration
   await expect(result.getByRole('row', { name: 'Sliding' })).toContainText('0.15 mm per side');
   await expect(result.getByRole('row', { name: 'Loose' })).toContainText('0.25 mm per side');
   await expect(result.getByRole('row', { name: 'Hole shrink' })).toContainText('0.10 mm per side');
+  await expect(basis(result)).toHaveText(['Measured', 'Measured', 'Measured', 'Measured']);
 
   await save.click();
   await expect(wizard(page)).toBeHidden();
@@ -89,6 +94,7 @@ test('the wizard saves the coupon, previews the report and saves the calibration
   await expect(card).not.toContainText('Default, not calibrated');
   await expect(card).toContainText('Saved. The Bambu Lab P1S with PLA is calibrated.');
   await expect(card.getByRole('row', { name: 'Sliding' })).toContainText('0.15 mm per side');
+  await expect(card.getByRole('button')).toHaveText(['Calibrate…']);
   expect(await calls(page, 'calibration_save')).toEqual([
     { printer: 'bambu-lab-p1s', material: 'pla', report: { peg: PEG, steel: STEEL } },
   ]);
@@ -98,6 +104,73 @@ test('the wizard saves the coupon, previews the report and saves the calibration
   await expect(card).toContainText('Default, not calibrated');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('a precise print is saved from three answers without a steel pin, which is added later', async ({ page }) => {
+  const { errors } = await open(page);
+  await openCalibration(page);
+  const card = settings(page).getByRole('region', { name: 'Fit table' });
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+
+  // The peg does not go into 00, fits 05 and wobbles from 10 on: nobody has to say the same of the wider holes.
+  const list = (hole: string, piece = 'Printed peg') => wizard(page).getByLabel(`${piece} in the ${hole} mm hole`);
+  await list('0.10').selectOption({ label: 'Wobbles' });
+  for (const hole of HOLES.slice(3)) await expect(list(hole)).toHaveValue('loose');
+  await expect(wizard(page)).toContainText('Some holes still need an answer: Printed peg.');
+  await expect(wizard(page).getByRole('button', { name: 'Save calibration' })).toBeDisabled();
+  await list('0.00').selectOption({ label: 'Does not go in' });
+  await list('0.05').selectOption({ label: 'Moves, no wobble' });
+
+  // A fit no hole showed lies between two holes, and the hole shrink is not measured.
+  const result = wizard(page).getByRole('table', { name: 'The calibrated table' });
+  const row = (table: Locator, name: string) => table.getByRole('row', { name });
+  await expect(row(result, 'Press')).toContainText('0.025 mm per side');
+  await expect(row(result, 'Sliding')).toContainText('0.05 mm per side');
+  await expect(row(result, 'Loose')).toContainText('0.10 mm per side');
+  await expect(row(result, 'Hole shrink')).toContainText('0.05 mm per side');
+  await expect(basis(result)).toHaveText(['Between two holes', 'Measured', 'Measured', 'Not measured yet']);
+  await expect(wizard(page)).toContainText('The hole shrink is not measured yet.');
+
+  await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
+  await expect(card).toContainText('Saved. The Bambu Lab P1S with PLA is calibrated.');
+  await expect(basis(card)).toHaveText(['Between two holes', 'Measured', 'Measured', 'Not measured yet']);
+  const peg = ['no_fit', 'sliding', 'loose', 'loose', 'loose', 'loose', 'loose', 'loose'];
+  expect(await calls(page, 'calibration_save')).toEqual([{ printer: 'bambu-lab-p1s', material: 'pla', report: { peg } }]);
+
+  // Later, with a steel pin at hand, the form asks for that one alone and keeps the rest.
+  await expect(card.getByRole('button')).toHaveText(['Enter the steel pin…', 'Calibrate…']);
+  await card.getByRole('button', { name: 'Enter the steel pin…' }).click();
+  await expect(wizard(page).getByRole('heading').first()).toHaveText('Try the steel pin');
+  await expect(wizard(page).getByRole('listitem').locator('strong')).toHaveText(['6 mm steel pin']);
+  await expect(wizard(page).getByRole('button', { name: 'Save coupon…' })).toHaveCount(0);
+  await expect(wizard(page).getByLabel(/^Printed peg/)).toHaveCount(0);
+  await list('0.05', '6 mm steel pin').selectOption({ label: 'Moves, no wobble' });
+  await list('0.00', '6 mm steel pin').selectOption({ label: 'Goes in with force' });
+  await list('0.10', '6 mm steel pin').selectOption({ label: 'Wobbles' });
+  await expect(basis(result)).toHaveText(['Between two holes', 'Measured', 'Measured', 'Measured']);
+  await expect(row(result, 'Press')).toContainText('0.025 mm per side');
+  await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
+  await expect(basis(card)).toHaveText(['Between two holes', 'Measured', 'Measured', 'Measured']);
+  await expect(card.getByRole('button')).toHaveText(['Calibrate…']);
+  const steel = ['press', 'sliding', 'loose', 'loose', 'loose', 'loose', 'loose', 'loose'];
+  expect((await calls(page, 'calibration_save')).at(-1)).toEqual({ printer: 'bambu-lab-p1s', material: 'pla', report: { steel } });
+  expect(errors).toEqual([]);
+});
+
+test('an answer that is taken back goes back to what follows from the others', async ({ page }) => {
+  await open(page);
+  await openCalibration(page);
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  const list = (hole: string) => wizard(page).getByLabel(`Printed peg in the ${hole} mm hole`);
+  await list('0.10').selectOption('loose');
+  await list('0.30').selectOption('sliding');
+  await expect(list('0.30')).toHaveValue('sliding');
+  await list('0.30').selectOption('');
+  await expect(list('0.30')).toHaveValue('loose');
+  // Without the answer it follows from, it is open again.
+  await list('0.10').selectOption('');
+  await expect(list('0.30')).toHaveValue('');
+  await expect(wizard(page)).toContainText('Answer for the printed peg, the steel pin or both to see the table.');
 });
 
 test('step 2 shows how each piece is tried and what each fit feels like', async ({ page }) => {
@@ -116,9 +189,9 @@ test('step 2 shows how each piece is tried and what each fit feels like', async 
     expect((await picture.boundingBox())?.height).toBe(150);
   }
   // The four fits stand there by the names the report's lists use.
-  await expect(step.getByRole('term')).toHaveText(['No fit', 'Press', 'Sliding', 'Loose']);
+  await expect(step.getByRole('term')).toHaveText(['Does not go in', 'Goes in with force', 'Moves, no wobble', 'Wobbles']);
   const options = step.getByLabel('Printed peg in the 0.00 mm hole').getByRole('option');
-  await expect(options).toHaveText(['–', 'No fit', 'Press', 'Sliding', 'Loose']);
+  await expect(options).toHaveText(['–', 'Does not go in', 'Goes in with force', 'Moves, no wobble', 'Wobbles']);
   expect(errors).toEqual([]);
 });
 
@@ -130,10 +203,8 @@ test('a report the rules refuse says why and cannot be saved', async ({ page }) 
   const peg = [...PEG];
   peg[4] = 'press';
   await report(page, peg, STEEL);
-  await expect(wizard(page).getByRole('alert')).toContainText('The report does not give a fit table.');
-  await expect(wizard(page).getByRole('alert')).toContainText(
-    'calibration of bambu-lab-p1s pla: the peg row is tighter at 0.2 mm (press) than at 0.15 mm (sliding): ' +
-      'test those holes again',
+  await expect(wizard(page).getByRole('alert')).toHaveText(
+    'A wider hole feels tighter than the one before it. Try those two holes again.',
   );
   await expect(wizard(page).getByRole('button', { name: 'Save calibration' })).toBeDisabled();
 
@@ -205,7 +276,7 @@ test.describe('in German', () => {
     await dialog.getByRole('button', { name: 'Kalibrieren…' }).click();
     const wizard = dialog.getByRole('region', { name: 'Kalibrierung', exact: true });
     await expect(wizard.getByLabel('Gedruckter Stift im Loch mit 0,05 mm')).toBeVisible();
-    await expect(wizard.getByRole('row', { name: /^05/ })).toContainText('0,05 mm je Seite');
+    await expect(wizard.getByRole('row', { name: /^05/ })).toContainText('0,05 mm');
   });
 
   test('step 2 says the same', async ({ page }) => {
@@ -221,7 +292,12 @@ test.describe('in German', () => {
       'Stahlstift 6 mm',
       'Gedruckte Feder',
     ]);
-    await expect(step.getByRole('term')).toHaveText(['Passt nicht', 'Pressen', 'Gleiten', 'Locker']);
+    await expect(step.getByRole('term')).toHaveText([
+      'Geht nicht hinein',
+      'Geht mit Kraft hinein',
+      'Gleitet, wackelt nicht',
+      'Wackelt',
+    ]);
   });
 });
 

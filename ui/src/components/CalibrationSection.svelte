@@ -14,7 +14,7 @@
   // opens again for the missing one alone (ACW-230).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import { filled, reportOf, standIns, untried, VALUES, withImplied, type Answers, type Piece } from '../lib/calibration';
+  import { filled, reportOf, settled, standIns, untried, VALUES, withImplied, type Answers, type Piece } from '../lib/calibration';
   import type { Failure, FitTableView, SavedCoupon, StepFit } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { couponNumbers, couponPicture, type Tried } from '../lib/coupon-pictures';
@@ -256,15 +256,16 @@
   }
 </script>
 
-{#snippet value(key: (typeof VALUES)[number], shownTable: FitTableView)}
-  <th scope="row">{t(`calibration.value.${key.value}`)}<span class="means">{t(`calibration.means.${key.value}`)}</span></th>
-  <td class="num">{t('calibration.perSide', { value: mm(shownTable[key.key]) })}</td>
-{/snippet}
-
-{#snippet basis(key: (typeof VALUES)[number], shownTable: FitTableView)}
-  {@const standIn = shownTable.not_measured[key.value]}
-  <td class={standIn === 'peg_room' || standIn === 'default' ? 'open' : 'muted'} data-basis={standIn ?? 'measured'}>
-    {t(`calibration.basis.${standIn ?? 'measured'}`)}
+{#snippet value({ value, key }: (typeof VALUES)[number], shownTable: FitTableView)}
+  {@const standIn = shownTable.not_measured[value]}
+  <th scope="row">{t(`calibration.value.${value}`)}<span class="under">{t(`calibration.means.${value}`)}</span></th>
+  <td class="num">
+    {t('calibration.perSide', { value: mm(shownTable[key]) })}
+    {#if shownTable.calibrated}
+      <span class={settled(standIn) ? 'under' : 'under open'} data-basis={standIn ?? 'measured'}>
+        {t(`calibration.basis.${standIn ?? 'measured'}`)}
+      </span>
+    {/if}
   </td>
 {/snippet}
 
@@ -338,10 +339,7 @@
       <table class="values">
         <tbody>
           {#each VALUES as v (v.key)}
-            <tr>
-              {@render value(v, table)}
-              {#if table.calibrated}{@render basis(v, table)}{/if}
-            </tr>
+            <tr>{@render value(v, table)}</tr>
           {/each}
         </tbody>
       </table>
@@ -433,7 +431,7 @@
           {#each steps as step, i (i)}
             <tr>
               <th scope="row" class="num">{label(step)}</th>
-              <td class="num muted">{t('calibration.perSide', { value: mm(step, 2) })}</td>
+              <td class="num muted">{t('calibration.room', { value: mm(step, 2) })}</td>
               {#each rows as row (row.key)}
                 <td>
                   <select
@@ -471,7 +469,6 @@
             <tr>
               <td></td>
               <th scope="col">{t('calibration.new')}</th>
-              <td></td>
               <th scope="col">{t('calibration.now')}</th>
             </tr>
           </thead>
@@ -479,7 +476,6 @@
             {#each VALUES as v (v.key)}
               <tr>
                 {@render value(v, resultTable)}
-                {@render basis(v, resultTable)}
                 <td class="num muted">{t('calibration.perSide', { value: mm(table[v.key]) })}</td>
               </tr>
             {/each}
@@ -553,17 +549,18 @@
   .values th,
   .values td {
     text-align: left;
-    padding: 2px 16px 2px 0;
+    vertical-align: top;
+    padding: 2px 24px 2px 0;
     font-weight: normal;
   }
   .values th[scope='row'] {
     color: var(--text);
   }
-  .means {
-    margin-left: 6px;
+  .values .under {
+    display: block;
     color: var(--muted);
   }
-  .open {
+  .values .open {
     color: var(--warn);
   }
   .tries {
