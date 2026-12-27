@@ -2709,7 +2709,7 @@ pub fn clients_way(bench: State<'_, Bench>) -> Result<crate::clients::Way, Failu
     bench
         .clients()
         .way()
-        .ok_or_else(|| Failure::new("clients_off", "no program can connect now"))
+        .ok_or_else(crate::clients::clients_off)
 }
 
 /// Picks the model the assistant talks to: `provider`'s adapter with

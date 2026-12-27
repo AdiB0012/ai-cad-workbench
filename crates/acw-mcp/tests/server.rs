@@ -397,9 +397,10 @@ impl Line {
 /// F-310: a program that only starts a command talks over one connection.
 #[tokio::test]
 async fn a_program_on_a_line_is_told_how_to_work_and_leaves_with_it() {
-    let (server, mut events) = Server::open(vec![tool("measure")], "Call start_work first.")
-        .await
-        .unwrap();
+    let (server, mut events) =
+        Server::open(vec![tool("measure")], "Call start_work first.", |_| false)
+            .await
+            .unwrap();
     let mut line = Line::open(&server, str::to_string).await;
     assert_eq!(line.status, 101);
     let greeted = line.greet("claude-code").await;
@@ -444,7 +445,9 @@ async fn a_program_on_a_line_is_told_how_to_work_and_leaves_with_it() {
 
 #[tokio::test]
 async fn a_call_the_program_cancels_is_over_for_the_app() {
-    let (server, mut events) = Server::open(vec![tool("measure")], "").await.unwrap();
+    let (server, mut events) = Server::open(vec![tool("measure")], "", |_| false)
+        .await
+        .unwrap();
     let mut line = Line::open(&server, str::to_string).await;
     line.greet("claude-code").await;
     came(&mut events).await;
@@ -475,7 +478,9 @@ async fn a_call_the_program_cancels_is_over_for_the_app() {
 /// NF-15: a line takes the same token as HTTP, and no web page.
 #[tokio::test]
 async fn a_line_needs_the_token_too() {
-    let (server, mut events) = Server::open(vec![tool("measure")], "").await.unwrap();
+    let (server, mut events) = Server::open(vec![tool("measure")], "", |_| false)
+        .await
+        .unwrap();
     let secret = server.token().secret().to_string();
     type Change = Box<dyn Fn(&str) -> String>;
     let cases: [(u16, Change); 6] = [
@@ -506,7 +511,9 @@ async fn a_line_needs_the_token_too() {
 
 #[tokio::test]
 async fn a_program_over_http_says_who_it_is_with_each_request() {
-    let (server, mut events) = Server::open(vec![tool("measure")], "").await.unwrap();
+    let (server, mut events) = Server::open(vec![tool("measure")], "", |_| false)
+        .await
+        .unwrap();
     Request::new(&server, "tools/list", json!({}))
         .message()
         .await;

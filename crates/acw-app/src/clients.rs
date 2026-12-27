@@ -246,7 +246,9 @@ impl Bench {
 
     async fn open_to_clients<R: Runtime>(&self, app: &AppHandle<R>) {
         let clients = self.clients();
-        match Server::open(tools(), driven::GREETING).await {
+        let desk = Arc::clone(&clients.desk);
+        let awaits = move |client| desk.waits_for_user(client);
+        match Server::open(tools(), driven::GREETING, awaits).await {
             Ok((server, events)) => {
                 let unkept = self.keep_way(&server).await;
                 let (bench, handle) = (self.clone(), app.clone());
@@ -384,7 +386,15 @@ impl Bench {
                 wb.client_begins(client.id, &driven::shown_name(&client.name), &mut call, at)
             });
             match started {
-                Ok(number) => bench.let_go_later(number, desk::hold(&client)),
+                Ok(number) => {
+                    // It may have gone, or been cut off, while the
+                    // workbench was busy: nobody would end its work then.
+                    let clients = bench.clients();
+                    if !clients.book().connected.contains_key(&client.id) {
+                        clients.desk.left(Some(client.id));
+                    }
+                    bench.let_go_later(number, desk::hold(&client));
+                }
                 Err(failure) => {
                     if let Some(call) = call {
                         let _ = call.answer(Answer::text(why_not(&failure), true));
@@ -397,6 +407,11 @@ impl Bench {
 
 /// How long the app's end waits for the keychain.
 const LAST_WAIT: Duration = Duration::from_secs(2);
+
+/// No program can connect: the switch is off, or local-only mode is on.
+pub(crate) fn clients_off() -> Failure {
+    Failure::new("clients_off", "no program can connect now")
+}
 
 /// Why no work begins, for the program.
 fn why_not(failure: &Failure) -> String {

@@ -119,6 +119,12 @@ impl Program {
         self.ask("tools/call", json!({ "name": name, "arguments": input }))
     }
 
+    /// Says that nobody waits for the call `id` any more.
+    pub fn cancel(&mut self, id: u64) {
+        let why = json!({ "requestId": id, "reason": "the user stopped" });
+        self.say(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": why }));
+    }
+
     /// What the call `id` answered.
     pub fn answer(&mut self, id: u64) -> Said {
         let answer = self.hear(id).unwrap_or_else(|| panic!("the line ended"));

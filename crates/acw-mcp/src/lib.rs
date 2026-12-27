@@ -281,12 +281,15 @@ impl Server {
     /// Starts a server that offers `tools` to the programs the user
     /// connects from outside (F-310), and tells them `instructions` as they
     /// connect. Answers it with what they do, in the order it comes.
+    /// `awaits` says whether the app still waits for the user with the
+    /// program of a number: then it has not gone, however silent it is.
     pub async fn open(
         tools: Vec<Tool>,
         instructions: &str,
+        awaits: impl Fn(u64) -> bool + Send + Sync + 'static,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), McpError> {
         let (sender, events) = mpsc::unbounded_channel();
-        let clients = Arc::new(Clients::new(sender));
+        let clients = Arc::new(Clients::new(sender, Box::new(awaits)));
         let to = To::Clients {
             clients,
             line: None,

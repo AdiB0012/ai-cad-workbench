@@ -16,11 +16,8 @@ other programs work in the app\" in its settings. Then connect again: in Claude 
 
 /// Runs the bridge until one side ends, and answers the exit code.
 pub fn run() -> i32 {
-    let way = Keychain::system().session().map_err(|err| err.to_string());
-    let ended = way.and_then(|way| {
-        let way = way.ok_or_else(|| NOT_OPEN.to_string())?;
-        carry(&way, io::stdin(), io::stdout())
-    });
+    let ways = Keychain::system().sessions().map_err(|err| err.to_string());
+    let ended = ways.and_then(|ways| carry(&ways, io::stdin(), io::stdout()));
     match ended {
         Ok(()) => 0,
         Err(why) => {
@@ -32,17 +29,18 @@ pub fn run() -> i32 {
 }
 
 /// Carries what `from` says to the app's server, and its answers to `to`,
-/// until either ends.
+/// until either ends. The first of `ways` that opens is the one: a window
+/// that crashed left its way behind.
 pub fn carry(
-    way: &Session,
+    ways: &[Session],
     from: impl Read + Send + 'static,
     to: impl Write,
 ) -> Result<(), String> {
     let (path, protocol) = acw_mcp::LINE;
-    let line = acw_net::line::open(way, path, protocol).map_err(|err| match err {
-        acw_net::line::LineError::Gone(_) => NOT_OPEN.to_string(),
-        refused => refused.to_string(),
-    })?;
+    let line = ways
+        .iter()
+        .find_map(|way| acw_net::line::open(way, path, protocol).ok())
+        .ok_or(NOT_OPEN)?;
     let back = line.try_clone().map_err(|err| err.to_string())?;
     // It ends with the process: a read from standard input cannot be cut
     // short.

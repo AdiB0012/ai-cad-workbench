@@ -20,8 +20,8 @@ use acw_app::commands::Bench;
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
 use acw_gateway::testing::{Script, Scripted};
-use acw_net::Keychain;
 use acw_net::keychain::testing::MemoryStore;
+use acw_net::{Keychain, Session};
 use program::Program;
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
@@ -128,11 +128,15 @@ impl Run {
         assert_eq!(self.slices()["clients"]["state"], "on");
     }
 
+    /// The way in, as the app's `--mcp` start finds it.
+    fn way(&self) -> Session {
+        self.keychain.sessions().unwrap()[0].clone()
+    }
+
     /// A program that calls itself `name`, on a line as the app's `--mcp`
     /// start opens it.
     fn connect(&self, name: &str) -> Program {
-        let way = self.keychain.session().unwrap().unwrap();
-        Program::connect(&way, name).unwrap()
+        Program::connect(&self.way(), name).unwrap()
     }
 
     /// The next chat slice that waits for the user for `what`.
@@ -345,12 +349,12 @@ fn the_switch_lets_programs_in_and_cuts_them_off() {
         (&clients["on"], &clients["state"]),
         (&json!(false), &json!("off"))
     );
-    assert_eq!(run.keychain.session().unwrap(), None);
+    assert_eq!(run.keychain.sessions().unwrap(), []);
     let err = run.invoke("clients_way", json!({})).unwrap_err();
     assert_eq!(err["code"], "clients_off");
 
     run.switch_on();
-    let first = run.keychain.session().unwrap().unwrap();
+    let first = run.way();
     let mut program = run.connect("claude-code");
     program.run("start_work", json!({ "task": "A mount" }));
     let submitted = program.call("submit_plan", plan());
@@ -374,7 +378,7 @@ fn the_switch_lets_programs_in_and_cuts_them_off() {
 
     // Each time it is turned on, the token is another one.
     run.switch_on();
-    let second = run.keychain.session().unwrap().unwrap();
+    let second = run.way();
     assert_ne!(first.token, second.token);
     let settings = run.dir.path().join("config/settings.json");
     let settings = std::fs::read_to_string(settings).unwrap();
@@ -397,7 +401,7 @@ fn the_switch_lets_programs_in_and_cuts_them_off() {
     // The app's end ends the server, and forgets the way in.
     let bench = run.app.state::<Bench>();
     bench.close_for_good(run.app.handle()).unwrap();
-    assert_eq!(run.keychain.session().unwrap(), None);
+    assert_eq!(run.keychain.sessions().unwrap(), []);
 }
 
 /// A program that leaves in the middle ends its turn, and the window says
@@ -496,6 +500,93 @@ fn one_works_at_a_time() {
     assert!(run.slices()["chat"]["waiting"] == "approval");
 }
 
+/// The user asks the app's own assistant in the conversation of a program:
+/// its plan is not the program's to set aside.
+#[test]
+fn a_program_leaves_a_plan_of_the_apps_assistant_alone() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [Script::reply(&["Here is the plan."]).calling("submit_plan", plan())],
+    ));
+    let run = app(Some(model));
+    run.switch_on();
+    let mut program = run.connect("claude-code");
+    let task = json!({ "task": "A mount" });
+    assert!(!program.run("start_work", task.clone()).is_error);
+    program.run("finish_work", json!({ "message": "There is one already." }));
+    run.invoke("chat_send", json!({ "text": "Make a mount" }))
+        .unwrap();
+    run.waits_for("approval");
+    let refused = program.run("start_work", task.clone());
+    assert!(
+        refused.is_error && refused.text().contains("waits for the user's answer"),
+        "{refused:?}"
+    );
+    let chat = run.slices()["chat"].clone();
+    assert_eq!(
+        (&chat["waiting"], &chat["plans"][0]["state"]),
+        (&json!("approval"), &json!("proposed"))
+    );
+    assert!(chat["program"].is_null());
+}
+
+/// A program connects again while the user reads its plan, as Claude Code
+/// does with `/mcp`: it may begin anew, and one of another name may not.
+#[test]
+fn a_program_that_connects_again_may_set_its_own_plan_aside() {
+    let run = app(None);
+    run.switch_on();
+    let mut program = run.connect("claude-code");
+    let task = json!({ "task": "A mount" });
+    program.run("start_work", task.clone());
+    program.call("submit_plan", plan());
+    run.waits_for("approval");
+    drop(program);
+    run.clients(|c| c["connected"] == json!([]));
+    let refused = run.connect("other agent").run("start_work", task.clone());
+    assert!(
+        refused.is_error && refused.text().contains("waits for the user's answer"),
+        "{refused:?}"
+    );
+    let begun = run.connect("claude-code").run("start_work", task);
+    assert!(!begun.is_error, "{begun:?}");
+}
+
+/// A program goes while the app is too busy to begin its work: the work
+/// does not begin without it, and the next program finds the app free.
+#[test]
+fn no_work_begins_for_a_program_that_has_gone() {
+    let run = app(None);
+    run.switch_on();
+    let task = json!({ "task": "A mount" });
+    let bench = run.app.state::<Bench>().inner().clone();
+    let (busy, is_busy) = mpsc::channel();
+    let (free, is_free) = mpsc::channel::<()>();
+    let works = std::thread::spawn(move || {
+        bench.read(|_| {
+            busy.send(()).unwrap();
+            let _ = is_free.recv();
+        });
+    });
+    let mut gone = run.connect("claude-code");
+    is_busy.recv().unwrap();
+    // As Claude Code does when its user presses Escape and closes it.
+    let call = gone.call("start_work", task.clone());
+    std::thread::sleep(Duration::from_millis(200));
+    gone.cancel(call);
+    drop(gone);
+    std::thread::sleep(Duration::from_millis(200));
+    free.send(()).unwrap();
+    works.join().unwrap();
+    run.clients(|c| c["connected"] == json!([]));
+    // Nothing says that no work begins, so the test gives it its time.
+    std::thread::sleep(Duration::from_millis(500));
+    let chat = run.slices()["chat"].clone();
+    assert!(chat["turn"].is_null(), "{chat}");
+    let begun = run.connect("other agent").run("start_work", task);
+    assert!(!begun.is_error, "{begun:?}");
+}
+
 /// The user leaves the conversation or the project of a program's work: the
 /// program hears that the work is over.
 #[test]
@@ -569,13 +660,24 @@ fn the_token_is_in_no_state_and_in_no_file() {
 fn the_bridge_carries_a_programs_messages_to_the_window() {
     let run = app(None);
     run.switch_on();
-    let way = run.keychain.session().unwrap().unwrap();
+    let way = run.way();
     let hello = program::hello("claude-code");
     let list = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" });
     let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
     let (from, mut says) = std::io::pipe().unwrap();
     let (back, to) = std::io::pipe().unwrap();
-    let carries = std::thread::spawn(move || acw_app::bridge::carry(&way, from, to));
+    // Another window of the app crashed, and its way in is still there.
+    let crashed = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = crashed.local_addr().unwrap().port();
+    drop(crashed);
+    let ways = [
+        Session {
+            port,
+            ..way.clone()
+        },
+        way,
+    ];
+    let carries = std::thread::spawn(move || acw_app::bridge::carry(&ways, from, to));
     let mut heard = std::io::BufReader::new(back);
     let mut answer = |message: &Value| -> Value {
         use std::io::{BufRead, Write};
@@ -605,10 +707,10 @@ fn the_bridge_carries_a_programs_messages_to_the_window() {
 fn the_bridge_says_that_the_app_takes_no_programs() {
     let run = app(None);
     run.switch_on();
-    let way = run.keychain.session().unwrap().unwrap();
+    let way = run.way();
     run.invoke("clients_set_on", json!({ "on": false }))
         .unwrap();
-    let ended = acw_app::bridge::carry(&way, std::io::empty(), Vec::new());
+    let ended = acw_app::bridge::carry(std::slice::from_ref(&way), std::io::empty(), Vec::new());
     let why = ended.unwrap_err();
     assert!(why.contains("Open the app"), "{why}");
     assert!(!why.contains(way.token.expose()));

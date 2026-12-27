@@ -3882,8 +3882,21 @@ impl Workbench {
         call: &mut Option<acw_mcp::Call>,
         at: &str,
     ) -> Result<(ChatTurn, u64), Failure> {
+        // The switch may have gone off while this waited for its turn.
+        if !self.clients_may_connect() {
+            return Err(crate::clients::clients_off());
+        }
         self.open_mut()?;
         self.nothing_waits()?;
+        // It may set aside a question or a plan of its own, also one from
+        // before it connected again, but none of the app's assistant: not
+        // even where the user asked that one in the program's conversation.
+        if self.chat.waiting().is_some() && self.chat.turn_program() != Some(name) {
+            return Err(Failure::new(
+                "chat_waiting",
+                "the assistant in the app waits for the user's answer or approval",
+            ));
+        }
         let task = call
             .as_ref()
             .and_then(|call| call.input["task"].as_str())
@@ -3904,15 +3917,9 @@ impl Workbench {
             .as_ref()
             .is_none_or(|guest| guest.client != client)
         {
-            if self.chat.waiting().is_some() {
-                return Err(Failure::new(
-                    "chat_waiting",
-                    "the assistant in the app waits for the user's answer or approval",
-                ));
-            }
             self.chat_new(false)?;
         }
-        let Some(taken) = call.take() else {
+        let Some(taken) = call.take_if(|call| !call.is_over()) else {
             return Err(Failure::new("invalid_task", "the call is over"));
         };
         let desk = Arc::clone(&self.clients.desk);

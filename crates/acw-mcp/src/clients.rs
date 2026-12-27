@@ -4,8 +4,9 @@
 //! A program on a line is connected as long as the line is. Over HTTP each
 //! request may stand alone (MCP 2026-07-28), so no connection says that a
 //! program has gone: there it counts as connected until it asked nothing
-//! for [`SILENT`]. The programs of one name and version that come over HTTP
-//! count as one, since nothing tells them apart.
+//! for [`SILENT`]. The time the app waits with it, for the user's word on
+//! its work, does not count. The programs of one name and version that come
+//! over HTTP count as one, since nothing tells them apart.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -47,8 +48,13 @@ pub enum Event {
     Left(u64),
 }
 
+/// Whether the app still waits for the user with the program of this
+/// number.
+pub(crate) type Awaits = Box<dyn Fn(u64) -> bool + Send + Sync>;
+
 pub(crate) struct Clients {
     events: mpsc::UnboundedSender<Event>,
+    awaits: Awaits,
     book: Mutex<Book>,
 }
 
@@ -66,9 +72,10 @@ struct Known {
 }
 
 impl Clients {
-    pub(crate) fn new(events: mpsc::UnboundedSender<Event>) -> Self {
+    pub(crate) fn new(events: mpsc::UnboundedSender<Event>, awaits: Awaits) -> Self {
         Self {
             events,
+            awaits,
             book: Mutex::default(),
         }
     }
@@ -153,9 +160,14 @@ impl Clients {
         sent.is_ok().then_some(open)
     }
 
-    /// Programs over HTTP that were silent for [`SILENT`] have gone.
+    /// Programs over HTTP that were silent for [`SILENT`] have gone. One the
+    /// app waits with has nothing to ask: its user may read its plan for an
+    /// hour, and it gets the whole time again once they decided.
     pub(crate) fn let_go_of_silent(&self) {
         self.book().known.retain(|id, known| {
+            if (self.awaits)(*id) {
+                known.heard = Instant::now();
+            }
             let stays = known.client.line || known.open > 0 || known.heard.elapsed() < SILENT;
             if !stays {
                 let _ = self.events.send(Event::Left(*id));
@@ -203,6 +215,8 @@ impl Drop for Open {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
     fn program(name: &str) -> Option<Implementation> {
@@ -231,7 +245,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_program_over_http_has_gone_once_it_was_silent() {
         let (sender, mut events) = mpsc::unbounded_channel();
-        let clients = Arc::new(Clients::new(sender));
+        let clients = Arc::new(Clients::new(sender, Box::new(|_| false)));
         clients.hear(None, program("a"));
         clients.hear(None, program("a"));
         clients.hear(None, program("b"));
@@ -255,9 +269,35 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_program_the_app_waits_with_has_not_gone() {
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let reads = Arc::new(AtomicBool::new(true));
+        let user = Arc::clone(&reads);
+        let awaits = move |id| id == 1 && user.load(Ordering::SeqCst);
+        let clients = Arc::new(Clients::new(sender, Box::new(awaits)));
+        clients.hear(None, program("a"));
+        clients.hear(None, program("b"));
+        assert_eq!(told(&mut events), ["a came", "b came"]);
+        // The user reads the plan of "a" for an hour.
+        for _ in 0..240 {
+            tokio::time::advance(LOOK_EVERY).await;
+            clients.let_go_of_silent();
+        }
+        assert_eq!(told(&mut events), ["2 left"]);
+        // They approved it, and "a" has its time to come for the answer.
+        reads.store(false, Ordering::SeqCst);
+        tokio::time::advance(SILENT - Duration::from_secs(1)).await;
+        clients.let_go_of_silent();
+        assert!(told(&mut events).is_empty());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        clients.let_go_of_silent();
+        assert_eq!(told(&mut events), ["1 left"]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_program_on_a_line_stays_until_the_line_ends() {
         let (sender, mut events) = mpsc::unbounded_channel();
-        let clients = Arc::new(Clients::new(sender));
+        let clients = Arc::new(Clients::new(sender, Box::new(|_| false)));
         // Two programs of one name have a line each.
         let (one, two, silent) = (clients.line(), clients.line(), clients.line());
         clients.hear(Some(one.id()), program("a"));
