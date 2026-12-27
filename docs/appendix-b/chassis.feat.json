@@ -529,7 +529,6 @@
     },
     {
       "at": {
-        "frame": "skeleton",
         "interface": "motor_mount",
         "item": "hole_points",
         "side": "base"

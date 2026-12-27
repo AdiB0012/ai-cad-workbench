@@ -84,6 +84,9 @@ pub struct ElementMeasure {
     pub direction_unit: Option<[f64; 3]>,
     /// The places on it. Those that moved are in the result's `moves`.
     pub places: Vec<String>,
+    /// The interfaces on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<String>,
 }
 
 pub struct SetSkeleton;

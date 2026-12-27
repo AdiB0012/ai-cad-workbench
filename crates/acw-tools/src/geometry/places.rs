@@ -92,6 +92,7 @@ impl Gate {
         before: &ProjectState,
         after: &ProjectState,
     ) -> Result<Vec<Moved>, ToolError> {
+        interfaces_hold(before, after)?;
         let (mut old, mut new) = (Layout::of(before), Layout::of(after));
         let mut moves = Vec::new();
         for (id, placement) in after.placements() {
@@ -230,6 +231,25 @@ impl Gate {
             });
         Ok((pose, size))
     }
+}
+
+/// Refuse a change that leaves an interface without its plane or a value, as
+/// one that takes a place's element away is (F-118). One that was broken
+/// before does not block the change.
+fn interfaces_hold(before: &ProjectState, after: &ProjectState) -> Result<(), ToolError> {
+    let (was, now) = (before.params().evaluate(), after.params().evaluate());
+    for (name, interface) in after.interfaces() {
+        if let Err(err) = interface.resolve(name, after, &now) {
+            let earlier = before.interface(name);
+            let broken = earlier.is_some_and(|earlier| {
+                earlier == interface && earlier.resolve(name, before, &was).is_err()
+            });
+            if !broken {
+                return Err(from_core(err));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a place that could not be worked out would not be on another try

@@ -5,8 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Placement, Plates, Prices, ProjectPlan, ReferenceFile,
-    Resolution, assembly, blueprint, decisions, plates, prices, project_plan, reference, skeleton,
+    Blueprint, Decision, Element, Interface, Placement, Plates, Prices, ProjectPlan, ReferenceFile,
+    Resolution, assembly, blueprint, decisions, interface, plates, prices, project_plan, reference,
+    skeleton,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,14 @@ struct BlueprintsFile {
 struct SkeletonFile {
     schema_version: u32,
     elements: BTreeMap<String, Element>,
+}
+
+/// `interfaces.json`: what two parts share where they meet (F-118).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InterfacesFile {
+    schema_version: u32,
+    interfaces: BTreeMap<String, Interface>,
 }
 
 /// `assembly.json`: where each part stands (F-111).
@@ -455,6 +464,28 @@ impl Project {
         let file = SkeletonFile {
             schema_version: skeleton::SCHEMA_VERSION,
             elements,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The interfaces in `interfaces.json`, by name (F-118). A project
+    /// without the file has none.
+    pub fn read_interfaces(&self) -> Result<BTreeMap<String, Interface>, Error> {
+        let path = self.root.join(layout::INTERFACES);
+        let file = read_versioned::<InterfacesFile>(&path, interface::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.interfaces).unwrap_or_default())
+    }
+
+    /// Write `interfaces.json`, pretty and with sorted keys. A project gets
+    /// the file with its first interface.
+    pub fn write_interfaces(&self, interfaces: BTreeMap<String, Interface>) -> Result<(), Error> {
+        let path = self.root.join(layout::INTERFACES);
+        if interfaces.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = InterfacesFile {
+            schema_version: interface::SCHEMA_VERSION,
+            interfaces,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

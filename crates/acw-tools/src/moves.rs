@@ -146,6 +146,10 @@ impl Change<'_> {
                 let profile = was["profile"].as_str()?;
                 self.plane(profile)?;
                 let (drawn, redrawn) = self.requests(profile)?;
+                // An interface's outline can also move as a whole (F-118).
+                if drawn["seat"] != redrawn["seat"] {
+                    return None;
+                }
                 return Some(outwards(was, drawn, curve)? * slide(drawn, redrawn, curve)?);
             }
             ("extrude", Role::Start | Role::End) => {

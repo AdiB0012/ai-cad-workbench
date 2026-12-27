@@ -7,7 +7,7 @@ title = "A floor too long for the printer in two halves, then put together"
 covers = ["F-111", "F-507", "F-802"]
 
 [[round]]
-say = "Make a flat floor for the car: 400 mm long, 100 mm wide and 5 mm thick. My printer cannot print it in one piece, so make two halves of the same length, as two parts called floor_front and floor_rear. They lock into each other where they meet, and come apart again. I want no screws, no glue and no loose pieces."
+say = "Make a flat floor for the car: 400 mm long along X, 100 mm wide and 5 mm thick. My printer cannot print it in one piece, so make two halves of the same length, as two parts called floor_front and floor_rear. They lock into each other where they meet, and come apart again. I want no screws, no glue and no loose pieces."
 questions = "none"
 
   [[round.check]]

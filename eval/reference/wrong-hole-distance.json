@@ -155,7 +155,7 @@
         {
           "tool": "submit_plan",
           "input": {
-            "summary": "The motor turned by 90 degrees, with its screws along the short side",
+            "summary": "The motor turned by 90 degrees, with its screws one behind the other",
             "steps": ["Turn the motor by 90 degrees; the screw holes follow it"],
             "tools": ["set_feature"],
             "assertions": [
@@ -215,6 +215,6 @@
         }
       ]
     },
-    {"text": "The motor is turned, and its two screws stand along the short side."}
+    {"text": "The motor is turned, and its two screws stand one behind the other."}
   ]
 }

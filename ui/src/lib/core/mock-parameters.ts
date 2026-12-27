@@ -88,7 +88,7 @@ export function mockSizes(feature: Pick<FeatureView, 'inputs' | 'settable'>): Si
   return feature.settable ? lines(structuredClone(feature.inputs)).map(sizeOf) : [];
 }
 
-export const NO_USERS: Users = { features: [], parameters: [], elements: [], places: [] };
+export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [] };
 
 /** The names in a parameter's expression. */
 const namesOf = (p: ParameterView) => namesIn({ expr: p.expression });
@@ -101,6 +101,7 @@ function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized)
     features: parts.flatMap((p) => p.features.filter((f) => namesIn(f.inputs).includes(name)).map((f) => `${p.id}/${f.id}`)),
     parameters: parameters.filter((p) => namesOf(p).includes(name)).map((p) => p.name),
     elements: using(layout.skeleton),
+    interfaces: [],
     places: using(layout.places),
   };
 }

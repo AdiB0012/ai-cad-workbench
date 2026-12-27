@@ -8,8 +8,8 @@
 //! parts keep their versions, their checks and their prints (AD-14).
 //!
 //! - **Rename.** Every expression that uses the parameter follows: in the
-//!   other parameters, in the features, suppressed ones too, in the skeleton
-//!   and in the places of parts (F-117). Its intent record follows as well.
+//!   other parameters, in the features, suppressed ones too, in the
+//!   skeleton, in the interfaces and in the places of parts (F-117, F-118). Its intent record follows as well.
 //! - **Delete.** Refused while anything uses it, naming every user, so a
 //!   parameter in use is never lost.
 //! - **Make.** A number of a feature becomes a parameter. Numbers that lie
@@ -53,6 +53,8 @@ pub struct Users {
     pub parameters: Vec<String>,
     /// The skeleton's elements (F-117).
     pub elements: Vec<String>,
+    /// The interfaces (F-118).
+    pub interfaces: Vec<String>,
     /// The places of parts, by their offset or turn.
     pub places: Vec<String>,
 }
@@ -70,6 +72,7 @@ impl Users {
             of("", &self.features),
             of("the parameter ", &self.parameters),
             of("the skeleton's ", &self.elements),
+            of("the interface ", &self.interfaces),
             of("the place ", &self.places),
         ]
         .concat()
@@ -120,6 +123,14 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
                 .or_default()
                 .elements
                 .push(element.to_string());
+        }
+    }
+    for (interface, held) in model.interfaces() {
+        for name in names_of(held.quantities()) {
+            all.entry(name)
+                .or_default()
+                .interfaces
+                .push(interface.to_string());
         }
     }
     for (place, held) in model.placements() {
@@ -241,6 +252,14 @@ pub fn rename_parameter(
             change = change.set_element(element, renamed);
         }
     }
+    for interface in &used.interfaces {
+        if let Some(mut renamed) = model.interface(interface).cloned() {
+            for quantity in renamed.quantities_mut() {
+                *quantity = follow(quantity)?;
+            }
+            change = change.set_interface(interface, renamed);
+        }
+    }
     for place in &used.places {
         if let Some(mut renamed) = model.placement(place).cloned() {
             for quantity in renamed.quantities_mut() {
@@ -264,6 +283,7 @@ pub fn rename_parameter(
         used_by: used.features.clone(),
         parameters: used.parameters,
         elements: used.elements,
+        interfaces: used.interfaces,
         places: used.places,
     });
     outcome.affected = parts_of(&used.features);
@@ -383,6 +403,11 @@ fn lines(feature: &Value, input: &Value) -> Vec<Line> {
         collect(input, "", "", &mut numbers);
     }
     numbers.retain(|n| !keeps_number(feature, &n.path));
+    // What the joint of an interface gives a feature is the interface's to
+    // name (F-118).
+    if feature["type"] == "pin" && feature["at"].get("interface").is_some() {
+        numbers.retain(|n| !matches!(n.field.as_str(), "diameter_mm" | "length_mm"));
+    }
     let mut lines: Vec<Line> = Vec::new();
     for number in numbers {
         let at = lines.iter().position(|line| {

@@ -4,7 +4,7 @@
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
-//! a placement, a file brought in, a blueprint, or nothing when it goes away.
+//! an interface, a placement, a file brought in, a blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
 //! decisions, the prices of the shopping list and the build plates. Applying a
 //! change set returns its exact inverse, so undo
@@ -25,6 +25,7 @@ use crate::assembly::Placement;
 use crate::blueprint::Blueprint;
 use crate::decisions::{self, Decision};
 use crate::error::Error;
+use crate::interface::Interface;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
 use crate::plates::Plates;
@@ -93,6 +94,9 @@ pub struct ChangeSet {
     /// The elements of `skeleton.json`, by name (F-117).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skeleton: BTreeMap<String, Option<Element>>,
+    /// The interfaces of `interfaces.json`, by name (F-118).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub interfaces: BTreeMap<String, Option<Interface>>,
     /// The placements of `assembly.json`, by id (F-111).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub placements: BTreeMap<String, Option<Placement>>,
@@ -187,6 +191,7 @@ impl ChangeSet {
             && self.components.is_empty()
             && self.prints.is_empty()
             && self.skeleton.is_empty()
+            && self.interfaces.is_empty()
             && self.placements.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
@@ -266,6 +271,16 @@ impl ChangeSet {
 
     pub fn remove_element(mut self, name: &str) -> Self {
         self.skeleton.insert(name.to_string(), None);
+        self
+    }
+
+    pub fn set_interface(mut self, name: &str, interface: Interface) -> Self {
+        self.interfaces.insert(name.to_string(), Some(interface));
+        self
+    }
+
+    pub fn remove_interface(mut self, name: &str) -> Self {
+        self.interfaces.insert(name.to_string(), None);
         self
     }
 
@@ -370,6 +385,9 @@ impl ChangeSet {
         for (k, v) in &later.skeleton {
             self.skeleton.insert(k.clone(), v.clone());
         }
+        for (k, v) in &later.interfaces {
+            self.interfaces.insert(k.clone(), v.clone());
+        }
         for (k, v) in &later.placements {
             self.placements.insert(k.clone(), v.clone());
         }
@@ -416,6 +434,7 @@ pub struct ProjectState {
     components: BTreeMap<String, Value>,
     prints: BTreeMap<u64, PrintRecord>,
     skeleton: BTreeMap<String, Element>,
+    interfaces: BTreeMap<String, Interface>,
     placements: BTreeMap<String, Placement>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
@@ -537,6 +556,16 @@ impl ProjectState {
     /// Every element of the skeleton, by name.
     pub fn skeleton(&self) -> impl Iterator<Item = (&str, &Element)> {
         self.skeleton.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// An interface, by name (F-118).
+    pub fn interface(&self, name: &str) -> Option<&Interface> {
+        self.interfaces.get(name)
+    }
+
+    /// Every interface, by name.
+    pub fn interfaces(&self) -> impl Iterator<Item = (&str, &Interface)> {
+        self.interfaces.iter().map(|(k, v)| (k.as_str(), v))
     }
 
     /// A placement of a part, by its id (F-111).
@@ -737,6 +766,23 @@ impl ProjectState {
                 inverse.skeleton.insert(name.clone(), before);
             }
         }
+        for (name, interface) in &change.interfaces {
+            let reason = if is_identifier(name) {
+                interface.as_ref().and_then(Interface::problem)
+            } else {
+                Some(NOT_AN_ID.into())
+            };
+            if let Some(reason) = reason {
+                return Err(Error::BadInterface {
+                    name: name.clone(),
+                    reason,
+                });
+            }
+            let before = self.interfaces.get(name).cloned();
+            if before.as_ref() != interface.as_ref() {
+                inverse.interfaces.insert(name.clone(), before);
+            }
+        }
         for (id, placement) in &change.placements {
             if !is_identifier(id) {
                 return Err(Error::BadPlacement {
@@ -891,6 +937,12 @@ impl ProjectState {
                 None => self.skeleton.remove(name),
             };
         }
+        for (name, interface) in &change.interfaces {
+            match interface {
+                Some(interface) => self.interfaces.insert(name.clone(), interface.clone()),
+                None => self.interfaces.remove(name),
+            };
+        }
         for (id, placement) in &change.placements {
             match placement {
                 Some(placement) => self.placements.insert(id.clone(), placement.clone()),
@@ -956,6 +1008,7 @@ impl ProjectState {
         diff_maps(&self.components, &after.components, &mut change.components);
         diff_maps(&self.prints, &after.prints, &mut change.prints);
         diff_maps(&self.skeleton, &after.skeleton, &mut change.skeleton);
+        diff_maps(&self.interfaces, &after.interfaces, &mut change.interfaces);
         diff_maps(&self.placements, &after.placements, &mut change.placements);
         if self.clearance_mm != after.clearance_mm {
             change.clearance_mm = Some(after.clearance_mm);
@@ -984,7 +1037,8 @@ impl ProjectState {
     }
 }
 
-/// Why a name of the skeleton, a placement or a blueprint is refused.
+/// Why a name of the skeleton, an interface, a placement or a blueprint is
+/// refused.
 const NOT_AN_ID: &str = "its name is a lower-case letter, then a-z, 0-9 or _";
 
 /// Whether `id` can name a component: words of a-z and 0-9 joined by single

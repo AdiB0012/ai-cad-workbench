@@ -184,13 +184,11 @@ fn free(form: &Form<'_, '_>, model: &ProjectState) -> Result<(), ToolError> {
     let left_behind = |parameter: &Parameter| {
         let names = model.params().dependents(&parameter.name);
         let own = |other: &String| form.parameters.iter().any(|p| p.name == *other);
-        let (elements, places) = crate::core_executor::layout_using(model, &names);
         let reason = model.intent(&crate::parameter::intent_record(&parameter.name));
         reason.is_some_and(|reason| parameter.reasons.contains(&reason.text))
             && names.iter().all(own)
             && crate::core_executor::features_using(model, &names).is_empty()
-            && elements.is_empty()
-            && places.is_empty()
+            && crate::core_executor::layout_using(model, &names).is_empty()
     };
     let taken = form.parameters.iter().find(|parameter| {
         model.params().source(&parameter.name).is_some() && !left_behind(parameter)

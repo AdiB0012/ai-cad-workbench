@@ -256,8 +256,7 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
     let (features, left_out): (Vec<String>, Vec<String>) = features_using(state, &changed)
         .into_iter()
         .partition(|at| !suppressed(state, at));
-    let (elements, places) = layout_using(state, &changed);
-    let stands = !elements.is_empty() || !places.is_empty();
+    let stands = !layout_using(state, &changed).is_empty();
     if features.is_empty() && !stands {
         let who = if left_out.is_empty() {
             format!("nothing uses {name}")
@@ -297,9 +296,14 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
                     .try_for_each(|part| gate.rebuilds(&tried, part))
             })
             .and_then(|()| {
-                // F-119: where the parts stand moves with it too.
+                // F-119: where the parts stand moves with it too, and with an
+                // interface the holes of its sides.
                 if stands {
                     gate.check_places(state, &tried)?;
+                    tried
+                        .part_ids()
+                        .filter(|part| !parts.contains(part) && Gate::reshaped(state, &tried, part))
+                        .try_for_each(|part| gate.rebuilds(&tried, part))?;
                 }
                 Ok(())
             });
