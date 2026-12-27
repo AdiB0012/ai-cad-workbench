@@ -26,8 +26,6 @@
   let shown = $state.raw<{ tool: BarTool; at: { middle: number; bottom: number }; by: 'pointer' | 'keyboard' } | null>(null);
   let bar = $state<HTMLElement>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The tool the user just clicked: its card stays away until the pointer comes back. */
-  let clicked: BarTool | null = null;
 
   const tools = $derived(
     buttons.map(({ tool, action: id, name }) => {
@@ -53,13 +51,12 @@
   }
 
   function leave(): void {
-    clicked = null;
     clearTimeout(timer);
     if (shown?.by === 'pointer') timer = setTimeout(hide, LINGER);
   }
 
   function enter(tool: BarTool, event: PointerEvent & { currentTarget: HTMLElement }): void {
-    if (event.pointerType === 'touch' || tool === clicked) return;
+    if (event.pointerType === 'touch') return;
     const button = event.currentTarget;
     clearTimeout(timer);
     // From one tool to the next there is nothing to wait for.
@@ -69,11 +66,11 @@
 
   function click(tool: BarTool, id: string, button: HTMLElement): void {
     if (!actions.isEnabled(id)) {
-      show(tool, button, 'pointer');
+      if (shown?.tool !== tool) show(tool, button, 'pointer');
       return;
     }
+    // The card stays away until the pointer comes back to the tool.
     hide();
-    clicked = tool;
     actions.run(id);
   }
 
