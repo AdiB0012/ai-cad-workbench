@@ -28,6 +28,9 @@ pub const AGENT_STREAM: &str = "agent:stream";
 pub struct ChatView {
     /// The connected model's name, or `None` while no model is connected.
     pub model: Option<String>,
+    /// The program from outside whose turn runs, or that waits for the user
+    /// (F-310): what the user answers now goes to it, and not to the model.
+    pub program: Option<String>,
     pub messages: Vec<MessageView>,
     /// The images attached to the next message.
     pub draft: Vec<ImageView>,
@@ -76,6 +79,7 @@ impl Default for ChatView {
     fn default() -> Self {
         Self {
             model: None,
+            program: None,
             messages: Vec::new(),
             draft: Vec::new(),
             turn: None,
@@ -357,6 +361,9 @@ pub struct MessageView {
     /// The id of the model that gave the reply; `None` for the user's
     /// message. The user can switch models in mid-conversation (UC-08).
     pub model: Option<String>,
+    /// The program from outside that wrote the message where the user's
+    /// would stand (F-310).
+    pub by: Option<String>,
 }
 
 /// Which try of a reply came after one that failed (F-309).
@@ -459,11 +466,13 @@ pub fn to_agent(selected: &Selected) -> acw_agent::Selected {
 pub fn view(
     chat: &Conversation,
     model: Option<&str>,
+    program: Option<&str>,
     abilities: Abilities,
     planned: Option<&ProjectPlan>,
 ) -> ChatView {
     ChatView {
         model: model.map(str::to_string),
+        program: program.map(str::to_string),
         messages: chat.entries().iter().map(message).collect(),
         draft: chat.draft().iter().map(image).collect(),
         turn: chat.turn(),
@@ -716,6 +725,7 @@ fn message(entry: &Entry) -> MessageView {
             let id = named.split_once('/').map_or(named, |(_, id)| id);
             id.to_string()
         }),
+        by: entry.by.clone(),
     }
 }
 

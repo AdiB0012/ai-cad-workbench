@@ -23,6 +23,7 @@ dependencies = [
  "acw-checks",
  "acw-core",
  "acw-gateway",
+ "acw-mcp",
  "acw-net",
  "acw-picture",
  "acw-print",

@@ -343,7 +343,7 @@ impl SessionLog {
 impl ActionLog for SessionLog {
     fn record(&mut self, event: &Event) {
         if let Event::Begin { source, .. } = event {
-            self.turn = *source == Source::AiTurn;
+            self.turn = matches!(source, Source::AiTurn | Source::McpClient);
         }
         let ends = matches!(event, Event::Accept { .. } | Event::Reject { .. });
         let chat = self.chat.as_deref().filter(|_| ends && self.turn);

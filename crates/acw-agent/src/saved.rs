@@ -218,6 +218,9 @@ struct SavedEntry {
     /// app that did not keep it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<String>,
+    /// The program from outside that wrote the message (F-310).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
 }
 
 /// An attached image: that there was one, not its pixels.
@@ -268,6 +271,7 @@ enum SavedErrorKind {
     BadCall,
     TooLong,
     Setup,
+    Left,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -496,6 +500,7 @@ impl From<&GatewayError> for SavedError {
             GatewayError::BadCall { why, .. } => (SavedErrorKind::BadCall, None, why),
             GatewayError::TooLong { message, .. } => (SavedErrorKind::TooLong, None, message),
             GatewayError::Setup(detail) => (SavedErrorKind::Setup, None, detail),
+            GatewayError::Left(program) => (SavedErrorKind::Left, None, program),
         };
         let window = match error {
             GatewayError::TooLong { window, .. } => *window,
@@ -529,6 +534,7 @@ impl From<SavedError> for GatewayError {
                 window: saved.window,
             },
             SavedErrorKind::Setup => Self::Setup(saved.detail),
+            SavedErrorKind::Left => Self::Left(saved.detail),
         }
     }
 }
@@ -636,6 +642,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
         }),
         thought: entry.thought,
         model: entry.model.clone(),
+        by: entry.by.clone(),
     })
 }
 
@@ -757,6 +764,8 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
     });
     entry.thought = saved.thought;
     entry.model = saved.model;
+    // It comes from a file, and goes to a model in a note of the app's own.
+    entry.by = saved.by.map(|by| crate::driven::shown_name(&by));
     Ok(entry)
 }
 

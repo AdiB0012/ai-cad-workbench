@@ -27,6 +27,9 @@ pub const SERVICE: &str = "AI CAD Workbench";
 /// 2560 bytes of UTF-16, and provider keys are far shorter.
 pub const MAX_KEY_CHARS: usize = 1024;
 
+/// The account of the way into the app's MCP server ([`Session`]).
+const SESSION: &str = "mcp-session";
+
 /// The most characters a provider's name may have.
 const MAX_PROVIDER_CHARS: usize = 64;
 
@@ -132,6 +135,50 @@ impl Keychain {
     pub fn remove(&self, provider: &str) -> Result<(), NetError> {
         self.store.delete(&account(provider)?)
     }
+
+    /// Keeps the way into the MCP server that runs now, in place of the
+    /// last one's (F-310).
+    pub fn save_session(&self, session: &Session) -> Result<(), NetError> {
+        let text = Zeroizing::new(format!("{}:{}", session.port, session.token.expose()));
+        self.store.set(SESSION, &Secret::new(&text)?)
+    }
+
+    /// The way into the app's MCP server, or `None` while none runs.
+    pub fn session(&self) -> Result<Option<Session>, NetError> {
+        let Some(text) = self.store.get(SESSION)? else {
+            return Ok(None);
+        };
+        let read = text.expose().split_once(':').and_then(|(port, token)| {
+            Some(Session {
+                port: port.parse().ok()?,
+                token: Secret::new(token).ok()?,
+            })
+        });
+        read.map(Some).ok_or_else(|| {
+            NetError::KeychainFailed("the saved connection has the wrong shape".into())
+        })
+    }
+
+    /// Forgets the way into the server on `port`, which has ended. The one
+    /// of another server stays: another window of the app may have saved it
+    /// since.
+    pub fn forget_session(&self, port: u16) -> Result<(), NetError> {
+        match self.session() {
+            Ok(Some(session)) if session.port != port => Ok(()),
+            Ok(None) => Ok(()),
+            Ok(Some(_)) | Err(_) => self.store.delete(SESSION),
+        }
+    }
+}
+
+/// The way into the app's MCP server while it runs (F-310, NF-15): its port
+/// on this computer, and the token it asks for. The app keeps it where only
+/// this user's programs read it, so that its own `--mcp` start finds the
+/// app's window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub port: u16,
+    pub token: Secret,
 }
 
 /// The keychain account of a provider's key. A provider's name is 1 to 64
@@ -398,6 +445,32 @@ mod tests {
             assert_eq!(err.code(), "key_invalid", "{bad:?}");
         }
         assert!(Secret::new(&"k".repeat(MAX_KEY_CHARS)).is_ok());
+    }
+
+    #[test]
+    fn the_way_into_the_server_that_runs_is_kept_until_that_one_ends() {
+        let keys = Keychain::with_store(Arc::new(MemoryStore::default()));
+        assert_eq!(keys.session().unwrap(), None);
+        let session = |port| Session {
+            port,
+            token: Secret::new("a-token").unwrap(),
+        };
+        keys.save_session(&session(4100)).unwrap();
+        assert_eq!(keys.session().unwrap(), Some(session(4100)));
+        assert!(!format!("{:?}", session(4100)).contains("a-token"));
+        // Another window of the app started its server since.
+        keys.save_session(&session(4200)).unwrap();
+        keys.forget_session(4100).unwrap();
+        assert_eq!(keys.session().unwrap(), Some(session(4200)));
+        keys.forget_session(4200).unwrap();
+        keys.forget_session(4200).unwrap();
+        assert_eq!(keys.session().unwrap(), None);
+        keys.store
+            .set(SESSION, &Secret::new("no-port").unwrap())
+            .unwrap();
+        assert_eq!(keys.session().unwrap_err().code(), "keychain_failed");
+        // No provider's key has its place.
+        assert!(keys.read(SESSION).is_err());
     }
 
     #[test]

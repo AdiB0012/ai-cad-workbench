@@ -122,6 +122,8 @@ pub struct TurnControl {
     /// Set while a call or Verify of the turn runs.
     working: Mutex<bool>,
     clock: Mutex<Clock>,
+    /// A program from outside gives the turn's replies (F-310).
+    program: bool,
 }
 
 /// The time the turn has run, without its waits for the user.
@@ -137,12 +139,24 @@ struct Clock {
 
 impl TurnControl {
     pub fn new(halt: Halt) -> Arc<Self> {
+        Self::of(halt, false)
+    }
+
+    /// The control of a turn whose replies a program from outside gives,
+    /// with `program`.
+    pub fn of(halt: Halt, program: bool) -> Arc<Self> {
         Arc::new(Self {
             halt,
             stopped: Mutex::new(None),
             working: Mutex::new(false),
             clock: Mutex::new(Clock::default()),
+            program,
         })
+    }
+
+    /// Whether a program from outside gives the turn's replies.
+    pub fn is_a_programs(&self) -> bool {
+        self.program
     }
 
     /// Stops the turn for `cause`. A call or Verify that runs is cancelled

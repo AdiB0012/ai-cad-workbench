@@ -137,6 +137,22 @@ pub struct Call {
 }
 
 impl Call {
+    /// A call of the tool `name`, and where its answer arrives.
+    pub fn new(
+        id: Option<String>,
+        name: String,
+        input: Value,
+    ) -> (Self, oneshot::Receiver<Answer>) {
+        let (answer, answered) = oneshot::channel();
+        let call = Self {
+            id,
+            name,
+            input,
+            answer,
+        };
+        (call, answered)
+    }
+
     /// Answers the call. Gives the answer back when the client no longer
     /// waits for it.
     pub fn answer(self, answer: Answer) -> Result<(), Answer> {
@@ -272,7 +288,11 @@ impl Server {
         Ok((server, events))
     }
 
-    async fn listen(tools: Vec<Tool>, instructions: Option<&str>, to: To) -> Result<Self, McpError> {
+    async fn listen(
+        tools: Vec<Tool>,
+        instructions: Option<&str>,
+        to: To,
+    ) -> Result<Self, McpError> {
         let tools: Vec<rmcp::model::Tool> = tools
             .into_iter()
             .map(descriptor)
@@ -577,17 +597,10 @@ impl ServerHandler for Offered {
             ));
         }
         let ended = || ErrorData::internal_error("the turn has ended", None);
-        let (answer, answered) = oneshot::channel();
-        let call = Call {
-            id: context
-                .meta
-                .get(CLAUDE_CODE_CALL_ID)
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            name,
-            input: Value::Object(request.arguments.unwrap_or_default()),
-            answer,
-        };
+        let id = context.meta.get(CLAUDE_CODE_CALL_ID);
+        let id = id.and_then(Value::as_str).map(str::to_string);
+        let input = Value::Object(request.arguments.unwrap_or_default());
+        let (call, answered) = Call::new(id, name, input);
         // The client is not silent while the app works on its call.
         let _open = match &self.to {
             To::Owner(calls) => {

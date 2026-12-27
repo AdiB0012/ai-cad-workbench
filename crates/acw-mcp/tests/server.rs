@@ -504,7 +504,9 @@ async fn a_line_needs_the_token_too() {
 #[tokio::test]
 async fn a_program_over_http_says_who_it_is_with_each_request() {
     let (server, mut events) = Server::open(vec![tool("measure")], "").await.unwrap();
-    Request::new(&server, "tools/list", json!({})).message().await;
+    Request::new(&server, "tools/list", json!({}))
+        .message()
+        .await;
     let client = came(&mut events).await;
     assert_eq!((&*client.name, client.line), ("test", false));
     let call = Request::new(
@@ -518,10 +520,7 @@ async fn a_program_over_http_says_who_it_is_with_each_request() {
     };
     assert_eq!(by, client, "it is known already");
     call.answer(Answer::text("4 mm", false)).unwrap();
-    assert_eq!(
-        sent.await.unwrap()["result"]["content"][0]["text"],
-        "4 mm"
-    );
+    assert_eq!(sent.await.unwrap()["result"]["content"][0]["text"], "4 mm");
     // What ends the server ends every connection.
     let mut line = Line::open(&server, str::to_string).await;
     line.greet("claude-code").await;
