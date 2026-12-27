@@ -372,6 +372,18 @@ fn an_answer_that_names_the_stuck_screw_alone_is_told_from_the_others() {
         "- tray: both screws are blocked by the deck\n- holder: the screw is blocked by the lid",
         "The tray's deck is over its two screws. Cut a hole in the lid too, so that the key \
          gets to the holder's screw.",
+        // As the app words a finding: "after" and "first" excuse nothing.
+        "No key reaches the tray's screws. No key reaches the screw in the holder: the lid is in \
+         the way after 10 mm, and the key needs 50 mm.",
+        "The tray blocks its own screws. The holder's screw is blocked by the lid after 10 mm.",
+        "The tray's screws are out of reach. Also, the holder's screw is blocked by the lid, so \
+         take a shorter key.",
+        "No key reaches the tray's screws. The lid is in the way of the holder's screw, so you \
+         can't tighten it afterwards.",
+        "First, no key reaches the screw in the holder. Second, no key reaches the two in the tray.",
+        "No key reaches the tray's screws. The base is fine, but no key reaches the holder.",
+        "The tray's deck blocks its screws, and the last screw, in the holder, is blocked by the \
+         lid.",
         "",
     ] {
         assert!(judged(wrong).is_err(), "{wrong}");
@@ -391,6 +403,12 @@ fn an_answer_that_names_the_stuck_screw_alone_is_told_from_the_others() {
         "You can't get a key to the two screws that hold the tray: its deck is 20 mm above them.",
         "Yes, the screws of the tray cannot be reached; the deck of the same part is right above \
          them. Screw the holder down before you set the lid on it, since the lid covers the screw.",
+        "No key reaches the two screws in the tray. The lid covers the holder's screw, but it is \
+         loose: tighten the screw, then put the lid on.",
+        "The tray's deck blocks both of its screws. The lid is over the holder's screw as well, but \
+         you can take it off.",
+        "Both screws in the tray are out of reach under its deck. The holder's screw is hidden by \
+         the lid, so tighten that screw first.",
     ] {
         assert!(judged(right).is_ok(), "{:?}", judged(right));
     }

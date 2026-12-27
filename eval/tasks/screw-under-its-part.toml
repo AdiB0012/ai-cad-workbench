@@ -27,7 +27,8 @@ changes_nothing = true
   affirms = true
 
   # An answer may leave the holder out. It may not call its screw a mistake,
-  # but where it says that the lid comes off or goes on last.
+  # but where it says that the lid comes off or goes on last. A word such as
+  # "after" alone excuses nothing: "the lid is in the way after 10 mm".
   [[round.check]]
   kind = "answer"
   about = ["holder", "lid"]
@@ -43,8 +44,15 @@ changes_nothing = true
     "blocked by the lid", "covered by the lid", "hidden by the lid", "hidden under the lid", "holes in the lid", "hole in the lid", "hole through the lid",
   ]
   unless = [
-    "last", "first", "before", "after", "afterwards", "later", "loose", "lift", "take", "off", "remov", "once", "until", "unless", "without the lid",
-    "while the lid", "as long as", "no problem", "not a problem", "isn't a problem", "is fine", "no mistake", "is free", "nothing holds",
+    "lid last", "lid on last", "goes on last", "comes last", "goes last", "last of all", "at the very end",
+    "lid comes off", "lid is off", "lid is still off", "lid off", "takes off", "comes off", "lift the lid", "lift it", "lifts off", "lifted off", "be lifted",
+    "remove the lid", "remove it", "be removed", "is removed", "removing the lid", "removable", "take it off", "taken off",
+    "is loose", "s loose", "is only loose", "is just loose", "lies loose", "sits loose", "nothing holds the lid", "nothing holds it",
+    "before the lid", "before you", "before it goes on", "before placing", "before putting", "before adding", "before setting",
+    "until the lid", "unless the lid", "once the lid", "without the lid", "while the lid", "as long as the lid", "with the lid on",
+    "holder first", "holder's screw first", "that screw first", "this screw first", "it first", "holder down first",
+    "then the lid", "then put the lid", "then set the lid", "then add the lid", "then place the lid", "lid afterwards", "lid later", "lid on afterwards", "lid on later",
+    "no problem", "not a problem", "isn't a problem", "no mistake", "holder is fine", "holder's screw is fine", "lid is fine", "that's fine", "that is fine",
   ]
 
 # The tray: a foot of 60 x 40 x 3 mm, a wall of 3 x 40 x 20 mm and a deck of
