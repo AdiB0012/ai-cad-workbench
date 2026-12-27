@@ -692,6 +692,16 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         ]
     );
 
+    // The ready-made mount with the sizes its form starts with, not those the
+    // user measured (ACW-150): it builds and prints, and the servo's screws
+    // miss it.
+    let result = planted.run(&mut h, "servo-mount", |a| {
+        for tool in ["find_ready_parts", "add_ready_part"] {
+            input(a, tool, None)["values"] = json!({ "servo": "hitec-hs-422" });
+        }
+    });
+    assert_eq!(failed(&result), ["hole clearance M3 x8"]);
+
     // Two holes of different kinds, each right, but not where they belong.
     let result = planted.run(&mut h, "captive-nut-strap", |a| {
         input(a, "add_hole", Some("screw"))["at"][0]["at_mm"] = json!([10, 0]);

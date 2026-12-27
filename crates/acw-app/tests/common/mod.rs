@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use acw_app::geometry::{WorkerGeometry, worker_spec};
-use acw_core::{ChangeSet, Transactions};
+use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
-use acw_tools::{CommandPath, CoreExecutor, Registry};
+use acw_tools::{CommandPath, CoreExecutor, Executor, Registry};
 use acw_workers::Supervisor;
 
 pub fn golden(name: &str) -> PathBuf {
@@ -42,11 +42,21 @@ pub fn open(name: &str, scratch: &Path) -> CommandPath {
 /// [`open`], with `change` applied to the project first, such as a target
 /// the golden project lacks (F-800).
 pub fn open_with(name: &str, scratch: &Path, change: &ChangeSet) -> CommandPath {
-    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let root = scratch.join(name);
     copy_dir(&golden(name), &root);
     let mut state = load_state(&Project::open(&root).unwrap()).unwrap();
     state.apply(change).unwrap();
+    worked_on(&root, state, Box::new(CoreExecutor))
+}
+
+/// `state`, the project in `root`, with the real worker behind its gate and
+/// its tools run by `executor`.
+pub fn worked_on(
+    root: &Path,
+    state: ProjectState,
+    executor: Box<dyn Executor + Send>,
+) -> CommandPath {
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let runtime = tauri::async_runtime::handle().inner().clone();
     let supervisor = {
         let _entered = runtime.enter();
@@ -57,11 +67,11 @@ pub fn open_with(name: &str, scratch: &Path, change: &ChangeSet) -> CommandPath 
     };
     CommandPath::new(
         Registry::new(),
-        Box::new(CoreExecutor),
+        executor,
         Box::new(
             WorkerGeometry::new(Arc::new(supervisor), runtime)
-                .with_meshes(&layout::mesh_dir(&root))
-                .with_exports(&root),
+                .with_meshes(&layout::mesh_dir(root))
+                .with_exports(root),
         ),
         Transactions::new(state, 1),
     )

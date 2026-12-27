@@ -1,0 +1,206 @@
+# A mount for an electric motor (ACW-150): an upright wall the motor is
+# screwed to by its front, and a foot under the motor with four screw holes.
+#
+# The motor's axis runs along Y, and its body stands out toward -Y, over the
+# foot. The foot is wider than the motor, so a screwdriver reaches the
+# screws beside it. A rib at each end holds the wall square.
+#
+# It prints lying on the back of the wall: the motor's holes are upright
+# then, and nothing hangs over.
+
+schema_version = 1
+id = "motor_mount"
+about = "Holds a motor by its front, with its shaft level: an upright wall, a foot with four screws and two ribs. The mounting holes come from the component library."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "motor"
+ask.component = { of = ["motor_brushless", "motor_brushed"], sizes = { diameter = [20.0, 60.0], pitch = [12.0, 50.0], spread = [12.0, 60.0] }, default = "hobbywing-quicrun-3652sl-g2" }
+why = { en = "The motor it holds", de = "Der Motor, den er hält" }
+
+[[fields]]
+id = "bore"
+given = "{motor.boss} + max(1 mm, 2 * {fit.loose})"
+at_least = "{motor.boss} + 2 * {fit.loose}"
+ask.length = { min = 4.0, max = "{motor.pitch} - {motor.thread_d} - 5 mm", default = 14.0, step = 0.5 }
+why = { en = "The opening for the boss round the motor's shaft", de = "Die Öffnung für den Bund um die Motorwelle" }
+
+[[fields]]
+id = "gap"
+ask.length = { min = 1.0, max = 30.0, default = 2.0, step = 0.5 }
+why = { en = "The air between the motor and the foot", de = "Die Luft zwischen Motor und Fuß" }
+
+[[fields]]
+id = "foot"
+ask.length = { min = 25.0, max = 60.0, default = 32.0, step = 1.0 }
+why = { en = "How far the foot reaches under the motor", de = "Wie weit der Fuß unter den Motor reicht" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 3.0, max = 8.0, default = 4.0, step = 0.5 }
+why = { en = "How thick the wall and the foot are", de = "Wie dick Wand und Fuß sind" }
+
+[[fields]]
+id = "screw"
+ask.choice = { any = ["M3", "M4"], default = "M3" }
+why = { en = "The screws through the foot", de = "Die Schrauben durch den Fuß" }
+
+[[sizes]]
+id = "motor_d"
+value = "{motor.diameter}"
+why = { en = "How wide the motor is, from the component library", de = "Wie breit der Motor ist, aus der Komponentenbibliothek" }
+
+[[sizes]]
+id = "round"
+value = "max({motor_d} / 2 + 1 mm, {motor.spread} / 2 + {motor.thread_d} / 2 + 3 mm)"
+why = { en = "The radius of the wall over the motor, with room round its screws", de = "Der Radius der Wand über dem Motor, mit Platz um seine Schrauben" }
+
+[[sizes]]
+id = "axis_h"
+value = "{wall} + {gap} + {motor_d} / 2"
+why = { en = "How high the motor's axis is above the underside", de = "Wie hoch die Motorachse über der Unterseite liegt" }
+
+[[sizes]]
+id = "width"
+value = "2 * ({round} + {screw.head} + 4 mm)"
+why = { en = "Room for a screw head and a rib on each side of the motor", de = "Platz für einen Schraubenkopf und eine Rippe auf jeder Seite des Motors" }
+
+[[sizes]]
+id = "rib_h"
+value = "{axis_h} * 0.7"
+why = { en = "How far the ribs go up the wall", de = "Wie weit die Rippen an der Wand hinaufgehen" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "wall_outline"
+intent = { en = "The wall from the front, round over the motor", de = "Die Wand von vorn, rund über dem Motor" }
+on = { plane = "XZ" }
+entities = [
+  { id = "bottom", line = { from_mm = ["=-{width} / 2", 0], to_mm = ["={width} / 2", 0] } },
+  { id = "right", line = { from_mm = ["={width} / 2", 0], to_mm = ["={width} / 2", "={rib_h}"] } },
+  { id = "right_slope", line = { from_mm = ["={width} / 2", "={rib_h}"], to_mm = ["={round}", "={axis_h}"] } },
+  { id = "top", arc = { from_mm = ["={round}", "={axis_h}"], through_mm = [0, "={axis_h} + {round}"], to_mm = ["=-{round}", "={axis_h}"] } },
+  { id = "left_slope", line = { from_mm = ["=-{round}", "={axis_h}"], to_mm = ["=-{width} / 2", "={rib_h}"] } },
+  { id = "left", line = { from_mm = ["=-{width} / 2", "={rib_h}"], to_mm = ["=-{width} / 2", 0] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "wall"
+intent = { en = "The wall the motor is screwed to", de = "Die Wand, an die der Motor geschraubt wird" }
+profile = "wall_outline"
+distance_mm = "={wall}"
+direction = "reverse"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "foot_outline"
+intent = { en = "The foot from above", de = "Der Fuß von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, "=-{foot} / 2"], length_mm = "={width}", width_mm = "={foot}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "foot"
+intent = { en = "The foot is screwed to the car", de = "Der Fuß wird am Auto festgeschraubt" }
+profile = "foot_outline"
+distance_mm = "={wall}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "rib_outline"
+intent = { en = "A rib from the side", de = "Eine Rippe von der Seite" }
+on = { plane = "YZ", offset_mm = "={width} / 2 - 3 mm" }
+entities = [
+  { id = "base", line = { from_mm = [0, "={wall}"], to_mm = ["=-{foot} + 2 mm", "={wall}"] } },
+  { id = "slope", line = { from_mm = ["=-{foot} + 2 mm", "={wall}"], to_mm = [0, "={rib_h}"] } },
+  { id = "back", line = { from_mm = [0, "={rib_h}"], to_mm = [0, "={wall}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "rib"
+intent = { en = "A rib keeps the wall square to the foot", de = "Eine Rippe hält die Wand im rechten Winkel zum Fuß" }
+profile = "rib_outline"
+distance_mm = 3
+operation = "add"
+
+[[steps]]
+tool = "add_mirror"
+[steps.input]
+part = "{part}"
+id = "ribs"
+intent = { en = "The same rib at the other end", de = "Die gleiche Rippe am anderen Ende" }
+features = ["rib"]
+plane = { plane = "YZ" }
+
+[[steps]]
+tool = "add_component"
+[steps.input]
+part = "{part}"
+id = "motor"
+intent = { en = "The motor the mount is made for", de = "Der Motor, für den der Halter gemacht ist" }
+component = "{motor}"
+on = { face = "wall.start" }
+at_mm = [0, "={axis_h}"]
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "motor_screws"
+intent = { en = "The motor's own mounting holes", de = "Die Befestigungslöcher des Motors" }
+on = { face = "wall.start" }
+at = { component = "motor", item = "mount.holes" }
+kind = "clearance"
+size = "{motor.thread}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "bore"
+intent = { en = "The shaft and the boss round it go through", de = "Die Welle und der Bund um sie gehen hindurch" }
+on = { face = "wall.start" }
+at = [{ id = "axis", at_mm = [0, "={axis_h}"] }]
+kind = "plain"
+diameter_mm = "={bore}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "foot_screws"
+intent = { en = "Two screws on each side of the motor", de = "Zwei Schrauben auf jeder Seite des Motors" }
+on = { face = "foot.end" }
+at = [
+  { id = "front_left", at_mm = ["=-({width} / 2 - 4 mm - {screw.head} / 2)", "=-({screw.head} / 2 + 2 mm)"] },
+  { id = "front_right", at_mm = ["={width} / 2 - 4 mm - {screw.head} / 2", "=-({screw.head} / 2 + 2 mm)"] },
+  { id = "back_left", at_mm = ["=-({width} / 2 - 4 mm - {screw.head} / 2)", "=-({foot} - {screw.head} / 2 - 1.5 mm)"] },
+  { id = "back_right", at_mm = ["={width} / 2 - 4 mm - {screw.head} / 2", "=-({foot} - {screw.head} / 2 - 1.5 mm)"] },
+]
+kind = "clearance"
+size = "{screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "wall.end" }

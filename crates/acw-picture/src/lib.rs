@@ -104,26 +104,14 @@ const LONGER: f64 = 1.01;
 /// body of its own, for one with more than [`MAX_TRIANGLES`], and when a
 /// mesh cannot be read: a picture without a piece of the part would mislead.
 pub fn of_part(bodies: &[Body<'_>]) -> Option<Pictures> {
-    let meshes: Vec<(Mesh, bool)> = bodies
-        .iter()
-        .map(|body| Some((mesh::read(body.file)?, body.bought)))
-        .collect::<Option<_>>()?;
-    let triangles: usize = meshes.iter().map(|(mesh, _)| mesh.triangles.len()).sum();
-    if triangles > MAX_TRIANGLES {
-        return None;
-    }
-    let solids: Vec<Solid<'_>> = meshes
-        .iter()
-        .map(|(mesh, bought)| Solid {
-            mesh,
-            bought: *bought,
-        })
-        .collect();
+    let meshes = read(bodies)?;
+    let solids = solids(&meshes);
     let (low, high) = bounds(&solids)?;
     let pictures = views(low, high)
         .into_iter()
         .map(|(view, camera, cut)| {
-            let png = png(&raster::draw(&solids, camera, cut))?;
+            let pixels = raster::draw(&solids, camera, cut);
+            let png = png([SIDE; 2], png::ColorType::Rgb, &pixels)?;
             Some(Picture { view, png })
         })
         .collect::<Option<_>>()?;
@@ -131,6 +119,37 @@ pub fn of_part(bodies: &[Body<'_>]) -> Option<Pictures> {
         size_mm: [0, 1, 2].map(|i| high[i] - low[i]),
         pictures,
     })
+}
+
+/// The part made of `bodies` from the corner, as a PNG file with nothing
+/// around it and nothing behind it, so it stands on a light and on a dark
+/// ground: for the gallery of ready-made parts. `None` as for [`of_part`].
+pub fn cut_out(bodies: &[Body<'_>]) -> Option<Vec<u8>> {
+    let meshes = read(bodies)?;
+    let solids = solids(&meshes);
+    bounds(&solids)?;
+    let drawn = raster::cut_out(&solids, Camera::from(CORNER));
+    png(drawn.size, png::ColorType::Rgba, &drawn.rgba)
+}
+
+/// The meshes of `bodies`, each with whether it is of bought parts.
+fn read(bodies: &[Body<'_>]) -> Option<Vec<(Mesh, bool)>> {
+    let meshes: Vec<(Mesh, bool)> = bodies
+        .iter()
+        .map(|body| Some((mesh::read(body.file)?, body.bought)))
+        .collect::<Option<_>>()?;
+    let triangles: usize = meshes.iter().map(|(mesh, _)| mesh.triangles.len()).sum();
+    (triangles <= MAX_TRIANGLES).then_some(meshes)
+}
+
+fn solids(meshes: &[(Mesh, bool)]) -> Vec<Solid<'_>> {
+    meshes
+        .iter()
+        .map(|(mesh, bought)| Solid {
+            mesh,
+            bought: *bought,
+        })
+        .collect()
 }
 
 /// The corners of the box around the part's own bodies, without the bought
@@ -168,12 +187,12 @@ fn views(low: Point, high: Point) -> [(View, Camera, Option<f64>); 5] {
     ]
 }
 
-/// The picture's pixels as a PNG file, always with the same settings.
-fn png(pixels: &[u8]) -> Option<Vec<u8>> {
-    let side = u32::try_from(SIDE).ok()?;
+/// Pixels as a PNG file, always with the same settings.
+fn png(size: [usize; 2], colour: png::ColorType, pixels: &[u8]) -> Option<Vec<u8>> {
+    let [wide, high] = size.map(|side| u32::try_from(side).ok());
     let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, side, side);
-    encoder.set_color(png::ColorType::Rgb);
+    let mut encoder = png::Encoder::new(&mut bytes, wide?, high?);
+    encoder.set_color(colour);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_compression(png::Compression::Balanced);
     encoder.set_filter(png::Filter::Adaptive);
@@ -276,6 +295,32 @@ mod tests {
             digest,
             "e63f5175469e125d504b980f4efc5dda46725e68f30044f52bbea6ffe03ac3f1"
         );
+    }
+
+    #[test]
+    fn a_cut_out_part_has_nothing_around_it() {
+        // Twice as wide as it is high, seen from the corner.
+        let part = joined(&[block([0.0, 0.0, 0.0], [40.0, 40.0, 5.0])]);
+        let drawn = raster::cut_out(&[own(&part)], Camera::from(CORNER));
+        let [wide, high] = drawn.size;
+        assert_eq!(drawn.rgba.len(), wide * high * 4);
+        assert!(wide > high && wide <= SIDE, "{wide} x {high}");
+        let covers = |column: usize, row: usize| drawn.rgba[(row * wide + column) * 4 + 3];
+        assert_eq!(covers(wide / 2, high / 2), 255, "the plate");
+        for corner in [(0, 0), (wide - 1, 0), (0, high - 1), (wide - 1, high - 1)] {
+            assert_eq!(covers(corner.0, corner.1), 0, "{corner:?}");
+        }
+        // It reaches each side.
+        assert!((0..wide).any(|column| covers(column, 0) > 0));
+        assert!((0..high).any(|row| covers(0, row) > 0));
+
+        let file = written(&part);
+        let bodies = [Body {
+            file: &file,
+            bought: false,
+        }];
+        assert!(cut_out(&bodies).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(cut_out(&[]), None);
     }
 
     #[test]

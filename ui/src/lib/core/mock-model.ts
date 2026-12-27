@@ -11,7 +11,10 @@ interface Quantity {
   unit: '' | 'mm' | 'deg';
 }
 
-const TOKEN = /\s*(?:(\d+(?:\.\d+)?)\s*(mm|deg)?\b|([A-Za-z_]\w*)|([-+*/()]))/y;
+const TOKEN = /\s*(?:(\d+(?:\.\d+)?)\s*(mm|deg)?\b|([A-Za-z_]\w*)|([-+*/^(),]))/y;
+
+/** The functions of an expression, as far as the mocked core's parts use them. An angle is in degrees. */
+const FUNCTIONS: Record<string, (...of: number[]) => number> = { max: Math.max, min: Math.min, sqrt: Math.sqrt, sin: (deg) => Math.sin((deg * Math.PI) / 180) };
 
 /** Evaluates `expression` with `lookup` for the names in it. Throws a message when it cannot. */
 function evaluate(expression: string, lookup: (name: string) => Quantity): Quantity {
@@ -27,7 +30,7 @@ function evaluate(expression: string, lookup: (name: string) => Quantity): Quant
     if (m[1] !== undefined) {
       tokens.push({ n: Number(m[1]), unit: (m[2] ?? '') as Quantity['unit'] });
     } else if (m[3] !== undefined) {
-      tokens.push(lookup(m[3]));
+      tokens.push(m[3] in FUNCTIONS && /^\s*\(/.test(rest.slice(m[0].length)) ? m[3] : lookup(m[3]));
     } else {
       tokens.push(m[4] as string);
     }
@@ -51,13 +54,32 @@ function evaluate(expression: string, lookup: (name: string) => Quantity): Quant
     if (typeof token === 'object') {
       return token;
     }
+    if (token !== undefined && token in FUNCTIONS) {
+      const of: Quantity[] = [];
+      do {
+        at += 1;
+        of.push(sum());
+      } while (tokens[at] === ',');
+      if (tokens[at++] !== ')') {
+        throw new Error('a bracket is not closed');
+      }
+      return { n: FUNCTIONS[token]!(...of.map((q) => q.n)), unit: token === 'sin' ? '' : of[0]!.unit };
+    }
     throw new Error('the expression is incomplete');
   }
+  function power(): Quantity {
+    const base = atom();
+    if (tokens[at] !== '^') {
+      return base;
+    }
+    at += 1;
+    return { ...base, n: base.n ** power().n };
+  }
   function product(): Quantity {
-    let left = atom();
+    let left = power();
     while (tokens[at] === '*' || tokens[at] === '/') {
       const op = tokens[at++];
-      const right = atom();
+      const right = power();
       left = { n: op === '*' ? left.n * right.n : left.n / right.n, unit: unit(left, right) };
     }
     return left;
@@ -191,13 +213,25 @@ interface Outline {
   area: number;
 }
 
+/** A line or an arc of a sketch, with the points it runs through. */
+type Drawn = Record<string, Record<string, InputValue>>;
+
+/** The box around an outline of lines and arcs. */
+function around(entities: Drawn[], parameters: ParameterView[]): Outline | null {
+  const points = entities.flatMap(({ line, arc }) => Object.values(line ?? arc ?? {}));
+  const along = [0, 1].map((axis) => points.map((point) => resolve((point as InputValue[])[axis], parameters) ?? NaN));
+  const [low, high] = [Math.min, Math.max].map((end) => along.map((values) => end(...values)) as [number, number]) as [[number, number], [number, number]];
+  const [w, h] = [high[0] - low[0], high[1] - low[1]];
+  return w > 0 && h > 0 ? { size: [w, h], centre: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2], area: w * h } : null;
+}
+
 /** The first shape in a sketch's `entities`, or `null` when it is none the mocked core draws, or a size of it is missing. */
 export function outlineOf(entities: InputValue | undefined, parameters: ParameterView[]): Outline | null {
   const first = (Array.isArray(entities) ? entities[0] : undefined) as Record<string, Record<string, InputValue>> | undefined;
   const { rect, circle, slot, polygon } = first ?? {};
   const shape = rect ?? circle ?? slot ?? polygon;
   if (!shape) {
-    return null;
+    return first?.line || first?.arc ? around(entities as Drawn[], parameters) : null;
   }
   const of = (field: string) => resolve(shape[field], parameters);
   const at = (field: string): [number, number] => {
@@ -265,7 +299,8 @@ export function brokenInput(part: PartView, parameters: ParameterView[]): Broken
         if (n === null) {
           return [feature.id, field, `${field} does not evaluate`, 'INVALID_INPUT'];
         }
-        if (n <= 0) {
+        // A component may stand on either side of its face.
+        if (n <= 0 && field !== 'offset_mm') {
           return [feature.id, field, `${field} must be more than 0 mm, not ${n} mm`, 'INVALID_INPUT'];
         }
         if (feature.kind === 'fillet' && field === 'radius_mm' && n > MAX_FILLET_MM) {

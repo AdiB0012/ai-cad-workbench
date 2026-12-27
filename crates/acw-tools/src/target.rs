@@ -30,6 +30,7 @@ use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
 use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
+use acw_rules::component::Component;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::FitValue;
 use serde_json::{Value, json};
@@ -91,8 +92,17 @@ impl Executor for LibraryExecutor {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 crate::fit_feedback::propose_fit_correction(input, ctx, model, &catalog)
             }
+            Call::FindReadyParts(input) => crate::ready::find(input, model, &self.components()),
+            // Its calls run here too, so a part made for the user's servo
+            // takes the sizes the user measured.
+            Call::AddReadyPart(input) => crate::ready::add(input, ctx, model, self),
             other => CoreExecutor.run(other, ctx, model),
         }
+    }
+
+    fn components(&self) -> Vec<Component> {
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        catalog.components().to_vec()
     }
 
     fn knows_component(&self, named: &Named) -> bool {

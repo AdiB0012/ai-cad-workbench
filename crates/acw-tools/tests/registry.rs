@@ -268,6 +268,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "export_slicer_3mf@1",
         "find_components@1",
         "find_faces@1",
+        "find_ready_parts@1",
         "get_fit@1",
         "get_model_summary@1",
         "get_shopping_list@1",
@@ -298,7 +299,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // sees (never_ai, F-109, F-903, F-904, F-900, F-901, F-212, F-112, F-409,
     // F-706, F-700).
     let all = registry.entries().count();
-    assert_eq!(all, 72);
+    assert_eq!(all, 74);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 17);
     assert!(act.contains(&"correct_checks@1".to_string()));

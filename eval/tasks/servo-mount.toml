@@ -1,0 +1,48 @@
+# A mount for a servo the app's library knows, but not where its screws go:
+# the user measured that (ACW-150). The app has a ready-made mount to start
+# from, which asks for these sizes. Any other way to a mount that fits
+# counts as well. Then the mount changes like any other part.
+id = "servo-mount"
+group = "components"
+title = "A mount for a servo from the component library, then a longer foot"
+covers = ["F-100", "F-102", "F-404", "F-503"]
+
+[[round]]
+say = "Make a mount for my steering servo, the Hitec HS-422. The servo lies on its side with its shaft to the front: its ears are screwed to the front of an upright plate, and its body goes through a window in that plate. Behind the plate, a foot with four screw holes stands on the floor of the car. I measured the servo: 53 mm from the end of one ear to the end of the other, and its four holes are 48.5 mm apart along the servo and 10 mm across it. M3 screws everywhere, with clearance holes."
+questions = "none"
+
+  [[round.check]]
+  kind = "feature"
+  feature = "component"
+  with = { component = "hitec-hs-422" }
+
+  # Four for the ears and four for the foot. The two nearest are those of
+  # one ear.
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 8
+  pitch_mm = 10
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make the foot longer, so that the whole mount is 40 mm from front to back."
+
+  [[round.check]]
+  kind = "size"
+  axis = "Y"
+  min_mm = 39.95
+  max_mm = 40.05
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 8
+  pitch_mm = 10
+
+  [[round.check]]
+  kind = "checks_pass"

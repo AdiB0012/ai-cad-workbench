@@ -1,0 +1,178 @@
+# A post that carries the body of the car (ACW-150): a round post with two
+# flat sides on a foot with two screws, and a row of holes for a body clip
+# near its top.
+#
+# It prints lying on one of its flat sides. The layers then run along the
+# post, so it does not snap off across them, and the clip's holes are
+# upright. The flats are so wide that the round sides lean by less than 45
+# degrees.
+
+schema_version = 1
+id = "body_post"
+about = "A post that carries the car's body, with a row of holes for a body clip at its top and a foot with two screws. It prints lying down, so it does not snap across its layers."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "height"
+ask.length = { min = 40.0, max = 150.0, default = 50.0, step = 1.0 }
+why = { en = "How high the post stands over its foot", de = "Wie hoch der Pfosten über seinem Fuß steht" }
+
+[[fields]]
+id = "post_d"
+ask.length = { min = 5.0, max = 12.0, default = 6.0, step = 0.5 }
+why = { en = "How thick the post is: a little less than the hole in the body", de = "Wie dick der Pfosten ist: etwas weniger als das Loch in der Karosserie" }
+
+[[fields]]
+id = "clip"
+ask.length = { min = 1.4, max = "min(3 mm, {post_d} * 0.73 - 1.8 mm)", default = 2.0, step = 0.1 }
+why = { en = "The holes for the body clip, a little wider than its wire", de = "Die Löcher für den Karosserieclip, etwas weiter als sein Draht" }
+
+[[fields]]
+id = "holes"
+ask.count = { min = 2, max = 6, default = 4 }
+why = { en = "How many holes: the clip in another one sets the height of the body", de = "Wie viele Löcher: der Clip in einem anderen stellt die Höhe der Karosserie ein" }
+
+[[fields]]
+id = "screw"
+ask.choice = { any = ["M3", "M4"], default = "M3" }
+why = { en = "The screws through the foot", de = "Die Schrauben durch den Fuß" }
+
+[[sizes]]
+id = "post_t"
+value = "{post_d} * 0.68"
+why = { en = "From one flat side of the post to the other", de = "Von einer flachen Seite des Pfostens zur anderen" }
+
+[[sizes]]
+id = "flat"
+value = "sqrt({post_d} ^ 2 - {post_t} ^ 2)"
+why = { en = "How wide the flat sides are", de = "Wie breit die flachen Seiten sind" }
+
+[[sizes]]
+id = "foot_t"
+value = "4 mm"
+why = { en = "How thick the foot is", de = "Wie dick der Fuß ist" }
+
+[[sizes]]
+id = "brace"
+value = "4 mm"
+why = { en = "How far the brace reaches beside the post", de = "Wie weit die Strebe neben den Pfosten reicht" }
+
+[[sizes]]
+id = "foot_l"
+value = "{post_d} + 2 * ({brace} + {screw.head} + 3 mm)"
+why = { en = "Room for a screw head on each side of the post", de = "Platz für einen Schraubenkopf auf jeder Seite des Pfostens" }
+
+[[sizes]]
+id = "foot_w"
+value = "max({post_t}, {screw.head} + 3 mm)"
+why = { en = "Room for a screw head across the foot", de = "Platz für einen Schraubenkopf quer zum Fuß" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "foot_outline"
+intent = { en = "The foot from above", de = "Der Fuß von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, "={foot_w} / 2"], length_mm = "={foot_l}", width_mm = "={foot_w}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "foot"
+intent = { en = "The foot is screwed to the car", de = "Der Fuß wird am Auto festgeschraubt" }
+profile = "foot_outline"
+distance_mm = "={foot_t}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "post_outline"
+intent = { en = "Round, with two flat sides to lie on when it prints", de = "Rund, mit zwei flachen Seiten, auf denen er beim Drucken liegt" }
+on = { plane = "XY" }
+entities = [
+  { id = "front", line = { from_mm = ["=-{flat} / 2", 0], to_mm = ["={flat} / 2", 0] } },
+  { id = "right", arc = { from_mm = ["={flat} / 2", 0], through_mm = ["={post_d} / 2", "={post_t} / 2"], to_mm = ["={flat} / 2", "={post_t}"] } },
+  { id = "back", line = { from_mm = ["={flat} / 2", "={post_t}"], to_mm = ["=-{flat} / 2", "={post_t}"] } },
+  { id = "left", arc = { from_mm = ["=-{flat} / 2", "={post_t}"], through_mm = ["=-{post_d} / 2", "={post_t} / 2"], to_mm = ["=-{flat} / 2", 0] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "post"
+intent = { en = "The post goes through the hole in the body", de = "Der Pfosten geht durch das Loch in der Karosserie" }
+profile = "post_outline"
+distance_mm = "={foot_t} + {height}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "brace_outline"
+intent = { en = "The brace from the front", de = "Die Strebe von vorn" }
+on = { plane = "XZ" }
+entities = [
+  { id = "base", line = { from_mm = ["=-({post_d} / 2 + {brace})", "={foot_t}"], to_mm = ["={post_d} / 2 + {brace}", "={foot_t}"] } },
+  { id = "right", line = { from_mm = ["={post_d} / 2 + {brace}", "={foot_t}"], to_mm = ["={post_d} / 4", "={foot_t} + 3 * {brace}"] } },
+  { id = "top", line = { from_mm = ["={post_d} / 4", "={foot_t} + 3 * {brace}"], to_mm = ["=-{post_d} / 4", "={foot_t} + 3 * {brace}"] } },
+  { id = "left", line = { from_mm = ["=-{post_d} / 4", "={foot_t} + 3 * {brace}"], to_mm = ["=-({post_d} / 2 + {brace})", "={foot_t}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "brace"
+intent = { en = "The brace keeps the post from breaking off its foot", de = "Die Strebe hält den Pfosten am Fuß" }
+profile = "brace_outline"
+distance_mm = "={post_t} / 2"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "clip_hole"
+intent = { en = "The highest hole for the clip", de = "Das oberste Loch für den Clip" }
+on = { face = "post.side[front]" }
+at = [{ id = "top", at_mm = [0, "={foot_t} + {height} - {clip} / 2 - 2 mm"] }]
+kind = "plain"
+diameter_mm = "={clip}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_pattern"
+[steps.input]
+part = "{part}"
+id = "clip_holes"
+intent = { en = "More holes below it, for a body that sits lower", de = "Weitere Löcher darunter, für eine tiefer sitzende Karosserie" }
+features = ["clip_hole"]
+linear = { direction = { axis = "Z", reverse = true }, count = "={holes}", spacing_mm = "={clip} + 2 mm" }
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "screws"
+intent = { en = "One screw on each side of the post", de = "Eine Schraube auf jeder Seite des Pfostens" }
+on = { face = "foot.end", expect = "all" }
+at = [
+  { id = "left", at_mm = ["=-({foot_l} / 2 - {screw.head} / 2 - 1.5 mm)", "={foot_w} / 2"] },
+  { id = "right", at_mm = ["={foot_l} / 2 - {screw.head} / 2 - 1.5 mm", "={foot_w} / 2"] },
+]
+kind = "clearance"
+size = "{screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "foot.side[outline.south]" }

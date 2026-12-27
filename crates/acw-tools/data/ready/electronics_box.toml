@@ -1,0 +1,291 @@
+# A box with a lid for a receiver or a speed controller (ACW-150). Four
+# screws go through the lid into heat inserts in the corners. A notch in one
+# end lets the cables out, and a rim under the lid keeps it in place.
+#
+# One call makes both parts. The lid is drawn as it prints, on its outer
+# side, with the rim up.
+
+schema_version = 1
+id = "electronics_box"
+about = "A box with a screwed-on lid for a receiver or other electronics, with a notch for the cables. It makes two parts: the box and its lid."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "holds"
+ask.component = { of = ["receiver", "esc", "other"], sizes = { length = [5.0, 156.0], width = [5.0, 116.0], height = [3.0, 76.0] } }
+why = { en = "What goes in", de = "Was hineinkommt" }
+
+[[fields]]
+id = "inside_l"
+given = "max({holds.length} + 4 mm, 25 mm)"
+at_least = "{holds.length} + 2 * {fit.loose}"
+ask.length = { min = 25.0, max = 160.0, default = 52.0, step = 1.0 }
+why = { en = "The length inside", de = "Die Länge innen" }
+
+[[fields]]
+id = "inside_w"
+given = "max({holds.width} + 4 mm, 20 mm)"
+at_least = "{holds.width} + 2 * {fit.loose}"
+ask.length = { min = 20.0, max = 120.0, default = 32.0, step = 1.0 }
+why = { en = "The width inside", de = "Die Breite innen" }
+
+[[fields]]
+id = "inside_h"
+given = "max({holds.height} + 4 mm, 12 mm)"
+# The rim under the lid reaches 2 mm down.
+at_least = "{holds.height} + 2 mm"
+ask.length = { min = 12.0, max = 80.0, default = 20.0, step = 1.0 }
+why = { en = "The height inside", de = "Die Höhe innen" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 1.6, max = 4.0, default = 2.0, step = 0.2 }
+why = { en = "How thick the walls, the floor and the lid are", de = "Wie dick Wände, Boden und Deckel sind" }
+
+[[fields]]
+id = "screw"
+ask.choice = { any = ["M2.5", "M3"], default = "M3" }
+why = { en = "The screws through the lid", de = "Die Schrauben durch den Deckel" }
+
+[[fields]]
+id = "cable"
+ask.length = { min = 3.0, max = "{inside_w} + 2 * {wall} - 2 * ({screw.insert} + 2 * {screw.insert_wall}) - 1 mm", default = 8.0, step = 0.5 }
+why = { en = "How wide the notch for the cables is", de = "Wie breit die Kerbe für die Kabel ist" }
+
+[[fields]]
+id = "fixing"
+ask.choice = { any = ["ears", "none"], default = "ears" }
+why = { en = "Two ears with a screw hole, or none for tape", de = "Zwei Laschen mit Schraubenloch oder keine, zum Aufkleben" }
+
+[[sizes]]
+id = "corner"
+value = "{screw.insert} + 2 * {screw.insert_wall}"
+why = { en = "The corners hold the heat inserts with the wall their maker asks for", de = "Die Ecken halten die Gewindeeinsätze mit der Wand, die ihr Hersteller verlangt" }
+
+[[sizes]]
+id = "length"
+value = "{inside_l} + 2 * {corner}"
+why = { en = "The box is this long, with its corners", de = "So lang ist die Box mit ihren Ecken" }
+
+[[sizes]]
+id = "width"
+value = "{inside_w} + 2 * {wall}"
+why = { en = "The box is this wide", de = "So breit ist die Box" }
+
+[[sizes]]
+id = "play"
+value = "{fit.loose}"
+why = { en = "Play between the lid's rim and the box, the loose fit of the fit table", de = "Spiel zwischen dem Rand des Deckels und der Box, die Spielpassung der Passungstabelle" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "box_outline"
+intent = { en = "The box from above", de = "Die Box von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={length}", width_mm = "={width}", corner_radius_mm = 2 } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "box"
+intent = { en = "The box as a block", de = "Die Box als Block" }
+profile = "box_outline"
+distance_mm = "={wall} + {inside_h}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+when = "{fixing} = ears"
+[steps.input]
+part = "{part}"
+id = "ears_outline"
+intent = { en = "An ear at each end", de = "Eine Lasche an jedem Ende" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", slot = { centre_mm = [0, 0], between_centres_mm = "={length} + 10 mm", width_mm = 10 } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{fixing} = ears"
+[steps.input]
+part = "{part}"
+id = "ears"
+intent = { en = "The ears are screwed to the car", de = "Die Laschen werden am Auto festgeschraubt" }
+profile = "ears_outline"
+distance_mm = 3
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "inside_outline"
+intent = { en = "The room for the electronics", de = "Der Platz für die Elektronik" }
+on = { plane = "XY", offset_mm = "={wall}" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={inside_l}", width_mm = "={inside_w}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "inside"
+intent = { en = "The electronics sit in here", de = "Hier sitzt die Elektronik" }
+profile = "inside_outline"
+distance_mm = "={inside_h} + 1 mm"
+operation = "cut"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "ends_outline"
+intent = { en = "Room between the corners at both ends", de = "Platz zwischen den Ecken an beiden Enden" }
+on = { plane = "XY", offset_mm = "={wall}" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={length} - 2 * {wall}", width_mm = "={width} - 2 * {corner}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "ends"
+intent = { en = "The cables have room between the corners", de = "Die Kabel haben Platz zwischen den Ecken" }
+profile = "ends_outline"
+distance_mm = "={inside_h} + 1 mm"
+operation = "cut"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "cable_outline"
+intent = { en = "The notch for the cables", de = "Die Kerbe für die Kabel" }
+on = { plane = "XY", offset_mm = "={wall} + {inside_h} - 7 mm" }
+entities = [
+  { id = "outline", rect = { centre_mm = ["={length} / 2 - {wall} / 2", 0], length_mm = "=2 * {wall}", width_mm = "={cable}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "cable_notch"
+intent = { en = "The cables go in from above, and the lid holds them", de = "Die Kabel kommen von oben hinein, und der Deckel hält sie" }
+profile = "cable_outline"
+distance_mm = 8
+operation = "cut"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "inserts"
+intent = { en = "Heat inserts for the lid's screws", de = "Gewindeeinsätze für die Schrauben des Deckels" }
+on = { face = "box.end", expect = "all" }
+at = [
+  { id = "a", at_mm = ["=-({length} - {corner}) / 2", "=-({width} - {corner}) / 2"] },
+  { id = "b", at_mm = ["=({length} - {corner}) / 2", "=-({width} - {corner}) / 2"] },
+  { id = "c", at_mm = ["=({length} - {corner}) / 2", "=({width} - {corner}) / 2"] },
+  { id = "d", at_mm = ["=-({length} - {corner}) / 2", "=({width} - {corner}) / 2"] },
+]
+kind = "heat_insert"
+size = "{screw}"
+
+[[steps]]
+tool = "add_component"
+when = "known {holds.length}"
+[steps.input]
+part = "{part}"
+id = "holds"
+intent = { en = "What the box is made for", de = "Wofür die Box gemacht ist" }
+component = "{holds}"
+on = { plane = "XY", offset_mm = "={wall}" }
+
+[[steps]]
+tool = "add_hole"
+when = "{fixing} = ears"
+[steps.input]
+part = "{part}"
+id = "ear_screws"
+intent = { en = "One M3 screw through each ear", de = "Eine M3-Schraube durch jede Lasche" }
+on = { face = "ears.end", expect = "all" }
+at = [
+  { id = "left", at_mm = ["=-({length} / 2 + 5 mm)", 0] },
+  { id = "right", at_mm = ["={length} / 2 + 5 mm", 0] },
+]
+kind = "clearance"
+size = "M3"
+depth_mm = "through"
+
+[[steps]]
+tool = "create_part"
+input = { part = "{part}_lid", name = { en = "{name} lid", de = "Deckel {name}" } }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}_lid"
+id = "lid_outline"
+intent = { en = "The lid is as large as the box", de = "Der Deckel ist so groß wie die Box" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={length}", width_mm = "={width}", corner_radius_mm = 2 } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}_lid"
+id = "lid"
+intent = { en = "The lid closes the box", de = "Der Deckel schließt die Box" }
+profile = "lid_outline"
+distance_mm = "={wall}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}_lid"
+id = "rim_outline"
+intent = { en = "A rim that goes into the box", de = "Ein Rand, der in die Box greift" }
+on = { plane = "XY", offset_mm = "={wall}" }
+entities = [
+  { id = "outside", rect = { centre_mm = [0, 0], length_mm = "={inside_l} - 2 * {play}", width_mm = "={inside_w} - 2 * {play}" } },
+  { id = "inside", rect = { centre_mm = [0, 0], length_mm = "={inside_l} - 2 * {play} - 3.2 mm", width_mm = "={inside_w} - 2 * {play} - 3.2 mm" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}_lid"
+id = "rim"
+intent = { en = "The rim keeps the lid from sliding", de = "Der Rand hält den Deckel am Platz" }
+profile = "rim_outline"
+distance_mm = 2
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}_lid"
+id = "screws"
+intent = { en = "The screws go through the lid into the inserts", de = "Die Schrauben gehen durch den Deckel in die Einsätze" }
+on = { face = "lid.end", expect = "all" }
+at = [
+  { id = "a", at_mm = ["=-({length} - {corner}) / 2", "=-({width} - {corner}) / 2"] },
+  { id = "b", at_mm = ["=({length} - {corner}) / 2", "=-({width} - {corner}) / 2"] },
+  { id = "c", at_mm = ["=({length} - {corner}) / 2", "=({width} - {corner}) / 2"] },
+  { id = "d", at_mm = ["=-({length} - {corner}) / 2", "=({width} - {corner}) / 2"] },
+]
+kind = "clearance"
+size = "{screw}"
+depth_mm = "through"
