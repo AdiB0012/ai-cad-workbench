@@ -15,5 +15,5 @@ The UI is a thin view: it renders the state the core pushes and sends commands b
 - The chat sits beside the viewport, never on top of it.
 - Every button and menu item is a registered action, so the Ctrl+K palette lists it (NF-20).
 - No hard-coded user-facing strings. Every string comes from the message files; add the English and the German entry together (NF-19).
-- The viewport holds 60 fps at 1 million triangles (NF-01): level of detail, culling, instancing for repeated fasteners.
+- The viewport holds 60 fps at 1 million triangles (NF-01): bodies share their meshes, lines too small to see are left out, bodies outside the picture are not drawn.
 - UI flows are tested with Playwright against a mocked core in a browser. To see a change in the real app: the drive-app skill.
