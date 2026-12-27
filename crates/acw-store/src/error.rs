@@ -85,6 +85,26 @@ impl fmt::Display for Error {
     }
 }
 
+impl Error {
+    /// What went wrong, without the path, which may hold the user's name
+    /// (NF-13).
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Io { source, .. } => source.kind().to_string(),
+            Self::Toml { message, .. }
+            | Self::Json { message, .. }
+            | Self::Invalid { message, .. }
+            | Self::Database { message, .. } => message.clone(),
+            Self::UnsupportedVersion {
+                found, supported, ..
+            } => format!("it has schema version {found}, and this app reads {supported}"),
+            Self::NotAProject { .. } => "it is not a project".into(),
+            Self::NotEmpty { .. } => "the folder is not empty".into(),
+            Self::Locked { .. } => "it is open in another window of the app".into(),
+        }
+    }
+}
+
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {

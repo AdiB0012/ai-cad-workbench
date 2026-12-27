@@ -59,6 +59,7 @@ use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView, Subject};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
+use crate::versions::{Kept, VersionsView};
 use crate::window::WindowPlace;
 use acw_agent::{
     AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host,
@@ -73,6 +74,7 @@ use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
+use acw_store::versions::Reason;
 use acw_tools::geometry::{Aside, PlateNow, Question, TestPiece};
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
@@ -122,6 +124,8 @@ pub struct Slices {
     /// What the user decided for the whole project, oldest first (F-212).
     pub decisions: Vec<DecisionView>,
     pub history: History,
+    /// The kept versions and the variants (F-114).
+    pub versions: VersionsView,
     /// Set while a crash's edits wait for the user's choice (F-115).
     pub recovery: Option<RecoveryView>,
     /// What the viewport shows of each part, in the model's order (F-109).
@@ -817,7 +821,8 @@ impl Open {
                 opened.transactions,
             )
             .with_slicer(Box::new(slicer))
-            .with_story(Box::new(log.timeline.clone())),
+            .with_story(Box::new(log.timeline.clone()))
+            .with_versions(Box::new(crate::versions::InFolder::new(root))),
             session: opened.session,
             log,
         }
@@ -882,6 +887,8 @@ pub struct Workbench {
     /// The failure whose fixes the user is offered (F-214). It is about
     /// one revision of the open project's model.
     failed: Option<Failed>,
+    /// The kept versions of the open project (F-114).
+    kept: Kept,
     /// The rebuilds let go of because their mesh files were gone from the
     /// cache, by key: each is made again once.
     remade: BTreeSet<String>,
@@ -1092,6 +1099,7 @@ impl Workbench {
             trying: None,
             laid_out: Vec::new(),
             failed: None,
+            kept: Kept::default(),
             remade: BTreeSet::new(),
             checks: Vec::new(),
             collisions: CollisionsView::default(),
@@ -2263,7 +2271,18 @@ impl Workbench {
                 "apply the previewed fix, or go back to the last good state first",
             ));
         }
-        Ok(())
+        self.nothing_compared()
+    }
+
+    /// Refuses while a kept version is held against the project (F-114).
+    fn nothing_compared(&self) -> Result<(), Failure> {
+        if self.kept.comparing().is_none() {
+            return Ok(());
+        }
+        Err(Failure::new(
+            "version_waiting",
+            "close the comparison with the kept version first",
+        ))
     }
 
     /// Writes what the conversation's file lacks before the user leaves it.
@@ -2388,6 +2407,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.kept = Kept::default();
         self.meter.reset();
         // The images attached to the next message stay, as its text does.
         let mut next = Conversation::starting_at(self.chat.next_id());
@@ -2400,6 +2420,7 @@ impl Workbench {
                 let listed = opened.transactions.state().references();
                 let listed = listed.map(|(file, _)| file.to_string()).collect();
                 self.missing = crate::imports::missing(&root, &listed);
+                self.kept = Kept::of(&root);
                 let geometry = (self.geometry)(&root);
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
@@ -2420,6 +2441,7 @@ impl Workbench {
                     project: root,
                     open: open.log.file.path().to_path_buf(),
                     prints,
+                    versions: self.kept.for_timeline(),
                     timeline: self.timeline.clone(),
                     from,
                 };
@@ -2633,6 +2655,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.kept = Kept::default();
         self.leave_conversations();
         Ok(())
     }
@@ -2661,6 +2684,7 @@ impl Workbench {
 
     /// Take back the last step, as the user's command (F-205).
     pub fn undo(&mut self, based_on: u64, at: &str) -> Result<(), Failure> {
+        self.nothing_compared()?;
         let open = self.open_mut()?;
         if open.path.transactions().undo_labels().next().is_none() {
             return Err(Failure::new("nothing_to_undo", "there is nothing to undo"));
@@ -2712,6 +2736,7 @@ impl Workbench {
 
     /// Make the last undone step again.
     pub fn redo(&mut self, based_on: u64, at: &str) -> Result<(), Failure> {
+        self.nothing_compared()?;
         let open = self.open_mut()?;
         if open.path.transactions().redo_labels().next().is_none() {
             return Err(Failure::new("nothing_to_redo", "there is nothing to redo"));
@@ -2749,10 +2774,13 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
-        let Open { session, path, log } = self.open_mut()?;
+        let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
+        let kept_before = self.keep_before(tool, based_on, at)?;
+        let Open { session, path, log } = self.open_mut()?;
         let confirmation = clicked(path, confirmed, tool, input);
         let request = Request {
             tool,
@@ -2769,7 +2797,8 @@ impl Workbench {
             log,
         };
         let decided = path.transactions().state().decisions().to_vec();
-        let envelope = meter.unless(refused, || path.hand(request, label, based_on, &mut sinks));
+        let mut envelope =
+            meter.unless(refused, || path.hand(request, label, based_on, &mut sinks));
         if refused(&envelope) {
             crate::imports::put_back(&root, &kept);
         }
@@ -2788,6 +2817,10 @@ impl Workbench {
         self.own.add(&anew, self.materials.shared_library());
         if !refused(&envelope) {
             self.no_longer_missing(&brought);
+        }
+        if let Some(kept) = kept_before {
+            let warning = self.keep_after(kept, refused(&envelope));
+            envelope.warnings.extend(warning);
         }
         Ok(envelope.into())
     }
@@ -2810,6 +2843,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let catalog = self
             .catalog
             .read()
@@ -3008,7 +3042,7 @@ impl Workbench {
     /// parts the build changes as it leaves them.
     pub fn build_meshes(&self) -> Result<(PathBuf, Vec<PartMesh>), Failure> {
         let Phase::Open(open) = &self.phase else {
-            return Err(Failure::new("no_project", "no project is open"));
+            return Err(no_project());
         };
         if self.chat.waiting() != Some(Waiting::Review) {
             return Err(agent_failure(AgentError::NoReview));
@@ -3018,10 +3052,183 @@ impl Workbench {
     }
 
     /// Whether the staged workspace holds a change that waits for the user:
-    /// a build's, or a fix's (F-205, F-214).
+    /// a build's, or a fix's (F-205, F-214), or a kept version held against
+    /// the project (F-114).
     fn reviewing(&self) -> bool {
         self.chat.waiting() == Some(Waiting::Review)
             || self.failed.as_ref().and_then(Failed::previewing).is_some()
+            || self.kept.comparing().is_some()
+    }
+
+    /// Keeps the project's design as a version called `name` (F-114). What
+    /// waits for the user is not in it: the design is the committed one.
+    pub fn version_keep(&mut self, name: &str, at: &str) -> Result<(), Failure> {
+        let state = match &self.phase {
+            Phase::Open(open) => open.path.transactions().state(),
+            Phase::Closed | Phase::Recovering(_) => return Err(no_project()),
+        };
+        let (_, entry) = self.kept.keep(state, Reason::Kept, Some(name), at)?;
+        if let Some(entry) = entry {
+            self.timeline.lock().kept(entry);
+        }
+        Ok(())
+    }
+
+    /// Gives a kept version another name (F-114).
+    pub fn version_rename(&mut self, id: &str, name: &str) -> Result<(), Failure> {
+        self.open_mut()?;
+        self.kept.rename(id, name)
+    }
+
+    /// Deletes a kept version (F-114). One a variant is in stays.
+    pub fn version_delete(&mut self, id: &str, at: &str) -> Result<(), Failure> {
+        if self.kept.comparing() == Some(id) {
+            self.version_back(at)?;
+        }
+        match &self.phase {
+            Phase::Open(open) => self.kept.delete(open.path.transactions(), id),
+            Phase::Closed | Phase::Recovering(_) => Err(no_project()),
+        }
+    }
+
+    /// Holds the kept version `id` against the project: it is staged as a
+    /// change that waits, so the ghost, the sizes, the masses and the checks
+    /// come as for any other (F-114, F-205). One compared before goes first.
+    pub fn version_compare(&mut self, id: &str, at: &str) -> Result<(), Failure> {
+        self.version_back(at)?;
+        self.nothing_waits()?;
+        let meter = self.meter.clone();
+        let Open { path, log, .. } = self.open_mut()?;
+        let revision = path.transactions().revision();
+        path.begin_comparison(revision, at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        let input = json!({ "version": id });
+        let request = Request {
+            tool: "open_version",
+            input: &input,
+            confirmation: None,
+            at,
+        };
+        let user = Context::user();
+        let answer = meter.unless(refused, || path.call(&user, request, log));
+        if let Some(err) = answer.error {
+            let _ = path.reject(&user, at, log);
+            // Only the version itself is an input. The rest is trouble of
+            // the worker's, and the next try may do better.
+            let code = match err.code {
+                ErrorCode::InvalidInput => "version_unreadable",
+                _ => "compare_failed",
+            };
+            return Err(Failure::new(code, err.to_string()));
+        }
+        if let Phase::Open(open) = &self.phase {
+            self.kept.compare(Some((id, open.path.transactions())));
+        }
+        Ok(())
+    }
+
+    /// Closes the comparison: the project is as it was. Without one there is
+    /// nothing to do.
+    pub fn version_back(&mut self, at: &str) -> Result<(), Failure> {
+        if self.kept.comparing().is_none() {
+            return Ok(());
+        }
+        let Open { path, log, .. } = self.open_mut()?;
+        path.reject(&Context::user(), at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        self.kept.compare(None);
+        Ok(())
+    }
+
+    /// The user goes back to the version of the comparison: it commits as one
+    /// undo step named `label`, in the UI's language. The design it takes the
+    /// place of is kept first, unless a version holds it (F-114, F-209).
+    pub fn version_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
+        if self.kept.comparing().is_none() {
+            return Err(Failure::new("no_comparison", "no version is compared"));
+        }
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(no_project());
+        };
+        let Open { session, path, log } = &mut **open;
+        let state = path.transactions().state();
+        let made = self.kept.keep_new(state, Reason::Replaced, at)?;
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        if let Err(err) = path.accept(&Context::user(), label, at, &mut sinks) {
+            self.kept.take_back(made);
+            return Err(Failure::new("refused", err.to_string()));
+        }
+        self.kept.compare(None);
+        self.failed = None;
+        self.look_for_files();
+        Ok(())
+    }
+
+    /// Before the edit `tool` runs: keeps the design it takes the place of,
+    /// or that was printed (F-114). An edit that is refused anyway keeps
+    /// nothing. A print counts also when the design cannot be kept.
+    fn keep_before(
+        &mut self,
+        tool: &str,
+        based_on: u64,
+        at: &str,
+    ) -> Result<Option<KeptBefore>, Failure> {
+        let (Some(reason), Phase::Open(open)) = (crate::versions::kept_before(tool), &self.phase)
+        else {
+            return Ok(None);
+        };
+        let transactions = open.path.transactions();
+        if transactions.can_edit(based_on).is_err() {
+            return Ok(None);
+        }
+        let state = transactions.state();
+        let prints = (reason == Reason::Printed).then(|| state.prints().map(|(id, _)| id));
+        let made = self.kept.keep_new(state, reason, at);
+        let (made, trouble) = match made {
+            Err(err) if reason == Reason::Printed => (None, Some(err)),
+            made => (made?, None),
+        };
+        Ok(Some(KeptBefore {
+            made,
+            prints: prints.map(Iterator::collect),
+            trouble,
+        }))
+    }
+
+    /// After that edit: a version made for one that was refused goes again,
+    /// and one that was printed notes the print. The warning says why what
+    /// was printed is in no version.
+    fn keep_after(&mut self, kept: KeptBefore, refused: bool) -> Option<Warning> {
+        if refused {
+            self.kept.take_back(kept.made);
+            return None;
+        }
+        self.look_for_files();
+        let prints = kept.prints?;
+        let Phase::Open(open) = &self.phase else {
+            return None;
+        };
+        let state = open.path.transactions().state();
+        let trouble = match kept.trouble {
+            Some(trouble) => trouble,
+            None => self.kept.note_prints(state, &prints).err()?,
+        };
+        Some(Warning::new("VERSION_NOT_KEPT").saying(trouble.detail))
+    }
+
+    /// Another design came into the project: which of the files it uses the
+    /// folder lacks, as after a clone (F-709).
+    fn look_for_files(&mut self) {
+        let Phase::Open(open) = &self.phase else {
+            return;
+        };
+        let state = open.path.transactions().state();
+        let used = state.references().map(|(file, _)| file);
+        let lacking = acw_store::references::missing(open.root(), used);
+        self.missing.extend(lacking.into_iter().map(str::to_string));
     }
 
     /// What [`Workbench::edit`] would answer, without committing: a slider
@@ -3035,6 +3242,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
@@ -3061,6 +3269,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { session, path, log } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
@@ -3109,6 +3318,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditDraft, Failure> {
+        self.nothing_compared()?;
         let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
@@ -3203,7 +3413,7 @@ impl Workbench {
     /// (F-702).
     pub fn to_size(&self, part: &str) -> Result<(PathBuf, Value), Failure> {
         let Phase::Open(open) = &self.phase else {
-            return Err(Failure::new("no_project", "no project is open"));
+            return Err(no_project());
         };
         let state = open.path.transactions().state();
         let none = crate::resolution::none;
@@ -3563,7 +3773,7 @@ impl Workbench {
             .filter(|_| crate::models::loads_first(&self.settings.models, &self.detected));
         self.ask_whose_decisions();
         let Phase::Open(open) = &mut self.phase else {
-            return Err(Failure::new("no_project", "no project is open"));
+            return Err(no_project());
         };
         let Open { path, log, .. } = &mut **open;
         // F-307: the turn starts with the core's summary of the model it
@@ -3772,7 +3982,7 @@ impl Workbench {
         };
         let ctx = self.chat.context();
         let Phase::Open(open) = &mut self.phase else {
-            return Err(Failure::new("no_project", "no project is open"));
+            return Err(no_project());
         };
         let mut host = open.turn_host(at, Some(&turn.control), &self.meter);
         let finished = self.chat.confirm(allow, &mut host).map_err(agent_failure)?;
@@ -3918,7 +4128,7 @@ impl Workbench {
                 "recovery_waiting",
                 "decide about the recovered edits first",
             )),
-            Phase::Closed => Err(Failure::new("no_project", "no project is open")),
+            Phase::Closed => Err(no_project()),
         }
     }
 
@@ -4061,6 +4271,7 @@ impl Workbench {
                             reading: timeline.is_reading(),
                         }
                     },
+                    versions: self.kept.view(transactions),
                     recovery: None,
                     chat: ChatView::default(),
                     chats: ChatsView::default(),
@@ -4252,6 +4463,9 @@ impl Workbench {
         self.ask_whose_decisions();
         self.update_plates();
         self.update_slicing();
+        if let Phase::Open(open) = &self.phase {
+            self.kept.follow(open.path.transactions());
+        }
         // A selection lasts while the model has its names (F-106).
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
         self.selection = std::mem::take(&mut self.selection)
@@ -4303,6 +4517,16 @@ impl Workbench {
             !(stopped && changed.contains(&v.mesh.part))
         });
     }
+}
+
+/// What [`Workbench::keep_before`] did for an edit.
+struct KeptBefore {
+    /// The version it made, unless one held the design already.
+    made: Option<String>,
+    /// For a print: the records there were before it.
+    prints: Option<BTreeSet<u64>>,
+    /// Why what is printed could not be kept.
+    trouble: Option<Failure>,
 }
 
 /// The next step of the checks: see [`Workbench::next_check`].
@@ -4866,6 +5090,14 @@ fn requests<'a>(
         .iter()
         .map(|call| {
             an_edit(path, &call.tool)?;
+            if crate::versions::kept_before(&call.tool).is_some() {
+                // What it takes the place of is kept first, which only
+                // `Workbench::edit` does (F-114).
+                return Err(Failure::new(
+                    "not_an_edit",
+                    format!("{} is an edit of its own", call.tool),
+                ));
+            }
             Ok(Request {
                 tool: &call.tool,
                 input: &call.input,
@@ -5446,6 +5678,10 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
 /// Whether the core refused the call, so the model is what it was.
 fn refused(answer: &Envelope) -> bool {
     !answer.ok
+}
+
+fn no_project() -> Failure {
+    Failure::new("no_project", "no project is open")
 }
 
 /// Whether two paths name the same folder, even when written differently.

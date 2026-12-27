@@ -20,12 +20,17 @@ export interface OpenMenu {
   y: number;
 }
 
-/** A call that waits for the user's OK (`risk: confirm`, F-209), in the window's language. */
-export interface Question {
+/** A step that waits for the user's OK (`risk: confirm`, F-209), in the window's language: a call of a tool, or a command that is no edit of the model. */
+export type Question = Asked & (AskedCall | { /** Resolves to whether it worked. */ command: () => Promise<boolean> });
+
+interface AskedCall {
   tool: string;
   input: unknown;
   /** What the history calls it. */
   label: string;
+}
+
+interface Asked {
   title: string;
   /** What the call does, before the user says yes. */
   text: string;

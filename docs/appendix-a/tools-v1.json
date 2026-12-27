@@ -3792,6 +3792,254 @@
       }
     },
     {
+      "name": "open_version",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user goes back to a kept version: the project's design becomes the one it holds, as a new step. Prints, prices, decisions and the plan stay.",
+      "requirements": [
+        "F-114",
+        "F-209"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "The version's id: the time it was kept.",
+            "maxLength": 40,
+            "pattern": "^[0-9][0-9TZ-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "The version the project's design comes from now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "version": "2026-12-27T17-20-11Z"
+        },
+        "measure": {
+          "version": "2026-12-27T17-20-11Z"
+        }
+      }
+    },
+    {
+      "name": "start_variant",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user starts a variant from a kept version and opens it. The design that was open before stays in a version of its own.",
+      "requirements": [
+        "F-114"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "The version it starts from. Left out: the project as it is.",
+            "maxLength": 40,
+            "pattern": "^[0-9][0-9TZ-]*$",
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/$defs/display_name"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "The version it starts from.",
+            "type": "string"
+          },
+          "kept": {
+            "description": "The version that holds the design that was open before.",
+            "type": "string"
+          },
+          "variant": {
+            "description": "The new variant's id. It is open now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "variant",
+          "from",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "from": "2026-12-27T17-20-11Z",
+          "name": "Short nose"
+        },
+        "measure": {
+          "from": "2026-12-27T17-20-11Z",
+          "kept": "2026-12-27T18-02-45Z",
+          "variant": "short_nose"
+        }
+      }
+    },
+    {
+      "name": "open_variant",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user changes over to another variant, or to the original. The design that was open before stays in a version of its own.",
+      "requirements": [
+        "F-114"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "variant": {
+            "$ref": "#/$defs/id",
+            "description": "Left out: the original, which the project began with."
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "description": "The version that holds the design that was open before.",
+            "type": "string"
+          },
+          "variant": {
+            "description": "The variant that is open now; none for the original.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version it was in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "variant": "short_nose"
+        },
+        "measure": {
+          "kept": "2026-12-27T18-02-45Z",
+          "variant": "short_nose",
+          "version": "2026-12-27T17-20-11Z"
+        }
+      }
+    },
+    {
+      "name": "change_variant",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user gives a variant another name, or takes it off the list. No design changes, and the variant's versions stay.",
+      "requirements": [
+        "F-114"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "What it is called from now on."
+          },
+          "remove": {
+            "description": "Takes it off the list. Its versions stay. The open one cannot go.",
+            "type": "boolean"
+          },
+          "variant": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "variant"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "What it is called now; none when it is gone.",
+            "type": "string"
+          },
+          "was": {
+            "description": "What it was called before.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "was"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "name": "Short nose, 2 mm wall",
+          "variant": "short_nose"
+        },
+        "measure": {
+          "name": "Short nose, 2 mm wall",
+          "was": "Short nose"
+        }
+      }
+    },
+    {
       "name": "create_part",
       "version": 1,
       "group": "project",

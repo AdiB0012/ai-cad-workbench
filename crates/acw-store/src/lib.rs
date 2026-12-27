@@ -16,9 +16,11 @@
 //! decisions.json  what the user decided for the whole project, once they did
 //! prices.json     what the things on the shopping list cost, once one has a price
 //! plates.json     which part lies where on which build plate, once some do
+//! variants.json   the project's variants and which one is open, once it has one
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line
+//! versions/       the kept versions, one file each, once there is one
 //! references/     the STEP and STL files and images it brought in, named by their hash
 //! checks/         latest check results
 //! logs/agent/     tool-call log per session, and the conversations in chats/
@@ -45,7 +47,8 @@
 //! tables, the cost ledger (F-305), the projects opened last (ACW-96), and
 //! later the other catalogues of the architecture's "Library database".
 //!
-//! The files a project brings in lie in [`references`] (F-700).
+//! The files a project brings in lie in [`references`] (F-700), and the
+//! versions the user keeps in [`versions`] (F-114).
 //!
 //! The assistant's conversations are files of a project too ([`chats`],
 //! D-11). What a line of one means is `acw-agent`'s business.
@@ -63,6 +66,7 @@ pub mod migrate;
 pub mod project;
 pub mod references;
 pub mod session;
+pub mod versions;
 pub mod waiting;
 
 pub use chats::{ChatFile, Listed};

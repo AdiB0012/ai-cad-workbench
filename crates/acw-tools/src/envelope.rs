@@ -100,6 +100,10 @@ pub struct Outcome {
     /// The part the call lays on a face: the command path refuses the change
     /// when the part cannot lie there (F-506).
     pub lays: Option<String>,
+    /// The change brings parts back as a kept version has them (F-114): one
+    /// that does not rebuild comes back broken, as it was kept, with a
+    /// `KEPT_BROKEN` warning.
+    pub as_kept: bool,
     /// The result quotes text from outside: from an imported file, such as
     /// a printer profile read from a slicer. Once a turn has such a result,
     /// its `io` calls wait for the user's click (NF-12).
@@ -160,6 +164,9 @@ pub struct Envelope {
     /// The part the call lays on a face, see [`Outcome::lays`].
     #[serde(skip)]
     pub lays: Option<String>,
+    /// The call brings back a kept version, see [`Outcome::as_kept`].
+    #[serde(skip)]
+    pub as_kept: bool,
     /// The result, or its error, quotes text from outside (NF-12). The
     /// command path holds the turn to the gate's rule for outside text from
     /// here on; the caller never sees the flag.
@@ -186,6 +193,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     measure_from: outcome.measure_from,
                     measure_place: outcome.measure_place,
                     lays: outcome.lays,
+                    as_kept: outcome.as_kept,
                     quotes_outside_text: outcome.quotes_outside_text,
                 }
             }
@@ -202,6 +210,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 measure_from: None,
                 measure_place: None,
                 lays: None,
+                as_kept: false,
             },
         }
     }

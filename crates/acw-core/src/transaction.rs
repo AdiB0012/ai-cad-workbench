@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Error;
 use crate::prints;
 use crate::state::{ChangeSet, ProjectState};
+use crate::variants::Variants;
 
 /// Where a change came from. Hand edits, AI turns, scripts, MCP clients and
 /// recovery share one undo history (AC-05).
@@ -140,6 +141,13 @@ impl Transactions {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Every set of variants an undo or a redo would bring back. A version
+    /// one of them is in cannot go yet (F-114).
+    pub fn variants_in_reach(&self) -> impl Iterator<Item = &Variants> {
+        let back = self.undo.iter().filter_map(|s| s.inverse.variants.as_ref());
+        back.chain(self.redo.iter().filter_map(|s| s.forward.variants.as_ref()))
     }
 
     /// The labels of the steps undo would take back, newest first.

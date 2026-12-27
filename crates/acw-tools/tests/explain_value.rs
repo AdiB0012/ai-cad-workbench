@@ -97,7 +97,7 @@ impl Session {
         let file = FileActionLog::create(project, name);
         let mut timeline = Timeline::new(0).in_log(file.path());
         timeline.add_past(if past {
-            Past::read(project, file.path(), &[])
+            Past::read(project, file.path(), &[], Vec::new())
         } else {
             Past::default()
         });

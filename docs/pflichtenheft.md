@@ -397,6 +397,8 @@ my-f1-car/
   decisions.json        # what the user decided for the whole project
   prices.json           # prices, packs and suppliers the user typed in, and the currency
   plates.json           # build plates: which part lies where, and which plates are locked
+  versions/             # kept versions of the whole design, one file each
+  variants.json         # the variants, which one is open, and the version each other is in
   references/           # STEP, STL and image files the user brought in
   references.lock       # their names, sources and licenses, by file hash
   blueprints.json       # images at true scale: plane, position, size, opacity
@@ -434,6 +436,7 @@ my-f1-car/
 | D-17 | Decision | What the user decided for the whole project, why, date | Project; every turn of the assistant |
 | D-18 | Reference file | The file, its name, source, license, and whether it may be passed on | The features and blueprints that use it |
 | D-19 | Build plate | Number, whether it is locked, the pieces on it with place and turn | Parts; print records |
+| D-20 | Kept version | Its name or why the app kept it, time, variant, the whole design | Project; print records made from it |
 
 ### Component spec example
 
@@ -536,7 +539,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
-- **Bottom, issues and history:** check results with green, yellow and red badges, the shopping list with the prices the user types in (F-706, F-409), and a timeline of features, versions and print records.
+- **Bottom, issues and history:** check results with green, yellow and red badges, the shopping list with the prices the user types in (F-706, F-409), a timeline of features, versions and print records, and the kept versions with the variants (F-114).
 - **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest. The app remembers the sizes.
 - The window opens where the user left it: its place, its size and whether it was maximized. If the screen it was on is gone, it opens where it can be seen. These settings belong to the computer, not to the project. No key reloads the window or opens something of the browser inside it.
@@ -829,6 +832,7 @@ All except the product name should be settled during the R0 spike.
 | Heat-set insert | A brass thread pressed into plastic with a soldering iron |
 | Hole shrink | How much smaller a printed hole comes out than designed, in mm per side. Calibration measures it with a steel pin on the fit-test coupon |
 | Interface | A mating definition shared by two parts: outline, hole pattern, joint kind and fit |
+| Kept version | The whole design of a project at one moment, which the user or the app kept, so that it can be opened again |
 | Keep-out zone | Space around a component that other parts must leave free |
 | Lastenheft, Pflichtenheft | The customer's requirements, and the contractor's answer on what is built and how |
 | Manufacturing target | The printer, nozzle, plate and material a part is designed for |
@@ -846,3 +850,4 @@ All except the product name should be settled during the R0 spike.
 | Tool call | A structured request from the AI to run one app function |
 | Topological naming problem | References break when faces are renumbered after an upstream edit |
 | Topology optimization | Removing material where the loads do not need it |
+| Variant | Another design of the same project, beside the original. One of them is open at a time |

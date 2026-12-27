@@ -21,7 +21,7 @@ function isOpen(view: View, form: LayoutForm): boolean {
 /** Why the parts cannot come apart in the view now, or `null` when they can (F-109). */
 export function whyNotApart(core: CoreState, view: View): MessageKey | null {
   // A change that waits shows against the model as it stands.
-  if (core.pendingChange !== null) return 'design.waiting';
+  if (core.waits !== null) return core.waits;
   const pieces = piecesOf(standsOf('assemble', core.meshes, core.places).filter((stand) => !view.hidden.has(stand.part)));
   return pieces.length > 1 ? null : 'layout.explodeWhy';
 }

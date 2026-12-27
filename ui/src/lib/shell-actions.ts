@@ -77,6 +77,16 @@ export function registerShellActions(actions: Actions, view: View): void {
     },
     pressed: () => view.shownTab === 'history',
   });
+  actions.register({
+    id: 'checks.showVersions',
+    label: () => 'versions.tab',
+    title: () => 'versions.show',
+    run: () => {
+      view.bottomTab = 'versions';
+      view.planOpen = false;
+    },
+    pressed: () => view.shownTab === 'versions',
+  });
   // F-706: what to print and what to buy, also from the project panel.
   actions.register({
     id: 'checks.showShopping',
