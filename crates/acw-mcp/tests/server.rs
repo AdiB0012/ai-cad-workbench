@@ -324,7 +324,7 @@ async fn a_tool_whose_input_is_no_object_keeps_the_server_from_starting() {
 /// What the next event is, within a few seconds.
 async fn next(events: &mut UnboundedReceiver<Event>) -> Event {
     let event = tokio::time::timeout(Duration::from_secs(5), events.recv()).await;
-    event.expect("an event in time").expect("the server runs")
+    event.unwrap().unwrap()
 }
 
 async fn came(events: &mut UnboundedReceiver<Event>) -> Client {
@@ -372,7 +372,7 @@ impl Line {
         let mut line = String::new();
         let read = self.stream.read_line(&mut line);
         let read = tokio::time::timeout(Duration::from_secs(5), read).await;
-        read.expect("a message in time").unwrap();
+        read.unwrap().unwrap();
         serde_json::from_str(&line).unwrap_or_else(|err| panic!("{err}: {line:?}"))
     }
 

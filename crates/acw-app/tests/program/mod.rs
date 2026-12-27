@@ -121,7 +121,7 @@ impl Program {
 
     /// What the call `id` answered.
     pub fn answer(&mut self, id: u64) -> Said {
-        let answer = self.hear(id).expect("the line ended");
+        let answer = self.hear(id).unwrap_or_else(|| panic!("the line ended"));
         let result = &answer["result"];
         let pieces = result["content"]
             .as_array()
@@ -146,7 +146,7 @@ impl Program {
     /// Why the server does not even take a call of the tool `name`.
     pub fn refused(&mut self, name: &str, input: Value) -> String {
         let id = self.call(name, input);
-        let answer = self.hear(id).expect("the line ended");
+        let answer = self.hear(id).unwrap_or_else(|| panic!("the line ended"));
         let why = answer["error"]["message"].as_str();
         why.unwrap_or_else(|| panic!("{answer}")).to_string()
     }
@@ -163,7 +163,8 @@ impl Program {
         self.hear(u64::MAX).is_none()
     }
 
-    pub fn is_cut(mut self) -> bool {
+    /// Whether the app ended the line, with nothing more to say on it.
+    pub fn cut_off(&mut self) -> bool {
         self.hear(u64::MAX).is_none()
     }
 }

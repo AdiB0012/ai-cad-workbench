@@ -381,7 +381,7 @@ fn the_switch_lets_programs_in_and_cuts_them_off() {
     assert!(settings.contains("\"outside_programs\": true"));
 
     // F-304: local-only mode closes the door too, and leaves the switch.
-    let program = run.connect("claude-code");
+    let mut program = run.connect("claude-code");
     run.invoke("privacy_set_local_only", json!({ "on": true }))
         .unwrap();
     let clients = run.slices()["clients"].clone();
@@ -389,7 +389,7 @@ fn the_switch_lets_programs_in_and_cuts_them_off() {
         (&clients["on"], &clients["state"]),
         (&json!(true), &json!("local_only"))
     );
-    assert!(program.is_cut());
+    assert!(program.cut_off());
     run.invoke("privacy_set_local_only", json!({ "on": false }))
         .unwrap();
     assert_eq!(run.slices()["clients"]["state"], "on");

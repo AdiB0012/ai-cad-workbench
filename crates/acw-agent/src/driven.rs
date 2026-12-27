@@ -93,7 +93,7 @@ pub fn still_waits(waiting: Option<Waiting>) -> String {
 /// rest alone ([`Told::next`]).
 pub fn instructions(phase: Phase) -> &'static str {
     static ASKING: LazyLock<String> = LazyLock::new(|| format!("{FROM_OUTSIDE}\n\n{SYSTEM}"));
-    static ACT: LazyLock<String> = LazyLock::new(|| format!("{}\n\n{BUILDING}", &*ASKING));
+    static ACT: LazyLock<String> = LazyLock::new(|| format!("{}\n\n{BUILDING}", *ASKING));
     match phase {
         Phase::Clarify | Phase::Plan => &ASKING,
         Phase::Act => &ACT,
