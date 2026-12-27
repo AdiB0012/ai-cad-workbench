@@ -171,6 +171,7 @@
     gap: 6px;
   }
   .report :global(.tb),
+  .programs :global(.tb),
   .connections :global(.tb),
   .language :global(.tb) {
     /* 18 px high, so the 28 px bar keeps its height. */

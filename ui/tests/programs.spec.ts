@@ -109,9 +109,13 @@ test('the page says why no program can connect', async ({ page }) => {
 test('a program works in the conversation under the same approval as the assistant (F-310)', async ({ page }) => {
   const { errors, outside } = await open(page);
   await expect(strip(page)).toHaveCount(0);
+  const barAlone = await status(page).boundingBox();
   await connected(page);
   await expect(strip(page)).toContainText('Claude Code is connected.');
+  await expect(assistant(page)).toContainText('Say in Claude Code what to build.');
   await expect(status(page).getByRole('button', { name: 'Claude Code connected' })).toBeVisible();
+  // The sign fits the bar, so nothing above it moves.
+  expect((await status(page).boundingBox())?.height).toBe(barAlone?.height);
   // No model of the app's own is connected, and nobody waits: nothing to write to.
   await expect(box(page)).toBeDisabled();
 
@@ -133,6 +137,12 @@ test('a program works in the conversation under the same approval as the assista
   );
   await assistant(page).getByRole('button', { name: 'Approve' }).click();
   await expect(messages(page).last()).toContainText('The base is 5 mm thick now.');
+  // Each call is a reply of its own: the name stands above the first of a row, and a screen reader hears it at each.
+  const name = (nth: number) => messages(page).nth(nth).locator('.from');
+  await expect(messages(page).nth(-2)).toContainText('set_parameter');
+  await expect(name(-2)).not.toHaveClass(/who/);
+  await expect(name(-1)).toHaveClass(/who/);
+  await expect(name(-1)).toContainText('Claude Code');
   // Its change is a preview until the user accepts it.
   await expect(strip(page)).toContainText('Claude Code works here.');
   await assistant(page).getByRole('button', { name: 'Accept' }).first().click();

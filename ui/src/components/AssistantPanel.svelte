@@ -408,16 +408,25 @@
     if (call.state === 'not_run') return t('chat.callNotRun');
     return t('chat.callFailed');
   }
+
+  /** The programs from outside that gave this conversation a task (F-310). */
+  const programs = $derived(new Set(chat.messages.flatMap((message) => message.by ?? [])));
+
+  /** Whether the reply above names the same program: each call of a program is a reply of its own, so its name would stand above every one. */
+  function namedAbove(message: ChatMessage, i: number): boolean {
+    const above = chat.messages[i - 1];
+    return message.model !== null && programs.has(message.model) && above?.role === 'assistant' && above.model === message.model;
+  }
 </script>
 
 <div class="chat">
   <ProgramStrip />
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
-    {#each chat.messages as message (message.id)}
+    {#each chat.messages as message, i (message.id)}
       <li class="message {message.role}" data-state={message.state}>
         {#if message.role === 'assistant' && message.model !== null}
           <!-- UC-08: the model can change in mid-conversation, so each reply names its own. -->
-          <p class="from" title={message.model}>
+          <p class="from" class:who={namedAbove(message, i)} title={message.model}>
             <span class="who">{t('chat.fromAssistant')}</span>
             <span class="by" aria-hidden="true"></span>{modelLabel(core.models, message.model)}
           </p>
@@ -581,7 +590,11 @@
       </li>
     {:else}
       <li class="start">
-        {t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}
+        {#if open && !chat.model && core.clients.connected[0]}
+          {t('chat.startProgram', { program: core.clients.connected[0].name })}
+        {:else}
+          {t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}
+        {/if}
         {#if !chat.model}
           <!-- F-300: the model menu below picks the model; Settings, AI providers sets up each way to one. -->
           <span class="connect"><ActionButton id="settings.section.providers" variant="text" tone="secondary" /></span>

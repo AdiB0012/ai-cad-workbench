@@ -312,6 +312,7 @@
   "chat.fromProgram": "Task from {program}",
   "chat.start": "Ask about the model, or describe a change. Selected faces, edges and parts go with the message.",
   "chat.connect": "Connect a model to talk to the assistant.",
+  "chat.startProgram": "Say in {program} what to build. Its work shows here, and you approve and accept it here. For the app's own assistant, connect a model.",
   "chat.noProject": "Open a project to talk about it with the assistant.",
   "chat.placeholder": "Describe a change, or ask why",
   "chat.placeholderProgram": "Write to {program}",

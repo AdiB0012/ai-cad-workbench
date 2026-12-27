@@ -5990,6 +5990,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         selection,
         chat,
         chats,
+        clients,
         privacy,
         keys,
         models,

@@ -312,6 +312,7 @@
   "chat.fromProgram": "Auftrag von {program}",
   "chat.start": "Fragen Sie zum Modell oder beschreiben Sie eine Änderung. Ausgewählte Flächen, Kanten und Teile gehen mit der Nachricht mit.",
   "chat.connect": "Verbinden Sie ein Modell, um mit dem Assistenten zu sprechen.",
+  "chat.startProgram": "Sagen Sie in {program}, was gebaut werden soll. Die Arbeit erscheint hier, und hier geben Sie sie frei und übernehmen sie. Für den Assistenten der App verbinden Sie ein Modell.",
   "chat.noProject": "Öffnen Sie ein Projekt, um mit dem Assistenten darüber zu sprechen.",
   "chat.placeholder": "Beschreiben Sie eine Änderung oder fragen Sie nach dem Grund",
   "chat.placeholderProgram": "An {program} schreiben",
