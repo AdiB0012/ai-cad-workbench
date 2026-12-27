@@ -2459,8 +2459,9 @@ export interface PlanParameter {
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
   id: string;
-  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'checks_pass' | 'fits_target' | 'no_collisions';
+  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'position' | 'checks_pass' | 'fits_target' | 'no_collisions';
   part?: string;
+  /** size: of the part's box. position: of the project. */
   axis?: 'X' | 'Y' | 'Z';
   /** hole: the feature that makes the holes. */
   feature?: string;
@@ -2472,6 +2473,8 @@ export interface PlanAssertion {
   to?: string;
   /** clearance and axis_distance: the part `to` is of, when it is another. */
   to_part?: string;
+  /** position: the place, for a part that stands in several. */
+  place?: string;
   min_mm?: number;
   max_mm?: number;
   hole_kind?: string;

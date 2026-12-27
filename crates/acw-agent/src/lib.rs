@@ -333,7 +333,7 @@ correct the fit table, for every part.
 Parts stand on the project's skeleton: named planes, axes and points, such as the axles of a \
 car. Place each part on it, never against another part, and write its positions as expressions \
 of the parameters, so a new wheelbase moves all that stands on it. A wheel that is there four \
-times is one part in four places.
+times is one part in four places. A plan asserts each position it sets.
 
 A size the user gave, or will want to change, is a key size: it becomes a parameter, and the \
 features use it: with an edge at plate_length / 2 and a hole at plate_length / 2 - \
@@ -2353,17 +2353,19 @@ impl Conversation {
                 }
             }
             // F-204: after each step, how the plan stands for the parts the
-            // step changed, from what the rebuild gate kept.
+            // step changed or moved, from what the rebuild gate kept. A move
+            // changes no part (F-119), but it can break a position.
             if let Some(plan) = &plan
                 && changed
                 && let Ran::Answered(envelope) = &called.ran
             {
-                let parts: Vec<String> = envelope["affected"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
+                let listed = |field: &str| envelope[field].as_array().into_iter().flatten();
+                let mut parts: Vec<String> = listed("affected")
+                    .chain(listed("moves").map(|moved| &moved["part"]))
                     .filter_map(|p| p.as_str().map(str::to_string))
                     .collect();
+                parts.sort();
+                parts.dedup();
                 let check = host.verify(plan, Depth::Quick, Some(&parts));
                 if !check.checks.is_empty() {
                     called.check = Some(check);
@@ -3656,7 +3658,7 @@ fn step_check_text(check: &Verdict, before: &BTreeMap<&str, &Check>) -> Option<S
         return None;
     }
     let mut text =
-        String::from("Plan check, measured by the core for the parts this call changed:");
+        String::from("Plan check, measured by the core for the parts this call changed or moved:");
     for c in new {
         text.push_str(&format!("\n- {}", check_line(c)));
     }
@@ -5388,6 +5390,8 @@ mod tests {
         measured: Vec<(PlanInput, Depth, Option<Vec<String>>)>,
         /// Its calls leave the model as it is, as an export does.
         unchanged: bool,
+        /// Its calls move this part and change none (F-119).
+        moves: Option<&'static str>,
     }
 
     impl Builder {
@@ -5397,6 +5401,7 @@ mod tests {
                 full,
                 measured: Vec::new(),
                 unchanged: false,
+                moves: None,
             }
         }
     }
@@ -5404,6 +5409,15 @@ mod tests {
     impl Host for Builder {
         fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Answered> {
             self.ran.push((*ctx, call.name.clone()));
+            if let Some(part) = self.moves {
+                let moves: Vec<Value> = ["left", "right"]
+                    .map(|place| json!({ "place": place, "part": part }))
+                    .into();
+                return Some(Answered::plain(
+                    json!({ "ok": true, "measure": {}, "warnings": [], "affected": [],
+                        "moves": moves, "change": { "ops": [] } }),
+                ));
+            }
             Some(Answered::plain(
                 json!({ "ok": true, "measure": {}, "warnings": [], "affected": ["plate"],
                     "change": { "ops": [] } }),
@@ -5645,12 +5659,38 @@ mod tests {
         let text = step_check_text(&now, &known(before)).unwrap();
         assert_eq!(
             text,
-            "Plan check, measured by the core for the parts this call changed:\n\
+            "Plan check, measured by the core for the parts this call changed or moved:\n\
              - wide: passed, 4 mm\n\
              - failed as before: long"
         );
         let now = verdict(&[("holes", Status::Pending), ("thick", Status::Passed)]);
         assert_eq!(step_check_text(&now, &known(before)), None);
+    }
+
+    /// ACW-186 (F-119): a new parameter can move a part and change none. The
+    /// checks of that part run again too, once for both its places.
+    #[test]
+    fn a_step_that_only_moves_a_part_checks_it_again() {
+        let (mut chat, reply) = planned();
+        let (turn, _) = chat.approve(reply, None, vec![]).unwrap();
+        let mut host = Builder::new(Vec::new());
+        host.moves = Some("wheel");
+        let call = (
+            "set_parameter",
+            json!({ "name": "wheelbase", "value": "320 mm" }),
+        );
+        let Finished::Next { request, .. } =
+            chat.finish(turn, String::new(), replied("", &[call]), &mut host)
+        else {
+            panic!("the build goes on");
+        };
+        assert_eq!(host.measured.len(), 1);
+        assert_eq!(
+            host.measured[0].2.as_deref(),
+            Some(&["wheel".to_string()][..])
+        );
+        let result = last_text(&request);
+        assert!(result.contains("- thick: passed, 4 mm"), "{result}");
     }
 
     #[test]

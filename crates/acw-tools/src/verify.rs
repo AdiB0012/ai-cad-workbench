@@ -15,9 +15,10 @@
 //!   shortest distance between two named faces, and `axis_distance` the
 //!   one from the middle of a hole, whose own width the app decides. The
 //!   second face may be one of another part: the two are measured where they
-//!   stand (F-111). `fits_target` puts the
-//!   part's box in the usable volume of the printer its target pins
-//!   (F-802).
+//!   stand (F-111). `position` is where the middle of the part's box stands
+//!   in the project, at one of its places (F-111, F-117). `fits_target`
+//!   puts the part's box in the usable volume of the printer its target
+//!   pins (F-802).
 //!   `checks_pass` runs the part's print checks against its target (F-504):
 //!   it holds when every check passes, since a warning holds the part back
 //!   from Checked too (AD-17, spec 4.9). One the user accepted holds
@@ -52,8 +53,8 @@
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
-//!   a hole feature a later step makes, wait for [`Depth::Full`], when the
-//!   build is done.
+//!   a hole feature or a place a later step makes, wait for
+//!   [`Depth::Full`], when the build is done.
 
 use std::collections::BTreeSet;
 
@@ -83,7 +84,7 @@ pub const SLACK_MM: f64 = 1e-6;
 pub enum Depth {
     /// Only from the rebuilds the gate kept: after each step of a turn.
     /// An assertion that needs the kernel's own measurement, or names a
-    /// feature not built yet, is pending.
+    /// feature or a place not made yet, is pending.
     Quick,
     /// Every assertion, with the kernel's measurements: once the build is
     /// done.
@@ -116,7 +117,7 @@ pub struct Check {
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
     /// diameter for `hole`, the distance for `clearance` and
-    /// `axis_distance`. `fits_target` has none: its detail gives the excess
+    /// `axis_distance`, the coordinate for `position`. `fits_target` has none: its detail gives the excess
     /// along each axis.
     pub measured_mm: Option<f64>,
     /// Why it failed, waits or was not checked, in the core's words.
@@ -379,6 +380,7 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
         AssertionKind::Size => size(a, part, &result),
         AssertionKind::FitsTarget => fits_target(id, part, state, &result),
         AssertionKind::Hole => hole(a, part, state, &result, gate, depth),
+        AssertionKind::Position => position(a, part, state, gate, depth),
         _ => apart(a, part, state, gate, depth),
     }
 }
@@ -505,17 +507,117 @@ fn size(a: &Assertion, part: &str, result: &Value) -> Check {
     let Some((_, bbox)) = part_size(result) else {
         return Check::failed(id, None, format!("part {part:?} has no body"));
     };
-    let (index, axis) = match a.axis {
-        Some(BaseAxis::X) => (0, "X"),
-        Some(BaseAxis::Y) => (1, "Y"),
-        Some(BaseAxis::Z) => (2, "Z"),
-        None => return Check::failed(id, None, "a size assertion names its axis"),
+    let Some((index, axis)) = a.axis.map(along) else {
+        return Check::failed(id, None, "a size assertion names its axis");
     };
     let Some(extent) = bbox["size"][index].as_f64() else {
         return Check::failed(id, None, format!("part {part:?} has no size along {axis}"));
     };
     bounded(id, extent, a, &format!("its extent along {axis}"))
 }
+
+/// The place of an axis in a point, and its name.
+fn along(axis: BaseAxis) -> (usize, &'static str) {
+    match axis {
+        BaseAxis::X => (0, "X"),
+        BaseAxis::Y => (1, "Y"),
+        BaseAxis::Z => (2, "Z"),
+    }
+}
+
+/// Where the middle of the part's box stands in the project, along the
+/// assertion's axis (F-111, F-117). The middle is one point of the part
+/// however the part is turned, which a side of the box around it is not.
+/// The place follows from the kept rebuild, so this needs no kernel. After
+/// a step, a place a later step makes is not there yet.
+fn position(
+    a: &Assertion,
+    part: &str,
+    state: &ProjectState,
+    gate: &mut Gate,
+    depth: Depth,
+) -> Check {
+    let id = a.id.as_str();
+    let Some((index, axis)) = a.axis.map(along) else {
+        return Check::failed(id, None, "a position assertion names its axis");
+    };
+    let place = match place_of(a, part, state) {
+        Ok(place) => place,
+        Err(why) if depth == Depth::Quick => {
+            return Check::new(id, Status::Pending, None, Some(why));
+        }
+        Err(why) => return Check::failed(id, None, why),
+    };
+    let (min, max) = match gate.stands_at(state, place) {
+        Ok((pose, Some((min, max)))) => pose.box_of(min, max),
+        Ok((_, None)) => return Check::failed(id, None, format!("part {part:?} has no body")),
+        Err(err) => {
+            return Check::failed(
+                id,
+                None,
+                format!("where {place} stands is not known: {}", err.message),
+            );
+        }
+    };
+    let middle = (min[index] + max[index]) / 2.0;
+    let mut check = bounded(
+        id,
+        middle,
+        a,
+        &format!("the middle of {place} along {axis}"),
+    );
+    // A plan that took a side of the part for its middle reads so here.
+    if let Some(detail) = &mut check.detail {
+        detail.push_str(&format!(
+            ". Its box reaches from {} to {} mm there",
+            round(min[index]),
+            round(max[index])
+        ));
+    }
+    check
+}
+
+/// The place a position assertion is about: the one it names, and without a
+/// name the one `place_part` gives the part then, or the only one the part
+/// has. Never another place than the one named (F-106).
+fn place_of<'a>(
+    a: &'a Assertion,
+    part: &'a str,
+    state: &'a ProjectState,
+) -> Result<&'a str, String> {
+    let places: Vec<&str> = state
+        .placements()
+        .filter(|(_, placement)| placement.part == part)
+        .map(|(place, _)| place)
+        .collect();
+    let name = a.place.as_ref().map_or(part, |place| place.as_str());
+    if places.contains(&name) {
+        return Ok(name);
+    }
+    if let (None, [only]) = (&a.place, places.as_slice()) {
+        return Ok(only);
+    }
+    if let Some(other) = state.placement(name) {
+        return Err(format!("{} stands at {name:?}, not {part}", other.part));
+    }
+    let stands = if places.is_empty() {
+        "nowhere in the project yet".to_string()
+    } else {
+        let more = places.len().saturating_sub(MAX_PLACES);
+        let named = places[..places.len() - more].join(", ");
+        if more > 0 {
+            format!("at {named} and {more} more")
+        } else {
+            format!("at {named}")
+        }
+    };
+    Err(format!(
+        "there is no place {name:?}: {part} stands {stands}"
+    ))
+}
+
+/// The most places of a part a message names.
+const MAX_PLACES: usize = 6;
 
 /// Whether the part's box, as the part lies on the plate, fits the usable
 /// volume of its target's printer (F-802, F-506). It reads the box of the

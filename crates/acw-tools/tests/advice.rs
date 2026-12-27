@@ -622,6 +622,9 @@ fn every_line_a_refusal_shows_is_a_right_one() {
         json!({ "id": "a", "kind": "clearance", "part": "plate", "ref": "the hole", "to": "edge", "min_mm": 5 }),
         json!({ "id": "a", "kind": "axis_distance", "part": "plate", "ref": faces["ref"], "to": faces["to"] }),
         json!({ "id": "a", "kind": "axis_distance", "part": "plate", "value": "40 mm" }),
+        json!({ "id": "a", "kind": "position", "part": "plate" }),
+        json!({ "id": "a", "kind": "position", "part": "plate", "axis": "Y", "min_mm": 2, "max_mm": -2 }),
+        json!({ "id": "a", "kind": "position", "part": "plate", "place": "Front Left", "axis": "X", "max_mm": 0 }),
         json!({ "id": "a", "kind": "checks_pass" }),
         json!({ "id": "a", "kind": "checks_pass", "part": "plate", "min_mm": 1 }),
         json!({ "id": "a", "kind": "fits_target", "part": "plate", "size": "M3" }),
@@ -648,6 +651,28 @@ fn every_line_a_refusal_shows_is_a_right_one() {
         );
         let answer = planned(&right);
         assert!(answer.ok, "{line} gave {right}: {answer:?}");
+    }
+}
+
+/// ACW-186: a part may stand at zero or on the negative side of an axis, so
+/// the number a refused position gives stays, whatever its sign.
+#[test]
+fn a_position_keeps_its_number_on_either_side_of_zero() {
+    for (value, min, max) in [
+        (json!(-80), -80.1, -79.9),
+        (json!("0 mm"), -0.1, 0.1),
+        (json!(150), 149.9, 150.1),
+    ] {
+        let input = plan(json!([
+            { "id": "left", "kind": "position", "part": "wheel", "place": "wheel_fl",
+              "axis": "Y", "value_mm": value }
+        ]));
+        let err = refused(planned(&input));
+        assert_eq!(
+            mended(&input, 0, &err)["assertions"][0],
+            json!({ "id": "left", "kind": "position", "part": "wheel", "place": "wheel_fl",
+                    "axis": "Y", "min_mm": min, "max_mm": max })
+        );
     }
 }
 

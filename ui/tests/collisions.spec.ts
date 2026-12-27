@@ -346,6 +346,58 @@ test('the plan card names the collisions it asks for, and the ones the app looke
   expect(errors).toEqual([]);
 });
 
+test('the plan card says where parts stand, in both languages (F-204, F-111, NF-19)', async ({ page }) => {
+  const { errors } = await openCar(page);
+  const why = 'the middle of wheel_fr along Y is 80 mm; the plan wants -80.05 to -79.95 mm. Its box reaches from 67.5 to 92.5 mm there';
+  await page.evaluate((detail) => {
+    const input = {
+      summary: 'The wheels at their corners',
+      steps: ['Place the wheels'],
+      assertions: [
+        { id: 'left', kind: 'position', part: 'wheel', place: 'wheel_fl', axis: 'Y', min_mm: 79.95, max_mm: 80.05 },
+        { id: 'right', kind: 'position', part: 'wheel', place: 'wheel_fr', axis: 'Y', min_mm: -80.05, max_mm: -79.95 },
+        { id: 'high', kind: 'position', part: 'chassis', axis: 'Z', min_mm: 20 },
+      ],
+    };
+    const core = window.__acwMockCore;
+    core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
+    for (let round = 0; round < 3; round += 1) {
+      core?.scriptReply({
+        pieces: ['Built.'],
+        verdict: {
+          checks: [
+            { id: 'left', status: 'passed', measured_mm: 80, detail: null },
+            { id: 'right', status: 'failed', measured_mm: 80, detail },
+            { id: 'high', status: 'passed', measured_mm: 22, detail: null },
+          ],
+        },
+      });
+    }
+  }, why);
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await assistant.getByRole('tab', { name: 'Assistant' }).click();
+  const box = assistant.getByRole('textbox', { name: 'Message to the assistant' });
+  await box.fill('Put the wheels on.');
+  await box.press('Enter');
+  const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
+  // The user can widen or move the range, also below zero.
+  await plan.getByRole('button', { name: 'Edit' }).click();
+  await expect(plan.getByLabel('Minimum in mm for right')).toHaveValue('-80.05');
+  await plan.getByLabel('Minimum in mm for high').fill('21');
+  await plan.getByRole('button', { name: 'Approve and build' }).click();
+  await expect(plan).toContainText('The app checked the build 3 times.');
+  await expect(plan.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([
+    /Holds\s*Wheel at wheel_fl: position of its middle along Y, 79\.95 to 80\.05 mm/,
+    new RegExp(`Fails\\s*Wheel at wheel_fr: position of its middle along Y, -80\\.05 to -79\\.95 mm\\s*${why}`),
+    /Holds\s*Chassis: position of its middle along Z, at least 21 mm/,
+  ]);
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Fertig, wenn' }).getByRole('listitem').first()).toContainText(
+    'Wheel an wheel_fl: Lage der Mitte entlang Y, 79.95 bis 80.05 mm',
+  );
+  expect(errors).toEqual([]);
+});
+
 test('fits a small window, and speaks German (NF-19)', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 700 });
   const { errors } = await openCar(page);

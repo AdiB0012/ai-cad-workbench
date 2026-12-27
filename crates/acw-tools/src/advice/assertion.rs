@@ -115,7 +115,7 @@ fn parts(model: &ProjectState) -> String {
 fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Value, Vec<String>) {
     let kind = kind_of(sent).unwrap_or(AssertionKind::Size);
     let mut sent = sent.as_object().cloned().unwrap_or_default();
-    for name in ["feature", "point", "to_part"] {
+    for name in ["feature", "point", "to_part", "place"] {
         if let Some(id) = sent.get(name).and_then(Value::as_str).and_then(id_like) {
             sent.insert(name.into(), json!(id));
         }
@@ -183,6 +183,7 @@ fn usual(
         AssertionKind::AxisDistance => json!({
             "ref": "holes[a].wall", "to": "holes[b].wall", "min_mm": 39.9, "max_mm": 40.1
         }),
+        AssertionKind::Position => json!({ "axis": "X", "min_mm": 99.9, "max_mm": 100.1 }),
         AssertionKind::ChecksPass | AssertionKind::FitsTarget | AssertionKind::NoCollisions => {
             Value::Null
         }
@@ -194,7 +195,8 @@ fn usual(
     let mut known = Map::new();
     let ranged = match kind {
         AssertionKind::Hole => is_plain(sent),
-        kind => kind == AssertionKind::Size || kind == AssertionKind::AxisDistance,
+        AssertionKind::Size | AssertionKind::AxisDistance | AssertionKind::Position => true,
+        _ => false,
     };
     if kind == AssertionKind::Hole && ranged {
         known.insert("hole_kind".into(), json!("plain"));
@@ -230,6 +232,8 @@ fn range(kind: AssertionKind, sent: &Map<String, Value>) -> Map<String, Value> {
     let bound = |name: &str| sent.get(name).filter(|mm| mm.is_number()).cloned();
     let elsewhere = ["size", "value", "value_mm", "mm"]
         .iter()
+        // The size of a part says nothing of where it stands.
+        .filter(|name| kind != AssertionKind::Position || **name != "size")
         .find_map(|name| length(kind, sent.get(*name)?));
     let to_the_micron = |mm: f64| json!((mm * 1000.0).round() / 1000.0);
     let (min, max) = match (bound("min_mm"), bound("max_mm"), elsewhere) {
@@ -259,6 +263,10 @@ fn length(kind: AssertionKind, value: &Value) -> Option<f64> {
         },
         _ => return None,
     };
+    // A place may be at zero or on the negative side of an axis.
+    if kind == AssertionKind::Position {
+        return (mm.abs() < LONGEST_MM).then_some(mm);
+    }
     let bearing = hole && mm >= SMALLEST_BEARING;
     (mm > OFF_MM && mm < LONGEST_MM && !bearing).then_some(mm)
 }

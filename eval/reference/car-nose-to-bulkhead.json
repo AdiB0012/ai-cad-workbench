@@ -280,6 +280,54 @@
                 "id": "checks",
                 "kind": "checks_pass",
                 "part": "nose"
+              },
+              {
+                "id": "bulkhead_at_x",
+                "kind": "position",
+                "part": "bulkhead",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "bulkhead_at_y",
+                "kind": "position",
+                "part": "bulkhead",
+                "axis": "Y",
+                "min_mm": 102.45,
+                "max_mm": 102.55
+              },
+              {
+                "id": "bulkhead_at_z",
+                "kind": "position",
+                "part": "bulkhead",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "nose_at_x",
+                "kind": "position",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "nose_at_y",
+                "kind": "position",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 64.95,
+                "max_mm": 65.05
+              },
+              {
+                "id": "nose_at_z",
+                "kind": "position",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
               }
             ],
             "call_count": 3
