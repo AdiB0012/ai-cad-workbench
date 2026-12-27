@@ -579,7 +579,7 @@ describe('core state', () => {
   });
 });
 
-describe('the problem report (NF-16)', () => {
+describe('the problem report (F-121)', () => {
   const window = { language: 'en', width: 1440, height: 900, scale: 1, graphics: '' };
 
   it('comes while another command hangs, and leaves the notice of a failure alone', async () => {

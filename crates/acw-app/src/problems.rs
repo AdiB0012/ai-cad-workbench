@@ -1,4 +1,4 @@
-//! The app's own memory of what went wrong (NF-13, NF-16): the last errors,
+//! The app's own memory of what went wrong (NF-13, F-121): the last errors,
 //! an outline of the last tool calls, and whether the last run crashed. A
 //! problem report is made from it, and it never leaves the computer by
 //! itself.

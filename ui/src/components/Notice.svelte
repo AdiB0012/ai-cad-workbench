@@ -1,7 +1,7 @@
 <script lang="ts">
   // Why the last command did not work, in the UI's language, with the
   // core's own detail (such as a path) below it, and the way to a problem
-  // report where something broke (NF-16).
+  // report where something broke (F-121).
   import type { Failure } from '../lib/core';
   import { broke } from '../lib/failure';
   import { failureMessage } from '../lib/i18n/index.svelte';

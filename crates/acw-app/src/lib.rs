@@ -93,7 +93,7 @@ pub struct Shell {
     /// pick, such as a test's scripted one. `None` connects the settings'
     /// model at start (F-300).
     pub provider: Option<Arc<dyn Provider>>,
-    /// The app's own logs, which a problem report is made from (NF-16). A
+    /// The app's own logs, which a problem report is made from (F-121). A
     /// shell without them keeps nothing.
     pub problems: Problems,
 }

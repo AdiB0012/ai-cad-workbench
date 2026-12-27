@@ -1499,11 +1499,11 @@ export interface MockCore extends Core {
   pickImport(file: PickedFile | null | Failure): void;
   /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
   pickProgram(program: MockProgram | null): void;
-  /** The app starts after a run that did not end as it should (NF-16). */
+  /** The app starts after a run that did not end as it should (F-121). */
   startAfter(run: LastRunView): void;
-  /** What the next save of a problem report answers: its size, `null` for a cancelled dialog, or a failure (NF-16). */
+  /** What the next save of a problem report answers: its size, `null` for a cancelled dialog, or a failure (F-121). */
   saveReportAs(answer: SavedReport | null | Failure): void;
-  /** Whether a problem report could look for the saved keys word for word (NF-16). */
+  /** Whether a problem report could look for the saved keys word for word (F-121). */
   checkReportKeys(checked: boolean): void;
   /** Puts an imported printer in the library whose row cannot be read (F-500). */
   breakPrinter(id: string, error: string): void;
@@ -2732,7 +2732,7 @@ export function createMockCore(
   const slicing = new MockSlicing();
   /** What the form of a test piece shows (F-513). */
   let trying: TestPieceChoice | null = null;
-  /** The problem report, and how the last run of the app ended (NF-16). */
+  /** The problem report, and how the last run of the app ended (F-121). */
   const problems = new MockProblems();
   const recent = new MockRecent();
   /**

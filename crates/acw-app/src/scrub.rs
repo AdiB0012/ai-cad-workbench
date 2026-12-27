@@ -1,5 +1,5 @@
 //! What a line of the app's own logs and of a problem report may not hold
-//! (NF-13, NF-16): a key, a password, a printer's code, a path with a user's
+//! (NF-13, F-121): a key, a password, a printer's code, a path with a user's
 //! name in it, an address, or what somebody wrote.
 //!
 //! [`Scrub::text`] takes out what gives a person or an account away and

@@ -147,7 +147,7 @@
   const planning = $derived(view.planOpen && coreState.project !== null);
 
   // The note on the last run stands over the viewport or on the start page;
-  // its button is one action for both (NF-16).
+  // its button is one action for both (F-121).
   const ended = $derived(coreState.lastRun !== null);
   $effect.pre(() => (ended ? registerLastRunAction(actions, coreState) : undefined));
 

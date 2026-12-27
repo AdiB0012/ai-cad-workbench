@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The problem report before it is saved (NF-16): the user reads every text
+  // The problem report before it is saved (F-121): the user reads every text
   // of it, decides whether the project comes along, and saves it as one zip
   // file. The core made the texts, takes out what is private (NF-13) and
   // saves exactly what shows here; nothing is sent. The texts hold names and
