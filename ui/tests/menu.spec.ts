@@ -613,7 +613,7 @@ test('the menu stays closed for what cannot be selected, a drag and beside the m
   await page.mouse.move(box.x + x + 40, box.y + y + 10, { steps: 4 });
   await page.mouse.up({ button: 'right' });
   await expect(menu(page)).toHaveCount(0);
-  await canvas(page).click({ button: 'right', position: { x: 600, y: 60 } });
+  await canvas(page).click({ button: 'right', position: { x: 600, y: 90 } });
   await expect(menu(page)).toHaveCount(0);
 
   // The core refuses the edge: the refusal shows as for a click.
