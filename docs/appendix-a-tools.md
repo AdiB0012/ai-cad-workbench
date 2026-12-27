@@ -730,7 +730,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `mass_properties@1` | yes | read | safe | Volume, and estimated mass, centre of mass and inertia for the part's material, walls and infill (F-600). | F-600, F-502 |
-| `check_collisions@1` | yes | read | safe | Which placed parts overlap, are too close, or cannot be assembled, such as a screw no key reaches (F-112). | F-112 |
+| `check_collisions@1` | yes | read | safe | Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407). | F-112, F-404, F-407 |
 
 ### 3.3 Modeling
 
@@ -758,8 +758,8 @@ A version keeps the design of the whole project, and a variant is another idea t
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_name@1` | yes | propose | safe | Say what a part or a feature is called. Its id and its shape stay. | D-03, F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
-| `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
-| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
+| `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it. | F-117, F-119, F-407, F-411 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119, F-404, F-407 |
 | `set_interface@1` | yes | propose | safe | What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it. | F-118, F-119 |
 | `apply_interface@1` | yes | propose | safe | Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both parts then follow set_interface. | F-118, F-503 |
 | `set_clearance@1` | yes | propose | never_ai | The user sets how much air the project wants between any two placed parts, or that only an overlap counts. | F-112 |
@@ -790,7 +790,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>. | F-401 |
-| `find_components@1` | yes | read | safe | Bought parts in the user's library, such as motors and batteries, with their sizes (F-400). | F-400, F-402 |
+| `find_components@1` | yes | read | safe | Bought parts in the user's library, with their sizes (F-400). | F-400, F-402 |
 | `add_component@1` | yes | propose | safe | A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet. | F-404, F-407, F-402 |
 | `keep_reference@1` | yes | propose | never_ai | The user brings a file into the project, or says more of one it holds: its source, its license, and whether it may be passed on. | F-700, F-709 |
 | `add_import@1` | yes | propose | never_ai | The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing. | F-700, F-704, F-103 |
@@ -812,7 +812,7 @@ A version keeps the design of the whole project, and a variant is another idea t
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Asks the user (F-203). The turn ends and waits for the answers. | F-203 |
-| `submit_plan@1` | yes | read | safe | The plan card. The core measures its assertions (F-204, AD-18). | F-204 |
+| `submit_plan@1` | yes | read | safe | The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407). | F-204, F-404, F-407 |
 | `correct_checks@1` | yes | read | safe | Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides. | F-204 |
 | `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print, the tasks, and each open point as a question with your answer. The turn ends and waits for the user. | F-901, UC-10 |
 | `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
