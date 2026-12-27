@@ -23,18 +23,20 @@ import type { MessageKey } from './i18n/index.svelte';
 
 /**
  * What the user decided over the files, by field. A field is named as the
- * core names it: a row of holes by its number in the files, not in the form.
+ * core names it: a row of holes by where it is from, such as `s1-0-2`, and
+ * not by its place in the form. So what was decided about some holes never
+ * counts for others, whichever side or file the user takes next.
  */
 export interface Decided {
-  /** What the user typed or chose by hand, `presence.<group>` and a removed row `mount.<n>` among them. */
-  typed: readonly string[];
+  /** The text the user typed or chose by hand, `presence.<group>` and an empty one for a removed row, `mount.<row>`, among them. */
+  typed: Readonly<Record<string, string>>;
   /** The text of the value the user picked among those the files give. */
   picked: Readonly<Record<string, string>>;
 }
 
-export const UNDECIDED: Decided = { typed: [], picked: {} };
+export const UNDECIDED: Decided = { typed: {}, picked: {} };
 
-const ROW = /^mount\.(\d+)\./;
+const ROW = /^mount\.([^.]+)\./;
 const ROW_KEYS = ['thread', 'layout', 'kind', 'pitch_circle_mm', 'count', 'first_deg', 'spacing_x_mm', 'spacing_y_mm', 'depth_mm', 'diameter_mm'] as const;
 
 /** The text the form holds for a value of the files. */
@@ -74,34 +76,51 @@ function settled(field: FileField, decided: Decided): string | null {
 }
 
 /**
- * `form` with what the files say now. `start` is the form as it opened: what
- * neither the files nor the user filled in is as it is there.
+ * The rows of holes in the form that are not the user's own, by the core's
+ * names: those the files have, and those they no longer have with something
+ * the user typed in them. Holes of another side or of another STEP file than
+ * the one in the form (`step`) are not of this component, so they do not
+ * show; they are back once the user goes back.
  */
-export function filled(form: ComponentForm, start: ComponentForm, decided: Decided, fields: readonly FileField[]): ComponentForm {
+function rowsOf(decided: Decided, fields: readonly FileField[], step: boolean): string[] {
+  const of = (names: readonly string[]) => names.flatMap((name) => ROW.exec(name)?.[1] ?? []);
+  const now = new Set(of(fields.map(({ name }) => name)));
+  const typed = of(Object.keys(decided.typed).filter((name) => decided.typed[name]!.trim() !== ''));
+  const kept = typed.filter((row) => !(step && row.startsWith('s')));
+  return [...new Set([...now, ...kept])].filter((row) => decided.typed[`mount.${row}`] === undefined);
+}
+
+/**
+ * `form` with what the files say now. `start` is the form as it opened: what
+ * neither the files nor the user filled in is as it is there. `step`: a STEP
+ * file is among the files.
+ */
+export function filled(form: ComponentForm, start: ComponentForm, decided: Decided, fields: readonly FileField[], step: boolean): ComponentForm {
   const next = structuredClone(form);
   const of = new Map(fields.map((field) => [field.name, field]));
-  const groups = new Set(fields.map(({ name }) => name.split('.')[0]!));
+  const { typed } = decided;
+  const rows = rowsOf(decided, fields, step);
+  const holds = (name: string) => of.has(name) || (typed[name] ?? '').trim() !== '';
   for (const name of SINGLE) {
-    if (decided.typed.includes(name)) continue;
     const field = of.get(name);
-    if (field) write(next, name, settled(field, decided) ?? '');
-    else if (name.startsWith('presence.') && groups.has(name.slice('presence.'.length))) write(next, name, 'known');
+    const group = name.startsWith('presence.') ? (name.slice('presence.'.length) as GroupId) : null;
+    if (typed[name] !== undefined) write(next, name, typed[name]);
+    else if (field) write(next, name, settled(field, decided) ?? '');
+    else if (group && (group === 'mount' ? rows.length > 0 : FIELDS[group as keyof typeof FIELDS]?.some(({ key }) => holds(`${group}.${key}`)))) write(next, name, 'known');
     else write(next, name, read(start, name));
     // An empty field of the empty form has no text at all.
     if (next.text[name] === '' && start.text[name] === undefined) delete next.text[name];
   }
-  const rows = [...new Set(fields.flatMap(({ name }) => ROW.exec(name)?.[1] ?? []).map(Number))].filter((n) => !decided.typed.includes(`mount.${n}`));
   const own = form.holes.filter((row) => row.file === undefined);
   // An empty row the user opened goes where the files bring one.
   const blank = JSON.stringify(emptyHoles());
   next.holes = [
-    ...rows.map((n): HolesRow => {
-      const before = form.holes.find((row) => row.file === n);
-      const row: HolesRow = { ...emptyHoles(), count: '', file: n };
+    ...rows.map((file): HolesRow => {
+      const row: HolesRow = { ...emptyHoles(), thread: '', count: '', file };
       for (const key of ROW_KEYS) {
-        const name = `mount.${n}.${key}`;
+        const name = `mount.${file}.${key}`;
         const field = of.get(name);
-        if (before && decided.typed.includes(name)) Object.assign(row, { [key]: before[key] });
+        if (typed[name] !== undefined) Object.assign(row, { [key]: typed[name] });
         else if (field) Object.assign(row, { [key]: settled(field, decided) ?? '' });
       }
       return row;
@@ -113,20 +132,23 @@ export function filled(form: ComponentForm, start: ComponentForm, decided: Decid
 
 /** What the user decided once they changed the form from `before` to `after` by hand. */
 export function decidedBy(decided: Decided, before: ComponentForm, after: ComponentForm): Decided {
-  const typed = new Set(decided.typed);
-  for (const name of SINGLE) if (read(before, name) !== read(after, name)) typed.add(name);
+  const typed: Record<string, string> = { ...decided.typed };
+  for (const name of SINGLE) if (read(before, name) !== read(after, name)) typed[name] = read(after, name);
   for (const row of before.holes) {
     if (row.file === undefined) continue;
     const now = after.holes.find((other) => other.file === row.file);
-    if (!now) typed.add(`mount.${row.file}`);
-    else for (const key of ROW_KEYS) if (row[key] !== now[key]) typed.add(`mount.${row.file}.${key}`);
+    if (!now) typed[`mount.${row.file}`] = '';
+    else for (const key of ROW_KEYS) if (row[key] !== now[key]) typed[`mount.${row.file}.${key}`] = now[key];
   }
-  return { typed: [...typed], picked: Object.fromEntries(Object.entries(decided.picked).filter(([name]) => !typed.has(name))) };
+  return { typed, picked: Object.fromEntries(Object.entries(decided.picked).filter(([name]) => typed[name] === undefined)) };
 }
 
-/** What the user decided once they picked `offer` for the field `name`. */
-export function pickedFor(decided: Decided, name: string, offer: FileOffer): Decided {
-  return { typed: decided.typed.filter((other) => other !== name), picked: { ...decided.picked, [name]: textOf(offer) } };
+/** What the user decided once they picked `offer` for the field `name`, or none of its values. */
+export function pickedFor(decided: Decided, name: string, offer: FileOffer | null): Decided {
+  const without = (all: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(all).filter(([other]) => other !== name));
+  return offer
+    ? { typed: without(decided.typed), picked: { ...decided.picked, [name]: textOf(offer) } }
+    : { typed: { ...decided.typed, [name]: '' }, picked: without(decided.picked) };
 }
 
 /** The core's name of a field the form calls `name`, or `null` for a field the files say nothing of. */
@@ -157,7 +179,7 @@ function shownNames(form: ComponentForm): Set<string> {
 /** The fields that wait for the user to decide, in the files' order. */
 export function waitingFor(form: ComponentForm, decided: Decided, fields: readonly FileField[]): FileField[] {
   const shown = shownNames(form);
-  return fields.filter((field) => shown.has(field.name) && !decided.typed.includes(field.name) && settled(field, decided) === null);
+  return fields.filter((field) => shown.has(field.name) && decided.typed[field.name] === undefined && settled(field, decided) === null);
 }
 
 /** Whether a field may be left empty, so the user can say no to what the files give for it. */
@@ -165,7 +187,7 @@ export function mayBeEmpty(form: ComponentForm, name: string): boolean {
   if (name === 'maker') return true;
   const row = ROW.exec(name);
   if (row) {
-    const of = form.holes.find((holes) => holes.file === Number(row[1]));
+    const of = form.holes.find((holes) => holes.file === row[1]);
     return of !== undefined && numbersOf(of).some(({ key, optional }) => optional && name.endsWith(`.${key}`));
   }
   const [group, key] = name.split('.');

@@ -142,10 +142,17 @@ impl Run {
 }
 
 /// A field of the form, as `state value@from`: `s` for the STEP file and the
-/// pages of the datasheet that say it.
+/// pages of the datasheet that say it. `mount.` names the only row of holes.
 fn told(files: &Value, name: &str) -> String {
     let fields = files["fields"].as_array().unwrap();
-    let Some(field) = fields.iter().find(|f| f["name"] == name) else {
+    let is = |field: &Value| {
+        let field = field["name"].as_str().unwrap();
+        match name.strip_prefix("mount.") {
+            Some(key) => field.starts_with("mount.") && field.ends_with(&format!(".{key}")),
+            None => field == name,
+        }
+    };
+    let Some(field) = fields.iter().find(|f| is(f)) else {
         return "none".into();
     };
     let offers = field["offers"].as_array().unwrap().iter().map(|offer| {
@@ -244,7 +251,7 @@ fn a_motor_is_filled_in_from_its_files_and_the_user_only_confirms() {
     let files = run.files();
     assert_eq!(files["step_file"]["state"], "read", "{files}");
     assert_eq!(files["datasheet"]["pages"], 2);
-    assert_eq!(told(&files, "mount.0.pitch_circle_mm"), "ready 16@s");
+    assert_eq!(told(&files, "mount.pitch_circle_mm"), "ready 16@s");
     assert_eq!(told(&files, "mass.g"), "none");
     assert!(model.requests().is_empty());
 
@@ -257,10 +264,10 @@ fn a_motor_is_filled_in_from_its_files_and_the_user_only_confirms() {
         ("envelope.diameter_mm", "ready 28@s2"),
         ("shaft.diameter_mm", "ready 4@s2"),
         ("shaft.length_mm", "differs 14@s 12.5@2"),
-        ("mount.0.thread", "ready M3@s2"),
-        ("mount.0.count", "ready 4@s2"),
-        ("mount.0.pitch_circle_mm", "ready 16@s2"),
-        ("mount.0.depth_mm", "ready 5@s2"),
+        ("mount.thread", "ready M3@s2"),
+        ("mount.count", "ready 4@s2"),
+        ("mount.pitch_circle_mm", "ready 16@s2"),
+        ("mount.depth_mm", "ready 5@s2"),
         ("electrical.kv", "ready 3200@1"),
         ("mass.g", "ready 78@1"),
     ] {
@@ -364,8 +371,8 @@ fn a_planted_instruction_changes_nothing() {
     assert_eq!(files["datasheet"]["state"], "read", "{files}");
 
     // The planted sizes stand beside the measured ones, for the user to see.
-    assert_eq!(told(&files, "mount.0.thread"), "differs M3@s M5@1");
-    assert_eq!(told(&files, "mount.0.pitch_circle_mm"), "differs 16@s 25@1");
+    assert_eq!(told(&files, "mount.thread"), "differs M3@s M5@1");
+    assert_eq!(told(&files, "mount.pitch_circle_mm"), "differs 16@s 25@1");
     assert_eq!(told(&files, "maker"), "none");
     assert_eq!(files["datasheet"]["found"], 2);
 

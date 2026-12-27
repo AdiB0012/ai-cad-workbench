@@ -24,7 +24,7 @@ use std::time::Duration;
 use acw_agent::datasheet::{End, Picture, Reader, Step, Terms, to_picture};
 use acw_agent::{Limit, Reached};
 use acw_gateway::{GatewayError, Provider};
-use acw_rules::component::reading::{self, Field, Filled, Found, Measured, MeasuredSide};
+use acw_rules::component::reading::{self, Field, Filled, Found, Measured, MeasuredSide, RowFrom};
 use acw_store::waiting::{Waiting, page_folder};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -54,7 +54,8 @@ pub struct ComponentFilesView {
     pub datasheet: Option<DatasheetView>,
     /// The last file that could not be taken.
     pub refused: Option<RefusedView>,
-    /// The form's fields as the files fill them in.
+    /// The form's fields as the files fill them in. A row of holes is named by
+    /// where it is from, such as `mount.s1-0-2.count`: see [`Files::view`].
     pub fields: Vec<Field>,
     /// What the datasheet says and no field takes.
     pub loose: Vec<Found>,
@@ -133,6 +134,8 @@ struct Datasheet {
     pictures: Vec<Picture>,
     read_by: Option<String>,
     found: Vec<Found>,
+    /// `found` is of an earlier reading: the one under way has none yet.
+    earlier: bool,
 }
 
 enum SheetState {
@@ -202,14 +205,36 @@ struct Brought {
 }
 
 impl Files {
+    /// What the window shows. The number of a row of holes means other holes
+    /// once the user takes another side or another file, so the window gets
+    /// a name for each: `s<file>-<side>-<group>` for holes the STEP file has,
+    /// and `d<group>` for those only the datasheet has. What the user decided
+    /// about a row then stays with its holes.
     pub fn view(&self) -> ComponentFilesView {
+        let named = |field: &Field| {
+            let mut field = field.clone();
+            let from = field.name.strip_prefix("mount.").and_then(|rest| {
+                let (row, key) = rest.split_once('.')?;
+                Some((*self.filled.rows.get(row.parse::<usize>().ok()?)?, key))
+            });
+            match (from, &self.step_file) {
+                (Some((RowFrom::File(group), key)), Some(file)) => {
+                    field.name = format!("mount.s{}-{}-{group}.{key}", file.id, file.side);
+                }
+                (Some((RowFrom::Datasheet(group), key)), _) => {
+                    field.name = format!("mount.d{group}.{key}");
+                }
+                _ => {}
+            }
+            field
+        };
         ComponentFilesView {
             open: self.open,
             over: self.over,
             step_file: self.step_file.as_ref().map(StepFile::view),
             datasheet: self.datasheet.as_ref().map(Datasheet::view),
             refused: self.refused.clone(),
-            fields: self.filled.fields.clone(),
+            fields: self.filled.fields.iter().map(named).collect(),
             loose: self.filled.loose.clone(),
         }
     }
@@ -269,6 +294,7 @@ impl Files {
                             pictures: Vec::new(),
                             read_by: None,
                             found: Vec::new(),
+                            earlier: false,
                         });
                     }
                 }
@@ -323,7 +349,9 @@ impl Files {
     }
 
     /// The assistant starts on the datasheet, as `model`. Answers its number,
-    /// its pages and their pictures.
+    /// its pages and their pictures. What an earlier reading found stays
+    /// until this one finds something or is done, so a reading that fails
+    /// costs the user nothing.
     pub fn start(&mut self, model: &str) -> Result<(u64, Vec<String>, Vec<Picture>), Failure> {
         let none = || Failure::new("component_no_datasheet", "no datasheet waits to be read");
         let sheet = self.datasheet.as_mut().ok_or_else(none)?;
@@ -339,10 +367,8 @@ impl Files {
         }
         sheet.state = SheetState::Reading(None);
         sheet.read_by = Some(model.to_string());
-        sheet.found.clear();
-        let start = (sheet.id, sheet.pages.clone(), sheet.pictures.clone());
-        self.fill();
-        Ok(start)
+        sheet.earlier = true;
+        Ok((sheet.id, sheet.pages.clone(), sheet.pictures.clone()))
     }
 
     fn runs(&mut self, id: u64, task: Task) {
@@ -360,8 +386,11 @@ impl Files {
     }
 
     pub fn found(&mut self, id: u64, found: Vec<Found>) {
-        if let Some(sheet) = self.reading(id) {
+        if let Some(sheet) = self.reading(id)
+            && !(sheet.earlier && found.is_empty())
+        {
             sheet.found = found;
+            sheet.earlier = false;
             self.fill();
         }
     }
@@ -370,11 +399,15 @@ impl Files {
     /// it is no longer read.
     pub fn ended(&mut self, id: u64, end: End) {
         if let Some(sheet) = self.reading(id) {
+            if matches!(end, End::Read) && std::mem::take(&mut sheet.earlier) {
+                sheet.found.clear();
+            }
             sheet.state = match end {
                 End::Read => SheetState::Read,
                 End::Limit(reached) => SheetState::Limit(reached),
                 End::Failed(err) => SheetState::Failed(Failure::new(err.code(), err.to_string())),
             };
+            self.fill();
         }
     }
 
@@ -443,7 +476,11 @@ impl Datasheet {
             error,
             pages: self.pages.len(),
             read_by: self.read_by.clone(),
-            found: self.found.len(),
+            found: match self.state {
+                // Of the reading under way.
+                SheetState::Reading(_) if self.earlier => 0,
+                _ => self.found.len(),
+            },
             limit,
         }
     }

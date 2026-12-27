@@ -387,6 +387,142 @@ fn a_claim_needs_words_that_stand_on_its_page_and_hold_its_value() {
 }
 
 #[test]
+fn a_part_of_a_number_is_not_that_number() {
+    let read = |fact, value: &str, unit, page: &str, quote: &str| {
+        let mut sheet = Sheet::new(&[page.into()]);
+        // A picture of the page is no way round it.
+        sheet.shown(1);
+        sheet
+            .check(&claim(fact, value, unit, 1, quote))
+            .map(|found| (found.value, found.also, found.place.from_picture))
+    };
+    let length =
+        |value: &str, page: &str, quote: &str| read(Fact::BodyLength, value, Unit::Mm, page, quote);
+    for (value, page, quote) in [
+        ("8.5", "Length 128.5 mm", "8.5 mm"),
+        ("5", "Length 128.5 mm", "5 mm"),
+        ("5", "Length 128.5 mm", ".5 mm"),
+        ("28", "Length 28.5 mm", "Length 28"),
+        ("128", "Length 128,5 mm", "Length 128,"),
+        ("12", "Length 128.5 mm", "Length 12"),
+        ("35", "Diameter 3,5 mm", "Diameter 3,5 mm"),
+        ("330", "Holes M3 30 mm apart", "Holes M3 30 mm apart"),
+        ("3175", "Shaft 3,175 mm", "Shaft 3,175 mm"),
+        ("28100", "Size 28 100 mm", "Size 28 100 mm"),
+    ] {
+        assert!(length(value, page, quote).is_err(), "{value} in {page}");
+    }
+    for (value, page, quote, wanted) in [
+        // The same words elsewhere are whole.
+        ("8.5", "Box 128.5 mm, shaft 8.5 mm", "8.5 mm", 8.5),
+        ("30", "Holes M3 30 mm apart", "30 mm", 30.0),
+        ("3,175", "Shaft 3,175 mm", "3,175 mm", 3.175),
+        ("3.175", "Shaft 3,175 mm", "3,175 mm", 3.175),
+        ("100", "Size 28 100 mm", "100 mm", 100.0),
+        ("28", "Width 28. Length 30", "Width 28.", 28.0),
+        ("5", "Page 1.\n5 mm deep", "5 mm deep", 5.0),
+    ] {
+        let read = length(value, page, quote);
+        assert_eq!(read, Ok((Value::Number(wanted), None, false)), "{page}");
+    }
+    let name = |value: &str, quote: &str| {
+        read(Fact::Model, value, Unit::None, "MW-2830 motor", quote).is_ok()
+    };
+    assert!(name("MW-2830", "MW-2830 motor"));
+    assert!(!name("MW-28", "MW-2830 motor"));
+    assert!(!name("MW-28", "MW-28"));
+}
+
+#[test]
+fn a_point_that_can_part_thousands_is_left_to_the_unit_or_the_user() {
+    let read = |fact, value: &str, unit, quote: &str| {
+        Sheet::new(&[quote.into()])
+            .check(&claim(fact, value, unit, 1, quote))
+            .map(|found| {
+                let mut all = vec![found.value];
+                all.extend(found.also);
+                all
+            })
+    };
+    let numbers = |all: &[f64]| Ok(all.iter().copied().map(Value::Number).collect::<Vec<_>>());
+    for (fact, value, unit, quote, wanted) in [
+        (
+            Fact::Capacity,
+            "2.200",
+            Unit::MilliAh,
+            "Kapazität 2.200 mAh",
+            &[2200.0][..],
+        ),
+        (
+            Fact::Capacity,
+            "2200",
+            Unit::MilliAh,
+            "Kapazität 2.200 mAh",
+            &[2200.0],
+        ),
+        (
+            Fact::Capacity,
+            "5,000",
+            Unit::MilliAh,
+            "5,000mAh",
+            &[5000.0],
+        ),
+        (Fact::Capacity, "2.200", Unit::Ah, "2.200 Ah", &[2200.0]),
+        (Fact::Capacity, "0.850", Unit::Ah, "0.850 Ah", &[850.0]),
+        (Fact::Current, "1.500", Unit::MilliA, "1.500 mA", &[1.5]),
+        (Fact::Kv, "3.200", Unit::RpmPerV, "3.200 U/min/V", &[3200.0]),
+        (
+            Fact::Weight,
+            "1.250",
+            Unit::G,
+            "Gewicht 1.250 g",
+            &[1.25, 1250.0],
+        ),
+        (
+            Fact::Weight,
+            "1250",
+            Unit::G,
+            "Gewicht 1.250 g",
+            &[1250.0, 1.25],
+        ),
+        (Fact::Weight, "1.250", Unit::Kg, "1.250 kg", &[1250.0]),
+        (Fact::Weight, "0.250", Unit::G, "0.250 g", &[0.25]),
+        (Fact::Weight, "1.234,5", Unit::G, "1.234,5 g", &[1234.5]),
+        (Fact::Weight, "1 250", Unit::G, "Weight 1 250 g", &[1250.0]),
+        (
+            Fact::Weight,
+            "250",
+            Unit::G,
+            "Weight 1 250 g",
+            &[250.0, 1250.0],
+        ),
+        (Fact::Weight, "250", Unit::G, "MW-3 250 g", &[250.0, 3250.0]),
+        (Fact::Weight, "250", Unit::G, "M3 250 g", &[250.0]),
+        (Fact::BodyLength, "1.250", Unit::Mm, "1.250 mm", &[1.25]),
+    ] {
+        assert_eq!(read(fact, value, unit, quote), numbers(wanted), "{quote}");
+    }
+    assert!(read(Fact::Capacity, "2.2", Unit::MilliAh, "2.200 mAh").is_err());
+    // A quote that starts after the first digits hides the choice.
+    let page = Sheet::new(&["Weight 1 250 g".into()]);
+    let cut = page.check(&claim(Fact::Weight, "250", Unit::G, 1, "250 g"));
+    assert!(cut.unwrap_err().contains("within a number"));
+
+    // Both show, and another place settles it.
+    let sheet = Sheet::new(&["Gewicht 1.250 g".into(), "Weight 1250 g".into()]);
+    let one = sheet
+        .check(&claim(Fact::Weight, "1.250", Unit::G, 1, "Gewicht 1.250 g"))
+        .unwrap();
+    let other = sheet
+        .check(&claim(Fact::Weight, "1250", Unit::G, 2, "Weight 1250 g"))
+        .unwrap();
+    let filled = fill(None, std::slice::from_ref(&one));
+    assert_eq!(told(&filled, "mass.g"), "differs 1.25@1 1250@1");
+    let filled = fill(None, &[one, other]);
+    assert_eq!(told(&filled, "mass.g"), "ready 1250@21");
+}
+
+#[test]
 fn a_value_from_a_picture_waits_for_the_user() {
     let mut sheet = Sheet::new(&["Outside dimension".into(), String::new()]);
     let drawn = mm(Fact::EarsLength, "32.50", "32.50");
@@ -614,6 +750,14 @@ fn a_hole_for_two_screws_waits_for_the_datasheet_or_the_user() {
     let filled = fill(Some(&side), &found(&claims()));
     assert_eq!(told(&filled, "mount.0.thread"), "ready M3@s2");
 
+    // A screw that does not fit the hole settles nothing.
+    let sheet = Sheet::new(&["4 x M4".into()]);
+    let wrong = sheet
+        .check(&claim(Fact::HolesThread, "M4", Unit::None, 1, "4 x M4"))
+        .unwrap();
+    let filled = fill(Some(&side), &[wrong]);
+    assert_eq!(told(&filled, "mount.0.thread"), "differs M3@s M2.5@s M4@1");
+
     // No screw goes with it, so the user says which one it takes.
     side.holes[0].d_mm = 3.9;
     let filled = fill(Some(&side), &[]);
@@ -629,6 +773,7 @@ fn seen(facts: &[(Fact, f64)]) -> Vec<Found> {
             fact,
             holes: fact.of_holes().then_some(0),
             value: Value::Number(value),
+            also: None,
             place: Place {
                 page: 1,
                 quote: value.to_string(),

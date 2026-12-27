@@ -29,12 +29,14 @@ class Form {
   form: ComponentForm = start;
   decided: Decided = UNDECIDED;
   fields: readonly FileField[] = [];
+  step = false;
   files(view: ComponentFilesView | null): this {
     this.fields = view?.fields ?? [];
+    this.step = view !== null && view.step_file !== null;
     return this;
   }
   get shown(): ComponentForm {
-    return filled(this.form, start, this.decided, this.fields);
+    return filled(this.form, start, this.decided, this.fields, this.step);
   }
   type(change: (form: ComponentForm) => void): this {
     const next = structuredClone(this.shown);
@@ -67,7 +69,7 @@ describe('a component form with the files of its maker', () => {
     expect([form.maker, form.model, form.category]).toEqual(['Musterwerk', 'MW-2830', 'motor_brushless']);
     expect(form.presence).toMatchObject({ envelope: 'known', shaft: 'known', boss: 'known', mount: 'known', mass: 'known', flange: 'none', bore: 'none' });
     expect(form.holes).toEqual([
-      { ...emptyHoles(), file: 0, thread: 'M3', layout: 'circle', kind: 'threaded', count: '4', pitch_circle_mm: '16', first_deg: '45', depth_mm: '5' },
+      { ...emptyHoles(), file: 's1-0-0', thread: 'M3', layout: 'circle', kind: 'threaded', count: '4', pitch_circle_mm: '16', first_deg: '45', depth_mm: '5' },
     ]);
     // The file has 14 mm and the datasheet 12.5: neither goes in by itself.
     // Nor does the current, which a model read from a picture.
@@ -118,25 +120,70 @@ describe('a component form with the files of its maker', () => {
 
   it('forgets a pick once the files no longer give it, and keeps a typed value', () => {
     const f = new Form().files(views.read).pick('shaft.length_mm', 0);
-    f.type((form) => (form.holes[0]!.depth_mm = '4.5'));
+    f.type((form) => (form.text['boss.height_mm'] = '2.5'));
     f.files(views.back_read);
     // The other side has its shaft at the far end, with the same two lengths.
     expect(f.shown.text['shaft.length_mm']).toBe('14');
     f.files(views.read_alone);
     expect(f.shown.text['shaft.length_mm']).toBe('12.5');
-    expect(f.shown.holes[0]!.depth_mm).toBe('4.5');
+    // The datasheet names no boss, but the user did.
+    expect(f.shown.presence.boss).toBe('known');
+    expect(f.shown.text['boss.height_mm']).toBe('2.5');
+    f.type((form) => (form.presence.boss = 'none')).files(views.read);
+    expect(f.shown.presence.boss).toBe('none');
+  });
+
+  it('keeps what was typed in a row of holes when its file goes, and shows it with the values once they are back', () => {
+    const f = new Form().files(views.read_alone);
+    expect(f.shown.holes).toMatchObject([{ file: 'd0', thread: 'M3', pitch_circle_mm: '16', depth_mm: '5' }]);
+    f.type((form) => (form.holes[0]!.thread = 'M4'));
+    // Nothing is left of the datasheet's own, and the user goes on typing.
+    f.files(null).type((form) => (form.model = 'My motor'));
+    const typed = { ...emptyHoles(), file: 'd0', count: '', thread: 'M4' };
+    expect(f.shown.holes).toEqual([typed]);
+    expect(f.shown.presence.mount).toBe('known');
+    expect(draftOf(f.shown).bad).toContain('mount.0.count');
+    f.files(views.read_alone);
+    expect(f.shown.holes).toMatchObject([{ file: 'd0', thread: 'M4', pitch_circle_mm: '16' }]);
+    // The user's own row until they take it out.
+    f.files(null).type((form) => form.holes.splice(0, 1));
+    expect(f.shown.holes).toEqual([]);
+    expect(f.files(views.read_alone).shown.holes).toEqual([]);
+  });
+
+  it('keeps what was decided about the holes of one side with that side', () => {
+    const f = new Form().files(views.read);
+    f.type((form) => (form.holes[0]!.depth_mm = '4.5')).files(views.back_read);
+    expect(f.shown.holes).toMatchObject([{ file: 's1-1-0', depth_mm: '' }]);
+    f.type((form) => form.holes.splice(0, 1));
+    expect(f.shown.holes).toEqual([]);
+    f.files(views.read);
+    expect(f.shown.holes).toMatchObject([{ file: 's1-0-0', depth_mm: '4.5', pitch_circle_mm: '16' }]);
+    // Without the STEP file it stays beside what the datasheet says.
+    f.files(views.read_alone);
+    expect(f.shown.holes.map(({ file, depth_mm }) => [file, depth_mm])).toEqual([
+      ['d0', '5'],
+      ['s1-0-0', '4.5'],
+    ]);
+  });
+
+  it('takes none of the values the files give', () => {
+    const f = new Form().files(views.read);
+    f.decided = pickedFor(pickedFor(f.decided, 'electrical.current_a', field(f.fields, 'electrical.current_a').offers[0]!), 'electrical.current_a', null);
+    expect(f.waiting).toEqual(['shaft.length_mm']);
+    expect(f.shown.text['electrical.current_a'] ?? '').toBe('');
   });
 
   it('asks which screw a hole is for', () => {
     const two = new Form().files(views.measured);
-    expect(two.waiting).toEqual(['mount.0.thread']);
+    expect(two.waiting).toEqual(['mount.s1-0-0.thread']);
     expect(two.shown.holes[0]!.thread).toBe('');
     expect(draftOf(two.shown).bad).toEqual(['model', 'mount.0.thread']);
-    expect(two.pick('mount.0.thread', 1).shown.holes[0]!.thread).toBe('M2.5');
+    expect(two.pick('mount.s1-0-0.thread', 1).shown.holes[0]!.thread).toBe('M2.5');
     // A hole of no known size: the user knows better.
     const none = new Form().files(views.back);
-    expect(field(none.fields, 'mount.0.thread')).toMatchObject({ state: 'open', offers: [], hole_mm: 3.9 });
-    expect(none.waiting).toEqual(['mount.0.thread']);
+    expect(field(none.fields, 'mount.s1-1-0.thread')).toMatchObject({ state: 'open', offers: [], hole_mm: 3.9 });
+    expect(none.waiting).toEqual(['mount.s1-1-0.thread']);
     expect(none.type((form) => (form.holes[0]!.thread = 'M4')).waiting).toEqual([]);
   });
 
@@ -148,12 +195,12 @@ describe('a component form with the files of its maker', () => {
       })
       .files(views.read);
     // The empty row gives way to the one of the files.
-    expect(f.shown.holes.map((row) => row.file)).toEqual([0]);
+    expect(f.shown.holes.map((row) => row.file)).toEqual(['s1-0-0']);
     f.type((form) => form.holes.push({ ...emptyHoles(), pitch_circle_mm: '22', depth_mm: '4' }));
     f.type((form) => form.holes.splice(0, 1));
-    f.files(views.back_read);
+    f.files(null).files(views.read);
     expect(f.shown.holes).toEqual([{ ...emptyHoles(), pitch_circle_mm: '22', depth_mm: '4' }]);
-    expect(f.waiting).not.toContain('mount.0.count');
+    expect(f.waiting.filter((name) => name.startsWith('mount.'))).toEqual([]);
     expect(originOf(f.shown, 'mount.0.pitch_circle_mm', f.fields)).toBeNull();
   });
 
@@ -168,7 +215,7 @@ describe('a component form with the files of its maker', () => {
 
   it('lets only an optional field stay empty', () => {
     const form = new Form().files(views.read).shown;
-    const can = ['electrical.current_a', 'shaft.length_mm', 'model', 'maker', 'mount.0.first_deg', 'mount.0.thread', 'mount.0.count'];
+    const can = ['electrical.current_a', 'shaft.length_mm', 'model', 'maker', 'mount.s1-0-0.first_deg', 'mount.s1-0-0.thread', 'mount.s1-0-0.count'];
     expect(can.map((name) => mayBeEmpty(form, name))).toEqual([true, false, false, true, true, false, false]);
   });
 });

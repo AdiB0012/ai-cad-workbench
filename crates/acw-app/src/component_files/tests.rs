@@ -225,6 +225,123 @@ fn the_assistant_reads_the_datasheet_once_the_user_says_so() {
     assert_eq!(model.requests().len(), 3);
 }
 
+/// A second reading takes nothing away before it has something better.
+#[test]
+fn a_second_reading_that_fails_keeps_what_the_first_one_found() {
+    let mut files = Files::default();
+    files.open(true);
+    let id = files.take(&[brought(Kind::Pdf)], None)[0];
+    files.opened(id, Ok((vec!["Weight 78 g".into()], Vec::new())));
+    let found = |values: &str| {
+        let sheet = Sheet::new(&["Weight 78 g".into()]);
+        values
+            .split_whitespace()
+            .map(|value| {
+                sheet
+                    .check(&serde_json::from_value(weight(value)).unwrap())
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let told = |files: &Files| {
+        let view = files.view();
+        (view.fields.len(), view.datasheet.unwrap().found)
+    };
+    files.start("a-model").unwrap();
+    files.found(id, found("78"));
+    files.ended(id, End::Read);
+    assert_eq!(told(&files), (1, 1));
+
+    for end in [
+        End::Failed(GatewayError::Network("gone".into())),
+        End::Limit(Reached {
+            limit: Limit::Time,
+            allowed: 1.0,
+            used: 1.0,
+        }),
+    ] {
+        files.start("a-model").unwrap();
+        assert_eq!(told(&files), (1, 0), "none of the new reading yet");
+        files.found(id, Vec::new());
+        files.ended(id, end);
+        assert_eq!(told(&files), (1, 1));
+    }
+    files.start("a-model").unwrap();
+    files.stop();
+    assert_eq!(told(&files), (1, 1));
+
+    // New values take the place of the old ones, and so does finding none.
+    files.start("a-model").unwrap();
+    files.found(id, found("78 78"));
+    assert_eq!(told(&files), (1, 2));
+    files.found(id, Vec::new());
+    assert_eq!(told(&files), (0, 0), "the model took them back");
+    files.ended(id, End::Read);
+    files.start("a-model").unwrap();
+    files.found(id, found("78"));
+    files.ended(id, End::Read);
+    files.start("a-model").unwrap();
+    files.ended(id, End::Read);
+    assert_eq!(told(&files), (0, 0));
+}
+
+/// The same row of the form is other holes on another side or in another
+/// file, so it has another name there.
+#[test]
+fn a_row_of_holes_is_named_by_where_it_is_from() {
+    let rows = |files: &Files| {
+        let mut rows: Vec<String> = files
+            .view()
+            .fields
+            .iter()
+            .filter_map(|f| Some(f.name.strip_prefix("mount.")?.split_once('.')?.0.into()))
+            .collect();
+        rows.dedup();
+        rows.join(" ")
+    };
+    let mut files = Files::default();
+    files.open(true);
+    let sheet = files.take(&[brought(Kind::Pdf)], None)[0];
+    let pages = vec![
+        "4 x M3 on a circle of 16 mm".to_string(),
+        "Rear: 2 x M4 on a circle of 40 mm".to_string(),
+    ];
+    let read = Sheet::new(&pages);
+    files.opened(sheet, Ok((pages, Vec::new())));
+    let circle = |holes: u32, value: &str, quote: &str| {
+        let claim = json!({ "fact": "holes_circle", "holes": holes, "value": value, "unit": "mm",
+                            "page": holes, "quote": quote });
+        read.check(&serde_json::from_value(claim).unwrap()).unwrap()
+    };
+    files.start("a-model").unwrap();
+    files.found(
+        sheet,
+        vec![
+            circle(1, "16", "circle of 16 mm"),
+            circle(2, "40", "circle of 40 mm"),
+        ],
+    );
+    files.ended(sheet, End::Read);
+    assert_eq!(rows(&files), "d0 d1");
+
+    let first = files.take(&[brought(Kind::Step)], None)[0];
+    files.measured(first, Ok(motor()));
+    assert_eq!(rows(&files), format!("s{first}-0-0 d1"));
+    files.choose_side(1);
+    assert_eq!(rows(&files), format!("s{first}-1-0 d1"));
+    let second = files.take(&[brought(Kind::Step)], None)[0];
+    files.measured(second, Ok(motor()));
+    assert_eq!(rows(&files), format!("s{second}-0-0 d1"));
+    // The rules engine counts them itself, for the sources on Save.
+    let filled = files.filled().unwrap();
+    assert!(
+        filled
+            .fields
+            .iter()
+            .any(|f| f.name == "mount.1.pitch_circle_mm")
+    );
+}
+
 #[test]
 fn a_stop_ends_the_reading_and_keeps_what_was_found() {
     let more = json!({ "values": [weight("78")], "done": false });

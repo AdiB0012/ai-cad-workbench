@@ -22,6 +22,8 @@ export class MockComponentFiles {
   /** What becomes of the next readings. */
   reading: MockReading = 'read';
   private now = none(false);
+  /** A reading found the datasheet's values. They stay while it is read again. */
+  private known = false;
 
   view(): ComponentFilesView {
     return structuredClone(this.now);
@@ -29,6 +31,7 @@ export class MockComponentFiles {
 
   open(open: boolean): void {
     this.now = none(open);
+    this.known = false;
   }
 
   over(over: boolean): void {
@@ -47,12 +50,14 @@ export class MockComponentFiles {
     if (this.picks.includes('step_file')) this.now.step_file = structuredClone(views.read.step_file);
     if (this.picks.includes('datasheet')) {
       this.now.datasheet = { ...structuredClone(views.read.datasheet!), state: 'waiting', read_by: null, found: 0 };
+      this.known = false;
     }
     this.fill();
   }
 
   remove(which: 'step_file' | 'datasheet'): void {
     this.now[which] = null;
+    if (which === 'datasheet') this.known = false;
     this.fill();
   }
 
@@ -66,7 +71,6 @@ export class MockComponentFiles {
     if (!this.now.datasheet) return { code: 'component_no_datasheet', detail: 'no datasheet waits to be read' };
     if (model === null) return { code: 'no_model', detail: 'no model is connected' };
     Object.assign(this.now.datasheet, { state: 'reading', read_by: model, found: 0, error: null, limit: null });
-    this.fill();
     return null;
   }
 
@@ -74,19 +78,25 @@ export class MockComponentFiles {
   ends(how: MockReading = this.reading): void {
     const sheet = this.now.datasheet;
     if (sheet?.state !== 'reading' || how === 'waits') return;
-    if (how === 'read') Object.assign(sheet, { state: 'read', found: views.read.datasheet!.found });
+    this.known ||= how === 'read';
+    sheet.found = this.found();
+    if (how === 'read') sheet.state = 'read';
     else if ('code' in how) Object.assign(sheet, { state: 'failed', error: how });
     else Object.assign(sheet, { state: 'limit', limit: how });
     this.fill();
   }
 
   stop(): void {
-    if (this.now.datasheet?.state === 'reading') this.now.datasheet.state = 'stopped';
+    if (this.now.datasheet?.state === 'reading') Object.assign(this.now.datasheet, { state: 'stopped', found: this.found() });
+  }
+
+  private found(): number {
+    return this.known ? views.read.datasheet!.found : 0;
   }
 
   private fill(): void {
-    const { step_file: step, datasheet: sheet } = this.now;
-    const read = (sheet?.found ?? 0) > 0;
+    const { step_file: step } = this.now;
+    const read = this.known;
     const from = step ? (step.side === 0 ? (read ? views.read : views.measured) : read ? views.back_read : views.back) : read ? views.read_alone : null;
     this.now.fields = structuredClone(from?.fields ?? []);
     this.now.loose = structuredClone(from?.loose ?? []);

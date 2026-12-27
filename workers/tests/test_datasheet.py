@@ -80,6 +80,52 @@ def test_signs_nobody_sees_are_left_out() -> None:
     assert all(map(datasheet._seen, "M3Ø±°µΩ舵機-,.²"))
 
 
+@pytest.mark.parametrize("turned", [0, 90, 180, 270])
+def test_text_that_does_not_show_on_the_page_is_left_out(project: Path, turned: int) -> None:
+    """White on white, drawn with no ink, beside the page, under a white
+    patch: a planted line can be hidden in many ways."""
+    planted = "Shaft 99 mm"
+    page = "\n".join([
+        sheets.write((60, 700, 11, "Shaft 14 mm"), (60, 900, 11, planted), (-200, 600, 11, planted)),
+        "q 1 g " + sheets.write((60, 680, 11, planted)) + " Q",
+        "q 0.99 g " + sheets.write((60, 660, 11, planted)) + " Q",
+        "q 3 Tr " + sheets.write((60, 640, 11, planted)) + " Q",
+        sheets.write((60, 620, 11, planted)) + " q 1 g 50 610 200 24 re f Q",
+        "q 0 0 10 10 re W n " + sheets.write((60, 600, 11, planted)) + " Q",
+        # A reader sees these: grey, small, red on blue, and white on a dark bar.
+        "q 0.7 g " + sheets.write((60, 560, 11, "Weight 78 g")) + " Q",
+        sheets.write((60, 540, 4, "Page 1 of 1, i.l.")),
+        "q 0 0 0.9 rg 50 570 200 24 re f 0.4 0 0 rg " \
+        + sheets.write((60, 578, 11, "Current 32 A")) + " Q",
+        "q 0.2 g 50 500 200 24 re f 1 g " + sheets.write((60, 508, 11, "KV 3200")) + " Q"])
+    [read] = pages(project, sheets.pdf(page, rotate=turned))
+    assert "99" not in read and "Shaft" in read
+    for said in ("Shaft 14 mm", "Weight 78 g", "Page 1 of 1, i.l.", "Current 32 A",
+                 "KV 3200"):
+        assert said in read.splitlines()
+
+
+def test_a_number_with_a_hidden_digit_is_left_out_whole(project: Path) -> None:
+    """Neither the number of the file nor what is left of it is on the page."""
+    for hides in ("1 g", "3 Tr"):
+        one = f"BT /F 11 Tf 60 700 Td (Length 12) Tj {hides} (8) Tj 0 g 0 Tr (.5 mm) Tj ET"
+        [page] = pages(project, sheets.pdf(one))
+        assert "8" not in page and "12.5" not in page, hides
+
+
+def test_the_words_a_scanner_puts_behind_its_picture_are_read(project: Path) -> None:
+    """They stand there roughly: the last ones may be past the picture's."""
+    ink = sheets.write((60, 700, 11, "Weight 78 g"))
+
+    def read(wide: int) -> list[str]:
+        # Lines stand in for the letters of the scan.
+        scan = " ".join(f"{60 + 2 * i} 700 1 8 re f" for i in range(wide // 2))
+        return pages(project, sheets.pdf(f"{scan} q 3 Tr {ink} Q"))
+
+    assert read(64) == read(44) == ["Weight 78 g"]
+    assert read(16) == read(0) == [""]
+
+
 def test_a_dimension_on_its_side_stays_one_number(project: Path) -> None:
     side = "q 0 1 -1 0 300 400 cm " + sheets.write((0, 0, 10, "38.5")) + " Q"
     down = "q 0 -1 1 0 340 400 cm " + sheets.write((0, 0, 10, "42.3 mm")) + " Q"

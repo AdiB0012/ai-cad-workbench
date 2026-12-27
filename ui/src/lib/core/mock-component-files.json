@@ -36,7 +36,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.count",
+        "name": "mount.s1-1-0.count",
         "offers": [
           {
             "measured": true,
@@ -47,7 +47,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.diameter_mm",
+        "name": "mount.s1-1-0.diameter_mm",
         "offers": [
           {
             "measured": true,
@@ -58,7 +58,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.first_deg",
+        "name": "mount.s1-1-0.first_deg",
         "offers": [
           {
             "measured": true,
@@ -69,7 +69,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.kind",
+        "name": "mount.s1-1-0.kind",
         "offers": [
           {
             "measured": true,
@@ -80,7 +80,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.layout",
+        "name": "mount.s1-1-0.layout",
         "offers": [
           {
             "measured": true,
@@ -91,7 +91,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.pitch_circle_mm",
+        "name": "mount.s1-1-0.pitch_circle_mm",
         "offers": [
           {
             "measured": true,
@@ -103,7 +103,7 @@
       },
       {
         "hole_mm": 3.9,
-        "name": "mount.0.thread",
+        "name": "mount.s1-1-0.thread",
         "offers": [],
         "state": "open"
       },
@@ -422,7 +422,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.count",
+        "name": "mount.s1-1-0.count",
         "offers": [
           {
             "measured": true,
@@ -444,7 +444,7 @@
         "state": "differs"
       },
       {
-        "name": "mount.0.diameter_mm",
+        "name": "mount.s1-1-0.diameter_mm",
         "offers": [
           {
             "measured": true,
@@ -455,7 +455,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.first_deg",
+        "name": "mount.s1-1-0.first_deg",
         "offers": [
           {
             "measured": true,
@@ -466,7 +466,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.kind",
+        "name": "mount.s1-1-0.kind",
         "offers": [
           {
             "measured": true,
@@ -477,7 +477,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.layout",
+        "name": "mount.s1-1-0.layout",
         "offers": [
           {
             "measured": true,
@@ -488,7 +488,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.pitch_circle_mm",
+        "name": "mount.s1-1-0.pitch_circle_mm",
         "offers": [
           {
             "measured": true,
@@ -510,7 +510,7 @@
         "state": "differs"
       },
       {
-        "name": "mount.0.thread",
+        "name": "mount.s1-1-0.thread",
         "offers": [
           {
             "measured": false,
@@ -744,7 +744,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.count",
+        "name": "mount.s1-0-0.count",
         "offers": [
           {
             "measured": true,
@@ -755,7 +755,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.depth_mm",
+        "name": "mount.s1-0-0.depth_mm",
         "offers": [
           {
             "measured": true,
@@ -766,7 +766,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.first_deg",
+        "name": "mount.s1-0-0.first_deg",
         "offers": [
           {
             "measured": true,
@@ -777,7 +777,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.kind",
+        "name": "mount.s1-0-0.kind",
         "offers": [
           {
             "measured": true,
@@ -788,7 +788,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.layout",
+        "name": "mount.s1-0-0.layout",
         "offers": [
           {
             "measured": true,
@@ -799,7 +799,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.pitch_circle_mm",
+        "name": "mount.s1-0-0.pitch_circle_mm",
         "offers": [
           {
             "measured": true,
@@ -811,7 +811,7 @@
       },
       {
         "hole_mm": 2.5,
-        "name": "mount.0.thread",
+        "name": "mount.s1-0-0.thread",
         "offers": [
           {
             "measured": true,
@@ -1163,7 +1163,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.count",
+        "name": "mount.s1-0-0.count",
         "offers": [
           {
             "measured": true,
@@ -1180,7 +1180,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.depth_mm",
+        "name": "mount.s1-0-0.depth_mm",
         "offers": [
           {
             "measured": true,
@@ -1197,7 +1197,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.first_deg",
+        "name": "mount.s1-0-0.first_deg",
         "offers": [
           {
             "measured": true,
@@ -1208,7 +1208,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.kind",
+        "name": "mount.s1-0-0.kind",
         "offers": [
           {
             "measured": true,
@@ -1219,7 +1219,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.layout",
+        "name": "mount.s1-0-0.layout",
         "offers": [
           {
             "measured": true,
@@ -1230,7 +1230,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.pitch_circle_mm",
+        "name": "mount.s1-0-0.pitch_circle_mm",
         "offers": [
           {
             "measured": true,
@@ -1247,7 +1247,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.thread",
+        "name": "mount.s1-0-0.thread",
         "offers": [
           {
             "measured": true,
@@ -1605,7 +1605,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.count",
+        "name": "mount.d0.count",
         "offers": [
           {
             "measured": false,
@@ -1622,7 +1622,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.depth_mm",
+        "name": "mount.d0.depth_mm",
         "offers": [
           {
             "measured": false,
@@ -1639,7 +1639,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.kind",
+        "name": "mount.d0.kind",
         "offers": [
           {
             "measured": false,
@@ -1650,7 +1650,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.layout",
+        "name": "mount.d0.layout",
         "offers": [
           {
             "measured": false,
@@ -1661,7 +1661,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.pitch_circle_mm",
+        "name": "mount.d0.pitch_circle_mm",
         "offers": [
           {
             "measured": false,
@@ -1678,7 +1678,7 @@
         "state": "ready"
       },
       {
-        "name": "mount.0.thread",
+        "name": "mount.d0.thread",
         "offers": [
           {
             "measured": false,

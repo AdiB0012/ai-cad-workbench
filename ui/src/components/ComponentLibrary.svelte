@@ -50,24 +50,26 @@
    * The open form: what it holds, what it held at first, and the component
    * it changes, or `null` for a new one. `null` while the user reads. `files`
    * is there while the maker's files can fill it in: what the user decided
-   * over them, and where they are from.
+   * over them, and where they are from. `n` numbers the forms.
    */
   interface Open {
+    n: number;
     id: string | null;
     start: Form;
     form: Form;
     files: { decided: Decided; url: string } | null;
   }
   let open = $state.raw<Open | null>(null);
+  let forms = 0;
   const fields = $derived(open?.files ? core.componentFiles.fields : []);
   /** What the form shows: what the files say, under what the user typed and picked. */
-  const form = $derived(open?.files ? filled(open.form, open.start, open.files.decided, fields) : (open?.form ?? null));
+  const form = $derived(open?.files ? filled(open.form, open.start, open.files.decided, fields, core.componentFiles.step_file !== null) : (open?.form ?? null));
   /** The fields the files leave to the user. */
   const waiting = $derived(open?.files && form ? waitingFor(form, open.files.decided, fields) : []);
-  /** The core takes the files of an open form only. */
-  const takesFiles = $derived(open !== null && open.files !== null);
+  /** The form that takes files. The core forgets them with it, also when another new one takes its place. */
+  const takesFiles = $derived(open?.files ? open.n : null);
   $effect(() => {
-    if (!takesFiles) return;
+    if (takesFiles === null) return;
     core.openComponentFiles(true);
     return () => core.openComponentFiles(false);
   });
@@ -120,7 +122,7 @@
 
   /** Opens the form with `form`, to change the component `id` or to add one, from its maker's files if `files` says so. */
   function write(id: string | null, form: Form, files = false): void {
-    open = { id, start: form, form, files: files ? { decided: UNDECIDED, url: '' } : null };
+    open = { n: ++forms, id, start: form, form, files: files ? { decided: UNDECIDED, url: '' } : null };
     refused = null;
     asking = null;
     content?.scrollTo({ top: 0 });
@@ -138,9 +140,7 @@
   /** The user takes `offer` for the field `name`, or leaves the field empty with none. */
   function decide(name: string, offer: FileOffer | null): void {
     if (!open?.files || !form) return;
-    const { decided } = open.files;
-    const next = offer ? pickedFor(decided, name, offer) : { ...decided, typed: [...decided.typed, name] };
-    open = { ...open, form, files: { ...open.files, decided: next } };
+    open = { ...open, form, files: { ...open.files, decided: pickedFor(open.files.decided, name, offer) } };
     // The button is gone: the next field to decide on has the focus, or Save.
     void tick().then(() => showNext() || root?.querySelector<HTMLElement>('[data-action="components.save"]')?.focus());
   }

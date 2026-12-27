@@ -123,10 +123,16 @@ test('what the user typed stays, and the side of the file is theirs to pick', as
   await holes(page).getByRole('textbox', { name: 'Hole to opposite hole' }).fill('19');
   await expect(holes(page).getByRole('group', { name: 'Values for Hole to opposite hole' })).toHaveCount(0);
 
-  // A file that is taken out takes its values along.
+  // A file that is taken out takes its values along. What was typed in its
+  // row of holes stays, beside the row the datasheet has.
+  const circles = holes(page).getByRole('textbox', { name: 'Hole to opposite hole' });
   await button(page, 'Take motor.step out').click();
-  await expect(holes(page).getByRole('textbox', { name: 'Hole to opposite hole' })).toHaveValue('19');
+  await expect(circles).toHaveCount(2);
+  await expect(circles.nth(0)).toHaveValue('16');
+  await expect(circles.nth(1)).toHaveValue('19');
   await button(page, 'Take motor.pdf out').click();
+  await expect(circles).toHaveCount(1);
+  await expect(circles).toHaveValue('19');
   await expect(library(page).getByRole('textbox', { name: 'Maker' })).toHaveValue('');
   await expect(library(page).getByRole('textbox', { name: 'Model' })).toHaveValue('My motor');
   await expect(group(page, 'Body').getByRole('textbox', { name: 'Length', exact: true })).toHaveValue('');
@@ -189,5 +195,28 @@ test('the reading can be stopped, and says why it ended early', async ({ page })
   await expect(card(page)).toContainText('Mock model found 17 values.');
   // Without a STEP file nothing says the body's shape: the form says so too.
   await expect(group(page, 'Shaft')).toContainText('In neither file. Most parts like this have it so.');
+
+  // A second reading that fails takes nothing away.
+  const screw = holes(page).getByRole('combobox', { name: 'Screw' });
+  await screw.selectOption('M4');
+  await button(page, 'Read it again').click();
+  await expect(card(page).getByRole('status')).toHaveText('Mock model is reading. Values so far: 0');
+  await expect(library(page).getByRole('textbox', { name: 'Maker' })).toHaveValue('Musterwerk');
+  await page.evaluate(() => window.__acwMockCore!.endDatasheet({ code: 'model_unreachable', detail: 'connection refused' }));
+  await expect(card(page).getByRole('alert')).toContainText('The model could not be reached.');
+  await expect(library(page).getByRole('textbox', { name: 'Maker' })).toHaveValue('Musterwerk');
+  await expect(screw).toHaveValue('M4');
+  expect(errors).toEqual([]);
+});
+
+test('another new form starts without the files of the one before', async ({ page }) => {
+  const { errors } = await newComponent(page);
+  await button(page, 'Choose files…').click();
+  await expect(group(page, 'Body').getByRole('textbox', { name: 'Diameter' })).toHaveValue('28');
+  await button(page, 'New component').click();
+  await button(page, 'Discard').click();
+  await expect(card(page).getByRole('group', { name: 'motor.step' })).toHaveCount(0);
+  await expect(group(page, 'Body').getByRole('textbox', { name: 'Diameter' })).toHaveValue('');
+  expect(await sent(page, 'component_files_open')).toEqual([{ open: true }, { open: false }, { open: true }]);
   expect(errors).toEqual([]);
 });

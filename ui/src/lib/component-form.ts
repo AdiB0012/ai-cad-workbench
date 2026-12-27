@@ -106,8 +106,8 @@ export const THREADS = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'] as const;
 
 /** One group of mounting holes. Only the fields of its layout and kind count. */
 export interface HolesRow {
-  /** Which holes of the maker's files the row is about; none for a row of the user's own (F-403). */
-  file?: number;
+  /** Which holes of the maker's files the row is about, as the core names them; none for a row of the user's own (F-403). */
+  file?: string;
   /** Empty until the user says which screw a hole of the maker's file is for. */
   thread: string;
   layout: 'circle' | 'grid';

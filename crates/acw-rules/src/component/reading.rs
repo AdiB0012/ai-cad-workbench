@@ -383,6 +383,28 @@ impl Unit {
             _ => None,
         }
     }
+
+    /// Whether the point of a number such as 2.200 or 2,200 parts its
+    /// thousands: English and German write the two the other way round. A
+    /// length of a component is below a metre and is often printed to the
+    /// thousandth, as a shaft of 3.175 mm is. A battery has no 2.2 mAh.
+    fn thousands(self, fact: Fact) -> Thousands {
+        match self {
+            Self::MilliA | Self::MilliAh | Self::RpmPerV => Thousands::Always,
+            Self::None if fact == Fact::Kv => Thousands::Always,
+            Self::G => Thousands::Perhaps,
+            _ => Thousands::Never,
+        }
+    }
+}
+
+/// Whether a point before three digits parts thousands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Thousands {
+    Never,
+    /// Nobody can tell from the number: the user picks.
+    Perhaps,
+    Always,
 }
 
 /// A value the assistant points at in the datasheet.
@@ -410,6 +432,9 @@ pub struct Found {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holes: Option<u32>,
     pub value: Value,
+    /// What the same digits are when their point parts thousands.
+    #[serde(skip)]
+    also: Option<Value>,
     pub place: Place,
     /// Half of the last printed digit, in the unit of the spec.
     #[serde(skip)]
@@ -437,9 +462,7 @@ pub enum Value {
 /// The datasheet as the assistant saw it.
 #[derive(Debug, Clone, Default)]
 pub struct Sheet {
-    /// The text of each page without its spaces and with one form for signs
-    /// that look alike.
-    pages: Vec<String>,
+    pages: Vec<Folded>,
     /// The pages the model has seen as pictures.
     pictures: BTreeSet<u32>,
 }
@@ -447,7 +470,7 @@ pub struct Sheet {
 impl Sheet {
     pub fn new(pages: &[String]) -> Self {
         Self {
-            pages: pages.iter().map(|page| folded(page)).collect(),
+            pages: pages.iter().map(|page| Folded::of(page)).collect(),
             pictures: BTreeSet::new(),
         }
     }
@@ -471,13 +494,23 @@ impl Sheet {
             .ok()
             .and_then(|page| self.pages.get(page.checked_sub(1)?))
             .ok_or_else(|| format!("the datasheet has no page {}", claim.page))?;
-        let from_picture = !page.contains(&folded(&quote));
-        if from_picture && !self.pictures.contains(&claim.page) {
-            return Err(format!(
-                "these words do not stand on page {}: quote the line as it is printed",
-                claim.page
-            ));
-        }
+        let thousands = claim.unit.thousands(claim.fact);
+        let from_picture = match page.holds(&Folded::of(&quote), thousands != Thousands::Never) {
+            Holds::Whole => false,
+            Holds::Cut => {
+                return Err(format!(
+                    "on page {} the quote starts or ends within a number: quote the whole line",
+                    claim.page
+                ));
+            }
+            Holds::Not if self.pictures.contains(&claim.page) => true,
+            Holds::Not => {
+                return Err(format!(
+                    "these words do not stand on page {}: quote the line as it is printed",
+                    claim.page
+                ));
+            }
+        };
         let holes = match claim.holes {
             _ if !claim.fact.of_holes() => None,
             Some(0) => return Err("groups of holes count from 1".into()),
@@ -492,29 +525,44 @@ impl Sheet {
             return Err("this value has no such unit".into());
         };
         let printed = claim.value.trim();
-        let (value, fine) = match claim.fact.kind() {
-            Kind::Name => (Value::Word(name(printed, &quote)?), 0.0),
-            Kind::Category => (Value::Word(category(printed)?.into()), 0.0),
-            Kind::Thread => (Value::Word(thread(printed, &quote)?), 0.0),
+        let word = |word: String| (Value::Word(word), None, 0.0);
+        let (value, also, fine) = match claim.fact.kind() {
+            Kind::Name => word(name(printed, &quote)?),
+            Kind::Category => word(category(printed)?.into()),
+            Kind::Thread => word(thread(printed, &quote)?),
             kind => {
-                let (number, step) = number(printed)
+                let bare: String = printed
+                    .trim_start_matches(['+', '±', '~', '≈'])
+                    .split_whitespace()
+                    .collect();
+                let said = bare
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || is_point(c))
+                    .then(|| Readings(readings(&bare, thousands)))
+                    .filter(|said| !said.0.is_empty())
                     .ok_or("the value is one number as it is printed, such as 12.5")?;
-                if !holds(&quote, number) {
-                    return Err(format!("the quote does not hold the number {printed}"));
-                }
-                if kind == Kind::Count && number.fract() != 0.0 {
+                let (number, also) = said
+                    .within(&numbers(&quote, thousands))
+                    .ok_or_else(|| format!("the quote does not hold the number {printed}"))?;
+                if kind == Kind::Count && number.value.fract() != 0.0 {
                     return Err("a number of holes is whole".into());
                 }
-                if number <= 0.0 {
+                if number.value <= 0.0 {
                     return Err("the value must be above zero".into());
                 }
-                (Value::Number(tidy(number * factor)), step * factor / 2.0)
+                let in_spec = |n: Number| Value::Number(tidy(n.value * factor));
+                (
+                    in_spec(number),
+                    also.map(in_spec),
+                    number.step * factor / 2.0,
+                )
             }
         };
         Ok(Found {
             fact: claim.fact,
             holes,
             value,
+            also,
             place: Place {
                 page: claim.page,
                 quote,
@@ -525,80 +573,283 @@ impl Sheet {
     }
 }
 
-/// `text` for comparing: without spaces, in small letters, and with one form
+/// Text for comparing: without its spaces, in small letters, and with one form
 /// for signs that look alike.
-fn folded(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{ff0d}' => '-',
-            '×' | '✕' | '✖' | '*' => 'x',
-            'ø' | '⌀' | 'φ' | 'ϕ' | 'ф' | '∅' => 'ø',
-            '\u{2018}' | '\u{2019}' | '\u{2032}' => '\'',
-            '\u{201c}' | '\u{201d}' | '\u{2033}' => '"',
-            '，' => ',',
-            '（' => '(',
-            '）' => ')',
-            '：' => ':',
-            '～' | '∼' => '~',
-            _ => c,
-        })
-        .collect()
+#[derive(Debug, Clone, Default)]
+struct Folded {
+    signs: Vec<char>,
+    /// What stands before each of them.
+    gaps: Vec<Gap>,
 }
 
-/// The number `text` is, with the size of its last digit. A comma counts as
-/// the decimal point, unless it parts thousands.
-fn number(text: &str) -> Option<(f64, f64)> {
-    let text = text.trim_start_matches(['+', '±', '~', '≈']).trim();
-    if !text.starts_with(|c: char| c.is_ascii_digit()) {
-        return None;
-    }
-    let text: String = text
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '\u{a0}'))
-        .collect();
-    let plain = match text.split_once(',') {
-        Some((whole, rest))
-            if whole.len() <= 3
-                && whole != "0"
-                && rest
-                    .split('.')
-                    .next()?
-                    .split(',')
-                    .all(|part| part.len() == 3) =>
-        {
-            text.replace(',', "")
+/// What stands between two signs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    Nothing,
+    Space,
+    /// Several spaces or another line, as between the columns of a table.
+    Wide,
+}
+
+/// Whether some words stand in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Whole,
+    /// Only with a part of a number at their start or end: `8.5` in `128.5`.
+    Cut,
+    Not,
+}
+
+impl Folded {
+    fn of(text: &str) -> Self {
+        let mut folded = Self::default();
+        let mut gap = Gap::Wide;
+        for c in text.chars() {
+            if c.is_whitespace() {
+                gap = match gap {
+                    Gap::Nothing if !matches!(c, '\n' | '\r') => Gap::Space,
+                    _ => Gap::Wide,
+                };
+                continue;
+            }
+            for small in c.to_lowercase() {
+                folded.signs.push(alike(small));
+                folded.gaps.push(std::mem::replace(&mut gap, Gap::Nothing));
+            }
         }
-        _ => text.replace(',', "."),
-    };
-    let value: f64 = plain
-        .chars()
-        .all(|c| c.is_ascii_digit() || c == '.')
-        .then(|| plain.parse().ok())??;
-    let decimals = plain.split_once('.').map_or(0, |(_, d)| d.len());
-    Some((value, 10f64.powi(-i32::try_from(decimals).ok()?)))
+        folded
+    }
+
+    /// Whether `words` stand here. `grouped`: a space can part thousands.
+    fn holds(&self, words: &Self, grouped: bool) -> Holds {
+        let long = words.signs.len();
+        if long == 0 {
+            return Holds::Not;
+        }
+        let mut holds = Holds::Not;
+        for (at, here) in self.signs.windows(long).enumerate() {
+            if here != words.signs {
+                continue;
+            }
+            if !self.in_number(at, grouped) && !self.in_number(at + long, grouped) {
+                return Holds::Whole;
+            }
+            holds = Holds::Cut;
+        }
+        holds
+    }
+
+    /// Whether a number goes on from the sign before `at` to the one there.
+    fn in_number(&self, at: usize, grouped: bool) -> bool {
+        let (Some(before), Some(&here)) = (at.checked_sub(1), self.signs.get(at)) else {
+            return false;
+        };
+        let digit = |i: usize| self.signs.get(i).is_some_and(char::is_ascii_digit);
+        let glued = |i: usize| self.gaps.get(i) == Some(&Gap::Nothing);
+        match self.gaps[at] {
+            Gap::Nothing if digit(before) => {
+                digit(at) || (is_point(here) && glued(at + 1) && digit(at + 1))
+            }
+            Gap::Nothing => {
+                is_point(self.signs[before])
+                    && digit(at)
+                    && glued(before)
+                    && before.checked_sub(1).is_some_and(digit)
+            }
+            // `1 250`: up to three digits, and three more.
+            Gap::Space if grouped => {
+                let first = (0..at).rev().take_while(|&i| digit(i));
+                let mut first: Vec<usize> = first.collect();
+                if let Some(start) = first.iter().position(|&i| !glued(i)) {
+                    first.truncate(start + 1);
+                }
+                let alone = first.last().is_some_and(|&i| {
+                    !glued(i)
+                        || !(self.signs[i - 1].is_alphanumeric() || is_point(self.signs[i - 1]))
+                });
+                alone
+                    && first.len() <= 3
+                    && (at..at + 3).all(digit)
+                    && (at + 1..at + 3).all(glued)
+                    && !(glued(at + 3) && digit(at + 3))
+            }
+            _ => false,
+        }
+    }
+
+    /// The size of the thread that is named at `at`, as in `M3`.
+    fn thread_at(&self, at: usize) -> Option<f64> {
+        let glued = |i: usize| self.gaps.get(i) == Some(&Gap::Nothing);
+        // An `m` within a word or a unit names none, but `4xM3` does.
+        let within = at > 0
+            && glued(at)
+            && self.signs[at - 1] != 'x'
+            && self.signs[at - 1].is_ascii_alphabetic();
+        if self.signs.get(at) != Some(&'m') || within {
+            return None;
+        }
+        let digits: String = (at + 1..self.signs.len())
+            .take_while(|&i| i == at + 1 || glued(i))
+            .map(|i| self.signs[i])
+            .take_while(|&c| c.is_ascii_digit() || is_point(c))
+            .collect();
+        digits
+            .trim_end_matches(is_point)
+            .replace(',', ".")
+            .parse()
+            .ok()
+    }
 }
 
-/// Whether one of the numbers in `quote` is `value`, however it writes its
-/// thousands and its decimal point.
-fn holds(quote: &str, value: f64) -> bool {
-    let same = |n: f64| (n - value).abs() <= 1e-9 * value.abs().max(1.0);
-    let joined: String = quote.chars().filter(|c| !c.is_whitespace()).collect();
-    [quote, joined.as_str()].iter().any(|text| {
-        numbers(text).any(|token| {
-            [token.replace(',', ""), token.replace(',', ".")]
+const fn is_point(c: char) -> bool {
+    matches!(c, '.' | ',')
+}
+
+/// One form for signs that look alike.
+const fn alike(c: char) -> char {
+    match c {
+        '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{ff0d}' => '-',
+        '×' | '✕' | '✖' | '*' => 'x',
+        'ø' | '⌀' | 'φ' | 'ϕ' | 'ф' | '∅' => 'ø',
+        '\u{2018}' | '\u{2019}' | '\u{2032}' => '\'',
+        '\u{201c}' | '\u{201d}' | '\u{2033}' => '"',
+        '，' => ',',
+        '（' => '(',
+        '）' => ')',
+        '：' => ':',
+        '～' | '∼' => '~',
+        _ => c,
+    }
+}
+
+/// A number, with the size of its last digit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Number {
+    value: f64,
+    step: f64,
+}
+
+/// What a printed number can be: one number, or two when nobody can tell
+/// whether its point parts thousands.
+#[derive(Debug, Clone, PartialEq)]
+struct Readings(Vec<Number>);
+
+impl Readings {
+    /// What the first of `printed` is that can be this number: the reading
+    /// both have, and the other one if there is one.
+    fn within(&self, printed: &[Self]) -> Option<(Number, Option<Number>)> {
+        let same =
+            |a: &Number, b: &Number| (a.value - b.value).abs() <= 1e-9 * a.value.abs().max(1.0);
+        printed.iter().find_map(|Self(readings)| {
+            let one = *readings
                 .iter()
-                .any(|read| read.parse().is_ok_and(same))
+                .find(|one| self.0.iter().any(|own| same(own, one)))?;
+            Some((
+                one,
+                readings.iter().copied().find(|other| !same(other, &one)),
+            ))
         })
-    })
+    }
 }
 
-/// The runs of digits in `text`, with the points and commas inside them.
-fn numbers(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',')))
-        .map(|token| token.trim_matches(['.', ',']))
-        .filter(|token| !token.is_empty())
+/// The numbers in `text`, each with what it can be.
+fn numbers(text: &str, thousands: Thousands) -> Vec<Readings> {
+    // Each run of digits with the points in it, and where it ends.
+    let mut runs: Vec<(usize, &str)> = Vec::new();
+    for (at, _) in text.char_indices() {
+        let run = &text[at..];
+        let long = run
+            .find(|c: char| !(c.is_ascii_digit() || is_point(c)))
+            .unwrap_or(run.len());
+        let goes_on = text[..at].ends_with(|c: char| c.is_ascii_digit() || is_point(c));
+        if long > 0 && !goes_on {
+            let start = run[..long].len() - run[..long].trim_start_matches(is_point).len();
+            let token = run[..long].trim_matches(is_point);
+            if !token.is_empty() {
+                runs.push((at + start, token));
+            }
+        }
+    }
+    let digits = |token: &str| token.bytes().all(|b| b.is_ascii_digit());
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < runs.len() {
+        let (at, token) = runs[i];
+        // `1 250`, unless it is a length: that is two numbers.
+        let mut end = at + token.len();
+        let mut whole = token.to_string();
+        let mut long = 1;
+        let of_word = text[..at].ends_with(char::is_alphanumeric);
+        if thousands != Thousands::Never && token.len() <= 3 && digits(token) && !of_word {
+            while let Some(&(next, more)) = runs.get(i + long) {
+                let gap = &text[end..next];
+                if more.len() != 3 || !digits(more) || !matches!(gap, " " | "\u{a0}" | "\u{202f}") {
+                    break;
+                }
+                whole.push_str(more);
+                end = next + 3;
+                long += 1;
+            }
+        }
+        if long > 1 {
+            let whole = readings(&whole, thousands);
+            for &(_, part) in &runs[i..i + long] {
+                let mut part = readings(part, thousands);
+                part.extend(&whole);
+                found.push(Readings(part));
+            }
+            // Whoever points at the whole number means no part of it.
+            found.insert(found.len() - long, Readings(whole));
+        } else {
+            found.push(Readings(readings(token, thousands)));
+        }
+        i += long;
+    }
+    found.retain(|Readings(readings)| !readings.is_empty());
+    found
+}
+
+/// What a run of digits and points can be. With two kinds of points the last
+/// one is the decimal point, and one that stands there twice parts thousands.
+fn readings(token: &str, thousands: Thousands) -> Vec<Number> {
+    let as_number = |whole: &str, decimals: &str| -> Option<Number> {
+        Some(Number {
+            value: format!("{whole}.{decimals}0").parse().ok()?,
+            step: 10f64.powi(-i32::try_from(decimals.len()).ok()?),
+        })
+    };
+    // The digits of `text` without the points that part its thousands.
+    let grouped = |text: &str| -> Option<String> {
+        let mut groups = text.split(is_point);
+        let first = groups.next()?;
+        let fits = (1..=3).contains(&first.len()) && !first.starts_with('0');
+        let rest: Vec<&str> = groups.collect();
+        (fits && rest.iter().all(|group| group.len() == 3))
+            .then(|| format!("{first}{}", rest.concat()))
+    };
+    let points: Vec<char> = token.chars().filter(|&c| is_point(c)).collect();
+    let Some((&last, others)) = points.split_last() else {
+        return as_number(token, "").into_iter().collect();
+    };
+    let Some((whole, decimals)) = token.rsplit_once(last) else {
+        return Vec::new();
+    };
+    let found = if others.is_empty() {
+        let decimal = as_number(whole, decimals);
+        let parted = grouped(token).and_then(|digits| as_number(&digits, ""));
+        match thousands {
+            Thousands::Always => vec![parted.or(decimal)],
+            Thousands::Perhaps => vec![decimal, parted],
+            Thousands::Never => vec![decimal],
+        }
+    } else if others.contains(&last) {
+        let one_kind = others.iter().all(|&c| c == last);
+        let digits = grouped(token).filter(|_| one_kind);
+        vec![digits.and_then(|digits| as_number(&digits, ""))]
+    } else {
+        vec![grouped(whole).and_then(|digits| as_number(&digits, decimals))]
+    };
+    found.into_iter().flatten().collect()
 }
 
 /// `value` without what a double loses in a change of units.
@@ -619,7 +870,7 @@ fn name(text: &str, quote: &str) -> Result<String, String> {
     if name.chars().any(char::is_control) || !name.chars().any(char::is_alphanumeric) {
         return Err("a name is letters and digits".into());
     }
-    if !folded(quote).contains(&folded(&name)) {
+    if Folded::of(quote).holds(&Folded::of(&name), false) != Holds::Whole {
         return Err("the quote does not hold this name".into());
     }
     Ok(name)
@@ -669,21 +920,11 @@ fn threads() -> Vec<(String, Thread)> {
 /// The thread `text` names, as `M3` or `M3x0.5`, when the quote names it.
 fn thread(text: &str, quote: &str) -> Result<String, String> {
     let known = threads();
-    let size = |text: &str| -> Option<f64> {
-        let digits = text.strip_prefix('m')?;
-        numbers(digits)
-            .next()
-            .filter(|token| digits.starts_with(token))?
-            .replace(',', ".")
-            .parse()
-            .ok()
-    };
-    let wanted = size(&folded(text)).ok_or("a thread is named as M3 is")?;
-    let quote = folded(quote);
-    let named = quote
-        .match_indices('m')
-        .filter_map(|(at, _)| size(&quote[at..]))
-        .any(|d| d == wanted);
+    let wanted = Folded::of(text)
+        .thread_at(0)
+        .ok_or("a thread is named as M3 is")?;
+    let quote = Folded::of(quote);
+    let named = (0..quote.signs.len()).any(|at| quote.thread_at(at) == Some(wanted));
     if !named {
         return Err("the quote does not name this thread".into());
     }
@@ -705,9 +946,21 @@ pub struct Filled {
     /// By the name the form has for each: `envelope.diameter_mm`, or
     /// `mount.0.thread` for the first group of holes.
     pub fields: Vec<Field>,
+    /// Where each row of holes is from.
+    #[serde(skip)]
+    pub rows: Vec<RowFrom>,
     /// What the datasheet says and no field took, such as the width of a
     /// round body.
     pub loose: Vec<Found>,
+}
+
+/// Where a row of mounting holes is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowFrom {
+    /// This group of holes of the STEP file's side, from 0.
+    File(usize),
+    /// Only the datasheet has it: its group of this number, from 0.
+    Datasheet(u32),
 }
 
 /// One field of the form.
@@ -752,6 +1005,7 @@ pub struct Offer {
 #[derive(Default)]
 struct Slots<'f> {
     fields: BTreeMap<String, Slot<'f>>,
+    rows: Vec<RowFrom>,
     loose: Vec<Found>,
 }
 
@@ -813,6 +1067,7 @@ pub fn fill(side: Option<&MeasuredSide>, found: &[Found]) -> Filled {
             .into_iter()
             .map(|(name, slot)| slot.settled(name))
             .collect(),
+        rows: slots.rows,
         loose: slots.loose,
     }
 }
@@ -1006,7 +1261,7 @@ fn holes<'f>(slots: &mut Slots<'f>, side: Option<&MeasuredSide>, found: &'f [Fou
         let group = groups.entry(one.holes.unwrap_or(0)).or_default();
         group.found.push(one);
     }
-    let mut groups: Vec<Group<'f>> = groups.into_values().collect();
+    let (numbers, mut groups): (Vec<u32>, Vec<Group<'f>>) = groups.into_iter().unzip();
     let rows = side.map_or(&[][..], |side| &side.holes);
     let rows = &rows[..rows.len().min(MAX_GROUPS)];
 
@@ -1037,15 +1292,15 @@ fn holes<'f>(slots: &mut Slots<'f>, side: Option<&MeasuredSide>, found: &'f [Fou
         };
         let group = group.map(|g| &groups[g]);
         measured_row(slots, r, row, ears, group);
+        slots.rows.push(RowFrom::File(r));
     }
-    let mut row = rows.len();
     for (g, group) in groups.drain(..).enumerate() {
         if of_all || row_of[g].is_some() {
             continue;
         }
-        if row < MAX_GROUPS {
-            read_row(slots, row, &group, is_servo(found));
-            row += 1;
+        if slots.rows.len() < MAX_GROUPS {
+            read_row(slots, slots.rows.len(), &group, is_servo(found));
+            slots.rows.push(RowFrom::Datasheet(numbers[g]));
         } else {
             slots.loose.extend(group.found.into_iter().cloned());
         }
@@ -1237,22 +1492,37 @@ impl Slot<'_> {
                 places: Vec::new(),
             })
             .collect();
-        for one in &self.found {
-            let at = offers.iter().position(|o| agrees(o, one));
-            let at = at.unwrap_or_else(|| {
-                offers.push(Offer {
-                    value: one.value.clone(),
-                    measured: false,
-                    places: Vec::new(),
-                });
-                offers.len() - 1
-            });
-            if !offers[at].places.contains(&one.place) {
-                offers[at].places.push(one.place.clone());
+        // What can be read in two ways comes last: another place may settle it.
+        let (mut sure, unsure): (Vec<&Found>, Vec<&Found>) =
+            self.found.iter().partition(|f| f.also.is_none());
+        sure.extend(unsure);
+        for one in sure {
+            let known = [Some(&one.value), one.also.as_ref()]
+                .into_iter()
+                .flatten()
+                .find_map(|value| offers.iter().position(|o| agrees(o, value, one.fine)));
+            let at = match known {
+                Some(at) => at..at + 1,
+                None => {
+                    let first = offers.len();
+                    let read = std::iter::once(&one.value).chain(&one.also);
+                    offers.extend(read.map(|value| Offer {
+                        value: value.clone(),
+                        measured: false,
+                        places: Vec::new(),
+                    }));
+                    first..offers.len()
+                }
+            };
+            for offer in &mut offers[at] {
+                if !offer.places.contains(&one.place) {
+                    offer.places.push(one.place.clone());
+                }
             }
         }
-        // Of the screws a hole could be for, the datasheet names one.
-        if self.measured.len() > 1 && offers.iter().any(|o| !o.places.is_empty()) {
+        // Of the screws a hole could be for, the datasheet names one. One
+        // that does not fit the hole settles nothing.
+        if self.measured.len() > 1 && offers.iter().any(|o| o.measured && !o.places.is_empty()) {
             offers.retain(|o| !o.places.is_empty());
         }
         let state = match offers.as_slice() {
@@ -1282,13 +1552,13 @@ impl Slot<'_> {
     }
 }
 
-/// Whether the datasheet's value is the one of `offer`, as far as it was
-/// printed.
-fn agrees(offer: &Offer, found: &Found) -> bool {
-    match (&offer.value, &found.value) {
+/// Whether `value` is the one of `offer`. The datasheet's is off a measured one
+/// by up to `fine`, half of its last printed digit.
+fn agrees(offer: &Offer, value: &Value, fine: f64) -> bool {
+    match (&offer.value, value) {
         (Value::Number(a), Value::Number(b)) => {
             let fine = if offer.measured {
-                found.fine.min(SAME_MM)
+                fine.min(SAME_MM)
             } else {
                 0.0
             };

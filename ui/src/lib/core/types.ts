@@ -2286,7 +2286,7 @@ export interface FileOffer {
  * file says it.
  */
 export interface FileField {
-  /** As the form names it, such as `shaft.length_mm` or `mount.0.thread`. */
+  /** As the form names it, such as `shaft.length_mm`. A row of holes is named by where it is from, such as `mount.s1-0-2.thread`. */
   name: string;
   state: 'ready' | 'differs' | 'check' | 'open';
   offers: FileOffer[];
