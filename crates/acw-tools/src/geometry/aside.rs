@@ -23,6 +23,7 @@ use super::collisions::PairsQuestion;
 use super::orientation::{self, ways_key};
 use crate::error::{ErrorCode, ToolError};
 use crate::resolution::worker_field;
+use crate::test_piece::Asked;
 
 /// Asks the geometry worker beside the model: on another worker than the
 /// one that rebuilds, so neither waits for the other.
@@ -85,6 +86,8 @@ enum About {
     SlicerFile(String),
     /// The same for the build plate with this number (F-511).
     PlateFile { plate: u32, key: String },
+    /// The same for a test piece (F-513).
+    TestPieceFile { asked: Asked, key: String },
 }
 
 impl Question {
@@ -184,7 +187,19 @@ impl Question {
         }
     }
 
-    /// The part it is about; for a plate, what its file is named after.
+    /// The file of the test piece `asked` for, as [`Question::plate_file`].
+    pub(super) fn test_piece_file(asked: Asked, call: Value, key: &str) -> Self {
+        Self {
+            part: format!("test-{}", asked.side.part),
+            about: About::TestPieceFile {
+                asked,
+                key: key.to_string(),
+            },
+            call,
+        }
+    }
+
+    /// The part it is about; for a plate or a test piece, what its file is named after.
     pub fn part(&self) -> &str {
         &self.part
     }
@@ -196,7 +211,7 @@ impl Question {
             About::Collisions(_) => Method::Collide,
             About::Apart(_) => Method::Apart,
             About::SlicerFile(_) => Method::Export,
-            About::PlateFile { .. } => Method::ExportPlate,
+            About::PlateFile { .. } | About::TestPieceFile { .. } => Method::ExportPlate,
         }
     }
 
@@ -232,6 +247,11 @@ impl Gate {
                 .plate_to_slice(state, *plate)
                 .is_some_and(|now| now.plate.key == *key && now.plate.file.is_none());
         }
+        if let About::TestPieceFile { asked, key } = &question.about {
+            return self
+                .test_piece_to_slice(state, asked)
+                .is_some_and(|(now, _)| now.key == *key && now.file.is_none());
+        }
         let part = question.part.as_str();
         let (Ok(request), Ok(limits)) = (self.wanted(state, part), Self::limits_now(state, part))
         else {
@@ -266,7 +286,8 @@ impl Gate {
             About::Collisions(_)
             | About::Apart(_)
             | About::SlicerFile(_)
-            | About::PlateFile { .. } => false,
+            | About::PlateFile { .. }
+            | About::TestPieceFile { .. } => false,
         }
     }
 
@@ -283,7 +304,7 @@ impl Gate {
         if let About::Apart(asks) = &question.about {
             return self.apart_answered(asks, answer);
         }
-        if let About::PlateFile { key, .. } = &question.about {
+        if let About::PlateFile { key, .. } | About::TestPieceFile { key, .. } = &question.about {
             return self.file_answered(key, answer, |err| err);
         }
         let part = question.part.as_str();
@@ -332,7 +353,10 @@ impl Gate {
                 failed.map_or(Ok(()), Err)
             }
             About::SlicerFile(key) => self.file_answered(key, answer, |err| err.in_part(part)),
-            About::Collisions(_) | About::Apart(_) | About::PlateFile { .. } => Ok(()),
+            About::Collisions(_)
+            | About::Apart(_)
+            | About::PlateFile { .. }
+            | About::TestPieceFile { .. } => Ok(()),
         }
     }
 

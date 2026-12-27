@@ -505,6 +505,7 @@ fn printed_plate(log: &mut Log) -> Transactions {
         drawn_mm: std::collections::BTreeMap::new(),
         fit: None,
         outdated_by: None,
+        test_piece: false,
     };
     let change = ChangeSet::default().add_print(1, record);
     tx.edit(Source::Hand, "Mark plate as printed", change, 1, log)
@@ -594,6 +595,7 @@ fn a_build_names_the_cause_and_an_unknown_one_stays_unknown() {
     let older = PrintRecord {
         version: "0".repeat(64),
         outdated_by: None,
+        test_piece: false,
         ..record
     };
     let change = ChangeSet::default().add_print(2, older);

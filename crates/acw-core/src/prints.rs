@@ -29,6 +29,12 @@
 //! A hole that was corrected since is drawn at another size, so the same
 //! report never corrects it twice.
 //!
+//! A **test piece** is a small block cut out of the part round one hole,
+//! seat or joint, printed before the whole part (F-513). Its record speaks
+//! for the features it holds the sizes of and for nothing else: it makes no
+//! part printed, and it has no version that could be outdated, since only
+//! the size of what it shows counts.
+//!
 //! Records live in [`ProjectState`] and change through [`ChangeSet`]s like
 //! every other item, so recording a print is journaled and one undo step.
 //! The project folder keeps them in `prints.jsonl`.
@@ -170,6 +176,10 @@ pub struct PrintRecord {
     /// app, or the record is older than this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outdated_by: Option<String>,
+    /// It is a print of a test piece and not of the part: a block round the
+    /// holes, seats and joints that [`PrintRecord::drawn_mm`] names (F-513).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test_piece: bool,
 }
 
 impl PrintRecord {
@@ -182,17 +192,24 @@ impl PrintRecord {
 
     /// Whether the record no longer matches its part: the part's version
     /// is another, or the part is gone (`current` is `None`). Derived each
-    /// time, never stored (AD-14).
+    /// time, never stored (AD-14). It says nothing of a test piece, which is
+    /// of one hole or joint: [`PrintRecord::shows`] does.
     pub fn is_outdated(&self, current: Option<&str>) -> bool {
         current != Some(self.version.as_str())
     }
 
+    /// Whether it is a print of the whole part that came out, in `version`.
+    pub fn is_of(&self, version: &str) -> bool {
+        self.result == PrintResult::Ok && !self.test_piece && self.version == version
+    }
+
     /// Whether the print shows how `point` fits as the part is drawn now,
     /// in version `current`: it came out, and it is a print of that version
-    /// or has the feature at the same size.
+    /// or has the feature at the same size. A test piece holds only what it
+    /// names.
     pub fn shows(&self, point: &FitPoint, current: &str) -> bool {
         self.result == PrintResult::Ok
-            && (self.version == current
+            && (self.is_of(current)
                 || self
                     .drawn_mm
                     .get(&point.feature)
@@ -235,6 +252,9 @@ impl PrintRecord {
         }
         if !self.drawn_mm.values().all(|mm| above_zero(*mm)) {
             return Some("it holds a drawn size that is not above zero");
+        }
+        if self.test_piece && self.drawn_mm.is_empty() {
+            return Some("it is a test piece of nothing");
         }
         let Some(fit) = &self.fit else {
             return None;
@@ -280,7 +300,8 @@ pub fn next_id(state: &ProjectState) -> u64 {
 
 /// The print that makes `part` printed at `version`: its newest record of
 /// that version that came out [`PrintResult::Ok`]. `None` when there is
-/// none, so the part is not printed in this version (F-900).
+/// none, so the part is not printed in this version (F-900). A test piece is
+/// not the part.
 pub fn printed<'a>(
     state: &'a ProjectState,
     part: &str,
@@ -288,7 +309,7 @@ pub fn printed<'a>(
 ) -> Option<(u64, &'a PrintRecord)> {
     state
         .prints_of(part)
-        .filter(|(_, record)| record.result == PrintResult::Ok && record.version == version)
+        .filter(|(_, record)| record.is_of(version))
         .last()
 }
 
@@ -296,12 +317,13 @@ pub fn printed<'a>(
 /// (F-905): a record whose part had its version before the edit, and has
 /// another one or none after it, keeps the label. Later edits leave the
 /// first one's label alone. A record whose part is back at its version
-/// keeps none. Empty when the edit does neither.
+/// keeps none, and a test piece never has one: nobody prints it again for
+/// the car. Empty when the edit does neither.
 pub fn causes(before: &ProjectState, after: &ProjectState, label: &str) -> ChangeSet {
     let mut change = ChangeSet::default();
     let mut was = Versions::of(before);
     let mut now = Versions::of(after);
-    for (id, record) in after.prints() {
+    for (id, record) in after.prints().filter(|(_, record)| !record.test_piece) {
         let outdated_by = if !record.is_outdated(now.version(&record.part)) {
             None
         } else if record.outdated_by.is_none() && !record.is_outdated(was.version(&record.part)) {
@@ -398,9 +420,10 @@ pub fn told<'a>(
 /// Whether `record` confirms the fit of the part whose sized fits are
 /// `points` (F-900, F-904): the user reported every one of them, and
 /// everything reported fits. `points` are those of the version the record
-/// names.
+/// names. A test piece confirms no part.
 pub fn fit_confirmed(record: &PrintRecord, points: &[FitPoint]) -> bool {
     record.result == PrintResult::Ok
+        && !record.test_piece
         && record
             .fit
             .as_ref()
@@ -427,6 +450,7 @@ mod tests {
             drawn_mm: BTreeMap::new(),
             fit: None,
             outdated_by: None,
+            test_piece: false,
         }
     }
 
@@ -671,6 +695,47 @@ mod tests {
         assert!(!old.shows(&inserts, &"b".repeat(VERSION_LEN)));
         let failed = record("lid", 'a', PrintResult::Failed);
         assert!(!failed.shows(&inserts, &"a".repeat(VERSION_LEN)));
+    }
+
+    /// F-513: a test piece of a seat speaks for the seat at its size and for
+    /// nothing else, and makes no part printed or confirmed.
+    #[test]
+    fn a_test_piece_speaks_for_its_own_hole_alone() {
+        let a = "a".repeat(VERSION_LEN);
+        let points = [point("inserts", true), point("seat", true)];
+        let mut piece = printed_on("p1s", 'a', Verdict::TooTight);
+        piece.test_piece = true;
+        assert_eq!(piece.problem(), None);
+        assert!(piece.shows(&points[0], &a));
+        // Not even of the version it was cut from.
+        assert!(!piece.shows(&points[1], &a));
+        assert!(!piece.is_of(&a));
+        let mut fits = piece.clone();
+        fits.fit.as_mut().unwrap().features[0].fit = Verdict::Fits;
+        assert!(!fit_confirmed(&fits, &points[..1]));
+
+        let mut state = ProjectState::new();
+        let change = ChangeSet::default()
+            .add_print(1, printed_on("p1s", 'b', Verdict::Fits))
+            .add_print(2, piece.clone());
+        state.apply(&change).unwrap();
+        assert_eq!(printed(&state, "lid", &a), None);
+        // What it shows is newer than what the older print of the part says.
+        let c = "c".repeat(VERSION_LEN);
+        let told = told(&state, "lid", &c, &points, "p1s", "pla");
+        assert_eq!(told.len(), 1);
+        assert_eq!((told[0].record, told[0].fit.fit), (2, Verdict::TooTight));
+        // An edit of the part leaves its record alone.
+        assert!(causes(&state, &state, "Set wall to 3 mm").is_empty());
+
+        let text = serde_json::to_string(&piece).unwrap();
+        assert!(text.contains(r#""test_piece":true"#), "{text}");
+        assert_eq!(serde_json::from_str::<PrintRecord>(&text).unwrap(), piece);
+        let whole = serde_json::to_string(&record("lid", 'a', PrintResult::Ok)).unwrap();
+        assert!(!whole.contains("test_piece"), "{whole}");
+        piece.fit = None;
+        piece.drawn_mm.clear();
+        assert_eq!(piece.problem(), Some("it is a test piece of nothing"));
     }
 
     #[test]

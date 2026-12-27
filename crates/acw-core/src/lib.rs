@@ -39,6 +39,8 @@
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
 //!   version (F-903).
+//! - [`test_piece`]: which holes, seats and joints a test piece tries, and
+//!   what goes into them (F-513).
 //! - [`lifecycle`]: each part's lifecycle status, derived from its version,
 //!   its checks and its prints (F-900).
 //! - [`project_plan`]: the plan of a whole build, where its entries stand
@@ -74,6 +76,7 @@ pub mod shopping;
 pub mod skeleton;
 pub mod standard;
 pub mod state;
+pub mod test_piece;
 pub mod transaction;
 pub mod units;
 pub mod why;

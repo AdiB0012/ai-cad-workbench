@@ -146,6 +146,7 @@ impl Executor for CoreExecutor {
             // The user's word that a part was printed (F-903).
             Call::RecordPrint(input) => crate::print_record::record_print(input, model),
             Call::RecordPlate(input) => crate::print_record::record_plate(input, model),
+            Call::RecordTestPiece(input) => crate::test_piece::record_test_piece(input, model),
             // How the print fits, and what follows from it (F-904).
             Call::ReportFit(input) => crate::fit_feedback::report_fit(input, model),
             // What a fit comes to, before a feature uses it (F-501, F-503).

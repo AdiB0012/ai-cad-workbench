@@ -145,9 +145,11 @@ pub fn of(
     // its fit. The fits are those of the part as it is now, so they speak
     // only for a print of this version; the rules read no other.
     // The next step of a Printed part names its newest print, where the
-    // user reports the fit (F-906).
+    // user reports the fit (F-906). A test piece is no print of the part
+    // (F-513).
     let prints: Vec<Print<'_>> = state
         .prints_of(part)
+        .filter(|(_, record)| !record.test_piece)
         .map(|(id, record)| Print {
             id,
             version: &record.version,

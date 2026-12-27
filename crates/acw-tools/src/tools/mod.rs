@@ -46,6 +46,7 @@ pub mod export;
 pub mod export_plate;
 pub mod export_shopping_list;
 pub mod export_slicer_3mf;
+pub mod export_test_piece;
 pub mod find_components;
 pub mod find_faces;
 pub mod find_ready_parts;
@@ -65,6 +66,7 @@ pub mod propose_fit_correction;
 pub mod propose_project_plan;
 pub mod record_plate;
 pub mod record_print;
+pub mod record_test_piece;
 pub mod rename_parameter;
 pub mod report_fit;
 pub mod score_orientations;
@@ -188,6 +190,7 @@ catalogue! {
     ArrangePlates => arrange_plates::ArrangePlates,
     ChangePlates => change_plates::ChangePlates,
     RecordPlate => record_plate::RecordPlate,
+    RecordTestPiece => record_test_piece::RecordTestPiece,
     // Modeling
     SetParameter => SetParameter,
     MakeParameter => make_parameter::MakeParameter,
@@ -242,5 +245,6 @@ catalogue! {
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,
     OpenInSlicer => open_in_slicer::OpenInSlicer,
     ExportPlate => export_plate::ExportPlate,
+    ExportTestPiece => export_test_piece::ExportTestPiece,
     ExportShoppingList => export_shopping_list::ExportShoppingList,
 }

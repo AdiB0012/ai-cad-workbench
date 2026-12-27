@@ -4,7 +4,8 @@
 //! own pinned values: the target may have left `targets.lock` since.
 //!
 //! Each record also lists the holes, seats and joints it still shows, with
-//! what the user said of them (F-904).
+//! what the user said of them (F-904). A test piece lists those it was cut
+//! round (F-513).
 
 use acw_core::fits::FitPoint;
 use acw_core::prints::{self, PrintRecord, PrintResult, Verdict};
@@ -28,6 +29,9 @@ pub struct PrintView {
     /// When the user recorded it, in UTC as the core stamped it.
     pub at: String,
     pub result: PrintResult,
+    /// It is a print of a small block round one hole or joint, and not of
+    /// the part (F-513).
+    pub test_piece: bool,
     /// How many pieces of the part it was, where the user said so (F-511).
     pub pieces: Option<u32>,
     pub note: Option<String>,
@@ -37,15 +41,17 @@ pub struct PrintView {
     /// read as a target.
     pub printed_with: Option<TargetView>,
     /// The part has changed since: its version now is another one, or it
-    /// has none, because its features do not resolve.
+    /// has none, because its features do not resolve. A test piece is
+    /// outdated once nothing it shows is drawn at that size any more.
     pub outdated: bool,
     /// The edit that took the part away from the printed version, by the
     /// name the undo history gives it, for the reprint list (F-905). `None`
     /// for a current record, and for one no edit is known of.
     pub outdated_by: Option<String>,
-    /// The print the user is asked to report on (F-904): one of the part's
-    /// version now before any other, then the newest that still shows a
-    /// hole, a seat or a joint. At most one print of a part.
+    /// The user is asked to report on this print (F-904). Of the prints of
+    /// the part, it is at most one: one of the part's version now before any
+    /// other, then the newest that still shows a hole, a seat or a joint. Of
+    /// the test pieces, it is the newest one of each hole or joint.
     pub asks: bool,
     /// It was made on another printer or in another material than the part
     /// is made for now. Its fits are not the part's, so the user cannot
@@ -116,45 +122,66 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
     let current = version.as_deref();
     let points = build.map(|b| b.points).unwrap_or_default();
     let mut views: Vec<PrintView> = records
-        .map(|(id, record)| PrintView {
-            asks: false,
-            other_target: !fit_feedback::on_target(model, record),
-            fits: rows(record, current, &points),
-            past: past(record, current, &points),
-            whole: record.result == PrintResult::Ok
-                && !record.is_outdated(current)
-                && !points.iter().any(|p| p.basis.from_table),
-            confirmed: !record.is_outdated(current)
-                && fit_feedback::fit_confirmed(model, record, &points),
-            id,
-            name: record.called(),
-            version: record.version.chars().take(VERSION_DIGITS).collect(),
-            at: record.at.clone(),
-            result: record.result,
-            pieces: record.pieces,
-            note: record.note.clone(),
-            target: record.target.clone(),
-            printed_with: Target::read(&record.target, &record.pinned)
-                .ok()
-                .map(|target| TargetView::of(&target)),
-            outdated: record.is_outdated(current),
-            outdated_by: record
-                .outdated_by
-                .clone()
-                .filter(|edit| !edit.is_empty() && record.is_outdated(current)),
+        .map(|(id, record)| {
+            let fits = rows(record, current, &points);
+            let outdated = if record.test_piece {
+                fits.is_empty()
+            } else {
+                record.is_outdated(current)
+            };
+            PrintView {
+                asks: false,
+                other_target: !fit_feedback::on_target(model, record),
+                past: past(record, current, &points),
+                whole: current.is_some_and(|version| record.is_of(version))
+                    && !points.iter().any(|p| p.basis.from_table),
+                confirmed: !outdated && fit_feedback::fit_confirmed(model, record, &points),
+                fits,
+                id,
+                name: record.called(),
+                version: record.version.chars().take(VERSION_DIGITS).collect(),
+                at: record.at.clone(),
+                result: record.result,
+                test_piece: record.test_piece,
+                pieces: record.pieces,
+                note: record.note.clone(),
+                target: record.target.clone(),
+                printed_with: Target::read(&record.target, &record.pinned)
+                    .ok()
+                    .map(|target| TargetView::of(&target)),
+                outdated,
+                outdated_by: record
+                    .outdated_by
+                    .clone()
+                    .filter(|edit| !edit.is_empty() && outdated),
+            }
         })
         .collect();
-    let asked = views
-        .iter_mut()
-        .filter(|v| !v.other_target && (v.whole || !v.fits.is_empty()))
-        .max_by_key(|v| (!v.outdated, v.id));
-    if let Some(view) = asked {
-        view.asks = true;
-    }
+    ask(&mut views);
     views.reverse();
     PartPrints {
         prints: views,
         off: off(model, part, current, &points),
+    }
+}
+
+/// Marks the `views`, oldest first, that the user is asked to report on.
+fn ask(views: &mut [PrintView]) {
+    let asked = views
+        .iter_mut()
+        .filter(|v| !v.test_piece && !v.other_target && (v.whole || !v.fits.is_empty()))
+        .max_by_key(|v| (!v.outdated, v.id));
+    if let Some(view) = asked {
+        view.asks = true;
+    }
+    // A test piece shows one hole or joint, and another one shows another.
+    let mut tried: Vec<String> = Vec::new();
+    for view in views.iter_mut().rev() {
+        if !view.test_piece || view.other_target {
+            continue;
+        }
+        view.asks = view.fits.iter().any(|fit| !tried.contains(&fit.feature));
+        tried.extend(view.fits.iter().map(|fit| fit.feature.clone()));
     }
 }
 
@@ -293,6 +320,7 @@ mod tests {
             drawn_mm: BTreeMap::new(),
             fit: None,
             outdated_by: None,
+            test_piece: false,
         }
     }
 
