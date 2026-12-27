@@ -259,7 +259,7 @@ pub struct Started {
 /// output goes to `geometry.log` in the app's log folder, and the one of the
 /// print checks writes `geometry-checks.log`. `halt` stops the
 /// worker's running call when the user stops an AI turn (F-209). `problems`
-/// keeps its crashes, also those a retry hides (NF-16).
+/// keeps its crashes, also those a retry hides (F-121).
 pub fn start<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     halt: Halt,

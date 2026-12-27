@@ -5,7 +5,7 @@
   // hole sized by a default fit table, has the badge it has in the Checks
   // tab. The window words both, and the core's own words are the tooltip.
   // When not the input but the kernel or its process failed, it offers a
-  // problem report (NF-16); two sides that meet only along an edge are the
+  // problem report (F-121); two sides that meet only along an edge are the
   // input's.
   // Text from the core is shown as text, never as HTML (F-810).
   import { getContext } from 'svelte';

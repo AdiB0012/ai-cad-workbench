@@ -1,4 +1,4 @@
-// The problem report for the mock core (NF-16), with made-up texts in the
+// The problem report for the mock core (F-121), with made-up texts in the
 // shape that `crates/acw-app/src/problem_report.rs` writes, and the notice
 // on how the last run ended, so the UI can be tested without the core.
 import type { Failure, LastRunView, ReportProject, ReportView, SavedReport, WindowInfo } from './types';

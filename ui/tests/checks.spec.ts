@@ -572,7 +572,7 @@ test('a finding can be left as it is, or fixed by turning the part (F-505, F-506
   expect(errors).toEqual([]);
 });
 
-test('a search for fixes that breaks off says so (F-505, NF-16)', async ({ page }) => {
+test('a search for fixes that breaks off says so (F-505, F-121)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);
   await withWideHoles(page);

@@ -15,7 +15,7 @@
 //! - One call at a time per worker; the R2 pool runs parts in parallel.
 //! - A failure that a retry or a restart hides is still told, to the
 //!   function given to [`Supervisor::on_failure`]: the app's error log
-//!   keeps it, with what the worker last wrote (NF-16).
+//!   keeps it, with what the worker last wrote (F-121).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

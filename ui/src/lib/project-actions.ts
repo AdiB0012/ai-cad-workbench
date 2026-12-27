@@ -138,7 +138,7 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
   return () => removes.forEach((remove) => remove());
 }
 
-/** Registers the button that closes the note on how the last run ended (NF-16), and returns what takes it out again. */
+/** Registers the button that closes the note on how the last run ended (F-121), and returns what takes it out again. */
 export function registerLastRunAction(actions: Actions, state: CoreState): () => void {
   return actions.register({
     id: 'lastRun.dismiss',

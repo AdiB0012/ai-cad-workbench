@@ -91,7 +91,7 @@ describe('window shortcuts', () => {
     expect(view.dialog).toBe('settings');
   });
 
-  it('stop while the problem report is open, also over the palette (NF-16)', () => {
+  it('stop while the problem report is open, also over the palette (F-121)', () => {
     const { actions, view } = shell();
     expect(actions.run('problem.open')).toBe(true);
     expect(runShortcut(press('b', ctrl), window, actions, view)).toBe(false);

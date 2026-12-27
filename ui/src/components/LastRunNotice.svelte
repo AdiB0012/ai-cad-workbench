@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The run of the app before this one did not end as it should (NF-16): the
+  // The run of the app before this one did not end as it should (F-121): the
   // window says so once and offers the problem report, which holds the crash.
   // Nothing is sent; the note goes when the user closes it or saves a report.
   import type { LastRunView } from '../lib/core';

@@ -50,7 +50,7 @@ tauri-plugin-dialog = "2.9.0"
 # Already in the tree through acw-workers and Tauri; the geometry check
 # waits between health calls.
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
-# A problem report is one zip file (NF-16). Only writing one, with the
+# A problem report is one zip file (F-121). Only writing one, with the
 # compression the tree has already.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

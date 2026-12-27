@@ -1,4 +1,4 @@
-// The problem report as the window shows it (NF-16): what only the window
+// The problem report as the window shows it (F-121): what only the window
 // knows for it, and the names of its texts.
 import type { WindowInfo } from './core';
 import { locale, type MessageKey } from './i18n/index.svelte';

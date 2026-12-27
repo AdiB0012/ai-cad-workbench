@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
 import { open } from './app';
 
-// The problem report (NF-16): the user reads it, decides whether the project
+// The problem report (F-121): the user reads it, decides whether the project
 // comes along and saves one file. It is in Settings, on error messages and
 // on the note after a crash. The texts are made up by the mocked core;
 // crates/acw-app/tests/secrets.rs and problem_report.rs test the real ones.

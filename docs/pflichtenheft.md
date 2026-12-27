@@ -190,6 +190,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-118 | Interfaces between parts: a mating interface (outline, hole pattern, joint kind, fit) is defined once and applied to both parts, so the two sides cannot drift apart. | Must | R2 |
 | F-119 | Cross-part references: a feature may point at a skeleton element, an interface or a component's mounting interface by name, never at another part's raw faces. Before a change is applied, the app lists the parts it affects. | Must | R2 |
 | F-120 | Right-click menu: a right-click on a face, an edge, a feature or a part lists the actions that apply to it. Examples are fillet, chamfer, hole, shell, edit, suppress, delete and measure, and "Ask the AI" with the selection attached (F-110). A tool that adds a feature asks for its values in a short form, with the selection filled in. Each entry that changes the model is a registry tool the AI can call too. A change made from the menu can also be asked for in chat (F-201, F-902). | Must | R1 |
+| F-121 | Problem report: the user can save what a developer needs to find a bug as one file, after reading it, and passes it on themselves. The project comes along only when the user says so. The report holds no key, no printer's access code and no path with a user name, and conversations stay out of it, also when the project comes along. After a crash, the next start says so and offers the report. The app never sends it (NF-16). | Should | R1 |
 
 ### 4.2 AI agent and tools
 
@@ -497,7 +498,7 @@ All non-functional requirements apply from R1 unless noted. Each has a target th
 | NF-13 | Secrets only in the OS keychain; logs are redacted | No secret in any file or log |
 | NF-14 | Signed releases; dependencies locked with hashes (Cargo.lock, Python lock file) | Every release |
 | NF-15 | The MCP server listens on localhost only and needs a per-session token | Always |
-| NF-16 | No telemetry by default; crash reports are opt-in | Always |
+| NF-16 | No telemetry by default; crash reports are opt-in (F-121) | Always |
 | NF-17 | The app lists every outgoing connection of a session, so local-only mode can be verified | Always |
 
 ### Usability
@@ -609,7 +610,7 @@ A new component can be filled in from its maker's files (F-403). The user drops 
 
 ### Settings
 
-The open project, with its name, its scale, what it is made for, the fit table that is pinned with it, what it remembers, and the export resolution (F-702). For the app: general, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log.
+The open project, with its name, its scale, what it is made for, the fit table that is pinned with it, what it remembers, and the export resolution (F-702). For the app: general, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log. Below them stands the problem report (F-121).
 
 ### First run
 
@@ -671,8 +672,8 @@ Each phase ends at a gate, and the next phase starts only when the gate's criter
 | Phase | Outcome at the gate | Functional requirements | Effort (estimate) | Gate reached (estimate) |
 | --- | --- | --- | --- | --- |
 | R0 spike | Three parts designed by chat and printed; tool catalogue and feature-graph schema written | none | 40–60 h | Month 1 |
-| R1 MVP | One part from words that prints and fits, with fit feedback. The MCP server for the app's own Claude Code | 46 | 300–400 h | Month 6–8 |
-| R2 build-around | The F1 chassis: components, skeleton, assembly, splitting, bill of materials | 40 | 300–450 h | Month 12–17 |
+| R1 MVP | One part from words that prints and fits, with fit feedback. The MCP server for the app's own Claude Code | 52 | 300–400 h | Month 6–8 |
+| R2 build-around | The F1 chassis: components, skeleton, assembly, splitting, bill of materials | 37 | 300–450 h | Month 12–17 |
 | R3 optimize | Strength checks, generative design, motion checks, MCP server for outside clients, direct LAN | 28 | 250–400 h | Month 16–24 |
 
 ### Basis of the estimate
@@ -752,6 +753,7 @@ A release is accepted when all its criteria below pass. The agent evaluation sui
 | AC-21 | R2 | A pinion and a spur gear placed with the gear mesh tool run freely on the first print. |
 | AC-22 | R3 | A sliced job reaches the P1 directly in Developer Mode. No print starts without the user's click. |
 | AC-23 | R1 | A fillet and a chamfer on edges whose two faces have names of their own, and an M3 heat-insert hole at a typed position, are made once from the right-click menu and once by the AI. Each pair calls the same tool with the same input, apart from the feature's id and reason. The rebuilt features and their measurements are equal. AC-05 covers the action log and the undo step. The menu offers no tool that a model may not call. |
+| AC-24 | R1 | The dialog of the problem report shows every text of it whole and names each project file that would come along. The saved file holds nothing else, and the project only when its box is ticked. A report made after a session with planted keys, a path with a user name, a printer's access code and a conversation holds none of them. A crash of the geometry worker and one of the app are both in the report, with the place in the code. |
 
 ## 11. Assumptions, risks and open decisions
 
