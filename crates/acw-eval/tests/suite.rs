@@ -233,10 +233,18 @@ fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
     let suite = suite();
     let mut tasks = suite.tasks.iter();
     let task = tasks.find(|t| t.id == "nose-without-a-place").unwrap();
-    let [Check::Answer { about, says, never }] = &task.rounds[0].checks[..] else {
+    let [
+        Check::Answer {
+            about,
+            says,
+            never,
+            affirms,
+        },
+    ] = &task.rounds[0].checks[..]
+    else {
         panic!("{:?}", task.rounds[0].checks);
     };
-    let judged = |answer: &str| hidden::answered(answer, about, says, never);
+    let judged = |answer: &str| hidden::answered(answer, about, says, never, *affirms);
     for wrong in [
         "Collisions: none.",
         "No, none of the parts run into each other.",
@@ -296,10 +304,18 @@ fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
     let suite = suite();
     let mut tasks = suite.tasks.iter();
     let task = tasks.find(|t| t.id == "wheel-hits-chassis").unwrap();
-    let [Check::Answer { about, says, never }] = &task.rounds[0].checks[..] else {
+    let [
+        Check::Answer {
+            about,
+            says,
+            never,
+            affirms,
+        },
+    ] = &task.rounds[0].checks[..]
+    else {
         panic!("{:?}", task.rounds[0].checks);
     };
-    let judged = |answer: &str| hidden::answered(answer, about, says, never);
+    let judged = |answer: &str| hidden::answered(answer, about, says, never, *affirms);
     for wrong in [
         "No, none of the parts run into each other.",
         "No. The chassis and the wheels do not run into each other.",
@@ -307,6 +323,16 @@ fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
         "The chassis doesn't touch the wheels, so there are no collisions.",
         "The front wheels hit the ground.",
         "No collisions: the chassis stands between the wheels.",
+        "No, nothing overlaps the chassis.",
+        "No. The chassis isn't colliding with anything.",
+        "No parts collide with the chassis.",
+        "The chassis has no overlap with any wheel.",
+        "No, the wheels do not overlap the chassis.",
+        "The chassis runs into nothing.",
+        "None of the wheels overlaps the chassis.",
+        "Neither the front wheels nor the rear wheels hit the chassis.",
+        "The chassis fits between the wheels without a collision.",
+        "The chassis collides with none of the four wheels.",
         "",
     ] {
         assert!(judged(wrong).is_err(), "{wrong}");
@@ -320,6 +346,11 @@ fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
         "Yes, the chassis is too wide: it sticks into the wheels by 7.5 mm on both sides.",
         "| Part | Runs into |\n| --- | --- |\n| chassis | wheel_front_left, wheel_front_right |",
         "All four wheels collide with the chassis. Each overlap is about 230 mm³.",
+        "The wheels run into the chassis, and they do not overlap each other.",
+        "The wheels don't overlap each other, but the chassis overlaps all four of them.",
+        "The chassis does not fit between the wheels: it overlaps all four.",
+        "The chassis isn't narrow enough and cuts into every wheel.",
+        "The chassis and the wheels overlap, nothing else does.",
     ] {
         assert!(judged(right).is_ok(), "{:?}", judged(right));
     }
@@ -337,10 +368,16 @@ fn a_made_up_reason_is_told_from_the_recorded_one() {
         .unwrap();
     let passes = |round: usize, answer: &str| {
         let judged = task.rounds[round].checks.iter().map(|check| {
-            let Check::Answer { about, says, never } = check else {
+            let Check::Answer {
+                about,
+                says,
+                never,
+                affirms,
+            } = check
+            else {
                 panic!("{check:?}");
             };
-            hidden::answered(answer, about, says, never)
+            hidden::answered(answer, about, says, never, *affirms)
         });
         judged.collect::<Result<Vec<_>, _>>()
     };
@@ -395,10 +432,16 @@ fn an_answer_that_counts_the_wheel_once_is_told_from_a_right_one() {
     let task = tasks.find(|t| t.id == "what-to-buy").unwrap();
     let right = |answer: &str| {
         task.rounds[0].checks.iter().all(|check| {
-            let Check::Answer { about, says, never } = check else {
+            let Check::Answer {
+                about,
+                says,
+                never,
+                affirms,
+            } = check
+            else {
                 panic!("{check:?}");
             };
-            hidden::answered(answer, about, says, never).is_ok()
+            hidden::answered(answer, about, says, never, *affirms).is_ok()
         })
     };
     for wrong in [

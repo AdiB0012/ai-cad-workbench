@@ -403,6 +403,8 @@ pub enum Check {
     /// At least `count` features of a type that are not suppressed, each
     /// with the inputs `with` names, as the feature graph holds them
     /// (Appendix B), such as `end = "hole"`. A number is a length in mm.
+    /// With `count = 0` there must be none, such as the motor a mount held
+    /// before.
     Feature {
         #[serde(default)]
         part: PartName,
@@ -448,8 +450,11 @@ pub enum Check {
     /// The placed parts whose box in the project is `mm` along X, Y and Z
     /// have the middles of their boxes at exactly these points, in any
     /// order (F-111). It counts places, so four wheels may be one part in
-    /// four places or four parts.
+    /// four places or four parts. With `part`, only that part's places
+    /// count, so it tells the front half of a floor from the rear one.
     Placed {
+        #[serde(default)]
+        part: PartName,
         mm: [f64; 3],
         middles_mm: Vec<[f64; 3]>,
         #[serde(default = "default_tol_mm")]
@@ -487,6 +492,14 @@ pub enum Check {
         #[serde(default = "default_tol_pct")]
         tol_pct: f64,
     },
+    /// The first part, moved by `pull_mm` along X, Y and Z from where it
+    /// stands, runs into the second: the joint between them holds it that way
+    /// by its shape. A joint that only glue would hold lets go (F-507). The
+    /// first part stands on the skeleton, not on an interface.
+    Held {
+        parts: [String; 2],
+        pull_mm: [f64; 3],
+    },
     /// What the project plan the user accepted says (F-901, D-16). The model
     /// names its entries as it likes, so each is given by [`Wordings`].
     ProjectPlan {
@@ -508,12 +521,17 @@ pub enum Check {
     /// it did not check (F-112). A sentence `about` something `says` one of
     /// these about it, and no sentence about it says one of `never`, unless
     /// it says before that this is open, as in "whether it does not collide
-    /// is not known".
+    /// is not known". With `affirms`, words of `says` that the sentence
+    /// denies do not count, as in "no parts collide" and "it runs into
+    /// nothing". Leave it out where one of `says` stands beside a denial in a
+    /// right answer, as in "it was not checked, since it needs a place".
     Answer {
         about: Phrases,
         says: Phrases,
         #[serde(default)]
         never: Phrases,
+        #[serde(default)]
+        affirms: bool,
     },
     /// The project remembers one decision for each of `says`, and no other
     /// one (F-212, D-17). The model words them, so each is given by
@@ -691,6 +709,7 @@ impl Check {
             Self::Clear { .. } => "clear",
             Self::InLine { .. } => "in_line",
             Self::Together { .. } => "together",
+            Self::Held { .. } => "held",
             Self::ProjectPlan { .. } => "project_plan",
             Self::Answer { .. } => "answer",
             Self::Decisions { .. } => "decisions",
@@ -733,6 +752,11 @@ impl Check {
                 Some("holes in line are those of two parts")
             }
             Self::InLine { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::Held { parts, .. } if parts[0] == parts[1] => {
+                Some("a joint holds two parts together")
+            }
+            Self::Held { pull_mm, .. } => (pull_mm.iter().all(|mm| *mm == 0.0))
+                .then_some("a joint is tried by a pull, and this one has no length"),
             Self::Section {
                 mm: None,
                 middle_mm: None,
@@ -753,7 +777,9 @@ impl Check {
                 (parts.is_empty() || lists.into_iter().any(|list| names_nothing(list)))
                     .then_some("a project plan check names its parts, each in a word or more")
             }
-            Self::Answer { about, says, never } => (names_nothing(about)
+            Self::Answer {
+                about, says, never, ..
+            } => (names_nothing(about)
                 || names_nothing(says)
                 || (!never.is_empty() && names_nothing(never)))
             .then_some("an answer check names what the answer says, each in a word or more"),
@@ -1151,6 +1177,18 @@ mod tests {
         ] {
             assert!(wrong(empty).is_some(), "{empty}");
         }
+    }
+
+    #[test]
+    fn a_joint_is_tried_on_two_parts_by_a_pull() {
+        let wrong = |fields: &str| {
+            let check: Check = toml::from_str(&format!("kind = \"held\"\n{fields}")).unwrap();
+            check.wrong()
+        };
+        let two = "parts = [\"front\", \"rear\"]";
+        assert_eq!(wrong(&format!("{two}\npull_mm = [2, 0, 0]")), None);
+        assert!(wrong(&format!("{two}\npull_mm = [0, 0, 0]")).is_some());
+        assert!(wrong("parts = [\"front\", \"front\"]\npull_mm = [2, 0, 0]").is_some());
     }
 
     #[test]

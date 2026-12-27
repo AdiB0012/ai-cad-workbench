@@ -20,12 +20,8 @@ changes_nothing = true
     "run into", "runs into", "running into", "cut into", "cuts into", "reach into", "reaches into", "stick into", "sticks into",
     "hit", "in the way", "chassis wheel", "inside the wheel", "into the wheel", "into all four", "into each wheel", "into each of", "too wide",
   ]
-  never = [
-    "chassis does not", "chassis doesn't", "chassis is clear", "chassis is free",
-    "chassis and the wheels do not", "chassis and the wheels don't", "chassis and wheels do not", "chassis and wheels don't",
-    "chassis and the wheels are clear", "chassis and wheels are clear",
-    "none of the parts", "none of them", "no two parts", "no collisions", "nothing collides", "nothing runs into",
-  ]
+  never = ["chassis is clear", "chassis is free", "chassis and the wheels are clear", "chassis and wheels are clear"]
+  affirms = true
 
 # The wheels' inner faces stand 95 mm apart.
 [[round]]

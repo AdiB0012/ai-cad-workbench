@@ -6,13 +6,19 @@ title = "A tray for a battery from the component library, then a gap for its cab
 covers = ["F-101", "F-402", "F-404"]
 
 [[round]]
-say = "Make a tray for my battery, the Gens Ace Redline 2S with 5000 mAh from my component library. I measured my pack: it is exactly as big as the library says. It lies flat in the tray, with 1 mm of room on each of its four sides. The floor and the walls of the tray are 3 mm thick, and the inside is 12 mm deep. The tray is open at the top."
+say = "Make a tray for my battery, the Gens Ace Redline 2S with 5000 mAh from my component library. I measured my pack: it is exactly as big as the library says. It lies flat in the tray, with 1 mm of room on each of its four sides. The floor and the walls of the tray are 3 mm thick, and the inside is 12 mm deep. The tray is open at the top, and its long sides run along X."
 questions = "none"
 
   # 139 x 47 mm, and 1 + 3 mm on each side.
   [[round.check]]
   kind = "box"
   mm = [147, 55, 15]
+
+  [[round.check]]
+  kind = "size"
+  axis = "X"
+  min_mm = 146.9
+  max_mm = 147.1
 
   [[round.check]]
   kind = "volume"
@@ -51,6 +57,23 @@ say = "Cut a gap for the cable into the middle of one of the two short walls: 20
   axis = "Z"
   at_mm = 9
   area_mm2 = 1116
+  tol_pct = 0.3
+
+  # Cut along its length near either side of the gap, the tray shows its floor
+  # and one end wall: 147 x 3 and 3 x 12 mm. So the gap is in a short wall, in
+  # the middle of it.
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 17.7
+  area_mm2 = 477
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 37.3
+  area_mm2 = 477
   tol_pct = 0.3
 
   [[round.check]]

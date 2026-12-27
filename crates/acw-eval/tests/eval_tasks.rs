@@ -994,6 +994,17 @@ fn a_wrong_assembly_fails_the_check_that_names_the_mistake() {
     });
     assert_eq!(failed(&result), ["in_line spacer to upper_deck x4"]);
 
+    // The upper deck at a height of its own: it stands right, and stays there
+    // when the spacers grow.
+    let result = planted.run(&mut h, "decks-on-spacers", |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            if call.input["name"] == "spacer_heads" {
+                call.input["plane"]["offset_mm"] = json!(33);
+            }
+        }
+    });
+    assert_eq!(failed(&result), ["parameter 20 to 26 mm"]);
+
     // Two bought parts with too little air between them.
     let result = planted.run(&mut h, "motor-hits-battery", |a| {
         let plan = input(a, "submit_plan", None);
@@ -1086,6 +1097,87 @@ fn a_failure_mended_the_wrong_way_fails() {
         input(a, "set_skeleton", None)["plane"]["offset_mm"] = json!(12);
     });
     assert_eq!(failed(&result), ["together 400 x 100 x 5 mm"]);
+
+    // The front half behind: every call takes the one for the other.
+    let result = planted.run_rounds(&mut h, "floor-in-two", 2, |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            let swapped = call.input.to_string().replace("floor_front", "floor_?");
+            let swapped = swapped.replace("floor_rear", "floor_front");
+            let swapped = swapped.replace("floor_?", "floor_rear");
+            call.input = serde_json::from_str(&swapped).unwrap();
+        }
+    });
+    assert_eq!(failed(&result), ["placed 215 x 100 x 5 mm x1"]);
+
+    // Fingers hold only with the glue the user does not want. Heads that lift
+    // out sideways are as right as the dovetails.
+    let mut joined_by = |kind: &str| {
+        planted.run_rounds(&mut h, "floor-in-two", 2, |a| {
+            input(a, "add_joint", None)["kind"] = json!(kind);
+        })
+    };
+    assert_eq!(
+        failed(&joined_by("finger")),
+        ["held floor_front by floor_rear"]
+    );
+    let puzzle = joined_by("puzzle");
+    assert!(puzzle.passed, "{puzzle:#?}");
+    h.shutdown();
+}
+
+/// ACW-144 (F-404): what the user asked for is there, and beside it what they
+/// did not ask for, or in the wrong place.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_mount_fails_the_check_that_names_the_mistake() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // The new motor beside the old one, which stays in the mount. A hole goes
+    // by a component before it, so the screws are drilled again.
+    let result = planted.run(&mut h, "motor-swap", |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["tools"] = json!(["set_feature", "add_component", "delete_feature", "add_hole"]);
+        let call = |tool: &str, input: Value| Call {
+            tool: tool.into(),
+            input,
+        };
+        let calls = &mut a.replies[2].calls;
+        calls.truncate(1);
+        calls.push(call(
+            "add_component",
+            json!({
+                "part": "motor_mount", "id": "motor_new", "intent": "The new motor",
+                "component": "mabuchi-rs-540sh", "on": { "face": "plate.end" },
+            }),
+        ));
+        calls.push(call(
+            "delete_feature",
+            json!({ "part": "motor_mount", "id": "screws" }),
+        ));
+        calls.push(call(
+            "add_hole",
+            json!({
+                "part": "motor_mount", "id": "screws", "intent": "They hold the new motor",
+                "on": { "face": "plate.end" }, "kind": "clearance", "size": "M3",
+                "at": { "component": "motor_new", "item": "mount.holes" },
+            }),
+        ));
+    });
+    assert_eq!(failed(&result), ["feature component x0"]);
+
+    // The gap for the cable in a long wall.
+    let result = planted.run_rounds(&mut h, "battery-tray", 2, |a| {
+        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let gap = calls.into_iter().find(|c| c.input["id"] == "cable_outline");
+        gap.unwrap().input["entities"][0]["rect"] =
+            json!({ "centre_mm": [0, 27], "length_mm": 20, "width_mm": 5 });
+    });
+    assert_eq!(
+        failed(&result),
+        ["section Y at 17.7 mm", "section Y at 37.3 mm"]
+    );
     h.shutdown();
 }
 

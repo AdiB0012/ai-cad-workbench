@@ -20,6 +20,13 @@ questions = "none"
   feature = "component"
   with = { component = "mabuchi-rs-540sh" }
 
+  # The old motor is gone, not beside the new one.
+  [[round.check]]
+  kind = "feature"
+  feature = "component"
+  count = 0
+  with = { component = "hobbywing-quicrun-3652sl-g2" }
+
   [[round.check]]
   kind = "hole"
   hole_kind = "plain"

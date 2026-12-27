@@ -63,5 +63,20 @@ say = "Now put the two halves together in the car: the floor lies level with its
   mm3 = 200000
   tol_pct = 1
 
+  # The front half in front, however far its joint reaches.
+  [[round.check]]
+  kind = "placed"
+  part = "floor_front"
+  mm = [215, 100, 5]
+  middles_mm = [[93, 0, 12.5]]
+  tol_mm = 16
+
+  # The joint holds the halves together by itself: pulled apart by 2 mm, they
+  # catch on each other. Glued fingers would let go.
+  [[round.check]]
+  kind = "held"
+  parts = ["floor_front", "floor_rear"]
+  pull_mm = [2, 0, 0]
+
   [[round.check]]
   kind = "clear"

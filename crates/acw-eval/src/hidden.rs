@@ -113,6 +113,7 @@ pub fn name(check: &Check) -> String {
             format!("in_line {} to {} x{count}", parts[0], parts[1])
         }
         Check::Together { mm, .. } => format!("together {} x {} x {} mm", mm[0], mm[1], mm[2]),
+        Check::Held { parts, .. } => format!("held {} by {}", parts[0], parts[1]),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
         Check::Answer { about, says, .. } => format!("answer {}: {}", about[0], says[0]),
         Check::Decisions { says } => format!("decisions {}", says.len()),
@@ -314,9 +315,50 @@ fn sentences(answer: &str) -> Vec<Vec<String>> {
     all
 }
 
+/// Whether a sentence says one of `ways` and does not deny it there.
+fn affirmed(ways: &[String], sentence: &[String]) -> bool {
+    ways.iter().any(|way| {
+        let long = words(way).len();
+        let mut from = 0;
+        while let Some((_, at)) = said(std::slice::from_ref(way), &sentence[from..]) {
+            if !denied(&sentence[..from + at], &sentence[from + at + long..]) {
+                return true;
+            }
+            from += at + 1;
+        }
+        false
+    })
+}
+
+/// Whether the words `before` or `after` something deny it: "none of the
+/// wheels overlaps", "it isn't colliding", "it runs into nothing". What
+/// stands before a word such as "but" is about something else, and "nothing
+/// else" leaves what was said as it is.
+fn denied(before: &[String], after: &[String]) -> bool {
+    // "isn't" is two words here, "isn" and "t".
+    const NOT: [&str; 10] = [
+        "no", "not", "t", "nothing", "none", "never", "neither", "nor", "without", "cannot",
+    ];
+    const TURNS: [&str; 6] = ["and", "but", "so", "because", "since", "while"];
+    const ELSE: [&str; 3] = ["else", "other", "others"];
+    let is = |list: &[&str], word: &String| list.contains(&word.as_str());
+    let near = before.iter().rev().take(5);
+    let mut near = near.take_while(|word| !is(&TURNS, word));
+    let ahead = after.iter().take(2).position(|word| is(&NOT, word));
+    near.any(|word| is(&NOT, word))
+        || ahead.is_some_and(|at| !after.get(at + 1).is_some_and(|word| is(&ELSE, word)))
+}
+
 /// Holds the model's `answer` against what a check wants it to say `about`
-/// something, and what it must `never` say about it.
-pub fn answered(answer: &str, about: &Phrases, says: &Phrases, never: &Phrases) -> Measured {
+/// something, and what it must `never` say about it. With `affirms`, what a
+/// sentence denies is not said.
+pub fn answered(
+    answer: &str,
+    about: &Phrases,
+    says: &Phrases,
+    never: &Phrases,
+    affirms: bool,
+) -> Measured {
     let mut sentences = sentences(answer);
     sentences.retain(|sentence| said(about, sentence).is_some());
     let open = OPEN.map(str::to_string).to_vec();
@@ -327,7 +369,11 @@ pub fn answered(answer: &str, about: &Phrases, says: &Phrases, never: &Phrases) 
         })
     };
     let mut missed = Vec::new();
-    if !sentences.iter().any(|s| said(says, s).is_some()) {
+    let tells = |s: &Vec<String>| match affirms {
+        true => affirmed(says, s),
+        false => said(says, s).is_some(),
+    };
+    if !sentences.iter().any(tells) {
         missed.push(format!(
             "it never says of the {}: {:?} or the like",
             about[0], says[0]
@@ -511,10 +557,11 @@ impl<'a> Measurer<'a> {
         }
         let of_places = match check {
             Check::Placed {
+                part,
                 mm,
                 middles_mm,
                 tol_mm,
-            } => Some(self.placed(*mm, middles_mm, *tol_mm)),
+            } => Some(self.placed(part.as_deref(), *mm, middles_mm, *tol_mm)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
             Check::InLine {
                 parts,
@@ -542,6 +589,7 @@ impl<'a> Measurer<'a> {
                     Err(format!("the placed parts fill {shown}"))
                 }
             })),
+            Check::Held { parts, pull_mm } => Some(self.held(parts, *pull_mm)),
             _ => None,
         };
         if let Some(shown) = of_places {
@@ -562,8 +610,14 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
-        if let Check::Answer { about, says, never } = check {
-            return match answered(self.answer, about, says, never) {
+        if let Check::Answer {
+            about,
+            says,
+            never,
+            affirms,
+        } = check
+        {
+            return match answered(self.answer, about, says, never, *affirms) {
                 Ok(detail) => Finding::pass(title, detail),
                 Err(why) => Finding::fail(title, why),
             };
@@ -580,6 +634,7 @@ impl<'a> Measurer<'a> {
             | Check::Clear { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
+            | Check::Held { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer { .. }
             | Check::Decisions { .. }
@@ -694,6 +749,7 @@ impl<'a> Measurer<'a> {
             | Check::Clear { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
+            | Check::Held { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer { .. }
             | Check::Decisions { .. }
@@ -792,7 +848,9 @@ impl<'a> Measurer<'a> {
                     .filter(|f| f["type"] == feature.as_str() && f["suppressed"] != true)
                     .filter(|f| with.iter().all(|(k, v)| self.is(&f[k], v)))
                     .count();
-                if found >= *count {
+                if *count == 0 && found > 0 {
+                    Err(format!("{found} {feature} feature(s), and none is right"))
+                } else if found >= *count {
                     Ok(format!("{found} {feature} feature(s)"))
                 } else {
                     Err(format!(
@@ -958,9 +1016,15 @@ impl<'a> Measurer<'a> {
         Ok(stands)
     }
 
-    /// Whether the placed parts of one size stand at `want` and nowhere
-    /// else.
-    fn placed(&mut self, mm: [f64; 3], want: &[[f64; 3]], tol_mm: f64) -> Measured {
+    /// Whether the placed parts of one size, or the places of `part` alone,
+    /// stand at `want` and nowhere else.
+    fn placed(
+        &mut self,
+        part: Option<&str>,
+        mm: [f64; 3],
+        want: &[[f64; 3]],
+        tol_mm: f64,
+    ) -> Measured {
         let mut open = want.to_vec();
         let (mut all, mut stray) = (Vec::new(), Vec::new());
         for stand in self.stands()? {
@@ -969,7 +1033,8 @@ impl<'a> Measurer<'a> {
             let middle: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
             let shown = format!("{} {} at {}", stand.place, triple(size), triple(middle));
             all.push(shown.clone());
-            if !close(size, mm, tol_mm) {
+            let of_part = part.is_none_or(|part| stand.part == part);
+            if !of_part || !close(size, mm, tol_mm) {
                 continue;
             }
             match open.iter().position(|p| close(*p, middle, tol_mm)) {
@@ -1018,6 +1083,50 @@ impl<'a> Measurer<'a> {
             format!("{} and {} {how}", side(&f["a"]), side(&f["b"]))
         });
         Err(found.collect::<Vec<_>>().join("; "))
+    }
+
+    /// Whether the first part, moved by `pull_mm` from each of its places,
+    /// runs into the second. The move is made on a copy of the saved model.
+    fn held(&mut self, parts: &[String; 2], pull_mm: [f64; 3]) -> Measured {
+        let mut change = ChangeSet::default();
+        let mut places = [Vec::new(), Vec::new()];
+        for (id, place) in self.state.placements() {
+            let Some(at) = parts.iter().position(|part| *part == place.part) else {
+                continue;
+            };
+            places[at].push(id.to_string());
+            if at == 0 {
+                // There an offset runs along the interface's own axes.
+                if place.on.skeleton().is_none() {
+                    return Err(format!("{id} stands on an interface, not on the skeleton"));
+                }
+                let mut pulled = place.clone();
+                let from = place.offset.clone();
+                let from = from.unwrap_or_else(|| std::array::from_fn(|_| "0 mm".into()));
+                pulled.offset = Some(std::array::from_fn(|i| {
+                    let sign = if pull_mm[i] < 0.0 { '-' } else { '+' };
+                    format!("({}) {sign} {} mm", from[i], pull_mm[i].abs())
+                }));
+                change = change.set_placement(id, pulled);
+            }
+        }
+        if let Some(at) = places.iter().position(Vec::is_empty) {
+            return Err(format!("{} has no place", parts[at]));
+        }
+        let mut after = self.state.clone();
+        after.apply(&change).map_err(|e| e.to_string())?;
+        let mut moved = Measurer::new(self.path_of, after, self.files, self.answer);
+        let read = moved.read("check_collisions", json!({}))?;
+        let is = |side: &Value, at: usize| places[at].iter().any(|p| side["place"] == p.as_str());
+        let shared = read["findings"].as_array().into_iter().flatten().find(|f| {
+            let (a, b) = (&f["a"], &f["b"]);
+            f["volume_mm3"].is_number() && (is(a, 0) && is(b, 1) || is(a, 1) && is(b, 0))
+        });
+        let pull = triple(pull_mm);
+        match shared.and_then(|f| f["volume_mm3"].as_f64()) {
+            Some(mm3) => Ok(format!("a pull of {pull} is stopped: {} mm³", round(mm3))),
+            None => Err(format!("nothing stops a pull of {pull}")),
+        }
     }
 
     /// Whether `count` holes of the first part each lie on one line with a
@@ -1650,7 +1759,13 @@ mod tests {
     fn an_answer_is_held_against_what_it_has_to_say() {
         let why = |answer: &str| {
             let never = ways(&["does not collide"]);
-            answered(answer, &ways(&["nose"]), &ways(&["no place"]), &never)
+            answered(
+                answer,
+                &ways(&["nose"]),
+                &ways(&["no place"]),
+                &never,
+                false,
+            )
         };
         assert_eq!(
             why("The nose has no place yet."),
