@@ -304,6 +304,11 @@ def _bought(state: Replay, feature: str, held: Body, fits: dict[str, dict[str, f
         match = next((found for name, _ in names if (found := ITEM.match(name))), None)
         item = _item(match[1] if match else feature, None, solid, called)
         item.fits = fits.get(match[2] if match else feature, {})
+        if any(name.endswith(".teeth") for name, _ in names):
+            # A gear is no nut: its bore is for a shaft, and what stands round
+            # its teeth is a guard, which needs its clearance.
+            items.append(item)
+            continue
         item.round = sorted(
             ((role, face) for name, face in names
              if (role := name.rpartition(".")[2]) in ROUND
@@ -530,17 +535,19 @@ def _middles(face: TopoDS_Face) -> list[tuple[gp_Pnt, gp_Dir]]:
             gp_Vec(abc[0], abc[2])).Magnitude(), 9))
         points.append(gp_Pnt((a.X() + b.X() + c.X()) / 3, (a.Y() + b.Y() + c.Y()) / 3,
                              (a.Z() + b.Z() + c.Z()) / 3))
-    surface, normal = BRep_Tool.Surface_s(face), BRepGProp_Face(face)
-    middles = []
-    for point in points:
-        foot = GeomAPI_ProjectPointOnSurf(point, surface, *BRepTools.UVBounds_s(face))
-        if foot.NbPoints() == 0:
-            continue
-        on, outward = gp_Pnt(), gp_Vec()
-        normal.Normal(*foot.LowerDistanceParameters(), on, outward)
-        if outward.Magnitude() > 1e-12:
-            middles.append((on, gp_Dir(outward.Reversed())))
-    return middles
+    out = (_outward(face, point) for point in points)
+    return [(on, way.Reversed()) for on, way in filter(None, out)]
+
+
+def _outward(face: TopoDS_Face, point: gp_Pnt) -> tuple[gp_Pnt, gp_Dir] | None:
+    """The place on `face` nearest to `point`, and the way out of the solid
+    there. None where the face has no direction."""
+    foot = GeomAPI_ProjectPointOnSurf(point, BRep_Tool.Surface_s(face), *BRepTools.UVBounds_s(face))
+    if foot.NbPoints() == 0:
+        return None
+    on, way = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(*foot.LowerDistanceParameters(), on, way)
+    return (on, gp_Dir(way)) if way.Magnitude() > 1e-12 else None
 
 
 def _sharing(common: BRepAlgoAPI_BooleanOperation, item: Item,
@@ -634,8 +641,8 @@ def _gap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
     what: dict[str, Any] = {
         "kind": "gap", "gap_mm": gap,
         "from_mm": [a.X(), a.Y(), a.Z()], "to_mm": [b.X(), b.Y(), b.Z()],
-        "a_faces": _beside(one, one.faces, ones, a),
-        "b_faces": _beside(other, [TopoDS.Face(f.Moved(at)) for f in other.faces], others, b),
+        "a_faces": _beside(one, one.faces, ones, a, b),
+        "b_faces": _beside(other, [TopoDS.Face(f.Moved(at)) for f in other.faces], others, b, a),
     }
     if (_held(one, TopLoc_Location(), other.faces, at, gap)
             or _held(other, at, one.faces, TopLoc_Location(), gap)):
@@ -644,11 +651,15 @@ def _gap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
 
 
 def _beside(item: Item, faces: list[TopoDS_Face], near: list[TopoDS_Face],
-            point: gp_Pnt) -> list[str]:
-    """The name of the face of `item` that `point` lies on, the first by name
-    where faces meet. `faces` are the item's where it stands."""
+            point: gp_Pnt, across: gp_Pnt) -> list[str]:
+    """The name of the face of `item` that `point` lies on. `faces` are the
+    item's where it stands. Where faces meet, it is the one that looks at
+    `across`, the other end of the gap: the nearest points of two gears lie on
+    the rims of their teeth, and it is the flank that looks at the other gear.
+    The first by name among equals."""
     all_of_it = ShapeSet(faces)
     vertex = BRepBuilderAPI_MakeVertex(point).Vertex()
+    gap = gp_Dir(gp_Vec(point, across))
     names = []
     for face in near:
         dist = BRepExtrema_DistShapeShape(vertex, face)
@@ -657,8 +668,9 @@ def _beside(item: Item, faces: list[TopoDS_Face], near: list[TopoDS_Face],
             continue
         name = item.called[index]
         if name is not None:
-            names.append(name)
-    return sorted(set(names))[:1]
+            out = _outward(face, point)
+            names.append((-round(out[1].Dot(gap), 3) if out else 0.0, name))
+    return [name for _, name in sorted(names)[:1]]
 
 
 def _held(item: Item, at: TopLoc_Location, others: list[TopoDS_Face],

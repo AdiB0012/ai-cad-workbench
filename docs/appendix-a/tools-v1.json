@@ -711,7 +711,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side.",
+      "summary": "Exact measurements of faces, edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or one and a side.",
       "requirements": [
         "F-109",
         "F-201"
@@ -1433,6 +1433,7 @@
               "min_wall",
               "smallest_feature",
               "text_size",
+              "tooth_size",
               "sharp_corner",
               "build_volume"
             ],
@@ -8827,6 +8828,443 @@
       }
     },
     {
+      "name": "add_gear",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "fit_critical": true,
+      "feature_type": "gear",
+      "summary": "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
+      "requirements": [
+        "F-410",
+        "F-101",
+        "F-501"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "teeth",
+          "width_mm"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "module_mm"
+            ]
+          },
+          {
+            "required": [
+              "diametral_pitch"
+            ]
+          }
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "at_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Its axis. Default: the frame's origin."
+          },
+          "backlash_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Thins the teeth. Leave it out: gear_mesh makes the play."
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "bore": {
+            "type": "object",
+            "required": [
+              "diameter_mm"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "across_flat_mm": {
+                "$ref": "#/$defs/positive_length_mm",
+                "description": "Of a shaft with a flat: from it to the far side."
+              },
+              "diameter_mm": {
+                "$ref": "#/$defs/positive_length_mm",
+                "description": "The shaft's own diameter."
+              },
+              "fit": {
+                "enum": [
+                  "press",
+                  "sliding",
+                  "loose"
+                ],
+                "description": "Of a printed gear. Default: sliding."
+              }
+            },
+            "description": "The hole for the shaft."
+          },
+          "bought": {
+            "type": "boolean",
+            "description": "Then without body, operation and fit."
+          },
+          "diametral_pitch": {
+            "$ref": "#/$defs/count",
+            "description": "48 for 48P. Give this or module_mm."
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "module_mm": {
+            "$ref": "#/$defs/positive_length_mm"
+          },
+          "offset_mm": {
+            "$ref": "#/$defs/length_mm"
+          },
+          "on": {
+            "$ref": "#/$defs/plane_ref",
+            "description": "Its first face lies here, and it stands out along the normal."
+          },
+          "operation": {
+            "enum": [
+              "new",
+              "add"
+            ],
+            "description": "Default: new for the first solid of the body, else add."
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "pressure_angle_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "Default: 20."
+          },
+          "reverse": {
+            "type": "boolean",
+            "description": "Into the plane instead."
+          },
+          "teeth": {
+            "$ref": "#/$defs/count"
+          },
+          "turn_deg": {
+            "$ref": "#/$defs/angle_deg"
+          },
+          "width_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Along the axis."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "faces_made",
+          "module_mm",
+          "pitch_d_mm",
+          "tip_d_mm",
+          "root_d_mm",
+          "fit_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "across_flat_mm": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "bore_d_mm": {
+            "type": "number",
+            "description": "The bore built: the shaft and the fit, or a bought gear's own"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the bore came from, such as default:bambu-lab-p1s/petg; input for a bought gear, and for one without a bore"
+          },
+          "module_mm": {
+            "type": "number",
+            "description": "The pitch as a module"
+          },
+          "pitch_d_mm": {
+            "type": "number",
+            "description": "The circle on which it meets another gear, whose diameter is module times teeth"
+          },
+          "root_d_mm": {
+            "type": "number",
+            "description": "Over the ground between the teeth"
+          },
+          "tip_d_mm": {
+            "type": "number",
+            "description": "Over the tips of the teeth"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change; none for a bought gear"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "bore": {
+            "across_flat_mm": 4.5,
+            "diameter_mm": 5
+          },
+          "diametral_pitch": 48,
+          "id": "gear",
+          "intent": "The spur gear on the rear axle, 48 pitch like the motor's pinion",
+          "on": {
+            "plane": "XY"
+          },
+          "operation": "new",
+          "part": "spur",
+          "teeth": 80,
+          "width_mm": 6
+        },
+        "measure": {
+          "across_flat_mm": 4.7,
+          "bbox_mm": {
+            "max": [
+              21.696,
+              21.696,
+              6.0
+            ],
+            "min": [
+              -21.696,
+              -21.696,
+              0.0
+            ],
+            "size": [
+              43.392,
+              43.392,
+              6.0
+            ]
+          },
+          "bore_d_mm": 5.2,
+          "faces_made": [
+            "gear.start",
+            "gear.end",
+            "gear.teeth",
+            "gear.bore",
+            "gear.flat"
+          ],
+          "fit_source": "default:bambu-lab-p1s/petg",
+          "module_mm": 0.529167,
+          "pitch_d_mm": 42.333333,
+          "root_d_mm": 41.010417,
+          "tip_d_mm": 43.391667,
+          "volume_change_mm3": 8290.2,
+          "volume_mm3": 8290.2
+        },
+        "warnings": [
+          {
+            "code": "FIT_UNCALIBRATED",
+            "part": "spur"
+          }
+        ]
+      }
+    },
+    {
+      "name": "gear_mesh",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": true,
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
+      "requirements": [
+        "F-410",
+        "F-102"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "name",
+          "pinion",
+          "gear"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "backlash_mm": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Play between the teeth. Default: from pitch and fits."
+          },
+          "gear": {
+            "type": "object",
+            "required": [
+              "part",
+              "id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "part": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "description": "An add_gear feature."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "name": {
+            "$ref": "#/$defs/id",
+            "description": "Such as drive."
+          },
+          "pinion": {
+            "type": "object",
+            "required": [
+              "part",
+              "id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "part": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "description": "An add_gear feature."
+          },
+          "pinion_teeth": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "to": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "description": "The pinions the motor's slots have to take."
+          },
+          "toward_deg": {
+            "type": "number",
+            "description": "From the pinion to the gear. Default: 0, the x axis."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "centre_mm",
+          "nominal_mm",
+          "backlash_mm",
+          "ratio",
+          "contact_ratio",
+          "parameters"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "backlash_mm": {
+            "type": "number",
+            "description": "The play between the teeth at the pitch circle"
+          },
+          "centre_mm": {
+            "type": "number",
+            "description": "Between the two axes, with the backlash"
+          },
+          "contact_ratio": {
+            "type": "number",
+            "description": "How many pairs of teeth touch at once, on average: 1.2 or more runs evenly"
+          },
+          "nominal_mm": {
+            "type": "number",
+            "description": "The standard distance, where full teeth touch: module times the sum of the teeth, over two"
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parameters it wrote"
+          },
+          "ratio": {
+            "type": "number",
+            "description": "Turns of the pinion for one of the gear"
+          },
+          "slot_length_mm": {
+            "type": "number",
+            "description": "From the smallest pinion without play to the largest with twice the play"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "gear": {
+            "id": "gear",
+            "part": "spur"
+          },
+          "name": "drive",
+          "pinion": {
+            "id": "pinion",
+            "part": "motor_mount"
+          },
+          "pinion_teeth": {
+            "from": 18,
+            "to": 22
+          }
+        },
+        "measure": {
+          "backlash_mm": 0.1,
+          "centre_mm": 26.592333,
+          "contact_ratio": 1.445,
+          "nominal_mm": 26.458333,
+          "parameters": [
+            "drive_centre",
+            "drive_pinion_teeth",
+            "drive_gear_teeth",
+            "drive_centre_min",
+            "drive_centre_max",
+            "drive_turn"
+          ],
+          "ratio": 4.0,
+          "slot_length_mm": 1.321
+        }
+      }
+    },
+    {
       "name": "suggest_joints",
       "version": 1,
       "group": "manufacturing",
@@ -10020,6 +10458,7 @@
                 "min_wall",
                 "smallest_feature",
                 "text_size",
+                "tooth_size",
                 "sharp_corner",
                 "build_volume"
               ]
@@ -10076,6 +10515,7 @@
                     "min_wall",
                     "smallest_feature",
                     "text_size",
+                    "tooth_size",
                     "sharp_corner",
                     "build_volume"
                   ]
@@ -10174,6 +10614,7 @@
                     "min_wall",
                     "smallest_feature",
                     "text_size",
+                    "tooth_size",
                     "sharp_corner",
                     "build_volume"
                   ]
@@ -10196,6 +10637,7 @@
                 "min_wall",
                 "smallest_feature",
                 "text_size",
+                "tooth_size",
                 "sharp_corner",
                 "build_volume"
               ]
@@ -10436,7 +10878,7 @@
         "worker",
         "rules"
       ],
-      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, else by its up.",
+      "summary": "The best ways to lay a part on the plate, scored (F-506). set_orientation takes a way by its face, else its up.",
       "requirements": [
         "F-506"
       ],
@@ -10789,6 +11231,7 @@
               "min_wall",
               "smallest_feature",
               "text_size",
+              "tooth_size",
               "sharp_corner",
               "build_volume"
             ],
@@ -10825,6 +11268,7 @@
               "min_wall",
               "smallest_feature",
               "text_size",
+              "tooth_size",
               "sharp_corner",
               "build_volume"
             ]
@@ -10855,6 +11299,7 @@
                   "min_wall",
                   "smallest_feature",
                   "text_size",
+                  "tooth_size",
                   "sharp_corner",
                   "build_volume"
                 ]

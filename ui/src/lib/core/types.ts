@@ -175,6 +175,7 @@ export const GISTS = [
   'snap_catch',
   'split_joint',
   'text',
+  'gear',
 ] as const;
 
 /** A feature in one line, such as "Hole Ø13" or "Slot × 2" (F-107). The window puts it into words. */
@@ -196,8 +197,8 @@ export interface Gist {
 
 /** A bought part: a standard part by its size, or a component by its spec (F-401, F-407). */
 export interface BoughtItem {
-  kind: 'screw' | 'nut' | 'heat_insert' | 'bearing' | 'shaft' | 'component';
-  /** The size's name in the tables, such as `M3`, `M3x5.7` or `608`. */
+  kind: 'screw' | 'nut' | 'heat_insert' | 'bearing' | 'shaft' | 'gear' | 'component';
+  /** The size's name in the tables, such as `M3`, `M3x5.7` or `608`, or a gear's, such as `48P 20T 3.17 mm`. */
   size: string | null;
   /** The head or the shape, unless it is the usual one. */
   style: 'button_head' | 'countersunk' | 'thin' | null;
@@ -916,6 +917,7 @@ export type CheckName =
   | 'min_wall'
   | 'smallest_feature'
   | 'text_size'
+  | 'tooth_size'
   | 'sharp_corner'
   | 'build_volume';
 

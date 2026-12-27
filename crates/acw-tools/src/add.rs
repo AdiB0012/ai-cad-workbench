@@ -41,7 +41,7 @@ use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
 
 /// The body a feature works on when it names none (Appendix B, 4.1).
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 fn invalid(field: impl Into<String>, message: impl Into<String>) -> ToolError {
     ToolError::invalid(field, message)
@@ -191,7 +191,7 @@ pub fn hole(
 /// `fit_source` for feature `id`: the fit table's, with `FIT_UNCALIBRATED`
 /// when the table is a default (F-501), or `input` when its numbers are
 /// the call's own, as a plain hole's, a pin's or a tail's are.
-fn fit_measure(outcome: &mut Outcome, fits: &[FitUse], id: &str) {
+pub(crate) fn fit_measure(outcome: &mut Outcome, fits: &[FitUse], id: &str) {
     match fits.iter().find(|f| f.feature == id) {
         Some(fit) => {
             outcome
@@ -725,7 +725,7 @@ fn resolved_feature(model: &ProjectState, added: &Added) -> Option<Value> {
 
 /// The part's rebuild request after the change, and the fit table values
 /// its holes by kind used (F-503). None when the request cannot be made.
-fn built(model: &ProjectState, added: &Added) -> Option<(Value, Vec<FitUse>)> {
+pub(crate) fn built(model: &ProjectState, added: &Added) -> Option<(Value, Vec<FitUse>)> {
     let mut after = model.clone();
     after.apply(&added.change).ok()?;
     let values = after.params().evaluate();
@@ -734,7 +734,7 @@ fn built(model: &ProjectState, added: &Added) -> Option<(Value, Vec<FitUse>)> {
 }
 
 /// The feature `id` of a rebuild request.
-fn feature_in(request: &Value, id: &str) -> Option<Value> {
+pub(crate) fn feature_in(request: &Value, id: &str) -> Option<Value> {
     request
         .get("features")?
         .as_array()?

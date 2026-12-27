@@ -11,8 +11,8 @@
 //! - **Core checks** read only the target and the rebuild result the gate
 //!   kept, such as its bounding box, and the part's request. They run at
 //!   once, also while the worker is busy or down, so an oversized part shows
-//!   at once (F-802). The fit in the usable volume and the size of a text
-//!   are such checks: [`core_results`].
+//!   at once (F-802). The fit in the usable volume and the size of a text and
+//!   of a gear's teeth are such checks: [`core_results`].
 //! - **Worker checks** need the kernel's shapes: the worker's `check`
 //!   method measures them, and [`read_answer`] turns its answer into
 //!   results.
@@ -25,8 +25,8 @@
 //! of a printer whose line width is not known, does not run: the part's
 //! checks name it with the reason, and it never passes on a guess. The sharp
 //! corners of a part whose main load nobody named are no question at all, nor
-//! is the size of its text where it has none, so those checks are left out
-//! ([`Limits::concerning`]).
+//! is the size of its text or of its teeth where it has none, so those checks
+//! are left out ([`Limits::concerning`]).
 //!
 //! [`explain`] says what each limit is made of (F-208).
 //!
@@ -81,6 +81,8 @@ pub enum Check {
     SmallestFeature,
     // Text too small to be read once printed.
     TextSize,
+    // Teeth of a gear too fine for the nozzle.
+    ToothSize,
     // Sharp inside corners across the part's main load.
     SharpCorner,
     // The part's fit in the target's usable volume (F-802).
@@ -89,7 +91,7 @@ pub enum Check {
 
 impl Check {
     /// Every check, in the order results list them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Overhang,
         Self::HorizontalHole,
         Self::Bridge,
@@ -98,6 +100,7 @@ impl Check {
         Self::MinWall,
         Self::SmallestFeature,
         Self::TextSize,
+        Self::ToothSize,
         Self::SharpCorner,
         Self::BuildVolume,
     ];
@@ -113,6 +116,7 @@ impl Check {
             Self::MinWall => "min_wall",
             Self::SmallestFeature => "smallest_feature",
             Self::TextSize => "text_size",
+            Self::ToothSize => "tooth_size",
             Self::SharpCorner => "sharp_corner",
             Self::BuildVolume => "build_volume",
         }
@@ -151,9 +155,13 @@ impl Check {
     }
 
     /// Whether the part of `request` has what the check is about: a part
-    /// without a text has none that could be too small.
+    /// without a text or a printed gear has none that could be too small.
     pub fn applies_to(self, request: &Value) -> bool {
-        self != Self::TextSize || texts(request).next().is_some()
+        match self {
+            Self::TextSize => of_type(request, "text").next().is_some(),
+            Self::ToothSize => printed_gears(request).next().is_some(),
+            _ => true,
+        }
     }
 
     /// Whether this version runs it.
@@ -170,7 +178,7 @@ impl fmt::Display for Check {
 
 /// The checks that read only the target, the part's request and its rebuild
 /// result.
-pub const CORE: &[Check] = &[Check::TextSize, Check::BuildVolume];
+pub const CORE: &[Check] = &[Check::TextSize, Check::ToothSize, Check::BuildVolume];
 
 /// The checks the geometry worker measures.
 pub const WORKER: &[Check] = &[
@@ -213,7 +221,8 @@ pub struct CheckResult {
     pub limit_mm: Option<f64>,
     /// How many there are: of island the places that start in mid-air, of
     /// trapped_volume the hollows, of text_size the texts too small, of
-    /// sharp_corner the pairs of faces that meet at one.
+    /// tooth_size the gears too fine, of sharp_corner the pairs of faces that
+    /// meet at one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
     /// The overhang check's steepest overhang, from the vertical.
@@ -390,6 +399,9 @@ pub struct Limits {
     /// How wide the thinnest stroke or hole of a text must be to be read
     /// once printed, in mm, from the nozzle.
     pub text_detail_mm: f64,
+    /// The least module of a gear whose teeth print well, in mm, from the
+    /// nozzle (F-410).
+    pub tooth_module_mm: f64,
 }
 
 impl Limits {
@@ -429,13 +441,14 @@ impl Limits {
             min_wall_mm,
             smallest_feature_mm: rules.smallest_feature.nozzles * nozzle_mm,
             text_detail_mm: rules.text.detail_nozzles * nozzle_mm,
+            tooth_module_mm: rules.tooth.module_nozzles * nozzle_mm,
         }
     }
 
     /// The checks among `wanted` that say something at all about the part of
     /// `request`. Corners are weak where a load turns, so a part whose main
-    /// load nobody named has none to note, and a part without a text has
-    /// none that could be too small.
+    /// load nobody named has none to note, and a part without a text or a
+    /// printed gear has none that could be too small.
     pub fn concerning(&self, request: &Value, wanted: &[Check]) -> Vec<Check> {
         let loaded = |check: Check| check != Check::SharpCorner || self.load.is_some();
         wanted
@@ -500,7 +513,7 @@ impl Limits {
             Check::SharpCorner => self.load.map(
                 |load| json!({ "load": load.name(), "max_turn_deg": self.corner_max_turn_deg }),
             ),
-            Check::TextSize | Check::BuildVolume => None,
+            Check::TextSize | Check::ToothSize | Check::BuildVolume => None,
         }
     }
 }
@@ -559,7 +572,7 @@ pub fn read_answer(
             Check::SmallestFeature => {
                 thinnest(check, limits.smallest_feature_mm, Status::Fail, measured)?
             }
-            Check::TextSize | Check::BuildVolume => {
+            Check::TextSize | Check::ToothSize | Check::BuildVolume => {
                 return Err(Error::Answer(format!(
                     "has {check}, which no worker measures"
                 )));
@@ -703,6 +716,7 @@ pub fn core_results(
     for &check in wanted.iter().filter(|c| CORE.contains(c)) {
         results.push(match check {
             Check::TextSize => text_size(limits, request, rebuilt)?,
+            Check::ToothSize => tooth_size(limits, request, rebuilt)?,
             Check::BuildVolume => build_volume(target, rebuilt)?,
             _ => continue,
         });
@@ -710,13 +724,58 @@ pub fn core_results(
     Ok(results)
 }
 
-/// The texts among the features of `request`.
-fn texts(request: &Value) -> impl Iterator<Item = &Value> {
+/// The features of the type `kind` in `request`.
+fn of_type<'v>(request: &'v Value, kind: &'static str) -> impl Iterator<Item = &'v Value> {
     let features = request.get("features").and_then(Value::as_array);
     features
         .into_iter()
         .flatten()
-        .filter(|f| f.get("type").and_then(Value::as_str) == Some("text"))
+        .filter(move |f| f.get("type").and_then(Value::as_str) == Some(kind))
+}
+
+/// The gears of `request` that are printed. Nobody prints a bought one.
+fn printed_gears(request: &Value) -> impl Iterator<Item = &Value> {
+    of_type(request, "gear").filter(|gear| gear.get("bought") != Some(&json!(true)))
+}
+
+/// Whether the nozzle can draw the teeth of the part's gears (F-410), by
+/// their module. The result gives the module of the finest gear, and the
+/// least one for the nozzle. A gear that a later feature cut away does not
+/// count.
+fn tooth_size(limits: &Limits, request: &Value, rebuilt: &Value) -> Result<CheckResult, Error> {
+    if part_corners(rebuilt)?.is_none() {
+        return Err(Error::NoBody);
+    }
+    let mut finest: Option<f64> = None;
+    let (mut faces, mut fine) = (Vec::new(), 0);
+    for gear in printed_gears(request) {
+        let id = gear.get("id").and_then(Value::as_str).unwrap_or_default();
+        let module = gear
+            .get("module_mm")
+            .and_then(Value::as_f64)
+            .filter(|mm| mm.is_finite() && *mm > 0.0)
+            .ok_or_else(|| Error::Rebuilt(format!("comes from a gear {id:?} with no module_mm")))?;
+        let mut teeth = made_by(rebuilt, id);
+        teeth.retain(|name| name.ends_with(".teeth"));
+        if teeth.is_empty() {
+            continue;
+        }
+        if module < limits.tooth_module_mm - LENGTH_SLACK_MM {
+            fine += 1;
+            faces.extend(teeth);
+        }
+        finest = Some(finest.map_or(module, |known| known.min(module)));
+    }
+    faces.sort();
+    faces.dedup();
+    let status = if fine > 0 { Status::Warn } else { Status::Pass };
+    Ok(CheckResult {
+        value_mm: finest,
+        limit_mm: finest.map(|_| limits.tooth_module_mm),
+        count: Some(fine),
+        faces: Some(faces),
+        ..CheckResult::new(Check::ToothSize, status)
+    })
 }
 
 /// Whether the texts of the part can be read once printed (ACW-99). The
@@ -733,7 +792,7 @@ fn text_size(limits: &Limits, request: &Value, rebuilt: &Value) -> Result<CheckR
     }
     let mut worst: Option<(f64, f64)> = None;
     let (mut faces, mut small) = (Vec::new(), 0);
-    for text in texts(request) {
+    for text in of_type(request, "text") {
         let id = text.get("id").and_then(Value::as_str).unwrap_or_default();
         let size = |key: &str| {
             text.get(key)

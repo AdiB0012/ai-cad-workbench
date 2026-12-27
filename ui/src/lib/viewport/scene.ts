@@ -222,8 +222,8 @@ const FIX_ROOM = 2;
 /** A card over the view is taken to cover this share of its width at most: in a narrow window it covers the faces whatever the camera does. */
 const CARD_MOST = 0.6;
 
-/** Which bought part's cut lies over which: a component holds shafts and bearings, and a screw goes through all the others. */
-const LAID_OVER: BoughtItem['kind'][] = ['component', 'bearing', 'heat_insert', 'nut', 'shaft', 'screw'];
+/** Which bought part's cut lies over which: a component holds shafts and bearings, a gear sits round a shaft, and a screw goes through all the others. */
+const LAID_OVER: BoughtItem['kind'][] = ['component', 'bearing', 'heat_insert', 'nut', 'gear', 'shaft', 'screw'];
 
 /** The build plane: at least 300 mm across, in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;

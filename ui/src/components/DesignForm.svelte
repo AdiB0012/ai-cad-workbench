@@ -12,6 +12,7 @@
   import { DESIGN_TOOLS, lockedBy, type FormTool, type Way } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { barForm, choicesOf, componentPoints, takesPick, targetIn, type AskedField, type ToolForm, type Values } from '../lib/menu/forms';
+  import GearPairForm from './GearPairForm.svelte';
   import ToolFields from './ToolFields.svelte';
   import ToolPanel from './ToolPanel.svelte';
 
@@ -30,8 +31,11 @@
   /** A feature the user picked that the form has no field for. */
   let misfit = $state<string | null>(null);
   let fields = $state<ToolFields>();
+  let gears = $state<GearPairForm>();
   let panel = $state<ToolPanel>();
 
+  /** A pair of gears belongs to no part, and has fields that no schema can ask for (F-410). */
+  const pair = $derived(way.tool === 'gear_mesh');
   const form = $derived(part ? formIn(part.id) : null);
   /** What to do while no part is chosen: a pick in the view that the tool takes chooses its part too. */
   const choose = $derived.by(() => {
@@ -147,7 +151,8 @@
   }
 
   function cancel(): void {
-    if (fields) fields.cancel();
+    if (pair) gears?.cancel();
+    else if (fields) fields.cancel();
     else close();
   }
 </script>
@@ -156,7 +161,7 @@
   bind:this={panel}
   title={t(ways.length > 1 && way.group === null ? way.label : `design.${button}`)}
   part={part?.id ?? null}
-  onpart={goTo}
+  onpart={pair ? undefined : goTo}
   oncancel={cancel}
 >
   {#snippet lead()}
@@ -171,7 +176,9 @@
       </div>
     {/if}
   {/snippet}
-  {#if form}
+  {#if pair}
+    <GearPairForm bind:this={gears} locked={lockedBy(core)} onclose={close} />
+  {:else if form}
     {#if misfit}<p class="misfit" role="status">{t('design.misfit', { feature: misfit })}</p>{/if}
     <ToolFields
       bind:this={fields}

@@ -46,6 +46,8 @@ pub(crate) fn alone(part: &SizedPart, size: &Resized, face: &FaceName) -> Option
             ("pin" | "alignment_pin", "length_mm", Role::Floor) => Some(-1.0),
             ("dovetail" | "text", "depth_mm", Role::Top) => Some(1.0),
             ("dovetail" | "text", "depth_mm", Role::Floor) => Some(-1.0),
+            // A gear's first face stays on its plane.
+            ("gear", "width_mm", Role::End) => Some(1.0),
             // An outward wall grows round the shape: its inside stays.
             ("shell", "thickness_mm", Role::Inner(_)) if !is_outward(request) => Some(1.0),
             _ => None,
@@ -154,6 +156,13 @@ impl Change<'_> {
             ("hole", Role::Floor | Role::Seat)
             | ("pin" | "alignment_pin" | "dovetail" | "text", Role::Top | Role::Floor) => {
                 self.plane(&face.feature)?
+            }
+            // Built into its plane, a gear's last face looks away from it.
+            ("gear", Role::Start | Role::End) => {
+                let along = (was["reverse"] == true) == (*role == Role::Start);
+                let way = if along { 1.0 } else { -1.0 };
+                let offset = |of: &Value| of["offset_mm"].as_f64().unwrap_or(0.0);
+                way * (self.plane(&face.feature)? + offset(now) - offset(was))
             }
             // The inside of a wall looks the other way than its outside.
             ("shell", Role::Inner(outside)) if !is_outward(was) => -self.run(outside)?,

@@ -538,6 +538,32 @@ fn exported_text(files: &Box40, language: &str) -> String {
     String::from_utf8(exported(files, "csv", language)).unwrap()
 }
 
+/// A bought pinion stands with the motor it goes on, by the name it is sold
+/// under and the shaft it fits (F-410).
+#[test]
+fn a_bought_gear_is_on_the_list_with_the_components() {
+    let files = Box40::default();
+    let mut path = project(&files);
+    let pinion = json!({ "part": "mount", "id": "pinion", "intent": "Drives the spur gear",
+                         "on": { "face": "floor.end" }, "diametral_pitch": 48, "teeth": 20,
+                         "width_mm": 8, "bore": { "diameter_mm": 3.17 }, "bought": true });
+    let added = hand(&mut path, "add_gear", pinion);
+    assert!(added.ok, "{added:?}");
+    for (language, group, name) in [
+        ("en", "Components", "Gear 48P 20T 3.17 mm"),
+        ("de", "Komponenten", "Zahnrad 48P 20T 3.17 mm"),
+    ] {
+        let input = json!({ "format": "csv", "language": language });
+        let made = hand(&mut path, "export_shopping_list", input);
+        assert!(made.ok, "{made:?}");
+        let bytes = files.0.lock().unwrap()["exports/shopping-list.csv"].clone();
+        let text = String::from_utf8(bytes).unwrap();
+        let row = text.lines().find(|line| line.contains(name));
+        let row = row.unwrap_or_else(|| panic!("no {name}: {text}"));
+        assert!(row.contains(&format!("\"{group}\"")), "{row}");
+    }
+}
+
 #[test]
 fn a_sheet_has_numbers_as_numbers_and_text_as_text() {
     let files = Box40::default();

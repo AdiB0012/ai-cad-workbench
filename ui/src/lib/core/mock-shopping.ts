@@ -17,7 +17,7 @@ export const NO_PRICES: MockPrices = { currency: 'EUR', items: {} };
 
 export const noShopping = (): ShoppingList => ({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
 
-const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'component'];
+const KINDS: BoughtItem['kind'][] = ['heat_insert', 'screw', 'nut', 'bearing', 'shaft', 'gear', 'component'];
 const ASKS: Record<string, BoughtItem['kind']> = { heat_insert: 'heat_insert', captive_nut: 'nut', bearing_seat: 'bearing' };
 /** The core's tables: an insert's thread, and the size a bare thread stands for. */
 const INSERTS: Record<string, string> = { M3: 'M3x5.7', M4: 'M4x8.1' };

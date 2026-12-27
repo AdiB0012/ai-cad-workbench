@@ -81,6 +81,12 @@ pub fn limits(check: Check, target: &Target, rules: &Printability) -> Vec<Worked
             rules.text.detail_nozzles,
             &rules.text.cite,
         )],
+        Check::ToothSize => vec![nozzles(
+            "module_mm",
+            limits.tooth_module_mm,
+            rules.tooth.module_nozzles,
+            &rules.tooth.cite,
+        )],
         Check::SharpCorner => vec![published(
             "max_turn_deg",
             limits.corner_max_turn_deg,

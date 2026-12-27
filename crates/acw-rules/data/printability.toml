@@ -104,6 +104,15 @@ cite = ["prusa-thin-walls"]
 detail_nozzles = 1.5
 cite = ["protolabs-network-rules", "xometry-text", "uzh-fdm"]
 
+# The finest teeth of a gear that print well (F-410), as the gear's module in
+# nozzle diameters. Sovol's guide to printed gears says that a 0.4 mm nozzle
+# struggles with modules below 1, which is two and a half nozzles: a tooth is
+# then almost four lines wide at the pitch circle. igus names a module of 0.5
+# as the least for a printed gear, so finer teeth are a warning and no more.
+[tooth]
+module_nozzles = 2.5
+cite = ["sovol-gears", "igus-gears"]
+
 # How the ways to lay a part on the plate are scored (F-506): four points
 # from 0 to 1, added up by their weights. The sources say what each point
 # measures and which way is better. They give no weights and no limits
@@ -191,6 +200,16 @@ checked = "2026-12-24"
 title = "Design guideline FDM, on legibility: a font of at least 14 points (University of Zurich)"
 url = "https://www.amf.uzh.ch/dam/jcr:fd1ee024-1a98-488b-89ec-ffd85befa786/Design-Guideline-FDM.pdf"
 checked = "2026-12-24"
+
+[sources.sovol-gears]
+title = "3D printing gears that actually work: a 0.4 mm nozzle struggles with modules below 1 (Sovol)"
+url = "https://www.sovol3d.com/blogs/news/3d-printing-gears-that-actually-work-backlash-orientation-and-material-tips"
+checked = "2026-12-27"
+
+[sources.igus-gears]
+title = "3 things you need to get right when 3D printing gears: a module of 0.5 or more (igus)"
+url = "https://toolbox.igus.com/?p=12528"
+checked = "2026-12-27"
 
 [sources.livesu-2017]
 title = "From 3D Models to 3D Prints: an Overview of the Processing Pipeline, on support volume, cusp height and anisotropy (Livesu et al., Eurographics 2017)"

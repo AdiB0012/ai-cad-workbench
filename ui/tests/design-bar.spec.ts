@@ -47,7 +47,7 @@ const TOP_FACE = { face: 'base.end' };
 const FRONT = ['base.end', 'base.side[front]'];
 const RIGHT = ['base.end', 'base.side[right]'];
 
-const BUTTONS = ['Sketch', 'Extrude', 'Revolve', 'Loft', 'Fillet', 'Hole', 'Pattern', 'Mirror', 'Component', 'Import'];
+const BUTTONS = ['Sketch', 'Extrude', 'Revolve', 'Loft', 'Fillet', 'Hole', 'Pattern', 'Mirror', 'Gear', 'Component', 'Import'];
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
@@ -71,6 +71,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         ['Hole', 'Pick a flat face in the view.'],
         ['Pattern', 'Pick a part: here, in the project tree or in the view.'],
         ['Mirror', 'Pick a part: here, in the project tree or in the view.'],
+        ['Gear', 'Pick a part: here, in the project tree or in the view.'],
         ['Component', 'Pick a part: here, in the project tree or in the view.'],
       ];
       for (const [name, ask] of asks) {
@@ -88,6 +89,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
         ['Loft', ['Part', 'Outline', 'Operation', 'Straight sides optional', 'Name', 'Why']],
         ['Pattern', ['In a line', 'Around an axis', 'Part', 'Base', 'Bolt holes', 'Direction', 'Count, with the original', 'Spacing', 'Name', 'Why']],
         ['Mirror', ['Part', 'Base', 'Bolt holes', 'Mirror plane', 'Name', 'Why']],
+        [
+          'Gear',
+          [
+            ...['Pitch', 'Module', 'Pair', 'Part', 'Stands on', 'Pitch', 'Teeth', 'Width', 'Bought, not printed optional', 'Shaft diameter optional', 'Across the flat optional', 'Fit optional'],
+            ...['Offset from the face optional', 'Turned by optional', 'Turn round optional', 'Pressure angle optional', 'Name', 'Why'],
+          ],
+        ],
         ['Component', ['Part', 'Component', 'Stands on', 'Offset from the face optional', 'Turn round optional', 'Turned by optional', 'Name', 'Why']],
       ];
       await panel(page).locator('[data-action="selection.part.motor_mount"]').click();
@@ -592,6 +600,9 @@ test('the bar needs a project with a part, and fits the window in both languages
   await page.keyboard.press('Escape');
   await page.keyboard.press('3');
   await expect(page.locator('[data-action="viewport.views"]')).toHaveText('Ansicht: Rechts');
+  await oneRow('Konstruktionswerkzeuge');
+  // The font is the system's, and DejaVu Sans is the widest one it may be.
+  await page.evaluate(() => document.body.style.setProperty('font-family', "'DejaVu Sans'"));
   await oneRow('Konstruktionswerkzeuge');
   expect(errors).toEqual([]);
 });

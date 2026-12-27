@@ -83,6 +83,7 @@ FEATURE_TYPES = [
     "dovetail",
     "snap_fit",
     "text",
+    "gear",
 ]
 # A score runs from 0 to 100, 100 the best (Appendix A, 2.2). `one_to` is a
 # scale, such as 7 for 1:7 (F-103), and `_px` a place on an image (F-704).
@@ -91,15 +92,17 @@ UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|px|deg|g|g_mm2|pct|unit)$|(^|_)score$|^o
 # `replaces` number rather than count: a tool's version, a print record's id
 # in prints.jsonl, and a decision's place in the list (F-212). `strength`
 # ranks the joints from 1 to 3 (F-507). `sides` is how many sides a polygon
-# has (F-101). `plate` and `copy` are the numbers of a build plate and of a
-# piece of a part on it (F-511).
+# has (F-101), and `diametral_pitch` how many teeth a gear has for each inch
+# (F-410). `plate` and `copy` are the numbers of a build plate and of a piece
+# of a part on it (F-511).
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength|plate|copy)$"
-    r"|_count$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength"
+    r"|diametral_pitch|plate|copy)$|_count$|(^|_)teeth$"
 )
 # Numbers that have no unit in their name. `value_resolved` stands beside its
-# unit, and `times` is how often a term counts in a number (F-208).
-BARE_NUMBERS = {"value_resolved", "times"}
+# unit, and `times` is how often a term counts in a number (F-208). The two
+# ratios of a gear pair have none (F-410).
+BARE_NUMBERS = {"value_resolved", "times", "ratio", "contact_ratio"}
 # Money: the unit is the project's currency, which stands beside it (F-409).
 MONEY = re.compile(r"(^|_)(price|cost)$")
 # Fields that would carry a fit-critical size, wherever they sit in the input.
@@ -113,6 +116,12 @@ JOINT_FIELD = re.compile(
 FIT_CLASSES = ["press", "sliding", "loose"]
 # The tools that build a whole joint, both ends in one call (F-507).
 WHOLE_JOINTS = {"add_joint"}
+# The tools of gears (F-410), with the diameters each may take: a gear's bore
+# names the shaft's own diameter, and the rules engine adds the fit to it.
+GEARS: dict[str, set[tuple[str, ...]]] = {
+    "add_gear": {("bore", "diameter_mm")},
+    "gear_mesh": set(),
+}
 # The tool that builds a whole part from the app's own data. Its fields are
 # named there and not in the schema. The calls it makes run through the
 # registry, so a diameter for a hole whose size a fit decides is refused.
@@ -133,7 +142,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 76
+FULL_COUNT = 78
 
 
 def load() -> dict[str, Any]:
@@ -314,8 +323,8 @@ def unit_names(
     """Measured fields carry their unit in their name, in any form: a number,
     a type list with a number, a oneOf or anyOf with a number branch, an array
     of numbers, or any of these behind a $ref. Integers are counts and must be
-    named as counts. A field named with a unit is not looked into: its parts
-    share that unit."""
+    named as counts. A field named with a unit or as a count is not looked
+    into: its parts share it."""
     if not isinstance(schema, dict):
         return []
     ref = schema.get("$ref", "")
@@ -333,7 +342,7 @@ def unit_names(
             found.append(f"{here} is a number without a unit in its name")
         elif {"integer", "array of integer"} & k and not has_unit and not COUNT_NAMES.search(name):
             found.append(f"{here} is an integer, so a count, but its name does not say so")
-        if not has_unit:
+        if not has_unit and not COUNT_NAMES.search(name):
             found += unit_names(sub, defs, here, seen)
     if "items" in schema:
         found += unit_names(schema["items"], defs, path, seen)
@@ -424,6 +433,9 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     properties = t["input"].get("properties", {})
     if n in WHOLE_JOINTS:
         return whole_joint(t, defs)
+    if n in GEARS:
+        fields = {path for path in field_paths(t["input"], defs) if FIT_FIELD.search(path[-1])}
+        return [f"{n}: takes a raw {'/'.join(path)}" for path in sorted(fields - GEARS[n])]
     if n in WHOLE_PARTS:
         return []
     if "kind" not in properties and "fit" in properties:
