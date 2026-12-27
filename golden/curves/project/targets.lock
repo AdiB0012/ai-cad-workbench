@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "targets": {
+    "p1s_pla": {
+      "fit_table": {
+        "calibration": "uncalibrated",
+        "hole_shrink_mm": 0.186,
+        "loose_mm": 0.4,
+        "material": "pla",
+        "press_mm": 0.1,
+        "printer": "bambu-lab-p1s",
+        "sliding_mm": 0.2
+      },
+      "material": {
+        "based_on": "Bambu PLA Basic",
+        "density": {
+          "cite": [
+            "tds"
+          ],
+          "g_per_cm3": 1.24
+        },
+        "heat_limit": {
+          "cite": [
+            "tds"
+          ],
+          "condition": "Test bars annealed and dried at 55 °C for 8 h",
+          "hdt_c": 57.0,
+          "load_mpa": 0.45
+        },
+        "id": "pla",
+        "min_wall": {
+          "cite": [
+            "prusa-modeling"
+          ],
+          "perimeters": 2
+        },
+        "name": "PLA",
+        "schema_version": 1,
+        "sources": {
+          "prusa-modeling": {
+            "checked": "2026-12-21",
+            "title": "Modeling with 3D printing in mind, section Thin walls and minimum feature size (Prusa Knowledge Base)",
+            "url": "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
+          },
+          "tds": {
+            "checked": "2026-12-21",
+            "title": "Bambu PLA Basic Technical Data Sheet V3.0 (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_pla_basic_technical_data_sheet.pdf"
+          }
+        },
+        "strength": {
+          "cite": [
+            "tds"
+          ],
+          "condition": "Test bars annealed and dried at 55 °C for 8 h",
+          "tensile_xy_mpa": 35.0,
+          "tensile_z_mpa": 31.0
+        }
+      },
+      "nozzle": {
+        "diameter_mm": 0.4
+      },
+      "printer": {
+        "id": "bambu-lab-p1s",
+        "print_defaults": [
+          {
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "nozzle_mm": 0.4
+          }
+        ]
+      }
+    }
+  }
+}

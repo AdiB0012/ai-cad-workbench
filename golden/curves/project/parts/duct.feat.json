@@ -1,0 +1,108 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "duct_d"
+          },
+          "id": "outside"
+        },
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "duct_d - 2 * wall_t"
+          },
+          "id": "inside"
+        }
+      ],
+      "id": "ring",
+      "intent": "d1",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "inlet",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "20 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "bend",
+          "spline": {
+            "points": [
+              [
+                "20 mm",
+                "0 mm"
+              ],
+              [
+                "40 mm",
+                "6 mm"
+              ],
+              [
+                "60 mm",
+                "24 mm"
+              ],
+              [
+                "80 mm",
+                "30 mm"
+              ]
+            ],
+            "smooth": "both"
+          }
+        },
+        {
+          "id": "outlet",
+          "line": {
+            "from": [
+              "80 mm",
+              "30 mm"
+            ],
+            "to": [
+              "95 mm",
+              "30 mm"
+            ]
+          }
+        }
+      ],
+      "id": "way",
+      "intent": "d1",
+      "on": {
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "duct",
+      "intent": "d1",
+      "operation": "new",
+      "path": "way",
+      "profile": "ring",
+      "type": "sweep"
+    }
+  ],
+  "part": "duct",
+  "schema_version": 1
+}

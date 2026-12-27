@@ -12,10 +12,11 @@ is fixed by rules, never by the kernel:
   X is normal to it), and the second axis is the face normal crossed with
   the first.
 
-Each entity becomes one edge that keeps the entity's id. Entities that meet
-share one vertex, so the loops they close are wires without any repair, and
-the kernel's history can name every face swept from an edge after its
-entity (Appendix B, 5.1, rule 2).
+Each entity becomes one edge that keeps the entity's id: a line, an arc, a
+circle, or a smooth curve through the control points the core worked out
+(ACW-103). Entities that meet share one vertex, so the loops they close are
+wires without any repair, and the kernel's history can name every face swept
+from an edge after its entity (Appendix B, 5.1, rule 2).
 """
 
 from __future__ import annotations
