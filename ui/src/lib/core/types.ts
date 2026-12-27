@@ -702,6 +702,8 @@ export interface Slices {
   chats: ChatsView;
   /** Local-only mode and the connection log (F-304, NF-17). */
   privacy: PrivacyView;
+  /** The programs from outside that may work in the app, such as the user's own Claude Code (F-310). */
+  clients: ClientsView;
   /** Which providers have an API key in the OS keychain (F-306). */
   keys: KeysView;
   /** The adapter the assistant uses and what each adapter reaches (F-300). */
@@ -2261,6 +2263,44 @@ export interface PrivacyView {
   settings_error: string | null;
 }
 
+/** The clients slice: the MCP server for the user's own Claude Code and other programs (F-310, NF-15). */
+export interface ClientsView {
+  /** The user's switch. */
+  on: boolean;
+  /** `local_only`: the switch is on, and local-only mode keeps the server closed all the same (F-304). */
+  state: 'off' | 'starting' | 'on' | 'local_only' | 'failed';
+  /** Why the server does not run, for `failed`. */
+  error: string | null;
+  /** The address for programs that connect over HTTP. */
+  address: string | null;
+  /** Why the OS keychain does not hold the way in: only a program that is given the address and the token connects then. */
+  unkept: string | null;
+  /** The programs that are connected, the first to come first. */
+  connected: ClientView[];
+}
+
+/** A program that is connected. It gave its name itself. */
+export interface ClientView {
+  id: number;
+  name: string;
+  /** Whether a piece of work of it is open in the app. */
+  works: boolean;
+}
+
+/** What the user copies to connect Claude Code or Claude Desktop. */
+export interface ClientsLines {
+  /** The command that adds the app to Claude Code. */
+  claude_code: string;
+  /** The entry for Claude Desktop's settings file. */
+  claude_desktop: string;
+}
+
+/** What a program that connects over HTTP needs. The token goes to the clipboard and nowhere else (NF-13). */
+export interface ClientsWay {
+  address: string;
+  token: string;
+}
+
 /** One provider's API key: never the key, only whether the keychain holds one. */
 export interface KeyView {
   provider: string;
@@ -2895,6 +2935,8 @@ export interface ChatMessage {
   taken_back: boolean;
   /** The id of the model that gave the reply, which the user can switch in mid-conversation (UC-08); `null` for the user's message. */
   model: string | null;
+  /** The program from outside that wrote the message where the user's would stand (F-310). */
+  by: string | null;
 }
 
 /** The user's approval of a plan card. */
@@ -3109,6 +3151,8 @@ export interface ChatAnswer {
 export interface ChatView {
   /** The connected model's name, or `null` while none is connected. */
   model: string | null;
+  /** The program from outside whose turn runs, or that waits for the user: what they answer now goes to it, not to the model (F-310). */
+  program: string | null;
   messages: ChatMessage[];
   /** The images attached to the next message. */
   draft: ChatImage[];
@@ -3683,6 +3727,12 @@ export interface Commands {
   chat_detach_image: { args: { id: number }; result: Applied };
   /** Turns local-only mode on or off; the core keeps it in the app's settings (F-304). */
   privacy_set_local_only: { args: { on: boolean }; result: Applied };
+  /** Lets programs from outside work in the app, or cuts off every one that is connected; the core keeps the switch in the app's settings (F-310, NF-15). */
+  clients_set_on: { args: { on: boolean }; result: Applied };
+  /** What the user copies to connect Claude Code or Claude Desktop. */
+  clients_lines: { args: NoArgs; result: ClientsLines };
+  /** The server's address and token, for the user to copy; `clients_off` while no program can connect. */
+  clients_way: { args: NoArgs; result: ClientsWay };
   /** Picks the model the assistant talks to; the core keeps it in the app's settings and the conversation goes on with it (F-300, UC-08). `base_url` is for the OpenAI-compatible adapter. */
   model_set: { args: { provider: ModelProvider; model: string; base_url: string | null }; result: Applied };
   /** Looks for the user's Claude Code and asks it whether it is signed in (F-313). Local-only mode leaves it unasked. */
@@ -3825,6 +3875,7 @@ export type ChangeCommand =
   | 'chat_attach_image'
   | 'chat_detach_image'
   | 'privacy_set_local_only'
+  | 'clients_set_on'
   | 'model_set'
   | 'claude_code_check'
   | 'models_discover'

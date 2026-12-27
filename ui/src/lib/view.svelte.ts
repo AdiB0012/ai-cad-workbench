@@ -132,7 +132,7 @@ export interface PlateForm {
 }
 
 /** The sections of the settings dialog (spec section 7, "Settings"): the open project's, then the app's. */
-export const SETTINGS_SECTIONS = ['project', 'general', 'providers', 'printers', 'materials', 'privacy'] as const;
+export const SETTINGS_SECTIONS = ['project', 'general', 'providers', 'printers', 'materials', 'programs', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export class View {

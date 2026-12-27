@@ -330,6 +330,9 @@ pub enum GatewayError {
     /// The model is not set up to be reached: no API key, or an address
     /// that cannot be used. Nothing was sent.
     Setup(String),
+    /// The program from outside that did the work disconnected from the app:
+    /// its name (F-310).
+    Left(String),
 }
 
 impl GatewayError {
@@ -342,6 +345,7 @@ impl GatewayError {
             Self::BadCall { .. } => "model_bad_call",
             Self::TooLong { .. } => "model_too_long",
             Self::Setup(_) => "model_setup",
+            Self::Left(_) => "program_left",
         }
     }
 }
@@ -362,6 +366,7 @@ impl fmt::Display for GatewayError {
                 "the request is longer than the model's context window: {message}"
             ),
             Self::Setup(detail) => write!(f, "the model is not set up: {detail}"),
+            Self::Left(program) => write!(f, "{program} disconnected from the app"),
         }
     }
 }

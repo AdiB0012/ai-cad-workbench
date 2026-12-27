@@ -205,6 +205,8 @@ pub struct Slices {
     pub last_run: Option<LastRun>,
     /// The projects opened last, for the start page and the project menu.
     pub recent: RecentView,
+    /// The programs from outside that work in the app (F-310).
+    pub clients: crate::clients::ClientsView,
     /// Which sections of the project panel the user folded away.
     pub panel: PanelSettings,
 }
@@ -1068,7 +1070,25 @@ pub struct Workbench {
     timeline: SharedTimeline,
     /// Its earlier sessions, until a thread reads them.
     unread: Option<Unread>,
+    /// The programs from outside that are connected (F-310).
+    clients: Arc<crate::clients::Clients>,
+    /// The program whose work the conversation shows, until the user goes
+    /// to another one.
+    guest: Option<Guest>,
 }
+
+/// A program from outside that works in the conversation (F-310).
+struct Guest {
+    /// The server's number for it.
+    client: u64,
+    /// What stands for the turn's model.
+    driver: Arc<crate::desk::Driver>,
+}
+
+/// What a program from outside hears when the conversation of its work is
+/// closed.
+const LEFT_ALONE: &str = "The user closed the project or the conversation of your work in the app, \
+so that work is over.";
 
 /// How many servers' answers the models slice keeps.
 const MAX_FOUND: usize = 8;
@@ -1220,6 +1240,8 @@ impl Workbench {
             switches: 0,
             timeline: SharedTimeline::default(),
             unread: None,
+            clients: Arc::default(),
+            guest: None,
         };
         bench.restock();
         bench
@@ -2281,6 +2303,7 @@ impl Workbench {
         chat.set_looks(self.chat.looks());
         chat.set_price(self.price);
         self.chat = chat;
+        self.guest = None;
     }
 
     /// The project just opened: its conversations are listed, and the last
@@ -3960,33 +3983,205 @@ impl Workbench {
         ) -> Result<(u64, ChatRequest), AgentError>,
     ) -> Result<ChatTurn, Failure> {
         self.open_mut()?;
+        // F-310: what the user says to a program that waits for them goes to
+        // that program.
+        let guest = self
+            .guest
+            .as_ref()
+            .filter(|guest| self.clients.desk.waits_for_user(guest.client))
+            .map(|guest| Arc::clone(&guest.driver));
+        if let Some(driver) = guest {
+            let started = self.turn_of(driver, None, at, images, start)?;
+            self.clients.desk.goes_on();
+            return Ok(started);
+        }
         let provider = self
             .provider
             .clone()
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
+        let kind = self.settings.models.provider;
+        self.turn_of(provider, Some(kind), at, images, start)
+    }
+
+    /// The program `client`, which the app shows as `name`, begins the piece
+    /// of work its `call` names (F-310): a new conversation, unless the one
+    /// on the screen is its own. The turn runs as one of the app's own
+    /// assistant does, with the program in the place of the model. `call`
+    /// stays where it is while the work does not begin. Answers the reply to
+    /// stream, and the number the call waits under.
+    pub fn client_begins(
+        &mut self,
+        client: u64,
+        name: &str,
+        call: &mut Option<acw_mcp::Call>,
+        at: &str,
+    ) -> Result<(ChatTurn, u64), Failure> {
+        // The switch may have gone off while this waited for its turn.
+        if !self.clients_may_connect() {
+            return Err(crate::clients::clients_off());
+        }
+        self.open_mut()?;
+        self.nothing_waits()?;
+        // It may set aside a question or a plan of its own, also one from
+        // before it connected again, but none of the app's assistant: not
+        // even where the user asked that one in the program's conversation.
+        if self.chat.waiting().is_some() && self.chat.turn_program() != Some(name) {
+            return Err(Failure::new(
+                "chat_waiting",
+                "the assistant in the app waits for the user's answer or approval",
+            ));
+        }
+        let task = call
+            .as_ref()
+            .and_then(|call| call.input["task"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let length = task.trim().chars().count();
+        if !(1..=acw_agent::driven::MAX_SAID).contains(&length) {
+            return Err(Failure::new(
+                "invalid_task",
+                format!(
+                    "start_work takes a `task` of 1 to {} characters, and this one has {length}",
+                    acw_agent::driven::MAX_SAID
+                ),
+            ));
+        }
+        if self
+            .guest
+            .as_ref()
+            .is_none_or(|guest| guest.client != client)
+        {
+            self.chat_new(false)?;
+        }
+        let Some(taken) = call.take_if(|call| !call.is_over()) else {
+            return Err(Failure::new("invalid_task", "the call is over"));
+        };
+        let desk = Arc::clone(&self.clients.desk);
+        let driver = Arc::new(crate::desk::Driver::begins(desk, client, name, taken));
+        let started = self.turn_of(
+            Arc::clone(&driver) as _,
+            None,
+            at,
+            false,
+            |chat, selection| chat.begin(&task, selection),
+        );
+        match started {
+            Ok(turn) => {
+                let number = driver.work();
+                self.guest = Some(Guest { client, driver });
+                Ok((turn, number))
+            }
+            Err(failure) => {
+                *call = self.clients.desk.takes_back(driver.work());
+                Err(failure)
+            }
+        }
+    }
+
+    /// Tells the program that works in the conversation what its call waits
+    /// for, or how its work ended (F-310). Whoever changes the workbench
+    /// calls it after the change.
+    pub fn tell_program(&self) {
+        let desk = &self.clients.desk;
+        let Some(guest) = &self.guest else {
+            desk.over(|| vec![acw_gateway::Part::Text(LEFT_ALONE.into())]);
+            return;
+        };
+        if self.chat.turn().is_some() || desk.working() != Some(guest.client) {
+            return;
+        }
+        match self.chat.waiting() {
+            // What Verify measured, before the user decides on it.
+            Some(Waiting::Review) => desk.waits(Waiting::Review, || self.chat.last_word()),
+            Some(waiting) => desk.waits(waiting, Vec::new),
+            None => desk.over(|| self.chat.last_word()),
+        }
+    }
+
+    /// The program whose turn runs, or that waits for the user.
+    fn program_at_work(&self) -> Option<&str> {
+        let guest = self.guest.as_ref()?;
+        let works = if self.chat.turn().is_some() {
+            self.chat.turn_program().is_some()
+        } else {
+            self.clients.desk.waits_for_user(guest.client)
+        };
+        works.then(|| guest.driver.model())
+    }
+
+    /// The programs from outside, for the commands.
+    pub fn clients(&self) -> Arc<crate::clients::Clients> {
+        Arc::clone(&self.clients)
+    }
+
+    /// Whether programs from outside may connect now (F-310). What they read
+    /// goes to their own models, so not in local-only mode (F-304).
+    pub fn clients_may_connect(&self) -> bool {
+        self.settings.outside_programs && !self.settings.local_only
+    }
+
+    /// Turns the switch for programs from outside on or off, and keeps it in
+    /// the settings file (NF-15). As with local-only mode, the side that
+    /// lets nothing out takes effect at once, and the other one waits for
+    /// the file.
+    pub fn set_outside_programs(&mut self, on: bool) -> Result<(), Failure> {
+        let settings = AppSettings {
+            outside_programs: on,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        if !on || saved.is_ok() {
+            self.settings = settings;
+        }
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
+    }
+
+    /// Starts a turn as [`Workbench::chat_start`] does, on `provider`: the
+    /// model of the adapter `kind`, or a program from outside without one.
+    fn turn_of(
+        &mut self,
+        provider: Arc<dyn Provider>,
+        kind: Option<Option<ProviderKind>>,
+        at: &str,
+        images: bool,
+        start: impl FnOnce(
+            &mut Conversation,
+            Vec<acw_agent::Selected>,
+        ) -> Result<(u64, ChatRequest), AgentError>,
+    ) -> Result<ChatTurn, Failure> {
+        self.open_mut()?;
         // The build's change holds the workspace until the user decides
         // (F-204, F-205), and so do a call that waits for a click (F-209)
         // and a fix under preview (F-214).
         self.nothing_waits()?;
         // A turn that runs stops at the budget as at a limit.
-        let budget = self.within_budget(at)?;
+        let budget = match kind {
+            Some(_) => self.within_budget(at)?,
+            // Its tokens are its own user's.
+            None => None,
+        };
         self.chat.set_budget(budget);
         let selection = self.selection.iter().map(to_agent).collect();
         // F-302: the turn goes by what the model in use can do.
-        let abilities = self.abilities();
+        let (abilities, price) = match kind {
+            Some(_) => (self.abilities(), self.price),
+            None => (crate::desk::ABILITIES, Some(Price::FREE)),
+        };
         self.chat.set_abilities(abilities);
+        self.chat.set_price(price);
+        self.chat
+            .set_program(kind.is_none().then(|| provider.model()));
         // F-307: token estimates learn from the replies of one model.
-        let kind = self
-            .settings
-            .models
-            .provider
-            .map_or("unknown", ProviderKind::name);
-        self.chat.set_model(&format!("{kind}/{}", provider.model()));
+        let adapter = match kind {
+            Some(kind) => kind.map_or("unknown", ProviderKind::name),
+            None => "mcp",
+        };
+        self.chat
+            .set_model(&format!("{adapter}/{}", provider.model()));
         self.chat.set_tries_again(provider.tries_again());
-        let key = self
-            .settings
-            .models
-            .provider
+        let key = kind
+            .flatten()
             .map(|kind| ModelKey::of(&self.settings.models, kind));
         // F-307: Ollama says the window only of a model it has loaded.
         let loads = key
@@ -4024,7 +4219,12 @@ impl Workbench {
             _ => None,
         });
         let mut ctx = self.chat.context();
-        ctx.read_outside_text |= images;
+        // The turn before may have been another's.
+        ctx.actor = match kind {
+            Some(_) => Actor::Agent,
+            None => Actor::McpClient,
+        };
+        ctx.read_outside_text |= images || kind.is_none();
         let revision = path.transactions().revision();
         path.begin(&ctx, revision, at, log)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
@@ -4033,13 +4233,9 @@ impl Workbench {
                 // The turn may change what the fixes are for (F-214).
                 self.failed = None;
                 self.optimizing = None;
-                let control = TurnControl::new(self.halt.clone());
+                let control = TurnControl::of(self.halt.clone(), kind.is_none());
                 let bill = Arc::new(Bill {
-                    provider: self
-                        .settings
-                        .models
-                        .provider
-                        .map_or("unknown", ProviderKind::name),
+                    provider: adapter,
                     model: provider.model().to_owned(),
                     price: self.chat.turn_price(),
                     project: open.root().display().to_string(),
@@ -4202,6 +4398,7 @@ impl Workbench {
         else {
             return Err(agent_failure(AgentError::NoConfirmation));
         };
+        self.clients.desk.goes_on();
         let ctx = self.chat.context();
         let Phase::Open(open) = &mut self.phase else {
             return Err(no_project());
@@ -4244,6 +4441,8 @@ impl Workbench {
                 if let Some(turn) = &self.live {
                     turn.provider.end_turn();
                 }
+                // A program's turn had a price of its own.
+                self.chat.set_price(self.price);
                 let keep = matches!(
                     self.chat.waiting(),
                     Some(Waiting::Review | Waiting::Confirmation)
@@ -4370,6 +4569,7 @@ impl Workbench {
         slices.chat = crate::chat::view(
             &self.chat,
             self.provider.as_ref().map(|p| p.model()),
+            self.program_at_work(),
             self.abilities(),
             match &self.phase {
                 Phase::Open(open) => Some(open.path.transactions().state().plan()),
@@ -4409,6 +4609,9 @@ impl Workbench {
         slices.shopping = slices.shopping.timed(&self.slicing.times());
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
+        slices.clients = self
+            .clients
+            .view(self.settings.outside_programs, self.settings.local_only);
         slices.panel = self.settings.panel.clone();
         slices
     }
@@ -4515,6 +4718,7 @@ impl Workbench {
                     slicer: SlicerView::default(),
                     last_run: None,
                     recent: RecentView::default(),
+                    clients: crate::clients::ClientsView::default(),
                     panel: PanelSettings::default(),
                 }
             }
@@ -5956,6 +6160,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         selection,
         chat,
         chats,
+        clients,
         privacy,
         keys,
         models,

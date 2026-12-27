@@ -2,7 +2,8 @@
   // The bar at the bottom of the window (spec section 7): whether the
   // project is saved, its revision, what the last rebuild took (NF-02), in
   // Assemble mode how many parts stand in their places (F-111), the model in use and where it runs, and the connections under way, with a
-  // click to their log (F-304). On the project's plan, what the assistant
+  // click to their log (F-304), and the programs from outside that are
+  // connected (F-310). On the project's plan, what the assistant
   // cost this month (F-305) takes the place of the rebuild and the places. It
   // shows the core's slices as they are.
   import { getContext } from 'svelte';
@@ -86,6 +87,10 @@
   {#if core.privacy.local_only}
     <span class="local-only"><ActionButton id="settings.section.privacy" variant="text">{t('status.localOnly')}</ActionButton></span>
   {/if}
+  <!-- NF-15: in view while a program from outside is connected; it opens their settings. -->
+  {#if core.clients.connected.length > 0}
+    <span class="programs"><ActionButton id="status.programs" variant="text" /></span>
+  {/if}
   <span class="connections">
     <ActionButton id="status.connections" variant="text">
       {#if open.length > 0}<span class="dot" aria-hidden="true"></span>{/if}
@@ -166,6 +171,7 @@
     gap: 6px;
   }
   .report :global(.tb),
+  .programs :global(.tb),
   .connections :global(.tb),
   .language :global(.tb) {
     /* 18 px high, so the 28 px bar keeps its height. */
