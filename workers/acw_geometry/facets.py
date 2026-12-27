@@ -45,6 +45,7 @@ import itertools
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 
 import numpy as np
 from numpy.typing import NDArray
@@ -104,9 +105,10 @@ def followed(shape: TopoDS_Shape,
     error_mm = resolution.max_error_mm * FIRST_SHARE
     turn_deg = resolution.max_turn_deg
     while error_mm > LINEAR_MM:
-        points, tris, _ = _mesh(shape, Resolution(error_mm, max(turn_deg, ANGULAR_DEG)))
-        if _closed(tris) and stray_mm(shape) <= resolution.max_error_mm * MEASURED_SHARE:
-            return points, tris
+        with suppress(RebuildError):  # Finer tolerances may mesh a face these did not.
+            points, tris, _ = _mesh(shape, Resolution(error_mm, max(turn_deg, ANGULAR_DEG)))
+            if _closed(tris) and stray_mm(shape) <= resolution.max_error_mm * MEASURED_SHARE:
+                return points, tris
         error_mm *= NEXT_SHARE
         turn_deg *= NEXT_SHARE
     return triangles(shape)

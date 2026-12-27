@@ -22,6 +22,7 @@ from test_facets import neck
 from test_rebuild import extrude, part, plate, sketch
 
 from acw_geometry import facets, frame
+from acw_geometry.errors import RebuildError
 from acw_geometry.export import export_part, export_plate, export_sizes, model_bytes
 from acw_geometry.facets import followed, stray_mm
 from acw_geometry.naming import faces_of
@@ -114,12 +115,15 @@ def test_what_is_measured_is_no_less_than_what_is_there() -> None:
             assert there * facets.MEASURED_SHARE <= stray_mm(shape) <= there * 1.2
 
 
-def test_a_mesh_that_does_not_close_is_made_finer(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_mesh_that_does_not_close_is_made_finer(monkeypatch: pytest.MonkeyPatch, fails: bool) -> None:
     shape = body(part(*plate()))
     real, made = facets._mesh, []
 
     def torn(shape: TopoDS_Shape, resolution: Resolution = FINEST) -> Any:
         made.append(resolution)
+        if fails and resolution != FINEST:
+            raise RebuildError("KERNEL_FAILED", None, "a face of the part could not be meshed")
         points, tris, owners = real(shape, resolution)
         return (points, tris, owners) if resolution == FINEST else (points, tris[1:], owners[1:])
 

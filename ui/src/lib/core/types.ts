@@ -3173,8 +3173,9 @@ export interface Commands {
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
   /** The sizes of what `reference` names in `part` of the committed model, as the selection names it (F-107, F-109). It waits for no other command. */
-  export_sizes: { args: { part: string }; result: ExportSize[] };
   model_sizes: { args: { part: string; reference: NonNullable<Selected['reference']> }; result: ModelSize[] };
+  /** What the committed `part` comes to at each export resolution: its largest error, its triangles and the bytes of its files (F-702). It waits for no other command. */
+  export_sizes: { args: { part: string }; result: ExportSize[] };
   /**
    * An export tool, such as `export`, on the committed model: it writes a
    * file to the project's `exports/` and names it (F-702). `label` names the

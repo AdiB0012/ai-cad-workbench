@@ -88,6 +88,7 @@ test('a resolution says what it does before it is used, as one undo step', async
   await expect(change.getByRole('button', { name: 'Use Coarse' })).toBeInViewport({ ratio: 1 });
   await expect(change).toContainText('What changing to Coarse does');
   await expect(change).toContainText(/An M3 screw hole lets a pin of Ø.3\.77.mm through, instead of Ø.3\.80.mm\./);
+  await expect(change).toContainText('Round holes get a little tighter');
   await expect(picture(page)).toContainText('24 flat sides');
   await expect(picture(page).getByRole('img')).toHaveAccessibleName(/3\.80 mm wide, has 24 flat sides .* 3\.77 mm\.$/);
   await change.getByRole('button', { name: 'Keep Fine' }).click();
@@ -103,6 +104,11 @@ test('a resolution says what it does before it is used, as one undo step', async
   expect(await sent(page, 'edit_call')).toMatchObject([
     { tool: 'set_export_resolution', input: { resolution: 'coarse' }, label: 'Set the export resolution to Coarse' },
   ]);
+  // Finer than the one in use is wider, and only Fine is as the coupon.
+  await choice('Standard').check();
+  await expect(change).toContainText(/lets a pin of Ø.3\.79.mm through, instead of Ø.3\.77.mm\./);
+  await expect(change).toContainText('Round holes get a little wider');
+  await expect(change).not.toContainText('match the fit coupon again');
   await choice('Fine').check();
   await expect(change).toContainText('match the fit coupon again');
   await settings(page).getByRole('button', { name: 'Close settings' }).click();

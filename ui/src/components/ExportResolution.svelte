@@ -35,6 +35,10 @@
   const at = $derived(view?.choices.findIndex((choice) => choice.id === shown) ?? -1);
   const was = $derived(view?.choices.findIndex((choice) => choice.id === now) ?? -1);
   const cut = $derived(view?.hole?.cut[at] ?? null);
+  /** What the pick does to round holes, against the choice that holds: only Fine is as the fit coupon. The core lists the finest first. */
+  const does = $derived<MessageKey>(
+    shown === 'fine' ? 'resolution.change.finest' : at < was ? 'resolution.change.finer' : 'resolution.change.coarser',
+  );
   let sending = $state(false);
   const locked = $derived(sending ? 'design.sending' : lockedBy(core));
 
@@ -146,7 +150,7 @@
             {@const says = { screw: view.hole.screw, admits: mm(cut.admits_mm), before: mm(view.hole.cut[was]?.admits_mm ?? cut.admits_mm) }}
             <li>{t('resolution.change.hole', says)}</li>
           {/if}
-          <li>{t(shown === 'fine' ? 'resolution.change.finer' : 'resolution.change.coarser')}</li>
+          <li>{t(does)}</li>
           <li>{t('resolution.change.files')}</li>
         </ul>
         {#if locked}<p class="note">{t(locked)}</p>{/if}
