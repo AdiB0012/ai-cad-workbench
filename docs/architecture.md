@@ -526,7 +526,9 @@ A car can be free of collisions and still be impossible to assemble: a key does 
 - What nobody could look at is named with why. The model may then not say that everything can be put together.
 - The open warnings of a turn's first message name the first five findings (`CANNOT_BE_PUT_IN`), and what was not looked at (`ASSEMBLY_NOT_LOOKED_AT`). While the search runs, `ASSEMBLY_RUNNING` says so (NF-05).
 
-**Verify** (F-204, AD-18). Every build is checked without being asked, as `assembly.order`: a thing that is stuck and was not before, or whose way is blocked by nothing that blocked it before, is a warning. It does not fail the build, since only straight ways are looked at and a hand may tilt a part in. What was so before the build is a note. A plan may assert `can_be_assembled`, for one part or for all. This check fails on a finding, on an overlap and on what could not be looked at, since the plan asked for it.
+**Verify** (F-204, AD-18). Every build is checked without being asked, as `assembly.order`: a thing that is stuck and was not before, or whose way is blocked by nothing that blocked it before, is a warning. It does not fail the build, since only straight ways are looked at and a hand may tilt a part in. What was so before the build is a note, and so is a part without a place, which nobody looked at.
+
+A plan may assert `can_be_assembled`, for one part or for all. This check fails on a finding and on an overlap, and it does not pass while something could not be looked at, since the plan asked for it.
 
 ### Worker API (JSON-RPC 2.0 over stdio)
 

@@ -916,6 +916,42 @@ fn a_build_is_told_of_the_screw_it_left_no_way_to() {
     assert_eq!(of_build(&mut path), passed);
 }
 
+/// A new part without a place was not looked at, so a check mark alone would
+/// say too much. Whatever the check says, it names that part.
+#[test]
+fn a_build_hears_of_the_part_that_has_no_place() {
+    let kernel = Kernel::default();
+    let mut path = clamped(&kernel, 30.0);
+    begin(&mut path);
+    build(&mut path, "create_part", &json!({ "part": "nose" }));
+    // Nothing that stands somewhere changed, and nothing is claimed.
+    assert_eq!(of_build(&mut path), None);
+    let nose = "nose has no place yet, so whether it can be put in is not known";
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    let passed = Some((Status::Passed, Some(nose.to_string())));
+    assert_eq!(of_build(&mut path), passed);
+    stand(&mut path, "clamp", "clamp", [0.0, 0.0, 25.0]);
+    let warned = Some((Status::Warned, Some(format!("{UNDER_THE_ROOF}; {nose}"))));
+    assert_eq!(of_build(&mut path), warned);
+    // Beside what was so before, and beside what nobody could look at.
+    let mut path = clamped(&kernel, 0.0);
+    begin(&mut path);
+    build(&mut path, "create_part", &json!({ "part": "nose" }));
+    stand(&mut path, "plate", "plate", [0.0, 0.0, -10.0]);
+    let note = format!("as before this build: {UNDER_THE_ROOF}; {nose}");
+    assert_eq!(of_build(&mut path), Some((Status::Passed, Some(note))));
+    stand(&mut path, "cover", "cover", [30.0, 0.0, 45.0]);
+    stand(&mut path, "clamp", "clamp", [35.0, 0.0, 25.0]);
+    *kernel.stops_at.lock().unwrap() = Some("cover".into());
+    let (status, said) = of_build(&mut path).unwrap();
+    assert_eq!(status, Status::Unchecked);
+    let said = said.unwrap();
+    assert!(
+        said.ends_with(&format!("the worker died; {nose}")),
+        "{said}"
+    );
+}
+
 /// What a build found is a note. What it made worse is its own.
 #[test]
 fn a_build_does_not_answer_for_the_screw_that_was_stuck_before() {

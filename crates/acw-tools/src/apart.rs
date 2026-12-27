@@ -153,8 +153,9 @@ pub(crate) fn asserted(
 }
 
 /// What the build from `before` to `state` brought about that cannot be put
-/// in: a warning. What was so before stays a note. None when the build left
-/// every place as it was, or nothing stands there that has to be put in.
+/// in: a warning. What was so before stays a note. Whatever came of it, it
+/// says which parts have no place and were not looked at. None when the build
+/// left every place as it was, or nothing stands there that has to be put in.
 pub(crate) fn of_build(
     before: Option<&ProjectState>,
     state: &ProjectState,
@@ -164,6 +165,7 @@ pub(crate) fn of_build(
     if touched(before, state, gate).is_empty() {
         return None;
     }
+    let left_out = left_out(state);
     let now = gate.taken_apart(state);
     let was = if now.findings.is_empty() && now.not_looked_at.is_empty() {
         AssemblyOrder::default()
@@ -173,15 +175,15 @@ pub(crate) fn of_build(
     let (old, new): (Vec<&Unreachable>, Vec<&Unreachable>) = (now.findings.iter())
         .partition(|now| was.findings.iter().any(|was| same_mistake(now, was)));
     if !new.is_empty() {
-        let why = listed(&new, said_of);
-        return Some(Check::new(OF_BUILD, Status::Warned, None, Some(why)));
+        let why = both(Some(listed(&new, said_of)), left_out);
+        return Some(Check::new(OF_BUILD, Status::Warned, None, why));
     }
     if !overlaps(state, gate, None).is_empty() {
         return None;
     }
     let mut unknown = now.not_looked_at.iter();
     if let Some(one) = unknown.find(|one| now.waits || !was.not_looked_at.contains(one)) {
-        let why = Some(not_known(one));
+        let why = both(Some(not_known(one)), left_out);
         return Some(Check::new(OF_BUILD, Status::Unchecked, None, why));
     }
     let bought = now.screw_count + now.insert_count;
@@ -195,7 +197,12 @@ pub(crate) fn of_build(
     so_before.extend(now.not_looked_at.first().map(not_known));
     let note =
         (!so_before.is_empty()).then(|| format!("as before this build: {}", so_before.join("; ")));
-    Some(Check::new(OF_BUILD, Status::Passed, None, note))
+    Some(Check::new(
+        OF_BUILD,
+        Status::Passed,
+        None,
+        both(note, left_out),
+    ))
 }
 
 /// The things that are in each other at one of `places`, or anywhere.
