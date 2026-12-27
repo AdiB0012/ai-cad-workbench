@@ -68,6 +68,7 @@ describe('shell actions', () => {
       'checks.showChecks',
       'checks.showHistory',
       'checks.showShopping',
+      'checks.showVersions',
       'language.de',
       'language.en',
       'language.toggle',

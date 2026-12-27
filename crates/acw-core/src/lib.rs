@@ -48,6 +48,8 @@
 //! - [`project_plan`]: the plan of a whole build, where its entries stand
 //!   and what comes next (F-901).
 //! - [`decisions`]: what the user decided for the whole project (F-212).
+//! - [`variants`]: other ideas for the same project, and what a kept version
+//!   holds of it (F-114).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
@@ -83,6 +85,7 @@ pub mod state;
 pub mod test_piece;
 pub mod transaction;
 pub mod units;
+pub mod variants;
 pub mod why;
 
 pub use assembly::{Placement, Pose};
@@ -102,4 +105,5 @@ pub use skeleton::{Element, Frame};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};
+pub use variants::{Variant, Variants};
 pub use why::Why;

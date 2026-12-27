@@ -40,6 +40,7 @@ use crate::resolution;
 use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
+use crate::versions;
 
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
 /// `ask_questions`, `submit_plan`, the two tools of the project plan and
@@ -117,6 +118,9 @@ impl Executor for CoreExecutor {
             Call::SetScale(input) => Ok(references::set_scale(input, model)),
             // How fine the exports are (F-702).
             Call::SetExportResolution(input) => Ok(resolution::set(*input)),
+            // Its name, or that it is gone; the other tools of a variant read
+            // a kept version (F-114).
+            Call::ChangeVariant(input) => versions::change(input, model),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetName(input) => naming::set_name(input, model),
             Call::SetAlias(input) => alias::set_alias(input, model),

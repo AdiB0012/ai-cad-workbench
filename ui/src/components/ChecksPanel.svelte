@@ -13,6 +13,7 @@
   import PrintRecords from './PrintRecords.svelte';
   import ResizeGrip from './ResizeGrip.svelte';
   import ShoppingList from './ShoppingList.svelte';
+  import VersionsList from './VersionsList.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
 
@@ -32,6 +33,7 @@
           <ActionButton id="checks.showChecks" variant="text" role="tab" />
           <ActionButton id="checks.showShopping" variant="text" role="tab" />
           <ActionButton id="checks.showHistory" variant="text" role="tab" />
+          <ActionButton id="checks.showVersions" variant="text" role="tab" />
         </div>
         {#if state === 'open' && tab === 'history'}<HistoryFilter />{/if}
         <span class="fill"></span>
@@ -52,6 +54,8 @@
           <PrintRecords />
         {:else if tab === 'shopping'}
           <ShoppingList />
+        {:else if tab === 'versions'}
+          <VersionsList />
         {:else}
           <HistoryList />
         {/if}

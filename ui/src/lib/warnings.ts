@@ -70,6 +70,10 @@ export function warningNote(warning: ToolWarning, { checks, parts }: Shown): Not
       return say('warn', t('warning.license.label'), t('warning.license.text', names));
     case 'DOES_NOT_FIT':
       return say('warn', t('warning.plate.label'), t('export.doesNotFit'));
+    case 'KEPT_BROKEN':
+      return say('warn', t('warning.keptBroken.label'), t('warning.keptBroken.text', names));
+    case 'VERSION_NOT_KEPT':
+      return say('warn', t('warning.notKept.label'), t('failure.print_not_kept'));
     case 'SLICER_NOT_OPENED':
       return say('warn', t('warning.slicer.label'), t('slicer.notOpened'));
     case 'MEASURE_MISSING':

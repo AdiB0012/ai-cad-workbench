@@ -59,6 +59,7 @@
   /** What waits for the user elsewhere in the window: fixes or a preview over the model, or the assistant. */
   const waits = $derived.by((): { text: MessageKey; inWorkspace: boolean } | null => {
     const { waiting } = core.chat;
+    if (core.versions.comparing !== null) return { text: 'versions.planWaits', inWorkspace: true };
     if (core.fixes !== null) return { text: 'planPage.fixesWait', inWorkspace: true };
     if (waiting === 'review' || core.pendingChange !== null) return { text: 'planPage.changeWaits', inWorkspace: true };
     if (waiting === null) return null;

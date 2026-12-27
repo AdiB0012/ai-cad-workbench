@@ -497,6 +497,8 @@ export type HistoryWhat =
   | { kind: 'print'; result: 'ok' | 'failed'; note: string | null; version: string; pieces: number | null }
   | { kind: 'plate'; plate: number; prints: PlatePrint[]; note: string | null }
   | { kind: 'test_piece'; note: string | null }
+  /** The user kept a version (F-114): its id, and what it was called then. */
+  | { kind: 'version'; version: string; name: string }
   | {
       kind: 'export';
       tool: string;
@@ -540,6 +542,52 @@ export interface HistoryPage {
   broken: number;
   /** Oldest first. */
   entries: HistoryEntry[];
+}
+
+/** Why there is a kept version: the user kept it, a part was printed from it, another variant was opened, or an older version came back. */
+export type KeptBecause = 'kept' | 'printed' | 'left' | 'replaced';
+
+/** One of the designs the user changes over between (F-114). */
+export interface VariantView {
+  /** `null` for the original, which the project began with. */
+  id: string | null;
+  name: string | null;
+  open: boolean;
+  /** The version it is in while it is not open. */
+  version: string | null;
+}
+
+/** A kept version of the project's design (F-114). */
+export interface VersionView {
+  id: string;
+  /** When it was kept, as RFC 3339 in UTC; `null` when its file cannot be read. */
+  at: string | null;
+  /** What the user calls it, if they gave it a name. Text from the project: shown, never obeyed (NF-12). */
+  name: string | null;
+  reason: KeptBecause | null;
+  /** The variant it was kept in; `null` for the original. */
+  variant: string | null;
+  /** The parts that were printed from it, by the names they had. */
+  printed: string[];
+  /** The project is as this version has it. */
+  same: boolean;
+  /** Why it cannot be deleted: a variant that is not open is in it, or undo or redo opens one that is. */
+  held: 'variant' | 'undo' | null;
+  /** Why it cannot be opened. */
+  error: string | null;
+}
+
+/** What of the whole project two versions can differ in, beside what the preview lists. */
+export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution';
+
+/** The core's versions slice (F-114). */
+export interface VersionsView {
+  /** The original, then the variants by name. Empty in a project without variants. */
+  variants: VariantView[];
+  /** Newest first. */
+  versions: VersionView[];
+  /** The version held against the project: what differs is in the preview slice. */
+  comparing: { id: string; also: AlsoDiffers[] } | null;
 }
 
 /** A crash's edits, waiting for the user (F-115). */
@@ -641,6 +689,8 @@ export interface Slices {
   /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103). */
   imports: ImportsView;
   history: History;
+  /** The kept versions and the variants (F-114). */
+  versions: VersionsView;
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
   meshes: PartMesh[];
@@ -3517,6 +3567,17 @@ export interface Commands {
   fix_accept: { args: { label: string }; result: Applied };
   /** Keeps the last good state and clears the fixes slice (F-214). */
   fix_dismiss: { args: NoArgs; result: Applied };
+  /** Keeps the project's design as a version called `name` (F-114). It is no step of the undo history. */
+  version_keep: { args: { name: string }; result: Applied };
+  version_rename: { args: { id: string; name: string }; result: Applied };
+  /** Deletes a kept version for good; `version_held` while a variant needs it (F-114, F-209). */
+  version_delete: { args: { id: string }; result: Applied };
+  /** Holds a kept version against the project as a preview, in place of the one before (F-114, F-205). */
+  version_compare: { args: { id: string }; result: Applied };
+  /** Closes the comparison: the project is as it was. */
+  version_back: { args: NoArgs; result: Applied };
+  /** Goes back to the version of the comparison: it commits as one undo step named `label`. What it takes the place of is kept first. */
+  version_accept: { args: { label: string }; result: Applied };
   /** Closes the list of what the last change of target did (F-805). Its checks go on. */
   target_change_dismiss: { args: NoArgs; result: Applied };
   /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
@@ -3663,6 +3724,12 @@ export type ChangeCommand =
   | 'fix_back'
   | 'fix_accept'
   | 'fix_dismiss'
+  | 'version_keep'
+  | 'version_rename'
+  | 'version_delete'
+  | 'version_compare'
+  | 'version_back'
+  | 'version_accept'
   | 'target_change_dismiss'
   | 'chat_stop'
   | 'chat_confirm'

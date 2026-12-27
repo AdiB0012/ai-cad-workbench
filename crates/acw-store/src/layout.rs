@@ -26,6 +26,14 @@ pub const DECISIONS: &str = "decisions.json";
 pub const PRICES: &str = "prices.json";
 /// Which part lies where on which build plate (F-511).
 pub const PLATES: &str = "plates.json";
+/// The project's variants, and which one is open (F-114).
+pub const VARIANTS: &str = "variants.json";
+/// The kept versions, one file each (F-114). A project gets the folder with
+/// its first one.
+pub const VERSIONS: &str = "versions";
+/// Inside `versions/`: the feature graphs of the kept versions, each once,
+/// named by the SHA-256 of its text.
+pub const VERSION_PARTS: &str = "parts";
 pub const GITIGNORE: &str = ".gitignore";
 pub const GITATTRIBUTES: &str = ".gitattributes";
 

@@ -112,7 +112,7 @@
           !busy &&
           chat.turn === null &&
           chat.model !== null &&
-          !core.fixPreviewed &&
+          core.previewed === null &&
           (!editing || (draft !== null && keepsRules(draft))),
         run: () => void approve(),
       }),

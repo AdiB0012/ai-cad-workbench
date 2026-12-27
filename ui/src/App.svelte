@@ -8,6 +8,7 @@
   import ChatMenu from './components/ChatMenu.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import CompareCard from './components/CompareCard.svelte';
   import ComponentLibrary from './components/ComponentLibrary.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
@@ -61,6 +62,7 @@
   import { registerShellActions } from './lib/shell-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { registerTestPieceActions } from './lib/test-piece';
+  import { registerVersionActions, registerVersionRows } from './lib/version-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
 
@@ -85,6 +87,7 @@
   registerPlanActions(actions, coreState, view);
   registerTreeActions(actions, coreState, view);
   registerShoppingActions(actions, coreState, view);
+  registerVersionActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -129,6 +132,9 @@
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
 
+  // And the kept versions and the variants (F-114).
+  $effect.pre(() => registerVersionRows(actions, coreState, view, menu));
+
   // And the projects opened last, for the start page and the header's menu (ACW-96).
   $effect.pre(() => registerRecentActions(actions, coreState));
 
@@ -169,6 +175,8 @@
   const printing = $derived(view.mode === 'print');
   /** How high the printer's card is, which covers the lower end of Print prep's lists. */
   let cardHeight = $state(0);
+  /** How high the panel below the model is, which the card of a compared version keeps clear of. */
+  let belowHeight = $state(0);
   let printsIn = $state<'tree' | 'side'>('tree');
   $effect(() => {
     printsIn = printing ? 'side' : 'tree';
@@ -248,6 +256,7 @@
       view.openPlan();
       view.planOpen = coreState.plan.items.length + coreState.plan.questions.length > 0 && !coreState.firstRun.open;
       view.historyFilter = { part: null, by: 'all' };
+      view.naming = null;
       view.recording = null;
       view.plate = null;
       view.piece = null;
@@ -462,7 +471,7 @@
     <main class="centre">
       {#if coreState.firstRun.open && !coreState.recovery}<FirstRun />{/if}
       <Viewport theme={view.theme} />
-      <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
+      <div class="below" bind:clientHeight={belowHeight}><ChecksPanel state={view.panels.checks} tab={view.shownTab} /></div>
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
       {#if (coreState.failure || coreState.lastRun) && view.dialog !== 'recovery' && !starting}
@@ -471,7 +480,9 @@
           {#if coreState.lastRun}<LastRunNotice run={coreState.lastRun} />{/if}
         </div>
       {/if}
-      {#if coreState.fixes}
+      {#if coreState.compared}
+        <div class="fixes version" style:--below={`${belowHeight}px`}><CompareCard version={coreState.compared} /></div>
+      {:else if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {/if}
     </main>
@@ -628,5 +639,12 @@
     display: flex;
     flex-direction: column;
     z-index: 9;
+  }
+  /* It leaves the list of the versions free, so that another one can be compared. */
+  .fixes.version {
+    max-height: max(min(300px, calc(100% - 64px)), calc(100% - 64px - var(--below)));
+  }
+  .below {
+    flex: none;
   }
 </style>

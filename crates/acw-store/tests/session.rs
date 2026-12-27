@@ -14,6 +14,7 @@ use acw_core::prints::Verdict;
 use acw_core::{
     Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Interface, Placement,
     Plates, Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source, Transactions,
+    Variants,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -953,6 +954,41 @@ fn the_decisions_are_saved_and_read_back() {
     );
 }
 
+/// F-114: which variant is open is kept with the project, also through a
+/// crash, and undo brings back the one before.
+#[test]
+fn the_variants_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::VARIANTS);
+    let variants: Variants = serde_json::from_value(json!({
+        "open": "short",
+        "original": "2026-12-27T17-20-11Z",
+        "variants": { "short": { "name": "Short nose", "from": "2026-12-27T17-20-11Z" } }
+    }))
+    .unwrap();
+    let mut opened = ready(&root);
+    // No variant, no file: every project from before looks like this.
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert!(!file.exists());
+    let revision = opened.transactions.revision();
+    let change = ChangeSet::default().set_variants(variants.clone());
+    let journal = opened.session.journal();
+    opened
+        .transactions
+        .edit(Source::Hand, "Variant", change, revision, journal)
+        .unwrap();
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().variants(), &variants);
+    drop(opened);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&file).unwrap()).unwrap(),
+        json!({ "schema_version": 1, "variants": variants })
+    );
+    assert_eq!(ready(&root).transactions.state().variants(), &variants);
+}
+
 /// F-511: what lies on which plate is kept with the project, also through a
 /// crash, and undo brings back what lay there before.
 #[test]
@@ -1197,6 +1233,16 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::PLATES,
             r#"{"schema_version": 1, "plates": [{"number": 1, "pieces": []}]}"#,
             "plate 1 is empty",
+        ),
+        (
+            layout::VARIANTS,
+            r#"{"schema_version": 1, "variants": {}, "by": "you"}"#,
+            "by",
+        ),
+        (
+            layout::VARIANTS,
+            r#"{"schema_version": 1, "variants": {"open": "short"}}"#,
+            "the open variant \"short\" is not there",
         ),
     ] {
         fs::write(root.join(file), text).unwrap();

@@ -61,6 +61,7 @@ pub mod target;
 pub mod target_change;
 pub mod test_piece;
 pub mod turn;
+pub mod versions;
 pub mod window;
 pub mod workbench;
 
@@ -220,6 +221,12 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::fix_preview,
             commands::fix_back,
             commands::fix_accept,
+            commands::version_keep,
+            commands::version_rename,
+            commands::version_delete,
+            commands::version_compare,
+            commands::version_back,
+            commands::version_accept,
             commands::fix_dismiss,
             commands::target_change_dismiss,
             commands::chat_stop,
