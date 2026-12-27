@@ -2862,6 +2862,8 @@
   "layouts.leaveForm": "Die Regel aufgeben",
   "layouts.why": "Warum hält Ihr Projekt sie nicht ein?",
   "layouts.leaveNote": "Die App prüft sie nicht mehr, und der Assistent hält sich nicht mehr daran.",
+  "layouts.askLeave": "{who} möchte eine Regel des Aufbaus aufgeben: „{rule}“ Die App prüft sie danach nicht mehr, darum wartet das auf Ihr OK.",
+  "layouts.askKeep": "{who} möchte eine Regel des Aufbaus wieder einhalten, die aufgegeben wurde: „{rule}“ Das wartet auf Ihr OK.",
   "layouts.leaveYes": "Aufgeben",
   "layouts.leftBecause": "Aufgegeben: {why}",
   "layouts.isLeft": "Das Projekt hat diese Regel aufgegeben.",

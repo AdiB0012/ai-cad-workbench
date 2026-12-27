@@ -42,6 +42,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const { errors, outside } = await ask(page);
       // An empty one is the start, and nothing is made before the folder is chosen.
       await expect(dialog(page).getByRole('radio', { name: /Empty project/ })).toBeChecked();
+      await expect(dialog(page).getByRole('radio', { name: /Empty project/ })).toBeFocused();
       await expect(offer(page)).toHaveCount(0);
       await dialog(page).getByRole('radio', { name: /1:7/ }).check();
       await expect(offer(page).getByRole('img', { name: /seen from above/ })).toBeVisible();
@@ -118,6 +119,24 @@ test('a place takes the component that is chosen, in one step', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('what the core says to a new component stands in its row alone', async ({ page }) => {
+  await startCar(page);
+  await page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    const original = mock.invoke.bind(mock);
+    mock.invoke = (async (command: string, args: unknown) => {
+      const answer = (await original(command as never, args as never)) as { result: object };
+      const warnings = [{ code: 'TEST', message: 'its shaft is not measured' }];
+      return command === 'edit_call' ? { ...answer, result: { ...answer.result, warnings } } : answer;
+    }) as typeof mock.invoke;
+  });
+  // The motor's place and the rule about it have the same id.
+  await expect(rule(page, 'motor')).toBeVisible();
+  await slot(page, 'motor').getByRole('button', { name: /Put in/ }).click();
+  await expect(slot(page, 'motor')).toContainText('Its shaft is not measured');
+  await expect(panel(page).getByText('Its shaft is not measured')).toHaveCount(1);
+});
+
 test('a size that breaks a rule goes through, and says so beside the rule', async ({ page }) => {
   const { errors } = await startCar(page);
   await page.evaluate(() => window.__acwMockCore!.invoke('edit_call', { tool: 'set_parameter', input: { name: 'rear_track', value: '260 mm' }, label: 'Wider', based_on: 1 }));
@@ -153,6 +172,28 @@ test('a size that breaks a rule goes through, and says so beside the rule', asyn
   await page.keyboard.press('Enter');
   await expect(rule(page, 'width')).toHaveAttribute('data-state', 'missed');
   expect(errors).toEqual([]);
+});
+
+test('the assistant asks before it lets go of a rule, and names the rule', async ({ page }) => {
+  await startCar(page);
+  await page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    mock.connectModel('claude-sonnet-5-5');
+    const input = { rule: 'width', keep: false, why: 'Wide tyres' };
+    mock.scriptReply({
+      pieces: ['First the rule.'],
+      calls: [{ id: 'c1', tool: 'set_layout_rule@1', input, state: 'ok' as const, code: null, detail: null }],
+      confirm: { call: 'c1', why: 'risky' },
+    });
+  });
+  // Assemble mode opens with the inspector before it.
+  await page.getByRole('tab', { name: 'Assistant' }).click();
+  const box = page.getByRole('textbox', { name: 'Message to the assistant' });
+  await box.fill('Make the car wider.');
+  await box.press('Enter');
+  const card = page.getByRole('group', { name: 'A tool waits for your OK' });
+  await expect(card).toContainText('The assistant wants to let go of a rule of the layout: “The wheels stay within the width of the car.”');
+  await expect(card).toContainText('Wide tyres');
 });
 
 test.describe('on a German system', () => {

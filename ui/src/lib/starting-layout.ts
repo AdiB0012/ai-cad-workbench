@@ -2,7 +2,7 @@
 // to start from"): its slots for bought components and its rules, as the
 // project panel words them, and the picture of a layout that the dialog for
 // a new project offers. The core decides whether a rule holds.
-import type { ComponentView, EditCall, LayoutOffer, LayoutShape, LayoutView, RuleMiss, SlotView } from './core';
+import type { ComponentView, EditCall, LayoutOffer, LayoutShape, LayoutView, RuleMiss, RuleView, SlotView } from './core';
 import { componentTitle } from './component-text';
 import { mm } from './collisions';
 import { t } from './i18n/index.svelte';
@@ -35,6 +35,21 @@ export function rulesCheck({ rules }: Pick<LayoutView, 'rules'>): { status: 'pas
   if (missed.length === 1) return { status: 'warn', detail: t('layouts.oneMissed', { rule: missed[0]!.text }) };
   if (missed.length > 1) return { status: 'warn', detail: t('layouts.someMissed', { missed: String(missed.length), count }) };
   return { status: 'pass', detail: held.length === rules.length ? t('layouts.allHold', { count }) : t('layouts.someHold', { held: String(held.length), count }) };
+}
+
+/**
+ * What `who` asks for with a call of `set_layout_rule`, or `null` for any
+ * other call and for a rule the project does not have. The rule stands in
+ * quotes, so one that holds quotes or lines of its own shows by its id: a
+ * project may come from elsewhere (NF-12).
+ */
+export function ruleAsked(who: string, tool: string, input: unknown, rules: readonly Pick<RuleView, 'id' | 'text'>[]): string | null {
+  if (tool.split('@')[0] !== 'set_layout_rule') return null;
+  const { rule, keep } = (input ?? {}) as { rule?: unknown; keep?: unknown };
+  const asked = rules.find((one) => one.id === rule);
+  if (!asked || typeof keep !== 'boolean') return null;
+  const text = /["“”„«»\p{Cc}]/u.test(asked.text) ? asked.id : asked.text;
+  return t(keep ? 'layouts.askKeep' : 'layouts.askLeave', { who, rule: text });
 }
 
 /** What a rule misses, in a sentence. */

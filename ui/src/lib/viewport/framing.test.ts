@@ -238,6 +238,20 @@ describe('a change that makes a part outgrow the picture', () => {
     expect(framing.showGhost(['chassis', 'wheel'], outgrown, chassis)).toEqual(['wheel']);
   });
 
+  it('leaves the view alone for a bought part that comes to a place in the picture (F-404)', () => {
+    const framing = opened(chassis);
+    framing.begin();
+    expect(framing.showGhost(['motor'], fits, chassis, ['motor'])).toEqual([]);
+    // The user accepts, and puts another in by hand.
+    expect(framing.showModel(['chassis', 'motor'], false, fits, chassis, ['motor'])).toEqual([]);
+    framing.edited();
+    expect(framing.showModel(['chassis', 'motor', 'servo'], false, fits, chassis, ['motor', 'servo'])).toEqual([]);
+    // One that the picture does not hold is framed, and so is one that lies nowhere.
+    framing.begin();
+    expect(framing.showGhost(['battery'], outgrown, [], ['battery'])).toEqual(['battery']);
+    expect(framing.showGhost(['receiver'], fits)).toEqual(['receiver']);
+  });
+
   it('waits with a project that opens until all is there', () => {
     const framing = new Framing();
     framing.open();

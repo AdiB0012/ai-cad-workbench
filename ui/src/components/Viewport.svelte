@@ -63,6 +63,7 @@
   import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { movePiece } from '../lib/plate-actions';
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
+  import { boughtPlaced } from '../lib/preview';
   import { askedPrint, partShown, plateOf, plateShown, whyOffPlate } from '../lib/print-prep';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
@@ -1236,6 +1237,8 @@
     const current = scene;
     const now = ghost;
     const mode = view.mode;
+    // As in the model: the user looks at the whole that a component comes to.
+    const coming = mode === 'assemble' && drafted ? boughtPlaced(drafted) : [];
     if (!current) {
       return;
     }
@@ -1251,7 +1254,7 @@
       followShown(current);
       fitCompared(current);
       // The view must not move below a face that is being dragged.
-      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held));
+      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held, coming));
       stepAside(current);
     });
   });

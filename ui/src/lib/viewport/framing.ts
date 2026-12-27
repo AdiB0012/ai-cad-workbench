@@ -100,8 +100,7 @@ export class Framing {
   /**
    * The parts to frame now that the model shows `parts`; `building` says
    * whether some still wait for a rebuild, and `held` which ones the picture
-   * held whole until now. A new one among `placed` came to a place that the
-   * user looks at: where the picture holds it, the view stays.
+   * held whole until now. `placed` as in {@link inPlace}.
    */
   showModel(parts: Iterable<string>, building: boolean, whole: Whole, held: string[] = [], placed: string[] = []): string[] {
     this.model = new Set(parts);
@@ -111,7 +110,7 @@ export class Framing {
       this.opening = building;
       return this.next([...this.model, ...this.drafted()], !this.placed, whole);
     }
-    for (const part of placed) if (this.model.has(part) && whole([part])) this.seen.add(part);
+    this.inPlace(placed.filter((part) => this.model.has(part)), whole);
     // A part that comes back, as with an undo, has shown before. A shape made
     // by hand shows at once: there was no wait to move the view in.
     const first = [...this.model].filter((part) => !this.seen.has(part));
@@ -119,9 +118,13 @@ export class Framing {
     return next.length > 0 ? next : this.outgrown(held, whole);
   }
 
-  /** The parts to frame now that the ghost shows `parts`; `held` are those the picture held whole until now. */
-  showGhost(parts: Iterable<string>, whole: Whole, held: string[] = []): string[] {
+  /**
+   * The parts to frame now that the ghost shows `parts`; `held` are those the
+   * picture held whole until now. `placed` as in {@link inPlace}.
+   */
+  showGhost(parts: Iterable<string>, whole: Whole, held: string[] = [], placed: string[] = []): string[] {
     this.ghost = new Set(parts);
+    this.inPlace(placed.filter((part) => this.ghost.has(part)), whole);
     const next = this.next(this.drafted(), !this.moved, whole);
     return next.length > 0 ? next : this.outgrown(held, whole);
   }
@@ -152,6 +155,11 @@ export class Framing {
     this.fitted();
     this.framed = held;
     return held;
+  }
+
+  /** Parts that came to a place which the user looks at: where the picture holds one, the view stays. */
+  private inPlace(placed: string[], whole: Whole): void {
+    for (const part of placed) if (whole([part])) this.seen.add(part);
   }
 
   /** The ghost's parts that the model has no shape of yet. */

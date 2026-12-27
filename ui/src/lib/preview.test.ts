@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Frame, MadeFor, PartSlicing, Pose, PreviewView, SlicedPart, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
-import { alsoAffected, isLaidOut, previewRows } from './preview';
+import { alsoAffected, boughtPlaced, isLaidOut, previewRows } from './preview';
 
 /** Names the message and its values, so a test sees what the list asked for. */
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
@@ -452,6 +452,15 @@ describe('where a change is looked at (F-111, F-205)', () => {
   const pose: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 0, 0] };
   const place = (part: string, change: 'added' | 'changed') => ({ place: part, part, change, fields: [], moves: true, before: change === 'added' ? null : pose, after: pose });
   const part = { part: 'floor', name: 'Floor', change: 'added' as const, fields: [], features: [], before: null, after: null };
+
+  it('knows the bought parts that come to a place of their own (F-404)', () => {
+    const made = (kind: string, id = kind) => ({ id, name: id, kind, change: 'added' as const, moved: false, fields: [] });
+    const motor = { ...part, part: 'motor', features: [made('component')] };
+    const mount = { ...part, features: [made('sketch'), made('extrude'), made('component')] };
+    const change = { ...EMPTY, parts: [motor, mount, { ...motor, part: 'spare' }], places: [place('motor', 'added'), place('floor', 'added')] };
+    expect(boughtPlaced(change)).toEqual(['motor']);
+    expect(boughtPlaced({ ...change, places: [place('motor', 'changed')] })).toEqual([]);
+  });
 
   it('is where the parts stand when it touches the layout alone, or places several', () => {
     expect(isLaidOut(EMPTY)).toBe(false);

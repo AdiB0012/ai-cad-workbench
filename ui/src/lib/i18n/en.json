@@ -2862,6 +2862,8 @@
   "layouts.leaveForm": "Let go of the rule",
   "layouts.why": "Why does your project leave it?",
   "layouts.leaveNote": "The app checks it no more, and the assistant no longer keeps to it.",
+  "layouts.askLeave": "{who} wants to let go of a rule of the layout: “{rule}” The app checks it no more after that, so it waits for your OK.",
+  "layouts.askKeep": "{who} wants to keep a rule of the layout again that you let go of: “{rule}” That waits for your OK.",
   "layouts.leaveYes": "Let go of it",
   "layouts.leftBecause": "You let go of it: {why}",
   "layouts.isLeft": "The project has let go of this rule.",

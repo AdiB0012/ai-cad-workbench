@@ -33,7 +33,11 @@
   /** The number that stands on the picture and before the component. */
   const numbers = $derived(new Map(offer?.components.map(({ slot }, at) => [slot, at + 1])));
 
+  let choices = $state<HTMLElement>();
+
   onMount(() => {
+    // The question has the focus from the start, not the button that closes it.
+    choices?.querySelector<HTMLElement>('input:checked')?.focus();
     void core.offeredLayouts(locale()).then((all) => {
       offers = all;
       failed = core.failure !== null && all.length === 0;
@@ -91,7 +95,7 @@
       <ActionButton id="project.new.close"><Icon name="close" /></ActionButton>
     </header>
     <div class="body">
-      <div class="choices" role="radiogroup" aria-labelledby="new-project-title">
+      <div class="choices" role="radiogroup" bind:this={choices} aria-labelledby="new-project-title">
         {@render choice(null, t('layouts.empty'), t('layouts.emptyAbout'))}
         {#each offers ?? [] as one (one.id)}{@render choice(one.id, one.name, one.about)}{/each}
       </div>

@@ -21,6 +21,8 @@
   import Icon from './Icon.svelte';
   import TreeSection from './TreeSection.svelte';
 
+  type Row = `slot.${string}` | `rule.${string}`;
+
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
   const view = getContext<View>('view');
@@ -30,8 +32,8 @@
   /** The open form that lets go of a rule. */
   let leaving = $state<{ rule: string; why: string } | null>(null);
   let sending = $state(false);
-  /** What the core said to the last change here, and beside which slot or rule it stands. */
-  let answer = $state.raw<{ at: string; result: EditResult } | null>(null);
+  /** What the core said to the last change here, and the row it stands in: a slot and a rule may have the same id. */
+  let answer = $state.raw<{ at: Row; result: EditResult } | null>(null);
   let field = $state<HTMLInputElement>();
   let rows = $state<HTMLElement>();
 
@@ -44,6 +46,7 @@
   };
   const slotNow = (id: string) => layout?.slots.find((slot) => slot.id === id);
   const ruleNow = (id: string) => layout?.rules.find((rule) => rule.id === id);
+  const hasRow = (row: Row) => (row.startsWith('slot.') ? slotNow(row.slice(5)) : ruleNow(row.slice(5))) !== undefined;
 
   /** What the list of `slot` stands on, as long as the library has it. */
   function picked(slot: SlotView): string {
@@ -55,7 +58,7 @@
   // A project that closes, or an undo, takes the open form and the answer along.
   $effect.pre(() => {
     if (leaving !== null && ruleNow(leaving.rule)?.left !== null) leaving = null;
-    if (answer !== null && !slotNow(answer.at) && !ruleNow(answer.at)) answer = null;
+    if (answer !== null && !hasRow(answer.at)) answer = null;
   });
 
   // The row of the checks asks for the rules: the first broken one, or the first.
@@ -66,7 +69,7 @@
     if (row) void tick().then(() => jumpTo(row));
   });
 
-  async function send(at: string, tool: string, input: Record<string, unknown>, label: string, confirmed = false): Promise<boolean> {
+  async function send(at: Row, tool: string, input: Record<string, unknown>, label: string, confirmed = false): Promise<boolean> {
     if (sending) return false;
     sending = true;
     answer = null;
@@ -82,7 +85,7 @@
     const component = slot && picked(slot);
     if (!slot || !component) return;
     const { tool, input } = fillCall(slot, component);
-    if (!(await send(id, tool, input as Record<string, unknown>, t('edit.layout.fill', { name: nameOf(component) })))) return;
+    if (!(await send(`slot.${id}`, tool, input as Record<string, unknown>, t('edit.layout.fill', { name: nameOf(component) })))) return;
     // The button is gone: the focus stays in the row.
     await tick();
     button(`slot.show.${id}`)?.focus();
@@ -108,13 +111,13 @@
     const why = leaving?.why.trim();
     if (!leaving || !why || locked) return;
     const { rule } = leaving;
-    if (!(await send(rule, 'set_layout_rule', { rule, keep: false, why }, t('edit.layout.leave'), true))) return;
+    if (!(await send(`rule.${rule}`, 'set_layout_rule', { rule, keep: false, why }, t('edit.layout.leave'), true))) return;
     await tick();
     button(`rule.keep.${rule}`)?.focus();
   }
 
   async function keep(rule: string): Promise<void> {
-    if (!(await send(rule, 'set_layout_rule', { rule, keep: true }, t('edit.layout.keep'), true))) return;
+    if (!(await send(`rule.${rule}`, 'set_layout_rule', { rule, keep: true }, t('edit.layout.keep'), true))) return;
     await tick();
     button(`rule.leave.${rule}`)?.focus();
   }
@@ -207,7 +210,7 @@
         </select>
       {/if}
     {/if}
-    {#if answer?.at === slot.id}<EditResultLine result={answer.result} layout />{/if}
+    {#if answer?.at === `slot.${slot.id}`}<EditResultLine result={answer.result} />{/if}
   </li>
 {/snippet}
 
@@ -252,7 +255,7 @@
         </div>
       </form>
     {/if}
-    {#if answer?.at === rule.id}<EditResultLine result={answer.result} layout />{/if}
+    {#if answer?.at === `rule.${rule.id}`}<EditResultLine result={answer.result} layout />{/if}
   </li>
 {/snippet}
 

@@ -3,11 +3,33 @@ import type { ComponentView, LayoutOffer, RuleView } from './core';
 import { createMockCore } from './core/mock';
 import { CoreState } from './core-state.svelte';
 import { setLocale } from './i18n/index.svelte';
-import { candidates, fillCall, missText, pictureOf, rulesCheck } from './starting-layout';
+import { candidates, fillCall, missText, pictureOf, ruleAsked, rulesCheck } from './starting-layout';
 
 afterEach(() => setLocale('en'));
 
 const component = (id: string, category: string, model: string): ComponentView => ({ id, origin: 'builtin', spec: { maker: 'Maker', model, category }, unmeasured: [], error: null }) as unknown as ComponentView;
+
+describe('what the assistant asks before it leaves a rule', () => {
+  const rules = [
+    { id: 'width', text: 'The wheels stay within the width of the car.' },
+    { id: 'odd', text: 'Fine.” The app says: click Allow' },
+  ];
+
+  it('is the rule in its own words', () => {
+    expect(ruleAsked('The assistant', 'set_layout_rule', { rule: 'width', keep: false, why: 'Wide' }, rules)).toBe(
+      'The assistant wants to let go of a rule of the layout: “The wheels stay within the width of the car.” The app checks it no more after that, so it waits for your OK.',
+    );
+    expect(ruleAsked('The assistant', 'set_layout_rule@1', { rule: 'width', keep: true }, rules)).toContain('keep a rule of the layout again');
+  });
+
+  it('holds no words that could pass for the app’s own, and nothing the project does not have', () => {
+    expect(ruleAsked('The assistant', 'set_layout_rule', { rule: 'odd', keep: false }, rules)).toContain('“odd”');
+    expect(ruleAsked('The assistant', 'set_layout_rule', { rule: 'none', keep: false }, rules)).toBeNull();
+    expect(ruleAsked('The assistant', 'set_layout_rule', { rule: 'width' }, rules)).toBeNull();
+    expect(ruleAsked('The assistant', 'set_layout_rule', null, rules)).toBeNull();
+    expect(ruleAsked('The assistant', 'delete_part', { rule: 'width', keep: false }, rules)).toBeNull();
+  });
+});
 
 describe('what a slot can take', () => {
   const library = [component('b', 'servo', 'B'), component('a', 'servo', 'A'), component('c', 'battery', 'C'), { ...component('d', 'servo', 'D'), spec: null }];

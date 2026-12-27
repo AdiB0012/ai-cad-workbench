@@ -220,6 +220,12 @@ export function isLaidOut({ parts, meshes, places, skeleton, interfaces }: Previ
   return alone || places.filter((p) => p.change === 'added').length > 1;
 }
 
+/** The bought components the change puts in a place in the project, each a part of its own (F-404). */
+export function boughtPlaced({ parts, places }: PreviewView): string[] {
+  const bought = (part: string) => parts.some((p) => p.part === part && p.features.length === 1 && p.features[0]?.kind === 'component');
+  return places.filter((p) => p.change === 'added' && bought(p.part)).map((p) => p.part);
+}
+
 /**
  * The parts the change alters without writing to them: each one that
  * rebuilds, and each one that moves with what it stands on.
