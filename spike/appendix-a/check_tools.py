@@ -148,7 +148,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 84
+FULL_COUNT = 88
 
 
 def load() -> dict[str, Any]:

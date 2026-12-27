@@ -34,6 +34,7 @@ pub mod apply_interface;
 pub mod arrange_plates;
 pub mod ask_questions;
 pub mod change_plates;
+pub mod change_variant;
 pub mod check_collisions;
 pub mod check_printability;
 pub mod correct_checks;
@@ -61,6 +62,8 @@ pub mod mass_properties;
 pub mod measure;
 pub mod measure_cut;
 pub mod open_in_slicer;
+pub mod open_variant;
+pub mod open_version;
 pub mod place_part;
 pub mod propose_decision;
 pub mod propose_fit_correction;
@@ -87,6 +90,7 @@ pub mod set_scale;
 pub mod set_skeleton;
 pub mod set_target;
 pub mod split_joint;
+pub mod start_variant;
 pub mod submit_plan;
 pub mod suggest_joints;
 pub mod suggest_material;
@@ -184,6 +188,10 @@ catalogue! {
     SetScale => set_scale::SetScale,
     SetExportResolution => set_export_resolution::SetExportResolution,
     SetPrices => set_prices::SetPrices,
+    OpenVersion => open_version::OpenVersion,
+    StartVariant => start_variant::StartVariant,
+    OpenVariant => open_variant::OpenVariant,
+    ChangeVariant => change_variant::ChangeVariant,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
     ApplyCalibration => apply_calibration::ApplyCalibration,

@@ -41,6 +41,12 @@
     if (sending) return;
     sending = true;
     refused = null;
+    if ('command' in question) {
+      failed = !(await question.command());
+      sending = false;
+      if (!failed) close();
+      return;
+    }
     const { tool, input, label } = question;
     const result = await core.edit(tool, input, label, true);
     sending = false;

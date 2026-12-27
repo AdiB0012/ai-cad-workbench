@@ -6,8 +6,8 @@
 //! target, a bought component, a print record, an element of the skeleton,
 //! an interface, a placement, a file brought in, a blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
-//! decisions, the prices of the shopping list and the build plates. Applying a
-//! change set returns its exact inverse, so undo
+//! decisions, the prices of the shopping list, the build plates and the
+//! variants. Applying a change set returns its exact inverse, so undo
 //! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
@@ -37,6 +37,7 @@ use crate::project_plan::ProjectPlan;
 use crate::reference::{ReferenceFile, SCALES};
 use crate::resolution::Resolution;
 use crate::skeleton::Element;
+use crate::variants::Variants;
 
 /// Who wrote an intent record (D-09).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +141,10 @@ pub struct ChangeSet {
     /// them (F-511). An empty list takes them away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plates: Option<Plates>,
+    /// The variants of `variants.json` and which one is open, when the
+    /// change sets them (F-114).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<Variants>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -204,6 +209,7 @@ impl ChangeSet {
             && self.decisions.is_none()
             && self.prices.is_none()
             && self.plates.is_none()
+            && self.variants.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -314,6 +320,12 @@ impl ChangeSet {
         self
     }
 
+    /// Make `variants` the project's variants (F-114).
+    pub fn set_variants(mut self, variants: Variants) -> Self {
+        self.variants = Some(variants);
+        self
+    }
+
     /// Make `plan` the project's plan (F-901).
     pub fn set_plan(mut self, plan: ProjectPlan) -> Self {
         self.plan = Some(plan);
@@ -420,6 +432,9 @@ impl ChangeSet {
         if later.plates.is_some() {
             self.plates.clone_from(&later.plates);
         }
+        if later.variants.is_some() {
+            self.variants.clone_from(&later.variants);
+        }
         self
     }
 }
@@ -448,6 +463,7 @@ pub struct ProjectState {
     decisions: Vec<Decision>,
     prices: Prices,
     plates: Plates,
+    variants: Variants,
     /// What the parts are built from, as far as it was worked out.
     builds: Builds,
 }
@@ -610,6 +626,21 @@ impl ProjectState {
         &self.plates
     }
 
+    /// The project's variants, and which one is open (F-114).
+    pub fn variants(&self) -> &Variants {
+        &self.variants
+    }
+
+    /// Takes over the records of `other`: what the user did, wants and
+    /// knows, which is none of a design ([`crate::variants`]).
+    pub(crate) fn take_records_of(&mut self, other: &Self) {
+        self.prints.clone_from(&other.prints);
+        self.plan.clone_from(&other.plan);
+        self.decisions.clone_from(&other.decisions);
+        self.prices.clone_from(&other.prices);
+        self.variants.clone_from(&other.variants);
+    }
+
     /// What the user noted about prices and suppliers (F-409).
     pub fn prices(&self) -> &Prices {
         &self.prices
@@ -681,6 +712,7 @@ impl ProjectState {
             decisions: _,
             prices: _,
             plates: _,
+            variants: _,
         } = change;
         if !parameters.is_empty()
             || !targets.is_empty()
@@ -964,6 +996,14 @@ impl ProjectState {
                 inverse.plates = Some(self.plates.clone());
             }
         }
+        if let Some(variants) = &change.variants {
+            if let Some(reason) = variants.problem() {
+                return Err(Error::BadVariants { reason });
+            }
+            if *variants != self.variants {
+                inverse.variants = Some(self.variants.clone());
+            }
+        }
         self.forget_builds(change);
         self.params = params;
         for (id, graph) in &change.parts {
@@ -1050,6 +1090,9 @@ impl ProjectState {
         if let Some(plates) = &change.plates {
             self.plates.clone_from(plates);
         }
+        if let Some(variants) = &change.variants {
+            self.variants.clone_from(variants);
+        }
         Ok(inverse)
     }
 
@@ -1101,6 +1144,9 @@ impl ProjectState {
         }
         if self.plates != after.plates {
             change.plates = Some(after.plates.clone());
+        }
+        if self.variants != after.variants {
+            change.variants = Some(after.variants.clone());
         }
         change
     }

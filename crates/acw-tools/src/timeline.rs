@@ -141,6 +141,29 @@ pub enum What {
         /// The slicer it was opened in.
         slicer: Option<String>,
     },
+    /// A version the user kept (F-114). No log tells of it: its file does.
+    Version {
+        /// Its id.
+        version: String,
+        /// What it was called when the timeline was read or it was kept.
+        name: String,
+    },
+}
+
+/// A version the user kept, as the timeline shows it (F-114).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptVersion {
+    pub id: String,
+    /// When, as RFC 3339 in UTC.
+    pub at: String,
+    pub name: String,
+}
+
+impl KeptVersion {
+    fn what(self) -> (String, What) {
+        let Self { id, at, name } = self;
+        (at, What::Version { version: id, name })
+    }
 }
 
 /// What came of a part on a build plate.
@@ -472,6 +495,19 @@ impl Reader {
         self.entries.len() - 1
     }
 
+    /// Adds an entry no log tells of where its time belongs. No undo history
+    /// may be open: it knows the entries by where they are.
+    fn push_at_its_time(&mut self, at: String, what: What, parts: Vec<Touched>) {
+        let last = self.push(at, Source::Hand, what, String::new());
+        self.entries[last].parts = parts;
+        // Times are of one length and in UTC, so they compare as text.
+        let (earlier, new) = self.entries.split_at(last);
+        let to = earlier.iter().rposition(|e| e.at <= new[0].at);
+        let to = to.map_or(0, |i| i + 1);
+        self.entries[to..].rotate_right(1);
+        self.session += usize::from(to < self.session);
+    }
+
     /// The entry at `at`, which changes now.
     fn touch(&mut self, at: usize) -> &mut Entry {
         self.stamp += 1;
@@ -693,8 +729,13 @@ impl Past {
     /// Reads the logs in the project folder `project`, without `open`, the
     /// open session's. `prints` are the records the project held when it was
     /// opened: one that no log tells of, since its log is gone, gets an entry
-    /// at its time.
-    pub fn read(project: &Path, open: &Path, prints: &[PrintRecord]) -> Self {
+    /// at its time. So does each version the user kept.
+    pub fn read(
+        project: &Path,
+        open: &Path,
+        prints: &[PrintRecord],
+        versions: Vec<KeptVersion>,
+    ) -> Self {
         let mut reader = Reader::default();
         for path in sessions(project) {
             if path == open {
@@ -707,7 +748,15 @@ impl Past {
             }
         }
         reader.let_go();
-        Self(reader).with_prints(prints)
+        Self(reader).with_prints(prints).with_versions(versions)
+    }
+
+    fn with_versions(mut self, versions: Vec<KeptVersion>) -> Self {
+        for version in versions {
+            let (at, what) = version.what();
+            self.0.push_at_its_time(at, what, Vec::new());
+        }
+        self
     }
 
     fn with_prints(mut self, prints: &[PrintRecord]) -> Self {
@@ -737,16 +786,11 @@ impl Past {
                     pieces: print.pieces,
                 }
             };
-            let last = reader.push(print.at.clone(), Source::Hand, what, String::new());
-            reader.entries[last].parts = vec![Touched {
+            let part = Touched {
                 part: print.part.clone(),
                 features: Vec::new(),
-            }];
-            // Times are of one length and in UTC, so they compare as text.
-            let mut earlier = reader.entries[..last].iter();
-            let to = earlier.rposition(|e| e.at <= print.at).map_or(0, |i| i + 1);
-            reader.entries[to..].rotate_right(1);
-            reader.session += usize::from(to < reader.session);
+            };
+            reader.push_at_its_time(print.at.clone(), what, vec![part]);
         }
         self
     }
@@ -879,6 +923,12 @@ impl Timeline {
     /// Takes in a line of the open session's log, as the file gets it.
     pub fn line(&mut self, line: &str) {
         self.open.line(line);
+    }
+
+    /// The user kept a version just now (F-114).
+    pub fn kept(&mut self, version: KeptVersion) {
+        let (at, what) = version.what();
+        self.open.push(at, Source::Hand, what, String::new());
     }
 
     /// The earlier sessions are read.

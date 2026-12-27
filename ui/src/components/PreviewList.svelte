@@ -9,15 +9,29 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
-  import { alsoAffected, previewRows } from '../lib/preview';
+  import { alsoAffected, previewRows, type PreviewRow } from '../lib/preview';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+
+  let {
+    title,
+    empty,
+    rows: given,
+  }: {
+    /** What the list is headed, in place of "Preview, not applied". */
+    title?: string;
+    /** What it says when nothing differs. */
+    empty?: string;
+    /** The rows, for a card that has more to say than the change does. */
+    rows?: PreviewRow[];
+  } = $props();
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
-  const rows = $derived(core.pendingChange ? previewRows(core.pendingChange, t, core.slicing.parts) : []);
-  const also = $derived(core.pendingChange && alsoAffected(core.pendingChange));
+  const rows = $derived(given ?? (core.pendingChange ? previewRows(core.pendingChange, t, core.slicing.parts) : []));
+  // What a change does to other parts says nothing of a kept version, which has all of them.
+  const also = $derived(given || !core.pendingChange ? null : alsoAffected(core.pendingChange));
 
   $effect.pre(() =>
     actions.register({
@@ -40,8 +54,8 @@
 {#if core.pendingChange}
   <section class="preview" aria-labelledby="preview-title">
     <header>
-      <h4 id="preview-title">{t('preview.title')}</h4>
-      <span class="state">{t('preview.notApplied')}</span>
+      <h4 id="preview-title">{title ?? t('preview.title')}</h4>
+      {#if title === undefined}<span class="state">{t('preview.notApplied')}</span>{/if}
     </header>
     {#if rows.length > 0}
       <dl aria-label={t('preview.list')}>
@@ -60,7 +74,7 @@
         {/each}
       </dl>
     {:else}
-      <p class="empty">{t('preview.none')}</p>
+      <p class="empty">{empty ?? t('preview.none')}</p>
     {/if}
     {#if also}
       <div class="also">
@@ -94,6 +108,8 @@
   h4 {
     margin: 0;
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: inherit;
     font-weight: 600;
   }

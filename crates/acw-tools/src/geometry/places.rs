@@ -93,6 +93,26 @@ impl Gate {
         after: &ProjectState,
     ) -> Result<Vec<Moved>, ToolError> {
         interfaces_hold(before, after)?;
+        self.places_after(before, after, false)
+    }
+
+    /// [`Gate::check_places`] for a change that brings a kept version back
+    /// (F-114): a place that was broken when the version was kept comes back
+    /// broken.
+    pub fn check_places_kept(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+    ) -> Result<Vec<Moved>, ToolError> {
+        self.places_after(before, after, true)
+    }
+
+    fn places_after(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+        kept: bool,
+    ) -> Result<Vec<Moved>, ToolError> {
         let (mut old, mut new) = (Layout::of(before), Layout::of(after));
         let mut moves = Vec::new();
         for (id, placement) in after.placements() {
@@ -132,6 +152,7 @@ impl Gate {
                 (_, Ok(_)) => {}
                 // It was broken, and the change leaves it as it was.
                 (Some(Err(err)), Err(_)) if as_before && lasting(&err) => {}
+                (_, Err(err)) if kept && lasting(&err) => {}
                 (_, Err(err)) => return Err(err),
             }
         }

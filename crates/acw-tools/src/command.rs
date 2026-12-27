@@ -52,6 +52,7 @@ use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
 use crate::story::{NoStory, Story};
 use crate::tools::{Call, open_in_slicer};
+use crate::versions::{self, NoVersions, Versions};
 
 /// One call as a caller makes it.
 #[derive(Clone, Copy)]
@@ -115,6 +116,8 @@ pub struct CommandPath {
     slicer: Box<dyn SlicerOpener + Send>,
     /// Who set a value, and when, for `explain_value` (F-208).
     story: Box<dyn Story + Send>,
+    /// The kept versions of the project (F-114).
+    versions: Box<dyn Versions + Send>,
     transactions: Transactions,
     turn: Option<Turn>,
     /// The search for the fixes of the last hand edit, when a part's
@@ -153,6 +156,7 @@ impl Bench for Trials<'_> {
             // A trial starts no program.
             slicer: &NoSlicer,
             story: &NoStory,
+            versions: &NoVersions,
             gate: RefCell::new(&mut *self.gate),
         };
         let mut envelope = self.registry.dispatch(&checked, ctx, None, &routed, state);
@@ -213,6 +217,7 @@ impl CommandPath {
             gate: Gate::new(geometry),
             slicer: Box::new(NoSlicer),
             story: Box::new(NoStory),
+            versions: Box::new(NoVersions),
             transactions,
             turn: None,
             search: None,
@@ -232,6 +237,15 @@ impl CommandPath {
     #[must_use]
     pub fn with_story(mut self, story: Box<dyn Story + Send>) -> Self {
         self.story = story;
+        self
+    }
+
+    /// Going back to a version and changing over between variants read the
+    /// project's kept versions from `versions` from now on (F-114). Without
+    /// them, there is none to go back to.
+    #[must_use]
+    pub fn with_versions(mut self, versions: Box<dyn Versions + Send>) -> Self {
+        self.versions = versions;
         self
     }
 
@@ -376,7 +390,11 @@ impl CommandPath {
         tool: &str,
         envelope: &mut Envelope,
     ) -> Result<Vec<Warning>, ToolError> {
-        let (mut warnings, rebuilt) = gate.check(before, after)?;
+        let (mut warnings, rebuilt) = if envelope.as_kept {
+            gate.check_kept(before, after)?
+        } else {
+            gate.check(before, after)?
+        };
         // F-119: every part the change rebuilds, beside those it names.
         envelope.affected.extend_from_slice(&rebuilt);
         envelope.affected.sort();
@@ -386,7 +404,11 @@ impl CommandPath {
             gate.lies_as_laid(after, &part)?;
         }
         // F-119: what the change moves without rebuilding it.
-        envelope.moves = gate.check_places(before, after)?;
+        envelope.moves = if envelope.as_kept {
+            gate.check_places_kept(before, after)?
+        } else {
+            gate.check_places(before, after)?
+        };
         if let Some(at) = envelope.measure_from.take() {
             match gate.measure(before, after, &at) {
                 Ok(measure) => {
@@ -798,6 +820,7 @@ impl CommandPath {
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             story: self.story.as_ref(),
+            versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let model = if workspace {
@@ -1032,6 +1055,7 @@ impl CommandPath {
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             story: self.story.as_ref(),
+            versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(&checked, &ctx, None, &routed, model);
@@ -1072,6 +1096,7 @@ impl CommandPath {
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             story: self.story.as_ref(),
+            versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(
@@ -1140,6 +1165,19 @@ impl CommandPath {
         log: &mut dyn ActionLog,
     ) -> Result<(), ToolError> {
         self.open_workspace(&Context::user(), Source::Recovery, based_on, at, log)
+    }
+
+    /// Open the staged workspace to hold a kept version against the project
+    /// (F-114): `open_version@1` runs in it as the user's call. The user then
+    /// goes back to that version, as one undo step, or closes the comparison
+    /// and nothing has changed.
+    pub fn begin_comparison(
+        &mut self,
+        based_on: u64,
+        at: &str,
+        log: &mut dyn ActionLog,
+    ) -> Result<(), ToolError> {
+        self.open_workspace(&Context::user(), Source::Hand, based_on, at, log)
     }
 
     fn open_workspace(
@@ -1233,6 +1271,7 @@ impl CommandPath {
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             story: self.story.as_ref(),
+            versions: self.versions.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(
@@ -1797,6 +1836,7 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
         core: &CoreExecutor,
         slicer: &NoSlicer,
         story: &NoStory,
+        versions: &NoVersions,
         gate: RefCell::new(&mut gate),
     };
     let tried = routed.run(call, &Context::user(), &ProjectState::new());
@@ -1813,12 +1853,14 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
 /// window does, with the registry's tools. `explain_value` asks the project's
-/// history who set a value.
+/// history who set a value, and `open_version`, `start_variant` and
+/// `open_variant` read the project's kept versions.
 struct Routed<'a> {
     registry: &'a Registry,
     core: &'a dyn Executor,
     slicer: &'a dyn SlicerOpener,
     story: &'a dyn Story,
+    versions: &'a dyn Versions,
     gate: RefCell<&'a mut Gate>,
 }
 
@@ -1933,6 +1975,10 @@ impl Executor for Routed<'_> {
             }
             // Who set the value is in no model, only in its history (F-208).
             Call::ExplainValue(input) => explain_value(input, model, self.story),
+            // A kept version is a file beside the model (F-114).
+            Call::OpenVersion(input) => versions::open(input, model, self.versions),
+            Call::StartVariant(input) => versions::start(input, model, self.versions),
+            Call::OpenVariant(input) => versions::change_over(input, model, self.versions),
             other => self.core.run(other, ctx, model),
         }
     }

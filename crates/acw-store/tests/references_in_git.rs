@@ -13,6 +13,7 @@ use std::process::Command;
 use acw_core::ReferenceFile;
 use acw_core::reference::Format;
 use acw_store::references::{folder, keep, read, stage, write_ignore};
+use acw_store::versions::Used;
 
 /// Git's answer to `args` in `root`, whatever this computer's own settings.
 fn git(root: &Path, args: &[&str]) -> String {
@@ -71,10 +72,10 @@ fn git_takes_no_file_nobody_said_may_be_passed_on() {
     assert!(taken(root).is_empty(), "{:?}", taken(root));
     let (no, yes) = (record(false), record(true));
     let both = [(theirs.as_str(), &no), (own.as_str(), &yes)];
-    write_ignore(root, both.into_iter()).unwrap();
+    write_ignore(root, both.into_iter(), &Used::default()).unwrap();
     assert_eq!(taken(root), [own.as_str()]);
     // After an undo no record speaks of it, and the file is still there.
-    write_ignore(root, std::iter::empty()).unwrap();
+    write_ignore(root, std::iter::empty(), &Used::default()).unwrap();
     assert!(folder(root).join(&theirs).exists());
     assert!(taken(root).is_empty(), "{:?}", taken(root));
 }
@@ -88,7 +89,12 @@ fn git_changes_no_byte_of_a_file() {
     let text = b"ISO-10303-21;\nHEADER;\nENDSEC;\r\nDATA;\n";
     let file = stage(root, Format::Step, text).unwrap();
     keep(root, &file).unwrap();
-    write_ignore(root, [(file.as_str(), &record(true))].into_iter()).unwrap();
+    write_ignore(
+        root,
+        [(file.as_str(), &record(true))].into_iter(),
+        &Used::default(),
+    )
+    .unwrap();
     git(root, &["add", "-A"]);
     git(root, &["commit", "-q", "-m", "a motor"]);
     // As a clone on another computer: only what git kept.

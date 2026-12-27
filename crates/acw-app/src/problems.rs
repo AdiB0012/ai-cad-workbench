@@ -386,18 +386,20 @@ const WRITTEN: [&str; 16] = [
     "question", "reason", "source", "steps", "summary", "supplier", "text", "why",
 ];
 
-/// The tools whose `name` is what the user calls a part, a feature or an
-/// entry of the project plan (D-03, D-16), or what a file of theirs is
-/// called (F-709). In every other tool it is an id,
+/// The tools whose `name` is what the user calls a part, a feature, a
+/// variant or an entry of the project plan (D-03, D-16, F-114), or what a
+/// file of theirs is called (F-709). In every other tool it is an id,
 /// which stays. One word in small letters could be either, so the tool
 /// decides. A test goes through every tool for it.
-const CALLED: [&str; 6] = [
+const CALLED: [&str; 8] = [
     "add_ready_part",
+    "change_variant",
     "create_part",
     "keep_reference",
     "propose_project_plan",
     "set_name",
     "set_project_plan",
+    "start_variant",
 ];
 
 /// The other fields of the tools that take any text: ids, sizes and

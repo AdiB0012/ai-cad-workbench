@@ -21,7 +21,7 @@
 //! not change one either, since a changed file is not the one its name says:
 //! `references/.gitattributes` tells it so.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
@@ -35,6 +35,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, io};
 use crate::files::{TEMP_SUFFIX, read_text, write_atomic, write_atomic_bytes};
 use crate::layout;
+use crate::versions::Used;
 
 /// The most bytes that wait in the cache. When a project opens, the oldest
 /// files past it go.
@@ -120,24 +121,29 @@ pub fn put_back(root: &Path, file: &str) -> Result<(), Error> {
     fs::rename(&from, &to).map_err(io(&from))
 }
 
-/// Brings `references/` in line with the `listed` files of the lock. The
-/// result names those the project lacks, or has no good copy of: one that
-/// may not be passed on is not in a clone, for example.
+/// Brings `references/` in line with the `listed` files of the lock and
+/// those the kept versions use (F-114). The result names the listed ones the
+/// project lacks, or has no good copy of: one that may not be passed on is
+/// not in a clone, for example.
 pub fn tidy(root: &Path, listed: &BTreeSet<String>) -> Result<Vec<String>, Error> {
     let kept = folder(root);
+    let used = crate::versions::references(root);
+    let mut wanted: BTreeSet<&str> = used.files.keys().map(String::as_str).collect();
+    wanted.extend(listed.iter().map(String::as_str));
     for file in names_in(&kept)? {
-        if !listed.contains(&file) {
+        if !used.any && !wanted.contains(file.as_str()) {
             put_back(root, &file)?;
         }
     }
     let mut lacking = Vec::new();
-    for file in missing(root, listed.iter().map(String::as_str)) {
+    for file in missing(root, wanted.into_iter()) {
         match bytes_in(&waiting(root), file) {
             Ok(Some(bytes)) if own_folder(&kept).is_ok() => {
                 guard(root)?;
                 place(&kept, file, &bytes)?;
             }
-            _ => lacking.push(file.to_string()),
+            _ if listed.contains(file) => lacking.push(file.to_string()),
+            _ => {}
         }
     }
     forget_oldest(&waiting(root), WAITING_BYTES)?;
@@ -186,21 +192,34 @@ fn ignored<'f>(shared: impl Iterator<Item = &'f str>) -> String {
 /// Writes `references/.gitignore`: every file but those that may be passed
 /// on. A project without files and without the folder gets none. A
 /// `.gitignore` the user wrote there is left alone.
+///
+/// The `records` are the project's. A file only the kept versions use stays
+/// passed on, and never becomes it: the user may have taken that back since
+/// the version was kept (F-114).
 pub fn write_ignore<'f>(
     root: &Path,
     records: impl Iterator<Item = (&'f str, &'f ReferenceFile)>,
+    kept: &Used,
 ) -> Result<(), Error> {
-    let mut records = records.peekable();
-    if records.peek().is_none() && !is_folder(&folder(root)) {
+    let records: BTreeMap<&str, &ReferenceFile> = records.collect();
+    if records.is_empty() && !is_folder(&folder(root)) {
         return Ok(());
     }
     guard(root)?;
     let path = folder(root).join(layout::GITIGNORE);
-    if !is_file(&path) || !read_text(&path)?.starts_with(IGNORE_HEAD) {
+    if !is_file(&path) {
         return Ok(());
     }
-    let shared = records.filter(|(_, record)| record.may_share);
-    write_atomic(&path, &ignored(shared.map(|(file, _)| file)))
+    let before = read_text(&path)?;
+    if !before.starts_with(IGNORE_HEAD) {
+        return Ok(());
+    }
+    let shared = records.iter().filter(|(_, record)| record.may_share);
+    let mut shared: BTreeSet<&str> = shared.map(|(file, _)| *file).collect();
+    let there = before.lines().filter_map(|line| line.strip_prefix("!/"));
+    let there = there.filter(|file| Format::of(file).is_some());
+    shared.extend(there.filter(|file| !records.contains_key(file) && kept.shares(file)));
+    write_atomic(&path, &ignored(shared.into_iter()))
 }
 
 /// The SHA-256 of `bytes` as lowercase hex.
@@ -213,13 +232,13 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Whether `path` is a file, and no link to one.
-fn is_file(path: &Path) -> bool {
+pub(crate) fn is_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|there| there.is_file())
 }
 
 /// Whether `path` is a folder, and no link to one: a shared project could
 /// otherwise have the app take files out of another one.
-fn is_folder(path: &Path) -> bool {
+pub(crate) fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|there| there.is_dir())
 }
 
@@ -446,21 +465,21 @@ mod tests {
         let (own, theirs) = (record(true), record(false));
         let path = folder(root).join(".gitignore");
         // A project that never brought a file in gets no folder.
-        write_ignore(root, std::iter::empty()).unwrap();
+        write_ignore(root, std::iter::empty(), &Used::default()).unwrap();
         assert!(!folder(root).exists());
         let both = [("own.step", &own), ("theirs.step", &theirs)];
-        write_ignore(root, both.into_iter()).unwrap();
+        write_ignore(root, both.into_iter(), &Used::default()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         let all = "/*.step\n/*.stl\n/*.png\n/*.jpg\n/*.webp\n";
         assert_eq!(text, format!("{IGNORE_HEAD}{all}!/own.step\n"));
-        write_ignore(root, std::iter::empty()).unwrap();
+        write_ignore(root, std::iter::empty(), &Used::default()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text, format!("{IGNORE_HEAD}{all}"));
         // The user's own stay.
         let attributes = folder(root).join(".gitattributes");
         fs::write(&path, "*.stl\n").unwrap();
         fs::write(&attributes, "* binary\n").unwrap();
-        write_ignore(root, both.into_iter()).unwrap();
+        write_ignore(root, both.into_iter(), &Used::default()).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "*.stl\n");
         assert_eq!(fs::read_to_string(&attributes).unwrap(), "* binary\n");
     }

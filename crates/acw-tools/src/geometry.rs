@@ -570,6 +570,72 @@ impl Gate {
         made
     }
 
+    /// [`Gate::check`] for a change that brings a kept version back
+    /// (F-114). What the version holds was looked at when it was made, and
+    /// comparing it with what stands there now says nothing. A part that
+    /// fails comes back as it was kept, with a `KEPT_BROKEN` warning: else
+    /// nobody could go back to a project with such a part. Only trouble of
+    /// the worker's own refuses the change.
+    pub fn check_kept(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+    ) -> Result<(Vec<Warning>, Vec<String>), ToolError> {
+        self.make_room(after);
+        let values_before = before.params().evaluate();
+        let values_after = after.params().evaluate();
+        let parts: Vec<(&str, Request, Request)> = after
+            .part_ids()
+            .map(|id| {
+                let was = Self::request(before, id, &values_before);
+                (id, was, Self::request(after, id, &values_after))
+            })
+            .collect();
+        let altered: Vec<&Build> = parts
+            .iter()
+            .filter(|(_, was, now)| was.made().map(Build::key) != now.made().map(Build::key))
+            .filter_map(|(_, _, now)| now.made())
+            .collect();
+        let mut made = self.rebuild_all(&altered, &|_, err| err.is_none_or(lasting));
+        let mut warnings = Vec::new();
+        let mut rebuilt = Vec::new();
+        for (id, was, now) in parts {
+            let failure = match now {
+                Request::Absent => continue,
+                Request::Refused(err) => {
+                    if matches!(&was, Request::Refused(was) if was.message == err.message) {
+                        continue;
+                    }
+                    err
+                }
+                Request::Made(request) => {
+                    if matches!(&was, Request::Made(was) if was.key() == request.key()) {
+                        continue;
+                    }
+                    let outcome = made
+                        .remove(request.key())
+                        .unwrap_or_else(|| self.rebuild(&request));
+                    match outcome {
+                        Ok(_) => {
+                            rebuilt.push(id.to_string());
+                            continue;
+                        }
+                        Err(err) if lasting(&err) => err,
+                        Err(mut err) => {
+                            err.part.get_or_insert_with(|| id.to_string());
+                            return Err(err);
+                        }
+                    }
+                }
+            };
+            rebuilt.push(id.to_string());
+            let mut warning = Warning::new("KEPT_BROKEN").in_part(id);
+            warning.feature.clone_from(&failure.feature);
+            warnings.push(warning.saying(failure.message.clone()));
+        }
+        Ok((warnings, rebuilt))
+    }
+
     /// What a feature's part measures after a change (Appendix A, 2.2):
     /// the part's volume and box over every body it holds, how the volume
     /// changed, and the names the change made for the feature, which the

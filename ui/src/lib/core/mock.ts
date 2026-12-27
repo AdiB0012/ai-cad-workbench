@@ -1,4 +1,5 @@
 import type {
+  AlsoDiffers,
   ChangeSource,
   BodyMesh,
   BuildPictures,
@@ -114,6 +115,7 @@ import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
 import { mockChanged, MockHistory, type MockPast } from './mock-history';
+import { MockVersions, NO_VARIANTS, type MockVariants } from './mock-versions';
 import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
@@ -285,9 +287,47 @@ interface Model {
   resolution?: Resolution;
   /** What lies on which build plate, as plates.json holds it (F-511). */
   plates?: MockBuildPlate[];
+  /** The variants, as variants.json holds them (F-114). */
+  variants?: MockVariants;
   /** The build plate whose print this change records. */
   recorded?: { plate: number; note: string | null };
 }
+
+/** What tells two designs apart (F-114): all of the model but the prints, the plan, the decisions, the prices and the variants. */
+function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
+  const written = parts.map(({ id, name, aliases, made_for: own, features }) => [id, name, aliases, own, features.map((f) => [f.id, f.name, f.kind, f.suppressed, f.inputs])]);
+  const values = parameters.map(({ name, expression }) => [name, expression]);
+  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, laid, accepted, kept, brought, resolution, plates]);
+}
+
+/** `now` with the design of `then`. Prints, the plan, decisions and prices stay, as in the core. */
+function withDesign(now: Model, then: Model): Model {
+  const prints = (id: string) => now.parts.find((part) => part.id === id)?.prints ?? [];
+  return {
+    ...then,
+    parts: then.parts.map((part) => ({ ...part, prints: prints(part.id) })),
+    feedback: { corrections: then.feedback?.corrections ?? {}, prints: now.feedback?.prints ?? {} },
+    plan: now.plan,
+    decided: now.decided,
+    prices: now.prices,
+    variants: now.variants,
+  };
+}
+
+/** What of the whole project differs, beside what a preview lists. */
+function alsoDiffers(now: Model, then: Model): AlsoDiffers[] {
+  const differs = (of: (model: Model) => unknown) => JSON.stringify(of(now)) !== JSON.stringify(of(then));
+  const all: [boolean, AlsoDiffers][] = [
+    [differs((m) => (m.brought ?? NOTHING_BROUGHT).one_to), 'scale'],
+    [differs((m) => m.kept ?? {}), 'components'],
+    [differs((m) => m.plates ?? []), 'build_plates'],
+    [differs((m) => m.resolution ?? 'fine'), 'export_resolution'],
+  ];
+  return all.flatMap(([is, also]) => (is ? [also] : []));
+}
+
+/** The tools of the variants (F-114). */
+const VARIANTS = ['start_variant', 'open_variant', 'change_variant'];
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
 function laidOut(model: Model): { skeleton: ElementView[]; interfaces: InterfaceView[]; places: PlaceView[] } {
@@ -390,6 +430,7 @@ const EDITS = [
   'set_scale',
   'set_prices',
   'set_export_resolution',
+  ...VARIANTS,
   ...ADDS,
 ];
 
@@ -1374,6 +1415,10 @@ function setFeature(args: Record<string, unknown>, model: Model): Proposed {
 
 /** A mocked core that records every call and that tests can steer. */
 export interface MockCore extends Core {
+  /** Makes the project folder one that takes no new version, or one that does again (F-114). */
+  fullFolder(full: boolean): void;
+  /** Makes the file of the kept version `id` one that nobody can read. */
+  breakVersion(id: string, error: string): void;
   readonly calls: readonly MockCall[];
   /** The folder the next folder picker returns; `null` cancels it. */
   pickFolder(folder: string | null): void;
@@ -2527,6 +2572,7 @@ function emptySlices(): Slices {
     decisions: [],
     imports: { one_to: 1, files: [], blueprints: [] },
     history: { undo: [], redo: [], stamp: 0, reading: false },
+    versions: { variants: [], versions: [], comparing: null },
     recovery: null,
     meshes: [],
     selection: [],
@@ -2924,6 +2970,9 @@ export function createMockCore(
   }
   /** The model a build changes, while its workspace is open (F-204): what Accept commits. */
   let staged: Model | null = null;
+  /** The kept versions of the open project, and its variants, which undo takes along (F-114). */
+  const versions = new MockVersions<Model>({ key: designKey, onto: withDesign, also: alsoDiffers });
+  let variants: MockVariants = NO_VARIANTS;
   /** The plan whose build went back for a warning alone, while the build is as that found it. */
   let warnedOf: number | null = null;
   /** The skeleton and the places of the open project (F-111, F-117). */
@@ -3515,7 +3564,8 @@ export function createMockCore(
       previewing: failed.previewing,
     };
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
-    const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) ? staged : null;
+    // F-114: and so does a kept version that is compared.
+    const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) || versions.comparing ? staged : null;
     state.preview = change ? previewOf(change) : null;
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
@@ -3538,6 +3588,9 @@ export function createMockCore(
     if (state.project) {
       chats.keep(state.chat);
       state.chats = chats.view();
+      const reach = [...steps.undo, ...steps.redo].flatMap((model) => model?.variants ?? []);
+      const names = new Map(state.parts.flatMap((part) => part.prints.map((print) => [print.id, print.name] as const)));
+      state.versions = versions.view(modelNow(), reach, names);
       state.history = { ...state.history, stamp: timeline.stamp, reading: timeline.reading };
     }
     state.privacy = structuredClone(privacy);
@@ -3589,7 +3642,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, resolution: state.project?.resolution.now };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
   }
 
   function showModel(model: Model): void {
@@ -3604,6 +3657,7 @@ export function createMockCore(
     brought = model.brought ?? NOTHING_BROUGHT;
     prices = model.prices ?? NO_PRICES;
     plates = model.plates ?? [];
+    variants = model.variants ?? NO_VARIANTS;
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) {
@@ -3619,6 +3673,8 @@ export function createMockCore(
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
     accepted = {};
+    variants = NO_VARIANTS;
+    versions.open();
     const taken = keptFor(project.parts, {}, components.view().components, null);
     kept = typeof taken === 'string' ? {} : taken;
     plan = whole(structuredClone(project.plan) ?? null);
@@ -3667,6 +3723,7 @@ export function createMockCore(
       decisions: [],
       imports: { one_to: 1, files: [], blueprints: [] },
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
+      versions: { variants: [], versions: [], comparing: null },
       recovery: null,
       meshes: [],
       selection: [],
@@ -3760,7 +3817,20 @@ export function createMockCore(
     if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
     const busy = state.project ? chatBusy() : null;
     if (busy) return Promise.reject(busy);
-    return state.fixes?.previewing != null ? fail('fix_waiting', 'apply the previewed fix first') : null;
+    if (state.fixes?.previewing != null) return fail('fix_waiting', 'apply the previewed fix first');
+    return comparisonWaits();
+  }
+
+  /** As in the core: a version that is compared holds the staged workspace (F-114). */
+  function comparisonWaits(): Promise<never> | null {
+    return versions.comparing ? fail('version_waiting', 'close the comparison with the kept version first') : null;
+  }
+
+  /** Closes the comparison, if there is one. */
+  function endComparison(): void {
+    if (!versions.comparing) return;
+    versions.comparing = null;
+    staged = null;
   }
 
   function notListed(at: string): Promise<never> | null {
@@ -3774,6 +3844,8 @@ export function createMockCore(
     if (!state.project) {
       return fail('no_project', 'no project is open');
     }
+    const waits = comparisonWaits();
+    if (waits) return waits;
     if (entry === undefined && state.history[from].length === 0) {
       return fail(from === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `there is nothing to ${from}`);
     }
@@ -3947,6 +4019,8 @@ export function createMockCore(
       }
       // F-305: a used-up budget starts no turn that costs money.
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      const waits = comparisonWaits();
+      if (waits) return waits;
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // F-302: the core detects what the model in use can do before its first turn.
@@ -4001,6 +4075,8 @@ export function createMockCore(
         );
       }
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      const waits = comparisonWaits();
+      if (waits) return waits;
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // The turn may change what the fixes are for (F-214).
@@ -4053,6 +4129,8 @@ export function createMockCore(
       const invalid = edited ? planInvalid(edited) : null;
       if (invalid) return fail('plan_invalid', invalid);
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      const waits = comparisonWaits();
+      if (waits) return waits;
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // An edit that changes nothing is no edit.
@@ -4332,6 +4410,47 @@ export function createMockCore(
     },
     panel_set: ({ closed, sizes }) => {
       state.panel = { closed, sizes };
+      return applied();
+    },
+    version_keep: ({ name }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      const made = versions.keep(modelNow(), 'kept', name.trim());
+      if (!made) return fail('version_not_kept', 'the folder cannot be written');
+      timeline.exported({ kind: 'version', version: made.id, name: name.trim(), at: made.at });
+      return applied();
+    },
+    version_rename: ({ id, name }) => (versions.rename(id, name.trim()) ? applied() : fail('version_unreadable', 'the version is not there')),
+    version_delete: ({ id }) => {
+      const version = state.versions.versions.find((one) => one.id === id);
+      if (version?.held) return fail('version_held', 'a variant is in this version');
+      if (versions.comparing?.id === id) endComparison();
+      versions.delete(id);
+      return applied();
+    },
+    version_compare: ({ id }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      endComparison();
+      const held = heldBack();
+      if (held) return held;
+      const then = versions.design(id, modelNow());
+      if (!then) {
+        publish();
+        return fail('version_unreadable', 'the version is not there');
+      }
+      staged = then;
+      versions.compare(id, modelNow(), then);
+      return applied();
+    },
+    version_back: () => {
+      endComparison();
+      return applied();
+    },
+    version_accept: ({ label }) => {
+      if (!versions.comparing || !staged) return fail('no_comparison', 'no version is compared');
+      if (!versions.keepNew(modelNow(), 'replaced')) return fail('version_not_kept', 'the folder cannot be written');
+      const then = staged;
+      endComparison();
+      commit(then, label);
       return applied();
     },
     looks_set: ({ on }) => {
@@ -4658,6 +4777,13 @@ export function createMockCore(
       if (!confirmed && MENU_TOOLS.some((listed) => listed.name === tool && listed.risk === 'confirm')) {
         return Promise.resolve({ revision, result: refusal(tool, 'DENIED', `${tool} needs the user's OK first`).result });
       }
+      if (VARIANTS.includes(tool)) {
+        if (tool !== 'change_variant' && !versions.keepNew(modelNow(), 'left')) return fail('version_not_kept', 'the folder cannot be written');
+        const change = versions.propose(tool, input as Record<string, unknown>, modelNow());
+        if (!('model' in change)) return Promise.resolve({ revision, result: refusal(tool, 'INVALID_INPUT', change.message, { field: change.field }).result });
+        commit(change.model, label);
+        return Promise.resolve({ revision, result: { ok: true, measure: change.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null } });
+      }
       const proposed = proposeEdit(tool, input, modelNow(), editContext());
       const { model, result } = proposed;
       if (!model || !state.project) {
@@ -4671,7 +4797,16 @@ export function createMockCore(
       }
       // F-212: what a hand edit adds or words anew is the user's.
       if (tool === 'set_decisions') own.add(own.anew(decided, model.decided ?? []));
+      const was = modelNow();
       commit(model, label);
+      if (tool === 'record_print' || tool === 'record_plate') {
+        // F-114: what is printed is kept by itself, and the print counts also when that fails.
+        const before = new Set(was.parts.flatMap((part) => part.prints.map(({ id }) => id)));
+        const made = state.parts.flatMap((part) => part.prints.map(({ id }) => id)).filter((id) => !before.has(id));
+        if (versions.keepNew(was, 'printed')) versions.printed(was, made);
+        else result.warnings.push({ code: 'VERSION_NOT_KEPT', message: 'the folder cannot be written' });
+        publish();
+      }
       return Promise.resolve({ revision, result });
     },
     edit_calls: ({ calls, label, based_on }) => {
@@ -4991,6 +5126,8 @@ export function createMockCore(
     if (!EDITS.includes(tool)) {
       return fail('not_an_edit', `${tool} does not change the model`);
     }
+    const waits = comparisonWaits();
+    if (waits) return waits;
     if (based_on !== modelRevision) {
       return fail('stale', `the command was made on revision ${based_on}, but the model is at ${modelRevision} now`);
     }
@@ -5005,6 +5142,13 @@ export function createMockCore(
     calls,
     pickFolder(folder) {
       picked = folder;
+    },
+    fullFolder(full) {
+      versions.full = full;
+    },
+    breakVersion(id, error) {
+      versions.break(id, error);
+      publish();
     },
     slow(command, ms) {
       delays.set(command, ms);

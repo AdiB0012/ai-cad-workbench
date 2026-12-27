@@ -158,7 +158,7 @@
           chat.model !== null &&
           !replying &&
           !locked &&
-          !core.fixPreviewed &&
+          core.previewed === null &&
           confirming === null &&
           !sending &&
           (text.trim() !== '' || chat.draft.length > 0),
@@ -168,14 +168,14 @@
         id: 'chat.answer',
         label: () => 'chat.answer',
         title: () => 'chat.answerTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering && !core.fixPreviewed,
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering && core.previewed === null,
         run: () => void answer(false),
       }),
       actions.register({
         id: 'chat.answerDefaults',
         label: () => 'chat.answerDefaults',
         title: () => 'chat.answerDefaultsTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering && !core.fixPreviewed,
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering && core.previewed === null,
         run: () => void answer(true),
       }),
       actions.register({
@@ -610,9 +610,9 @@
         <ActionButton id="chat.accept" variant="text" tone="primary" />
       </div>
     {/if}
-    {#if core.fixPreviewed}
-      <!-- F-214: the fix's own card, over the model, has the buttons. -->
-      <p class="note" role="status">{t('fix.locked')}</p>
+    {#if core.previewed}
+      <!-- F-214, F-114: the card of the fix or the version, over the model, has the buttons. -->
+      <p class="note" role="status">{t(core.previewed === 'fix' ? 'fix.locked' : 'versions.locked')}</p>
     {/if}
     {#if waiting !== null}
       <!-- NF-05: a message starts at once unless the core is at work on the model; then this says on what. -->
@@ -643,7 +643,7 @@
         rows="3"
         placeholder={t('chat.placeholder')}
         aria-label={t('chat.message')}
-        disabled={!open || chat.model === null || locked || core.fixPreviewed || confirming !== null}
+        disabled={!open || chat.model === null || locked || core.previewed !== null || confirming !== null}
         {onkeydown}
       ></textarea>
       <div class="row">

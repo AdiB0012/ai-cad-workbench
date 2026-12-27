@@ -64,8 +64,7 @@ export const DESIGN_BUTTONS = [...(Object.keys(DESIGN_TOOLS) as FormTool[]), 'im
  * (AD-16).
  */
 export function lockedBy(core: CoreState): MessageKey | null {
-  if (core.pendingChange !== null || core.fixPreviewed) return 'design.waiting';
-  return core.chat.turn === null ? null : 'design.busy';
+  return core.waits ?? (core.chat.turn === null ? null : 'design.busy');
 }
 
 /** Why no button can be used now, or `null` when they can. */

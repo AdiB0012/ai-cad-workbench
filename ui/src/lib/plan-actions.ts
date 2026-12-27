@@ -63,14 +63,14 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
       view.showAssistant();
     },
   });
-  // What waits for the user in the workspace: the fixes stand over the model, a change at the assistant.
+  // What waits for the user in the workspace: the fixes and a kept version stand over the model, a change at the assistant.
   actions.register({
     id: 'project.plan.waiting',
-    label: () => (core.fixes === null ? 'planPage.toPreview' : 'planPage.toFixes'),
+    label: () => (core.versions.comparing !== null ? 'versions.toComparison' : core.fixes === null ? 'planPage.toPreview' : 'planPage.toFixes'),
     palette: false,
     run: () => {
       view.planOpen = false;
-      if (core.fixes === null) view.showAssistant();
+      if (core.fixes === null && core.versions.comparing === null) view.showAssistant();
     },
   });
 }
