@@ -332,7 +332,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed, with the read tools alone; an
-    // MCP client has no phases and gets the full list but those thirteen and
+    // MCP client has no phases and gets the full list but those seventeen and
     // `correct_checks`, which needs a plan under way, its changes staged like
     // the agent's (F-902).
     let no_phase = Context {
@@ -345,7 +345,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 14);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 18);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements
