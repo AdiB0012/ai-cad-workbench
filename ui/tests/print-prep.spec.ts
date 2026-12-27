@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { expectReason, open } from './app';
+import { expectReason, open, paletteActions } from './app';
 
 // Print prep (spec section 7, "Modes"; F-506, F-801, F-802, F-903 to F-906):
 // the list of parts by what they need, one part on the plate it prints on,
@@ -452,11 +452,7 @@ test('the project tree is folded below the list, and every button is in the pale
   for (const id of ['prep.orient', 'prep.report', 'print.record.mount', 'export.slicer.mount', 'prep.part.lid', 'prep.showFit']) {
     expect(shown).toContain(id);
   }
-  await page.keyboard.press('Control+K');
-  const listed = await page
-    .getByRole('dialog', { name: 'Command palette' })
-    .getByRole('option')
-    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
+  const listed = await paletteActions(page);
   // The search field opens the palette itself; the others have another entry in it that does the same.
   const twins = new Set(['palette.toggle', 'language.toggle', 'prep.target', 'prep.coupon', 'prep.showAssistant']);
   // "Why?" of a check that passes is left out too (F-208): a car of thirty parts has hundreds.
