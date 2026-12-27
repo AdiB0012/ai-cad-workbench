@@ -30,7 +30,7 @@
     /** The registered action that folds the section, if there is one. */
     action?: string;
     ontoggle: () => void;
-    /** A button at the end of the line, such as the one that adds a row. */
+    /** The buttons at the end of the line, such as the one that adds a row. */
     extra?: Snippet;
     children: Snippet;
   } = $props();
@@ -46,7 +46,7 @@
         <span class="count num">{count}</span>
       </button>
     </h3>
-    {#if extra}<span class="button">{@render extra()}</span>{/if}
+    {#if extra}<span class="buttons">{@render extra()}</span>{/if}
   </div>
   <div {id} class="body" hidden={!open}>{@render children()}</div>
 </section>
@@ -99,13 +99,14 @@
     margin-left: auto;
     font-weight: 400;
   }
-  /* The counts stand below one another, so the button goes before them. */
-  .button {
+  /* The counts stand below one another, so the buttons go before them. */
+  .buttons {
     position: absolute;
+    display: flex;
     top: 0;
     right: 30px;
   }
-  .button :global(.ib) {
+  .buttons :global(.ib) {
     width: 24px;
     height: 24px;
   }

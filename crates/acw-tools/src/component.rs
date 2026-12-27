@@ -272,6 +272,19 @@ pub fn pinned(model: &ProjectState, id: &str) -> Result<Option<Spec>, ToolError>
         .map_err(|why| ToolError::invalid("component", why))
 }
 
+/// `library` as `model` sees it: a component it places already has the sizes
+/// its `components.lock` holds, since [`add`] draws it with those. A spec
+/// that does not read is left to `add` to refuse.
+pub(crate) fn in_project(library: &[Spec], model: &ProjectState) -> Vec<Spec> {
+    library
+        .iter()
+        .map(|spec| match pinned(model, &spec.id) {
+            Ok(Some(pinned)) => pinned,
+            _ => spec.clone(),
+        })
+        .collect()
+}
+
 fn in_library<'l>(library: &'l [Spec], id: &str) -> Result<&'l Spec, ToolError> {
     library.iter().find(|spec| spec.id == id).ok_or_else(|| {
         ToolError::invalid(

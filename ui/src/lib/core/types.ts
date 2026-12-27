@@ -2832,9 +2832,10 @@ export interface ToolError {
 export type Why =
   | { kind: 'not_above_zero' | 'not_a_turn' | 'not_a_count'; value: string }
   | { kind: 'not_sides'; least: number; most: number }
+  | { kind: 'out_of_range'; least: string; most: string }
   | { kind: 'radius_too_large'; largest: string }
   | { kind: 'wrong_unit'; needs: 'length' | 'angle' | 'number' }
-  | { kind: 'no_parameter' | 'upstream'; name: string }
+  | { kind: 'no_parameter' | 'taken' | 'upstream'; name: string }
   | { kind: 'loop'; names: string[] }
   | { kind: 'not_a_choice'; choices: string[] }
   | { kind: 'bad_arguments'; function: string }

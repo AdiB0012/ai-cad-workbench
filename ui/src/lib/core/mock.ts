@@ -115,6 +115,7 @@ import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
 import { MockProblems } from './mock-problems';
+import { mockReadyCalls, mockReadyParts, type ReadyRefusal } from './mock-ready';
 import { MockRecent } from './mock-recent';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { MockSlicing } from './mock-slicing';
@@ -330,6 +331,7 @@ const EDITS = [
   'place_part',
   'set_clearance',
   'create_part',
+  'add_ready_part',
   'set_name',
   'set_project_plan',
   'set_decisions',
@@ -359,13 +361,13 @@ interface EditContext {
 /** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
 function withComponents(tool: string, input: unknown, proposed: Proposed, model: Model, { components }: EditContext): Proposed {
   if (!proposed.model) return proposed;
-  const { component, set } = (input ?? {}) as { component?: string; set?: { component?: string } };
+  const { component, part, id, set } = (input ?? {}) as { component?: string; part?: string; id?: string; set?: { component?: string } };
   const kept = keptFor(proposed.model.parts, model.kept ?? {}, components, tool === 'set_feature' ? (set?.component ?? null) : null);
   if (typeof kept === 'string') {
     return refusal(tool, 'INVALID_INPUT', `the library has no component "${kept}"`, { field: 'component' });
   }
   const open = tool === 'add_component' ? unmeasuredWords(kept[component!]!) : null;
-  const warnings = [...proposed.result.warnings, ...(open === null ? [] : [{ code: 'COMPONENT_UNMEASURED', message: open }])];
+  const warnings = [...proposed.result.warnings, ...(open === null ? [] : [{ code: 'COMPONENT_UNMEASURED', part, feature: id, message: open }])];
   return { ...proposed, model: { ...proposed.model, kept }, result: { ...proposed.result, warnings } };
 }
 
@@ -479,6 +481,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return correctPart(args, model, context);
     case 'create_part':
       return createPart(args, model);
+    case 'add_ready_part':
+      return addReadyPart(args, model, context);
     case 'set_name':
       return setName(args, model);
     case 'set_project_plan':
@@ -545,7 +549,12 @@ function facesIn(value: unknown): string[] {
   return [...(face === undefined ? [] : [face]), ...(edge ?? []), ...Object.values(others).flatMap(facesIn)];
 }
 
-function addFeature(tool: string, args: Record<string, unknown>, model: Model): Proposed {
+/**
+ * Adds a feature. The mocked part is a box, so `knows` leaves out the
+ * question whether it has the faces the call names: a call of the core's
+ * own, such as one of a ready-made part, names those of the real part.
+ */
+function addFeature(tool: string, args: Record<string, unknown>, model: Model, knows = false): Proposed {
   const { part: partId, id, intent, body: _body, ...rest } = args as Record<string, InputValue>;
   const part = model.parts.find((p) => p.id === partId);
   if (!part) {
@@ -566,7 +575,7 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
   const boxes = new Map<string, MockBox>();
   partMeshes(model.parts, model.parameters, new Map(), boxes);
   const box = boxes.get(part.id);
-  const lost = facesIn(rest).find((name) => !box || !mockSide(box, name));
+  const lost = knows ? undefined : facesIn(rest).find((name) => !box || !mockSide(box, name));
   if (lost !== undefined) {
     return refusal(tool, 'REF_NOT_FOUND', `no feature made a face named ${lost}`, where);
   }
@@ -648,6 +657,34 @@ function createPart(args: Record<string, unknown>, model: Model): Proposed {
     model: { ...model, parts: [...model.parts, part] },
     result: { ok: true, measure: { part: id }, warnings: [], affected: [id], moves: [], error: null },
   };
+}
+
+/** `add_ready_part`: all the calls that make the part, as one (ACW-150). */
+function addReadyPart(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
+  const tool = 'add_ready_part';
+  const input = args as { ready_part: string; part: string; name?: string };
+  const made = mockReadyCalls(input, input.name ?? readable(input.part), model);
+  if ('message' in made) return readyRefusal(tool, made);
+  let now = model;
+  const all: EditResult = { ok: true, measure: made.measure, warnings: [], affected: [], moves: [], error: null };
+  for (const call of made.calls) {
+    // The mocked box has no face to lie on by that name.
+    if (call.tool === 'set_orientation') continue;
+    const args = call.input as Record<string, unknown>;
+    const step = ADDS.includes(call.tool) ? addFeature(call.tool, args, now, true) : runEdit(call.tool, args, now, context);
+    const { model: after, result } = withComponents(call.tool, args, step, now, context);
+    if (!after) return { model: null, result: { ...result, error: { ...result.error!, tool } } };
+    now = after;
+    all.warnings.push(...result.warnings);
+    all.affected = [...new Set([...all.affected, ...result.affected])].sort();
+  }
+  return { model: now, result: all };
+}
+
+/** `why` as the core refuses an answer of a ready-made part's form. */
+function readyRefusal(tool: string, { field, message, why }: ReadyRefusal): Proposed {
+  const refused = refusal(tool, 'INVALID_INPUT', message, { field });
+  return { ...refused, result: { ...refused.result, error: { ...refused.result.error!, ...(why && { why }) } } };
 }
 
 /** The part and the face a joint's `a` or `b` names, or why the mocked core has none (F-507). */
@@ -1190,6 +1227,8 @@ export interface MockCore extends Core {
   failSaves(failure: Failure | null): void;
   /** Makes every read tool, such as `suggest_joints`, fail with `failure`, or work again with `null`. */
   failReads(failure: Failure | null): void;
+  /** Every form of a ready-made part is refused so, until `null`. */
+  refuseForms(refusal: ReadyRefusal | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
   /** Breaks the search for the fixes of a finding off after what it finds, for `reason`, or lets it end again with `null` (F-505). */
@@ -2361,6 +2400,7 @@ export function createMockCore(
   const holds = new Map<CommandName, Promise<void>>();
   /** Why read tools fail now, or `null`. */
   let readFailure: Failure | null = null;
+  let formRefusal: ReadyRefusal | null = null;
   let startMs: number | null = null;
   let picked: string | null = null;
   let dropping = 0;
@@ -4312,6 +4352,11 @@ export function createMockCore(
       if (tool === 'suggest_joints') {
         return Promise.resolve(suggestJoints(input as Record<string, unknown>, modelNow()));
       }
+      if (tool === 'find_ready_parts') {
+        const answer = formRefusal ?? mockReadyParts(input as Parameters<typeof mockReadyParts>[0], modelNow());
+        if ('message' in answer) return Promise.resolve(readyRefusal(tool, answer as ReadyRefusal).result);
+        return Promise.resolve({ ok: true, measure: answer, warnings: [], affected: [], moves: [], error: null });
+      }
       if (tool === 'explain_value') {
         const { defaultOf } = editContext();
         const model = modelNow();
@@ -4690,6 +4735,9 @@ export function createMockCore(
     },
     misfit(reason) {
       misfitReason = reason;
+    },
+    refuseForms(refusal) {
+      formRefusal = refusal;
     },
     failReads(failure) {
       readFailure = failure;
