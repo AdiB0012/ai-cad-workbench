@@ -161,6 +161,8 @@
   // registered once, so on a change of mode they leave the one panel before
   // they show in the other.
   const printing = $derived(view.mode === 'print');
+  /** How high the printer's card is, which covers the lower end of Print prep's lists. */
+  let cardHeight = $state(0);
   let printsIn = $state<'tree' | 'side'>('tree');
   $effect(() => {
     printsIn = printing ? 'side' : 'tree';
@@ -438,13 +440,14 @@
       title="panel.project"
       minimizedLabel="panel.project.minimized"
       icon="cube"
+      foot={printing ? cardHeight + 16 : 0}
     >
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
       {#if view.mode === 'analyze'}<AnalyzePanel />{/if}
       <div class:prep={printing}>
         {#if printing}<PrintPanel />{/if}
         <ProjectTree prints={!printing && printsIn === 'tree'} />
-        {#if printing}<div class="card"><PrinterCard /></div>{/if}
+        {#if printing}<div class="card" bind:clientHeight={cardHeight}><PrinterCard /></div>{/if}
       </div>
     </SidePanel>
     <main class="centre">

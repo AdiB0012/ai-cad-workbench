@@ -51,8 +51,9 @@
   <!-- Escape closes the form from any field inside it. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="form" role="group" aria-label={t('plates.formOf', { plate: plate.number })} bind:this={fields} {onkeydown}>
-    <fieldset onpointerleave={point(null)}>
-      <legend>{t('plates.came')}</legend>
+    <!-- Not a fieldset: WebKitGTK counts the height of its legend twice until something in it changes. -->
+    <div class="came" role="group" aria-labelledby="plate-came" onpointerleave={point(null)}>
+      <p id="plate-came">{t('plates.came')}</p>
       {#each plate.pieces as piece (pieceKey(piece))}
         <label onpointerenter={point(piece)}>
           <input
@@ -65,7 +66,7 @@
           {pieceName(piece, core)}
         </label>
       {/each}
-    </fieldset>
+    </div>
     <p class="hint">{t('plates.cameHint')}</p>
     <label class="field" for="plate-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
     <textarea id="plate-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={form.note}></textarea>
@@ -89,27 +90,22 @@
     background: var(--card);
     font-size: 12px;
   }
-  fieldset {
-    border: 0;
-    margin: 0;
-    padding: 0;
-    min-width: 0;
+  .came {
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  legend {
-    padding: 0;
-    margin-bottom: 4px;
+  .came p {
+    margin: 0 0 2px;
     font-weight: 500;
   }
-  fieldset label {
+  .came label {
     display: flex;
     align-items: baseline;
     gap: 6px;
     overflow-wrap: anywhere;
   }
-  fieldset input {
+  .came input {
     flex: none;
     margin: 0;
     accent-color: var(--accent);

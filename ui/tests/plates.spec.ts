@@ -252,6 +252,18 @@ test('closes the record form once other pieces lie on its plate (F-511)', async 
   for (const box of await form.getByRole('checkbox').all()) await expect(box).toBeChecked();
 });
 
+test('opens the record form above the printer card in a low window (F-511)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openPrep(page);
+  await tool(page, 'Plate').click();
+  await bar(page, 1).getByRole('button', { name: 'Mark plate as printed…' }).click();
+  const form = plate(page, 1).getByRole('group', { name: 'Record the print of plate 1' });
+  await expect(form.getByRole('checkbox').first()).toBeFocused();
+  const card = (await left(page).getByRole('region', { name: 'Printer', exact: true }).boundingBox())!;
+  const box = (await form.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(card.y);
+});
+
 test('puts one part on a plate, and says how many pieces a print was (F-511, F-903)', async ({ page }) => {
   await openPrep(page);
   await page.getByRole('main').getByRole('button', { name: 'Put on a plate' }).click();
