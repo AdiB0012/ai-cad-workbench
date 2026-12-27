@@ -5,11 +5,13 @@
 //! The whole range is every bound of every field with every bound of the
 //! others, which is too much for each commit. So 16 forms set each field to
 //! its least or its most, picked so that any three fields meet in every
-//! combination ([`COLUMNS`]), and a few more lie between. Every bearing,
-//! thread and component is in one of them, and the library holds made-up
-//! components at the limits of what each part takes. `ACW_READY=all` runs
-//! every combination, which takes some minutes: do that after a change to a
-//! file in `crates/acw-tools/data/ready/`.
+//! combination ([`COLUMNS`]), and a few more lie between. They run twice:
+//! once with every bearing, thread and component in turn and the sizes that
+//! the library gives, once with the smallest and the largest word of each
+//! choice and those sizes typed over. The library holds made-up components
+//! at the limits of what each part takes. `ACW_READY=all` runs every
+//! combination, which takes up to 20 minutes for a part: do that after a
+//! change to its file in `crates/acw-tools/data/ready/`.
 //!
 //! The gallery's pictures are drawn from the same parts. After such a change,
 //! `ACW_UPDATE_PICTURES=1` with the test
@@ -125,6 +127,9 @@ fn filled(
             (Ask::Length { .. }, Some([least, most])) => {
                 json!(least + share * (most - least))
             }
+            // From the smallest screw to the largest, for example.
+            (Ask::Choice { .. }, _) if typed && share < 0.5 => json!(now.options.first()),
+            (Ask::Choice { .. }, _) if typed => json!(now.options.last()),
             _ => json!(now.options[run.word(share, now.options.len())]),
         };
         values.insert(field.id.clone(), serde_json::from_value(value).unwrap());
@@ -148,8 +153,9 @@ fn faults(recipe: &Recipe, path: &mut CommandPath, library: &[Component]) -> Vec
         let target = json!({ "printer": "bambu-lab-p1s", "material": material });
         assert!(hand(path, "set_target", &target).ok);
         let mut seen = Vec::new();
-        // What the library or another part gives stays as it is, and is then
-        // typed over like any other field.
+        // What the library or another part gives stays as it is, and a choice
+        // goes through all its words. Then every field is at its ends: what
+        // is given is typed over, and a choice is its first or its last word.
         for (typed, run) in [false, true]
             .into_iter()
             .flat_map(|typed| runs.iter().map(move |run| (typed, run)))

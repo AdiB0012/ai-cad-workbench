@@ -34,11 +34,13 @@ when = "unknown {servo.holes_x}"
 ask.choice = { any = ["M2", "M2.5", "M3", "M4"], default = "M3" }
 why = { en = "The screws through the ears", de = "Die Schrauben durch die Ohren" }
 
+# A hole lies in its ear. Where the ear is too short for the screw, the hole
+# keeps the least web to the window.
 [[fields]]
 id = "holes_x"
 when = "unknown {servo.holes_x}"
 given = "{servo.holes_x}"
-ask.length = { min = "{servo.length} + {ear_screw.d} + 2 * {fit.loose} + 2 * {fit.sliding} + 1.8 mm", max = "{ears} - 1 mm", default = "({servo.length} + {ears}) / 2 + 1.5 mm", step = 0.1 }
+ask.length = { min = "{servo.length} + {ear_screw.d} + 2 * {fit.loose} + 2 * {fit.sliding} + 1.8 mm", max = "max({ears} - {ear_screw.d}, {servo.length} + {ear_screw.d} + 2 * {fit.loose} + 2 * {fit.sliding} + 1.8 mm)", default = "({servo.length} + {ears}) / 2 + 1.5 mm", step = 0.1 }
 why = { en = "From hole to hole along the servo", de = "Von Loch zu Loch längs des Servos" }
 
 [[fields]]
@@ -51,7 +53,7 @@ why = { en = "How many holes each ear has", de = "Wie viele Löcher jedes Ohr ha
 id = "holes_y"
 when = "unknown {servo.holes_x} and {per_ear} = 2"
 given = "{servo.holes_y}"
-ask.length = { min = "{ear_screw.d} + 2 * {fit.loose} + 1.7 mm", max = "{servo.width}", default = "{servo.width} / 2", step = 0.1 }
+ask.length = { min = "{ear_screw.d} + 2 * {fit.loose} + 1.7 mm", max = "max({servo.width} - {ear_screw.d}, {ear_screw.d} + 2 * {fit.loose} + 1.7 mm)", default = "{servo.width} / 2", step = 0.1 }
 why = { en = "From hole to hole across the servo", de = "Von Loch zu Loch quer zum Servo" }
 
 [[fields]]
@@ -96,8 +98,8 @@ why = { en = "How high the middle of the servo is above the underside", de = "Wi
 
 [[sizes]]
 id = "width"
-value = "max({ears} + 8 mm, {servo_l} + 2 * ({screw.head} + 5.5 mm))"
-why = { en = "Wider than the ears, with room for a screw head and a rib beside the body", de = "Breiter als die Ohren, mit Platz für einen Schraubenkopf und eine Rippe neben dem Körper" }
+value = "max({ears} + 8 mm + 2 * {fit.loose}, {servo_l} + 2 * ({screw.head} + 5.5 mm))"
+why = { en = "Wider than the ears and their holes, with room for a screw head and a rib beside the body", de = "Breiter als die Ohren und ihre Löcher, mit Platz für einen Schraubenkopf und eine Rippe neben dem Körper" }
 
 [[steps]]
 tool = "add_sketch"
