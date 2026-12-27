@@ -36,7 +36,7 @@ use window::Run;
 /// NF-03: an assembly of 150 parts is rebuilt in under 10 s after one change.
 const CHANGE: Duration = Duration::from_secs(10);
 /// A command that alters no part works nothing out again, however many there
-/// are: about 0.2 s in this debug build, 0.02 s in a release build. If it
+/// are: about 0.2 s in this debug build, 0.04 s in a release build. If it
 /// looked at each part anew, it would take over ten times as long.
 const CLICK: Duration = Duration::from_secs(1);
 

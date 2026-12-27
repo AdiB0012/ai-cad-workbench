@@ -431,7 +431,7 @@ pub struct ProjectState {
     params: ParameterSet,
     parts: BTreeMap<String, Arc<Value>>,
     intents: BTreeMap<String, Intent>,
-    targets: BTreeMap<String, Value>,
+    targets: BTreeMap<String, Arc<Value>>,
     default_target: Option<String>,
     components: BTreeMap<String, Value>,
     prints: BTreeMap<u64, PrintRecord>,
@@ -483,11 +483,17 @@ impl ProjectState {
 
     /// A manufacturing target of `targets.lock`: the values it pins.
     pub fn target(&self, name: &str) -> Option<&Value> {
+        self.target_held(name).map(Arc::as_ref)
+    }
+
+    /// As [`ProjectState::target`]. The states of a session share it until a
+    /// change sets the target, so what was read from it stands as long.
+    pub fn target_held(&self, name: &str) -> Option<&Arc<Value>> {
         self.targets.get(name)
     }
 
     pub fn targets(&self) -> impl Iterator<Item = (&str, &Value)> {
-        self.targets.iter().map(|(k, v)| (k.as_str(), v))
+        self.targets.iter().map(|(k, v)| (k.as_str(), v.as_ref()))
     }
 
     /// A component of `components.lock`: the spec it pins (F-402).
@@ -765,9 +771,9 @@ impl ProjectState {
                     reason: "a manufacturing target is a JSON object",
                 });
             }
-            let before = self.targets.get(name).cloned();
-            if before.as_ref() != target.as_ref() {
-                inverse.targets.insert(name.clone(), before);
+            let before = self.target(name);
+            if before != target.as_ref() {
+                inverse.targets.insert(name.clone(), before.cloned());
             }
         }
         if let Some(name) = &change.default_target {
@@ -974,7 +980,7 @@ impl ProjectState {
         }
         for (name, target) in &change.targets {
             match target {
-                Some(target) => self.targets.insert(name.clone(), target.clone()),
+                Some(target) => self.targets.insert(name.clone(), Arc::new(target.clone())),
                 None => self.targets.remove(name),
             };
         }
@@ -1061,11 +1067,10 @@ impl ProjectState {
                     .insert(name.to_string(), b.map(str::to_string));
             }
         }
-        diff_held(&self.parts, &after.parts, &mut change.parts, |graph| {
-            Value::clone(graph)
-        });
+        let own = |held: &Arc<Value>| Value::clone(held);
+        diff_held(&self.parts, &after.parts, &mut change.parts, own);
         diff_maps(&self.intents, &after.intents, &mut change.intents);
-        diff_maps(&self.targets, &after.targets, &mut change.targets);
+        diff_held(&self.targets, &after.targets, &mut change.targets, own);
         if self.default_target != after.default_target {
             change.default_target = Some(after.default_target.clone());
         }
