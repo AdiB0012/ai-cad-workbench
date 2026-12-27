@@ -122,6 +122,19 @@ suite('values in words', () => {
     expect(describe('entities', [rect], 'cover')).toEqual(['Plate: rectangle 60 mm × plate_w, centre at X 0 mm, Y 0 mm, corners R 5 mm']);
   });
 
+  it('says a wing by its profile, and a smooth curve by its ends (F-101)', () => {
+    const wing = { naca: '6412', leading_edge_mm: [0, 0], chord_mm: 45 };
+    expect(describe('entities', [{ id: 'main', wing }], 'cover')).toEqual(['Main: wing NACA 6412, chord 45 mm, nose at X 0 mm, Y 0 mm']);
+    expect(describe('entities', [{ id: 'main', wing: { ...wing, angle_deg: -8, flipped: true, trailing_edge_mm: 1 } }], 'cover')[0]).toMatch(
+      /, turned by -8°, upside down, tail 1 mm thick$/,
+    );
+    const points_mm = [[0, 0], [10, 5], [{ expr: 'reach' }, 0]];
+    expect(describe('entities', [{ id: 'back', spline: { points_mm, smooth: 'start' } }, { id: 'skin', spline: { points_mm, closed: true } }], 'cover')).toEqual([
+      'Back: smooth curve through 3 points, from X 0 mm, Y 0 mm to X reach, Y 0 mm, smooth at its start',
+      'Skin: closed smooth curve through 3 points',
+    ]);
+  });
+
   it('shows a field nobody wrote words for without the way the file writes it', () => {
     expect(fieldLabel('draft_angle_deg')).toBe('Draft angle');
     expect(describeOne('later', { some_part: 1, other: { deep_mm: 2 } }, 'cover')).toBe('Some part: 1, Other: 2 mm');
@@ -133,6 +146,8 @@ suite('values in words', () => {
     expect([fieldLabel('polar.count'), fieldUnit('polar.count')]).toEqual(['Count', '']);
     expect(fieldPlace('set.at[1].at_mm[0]')).toBe('Position 2, X');
     expect(fieldPlace('entities[0].rect.width')).toBe('Width');
+    expect(fieldPlace('entities[0].wing.leading_edge[1]')).toBe('Nose, Y');
+    expect(fieldPlace('entities[0].spline.points[2][0]')).toBe('Point 3, X');
   });
 
   it('names the fields of the layout as their form does', () => {

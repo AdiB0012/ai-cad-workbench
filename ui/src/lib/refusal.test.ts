@@ -51,6 +51,7 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
       { kind: 'plate_full', plate: 2 },
       { kind: 'plate_locked', plate: 2 },
       { kind: 'fits_no_plate' },
+      { kind: 'not_a_profile' },
       { kind: 'not_readable' },
       { kind: 'mixed_units' },
       { kind: 'no_number' },

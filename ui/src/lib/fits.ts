@@ -166,6 +166,7 @@ const SIZES: Record<string, MessageKey> = {
   extend_mm: 'fits.size.extend',
   gap_mm: 'fits.size.gap',
   thickness_mm: 'fits.size.thickness',
+  trailing_edge_mm: 'fits.size.tail',
   'bore.diameter_mm': 'fits.size.diameter',
   'bore.across_flat_mm': 'fits.size.acrossFlat',
 };

@@ -316,6 +316,23 @@ test('a sketch alone is one call, for a revolve or a loft later', async ({ page 
   await expect(page.getByRole('dialog', { name: 'Extrude' }).getByLabel('Sketch')).toHaveValue('sketch_1');
 });
 
+test('a wing goes by the number of its profile and its chord (F-101)', async ({ page }) => {
+  await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await button(page, 'Sketch').click();
+  await shape(page).getByLabel('On', { exact: true }).selectOption('YZ');
+  await shape(page).getByRole('radio', { name: 'Wing' }).check();
+  await fill(page, { Profile: '6412', Chord: '45', Height: '230' });
+  await expect(shape(page).getByLabel('Nose X')).toHaveValue('0');
+  await shape(page).getByLabel('Turned by').fill('8');
+  await shape(page).getByRole('checkbox', { name: 'Upside down, to push down' }).check();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await add(page).click();
+  await expect(feature(page, 'motor_mount.boss_1')).toHaveAttribute('aria-selected', 'true');
+  const wing = { naca: '6412', leading_edge_mm: [0, 0], chord_mm: 45, angle_deg: 8, flipped: true };
+  expect(await steps(page)).toMatchObject([{ calls: [{ tool: 'add_sketch', input: { entities: [{ id: 'outline', wing }] } }, { tool: 'add_extrude' }] }]);
+});
+
 test('a slot runs from point to point, and follows the parameter one of them moves by (F-102)', async ({ page }) => {
   await openGearbox(page);
   await clickAt(page, [55, 0, 4]);

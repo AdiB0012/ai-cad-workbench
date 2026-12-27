@@ -312,6 +312,9 @@ pub(crate) fn why(problem: &str) -> Option<Why> {
     {
         return Some(no_parameter(rest.trim_matches('"')));
     }
+    if problem.starts_with('"') && problem.contains("\" is no profile: ") {
+        return Some(Why::NotAProfile);
+    }
     if let Some(rest) = problem.strip_prefix("unknown variant `") {
         let (_, expected) = rest.split_once("`, expected ")?;
         let choices = expected.split('`').skip(1).step_by(2);
@@ -1437,6 +1440,7 @@ mod tests {
                 most: 100
             })
         );
+        assert_eq!(refused::<Naca>(json!("23012")), Some(Why::NotAProfile));
         for word in [
             refused::<Length>(json!("wall")),
             refused::<PositiveLength>(json!("wall")),

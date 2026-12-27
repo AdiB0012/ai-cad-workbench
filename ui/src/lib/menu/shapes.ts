@@ -10,7 +10,7 @@ import { readable, tidied } from '../names.svelte';
 import type { Reference } from './forms';
 
 /** The shapes the form offers, in its order. A rounded one is a rectangle that asks for its corner radius. */
-export const SHAPES = ['rect', 'rounded', 'circle', 'slot', 'polygon'] as const;
+export const SHAPES = ['rect', 'rounded', 'circle', 'slot', 'polygon', 'wing'] as const;
 export type Shape = (typeof SHAPES)[number];
 
 export const BASE_PLANES = ['XY', 'XZ', 'YZ'] as const;
@@ -19,7 +19,7 @@ export const BASE_PLANES = ['XY', 'XZ', 'YZ'] as const;
 export type Then = 'extrude' | 'cut' | 'sketch';
 
 /** The sizes a shape can have, by their fields in `add_sketch`. A polygon has one of the last two. */
-export type SizeField = 'length_mm' | 'width_mm' | 'corner_radius_mm' | 'd_mm' | 'between_centres_mm' | 'sides';
+export type SizeField = 'length_mm' | 'width_mm' | 'corner_radius_mm' | 'd_mm' | 'between_centres_mm' | 'sides' | 'chord_mm';
 export type Across = 'across_flats_mm' | 'across_corners_mm';
 
 /** How a slot is given: around its centre by its length, or by the middles of its two round ends. */
@@ -27,7 +27,7 @@ export const RUNS = ['around', 'between'] as const;
 export type Run = (typeof RUNS)[number];
 
 /** The points a shape can stand at, by their fields in `add_sketch`. */
-export type PointField = 'centre_mm' | 'from_mm' | 'to_mm';
+export type PointField = 'centre_mm' | 'from_mm' | 'to_mm' | 'leading_edge_mm';
 
 const SIZES: Record<Shape, readonly SizeField[]> = {
   rect: ['length_mm', 'width_mm'],
@@ -35,21 +35,23 @@ const SIZES: Record<Shape, readonly SizeField[]> = {
   circle: ['d_mm'],
   slot: ['between_centres_mm', 'width_mm'],
   polygon: ['sides'],
+  wing: ['chord_mm'],
 };
 
-/** The sizes the shape is asked for. A polygon's width comes after its sides, and a slot between two points is as long as they are apart. */
+/** The sizes the shape is asked for. A polygon's width comes after its sides, a slot between two points is as long as they are apart, and a wing has the thickness its profile gives it. */
 export function sizesOf({ shape, run }: Pick<ShapeValues, 'shape' | 'run'>): readonly SizeField[] {
   return shape === 'slot' && run === 'between' ? ['width_mm'] : SIZES[shape];
 }
 
 /** The points the shape is asked for. */
 export function pointsOf({ shape, run }: Pick<ShapeValues, 'shape' | 'run'>): readonly PointField[] {
+  if (shape === 'wing') return ['leading_edge_mm'];
   return shape === 'slot' && run === 'between' ? ['from_mm', 'to_mm'] : ['centre_mm'];
 }
 
 /** Whether the shape can be turned: a circle looks the same turned, and a slot between two points runs from one to the other. */
 export function turns(values: Pick<ShapeValues, 'shape' | 'run'>): boolean {
-  return values.shape !== 'circle' && pointsOf(values)[0] === 'centre_mm';
+  return values.shape !== 'circle' && pointsOf(values).length === 1;
 }
 
 /** What the form holds, as the user typed it. */
@@ -63,6 +65,10 @@ export interface ShapeValues extends Record<SizeField, string>, Record<PointFiel
   across: Across;
   /** How a slot is given. */
   run: Run;
+  /** The number of a wing's profile, whether it lies upside down, and how thick its tail is: as thin as it prints while empty. */
+  naca: string;
+  flipped: boolean;
+  trailing_edge_mm: string;
   angle_deg: string;
   then: Then;
   /** How high an extrusion is or how deep a cut. */
@@ -118,8 +124,8 @@ export function nextSteps(body: string | null): Then[] {
 /**
  * What the form starts with, and what a field has that the user has not
  * touched. The shape stands on the picked face, or on the bottom plane in a
- * part without a body. No size has a value of its own, and only the centre is
- * a place that has one. `reason` is why the
+ * part without a body. No size has a value of its own, and only the centre and
+ * a wing's nose are places that have one. `reason` is why the
  * feature exists until the user says better.
  */
 export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, features: FeatureView[], reason: (shape: Shape) => string): ShapeValues {
@@ -135,10 +141,15 @@ export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, fea
     d_mm: '',
     between_centres_mm: '',
     sides: '',
+    chord_mm: '',
     polygon_mm: '',
     across: 'across_flats_mm',
     run: 'around',
+    naca: '',
+    flipped: false,
+    trailing_edge_mm: '',
     centre_mm: ['0', '0'],
+    leading_edge_mm: ['0', '0'],
     from_mm: ['', ''],
     to_mm: ['', ''],
     angle_deg: '',
@@ -156,6 +167,12 @@ export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, fea
 /** The entity the fields describe, as `add_sketch` takes it, or `null` while a size or a point is empty. */
 function entityOf(values: ShapeValues, quantity: (text: string) => InputValue | null): Record<string, InputValue> | null {
   const shape: Record<string, InputValue> = {};
+  if (values.shape === 'wing') {
+    // The number is a name: 0012 is another profile than 12.
+    const naca = values.naca.trim();
+    if (naca === '') return null;
+    shape.naca = naca;
+  }
   for (const field of pointsOf(values)) {
     const [x, y] = values[field].map(quantity);
     if (x == null || y == null) return null;
@@ -170,6 +187,11 @@ function entityOf(values: ShapeValues, quantity: (text: string) => InputValue | 
   }
   const angle = quantity(values.angle_deg);
   if (angle !== null && turns(values)) shape.angle_deg = angle;
+  if (values.shape === 'wing') {
+    if (values.flipped) shape.flipped = true;
+    const tail = quantity(values.trailing_edge_mm);
+    if (tail !== null) shape.trailing_edge_mm = tail;
+  }
   return { id: ENTITY, [values.shape === 'rounded' ? 'rect' : values.shape]: shape };
 }
 

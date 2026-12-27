@@ -244,6 +244,26 @@
           </div>
         </div>
       {/if}
+      {#if values.shape === 'wing'}
+        <div class="field">
+          <label for="shape-naca">{t('shape.naca')}</label>
+          <div class="value">
+            <span class="unit">NACA</span>
+            <input
+              id="shape-naca"
+              type="text"
+              inputmode="numeric"
+              spellcheck="false"
+              autocomplete="off"
+              maxlength="4"
+              aria-describedby="shape-naca-hint"
+              value={values.naca}
+              oninput={(event) => set({ naca: event.currentTarget.value })}
+            />
+          </div>
+          <p class="hint" id="shape-naca-hint">{t('shape.nacaHint')}</p>
+        </div>
+      {/if}
       {#each sizesOf(values) as field (field)}
         {@render size(field, `shape.${field}`, values[field], (text) => set({ [field]: text }), field === 'sides' ? '' : 'mm')}
       {/each}
@@ -269,9 +289,18 @@
         </div>
       {/if}
       {#each pointsOf(values) as field (field)}
-        {@render point(field, values[field], field === 'to_mm' ? 'shape.endsHint' : values.on === 'face' ? 'form.positionHint' : 'shape.centreHint')}
+        {@render point(field, values[field], field === 'to_mm' ? 'shape.endsHint' : field === 'leading_edge_mm' ? 'shape.noseHint' : values.on === 'face' ? 'form.positionHint' : 'shape.centreHint')}
       {/each}
       {#if turns(values)}{@render size('angle', 'shape.angle', values.angle_deg, (text) => set({ angle_deg: text }), '°', true)}{/if}
+      {#if values.shape === 'wing'}
+        <div class="field">
+          <label class="tick">
+            <input type="checkbox" checked={values.flipped} onchange={(event) => set({ flipped: event.currentTarget.checked })} />
+            {t('shape.flipped')}
+          </label>
+        </div>
+        {@render size('tail', 'shape.trailing_edge_mm', values.trailing_edge_mm, (text) => set({ trailing_edge_mm: text }), 'mm', true)}
+      {/if}
       <div class="then">
         <div class="ways" role="radiogroup" aria-label={t('shape.then')}>
           {#each nextSteps(target.body) as then (then)}
