@@ -29,18 +29,18 @@ fn the_suite_has_the_20_tasks_of_r1_ten_groups_beside_them_and_the_car_apart() {
     assert_eq!(tasks(Group::Assembly), 2);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(tasks(Group::Components), 2);
+    assert_eq!(tasks(Group::Components), 3);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
     assert_eq!(tasks(Group::Memory), 1);
     assert_eq!(tasks(Group::Reasons), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 46);
+    assert_eq!(suite.tasks.len(), 47);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 36);
+    assert_eq!(run(&[]), 37);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 46);
+    assert_eq!(run(&Group::ALL), 47);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured

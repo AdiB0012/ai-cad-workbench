@@ -1,5 +1,5 @@
 //! `record_plate@1`: the user marks a whole build plate as printed, with the
-//! pieces that failed (F-511, F-903; Appendix A, 2.38).
+//! pieces that failed (F-511, F-903; Appendix A, 2.39).
 
 use std::collections::BTreeSet;
 

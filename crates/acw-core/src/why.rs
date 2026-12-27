@@ -22,6 +22,8 @@ pub enum Why {
     NotACount { value: String },
     /// A polygon cannot have that many sides.
     NotSides { least: u32, most: u32 },
+    /// A length is not between `least` and `most`, in mm.
+    OutOfRange { least: String, most: String },
     /// A corner radius does not fit its rectangle; `largest` does, in mm.
     RadiusTooLarge { largest: String },
     /// The text is no value and no expression.
@@ -40,6 +42,8 @@ pub enum Why {
     Loop { names: Vec<String> },
     /// A field that takes one of a few words got another one.
     NotAChoice { choices: Vec<String> },
+    /// The project has a parameter `name` that is not to be written over.
+    Taken { name: String },
     /// It uses a parameter that has an error itself.
     Upstream { name: String },
     /// The build plate has no free place for the piece (F-511).

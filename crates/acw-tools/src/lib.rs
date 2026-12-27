@@ -46,6 +46,7 @@ pub mod policy;
 pub mod print_fixes;
 pub mod print_record;
 pub mod project_plan;
+pub mod ready;
 pub mod recovery;
 pub mod references;
 pub mod registry;

@@ -468,12 +468,68 @@ impl Drawing {
         }
         pixels
     }
+
+    /// The part alone, on a ground that lets through what is behind it.
+    fn cut_out(&self) -> CutOut {
+        let covered = |at: usize| self.shows[at] != Shows::Ground || self.line[at] != Line::None;
+        let mut low = [SIDE; 2];
+        let mut high = [0; 2];
+        for at in (0..WIDE * WIDE).filter(|at| covered(*at)) {
+            for (side, along) in [at % WIDE / FINE, at / WIDE / FINE].into_iter().enumerate() {
+                low[side] = low[side].min(along);
+                high[side] = high[side].max(along + 1);
+            }
+        }
+        let mut rgba = Vec::new();
+        for row in (low[1]..high[1]).rev() {
+            for column in low[0]..high[0] {
+                let mut sum = [0usize; 3];
+                let mut count = 0;
+                for i in 0..FINE * FINE {
+                    let at = (row * FINE + i / FINE) * WIDE + column * FINE + i % FINE;
+                    if covered(at) {
+                        count += 1;
+                        for (sum, part) in sum.iter_mut().zip(self.colour[at]) {
+                            *sum += usize::from(part);
+                        }
+                    }
+                }
+                let of_part = |sum: usize| (sum + count / 2).checked_div(count).unwrap_or(0) as u8;
+                rgba.extend(sum.map(of_part));
+                rgba.push((255 * count / (FINE * FINE)) as u8);
+            }
+        }
+        CutOut {
+            size: [0, 1].map(|side| high[side].saturating_sub(low[side])),
+            rgba,
+        }
+    }
+}
+
+/// A part without its surroundings.
+pub(crate) struct CutOut {
+    /// How many pixels it is wide and high.
+    pub size: [usize; 2],
+    /// Red, green, blue and how much each pixel covers, from the top left.
+    pub rgba: Vec<u8>,
+}
+
+/// Draws `solids` as `camera` sees them, without the axes and with nothing
+/// behind them.
+pub(crate) fn cut_out(solids: &[Solid<'_>], camera: Camera) -> CutOut {
+    drawn(solids, camera, None).cut_out()
 }
 
 /// Draws `solids` as `camera` sees them, filling the picture. With `cut`,
 /// the part is cut there, square to the way the camera looks, and what lies
 /// before the cut is taken off: `cut` is a depth, larger towards the viewer.
 pub(crate) fn draw(solids: &[Solid<'_>], camera: Camera, cut: Option<f64>) -> Vec<u8> {
+    let mut drawing = drawn(solids, camera, cut);
+    drawing.axes(camera);
+    drawing.halved()
+}
+
+fn drawn(solids: &[Solid<'_>], camera: Camera, cut: Option<f64>) -> Drawing {
     let frame = Frame::around(camera, solids);
     let mut drawing = Drawing::new();
     for &solid in solids {
@@ -484,6 +540,5 @@ pub(crate) fn draw(solids: &[Solid<'_>], camera: Camera, cut: Option<f64>) -> Ve
     }
     drawing.outline(&frame);
     drawing.ink();
-    drawing.axes(camera);
-    drawing.halved()
+    drawing
 }

@@ -242,13 +242,14 @@ const LONGEST_ID = 56;
 /**
  * What `create_part` takes for the name the user typed: a free id made from
  * it, and the name itself where the id does not read so (D-03). `part` is
- * empty while nothing is typed.
+ * empty while nothing is typed. `longest` leaves room for what is named
+ * after the id.
  */
-export function newPart(typed: string, parts: readonly { id: string }[]): { part: string; name?: string } {
+export function newPart(typed: string, parts: readonly { id: string }[], longest = LONGEST_ID): { part: string; name?: string } {
   const name = tidied(typed);
   if (name === '') return { part: '' };
   // A name in another script has no letter an id takes.
-  const wanted = partId(name).slice(0, LONGEST_ID).replace(/_$/, '') || 'part';
+  const wanted = partId(name).slice(0, longest).replace(/_$/, '') || 'part';
   let part = wanted;
   for (let n = 2; parts.some((p) => p.id === part); n += 1) part = `${wanted}_${n}`;
   return part === name || readable(part) === name ? { part } : { part, name };

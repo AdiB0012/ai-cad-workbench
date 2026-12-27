@@ -1,0 +1,192 @@
+# A tray for a battery pack with a hook-and-loop strap (ACW-150): a floor
+# with a wall all round, a channel for the strap across the middle, and a
+# gap at one end for the cables.
+#
+# The strap lies in the channel under the battery and comes up through the
+# gaps in both side walls. Four screws with flat heads go down through the
+# floor, so the battery lies flat on them.
+
+schema_version = 1
+id = "battery_tray"
+about = "A tray for a flat battery pack, held by a hook-and-loop strap that runs under it, with a gap for the cables and four flat-head screws in the floor."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "battery"
+ask.component = { of = ["battery"], sizes = { length = [46.0, 200.0], width = [28.0, 90.0], height = [5.0, 80.0] }, default = "gens-ace-redline-2s-5000" }
+why = { en = "The battery it holds", de = "Der Akku, den sie hält" }
+
+[[fields]]
+id = "room"
+ask.length = { min = 0.5, max = 6.0, default = 1.0, step = 0.5 }
+why = { en = "Room round the battery on each side", de = "Platz um den Akku auf jeder Seite" }
+
+[[fields]]
+id = "side_h"
+ask.length = { min = 6.0, max = 30.0, default = 12.0, step = 1.0 }
+why = { en = "How high the walls stand beside the battery", de = "Wie hoch die Wände neben dem Akku stehen" }
+
+[[fields]]
+id = "strap"
+ask.length = { min = 8.0, max = "min(30 mm, {battery.length} - 34 mm)", default = 20.0, step = 1.0 }
+why = { en = "How wide the strap is", de = "Wie breit das Klettband ist" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 1.6, max = 5.0, default = 2.4, step = 0.2 }
+why = { en = "How thick the walls are", de = "Wie dick die Wände sind" }
+
+[[fields]]
+id = "screw"
+ask.choice = { any = ["M3", "M4"], default = "M3" }
+why = { en = "The flat-head screws through the floor", de = "Die Senkkopfschrauben durch den Boden" }
+
+[[sizes]]
+id = "battery_l"
+value = "{battery.length}"
+why = { en = "How long the battery is, from the component library", de = "Wie lang der Akku ist, aus der Komponentenbibliothek" }
+
+[[sizes]]
+id = "battery_w"
+value = "{battery.width}"
+why = { en = "How wide the battery is, from the component library", de = "Wie breit der Akku ist, aus der Komponentenbibliothek" }
+
+[[sizes]]
+id = "floor_t"
+value = "3.6 mm"
+why = { en = "The floor holds the flat screw heads and the channel for the strap", de = "Der Boden nimmt die Senkköpfe und den Kanal für das Klettband auf" }
+
+[[sizes]]
+id = "inside_l"
+value = "{battery_l} + 2 * {room}"
+why = { en = "How long the tray is inside", de = "Wie lang die Wanne innen ist" }
+
+[[sizes]]
+id = "inside_w"
+value = "{battery_w} + 2 * {room}"
+why = { en = "How wide the tray is inside", de = "Wie breit die Wanne innen ist" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "tray_outline"
+intent = { en = "The tray from above", de = "Die Wanne von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={inside_l} + 2 * {wall}", width_mm = "={inside_w} + 2 * {wall}", corner_radius_mm = "={wall}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "tray"
+intent = { en = "The floor and the walls as one block", de = "Boden und Wände als ein Block" }
+profile = "tray_outline"
+distance_mm = "={floor_t} + {side_h}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "inside_outline"
+intent = { en = "The room for the battery", de = "Der Platz für den Akku" }
+on = { face = "tray.end" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={inside_l}", width_mm = "={inside_w}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "inside"
+intent = { en = "The battery sits between the walls", de = "Der Akku sitzt zwischen den Wänden" }
+profile = "inside_outline"
+distance_mm = "={side_h}"
+direction = "reverse"
+operation = "cut"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "screws"
+intent = { en = "Four screws hold the tray on the car", de = "Vier Schrauben halten die Wanne am Auto" }
+on = { face = "inside.end" }
+at = [
+  { id = "a", at_mm = ["=-({battery_l} / 2 - 10 mm)", "=-({battery_w} / 2 - 8 mm)"] },
+  { id = "b", at_mm = ["={battery_l} / 2 - 10 mm", "=-({battery_w} / 2 - 8 mm)"] },
+  { id = "c", at_mm = ["={battery_l} / 2 - 10 mm", "={battery_w} / 2 - 8 mm"] },
+  { id = "d", at_mm = ["=-({battery_l} / 2 - 10 mm)", "={battery_w} / 2 - 8 mm"] },
+]
+kind = "clearance"
+size = "{screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_chamfer"
+[steps.input]
+part = "{part}"
+id = "flat_heads"
+intent = { en = "The flat heads sink in, so the battery lies on the floor", de = "Die Senkköpfe versinken, damit der Akku auf dem Boden liegt" }
+edges = [
+  { id = "a", edge = ["inside.end", "screws[a].wall"] },
+  { id = "b", edge = ["inside.end", "screws[b].wall"] },
+  { id = "c", edge = ["inside.end", "screws[c].wall"] },
+  { id = "d", edge = ["inside.end", "screws[d].wall"] },
+]
+distance_mm = "=({screw.flat_head} - {screw.d}) / 2"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "strap_outline"
+intent = { en = "The strap runs across the tray", de = "Das Klettband läuft quer durch die Wanne" }
+on = { plane = "XY", offset_mm = "={floor_t} - 2 mm" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, 0], length_mm = "={strap} + 2 mm", width_mm = "={inside_w} + 4 * {wall}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "strap_channel"
+intent = { en = "The strap lies under the battery and comes up through both walls", de = "Das Klettband liegt unter dem Akku und kommt durch beide Wände nach oben" }
+profile = "strap_outline"
+distance_mm = "={side_h} + 4 mm"
+operation = "cut"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "cable_outline"
+intent = { en = "The gap for the cables, at one end", de = "Die Lücke für die Kabel, an einem Ende" }
+on = { plane = "XY", offset_mm = "={floor_t}" }
+entities = [
+  { id = "outline", rect = { centre_mm = ["={inside_l} / 2 + {wall} / 2", 0], length_mm = "=2 * {wall}", width_mm = "={inside_w} * 0.5" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "cable_gap"
+intent = { en = "The battery's cables come out here", de = "Hier kommen die Kabel des Akkus heraus" }
+profile = "cable_outline"
+distance_mm = "={side_h} + 1 mm"
+operation = "cut"
+
+[[steps]]
+tool = "add_component"
+[steps.input]
+part = "{part}"
+id = "battery"
+intent = { en = "The battery the tray is made for", de = "Der Akku, für den die Wanne gemacht ist" }
+component = "{battery}"
+on = { plane = "XY", offset_mm = "={floor_t}" }

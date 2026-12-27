@@ -369,7 +369,8 @@ const WRITTEN: [&str; 16] = [
 /// called (F-709). In every other tool it is an id,
 /// which stays. One word in small letters could be either, so the tool
 /// decides. A test goes through every tool for it.
-const CALLED: [&str; 5] = [
+const CALLED: [&str; 6] = [
+    "add_ready_part",
     "create_part",
     "keep_reference",
     "propose_project_plan",
@@ -380,7 +381,7 @@ const CALLED: [&str; 5] = [
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
 #[cfg(test)]
-const PLAIN: [&str; 9] = [
+const PLAIN: [&str; 10] = [
     "component",
     "expr",
     "field",
@@ -390,6 +391,7 @@ const PLAIN: [&str; 9] = [
     "printer",
     "targets",
     "value",
+    "values",
 ];
 
 /// What `calls.log` keeps of an event.

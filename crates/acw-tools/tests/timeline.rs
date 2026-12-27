@@ -469,6 +469,12 @@ fn a_part_a_build_made_counts_as_a_whole() {
         call("create_part", json!({ "part": "lid" }), 2),
         call("add_extrude", json!({ "part": "lid", "id": "top" }), 3),
         call("add_hole", json!({ "part": "mount", "id": "bore" }), 4),
+        call(
+            "add_ready_part",
+            json!({ "ready_part": "wheel", "part": "front" }),
+            4,
+        ),
+        call("add_hole", json!({ "part": "front", "id": "valve" }), 4),
         Event::Accept {
             at: at(5),
             by: Actor::User,
@@ -484,7 +490,11 @@ fn a_part_a_build_made_counts_as_a_whole() {
     );
     assert_eq!(
         entries[0].parts,
-        [part("lid", &[]), part("mount", &["bore"])]
+        [
+            part("lid", &[]),
+            part("mount", &["bore"]),
+            part("front", &[])
+        ]
     );
 }
 

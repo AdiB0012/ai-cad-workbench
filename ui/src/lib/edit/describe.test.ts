@@ -66,7 +66,10 @@ function rowsOf(schema: Schema): [string, Schema][] {
 suite('every field of the tools that add a feature', () => {
   // `reason` and `intent` say why the feature exists: the panel shows them apart.
   const apart = ['id', 'part', 'intent', 'reason', 'name'];
-  const adds = (tools as unknown as { id: string; input: Schema }[]).filter((tool) => tool.id.startsWith('add_') && tool.id !== 'add_joint@1');
+  // A joint and a ready-made part make several features, and have a form of their own.
+  const adds = (tools as unknown as { id: string; input: Schema }[]).filter(
+    (tool) => tool.id.startsWith('add_') && !['add_joint@1', 'add_ready_part@1'].includes(tool.id),
+  );
 
   it('has a name in both languages, so that none shows as the tools write it', () => {
     expect(adds.length).toBeGreaterThan(15);

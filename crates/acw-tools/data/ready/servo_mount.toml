@@ -1,0 +1,269 @@
+# A mount for a servo that lies on its side (ACW-150): an upright plate with
+# a window for the servo's body, screw holes for its ears, and a foot behind
+# the plate.
+#
+# The servo's shaft points toward -Y. Its ears rest on the front of the
+# plate, and its body reaches through the window and over the foot. The foot
+# is wider than the body, so a screwdriver reaches the screws beside it.
+#
+# It prints lying on the front of the plate: the window and the ears' holes
+# are upright then, and nothing hangs over.
+
+schema_version = 1
+id = "servo_mount"
+about = "Holds a servo on its side by its ears: an upright plate with a window, and a foot with four screws. The servo's sizes come from the component library as far as it knows them."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "servo"
+ask.component = { of = ["servo"], sizes = { length = [16.0, 80.0], width = [10.0, 40.0], height = [15.0, 80.0] }, default = "hitec-hs-422" }
+why = { en = "The servo it holds", de = "Das Servo, das er hält" }
+
+# What the library does not know of the servo, the user measures. The form
+# starts near a servo of the standard size.
+[[fields]]
+id = "ears"
+given = "{servo.ears}"
+at_least = "{servo.ears}"
+ask.length = { min = "{servo.length} + 9 mm", max = "{servo.length} + 40 mm", default = "{servo.length} * 1.35", step = 0.5 }
+why = { en = "From the end of one ear to the end of the other", de = "Vom Ende des einen Ohrs bis zum Ende des anderen" }
+
+[[fields]]
+id = "ear_screw"
+when = "unknown {servo.holes_x}"
+ask.choice = { any = ["M2", "M2.5", "M3", "M4"], default = "M3" }
+why = { en = "The screws through the ears", de = "Die Schrauben durch die Ohren" }
+
+# A hole lies in its ear. Where the ear is too short for the screw, the hole
+# keeps the least web to the window.
+[[fields]]
+id = "holes_x"
+when = "unknown {servo.holes_x}"
+given = "{servo.holes_x}"
+ask.length = { min = "{servo.length} + {ear_screw.d} + 2 * {fit.loose} + 2 * {fit.sliding} + 1.8 mm", max = "max({ears} - {ear_screw.d}, {servo.length} + {ear_screw.d} + 2 * {fit.loose} + 2 * {fit.sliding} + 1.8 mm)", default = "({servo.length} + {ears}) / 2 + 1.5 mm", step = 0.1 }
+why = { en = "From hole to hole along the servo", de = "Von Loch zu Loch längs des Servos" }
+
+[[fields]]
+id = "per_ear"
+when = "unknown {servo.holes_x}"
+ask.choice = { any = ["2", "1"], default = "2" }
+why = { en = "How many holes each ear has", de = "Wie viele Löcher jedes Ohr hat" }
+
+[[fields]]
+id = "holes_y"
+when = "unknown {servo.holes_x} and {per_ear} = 2"
+given = "{servo.holes_y}"
+ask.length = { min = "{ear_screw.d} + 2 * {fit.loose} + 1.7 mm", max = "max({servo.width} - {ear_screw.d}, {ear_screw.d} + 2 * {fit.loose} + 1.7 mm)", default = "{servo.width} / 2", step = 0.1 }
+why = { en = "From hole to hole across the servo", de = "Von Loch zu Loch quer zum Servo" }
+
+[[fields]]
+id = "lift"
+ask.length = { min = 2.0, max = 40.0, default = 3.0, step = 0.5 }
+why = { en = "The air between the servo and the foot", de = "Die Luft zwischen Servo und Fuß" }
+
+[[fields]]
+id = "foot"
+ask.length = { min = 20.0, max = 60.0, default = 28.0, step = 1.0 }
+why = { en = "How far the foot reaches behind the plate", de = "Wie weit der Fuß hinter die Platte reicht" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 3.0, max = 8.0, default = 4.0, step = 0.5 }
+why = { en = "How thick the plate and the foot are", de = "Wie dick Platte und Fuß sind" }
+
+[[fields]]
+id = "screw"
+ask.choice = { any = ["M3", "M4"], default = "M3" }
+why = { en = "The screws through the foot", de = "Die Schrauben durch den Fuß" }
+
+[[sizes]]
+id = "servo_l"
+value = "{servo.length}"
+why = { en = "How long the servo's body is, from the component library", de = "Wie lang der Körper des Servos ist, aus der Komponentenbibliothek" }
+
+[[sizes]]
+id = "servo_w"
+value = "{servo.width}"
+why = { en = "How wide the servo's body is, from the component library", de = "Wie breit der Körper des Servos ist, aus der Komponentenbibliothek" }
+
+[[sizes]]
+id = "room"
+value = "{fit.sliding}"
+why = { en = "Room round the servo's body in the window, the sliding fit of the fit table", de = "Platz um den Körper des Servos im Fenster, die Gleitpassung der Passungstabelle" }
+
+[[sizes]]
+id = "axis_h"
+value = "{wall} + {lift} + {servo_w} / 2"
+why = { en = "How high the middle of the servo is above the underside", de = "Wie hoch die Mitte des Servos über der Unterseite liegt" }
+
+[[sizes]]
+id = "width"
+value = "max({ears} + 8 mm + 2 * {fit.loose}, {servo_l} + 2 * ({screw.head} + 5.5 mm))"
+why = { en = "Wider than the ears and their holes, with room for a screw head and a rib beside the body", de = "Breiter als die Ohren und ihre Löcher, mit Platz für einen Schraubenkopf und eine Rippe neben dem Körper" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "plate_outline"
+intent = { en = "The plate from the front, with the window for the servo's body", de = "Die Platte von vorn, mit dem Fenster für den Körper des Servos" }
+on = { plane = "XZ" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, "=({axis_h} + {servo_w} / 2 + 5 mm) / 2"], length_mm = "={width}", width_mm = "={axis_h} + {servo_w} / 2 + 5 mm" } },
+  { id = "window", rect = { centre_mm = [0, "={axis_h}"], length_mm = "={servo_l} + 2 * {room}", width_mm = "={servo_w} + 2 * {room}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "plate"
+intent = { en = "The plate holds the servo by its ears", de = "Die Platte hält das Servo an seinen Ohren" }
+profile = "plate_outline"
+distance_mm = "={wall}"
+direction = "reverse"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "foot_outline"
+intent = { en = "The foot from above", de = "Der Fuß von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, "={wall} + {foot} / 2"], length_mm = "={width}", width_mm = "={foot}" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "foot"
+intent = { en = "The foot is screwed to the car", de = "Der Fuß wird am Auto festgeschraubt" }
+profile = "foot_outline"
+distance_mm = "={wall}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "rib_outline"
+intent = { en = "A rib from the side", de = "Eine Rippe von der Seite" }
+on = { plane = "YZ", offset_mm = "={width} / 2 - 3 mm" }
+entities = [
+  { id = "base", line = { from_mm = ["={wall}", "={wall}"], to_mm = ["={wall} + {foot} - 2 mm", "={wall}"] } },
+  { id = "slope", line = { from_mm = ["={wall} + {foot} - 2 mm", "={wall}"], to_mm = ["={wall}", "={axis_h}"] } },
+  { id = "back", line = { from_mm = ["={wall}", "={axis_h}"], to_mm = ["={wall}", "={wall}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "rib"
+intent = { en = "A rib keeps the plate square to the foot", de = "Eine Rippe hält die Platte im rechten Winkel zum Fuß" }
+profile = "rib_outline"
+distance_mm = 3
+operation = "add"
+
+[[steps]]
+tool = "add_mirror"
+[steps.input]
+part = "{part}"
+id = "ribs"
+intent = { en = "The same rib at the other end", de = "Die gleiche Rippe am anderen Ende" }
+features = ["rib"]
+plane = { plane = "YZ" }
+
+[[steps]]
+tool = "add_component"
+when = "known {servo.sinks}"
+[steps.input]
+part = "{part}"
+id = "servo"
+intent = { en = "The servo the mount is made for", de = "Das Servo, für das der Halter gemacht ist" }
+component = "{servo}"
+on = { face = "plate.start" }
+at_mm = [0, "={axis_h}"]
+
+[[steps]]
+tool = "add_component"
+when = "unknown {servo.sinks}"
+[steps.input]
+part = "{part}"
+id = "servo"
+intent = { en = "The servo the mount is made for, about where it sits: how far it reaches below its ears is not measured", de = "Das Servo, für das der Halter gemacht ist, ungefähr an seinem Platz: wie weit es unter seine Ohren reicht, ist nicht gemessen" }
+component = "{servo}"
+on = { face = "plate.start" }
+at_mm = [0, "={axis_h}"]
+offset_mm = "=-0.75 * {servo.height}"
+
+[[steps]]
+tool = "add_hole"
+when = "known {servo.holes_x}"
+[steps.input]
+part = "{part}"
+id = "ear_screws"
+intent = { en = "The servo's own mounting holes", de = "Die Befestigungslöcher des Servos" }
+on = { face = "plate.start" }
+at = { component = "servo", item = "mount.holes" }
+kind = "clearance"
+size = "{servo.thread}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+when = "unknown {servo.holes_x} and {per_ear} = 2"
+[steps.input]
+part = "{part}"
+id = "ear_screws"
+intent = { en = "Two screws through each ear of the servo", de = "Zwei Schrauben durch jedes Ohr des Servos" }
+on = { face = "plate.start" }
+at = [
+  { id = "a", at_mm = ["=-{holes_x} / 2", "={axis_h} - {holes_y} / 2"] },
+  { id = "b", at_mm = ["={holes_x} / 2", "={axis_h} - {holes_y} / 2"] },
+  { id = "c", at_mm = ["={holes_x} / 2", "={axis_h} + {holes_y} / 2"] },
+  { id = "d", at_mm = ["=-{holes_x} / 2", "={axis_h} + {holes_y} / 2"] },
+]
+kind = "clearance"
+size = "{ear_screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+when = "unknown {servo.holes_x} and {per_ear} = 1"
+[steps.input]
+part = "{part}"
+id = "ear_screws"
+intent = { en = "One screw through each ear of the servo", de = "Eine Schraube durch jedes Ohr des Servos" }
+on = { face = "plate.start" }
+at = [
+  { id = "a", at_mm = ["=-{holes_x} / 2", "={axis_h}"] },
+  { id = "b", at_mm = ["={holes_x} / 2", "={axis_h}"] },
+]
+kind = "clearance"
+size = "{ear_screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "foot_screws"
+intent = { en = "Two screws on each side of the servo", de = "Zwei Schrauben auf jeder Seite des Servos" }
+on = { face = "foot.end" }
+at = [
+  { id = "front_left", at_mm = ["=-({width} / 2 - 4 mm - {screw.head} / 2)", "={wall} + {screw.head} / 2 + 2 mm"] },
+  { id = "front_right", at_mm = ["={width} / 2 - 4 mm - {screw.head} / 2", "={wall} + {screw.head} / 2 + 2 mm"] },
+  { id = "back_left", at_mm = ["=-({width} / 2 - 4 mm - {screw.head} / 2)", "={wall} + {foot} - {screw.head} / 2 - 1.5 mm"] },
+  { id = "back_right", at_mm = ["={width} / 2 - 4 mm - {screw.head} / 2", "={wall} + {foot} - {screw.head} / 2 - 1.5 mm"] },
+]
+kind = "clearance"
+size = "{screw}"
+depth_mm = "through"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "plate.start" }

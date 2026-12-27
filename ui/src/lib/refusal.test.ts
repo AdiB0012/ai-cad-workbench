@@ -43,6 +43,7 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
       { kind: 'wrong_unit', needs: 'angle' },
       { kind: 'wrong_unit', needs: 'number' },
       { kind: 'no_parameter', name: 'plate_l' },
+      { kind: 'taken', name: 'plate_l' },
       { kind: 'upstream', name: 'plate_l' },
       { kind: 'loop', names: ['a', 'b', 'a'] },
       { kind: 'not_a_choice', choices: ['add', 'cut'] },

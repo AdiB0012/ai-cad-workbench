@@ -23,7 +23,7 @@
     title: string;
     /** The part the form works on, or `null` until the user picks one. */
     part?: string | null;
-    /** Works on another part. A form without it asks for the part itself, or for none. */
+    /** Works on another part. A form without it makes a part, asks for one itself, or needs none. */
     onpart?: (part: string) => void;
     /** The user's way out of the form. */
     oncancel: () => void;
@@ -71,7 +71,7 @@
     {#if onpart && (core.parts.length > 1 || part === null)}
       <div class="part">
         <label for="design-part">{t('design.part')}</label>
-        <select id="design-part" bind:this={partSelect} value={part ?? ''} onchange={(event) => onpart(event.currentTarget.value)}>
+        <select id="design-part" bind:this={partSelect} value={part ?? ''} onchange={(event) => onpart?.(event.currentTarget.value)}>
           {#if part === null}<option value="">{t('form.choose')}</option>{/if}
           {#each core.parts as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
         </select>

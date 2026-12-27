@@ -117,6 +117,9 @@ impl Executor for CoreExecutor {
             Call::PlacePart(input) => assembly::place_part(input, ctx, model),
             Call::SetClearance(input) => Ok(crate::collisions::set_clearance(input)),
             Call::CreatePart(input) => add::create_part(input, model),
+            // Whole parts to start from (F-100, ACW-150).
+            Call::FindReadyParts(input) => crate::ready::find(input, model, &self.components()),
+            Call::AddReadyPart(input) => crate::ready::add(input, ctx, model, self),
             // How a part lies on the plate (F-506).
             Call::SetOrientation(input) => orientation::set_orientation(input, model),
             // Manufacturing targets (F-800), from the built-in data alone.
