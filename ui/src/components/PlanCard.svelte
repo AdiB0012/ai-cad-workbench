@@ -256,6 +256,11 @@
         return t('plan.clearance', { part, ref: a.ref ?? '', to: target(a), range: range(a) });
       case 'axis_distance':
         return t('plan.axisDistance', { part, ref: a.ref ?? '', to: target(a), range: range(a) });
+      case 'position': {
+        // F-111: a part that stands in several places is told apart by the place's name.
+        const at = a.place && a.place !== a.part ? t('plan.partAt', { part, place: a.place }) : part;
+        return t('plan.position', { part: at, axis: a.axis ?? '', range: range(a) });
+      }
       case 'checks_pass':
         return t('plan.checksPass', { part });
       case 'fits_target':
@@ -276,7 +281,7 @@
   function bounded(a: PlanAssertion): boolean {
     // AD-04: the rules engine sizes every hole but a plain one.
     if (a.kind === 'hole') return a.hole_kind === 'plain';
-    return a.kind === 'size' || a.kind === 'clearance' || a.kind === 'axis_distance';
+    return ['size', 'clearance', 'axis_distance', 'position'].includes(a.kind);
   }
 
   type Mark = PlanCheck['status'] | 'waiting';

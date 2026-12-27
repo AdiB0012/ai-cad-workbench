@@ -648,6 +648,8 @@
   "plan.checksPass": "{part}: the print checks pass",
   "plan.fitsTarget": "{part}: fits its printer",
   "plan.axisDistance": "{part}: from the middle of {ref} to {to}, {range}",
+  "plan.position": "{part}: position of its middle along {axis}, {range}",
+  "plan.partAt": "{part} at {place}",
   "plan.faceOf": "{face} of {part}",
   "plan.component": "{component}: the mount fits it",
   "plan.noCollisions": "No two placed parts run into each other",

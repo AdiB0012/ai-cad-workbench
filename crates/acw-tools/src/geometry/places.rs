@@ -26,6 +26,9 @@ use crate::core_executor::from_core;
 use crate::envelope::Moved;
 use crate::error::{ErrorCode, ToolError};
 
+/// The two corners of a box, the lower one first.
+pub(crate) type Corners = ([f64; 3], [f64; 3]);
+
 /// Where a placement puts its part, as far as the kept rebuilds say.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Placed {
@@ -198,13 +201,25 @@ impl Gate {
         state: &ProjectState,
         id: &str,
     ) -> Result<Map<String, Value>, String> {
+        let (pose, size) = self
+            .stands_at(state, id)
+            .map_err(|err| err.message.clone())?;
+        Ok(stands(&pose, size))
+    }
+
+    /// Where the place `id` puts its part, and the corners of the part's box
+    /// in the part's own space. A part without a body, or that does not
+    /// rebuild, has no box.
+    pub(crate) fn stands_at(
+        &mut self,
+        state: &ProjectState,
+        id: &str,
+    ) -> Result<(Pose, Option<Corners>), ToolError> {
         let placement = state
             .placement(id)
-            .ok_or_else(|| format!("there is no place {id:?}"))?;
+            .ok_or_else(|| ToolError::invalid("place", format!("there is no place {id:?}")))?;
         let layout = Layout::of(state);
-        let pose = self
-            .pose_of(&layout, id, placement)
-            .map_err(|err| err.message.clone())?;
+        let pose = self.pose_of(&layout, id, placement)?;
         let size = self
             .rebuilt_part(&layout, &placement.part)
             .ok()
@@ -213,7 +228,7 @@ impl Gate {
                 let (_, bbox) = part_size(&rebuilt)?;
                 Some((point(bbox.get("min")?)?, point(bbox.get("max")?)?))
             });
-        Ok(stands(&pose, size))
+        Ok((pose, size))
     }
 }
 
