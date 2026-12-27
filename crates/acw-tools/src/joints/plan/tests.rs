@@ -45,6 +45,7 @@ fn lying(up: [f64; 3], top: f64) -> Lying {
             min_wall_mm: Ok(WALL_MM),
             smallest_feature_mm: 0.4,
             text_detail_mm: 0.6,
+            tooth_module_mm: 1.0,
         },
         table: FitTable {
             printer: "bambu-lab-p1s".into(),

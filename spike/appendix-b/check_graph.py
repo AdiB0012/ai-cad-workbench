@@ -43,10 +43,15 @@ STANDARD_ROLES = {
 SIDES = {"south", "east", "north", "west"}
 CORNERS = {"south_east", "north_east", "north_west", "south_west"}
 # The features that place a reference beside the part's bodies: a standard part,
-# a bought component or a file the user brought in (section 4.3).
-REFERENCE_TYPES = {"standard_part", "component", "import"}
+# a bought component, a file the user brought in or a bought gear (section 4.3).
+REFERENCE_TYPES = {"standard_part", "component", "import", "bought gear"}
 # The features no pattern and no mirror copies (section 4.3).
-ONE_EACH = {"component": "a component", "import": "an import"}
+ONE_EACH = {
+    "component": "a component",
+    "import": "an import",
+    "gear": "a gear",
+    "bought gear": "a gear",
+}
 # The faces a component may have (section 4.3). Which of them it has is in its
 # spec, which the checker does not see.
 COMPONENT_ROLE = re.compile(
@@ -61,6 +66,8 @@ PLANE_FIELDS = {
     ("standard_part", "on"),
     ("component", "on"),
     ("import", "on"),
+    ("gear", "on"),
+    ("bought gear", "on"),
 }
 # The faces of each shape of a split joint, a plug's and a socket's
 # (section 4.3).
@@ -150,7 +157,7 @@ class Rules:
         self.bodies = set(graph["bodies"])
         self.aliases: dict[str, str] = graph.get("aliases", {})
         self.order = {f["id"]: i for i, f in enumerate(graph["features"])}
-        self.kinds = {f["id"]: f["type"] for f in graph["features"]}
+        self.kinds = {f["id"]: kind(f) for f in graph["features"]}
         self.by_id: dict[str, dict[str, Any]] = {}
 
     def error(self, feature: str, text: str) -> None:
@@ -178,9 +185,9 @@ class Rules:
     def check_bodies(self, f: dict[str, Any]) -> None:
         """Section 6, rule 4: make a body once, use only live bodies."""
         fid, body = f["id"], f.get("body", "main")
-        if f["type"] in {"sketch", *REFERENCE_TYPES}:
+        if kind(f) in {"sketch", *REFERENCE_TYPES}:
             return
-        if f["type"] in PROFILE_TYPES and f["operation"] == "new":
+        if f["type"] in {"gear", *PROFILE_TYPES} and f["operation"] == "new":
             if body in self.made:
                 self.error(fid, f"body {body!r} is already made")
             self.made.add(body)
@@ -197,7 +204,7 @@ class Rules:
 
     def check_feature(self, f: dict[str, Any]) -> None:
         fid, here = f["id"], self.order[f["id"]]
-        if f["type"] not in REFERENCE_TYPES and f.get("body", "main") not in self.bodies:
+        if kind(f) not in REFERENCE_TYPES and f.get("body", "main") not in self.bodies:
             self.error(fid, f"body {f.get('body')!r} is not in bodies")
         if f["type"] == "sketch":
             ids = [e["id"] for e in f["entities"]]
@@ -216,7 +223,7 @@ class Rules:
         if f["type"] == "boolean" and f["tool"] not in self.bodies:
             self.error(fid, f"tool body {f['tool']!r} is not in bodies")
         entries = f.get("edges", []) + (f["at"] if isinstance(f.get("at"), list) else [])
-        ids = [e["id"] for e in entries if "id" in e]
+        ids = [e["id"] for e in entries if isinstance(e, dict) and "id" in e]
         if len(ids) != len(set(ids)):
             self.error(fid, "duplicate id among its points or edge references")
         at = f["at"] if isinstance(f.get("at"), dict) else {}
@@ -266,6 +273,10 @@ class Rules:
             return
         if f["type"] == "hole":
             rests_on = "loose" if f["kind"] == "clearance" else "hole_shrink"
+        elif f["type"] == "gear":
+            rests_on = "hole_shrink"
+            if "bore" not in f:
+                self.error(f["id"], "a gear without a bore takes no fit_correction")
         elif f["end"] in {"hole", "slot", "catch", "socket"}:
             rests_on = f["fit"]
         else:
@@ -446,6 +457,14 @@ class Rules:
             allowed = {"wall", "floor"} if f["style"] == "engraved" else {"outer", "top"}
             if key is None and role in allowed:
                 return None
+        elif t == "gear":
+            # F-410: its two faces, the sides of all its teeth, its bore and
+            # the flat in it.
+            bore = f.get("bore", {})
+            allowed = {"start", "end", "teeth"} | ({"bore"} if bore else set())
+            allowed |= {"flat"} if "across_flat" in bore else set()
+            if key is None and role in allowed:
+                return None
         elif t == "standard_part":
             if self.no_point(f, key):
                 return f"{name!r}: {f['id']!r} has no point {key!r}"
@@ -475,7 +494,7 @@ class Rules:
 
     def reference(self, name: str) -> bool:
         """Whether a name is a face of a standard part, of a copy of one, of a
-        component, or of an imported file."""
+        component, of an imported file, or of a bought gear."""
         name = self.aliases.get(name, name)
         # A copy `f[i]/<name>` is a reference's when `<name>` is.
         while (m := NAME.match(name)) and m["sep"] == "/":
@@ -486,6 +505,12 @@ class Rules:
         resolved = self.aliases.get(name, name)
         found = re.findall(r"(?:^|/)([a-z][a-z0-9_]*)", resolved)
         return any(self.by_id.get(fid, {}).get("suppressed") for fid in found)
+
+
+def kind(f: dict[str, Any]) -> str:
+    """A feature's type. A bought gear is another thing than a printed one: it
+    is a reference (section 4.3)."""
+    return "bought gear" if f["type"] == "gear" and f.get("bought") else f["type"]
 
 
 def walk(node: Any, path: str = "") -> list[tuple[str, dict[str, Any]]]:

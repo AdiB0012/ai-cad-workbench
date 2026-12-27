@@ -272,6 +272,11 @@ mod tests {
         let mut with_text = all.to_vec();
         with_text.insert(7, "text_size");
         assert_eq!(required(None, Some(&text)), with_text);
+        // And teeth on one with a gear that is printed (F-410).
+        let gear = json!({ "part": "spur", "features": [{ "type": "gear", "id": "gear" }] });
+        let mut with_teeth = all.to_vec();
+        with_teeth.insert(7, "tooth_size");
+        assert_eq!(required(None, Some(&gear)), with_teeth);
         assert_eq!(outcome(acw_checks::Status::Note, false), Outcome::Pass);
         let view = PartChecksView {
             part: "plate".into(),

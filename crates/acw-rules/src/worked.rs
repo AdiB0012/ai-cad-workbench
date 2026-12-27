@@ -241,9 +241,9 @@ pub fn bore(size: &BoreSize, table: &FitTable) -> Vec<Worked> {
         }
         Worked::sum(name, value, terms)
     };
-    let mut all = vec![sum("diameter_mm", size.diameter_mm, size.shaft_mm)];
+    let mut all = vec![sum("bore.diameter_mm", size.diameter_mm, size.shaft_mm)];
     if let Some((across, value)) = size.across_mm.zip(size.across_flat_mm) {
-        all.push(sum("across_flat_mm", value, across));
+        all.push(sum("bore.across_flat_mm", value, across));
     }
     all
 }

@@ -307,8 +307,8 @@ impl FitSize {
                 put("gap_mm", size.gap_mm);
             }
             Self::Bore(size) => {
-                put("diameter_mm", Some(size.diameter_mm));
-                put("across_flat_mm", size.across_flat_mm);
+                put("bore.diameter_mm", Some(size.diameter_mm));
+                put("bore.across_flat_mm", size.across_flat_mm);
             }
         }
         numbers
