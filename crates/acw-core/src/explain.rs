@@ -133,18 +133,7 @@ pub fn drawn(state: &ProjectState, id: &str, values: &Evaluation) -> Result<Vec<
         fit: None,
         hook: Some(arm.size),
     }));
-    for tail in built.tails.iter().filter(|tail| !tail.given) {
-        // One number for a sketch: the thickest tail in it, which has the
-        // wall where any of them has.
-        let of_sketch = |t: &&TailUse| !t.given && t.feature == tail.feature;
-        let thicker = |t: &TailUse| t.thickness_mm > tail.thickness_mm;
-        let first = all
-            .iter()
-            .all(|drawn: &Drawn| drawn.feature != tail.feature);
-        if first && !built.tails.iter().filter(of_sketch).any(thicker) {
-            all.push(wing_tail(tail, &fits));
-        }
-    }
+    all.extend(TailUse::sized(&built.tails).map(|tail| wing_tail(tail, &fits)));
     let order = |feature: &str| {
         let features = built.request["features"].as_array();
         features.and_then(|all| all.iter().position(|f| f["id"].as_str() == Some(feature)))

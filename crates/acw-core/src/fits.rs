@@ -234,6 +234,22 @@ pub struct TailUse {
 }
 
 impl TailUse {
+    /// The tail that stands for each sketch of `tails` where the target sizes
+    /// one: the thickest of them, which has the wall where any of them has.
+    pub(crate) fn sized(tails: &[Self]) -> impl Iterator<Item = &Self> {
+        let sized = |tail: &&Self| !tail.given;
+        tails.iter().enumerate().filter_map(move |(at, tail)| {
+            let beside = tails.iter().enumerate().filter(|(_, other)| sized(other));
+            let mut beside = beside.filter(|(_, other)| other.feature == tail.feature);
+            // Of two as thick, the first.
+            let ahead = |(i, other): (usize, &Self)| {
+                other.thickness_mm > tail.thickness_mm
+                    || (i < at && other.thickness_mm >= tail.thickness_mm)
+            };
+            (sized(&tail) && !beside.any(ahead)).then_some(tail)
+        })
+    }
+
     /// The thinnest wall that prints, when the tail is thinner.
     pub fn too_thin_for(&self) -> Option<f64> {
         self.wall_mm.filter(|wall| self.thickness_mm < wall - 1e-9)
@@ -478,7 +494,7 @@ fn sized(state: &ProjectState) -> Vec<(String, Vec<Sized>)> {
                     let thickness = vec![("thickness_mm", arm.size.thickness_mm)];
                     (arm.feature.clone(), thickness)
                 }))
-                .chain(built.tails.iter().filter(|tail| !tail.given).map(|tail| {
+                .chain(TailUse::sized(&built.tails).map(|tail| {
                     let thickness = vec![("trailing_edge_mm", tail.thickness_mm)];
                     (tail.feature.clone(), thickness)
                 }))

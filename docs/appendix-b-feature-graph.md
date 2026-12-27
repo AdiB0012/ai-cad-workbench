@@ -156,7 +156,7 @@ As another example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "lengt
 
 - **Where it lies.** `leading_edge` is the tip of its nose. The chord runs from there along the turned first axis, and `upper` faces the second axis. `flipped` mirrors the profile about its chord, so that it pushes down, as the wings of a race car do.
 - **The tail** is flat and `trailing_edge` thick. Absent, it is as thick as the thinnest wall the part's target prints: the perimeters its material needs, each as wide as the printer lays them (F-504). So another target can move it, which `set_target` lists (F-805). A profile whose published tail is thicker keeps that one, and so does a part without a target.
-- **At most half the profile's own thickness**, else the profile would bulge at its end. A larger `trailing_edge` is refused, and the error names the largest that fits. The default stops there too. The thickness is added toward the tail, so the front of the profile stays as published.
+- **At most half the profile's own thickness**, else the profile would bulge at its end. A larger `trailing_edge` is refused, and the error names the largest that fits. The default stops there too. A few thick profiles that curve most at 9 tenths take less: a tail that makes a side cross itself is refused as well. The thickness is added toward the tail, so the front of the profile stays as published.
 
 For example, `{"id": "main", "wing": {"naca": "6412", "leading_edge": ["0 mm", "0 mm"], "chord": "45 mm", "angle": "8 deg", "flipped": true}}`, extruded by 230 mm as `front`, gives `front.side[main.upper]`, `front.side[main.lower]` and `front.side[main.trailing]`.
 

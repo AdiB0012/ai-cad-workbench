@@ -454,6 +454,23 @@ fn another_target_moves_the_tail() {
     assert_eq!(sizes[0].feature, "s");
     assert_eq!(sizes[0].sizes[0].size, "trailing_edge_mm");
     assert!(moved(json!({ "trailing_edge": "1 mm" })).is_empty());
+
+    // Two wings in one sketch are one size, the thicker tail of the two, and
+    // nothing moves when nothing changed.
+    let mut flap = wing(json!({ "naca": "0006", "chord": "20 mm",
+                                "leading_edge": ["0 mm", "50 mm"] }));
+    flap["id"] = json!("flap");
+    for entities in [[wing(json!({})), flap.clone()], [flap, wing(json!({}))]] {
+        let before = state(json!(entities), vec![], Some(target("pla", Some(0.42))));
+        assert_eq!(moved_sizes(&before, &before), vec![]);
+        let mut after = before.clone();
+        let wider = ChangeSet::default().set_target("mine", target("pla", Some(0.6)));
+        after.apply(&wider).unwrap();
+        let sizes = moved_sizes(&before, &after);
+        assert_eq!((sizes.len(), sizes[0].sizes.len()), (1, 1));
+        let size = &sizes[0].sizes[0];
+        assert_eq!((size.was_mm, size.now_mm), (0.84, 1.2));
+    }
 }
 
 #[test]
@@ -479,6 +496,30 @@ fn a_wing_that_cannot_be_names_its_field() {
     );
     let (at, _, _) = refused(json!([wing(json!({ "chord": "0 mm" }))]));
     assert_eq!(at, "entities[0].wing.chord");
+}
+
+/// A side that runs over itself is no outline, though the kernel builds it.
+/// Among all numbers only a thick tail on a profile that bows out at nine
+/// tenths does that, and the published tail never does.
+#[test]
+fn a_wing_whose_side_crosses_itself_is_refused() {
+    let thick = wing(json!({ "naca": "8935", "trailing_edge": "7.8 mm" }));
+    let (at, message, why) = refused(json!([thick]));
+    assert_eq!((at.as_str(), why), ("entities[0].wing.trailing_edge", None));
+    assert!(message.contains("a NACA 8935"), "{message}");
+    assert!(message.contains("take a thinner tail"), "{message}");
+    // The tail that prints is as much too thick on a very small wing.
+    let small = state(
+        json!([wing(json!({ "naca": "8935", "chord": "4 mm" }))]),
+        vec![],
+        Some(target("pla", Some(0.42))),
+    );
+    let message = build(&small).unwrap_err().to_string();
+    assert!(message.contains("take a longer chord"), "{message}");
+    for naca in ["8935", "9999", "9199", "1101", "6412"] {
+        let published = json!([wing(json!({ "naca": naca, "chord": "500 mm" }))]);
+        assert!(build(&state(published, vec![], None)).is_ok(), "{naca}");
+    }
 }
 
 /// F-106: the sides have names of their own, so a later feature finds them.

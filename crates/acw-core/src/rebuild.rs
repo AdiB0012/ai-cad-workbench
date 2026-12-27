@@ -2341,6 +2341,33 @@ impl<'g> Resolver<'g> {
             wall_mm,
         };
         let sides = shape::wing(place, profile, chord, thickness_mm, e.flipped);
+        // A thick tail on a profile that bows out close to it folds a side
+        // over. No published profile does.
+        let folded = sides.iter().find(|side| match &side.curve {
+            Curve::Spline(curve) => curve.crosses_itself().is_some(),
+            Curve::Line { .. } | Curve::Arc { .. } => false,
+        });
+        if let Some(side) = folded {
+            let (at, mend) = if tail.given {
+                ("trailing_edge", "take a thinner tail")
+            } else {
+                (
+                    "chord",
+                    "take a longer chord or a profile that bows out less",
+                )
+            };
+            let message = format!(
+                "with a tail {} mm thick, the {} side of a NACA {} with a chord of {} mm crosses \
+                 itself; {mend}",
+                shown(thickness_mm),
+                side.name,
+                e.naca,
+                shown(chord),
+            );
+            let sources = e.trailing_edge.as_deref().into_iter().chain([&*e.chord]);
+            let sources: Vec<&str> = sources.collect();
+            return Err(self.at_odds(id, &format!("{field}.{at}"), &sources, message));
+        }
         Ok((sides, tail))
     }
 

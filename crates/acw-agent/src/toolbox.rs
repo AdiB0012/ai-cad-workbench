@@ -68,19 +68,23 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
 });
 
 /// The tools that only read and that a build seldom asks: why a number is
-/// what it is (F-208), and the ready-made parts, the filament that suits a
-/// part and the joint between two pieces, which its plan has picked already
-/// (ACW-150, F-502, F-507). A build in a small window reaches them through
-/// [`USE_TOOL`], or has them when its plan names them. In Clarify and Plan, a
-/// small window does without the first three, and one too small for a build
-/// without the filament too.
+/// what it is (F-208), the ready-made parts and the filament that suits a
+/// part, which its plan has picked already (ACW-150, F-502), and the joints
+/// that fit a cut (F-507). A build in a small window reaches them through
+/// [`USE_TOOL`], or has them when its plan names them or [`ASKED_FIRST`] does.
+/// In Clarify and Plan, a small window does without the first three, and one
+/// too small for a build without the filament too.
 pub(crate) const SELDOM: [&str; 5] = [
     "explain_value",
     "get_fit",
     "find_ready_parts",
     SUGGEST_MATERIAL,
-    "suggest_joints",
+    SUGGEST_JOINTS,
 ];
+
+/// A tool that says to ask another first, and that other. A plan that names
+/// the one brings both, also when it does not name what only reads.
+const ASKED_FIRST: [(&str, &str); 1] = [("add_joint", SUGGEST_JOINTS)];
 
 /// The tools every build has besides those that read: they repair what is
 /// there, and start a part.
@@ -100,6 +104,7 @@ const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
 
 const EDIT_SKETCH: &str = "edit_sketch";
 pub(crate) const SUGGEST_MATERIAL: &str = "suggest_material";
+const SUGGEST_JOINTS: &str = "suggest_joints";
 
 /// The tool that reaches the tools a build's list leaves out. It is the
 /// assistant's own: the registry does not know it, and [`unwrapped`] puts
@@ -367,9 +372,9 @@ pub fn offered(phase: Phase) -> Vec<ToolDef> {
 
 /// The tools a build gets when all of them would fill too much of its
 /// model's window (F-307): those that read, those of [`ALWAYS`], then the
-/// ones the plan names, in its order, as long as the list stays within
-/// `room` tokens, and [`USE_TOOL`] for the rest. The short list has its
-/// tools in name order, too.
+/// ones the plan names, in its order and each with what it asks first
+/// ([`ASKED_FIRST`]), as long as the list stays within `room` tokens, and
+/// [`USE_TOOL`] for the rest. The short list has its tools in name order, too.
 pub fn for_plan(planned: &[&str], room: u64) -> Vec<ToolDef> {
     let toolbox = &*TOOLBOX;
     let planned = if planned.is_empty() {
@@ -386,8 +391,12 @@ pub fn for_plan(planned: &[&str], room: u64) -> Vec<ToolDef> {
     // The list of names in `use_tool` only gets shorter from here on.
     let mut taken =
         list.iter().map(context::tool_tokens).sum::<u64>() + context::tool_tokens(&use_tool(&list));
-    for name in planned {
-        let Some(tool) = toolbox.act.iter().find(|t| t.name == *name) else {
+    let with_first = planned.iter().flat_map(|name| {
+        let first = ASKED_FIRST.iter().filter(move |(tool, _)| tool == name);
+        [*name].into_iter().chain(first.map(|(_, first)| *first))
+    });
+    for name in with_first {
+        let Some(tool) = toolbox.act.iter().find(|t| t.name == name) else {
             continue;
         };
         let tokens = context::tool_tokens(tool);
@@ -789,6 +798,13 @@ mod tests {
             assert!(names.contains(&name) != rest.contains(&name), "{name}");
         }
         assert!(!rest.contains(&"start_print"), "{rest:?}");
+
+        // A plan of a joint has what says which joints fit, and no other has.
+        let joint = for_plan(&["add_joint"], 20_000);
+        for name in ["add_joint", "suggest_joints"] {
+            assert!(listed(&joint).contains(&name), "{name}");
+            assert!(rest.contains(&name), "{name}");
+        }
 
         // A plan that names none, as an older one, still gets the usual ones.
         let usual = for_plan(&[], 20_000);
