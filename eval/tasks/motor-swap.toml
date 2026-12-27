@@ -1,0 +1,72 @@
+# Another motor in a mount that is there (F-404, F-407). The user gives no
+# size of it. The library does not know its shaft, so the hole that hangs on
+# the old one's shaft needs another place before the motor can change.
+id = "motor-swap"
+group = "components"
+title = "A mount changes to another motor of the library, then gets thicker"
+covers = ["F-402", "F-404", "F-407", "F-503"]
+setup = "mount-with-motor"
+
+[[round]]
+say = "I have another motor now, the Mabuchi RS-540SH. Change this mount to it: the screw holes have to fit the new motor. The plate and the 13 mm hole in its middle stay as they are."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 5]
+
+  [[round.check]]
+  kind = "feature"
+  feature = "component"
+  with = { component = "mabuchi-rs-540sh" }
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+  middle_mm = [25, 25, 2.5]
+
+  # Two on a circle of 25 mm.
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 25
+
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "plain", diameter_mm = 13 }, { hole_kind = "clearance", size = "M3" }]
+  mm = 12.5
+
+  # No hole of the old motor is left: each takes 0.4 %.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 11722.9
+  tol_pct = 0.2
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The plate bends a little when the motor pulls. Make it 8 mm thick."
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 8]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 25
+
+  # The holes still go through.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 18756.7
+  tol_pct = 0.2
+
+  [[round.check]]
+  kind = "checks_pass"

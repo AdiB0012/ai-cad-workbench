@@ -1,0 +1,222 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A floor of 400 x 100 x 5 mm in two halves that slide into each other with dovetails",
+            "steps": [
+              "Two plates of 200 x 100 x 5 mm, side by side as they lie in the car",
+              "Dovetails where they meet, without screws or glue"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_joint"],
+            "assertions": [
+              {
+                "id": "floor_front_wide",
+                "kind": "size",
+                "part": "floor_front",
+                "axis": "Y",
+                "min_mm": 99.95,
+                "max_mm": 100.05
+              },
+              {
+                "id": "floor_front_high",
+                "kind": "size",
+                "part": "floor_front",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "floor_front_fits", "kind": "fits_target", "part": "floor_front"},
+              {"id": "floor_front_prints", "kind": "checks_pass", "part": "floor_front"},
+              {
+                "id": "floor_rear_wide",
+                "kind": "size",
+                "part": "floor_rear",
+                "axis": "Y",
+                "min_mm": 99.95,
+                "max_mm": 100.05
+              },
+              {
+                "id": "floor_rear_high",
+                "kind": "size",
+                "part": "floor_rear",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "floor_rear_fits", "kind": "fits_target", "part": "floor_rear"},
+              {"id": "floor_rear_prints", "kind": "checks_pass", "part": "floor_rear"}
+            ],
+            "call_count": 7
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two halves.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "floor_front"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor_front",
+            "id": "outline",
+            "intent": "The outline of the floor front",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [100, 0], "length_mm": 200, "width_mm": 100}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor_front",
+            "id": "floor",
+            "intent": "One half of the floor",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {"tool": "create_part", "input": {"part": "floor_rear"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor_rear",
+            "id": "outline",
+            "intent": "The outline of the floor rear",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [-100, 0], "length_mm": 200, "width_mm": 100}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor_rear",
+            "id": "floor",
+            "intent": "One half of the floor",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        }
+      ]
+    },
+    {
+      "text": "What joins them best?",
+      "calls": [
+        {
+          "tool": "suggest_joints",
+          "input": {
+            "a": {"part": "floor_front", "face": "floor.side[plate.west]"},
+            "b": {"part": "floor_rear", "face": "floor.side[plate.east]"},
+            "comes_apart": true
+          }
+        }
+      ]
+    },
+    {
+      "text": "The joint on both halves.",
+      "calls": [
+        {
+          "tool": "add_joint",
+          "input": {
+            "id": "seam",
+            "intent": "Holds the two halves of the floor together",
+            "a": {"part": "floor_front", "face": "floor.side[plate.west]"},
+            "b": {"part": "floor_rear", "face": "floor.side[plate.east]"},
+            "kind": "dovetail"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both halves are built. They slide into each other and come apart again, without screws or glue, and each one fits your printer."
+    },
+    {
+      "text": "Both were drawn where they lie, so they take one plane.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The floor put together, level and 10 mm above the ground",
+            "steps": ["A plane 10 mm above the ground", "Both halves on it"],
+            "tools": ["set_skeleton", "place_part"],
+            "assertions": [
+              {
+                "id": "floor_front_at_y",
+                "kind": "position",
+                "part": "floor_front",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "floor_front_at_z",
+                "kind": "position",
+                "part": "floor_front",
+                "axis": "Z",
+                "min_mm": 12.45,
+                "max_mm": 12.55
+              },
+              {
+                "id": "floor_rear_at_y",
+                "kind": "position",
+                "part": "floor_rear",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "floor_rear_at_z",
+                "kind": "position",
+                "part": "floor_rear",
+                "axis": "Z",
+                "min_mm": 12.45,
+                "max_mm": 12.55
+              },
+              {"id": "clear", "kind": "no_collisions"}
+            ],
+            "call_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plane, then the halves.",
+      "calls": [
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "floor_underside",
+            "plane": {"plane": "XY", "offset_mm": 10},
+            "intent": "The floor lies on it, 10 mm above the ground"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "floor_front",
+            "on": {"skeleton": "floor_underside"},
+            "intent": "The front half of the floor"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "floor_rear",
+            "on": {"skeleton": "floor_underside"},
+            "intent": "The rear half of the floor"
+          }
+        }
+      ]
+    },
+    {"text": "The floor lies together in the car, 400 mm long, with the front half towards +X."}
+  ]
+}

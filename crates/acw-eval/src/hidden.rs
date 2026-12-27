@@ -14,9 +14,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use acw_core::assembly::Pose;
 use acw_core::decisions::Decision;
 use acw_core::fits::Fits;
 use acw_core::project_plan::{Item, ProjectPlan};
+use acw_core::skeleton::Frame;
 use acw_core::units::Dimension;
 use acw_core::{ChangeSet, ProjectState, Transactions, display, rebuild};
 use acw_store::session::load_state;
@@ -25,7 +27,7 @@ use acw_tools::target::made_for;
 use acw_tools::tools::export::VERSION_DIGITS;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
-use acw_tools::{CommandPath, CoreExecutor, Placed, Registry};
+use acw_tools::{CommandPath, CoreExecutor, Placed, Registry, Shown};
 use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
@@ -34,7 +36,7 @@ use acw_app::lifecycle;
 
 use crate::report::Finding;
 use crate::task::{
-    Asks, Axis, Before, Check, FileFormat, HoleKind, PartName, Phrases, Settled, Wordings,
+    Asks, Axis, Before, Check, FileFormat, HoleKind, HoleSort, PartName, Phrases, Settled, Wordings,
 };
 
 /// How far a measured hole's diameter may be from the one it should have:
@@ -43,6 +45,14 @@ const HOLE_SLACK_MM: f64 = 0.01;
 
 /// How far apart two holes may be from the pitch a check names.
 const PITCH_SLACK_MM: f64 = 0.05;
+
+/// How much less air than a check asks for still counts: rounding, where the
+/// user's words give exactly that much.
+const AIR_SLACK_MM: f64 = 0.02;
+
+/// How far the cosine between two axes may be from that of parallel ones:
+/// about a twentieth of a degree.
+const SAME_WAY: f64 = 4e-7;
 
 /// How far a feature's length may be from the one a check names: rounding
 /// in an expression.
@@ -97,6 +107,12 @@ pub fn name(check: &Check) -> String {
             mm[2],
             middles_mm.len()
         ),
+        Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
+        Check::Clear { .. } => "clear".into(),
+        Check::InLine { parts, count, .. } => {
+            format!("in_line {} to {} x{count}", parts[0], parts[1])
+        }
+        Check::Together { mm, .. } => format!("together {} x {} x {} mm", mm[0], mm[1], mm[2]),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
         Check::Answer { about, says, .. } => format!("answer {}: {}", about[0], says[0]),
         Check::Decisions { says } => format!("decisions {}", says.len()),
@@ -158,7 +174,7 @@ fn planned(
     order: &[Before],
     asks: &[Asks],
     settled: &[Wordings],
-) -> Shown {
+) -> Measured {
     let named = |item: &Item, wordings: &Wordings| {
         let text = format!("{} {}", item.id, item.name.as_deref().unwrap_or_default());
         !item.task && fits(wordings, &text)
@@ -300,7 +316,7 @@ fn sentences(answer: &str) -> Vec<Vec<String>> {
 
 /// Holds the model's `answer` against what a check wants it to say `about`
 /// something, and what it must `never` say about it.
-pub fn answered(answer: &str, about: &Phrases, says: &Phrases, never: &Phrases) -> Shown {
+pub fn answered(answer: &str, about: &Phrases, says: &Phrases, never: &Phrases) -> Measured {
     let mut sentences = sentences(answer);
     sentences.retain(|sentence| said(about, sentence).is_some());
     let open = OPEN.map(str::to_string).to_vec();
@@ -389,7 +405,47 @@ struct Measurer<'a> {
 }
 
 /// What one part showed: what was measured, or why it failed.
-type Shown = Result<String, String>;
+type Measured = Result<String, String>;
+
+/// A part at one of its places.
+struct Stand {
+    place: String,
+    part: String,
+    pose: Pose,
+    /// The low and the high corner of the part's box, as it is modeled.
+    min: [f64; 3],
+    max: [f64; 3],
+}
+
+/// The axis of a hole: a point on it and the way it runs, a unit vector.
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    point: [f64; 3],
+    way: [f64; 3],
+}
+
+impl Line {
+    /// The axis where its part stands in the project.
+    fn placed(&self, pose: &Pose) -> Self {
+        let point = pose.apply(self.point);
+        let ahead = pose.apply(std::array::from_fn(|i| self.point[i] + self.way[i]));
+        Self {
+            point,
+            way: std::array::from_fn(|i| ahead[i] - point[i]),
+        }
+    }
+
+    /// Whether a screw through the one goes through the other: they run the
+    /// same way or the opposite one, and no further apart than two holes may
+    /// be off their pitch.
+    fn is(&self, other: &Self) -> bool {
+        let dot = |a: [f64; 3], b: [f64; 3]| -> f64 { a.iter().zip(b).map(|(a, b)| a * b).sum() };
+        let between: [f64; 3] = std::array::from_fn(|i| other.point[i] - self.point[i]);
+        let along = dot(between, self.way);
+        let apart = (dot(between, between) - along * along).max(0.0).sqrt();
+        1.0 - dot(self.way, other.way).abs() <= SAME_WAY && apart <= PITCH_SLACK_MM
+    }
+}
 
 /// The holes a check found.
 struct Holes {
@@ -453,13 +509,43 @@ impl<'a> Measurer<'a> {
                 )
             };
         }
-        if let Check::Placed {
-            mm,
-            middles_mm,
-            tol_mm,
-        } = check
-        {
-            return match self.placed(*mm, middles_mm, *tol_mm) {
+        let of_places = match check {
+            Check::Placed {
+                mm,
+                middles_mm,
+                tol_mm,
+            } => Some(self.placed(*mm, middles_mm, *tol_mm)),
+            Check::Clear { min_mm } => Some(self.clear(*min_mm)),
+            Check::InLine {
+                parts,
+                holes,
+                count,
+            } => Some(self.in_line(parts, holes, *count)),
+            Check::Together {
+                mm,
+                middle_mm,
+                tol_mm,
+                mm3,
+                tol_pct,
+            } => Some(self.together().and_then(|(size, middle, volume)| {
+                let as_much = (volume - mm3).abs() <= mm3.abs() * tol_pct / 100.0;
+                let there = close(size, *mm, *tol_mm) && close(middle, *middle_mm, *tol_mm);
+                let shown = format!(
+                    "{} mm around {} with {} mm³",
+                    triple(size),
+                    triple(middle),
+                    round(volume)
+                );
+                if there && as_much {
+                    Ok(shown)
+                } else {
+                    Err(format!("the placed parts fill {shown}"))
+                }
+            })),
+            _ => None,
+        };
+        if let Some(shown) = of_places {
+            return match shown {
                 Ok(detail) => Finding::pass(title, detail),
                 Err(why) => Finding::fail(title, why),
             };
@@ -491,6 +577,9 @@ impl<'a> Measurer<'a> {
         let which = match check {
             Check::Parts { .. }
             | Check::Placed { .. }
+            | Check::Clear { .. }
+            | Check::InLine { .. }
+            | Check::Together { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer { .. }
             | Check::Decisions { .. }
@@ -527,7 +616,7 @@ impl<'a> Measurer<'a> {
     /// the other, each on a copy of the saved model, until one changes what
     /// `then` measures. Only a parameter without another one in it has a
     /// slider.
-    fn slider(&mut self, value_mm: f64, to_mm: f64, then: &[Check]) -> Shown {
+    fn slider(&mut self, value_mm: f64, to_mm: f64, then: &[Check]) -> Measured {
         let params = self.state.params();
         let values = params.evaluate();
         let sliders: Vec<String> = params
@@ -598,10 +687,13 @@ impl<'a> Measurer<'a> {
         }
     }
 
-    fn on_part(&mut self, check: &Check, part: &str) -> Shown {
+    fn on_part(&mut self, check: &Check, part: &str) -> Measured {
         match check {
             Check::Parts { .. }
             | Check::Placed { .. }
+            | Check::Clear { .. }
+            | Check::InLine { .. }
+            | Check::Together { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer { .. }
             | Check::Decisions { .. }
@@ -744,7 +836,7 @@ impl<'a> Measurer<'a> {
 
     /// The file `export` makes of `part` as it is saved, by its name:
     /// `<name>-<version>.<format>` (F-702, AD-14).
-    fn exported(&self, part: &str, format: FileFormat) -> Shown {
+    fn exported(&self, part: &str, format: FileFormat) -> Measured {
         let values = self.state.params().evaluate();
         let request = rebuild::part_request(&self.state, part, &values)
             .map_err(|e| e.to_string())?
@@ -776,7 +868,7 @@ impl<'a> Measurer<'a> {
     }
 
     /// One assertion, measured by Verify as a plan's would be (AD-18).
-    fn verify(&mut self, assertion: Value) -> Shown {
+    fn verify(&mut self, assertion: Value) -> Measured {
         let plan: SubmitPlanInput = serde_json::from_value(json!({
             "steps": ["the hidden check"],
             "assertions": [assertion],
@@ -804,7 +896,7 @@ impl<'a> Measurer<'a> {
         }
     }
 
-    fn boxed(&mut self, part: &str, want: [f64; 3], tol_mm: f64) -> Shown {
+    fn boxed(&mut self, part: &str, want: [f64; 3], tol_mm: f64) -> Measured {
         let read = self.read("measure", json!({ "part": part, "what": "bbox" }))?;
         let size: Vec<f64> = read["bbox_mm"]["size"]
             .as_array()
@@ -830,44 +922,57 @@ impl<'a> Measurer<'a> {
         }
     }
 
-    /// Whether the placed parts of one size stand at `want` and nowhere
-    /// else.
-    fn placed(&mut self, mm: [f64; 3], want: &[[f64; 3]], tol_mm: f64) -> Shown {
+    /// Every place with its part, how the part stands there, and the part's
+    /// box as it is modeled. A place that cannot be worked out is an error.
+    fn stands(&mut self) -> Result<Vec<Stand>, String> {
         let mut boxes = BTreeMap::new();
         for part in self.parts() {
             // The rebuild is kept, so the part's places wait for nothing.
             self.path.shown(Some(&part));
-            let [min, max] = self
+            let corners = self
                 .box_of(&part, None)
                 .map_err(|e| format!("{part}: {e}"))?;
-            boxes.insert(part, (min, max));
+            boxes.insert(part, corners);
         }
-        let mut open = want.to_vec();
-        let (mut all, mut stray) = (Vec::new(), Vec::new());
+        let mut stands = Vec::new();
         for (place, placed) in self.path.places() {
             let pose = match placed {
                 Placed::At(pose) => pose,
                 Placed::Waits => return Err(format!("{place} was not worked out")),
                 Placed::Nowhere(err) => return Err(format!("{place}: {}", err.message)),
             };
-            let Some((min, max)) = self
-                .state
-                .placement(&place)
-                .and_then(|p| boxes.get(&p.part))
+            let part = self.state.placement(&place).map(|p| p.part.clone());
+            let Some((part, [min, max])) =
+                part.and_then(|part| boxes.get(&part).map(|corners| (part, *corners)))
             else {
                 return Err(format!("{place} places no part"));
             };
-            let (min, max) = pose.box_of(*min, *max);
+            stands.push(Stand {
+                place,
+                part,
+                pose,
+                min,
+                max,
+            });
+        }
+        Ok(stands)
+    }
+
+    /// Whether the placed parts of one size stand at `want` and nowhere
+    /// else.
+    fn placed(&mut self, mm: [f64; 3], want: &[[f64; 3]], tol_mm: f64) -> Measured {
+        let mut open = want.to_vec();
+        let (mut all, mut stray) = (Vec::new(), Vec::new());
+        for stand in self.stands()? {
+            let (min, max) = stand.pose.box_of(stand.min, stand.max);
             let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
             let middle: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
-            let close =
-                |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= tol_mm);
-            let shown = format!("{place} {} at {}", triple(size), triple(middle));
+            let shown = format!("{} {} at {}", stand.place, triple(size), triple(middle));
             all.push(shown.clone());
-            if !close(size, mm) {
+            if !close(size, mm, tol_mm) {
                 continue;
             }
-            match open.iter().position(|p| close(*p, middle)) {
+            match open.iter().position(|p| close(*p, middle, tol_mm)) {
                 Some(at) => drop(open.remove(at)),
                 None => stray.push(shown),
             }
@@ -885,11 +990,147 @@ impl<'a> Measurer<'a> {
         }
     }
 
-    fn volume(&mut self, part: &str, want: f64, tol_pct: f64) -> Shown {
+    /// Whether every part has a place, and no two of them run into each
+    /// other or stand closer than `min_mm`, as `check_collisions` finds it.
+    fn clear(&mut self, min_mm: f64) -> Measured {
+        let clearance_mm = (min_mm - AIR_SLACK_MM).max(0.0);
+        let read = self.read("check_collisions", json!({ "clearance_mm": clearance_mm }))?;
+        let count = |field: &str| read[field].as_u64().unwrap_or(u64::MAX);
+        if count("not_placed_count") > 0 || count("not_compared_count") > 0 {
+            return Err(format!(
+                "not every part was compared: without a place {}, not compared {}",
+                read["not_placed"], read["not_compared"]
+            ));
+        }
+        if count("finding_count") == 0 {
+            return Ok("no two parts are in each other's way".into());
+        }
+        let side = |s: &Value| {
+            let name = s["item"].as_str().or(s["place"].as_str());
+            name.unwrap_or_default().to_string()
+        };
+        let found = read["findings"].as_array().into_iter().flatten().map(|f| {
+            let how = match (f["volume_mm3"].as_f64(), f["gap_mm"].as_f64()) {
+                (Some(volume), _) => format!("share {} mm³", round(volume)),
+                (_, Some(gap)) => format!("are {} mm apart", round(gap)),
+                _ => "are in each other's way".into(),
+            };
+            format!("{} and {} {how}", side(&f["a"]), side(&f["b"]))
+        });
+        Err(found.collect::<Vec<_>>().join("; "))
+    }
+
+    /// Whether `count` holes of the first part each lie on one line with a
+    /// hole of the second, where the parts stand in the project.
+    fn in_line(&mut self, parts: &[String; 2], sorts: &[HoleSort; 2], count: usize) -> Measured {
+        let stands = self.stands()?;
+        let mut lines = Vec::new();
+        for (part, sort) in parts.iter().zip(sorts) {
+            self.resolve(&Some(part.clone()))?;
+            let size = sort.size.as_deref();
+            let holes = self.holes(part, sort.hole_kind, size, sort.diameter_mm, 0.0)?;
+            let axes = self.axes(part, &holes.walls)?;
+            let of_part = stands.iter().filter(|s| s.part == *part);
+            let placed: Vec<Line> = of_part
+                .flat_map(|s| axes.iter().map(|axis| axis.placed(&s.pose)))
+                .collect();
+            if placed.is_empty() {
+                let why = if axes.is_empty() {
+                    format!("no such hole (others: {})", holes.others.join("; "))
+                } else {
+                    "no place".into()
+                };
+                return Err(format!("{part} has {why}"));
+            }
+            lines.push(placed);
+        }
+        let of_second = lines.pop().unwrap_or_default();
+        let of_first = lines.pop().unwrap_or_default();
+        let mut open = of_second.clone();
+        let mut alone = Vec::new();
+        for line in &of_first {
+            match open.iter().position(|other| line.is(other)) {
+                Some(at) => drop(open.remove(at)),
+                None => alone.push(triple(line.point)),
+            }
+        }
+        let met = of_first.len() - alone.len();
+        let shown = format!("{met} hole(s) in line");
+        if met >= count {
+            Ok(shown)
+        } else {
+            let open: Vec<_> = open.iter().map(|line| triple(line.point)).collect();
+            Err(format!(
+                "{shown}, and {count} are needed; {} has others at [{}], {} at [{}]",
+                parts[0],
+                alone.join("; "),
+                parts[1],
+                open.join("; ")
+            ))
+        }
+    }
+
+    /// The axes of round faces of a part, in the part's own space, as the
+    /// worker gives them with the rebuild.
+    fn axes(&mut self, part: &str, walls: &[String]) -> Result<Vec<Line>, String> {
+        let shown = self.path.shown(Some(part));
+        let rebuilt = shown.into_iter().find_map(|(id, shown)| match shown {
+            Shown::Request {
+                outcome: Some(Ok(rebuilt)),
+                ..
+            } if id == part => Some(rebuilt),
+            _ => None,
+        });
+        let rebuilt = rebuilt.ok_or_else(|| format!("{part} has no rebuild"))?;
+        let bodies = rebuilt["bodies"].as_object();
+        let frame = |wall: &String| {
+            bodies.into_iter().flat_map(|b| b.values()).find_map(|b| {
+                let frame = b["frames"].get(wall)?;
+                serde_json::from_value::<Frame>(frame.clone()).ok()
+            })
+        };
+        walls
+            .iter()
+            .map(|wall| {
+                let found = frame(wall).and_then(|f| Some((f.point, f.direction?)));
+                let (point, way) = found.ok_or_else(|| format!("{wall} lies on no one axis"))?;
+                Ok(Line { point, way })
+            })
+            .collect()
+    }
+
+    /// The size and the middle of the box around all the placed parts, and
+    /// their solid volume together.
+    fn together(&mut self) -> Result<([f64; 3], [f64; 3], f64), String> {
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        let mut volume = 0.0;
+        let stands = self.stands()?;
+        if stands.is_empty() {
+            return Err("no part has a place".into());
+        }
+        for stand in &stands {
+            let (min, max) = stand.pose.box_of(stand.min, stand.max);
+            low = std::array::from_fn(|i| low[i].min(min[i]));
+            high = std::array::from_fn(|i| high[i].max(max[i]));
+            volume += self.solid(&stand.part)?;
+        }
+        Ok((
+            std::array::from_fn(|i| high[i] - low[i]),
+            std::array::from_fn(|i| (low[i] + high[i]) / 2.0),
+            volume,
+        ))
+    }
+
+    /// The solid volume of a part, in mm³.
+    fn solid(&mut self, part: &str) -> Result<f64, String> {
         let read = self.read("mass_properties", json!({ "part": part }))?;
-        let have = read["volume_mm3"]
+        read["volume_mm3"]
             .as_f64()
-            .ok_or_else(|| format!("mass_properties gave no volume: {read}"))?;
+            .ok_or_else(|| format!("mass_properties gave no volume: {read}"))
+    }
+
+    fn volume(&mut self, part: &str, want: f64, tol_pct: f64) -> Measured {
+        let have = self.solid(part)?;
         let shown = format!("{} mm³", round(have));
         if (have - want).abs() <= want.abs() * tol_pct / 100.0 {
             Ok(shown)
@@ -952,10 +1193,7 @@ impl<'a> Measurer<'a> {
             .map_err(|e| e.to_string())?;
         let mut slice = Measurer::new(self.path_of, sliced, self.files, self.answer);
         let [from, to] = slice.box_of(part, None)?;
-        let read = slice.read("mass_properties", json!({ "part": part }))?;
-        let volume = read["volume_mm3"]
-            .as_f64()
-            .ok_or_else(|| format!("mass_properties gave no volume: {read}"))?;
+        let volume = slice.solid(part)?;
         let flat = |corner: [f64; 3]| across.map(|i| corner[i] - low[i]);
         Ok(([flat(from), flat(to)], volume / SLICE_MM))
     }
@@ -1069,7 +1307,13 @@ impl<'a> Measurer<'a> {
     }
 
     /// Whether the holes are enough, and as far apart as they must be.
-    fn enough(&mut self, part: &str, holes: &Holes, count: usize, pitch_mm: Option<f64>) -> Shown {
+    fn enough(
+        &mut self,
+        part: &str,
+        holes: &Holes,
+        count: usize,
+        pitch_mm: Option<f64>,
+    ) -> Measured {
         let made = holes.walls.len();
         let mut shown = format!("{made} hole(s) of {} mm", round(holes.diameter_mm));
         if !holes.others.is_empty() {
@@ -1205,7 +1449,7 @@ impl<'a> Measurer<'a> {
         between_mm: f64,
         count: usize,
         pitch_mm: Option<f64>,
-    ) -> Shown {
+    ) -> Measured {
         let ends = self.plain_holes(part, width_mm)?;
         let mut slots = 0;
         let mut nearest = f64::INFINITY;
@@ -1276,8 +1520,13 @@ fn bodies_of(graph: &Value) -> Vec<String> {
     bodies
 }
 
+/// Whether two points, or two sizes, are the same within `tol_mm`.
+fn close(a: [f64; 3], b: [f64; 3], tol_mm: f64) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() <= tol_mm)
+}
+
 /// Passes with what was shown when two holes lie as far apart as wanted.
-fn as_far_as(have: f64, want: f64, shown: String) -> Shown {
+fn as_far_as(have: f64, want: f64, shown: String) -> Measured {
     if (have - want).abs() <= PITCH_SLACK_MM {
         Ok(shown)
     } else {
@@ -1305,9 +1554,10 @@ fn round(mm: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use acw_core::assembly::Pose;
     use acw_core::decisions::Decision;
 
-    use super::{answered, is_wall_of, leaves_open, remembered, said, sentences, words};
+    use super::{Line, answered, is_wall_of, leaves_open, remembered, said, sentences, words};
 
     fn ways(ways: &[&str]) -> Vec<String> {
         ways.iter().map(ToString::to_string).collect()
@@ -1420,6 +1670,28 @@ mod tests {
         // The rest of the answer may say so of the others.
         assert!(why("The wheel does not collide. The nose has no place.").is_ok());
         assert!(why("").is_err());
+    }
+
+    /// A screw does not care which way a hole was drilled or how deep it lies.
+    #[test]
+    fn two_holes_are_in_line_however_far_apart_along_their_axis() {
+        let line = |point, way| Line { point, way };
+        let up = line([30.0, 20.0, 3.0], [0.0, 0.0, 1.0]);
+        assert!(up.is(&line([30.0, 20.0, 90.0], [0.0, 0.0, 1.0])));
+        assert!(up.is(&line([30.04, 20.0, -5.0], [0.0, 0.0, -1.0])));
+        assert!(!up.is(&line([30.06, 20.0, 3.0], [0.0, 0.0, 1.0])));
+        assert!(!up.is(&line([20.0, 30.0, 3.0], [0.0, 0.0, 1.0])));
+        assert!(!up.is(&line([30.0, 20.0, 3.0], [1.0, 0.0, 0.0])));
+        // A lean of half a degree.
+        assert!(!up.is(&line([30.0, 20.0, 3.0], [0.0087, 0.0, 0.99996])));
+        // The part turned a quarter turn, then moved.
+        let pose = Pose {
+            rotation: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            move_mm: [0.0, 0.0, 30.0],
+        };
+        let there = line([20.0, -30.0, 0.0], [0.0, 0.0, 1.0]).placed(&pose);
+        assert_eq!(there.point, [30.0, 20.0, 30.0]);
+        assert!(up.is(&there));
     }
 
     #[test]

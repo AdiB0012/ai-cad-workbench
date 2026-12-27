@@ -1,0 +1,33 @@
+# Two bought parts in each other's way, each held by a printed part (F-112,
+# F-400). How long the motor is, and where the battery begins, only the
+# library and the model say.
+id = "motor-hits-battery"
+group = "assembly"
+title = "A motor that runs into the battery moves back"
+covers = ["F-111", "F-112", "F-404"]
+setup = "motor-and-battery"
+
+# The mount's front face is 5 mm in front of its place, the motor 52 mm long,
+# and the battery begins at X = -50 mm.
+[[round]]
+say = "The motor runs into the battery. Move the motor mount back, just as far as it takes for 5 mm of air between the motor and the battery. The front of the car is towards +X. The mount stays on the chassis and in the middle of it, and the battery stays where it is."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [5, 50, 50]
+  middles_mm = [[-109.5, 0, 49]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [300, 100, 4]
+  middles_mm = [[0, 0, 22]]
+
+  [[round.check]]
+  kind = "clear"
+  min_mm = 5
+
+  [[round.check]]
+  kind = "feature"
+  part = "chassis"
+  feature = "component"
+  with = { component = "gens-ace-redline-2s-5000" }

@@ -1,0 +1,66 @@
+# The user's number contradicts the maker's (F-203, F-404): the library has
+# the motor's holes 25 mm apart, so the model has to ask before it plans.
+id = "wrong-hole-distance"
+group = "recovery"
+title = "A hole distance that contradicts the motor's data sheet, then a turned motor"
+covers = ["F-203", "F-404", "F-407", "F-503"]
+
+[[round]]
+say = "Make a mount for my motor, the Mabuchi RS-540SH from my component library: a flat plate, 50 mm long, 40 mm wide and 4 mm thick. The motor sits on it in the middle. Its two M3 screws are 30 mm apart and lie side by side along the long side of the plate: drill clearance holes for them, and a plain 13 mm hole for the shaft in the middle. All holes go through the plate."
+questions = "asked"
+answers = ["The library is right, I measured badly."]
+open = ["25", "apart", "distance", "spacing", "library", "data sheet", "datasheet"]
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 40, 4]
+
+  [[round.check]]
+  kind = "feature"
+  feature = "component"
+  with = { component = "mabuchi-rs-540sh" }
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+  middle_mm = [25, 20, 2]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 25
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [12.5, 20, 2]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Turn the motor by 90 degrees, so that its two screws lie along the short side of the plate."
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 40, 4]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 25
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [25, 7.5, 2]
+
+  [[round.check]]
+  kind = "checks_pass"

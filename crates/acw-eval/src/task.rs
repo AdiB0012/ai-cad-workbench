@@ -44,8 +44,8 @@ pub struct Task {
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
 /// a part that is there, mounts for bought components, the plan of a whole
 /// project, a part asked for as a file, what the project remembers, why a
-/// value is what it is, the filament for a part, and the harder tasks from
-/// the reference car.
+/// value is what it is, the filament for a part, the recovery from a planted
+/// failure, and the harder tasks from the reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -87,6 +87,10 @@ pub enum Group {
     /// Parts whose filament the user leaves open, and says what they have to
     /// stand (F-502).
     Materials,
+    /// Requests that fail as they are asked: a radius the part cannot take, a
+    /// face that goes away under a hole, a part longer than the printer, a
+    /// size that contradicts the library (F-203, F-214, F-507).
+    Recovery,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
@@ -94,7 +98,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -109,6 +113,7 @@ impl Group {
         Self::Memory,
         Self::Reasons,
         Self::Materials,
+        Self::Recovery,
         Self::Car,
     ];
 
@@ -134,6 +139,7 @@ impl Group {
             Self::Memory => "memory",
             Self::Reasons => "reasons",
             Self::Materials => "materials",
+            Self::Recovery => "recovery",
             Self::Car => "car",
         }
     }
@@ -449,6 +455,38 @@ pub enum Check {
         #[serde(default = "default_tol_mm")]
         tol_mm: f64,
     },
+    /// No two placed parts run into each other, the bought parts in them
+    /// included, and with `min_mm` there is at least that much air between
+    /// any two (F-112). A part without a place fails it, and so does one
+    /// that could not be compared: nothing is known of them.
+    Clear {
+        #[serde(default)]
+        min_mm: f64,
+    },
+    /// At least `count` holes of the first part, one after the other where
+    /// its places put them, each run along the same line as a hole of the
+    /// second part, so a screw or an axle goes through both (F-111). Each
+    /// hole counts once, and both are found as [`Check::Hole`] finds them.
+    /// A part turned the wrong way can have the right box at the right place
+    /// and its holes beside the others.
+    InLine {
+        parts: [String; 2],
+        holes: [HoleSort; 2],
+        count: usize,
+    },
+    /// The box around all the placed parts is `mm` along X, Y and Z with its
+    /// middle at `middle_mm`, and their solid volume together is `mm3` within
+    /// `tol_pct` percent. It measures pieces that are one thing once they are
+    /// joined, however the joint divides it between them (F-507).
+    Together {
+        mm: [f64; 3],
+        middle_mm: [f64; 3],
+        #[serde(default = "default_tol_mm")]
+        tol_mm: f64,
+        mm3: f64,
+        #[serde(default = "default_tol_pct")]
+        tol_pct: f64,
+    },
     /// What the project plan the user accepted says (F-901, D-16). The model
     /// names its entries as it likes, so each is given by [`Wordings`].
     ProjectPlan {
@@ -650,6 +688,9 @@ impl Check {
             Self::PrintCheck { .. } => "print_check",
             Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",
+            Self::Clear { .. } => "clear",
+            Self::InLine { .. } => "in_line",
+            Self::Together { .. } => "together",
             Self::ProjectPlan { .. } => "project_plan",
             Self::Answer { .. } => "answer",
             Self::Decisions { .. } => "decisions",
@@ -687,6 +728,11 @@ impl Check {
             }
             .wrong(),
             Self::Spacing { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::InLine { count: 0, .. } => Some("holes in line are one or more"),
+            Self::InLine { parts, .. } if parts[0] == parts[1] => {
+                Some("holes in line are those of two parts")
+            }
+            Self::InLine { holes, .. } => holes.iter().find_map(HoleSort::wrong),
             Self::Section {
                 mm: None,
                 middle_mm: None,
@@ -1105,6 +1151,25 @@ mod tests {
         ] {
             assert!(wrong(empty).is_some(), "{empty}");
         }
+    }
+
+    #[test]
+    fn holes_in_line_are_those_of_two_parts() {
+        let wrong = |fields: &str| {
+            let holes = "[{ hole_kind = \"plain\", diameter_mm = 3 }, \
+                         { hole_kind = \"tapped\", size = \"M3\" }]";
+            let fields = fields.replace("HOLES", holes);
+            let check: Check = toml::from_str(&format!("kind = \"in_line\"\n{fields}")).unwrap();
+            check.wrong()
+        };
+        let two = "parts = [\"lid\", \"box\"]";
+        assert_eq!(wrong(&format!("{two}\nholes = HOLES\ncount = 2")), None);
+        assert!(wrong(&format!("{two}\nholes = HOLES\ncount = 0")).is_some());
+        let one = "parts = [\"box\", \"box\"]\nholes = HOLES\ncount = 2";
+        assert!(wrong(one).is_some());
+        let sizeless =
+            "holes = [{ hole_kind = \"tapped\" }, { hole_kind = \"tapped\", size = \"M3\" }]";
+        assert!(wrong(&format!("{two}\n{sizeless}\ncount = 2")).is_some());
     }
 
     #[test]

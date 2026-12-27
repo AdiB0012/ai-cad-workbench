@@ -1,0 +1,89 @@
+{
+  "replies": [
+    {
+      "text": "I look at how far the two are in each other.",
+      "calls": [{"tool": "check_collisions", "input": {}}]
+    },
+    {
+      "text": "The motor reaches 7 mm into the battery, so the mount goes back by 12 mm.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The motor mount 12 mm further back, with 5 mm of air between the motor and the battery",
+            "steps": ["Move the motor mount from X = -100 mm to X = -112 mm"],
+            "tools": ["place_part"],
+            "assertions": [
+              {
+                "id": "motor_mount_at_x",
+                "kind": "position",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": -109.55,
+                "max_mm": -109.45
+              },
+              {
+                "id": "motor_mount_at_y",
+                "kind": "position",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "motor_mount_at_z",
+                "kind": "position",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 48.95,
+                "max_mm": 49.05
+              },
+              {
+                "id": "chassis_at_x",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "chassis_at_y",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "chassis_at_z",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "Z",
+                "min_mm": 21.95,
+                "max_mm": 22.05
+              },
+              {"id": "clear", "kind": "no_collisions", "min_mm": 4.99}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount moves, and the motor with it.",
+      "calls": [
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "motor_mount",
+            "on": {"skeleton": "chassis_top"},
+            "offset_mm": [-112, 0, 0],
+            "intent": "The motor behind the battery, with 5 mm of air between them"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The motor mount stands 12 mm further back. There are 5 mm of air between the motor and the battery, and the battery stays where it was."
+    }
+  ]
+}

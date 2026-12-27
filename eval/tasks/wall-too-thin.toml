@@ -1,0 +1,36 @@
+# A radius the part cannot take (F-214): two rounds of 2 mm do not fit on a
+# wall of 3 mm. The user says what to do then, so there is nothing to ask,
+# and one size is right.
+id = "wall-too-thin"
+group = "recovery"
+title = "Rounded edges on a wall too thin for the radius"
+covers = ["F-101", "F-214"]
+setup = "thin-wall"
+
+[[round]]
+say = "Round the two long top edges of the wall on this part with a radius of 2 mm. If the wall is too thin for that, take the largest radius that still leaves a flat strip between the two, in steps of half a millimetre."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 30, 24]
+
+  # Half a millimetre below the top, a round of 1 mm has taken 0.134 mm from
+  # each side, one of 0.5 mm nothing.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 23.5
+  mm = [60, 2.732]
+  middle_mm = [30, 15]
+  area_mm2 = 163.9
+  tol_mm = 0.03
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 10774.2
+  tol_pct = 0.05
+
+  [[round.check]]
+  kind = "checks_pass"

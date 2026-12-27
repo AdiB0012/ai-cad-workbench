@@ -1,0 +1,67 @@
+# A part longer than the printer (F-507, F-802): two halves that lock into
+# each other. The user leaves the joint to the app, and says what it may not
+# need. Put together they are the whole floor again.
+id = "floor-in-two"
+group = "recovery"
+title = "A floor too long for the printer in two halves, then put together"
+covers = ["F-111", "F-507", "F-802"]
+
+[[round]]
+say = "Make a flat floor for the car: 400 mm long, 100 mm wide and 5 mm thick. My printer cannot print it in one piece, so make two halves of the same length, as two parts called floor_front and floor_rear. They lock into each other where they meet, and come apart again. I want no screws, no glue and no loose pieces."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  # What locks sticks out of the one half and into the other, so one of them
+  # is longer than its share of the floor.
+  [[round.check]]
+  kind = "size"
+  part = "*"
+  axis = "X"
+  min_mm = 202
+  max_mm = 230
+
+  [[round.check]]
+  kind = "volume"
+  part = "floor_front"
+  mm3 = 100000
+  tol_pct = 4
+
+  [[round.check]]
+  kind = "volume"
+  part = "floor_rear"
+  mm3 = 100000
+  tol_pct = 4
+
+  [[round.check]]
+  kind = "fits_target"
+  part = "floor_front"
+
+  [[round.check]]
+  kind = "fits_target"
+  part = "floor_rear"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "floor_front"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "floor_rear"
+
+[[round]]
+say = "Now put the two halves together in the car: the floor lies level with its underside at Z = 10 mm, its middle at X = 0 and Y = 0, and floor_front towards +X."
+
+  # The joint closes: nothing is left open between the halves, and nothing
+  # reaches past the end.
+  [[round.check]]
+  kind = "together"
+  mm = [400, 100, 5]
+  middle_mm = [0, 0, 12.5]
+  mm3 = 200000
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "clear"

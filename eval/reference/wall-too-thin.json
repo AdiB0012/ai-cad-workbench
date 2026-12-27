@@ -1,0 +1,86 @@
+{
+  "replies": [
+    {
+      "text": "The wall is 3 mm thick, so I try 2 mm and take what fits.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The two long top edges of the wall rounded, with 2 mm or the largest radius the wall takes",
+            "steps": [
+              "Round both long top edges with 2 mm",
+              "If the wall is too thin, take the largest radius in steps of 0.5 mm that leaves a flat strip"
+            ],
+            "tools": ["add_fillet"],
+            "assertions": [
+              {
+                "id": "stand_x",
+                "kind": "size",
+                "part": "stand",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "stand_y",
+                "kind": "size",
+                "part": "stand",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "stand_z",
+                "kind": "size",
+                "part": "stand",
+                "axis": "Z",
+                "min_mm": 23.95,
+                "max_mm": 24.05
+              },
+              {"id": "stand_prints", "kind": "checks_pass", "part": "stand"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First with 2 mm.",
+      "calls": [
+        {
+          "tool": "add_fillet",
+          "input": {
+            "part": "stand",
+            "id": "soft_top",
+            "intent": "No sharp edges along the top of the wall",
+            "radius_mm": 2,
+            "edges": [
+              {"id": "front", "edge": ["wall.end", "wall.side[wall.south]"]},
+              {"id": "back", "edge": ["wall.end", "wall.side[wall.north]"]}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wall is too thin for 2 mm on both sides, and 1.5 mm would leave no flat strip. 1 mm does.",
+      "calls": [
+        {
+          "tool": "add_fillet",
+          "input": {
+            "part": "stand",
+            "id": "soft_top",
+            "intent": "No sharp edges along the top of the wall",
+            "radius_mm": 1,
+            "edges": [
+              {"id": "front", "edge": ["wall.end", "wall.side[wall.south]"]},
+              {"id": "back", "edge": ["wall.end", "wall.side[wall.north]"]}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two edges are rounded with 1 mm. The wall is 3 mm thick, so 2 mm on both sides does not fit, and 1.5 mm would leave nothing flat between them."
+    }
+  ]
+}
