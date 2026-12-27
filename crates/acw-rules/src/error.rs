@@ -46,8 +46,13 @@ pub enum Error {
     /// A joint's or a snap fit's layout cannot be built: the message says
     /// why.
     Joint { message: String },
-    /// A gear or a gear pair cannot be made: the message says why (F-410).
-    Gear { message: String },
+    /// A gear or a gear pair cannot be made (F-410): the message says why,
+    /// and `field` which of the values asked for is wrong, by the name the
+    /// feature graph and `gear_mesh` give it.
+    Gear {
+        field: &'static str,
+        message: String,
+    },
     /// The app's letters do not read: a broken build (ACW-99).
     Lettering { message: String },
     /// A text cannot be drawn: the message says why.
@@ -93,7 +98,7 @@ impl fmt::Display for Error {
             ),
             Self::Lettering { message } => write!(f, "lettering: {message}"),
             Self::Joint { message }
-            | Self::Gear { message }
+            | Self::Gear { message, .. }
             | Self::Text { message }
             | Self::Feedback { message } => f.write_str(message),
             Self::NoFitTable { what } => {

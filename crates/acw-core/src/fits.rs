@@ -22,6 +22,7 @@
 use acw_rules::Material;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
+use acw_rules::gear::BoreSize;
 use acw_rules::hole::{self, FitValue, HoleSize};
 use acw_rules::joint::{DovetailSize, PinSize};
 use acw_rules::snap::{CatchSize, HookSize};
@@ -222,6 +223,8 @@ pub enum FitSize {
     SnapCatch(CatchSize),
     /// A split part's joint: a socket, a glue tab's gap, or a catch (F-507).
     Split(SplitSize),
+    /// The bore of a printed gear for its shaft (F-410).
+    Bore(BoreSize),
 }
 
 impl FitSize {
@@ -233,6 +236,7 @@ impl FitSize {
             Self::Dovetail(size) => &size.uses,
             Self::SnapCatch(size) => &size.uses,
             Self::Split(size) => &size.uses,
+            Self::Bore(size) => &size.uses,
         }
     }
 
@@ -276,6 +280,10 @@ impl FitSize {
                 put("width_mm", Some(size.width_mm));
                 put("depth_mm", Some(size.depth_mm));
                 put("gap_mm", size.gap_mm);
+            }
+            Self::Bore(size) => {
+                put("diameter_mm", Some(size.diameter_mm));
+                put("across_flat_mm", size.across_flat_mm);
             }
         }
         numbers

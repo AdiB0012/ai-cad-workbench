@@ -11,7 +11,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::fit::{self, Calibration, DefaultFits, FitTable};
+use crate::fit::{self, Calibration, DefaultFits, FitClass, FitTable};
+use crate::gear::BoreSize;
 use crate::hole::{
     FitValue, HoleKind, HoleSize, SEAT_INTERFERENCE_MM, SEAT_SOURCES, TAPPED_ENGAGEMENT_D,
     TAPPED_SOURCE,
@@ -213,6 +214,35 @@ pub fn hole(
     }
     all.append(&mut rest);
     Ok(all)
+}
+
+/// How the numbers of a printed gear's bore come about (F-410): the shaft,
+/// the hole shrink at its size and the room the fit leaves.
+pub fn bore(size: &BoreSize, table: &FitTable) -> Vec<Worked> {
+    let shrink = table.hole_shrink_at_mm(size.shaft_mm);
+    let sum = |name, value, given| {
+        let mut terms = vec![
+            Term::new(What::Given, 1.0, given),
+            Term::new(What::HoleShrink, 2.0, shrink),
+        ];
+        match size.fit {
+            FitClass::Press => terms.push(
+                Term::new(What::SeatPress, -2.0, SEAT_INTERFERENCE_MM)
+                    .from(SEAT_SOURCES.map(str::to_string).to_vec()),
+            ),
+            FitClass::Sliding => {}
+            FitClass::Loose => {
+                terms.push(Term::new(What::Loose, 2.0, table.loose_mm));
+                terms.push(Term::new(What::Sliding, -2.0, table.sliding_mm));
+            }
+        }
+        Worked::sum(name, value, terms)
+    };
+    let mut all = vec![sum("diameter_mm", size.diameter_mm, size.shaft_mm)];
+    if let Some((across, value)) = size.across_mm.zip(size.across_flat_mm) {
+        all.push(sum("across_flat_mm", value, across));
+    }
+    all
 }
 
 /// How the numbers of a pin's hole come about. A pin itself is built as the

@@ -207,7 +207,7 @@ def turned(body: Body, up: Vec) -> Body:
     names.lost = dict(body.names.lost)
     names.pieces = dict(body.names.pieces)
     names.bind(shape)
-    return Body(shape, names, letter_sides=body.letter_sides)
+    return Body(shape, names, letter_sides=body.letter_sides, teeth=body.teeth)
 
 
 def _rotation(up: Vec) -> tuple[Vec, Vec, Vec]:

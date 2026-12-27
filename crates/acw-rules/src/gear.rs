@@ -167,8 +167,9 @@ pub struct GearSize {
 /// The bore of a gear for its shaft.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoreSize {
-    /// The shaft, as the call gives it.
+    /// The shaft, as the call gives it, and across its flat.
     pub shaft_mm: f64,
+    pub across_mm: Option<f64>,
     pub fit: FitClass,
     pub diameter_mm: f64,
     /// For a shaft with a flat: from the bore's flat to the wall across
@@ -244,6 +245,14 @@ impl GearSpec {
         })
     }
 
+    /// How thin its teeth are where they are thinnest, at their tips, in mm:
+    /// what the nozzle has to draw.
+    pub fn tip_mm(&self) -> Result<f64, Error> {
+        let form = Form::of(self)?;
+        let half = PI / form.teeth - form.flank_angle(form.tip_roll());
+        Ok(step(2.0 * half * form.tip))
+    }
+
     /// Its outline, counter-clockwise round its axis at `[0, 0]`. The first
     /// tooth stands on the first axis.
     pub fn outline(&self) -> Result<Outline, Error> {
@@ -282,7 +291,7 @@ struct Form {
 
 impl Form {
     fn of(spec: &GearSpec) -> Result<Self, Error> {
-        let refused = |message: String| Err(Error::Gear { message });
+        let refused = |field, message: String| Err(Error::Gear { field, message });
         let GearSpec {
             teeth,
             module_mm: m,
@@ -290,30 +299,40 @@ impl Form {
             thinned_mm,
         } = *spec;
         if !(MIN_TEETH..=MAX_TEETH).contains(&teeth) {
-            return refused(format!(
-                "a gear takes {MIN_TEETH} to {MAX_TEETH} teeth, not {teeth}"
-            ));
+            return refused(
+                "teeth",
+                format!("a gear takes {MIN_TEETH} to {MAX_TEETH} teeth, not {teeth}"),
+            );
         }
         let (least, most) = MODULES_MM;
         if !(least..=most).contains(&m) {
-            return refused(format!(
-                "a gear's module lies from {least} to {most} mm ({:.0} to {:.1} pitch), not {m} mm",
-                INCH_MM / least,
-                INCH_MM / most
-            ));
+            return refused(
+                "module",
+                format!(
+                    "a gear's module lies from {least} to {most} mm ({:.0} to {:.1} pitch), not {m} mm",
+                    INCH_MM / least,
+                    INCH_MM / most
+                ),
+            );
         }
         let (least, most) = PRESSURE_ANGLES_DEG;
         if !(least..=most).contains(&pressure_deg) {
-            return refused(format!(
-                "a gear's pressure angle lies from {least} to {most} degrees, not {pressure_deg}"
-            ));
+            return refused(
+                "pressure_angle",
+                format!(
+                    "a gear's pressure angle lies from {least} to {most} degrees, not {pressure_deg}"
+                ),
+            );
         }
         // Half the thickness of a full tooth, more than any backlash.
         let most = PI * m / 4.0;
         if !(0.0..=most).contains(&thinned_mm) {
-            return refused(format!(
-                "the teeth of this gear can be 0 to {most:.3} mm thinner, not {thinned_mm} mm"
-            ));
+            return refused(
+                "backlash",
+                format!(
+                    "the teeth of this gear can be 0 to {most:.3} mm thinner, not {thinned_mm} mm"
+                ),
+            );
         }
         let pressure = pressure_deg.to_radians();
         let teeth = f64::from(teeth);
@@ -350,6 +369,7 @@ impl Form {
         }
         if form.flank_angle(form.tip_roll()) >= PI / teeth {
             return refused(
+                "teeth",
                 "the teeth of this gear would end in a point below their tip; give it more teeth \
                  or less backlash"
                     .into(),
@@ -548,6 +568,22 @@ impl Circle {
     }
 }
 
+/// Whether a shaft `shaft_mm` wide can have a flat `across_mm` from its far
+/// side: past its middle and inside it.
+pub fn flat_fits(shaft_mm: f64, across_mm: Option<f64>) -> Result<(), Error> {
+    match across_mm {
+        Some(across) if !(across > shaft_mm / 2.0 && across < shaft_mm) => Err(Error::Gear {
+            field: "across_flat",
+            message: format!(
+                "a flat is measured across the shaft, so for a shaft of {shaft_mm} mm it lies \
+                 between {} and {shaft_mm} mm, not at {across} mm",
+                shaft_mm / 2.0
+            ),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// The bore of a printed gear for a metal shaft `shaft_mm` wide, and for one
 /// with a flat, `across_mm` from the flat to the far side of the shaft.
 ///
@@ -566,17 +602,7 @@ pub fn bore(
     fit: FitClass,
     table: &FitTable,
 ) -> Result<BoreSize, Error> {
-    if let Some(across) = across_mm
-        && !(across > shaft_mm / 2.0 && across < shaft_mm)
-    {
-        return Err(Error::Gear {
-            message: format!(
-                "a flat is measured across the shaft, so for a shaft of {shaft_mm} mm it lies \
-                 between {} and {shaft_mm} mm, not at {across} mm",
-                shaft_mm / 2.0
-            ),
-        });
-    }
+    flat_fits(shaft_mm, across_mm)?;
     let (room, uses) = match fit {
         FitClass::Press => (-SEAT_INTERFERENCE_MM, vec![FitValue::HoleShrink]),
         FitClass::Sliding => (0.0, vec![FitValue::HoleShrink]),
@@ -588,6 +614,7 @@ pub fn bore(
     let grown = 2.0 * (table.hole_shrink_at_mm(shaft_mm) + room);
     Ok(BoreSize {
         shaft_mm,
+        across_mm,
         fit,
         diameter_mm: step(shaft_mm + grown),
         across_flat_mm: across_mm.map(|across| step(across + grown)),
@@ -621,6 +648,7 @@ pub fn fits(a: &GearSpec, b: &GearSpec) -> Result<(), Error> {
     const SAME_MM: f64 = 1e-6;
     if (a.module_mm - b.module_mm).abs() > SAME_MM {
         return Err(Error::Gear {
+            field: "second",
             message: format!(
                 "gears mesh only with the same pitch: one is {}, the other {}",
                 pitch_name(a.module_mm),
@@ -630,6 +658,7 @@ pub fn fits(a: &GearSpec, b: &GearSpec) -> Result<(), Error> {
     }
     if (a.pressure_deg - b.pressure_deg).abs() > SAME_MM {
         return Err(Error::Gear {
+            field: "second",
             message: format!(
                 "gears mesh only with the same pressure angle: one has {} degrees, the other {}",
                 a.pressure_deg, b.pressure_deg
@@ -678,6 +707,7 @@ pub fn pair(a: &GearSpec, b: &GearSpec, backlash_mm: f64) -> Result<PairSize, Er
     let apart = nominal + 2.0 * ADDENDUM * a.module_mm;
     if !(backlash_mm >= 0.0 && backlash_mm < play(apart)) {
         return Err(Error::Gear {
+            field: "backlash",
             message: format!(
                 "gears of {} hold no backlash of {backlash_mm} mm: their teeth would no longer \
                  reach each other",
@@ -725,6 +755,7 @@ pub fn slot(
 ) -> Result<SlotSize, Error> {
     if from > to {
         return Err(Error::Gear {
+            field: "pinion_teeth",
             message: format!("the smallest pinion has {from} teeth, more than the largest, {to}"),
         });
     }

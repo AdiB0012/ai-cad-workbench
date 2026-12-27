@@ -1,0 +1,107 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        -0.00093,
+        0.0,
+        3.0
+      ],
+      "area_inertia_mm4": [
+        712231.57335,
+        712207.437768,
+        1369248.245089,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 4673.784079,
+      "bbox_mm": {
+        "max": [
+          21.695833,
+          21.695833,
+          6.0
+        ],
+        "min": [
+          -21.695833,
+          -21.695833,
+          0.0
+        ],
+        "size": [
+          43.391666,
+          43.391666,
+          6.0
+        ]
+      },
+      "centre_mm": [
+        0.002183,
+        0.0,
+        3.0
+      ],
+      "edges": 1941,
+      "faces": 649,
+      "inertia_mm5": [
+        847820.726057,
+        847852.46033,
+        1654951.094055,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "gear.bore": 1,
+        "gear.end": 1,
+        "gear.flat": 1,
+        "gear.start": 1,
+        "gear.teeth": 640,
+        "holes[a].wall": 1,
+        "web[1]/holes[a].wall": 1,
+        "web[2]/holes[a].wall": 1,
+        "web[3]/holes[a].wall": 1,
+        "web[4]/holes[a].wall": 1
+      },
+      "solids": 1,
+      "volume_mm3": 6787.015389
+    }
+  },
+  "features": [
+    {
+      "faces_made": [
+        "gear.bore",
+        "gear.end",
+        "gear.flat",
+        "gear.start",
+        "gear.teeth"
+      ],
+      "id": "gear"
+    },
+    {
+      "faces_made": [
+        "holes[a].wall"
+      ],
+      "id": "holes"
+    },
+    {
+      "faces_made": [
+        "web[1]/holes[a].wall",
+        "web[2]/holes[a].wall",
+        "web[3]/holes[a].wall",
+        "web[4]/holes[a].wall"
+      ],
+      "id": "web"
+    }
+  ],
+  "part": "spur",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "holes",
+      "kind": "plane",
+      "reference": "gear.end"
+    }
+  ]
+}

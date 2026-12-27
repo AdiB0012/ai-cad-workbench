@@ -1,0 +1,76 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "backlash": "0.1 mm",
+      "id": "drum",
+      "intent": "t8",
+      "module": "1 mm",
+      "on": {
+        "offset": "5 mm",
+        "plane": "XZ"
+      },
+      "operation": "new",
+      "pressure_angle": "25 deg",
+      "teeth": 40,
+      "type": "gear",
+      "width": "5 mm"
+    },
+    {
+      "at": [
+        "2 mm",
+        "0 mm"
+      ],
+      "id": "small",
+      "intent": "t9",
+      "module": "1.5 mm",
+      "on": {
+        "face": "drum.end"
+      },
+      "operation": "add",
+      "teeth": 10,
+      "turn": "15 deg",
+      "type": "gear",
+      "width": "face_w"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "0 mm"
+          ],
+          "id": "c"
+        }
+      ],
+      "depth": "3 mm",
+      "diameter": "4 mm",
+      "id": "seat",
+      "intent": "t10",
+      "kind": "plain",
+      "on": {
+        "face": "small.end"
+      },
+      "type": "hole"
+    },
+    {
+      "id": "inward",
+      "intent": "t11",
+      "module": "0.8 mm",
+      "offset": "3 mm",
+      "on": {
+        "face": "drum.start"
+      },
+      "operation": "add",
+      "reverse": true,
+      "teeth": 12,
+      "type": "gear",
+      "width": "3 mm"
+    }
+  ],
+  "part": "winch",
+  "schema_version": 1
+}
