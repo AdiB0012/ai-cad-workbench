@@ -233,6 +233,7 @@ impl Build {
             request,
             fits: self.fits.clone(),
             arms: self.arms.clone(),
+            tails: self.tails.clone(),
             points: self.points.clone(),
             key: Memo::default(),
             shape: Memo::default(),

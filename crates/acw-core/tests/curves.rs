@@ -6,6 +6,8 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
 use acw_core::explain::Rule;
 use acw_core::fits::{TailUse, moved_sizes};
 use acw_core::rebuild::{Build, part_build};
@@ -64,7 +66,7 @@ fn state(entities: Value, more: Vec<Value>, target: Option<Value>) -> ProjectSta
     state
 }
 
-fn build(state: &ProjectState) -> Result<Build, Error> {
+fn build(state: &ProjectState) -> Result<Arc<Build>, Error> {
     let values = state.params().evaluate();
     part_build(state, "wing", &values).map(Option::unwrap)
 }
