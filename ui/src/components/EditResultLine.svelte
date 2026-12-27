@@ -45,8 +45,7 @@
     // names it nowhere and takes a side of an interface instead. A change of
     // the layout names them all, and a parameter's list of users the rest.
     const users = !layout && Array.isArray(m.used_by) ? m.used_by.map(String) : null;
-    const named = (part: string) => part === m.part || (users?.some((user) => user.startsWith(`${part}/`)) ?? false);
-    const reshaped = layout || users ? result.affected.filter((part) => !named(part)) : [];
+    const reshaped = layout ? result.rebuilt : users ? result.rebuilt.filter((part) => !users.some((user) => user.startsWith(`${part}/`))) : [];
     if (users) {
       // The layout may use it alone: then a line below says what it does.
       if (users.length > 0) out.push(t('edit.usedBy', { features: users.map((user) => pathName(user)).join(', ') }));

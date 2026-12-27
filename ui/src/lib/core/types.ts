@@ -3033,7 +3033,9 @@ export interface EditResult {
   measure: Record<string, unknown>;
   warnings: ToolWarning[];
   affected: string[];
-  /** The places whose part the change moves without changing it (F-119). */
+  /** Those of `affected` that get another shape: the change rebuilds them (F-119). */
+  rebuilt: string[];
+  /** The places the change moves, each with its part (F-119). */
   moves: { place: string; part: string }[];
   error: ToolError | null;
 }

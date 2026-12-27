@@ -680,6 +680,9 @@ pub struct EditResult {
     pub measure: Map<String, Value>,
     pub warnings: Vec<Warning>,
     pub affected: Vec<String>,
+    /// Those of them that get another shape, which the change rebuilds
+    /// (F-119).
+    pub rebuilt: Vec<String>,
     /// The places the change moves, each with its part (F-119).
     pub moves: Vec<Moved>,
     pub error: Option<Refusal>,
@@ -692,6 +695,7 @@ impl From<Envelope> for EditResult {
             measure: envelope.measure,
             warnings: envelope.warnings,
             affected: envelope.affected,
+            rebuilt: envelope.rebuilt,
             moves: envelope.moves,
             error: envelope.error.map(Refusal::from),
         }
@@ -708,6 +712,7 @@ impl EditResult {
             measure: Map::new(),
             warnings: Vec::new(),
             affected: Vec::new(),
+            rebuilt: Vec::new(),
             moves: Vec::new(),
             error: None,
         };
@@ -718,11 +723,14 @@ impl EditResult {
             }
             all.warnings.append(&mut answer.warnings);
             all.affected.append(&mut answer.affected);
+            all.rebuilt.append(&mut answer.rebuilt);
             all.measure = answer.measure;
             all.moves = answer.moves;
         }
-        all.affected.sort();
-        all.affected.dedup();
+        for parts in [&mut all.affected, &mut all.rebuilt] {
+            parts.sort();
+            parts.dedup();
+        }
         all
     }
 }

@@ -1727,6 +1727,7 @@
   "interface.corner": "Eckenradius",
   "interface.round": "⌀ {size}",
   "interface.screws": "{count} × {size}",
+  "interface.onePin": "1 Stift, {size}",
   "interface.pins": "{count} Stifte, {size}",
   "interface.takeHint": "Um einem Teil seine Seite zu geben, klicken Sie mit der rechten Maustaste auf die Fläche, die am anderen Teil liegt.",
   "interface.sides": "Teile, die sie teilen",

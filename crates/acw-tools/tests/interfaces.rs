@@ -445,6 +445,31 @@ fn a_new_wheelbase_leaves_the_interface_lined_up_and_names_what_it_reaches() {
     assert_eq!(car.lined_up()["a"], [155.0, 10.0, 42.0]);
 }
 
+/// A part that takes a side is named, and still its shape can stay: the
+/// window tells the two apart before Apply (F-119).
+#[test]
+fn only_a_part_whose_holes_move_in_it_counts_as_rebuilt() {
+    let mut car = car();
+    // The mount goes along with the middle, the chassis stands still.
+    let middle = car.done(
+        "set_interface",
+        json!({ "name": "motor_mount", "at_mm": [0, 5] }),
+    );
+    assert_eq!(middle.affected, ["chassis", "mount"]);
+    assert_eq!(middle.rebuilt, ["chassis"]);
+    let moves: Vec<&str> = middle.moves.iter().map(|m| m.place.as_str()).collect();
+    assert_eq!(moves, ["mount"]);
+    // The chassis placed elsewhere: the interface stays, so its holes move
+    // in it.
+    let placed = car.done(
+        "place_part",
+        json!({ "part": "chassis", "on": { "skeleton": "floor_plane" }, "offset_mm": [10, 0, 0] }),
+    );
+    assert_eq!(placed.rebuilt, ["chassis"]);
+    let moves: Vec<&str> = placed.moves.iter().map(|m| m.place.as_str()).collect();
+    assert_eq!(moves, ["chassis"]);
+}
+
 #[test]
 fn a_parameter_of_the_holes_names_every_part_it_rebuilds() {
     let mut car = car();
@@ -461,6 +486,7 @@ fn a_parameter_of_the_holes_names_every_part_it_rebuilds() {
         json!({ "name": "motor_mount", "holes": by_spacing }),
     );
     assert_eq!(same.affected, ["chassis", "mount"], "both take a side");
+    assert!(same.rebuilt.is_empty(), "{:?}", same.rebuilt);
     let wider = car.done(
         "set_parameter",
         json!({ "name": "spacing", "value": "36 mm" }),

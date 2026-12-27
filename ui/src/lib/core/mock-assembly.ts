@@ -276,10 +276,10 @@ function moved(a: Pose | null, b: Pose | null): boolean {
   return a !== null && b !== null && !(near(a.move_mm, b.move_mm) && a.rotation.every((row, i) => near(row, b.rotation[i]!)));
 }
 
-/** The places whose part stands elsewhere, among the parts the change does not alter (F-119). */
-export function mockMoves(before: PlaceView[], after: PlaceView[], affected: string[]): { place: string; part: string }[] {
+/** The places whose part stands elsewhere (F-119). */
+export function mockMoves(before: PlaceView[], after: PlaceView[]): { place: string; part: string }[] {
   return after
-    .filter((now) => !affected.includes(now.part) && moved(before.find((was) => was.place === now.place)?.pose ?? null, now.pose))
+    .filter((now) => moved(before.find((was) => was.place === now.place)?.pose ?? null, now.pose))
     .map(({ place, part }) => ({ place, part }));
 }
 

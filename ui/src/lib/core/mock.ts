@@ -338,7 +338,7 @@ function refusal(
   const why = whyOf(message);
   return {
     model: null,
-    result: { ok: false, measure: {}, warnings: [], affected: [], moves: [], error: { code, message, tool, fixes: [], ...where, ...(why ? { why } : {}) } },
+    result: { ok: false, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error: { code, message, tool, fixes: [], ...where, ...(why ? { why } : {}) } },
   };
 }
 
@@ -419,6 +419,9 @@ function withComponents(tool: string, input: unknown, proposed: Proposed, model:
   return { ...proposed, model: { ...proposed.model, kept }, result: { ...proposed.result, warnings } };
 }
 
+/** The tools that say where parts stand and what they share, and change no shape by themselves (F-111, F-117, F-118). */
+const LAYOUT_TOOLS = ['set_skeleton', 'set_interface', 'place_part'];
+
 /** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
 function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const proposed = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
@@ -428,15 +431,17 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   const [was, now] = [seated(model), seated(proposed.model)];
   const follows = now === proposed.model.parts ? [] : now.filter((part) => JSON.stringify(part) !== JSON.stringify(was.find((p) => p.id === part.id)));
   const affected = [...new Set([...result.affected, ...follows.map((part) => part.id)])];
-  const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, affected);
+  // A tool of the layout names each part that takes a side; only the ones that get another shape rebuild.
+  const rebuilt = LAYOUT_TOOLS.includes(tool) ? follows.map((part) => part.id) : affected;
+  const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places);
   const warnings = [...result.warnings, ...correctionsWait(model, proposed.model, context.defaultOf)];
-  return { ...proposed, result: { ...result, affected, moves, warnings } };
+  return { ...proposed, result: { ...result, affected, rebuilt, moves, warnings } };
 }
 
 /** Runs the calls of one hand edit, each on what the ones before it made: refused by the first refusal (F-902). */
 function proposeAll(calls: EditCall[], model: Model, context: EditContext): Proposed {
   let now = model;
-  const all: EditResult = { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null };
+  const all: EditResult = { ok: true, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error: null };
   for (const { tool, input } of calls) {
     const { model: made, result, ...failed } = proposeEdit(tool, input, now, context);
     if (!made) return { model: null, result, ...failed };
@@ -445,6 +450,7 @@ function proposeAll(calls: EditCall[], model: Model, context: EditContext): Prop
     all.moves = result.moves;
     all.warnings.push(...result.warnings);
     all.affected = [...new Set([...all.affected, ...result.affected])].sort();
+    all.rebuilt = [...new Set([...all.rebuilt, ...result.rebuilt])].sort();
   }
   return { model: now, result: all };
 }
@@ -467,7 +473,7 @@ function layOut(tool: string, args: Record<string, unknown>, model: Model): Prop
   }
   return {
     model: { ...model, parts: made.parts ?? model.parts, layout: made.layout },
-    result: { ok: true, measure: made.measure, warnings: [], affected: made.affected, moves: [], error: null },
+    result: { ok: true, measure: made.measure, warnings: [], affected: made.affected, rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -486,7 +492,7 @@ function setClearance({ clearance_mm }: Record<string, unknown>, model: Model): 
   const { clearance_mm: _was, ...layout } = model.layout ?? NO_LAYOUT;
   return {
     model: { ...model, layout: { ...layout, ...(clearance_mm !== undefined && { clearance_mm }) } },
-    result: { ok: true, measure: clearance_mm === undefined ? {} : { clearance_mm }, warnings: [], affected: [], moves: [], error: null },
+    result: { ok: true, measure: clearance_mm === undefined ? {} : { clearance_mm }, warnings: [], affected: [], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -496,21 +502,21 @@ function bring(tool: string, change: BroughtChange, model: Model): Proposed {
   const affected = tool === 'set_scale' ? model.parts.filter((p) => p.features.some((f) => f.inputs.full_size === true)).map((p) => p.id) : [];
   // What brings a file in stands before what uses it.
   const brought = tool === 'set_blueprint' ? withoutUnused(change.brought, model.parts) : change.brought;
-  return { model: { ...model, brought }, result: { ok: true, measure: change.measure, warnings: [], affected, moves: [], error: null } };
+  return { model: { ...model, brought }, result: { ok: true, measure: change.measure, warnings: [], affected, rebuilt: [], moves: [], error: null } };
 }
 
 /** `set_prices` (F-409). */
 function setPrices(args: Record<string, unknown>, model: Model, { toBuy }: EditContext): Proposed {
   const prices = mockSetPrices(args, model.prices ?? NO_PRICES, toBuy);
   if ('field' in prices) return refusal('set_prices', 'INVALID_INPUT', prices.message, { field: prices.field });
-  return { model: { ...model, prices }, result: { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null } };
+  return { model: { ...model, prices }, result: { ok: true, measure: {}, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** `set_export_resolution` (F-702): no part is another for it. */
 function setResolution(args: Record<string, unknown>, model: Model): Proposed {
   const resolution = mockSetResolution(args);
   if (!resolution) return refusal('set_export_resolution', 'INVALID_INPUT', 'a resolution is fine, standard or coarse', { field: 'resolution' });
-  return { model: { ...model, resolution }, result: { ok: true, measure: { resolution }, warnings: [], affected: [], moves: [], error: null } };
+  return { model: { ...model, resolution }, result: { ok: true, measure: { resolution }, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32, 2.34, 2.35, 2.37, 2.38 and 2.39). */
@@ -607,6 +613,7 @@ function withFeatures(tool: string, part: PartView, features: FeatureView[], mod
       measure: brought ? importMeasure(brought, changed, next) : { volume_mm3: after, volume_change_mm3: change, faces_made: [] },
       warnings: sized.map((f) => ({ code: 'FIT_UNCALIBRATED', part: part.id, feature: f.id, message: `"${f.id}" is sized by a default fit table` })),
       affected: [part.id],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -687,7 +694,7 @@ function gearMesh(args: Record<string, unknown>, model: Model): Proposed {
   const written = Object.entries(made.writes).map(([name, expression]) => ({ name, expression, value: null, error: null, used_by: NO_USERS }));
   return {
     model: { ...model, parameters: evaluated([...others, ...written]) },
-    result: { ok: true, measure: made.measure, warnings: [], affected: [], moves: [], error: null },
+    result: { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -705,7 +712,7 @@ function setName(args: Record<string, unknown>, model: Model): Proposed {
   const renamed = feature ? { ...part, features: part.features.map((f) => (f === feature ? { ...f, name } : f)) } : { ...part, name };
   return {
     model: { ...model, parts: model.parts.map((p) => (p === part ? renamed : p)) },
-    result: { ok: true, measure: { name, was: (feature ?? part).name }, warnings: [], affected: [part.id], moves: [], error: null },
+    result: { ok: true, measure: { name, was: (feature ?? part).name }, warnings: [], affected: [part.id], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -720,7 +727,7 @@ function setPlan(args: Record<string, unknown>, model: Model): Proposed {
     task_count,
     open_question_count: plan.questions.filter((q) => !q.answer).length,
   };
-  return { model: { ...model, plan }, result: { ok: true, measure, warnings: [], affected: [], moves: [], error: null } };
+  return { model: { ...model, plan }, result: { ok: true, measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** `set_decisions`: what the project remembers, as it is to be (F-212). */
@@ -728,7 +735,7 @@ function setDecisions(args: Record<string, unknown>, model: Model): Proposed {
   const decided = mockDecided(args.decisions as DecisionInput[], model.decided ?? [], new Date().toISOString());
   if (typeof decided === 'string') return refusal('set_decisions', 'INVALID_INPUT', decided, { field: 'decisions' });
   const measure = { decision_count: decided.length };
-  return { model: { ...model, decided }, result: { ok: true, measure, warnings: [], affected: [], moves: [], error: null } };
+  return { model: { ...model, decided }, result: { ok: true, measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** `create_part`: a part without features, made for the project's target. The plan names one it has (F-901). */
@@ -746,7 +753,7 @@ function createPart(args: Record<string, unknown>, model: Model): Proposed {
   const part: PartView = { id, name, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
   return {
     model: { ...model, parts: [...model.parts, part] },
-    result: { ok: true, measure: { part: id }, warnings: [], affected: [id], moves: [], error: null },
+    result: { ok: true, measure: { part: id }, warnings: [], affected: [id], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -757,7 +764,7 @@ function addReadyPart(args: Record<string, unknown>, model: Model, context: Edit
   const made = mockReadyCalls(input, input.name ?? readable(input.part), model);
   if ('message' in made) return readyRefusal(tool, made);
   let now = model;
-  const all: EditResult = { ok: true, measure: made.measure, warnings: [], affected: [], moves: [], error: null };
+  const all: EditResult = { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null };
   for (const call of made.calls) {
     // The mocked box has no face to lie on by that name.
     if (call.tool === 'set_orientation') continue;
@@ -810,7 +817,7 @@ function jointParts(tool: string, args: Record<string, unknown>, model: Model): 
 function suggestJoints(args: Record<string, unknown>, model: Model): EditResult {
   const pieces = jointParts('suggest_joints', args, model);
   if ('result' in pieces) return pieces.result;
-  return { ok: true, measure: { ...mockSuggested(args.comes_apart) }, warnings: [], affected: [pieces.a.id, pieces.b.id], moves: [], error: null };
+  return { ok: true, measure: { ...mockSuggested(args.comes_apart) }, warnings: [], affected: [pieces.a.id, pieces.b.id], rebuilt: [], moves: [], error: null };
 }
 
 /** `add_joint` (F-507): the features of both pieces in one change, and a key or a pin as a part of its own. */
@@ -849,6 +856,7 @@ function addJoint(args: Record<string, unknown>, model: Model): Proposed {
       measure: { ...mockAdded(kind, { count, screw: String(args.screw ?? 'M3'), flip: args.flip === true }, added, loose) },
       warnings: calibrated ? [] : added.map(({ part, features }) => ({ code: 'FIT_UNCALIBRATED', part, feature: features[0]!, message: 'the fit table is a default' })),
       affected: [...parts.map((part) => part.id), ...(loose === null ? [] : [loose])],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -945,6 +953,7 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
       measure: { record, part: id, version, target: made.name, result, piece_count: pieces },
       warnings: [],
       affected: [id],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -960,7 +969,7 @@ function changePlates(tool: string, args: Record<string, unknown>, model: Model,
   const { plates, measure } = made;
   const left = (measure.left ?? []) as { part: string }[];
   const warnings = left.map(({ part }) => ({ code: 'DOES_NOT_FIT', part, message: 'it fits no plate of its printer as it lies' }));
-  return { model: { ...model, plates }, result: { ok: true, measure, warnings, affected: [], moves: [], error: null } };
+  return { model: { ...model, plates }, result: { ok: true, measure, warnings, affected: [], rebuilt: [], moves: [], error: null } };
 }
 
 /** `record_plate` (F-511, F-903): a record for what came out of each part, and one for what failed. */
@@ -986,7 +995,7 @@ function recordPlate(args: Record<string, unknown>, model: Model, context: EditC
   const affected = [...new Set(plate.pieces.map((p) => p.part))];
   return {
     model: { ...now, plates, recorded: { plate: number, note: note ?? null } },
-    result: { ok: true, measure: { plate: number, prints }, warnings: [], affected, moves: [], error: null },
+    result: { ok: true, measure: { plate: number, prints }, warnings: [], affected, rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -998,7 +1007,7 @@ function reportFit(args: Record<string, unknown>, model: Model): Proposed {
   const measure = { record: print.id, part: part.id, version: print.version };
   return {
     model: { ...model, feedback },
-    result: { ok: true, measure, warnings: [], affected: [part.id], moves: [], error: null },
+    result: { ok: true, measure, warnings: [], affected: [part.id], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -1011,7 +1020,7 @@ function correctPart(args: Record<string, unknown>, model: Model, context: EditC
   if ('why' in found) return refusal('propose_fit_correction', 'INVALID_INPUT', found.why, { part: id, field: 'part' });
   return {
     model: { ...model, feedback: { ...feedback, corrections: found.corrections } },
-    result: { ok: true, measure: { ...found.measure }, warnings: [], affected: [id], moves: [], error: null },
+    result: { ok: true, measure: { ...found.measure }, warnings: [], affected: [id], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -1048,6 +1057,7 @@ function setOrientation(args: Record<string, unknown>, model: Model, { meshes, b
       measure: { lies: lies(now), was: lies(was), ...(now.load ? { load: now.load } : {}) },
       warnings: [],
       affected: [id],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -1083,7 +1093,7 @@ function acceptWarning(args: Record<string, unknown>, model: Model, { checks }: 
   }
   return {
     model: { ...model, accepted: { ...model.accepted, [id]: others } },
-    result: { ok: true, measure: { check, target, accepted: args.withdraw !== true }, warnings: [], affected: [id], moves: [], error: null },
+    result: { ok: true, measure: { check, target, accepted: args.withdraw !== true }, warnings: [], affected: [id], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -1097,7 +1107,7 @@ function setAlias(args: Record<string, unknown>, model: Model): Proposed {
   const named = { ...part, aliases: { ...others, [alias]: face } };
   return {
     model: { ...model, parts: model.parts.map((p) => (p === part ? named : p)) },
-    result: { ok: true, measure: { alias, face, ...(was ? { was } : {}) }, warnings: [], affected: [part.id], moves: [], error: null },
+    result: { ok: true, measure: { alias, face, ...(was ? { was } : {}) }, warnings: [], affected: [part.id], rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -1143,6 +1153,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
       measure: { part: part.id, features_removed: part.features.map((f) => f.id) },
       warnings: [],
       affected: [part.id],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -1165,6 +1176,7 @@ function setTarget(args: Record<string, unknown>, model: Model, { targets, libra
       // As the core says of every default fit table (F-501).
       warnings: set.made.target?.calibrated ? [] : [{ code: 'FIT_UNCALIBRATED', message: 'the fit table is a default' }],
       affected: [],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -1178,7 +1190,7 @@ function applyCalibration(args: Record<string, unknown>, model: Model, context: 
   const { measure, affected, warnings } = moved;
   return {
     model: { ...model, ...moved.model },
-    result: { ok: true, measure: { ...measure }, warnings, affected, moves: [], error: null },
+    result: { ok: true, measure: { ...measure }, warnings, affected, rebuilt: [], moves: [], error: null },
   };
 }
 
@@ -1243,6 +1255,7 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
       measure: { value_resolved: resolved?.n ?? null, unit: resolved?.unit ?? '1', used_by: used },
       warnings: [],
       affected: [...new Set(used.map((u) => u.split('/')[0] as string))],
+      rebuilt: [],
       moves: [],
       error: null,
     },
@@ -4595,13 +4608,13 @@ export function createMockCore(
       if (tool === 'find_ready_parts') {
         const answer = formRefusal ?? mockReadyParts(input as Parameters<typeof mockReadyParts>[0], modelNow());
         if ('message' in answer) return Promise.resolve(readyRefusal(tool, answer as ReadyRefusal).result);
-        return Promise.resolve({ ok: true, measure: answer, warnings: [], affected: [], moves: [], error: null });
+        return Promise.resolve({ ok: true, measure: answer, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
       }
       if (tool === 'suggest_material') {
         const question = input as FilamentQuestion;
         const made = state.parts.find((p) => p.id === question.part)?.made_for ?? state.project.made_for;
         const measure = mockSuggestMaterial(question, materials.view(), mockMachine(question, made, printers.view()));
-        return Promise.resolve({ ok: true, measure: { ...measure }, warnings: [], affected: [], moves: [], error: null });
+        return Promise.resolve({ ok: true, measure: { ...measure }, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
       }
       if (tool === 'explain_value') {
         const { defaultOf } = editContext();
@@ -4623,6 +4636,7 @@ export function createMockCore(
           measure: {},
           warnings: [],
           affected: [],
+          rebuilt: [],
           moves: [],
           error: { code: 'DENIED', message: `${tool} is not a read`, tool, fixes: [] },
         });
@@ -4659,7 +4673,7 @@ export function createMockCore(
         tellExport(tool, null, format, file, null);
         publish();
         const row_count = state.shopping.printed.length + state.shopping.bought.length;
-        return Promise.resolve({ ok: true, measure: { file, bytes: 7_412, row_count }, warnings: [], affected: [], moves: [], error: null });
+        return Promise.resolve({ ok: true, measure: { file, bytes: 7_412, row_count }, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
       }
       if (tool === 'export_plate') return exportPlate(input as { plate: number; open?: boolean });
       const opens = tool === 'open_in_slicer';
@@ -4683,7 +4697,7 @@ export function createMockCore(
         const measure = { file: `exports/${name}-${version}${fine}.${format}`, version, bytes: 48_213 };
         tellExport(tool, part, format ?? null, measure.file, null);
         publish();
-        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], moves: [], error: null });
+        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], rebuilt: [], moves: [], error: null });
       }
       // F-509: the slicer's 3MF goes on the plate of the part's target, and
       // the answer names the target and the settings it suggests.
@@ -4722,7 +4736,7 @@ export function createMockCore(
       prepare(lifecycleFacts, exported, state.parameters, sizes, liesKey(laid[part]));
       tellExport(tool, part, null, measure.file, opened && 'slicer' in opened ? opened.slicer : null);
       publish();
-      return Promise.resolve({ ok: true, measure, warnings, affected: [part], moves: [], error: null });
+      return Promise.resolve({ ok: true, measure, warnings, affected: [part], rebuilt: [], moves: [], error: null });
     },
     fit_table_correct: ({ part, label, based_on }) => {
       const refused = editable('apply_calibration', based_on);
@@ -4785,7 +4799,7 @@ export function createMockCore(
     const parts = [...new Set(plate.pieces.map((p) => p.part))].map((part) => ({ part, features: [] }));
     timeline.exported({ kind: 'export', tool, format: null, file: measure.file, slicer: opened && 'slicer' in opened ? opened.slicer : null, at: RECORDED_AT, parts });
     publish();
-    return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), moves: [], error: null });
+    return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), rebuilt: [], moves: [], error: null });
   }
 
   /** Makes `model` the committed one, as one undo step named `label`. */

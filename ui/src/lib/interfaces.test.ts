@@ -78,7 +78,7 @@ describe('the interface form (F-118)', () => {
 
   it('says in a word what the parts share', () => {
     expect(interfaceWord(SCREWS)).toBe('2 × M3');
-    expect(interfaceWord(PINS)).toBe('1 pins, 4 mm');
+    expect(interfaceWord(PINS)).toBe('1 pin, 4 mm');
     expect(interfaceWord(view({ outline: { d_mm: { expr: 'boss' } } }))).toBe('Outline');
     expect(outlineWord(SCREWS)).toBe('40 mm × 30 mm');
     expect(outlineWord(PINS)).toBe('⌀ 20 mm');
@@ -124,7 +124,7 @@ describe('two parts that share an interface (F-118, F-119)', () => {
     const fields = interfaceFields(shared!, '');
     fields.holes[0]!.x = '-18';
     const result = await core.edit('set_interface', interfaceEdit(interfaceCall(fields), shared!)!, 'Move a hole');
-    expect(result).toMatchObject({ ok: true, affected: ['chassis', 'mount'], moves: [] });
+    expect(result).toMatchObject({ ok: true, affected: ['chassis', 'mount'], rebuilt: ['chassis', 'mount'], moves: [] });
     expect(core.interfaces[0]!.holes[0]).toEqual({ id: 'a', at_mm: [-78, 10, 26] });
     await core.undo();
     expect(core.interfaces[0]!.holes[0]).toEqual({ id: 'a', at_mm: [-75, 10, 26] });

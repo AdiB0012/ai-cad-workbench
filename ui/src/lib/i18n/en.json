@@ -1727,6 +1727,7 @@
   "interface.corner": "Corner radius",
   "interface.round": "⌀ {size}",
   "interface.screws": "{count} × {size}",
+  "interface.onePin": "1 pin, {size}",
   "interface.pins": "{count} pins, {size}",
   "interface.takeHint": "To give a part its side, right-click the face that meets the other part.",
   "interface.sides": "Parts that share it",

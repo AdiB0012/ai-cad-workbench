@@ -115,7 +115,7 @@ export function withSizes(model: Sized): Pick<Sized, 'parts' | 'parameters'> {
 }
 
 function done(measure: Record<string, unknown>, affected: string[] = []): EditResult {
-  return { ok: true, measure, warnings: [], affected, moves: [], error: null };
+  return { ok: true, measure, warnings: [], affected, rebuilt: [], moves: [], error: null };
 }
 
 /** Why `name` is not free for a parameter, or `null`. */

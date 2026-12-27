@@ -79,6 +79,25 @@ test('a longer wheelbase says that the plate gets another shape and the mount mo
   await expect(card.getByRole('status').getByRole('listitem')).toHaveText(['Changes the shape of Chassis', 'Moves Mount']);
 });
 
+test('a form names only the parts that get another shape, also the one it places', async ({ page }) => {
+  await openShared(page);
+  await page.keyboard.press('Control+2');
+  // The mount goes along with the middle and keeps its shape.
+  await interfaces(page).getByRole('button', { name: /^motor_mount/ }).click();
+  const card = form(page, 'motor_mount');
+  await card.getByLabel('Middle Y').fill('5');
+  await expect(card.getByRole('status').getByRole('listitem')).toHaveText(['Changes the shape of Chassis', 'Moves Mount']);
+  // The same value in other words changes nothing.
+  await card.getByLabel('Middle Y').fill('0');
+  await card.getByLabel('Hole a X').fill('-30 mm / 2');
+  await expect(card.getByRole('status')).toHaveText('Moves no part');
+  await card.getByRole('button', { name: 'Cancel' }).click();
+  // The plate goes elsewhere below the holes, so they move in it.
+  await project(page).locator('[data-place="chassis"]').getByRole('button').click();
+  await form(page, 'Chassis').getByLabel('Offset X').fill('10');
+  await expect(form(page, 'Chassis').getByRole('status').getByRole('listitem')).toHaveText(['Changes the shape of Chassis', 'Moves Chassis']);
+});
+
 test('a new interface is defined, a part takes a side with a right-click, and the place names it', async ({ page }) => {
   await openShared(page);
   await page.keyboard.press('Control+2');

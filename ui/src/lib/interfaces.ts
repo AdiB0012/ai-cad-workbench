@@ -133,7 +133,7 @@ export function interfaceWord({ input }: InterfaceView): string {
   const joint = input.joint as Input | undefined;
   const count = Array.isArray(input.holes) ? input.holes.length : 0;
   if (joint?.kind === 'screws') return t('interface.screws', { count, size: String(joint.size) });
-  if (joint?.kind === 'pins') return t('interface.pins', { count, size: withUnit(joint.diameter_mm) });
+  if (joint?.kind === 'pins') return t(count === 1 ? 'interface.onePin' : 'interface.pins', { count, size: withUnit(joint.diameter_mm) });
   return t('interface.outline');
 }
 

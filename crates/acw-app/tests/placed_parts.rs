@@ -554,6 +554,7 @@ fn the_two_sides_of_an_interface_meet_on_the_real_shapes() {
         json!({ "name": "nose_z", "value": "11 mm" }),
     );
     assert_eq!(higher["affected"], json!(["bulkhead"]), "{higher}");
+    assert_eq!(higher["rebuilt"], json!(["bulkhead"]), "{higher}");
     meet("with a higher nose");
     // One hole of the pattern moves in both.
     let moved = edit(
@@ -561,6 +562,7 @@ fn the_two_sides_of_an_interface_meet_on_the_real_shapes() {
         json!({ "name": "nose_joint", "holes": holes([-12, -7]) }),
     );
     assert_eq!(moved["affected"], json!(["bulkhead", "nose"]), "{moved}");
+    assert_eq!(moved["rebuilt"], json!(["bulkhead", "nose"]), "{moved}");
     meet("with a moved hole");
     let apart = |mm: f64| {
         let off = between("axis_distance", "pins[a].wall", "pins[b].outer");
