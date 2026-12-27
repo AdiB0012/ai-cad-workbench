@@ -567,7 +567,7 @@ impl Gate {
             not_compared: wanted.not_compared,
             ..Collisions::default()
         };
-        let mut rooms: BTreeMap<(String, Option<String>), Free> = BTreeMap::new();
+        let mut rooms = Rooms::new();
         for (i, j, asked) in &wanted.pairs {
             let (one, other) = (&wanted.standing[*i], &wanted.standing[*j]);
             let zone = |at: &Standing, item: &Option<String>, zone: usize| {
@@ -616,17 +616,7 @@ impl Gate {
                 }
             }
         }
-        // One component between two walls is too long; each wall by itself
-        // would only push it away.
-        for found in &mut out.findings {
-            let Meets::Overlap { remedy: told, .. } = &mut found.how else {
-                continue;
-            };
-            let free = [&found.a, &found.b]
-                .into_iter()
-                .find_map(|side| rooms.get(&(side.place.clone(), side.item.clone())));
-            *told = free.and_then(remedy);
-        }
+        say_what_helps(&mut out.findings, &rooms);
         // The worst first, whatever order the places are in.
         out.findings.sort_by(|x, y| {
             let rank = |c: &Collision| match c.how {
@@ -653,6 +643,29 @@ type NameSide<'a> = &'a dyn Fn(&Standing, &Item, &[String]) -> Side;
 /// What a zone is for: where its component stands, the feature that holds it,
 /// and the zone's place in its spec.
 type NameZone<'a> = &'a dyn Fn(&Standing, &Option<String>, usize) -> Option<ZoneKind>;
+
+/// The room that all bodies together leave each component, by its place and
+/// its feature.
+type Rooms = BTreeMap<(String, Option<String>), Free>;
+
+/// Tells each component that runs into a body what would help it (F-407). One
+/// between two walls is too long; each wall by itself would only push it
+/// away. Between two components the room says nothing: it is what bodies
+/// leave, and no move by it takes one out of the other.
+fn say_what_helps(findings: &mut [Collision], rooms: &Rooms) {
+    for found in findings {
+        let Meets::Overlap { remedy: told, .. } = &mut found.how else {
+            continue;
+        };
+        let component = match (&found.a.item, &found.b.item) {
+            (Some(_), None) => &found.a,
+            (None, Some(_)) => &found.b,
+            _ => continue,
+        };
+        let free = rooms.get(&(component.place.clone(), component.item.clone()));
+        *told = free.and_then(remedy);
+    }
+}
 
 /// The room a component has at a body it runs into, in the project's space,
 /// with the place and the item it is.
@@ -848,4 +861,60 @@ fn question_call(
         });
     }
     json!({ "parts": parts, "pairs": pairs })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn side(place: &str, item: Option<&str>) -> Side {
+        Side {
+            place: place.into(),
+            part: place.into(),
+            item: item.map(str::to_string),
+            body: item.is_none().then(|| "main".to_string()),
+            faces: vec![],
+        }
+    }
+
+    fn overlap(a: Side, b: Side) -> Collision {
+        Collision {
+            a,
+            b,
+            how: Meets::Overlap {
+                volume_mm3: 100.0,
+                size_mm: [5.0; 3],
+                deep_mm: 5.0,
+                at_mm: [0.0; 3],
+                shape: None,
+                remedy: None,
+            },
+        }
+    }
+
+    /// F-407: what the wall leaves the motor is no help for the battery that
+    /// the motor also runs into.
+    #[test]
+    fn only_a_component_in_a_body_is_told_what_helps() {
+        let motor = || side("motor", Some("motor"));
+        let free = Free {
+            of: Of::A,
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            size_mm: [40.0, 30.0, 30.0],
+            free_mm: [Some([Some(30.0), Some(15.0)]), None, None],
+        };
+        let rooms = Rooms::from([(("motor".to_string(), Some("motor".to_string())), free)]);
+        let mut found = [
+            overlap(side("battery", Some("battery")), motor()),
+            overlap(motor(), side("wheel", Some("wheel"))),
+            overlap(side("chassis", None), motor()),
+            overlap(motor(), side("chassis", None)),
+        ];
+        say_what_helps(&mut found, &rooms);
+        let told = found.each_ref().map(|one| match &one.how {
+            Meets::Overlap { remedy, .. } => remedy.is_some(),
+            _ => false,
+        });
+        assert_eq!(told, [false, false, true, true]);
+    }
 }

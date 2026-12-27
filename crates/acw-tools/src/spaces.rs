@@ -138,6 +138,7 @@ pub(crate) fn of_build(
 fn no_worse(now: &NoRoom, was: &NoRoom) -> bool {
     let out = |of: &NoRoom| of.misfit.out_mm.into_iter().flatten().collect::<Vec<_>>();
     (&now.place, &now.part, &now.space) == (&was.place, &was.part, &was.space)
+        && (!now.misfit.sticks_out || was.misfit.sticks_out)
         && out(now)
             .iter()
             .zip(out(was))

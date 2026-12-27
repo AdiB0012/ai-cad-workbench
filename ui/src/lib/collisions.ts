@@ -114,7 +114,7 @@ export function clashLine(found: Collision): string {
 }
 
 /** How a component does not fit the space it stands on (F-407): the room it keeps free is less than the component itself. */
-export const roomStatus = ({ zone }: NoRoom): 'fail' | 'warn' => (zone === null ? 'fail' : 'warn');
+export const roomStatus = ({ sticks_out }: NoRoom): 'fail' | 'warn' => (sticks_out ? 'fail' : 'warn');
 
 /** The short label of a component without room: how much too long it is, or that it only stands wrong. */
 export function roomLabel({ too_long, space }: NoRoom): string {

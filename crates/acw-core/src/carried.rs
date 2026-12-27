@@ -36,7 +36,12 @@ pub struct Carried<'s> {
 /// The component that the part `part` of `state` is, if it is one: its only
 /// feature places a component as it comes.
 pub fn carried<'s>(state: &'s ProjectState, part: &'s str) -> Option<Carried<'s>> {
-    let features = state.part(part)?.get("features")?.as_array()?;
+    of_graph(part, state.part(part)?)
+}
+
+/// As [`carried`], for the feature graph of the part `part`.
+pub fn of_graph<'s>(part: &'s str, graph: &'s Value) -> Option<Carried<'s>> {
+    let features = graph.get("features")?.as_array()?;
     let [feature] = features.as_slice() else {
         return None;
     };
