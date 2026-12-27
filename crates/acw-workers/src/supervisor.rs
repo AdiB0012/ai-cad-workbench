@@ -36,6 +36,12 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 /// Windows: start a console program without a console window.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Windows: a program that gives way to those that run as usual.
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+/// How much a worker gives way to the other programs on Linux, from 0 to 19.
+#[cfg(unix)]
+const NICE: i32 = 10;
 
 use crate::error::WorkerError;
 use crate::frame;
@@ -68,6 +74,10 @@ pub struct WorkerSpec {
     /// How long the worker stays without a call. `None` keeps it warm for
     /// the whole session.
     pub rest_after: Option<Duration>,
+    /// The worker runs in the background: while other programs keep every
+    /// processor core busy, such as the workers a command waits for, it gets
+    /// little of them.
+    pub gives_way: bool,
 }
 
 impl WorkerSpec {
@@ -84,6 +94,7 @@ impl WorkerSpec {
             backoff_first: Duration::from_millis(200),
             backoff_max: Duration::from_secs(10),
             rest_after: None,
+            gives_way: false,
         }
     }
 
@@ -96,6 +107,16 @@ impl WorkerSpec {
         self.backoff_first
             .saturating_mul(1u32 << doublings)
             .min(self.backoff_max)
+    }
+}
+
+/// Puts a program that has just started behind the others. One that this does
+/// not work for runs as usual.
+#[cfg(unix)]
+fn give_way(child: &Child) {
+    let pid = child.id().and_then(|id| i32::try_from(id).ok());
+    if let Some(pid) = pid.and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::setpriority_process(Some(pid), NICE);
     }
 }
 
@@ -244,8 +265,16 @@ impl Slot {
         // The release app on Windows has no console, so a console program
         // such as python.exe would open a window of its own.
         #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(if self.spec.gives_way {
+            CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        } else {
+            CREATE_NO_WINDOW
+        });
         let mut child = command.spawn().map_err(start_error)?;
+        #[cfg(unix)]
+        if self.spec.gives_way {
+            give_way(&child);
+        }
         let missing = || {
             start_error(std::io::Error::other(
                 "the worker's standard input or output is not a pipe",

@@ -83,7 +83,7 @@ from acw_geometry.errors import RebuildError
 from acw_geometry.kept import keys
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.mounting import SLACK_MM
-from acw_geometry.naming import FaceIndex, ShapeSet, faces_of, subshapes
+from acw_geometry.naming import FaceIndex, ShapeSet, faces_of, listed, subshapes
 from acw_geometry.query import QueryError, _is_pose, _location
 from acw_geometry.rebuild import Body, Replay, _shapes, replay
 
@@ -563,7 +563,7 @@ def _sharing(common: BRepAlgoAPI_BooleanOperation, item: Item,
     for index, face in enumerate(faces):
         if common.IsDeleted(face):
             continue
-        images = list(common.Modified(face)) or [face]
+        images = listed(common.Modified(face)) or [face]
         border = [image for shape in images if (image := present.find(shape)) is not None]
         name = item.called[index]
         if name is not None and border:

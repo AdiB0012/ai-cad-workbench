@@ -62,6 +62,24 @@ async fn a_hidden_variable_does_not_reach_the_worker() {
     sup.shutdown().await;
 }
 
+/// NF-03: a worker in the background gets little of a processor core that
+/// another program wants. On Windows its priority class says so.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_worker_in_the_background_gives_way() {
+    let mut behind = spec("behind");
+    behind.gives_way = true;
+    let sup = Supervisor::new([spec("first"), behind]);
+    let mut nice = Vec::new();
+    for worker in ["first", "behind"] {
+        let id = i32::try_from(pid(&sup, worker).await).unwrap();
+        let id = rustix::process::Pid::from_raw(id);
+        nice.push(rustix::process::getpriority_process(id).unwrap());
+    }
+    assert!(nice[1] > nice[0], "{nice:?}");
+    sup.shutdown().await;
+}
+
 /// NF-04: tool-call overhead without geometry work is under 50 ms.
 #[tokio::test]
 async fn a_warm_call_is_far_below_50_ms() {

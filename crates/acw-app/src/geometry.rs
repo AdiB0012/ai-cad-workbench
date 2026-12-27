@@ -298,6 +298,18 @@ pub fn start<R: tauri::Runtime>(
     })
 }
 
+/// The worker [`CHECKS`] beside the one that `first` runs. It gives way, so
+/// no part's rebuild waits for a processor core that a check has.
+fn checks_spec(first: &WorkerSpec) -> WorkerSpec {
+    WorkerSpec {
+        name: CHECKS.into(),
+        call_limit: first.call_limit.max(CHECKS_LIMIT),
+        log_file: first.log_file.as_deref().map(checks_log),
+        gives_way: true,
+        ..first.clone()
+    }
+}
+
 /// The supervisor of the worker `spec` runs, and what makes each project's
 /// geometry with it. `halt` is connected to the supervisor, and each
 /// project's geometry watches it too, so a stopped AI turn ends the
@@ -310,10 +322,7 @@ pub fn start<R: tauri::Runtime>(
 /// worker the same wiring.
 pub fn session(spec: WorkerSpec, workers: usize, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) {
     let runtime = tauri::async_runtime::handle().inner().clone();
-    let mut checks = spec.clone();
-    checks.name = CHECKS.into();
-    checks.call_limit = checks.call_limit.max(CHECKS_LIMIT);
-    checks.log_file = spec.log_file.as_deref().map(checks_log);
+    let checks = checks_spec(&spec);
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
@@ -1806,5 +1815,16 @@ mod tests {
         assert_eq!(spec.rest_after, None, "the first worker stays warm");
         assert!(pool::specs(&spec, 1).is_empty());
         assert!((1..=pool::MOST).contains(&pool::size()));
+    }
+
+    /// NF-03: a check beside a rebuild must not slow it down.
+    #[test]
+    fn only_the_worker_of_the_checks_gives_way() {
+        let spec = worker_spec(PathBuf::from("py"), None);
+        let checks = checks_spec(&spec);
+        assert_eq!(checks.name, CHECKS);
+        assert!(checks.gives_way);
+        assert!(!spec.gives_way);
+        assert!(pool::specs(&spec, 4).iter().all(|spec| !spec.gives_way));
     }
 }
