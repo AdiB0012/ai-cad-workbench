@@ -436,6 +436,7 @@ my-f1-car/
 | D-17 | Decision | What the user decided for the whole project, why, date | Project; every turn of the assistant |
 | D-18 | Reference file | The file, its name, source, license, and whether it may be passed on | The features and blueprints that use it |
 | D-19 | Build plate | Number, whether it is locked, the pieces on it with place and turn | Parts; print records |
+| D-20 | Kept version | Its name or why the app kept it, time, variant, the whole design | Project; print records made from it |
 
 ### Component spec example
 
@@ -538,7 +539,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
-- **Bottom, issues and history:** check results with green, yellow and red badges, the shopping list with the prices the user types in (F-706, F-409), and a timeline of features, versions and print records.
+- **Bottom, issues and history:** check results with green, yellow and red badges, the shopping list with the prices the user types in (F-706, F-409), a timeline of features, versions and print records, and the kept versions with the variants (F-114).
 - **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest. The app remembers the sizes.
 - The window opens where the user left it: its place, its size and whether it was maximized. If the screen it was on is gone, it opens where it can be seen. These settings belong to the computer, not to the project. No key reloads the window or opens something of the browser inside it.
