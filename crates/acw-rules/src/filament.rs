@@ -14,18 +14,17 @@
 //! 2. What the printer cannot print is left out: a filament that needs a
 //!    hardened nozzle, a wider one or a closed chamber the target lacks
 //!    ([`Machine`]).
-//! 3. A material that is poor at nothing comes before one that is. Then the
-//!    better grades decide, then what prints with less care, then the
-//!    values themselves, and at last the library's order. Between materials
-//!    that are poor at something the values come before the care, so where
-//!    none stands it all, the first one comes closest. The same question
-//!    gives the same order every time (NF-09).
+//! 3. A material that is poor at nothing comes before one that is, and one
+//!    whose values are known before one with an unknown value: only a
+//!    material known to stand every need is recommended. Then the better
+//!    grades decide, then what prints with less care, then the values
+//!    themselves, and at last the library's order. Between materials that
+//!    are poor at something the values come before the care, so where none
+//!    stands it all, the first one comes closest. The same question gives
+//!    the same order every time (NF-09).
 //!
 //! A part nobody said should flex is taken for a rigid one: a filament that
 //! flexes like rubber then counts as poor at one thing more.
-//!
-//! The limits and the order are agent choices on ACW-155; the owner can
-//! change them.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet};
