@@ -171,7 +171,10 @@
     {#if items.length > 0 || core.recent.error}<div class="rule" role="separator"></div>{/if}
     {@render command('project.new')}
     {@render command('project.open')}
-    {#if core.project}{@render command('project.close')}{/if}
+    {#if core.project}
+      {@render command('settings.section.project')}
+      {@render command('project.close')}
+    {/if}
   </div>
 {/if}
 

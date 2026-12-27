@@ -347,7 +347,8 @@ fn orientation(bytes: &[u8]) -> Option<u16> {
 
 /// Looks at files on the second geometry worker, so that no rebuild waits
 /// for a large one, and a file the kernel crashes on takes nothing of the
-/// project with it (NF-05, NF-08).
+/// project with it (NF-05, NF-08). What else the window asks of that worker
+/// goes the same way ([`crate::resolution`]).
 #[derive(Default)]
 pub struct Looker {
     supervisor: OnceLock<Arc<Supervisor>>,
@@ -364,31 +365,44 @@ impl Looker {
     /// `root`, holds. It is tried once: a file the kernel fails on would
     /// stop every rebuild of a part that holds it.
     pub async fn look(&self, root: &Path, file: &str) -> Result<Model, Failure> {
+        let request = json!({ "file": file, "files_dirs": files_dirs(root) });
+        let found = self
+            .ask(LOOK, &request, LOOK_LIMIT)
+            .await?
+            .map_err(|err| refused(&err))?;
+        model(&found).ok_or_else(|| {
+            Failure::new(
+                "import_broken",
+                "the worker did not say what the file holds",
+            )
+        })
+    }
+
+    /// The second worker's answer to `method`, within `limit` once its
+    /// kernel is there. A call that another one's stop ended is made again.
+    /// Fails when the worker does not run; its own refusal is an answer.
+    pub(crate) async fn ask(
+        &self,
+        method: &str,
+        request: &Value,
+        limit: Duration,
+    ) -> Result<Result<Value, WorkerError>, Failure> {
         let supervisor = self.supervisor.get().ok_or_else(|| {
             Failure::new(
                 "no_geometry",
                 "the geometry worker did not start in this session",
             )
         })?;
-        let request = json!({ "file": file, "files_dirs": files_dirs(root) });
         let mut left = LOOKS;
         loop {
             left -= 1;
             ready(supervisor).await?;
             let answer = supervisor
-                .call_with_limit(CHECKS, LOOK, request.clone(), LOOK_LIMIT)
+                .call_with_limit(CHECKS, method, request.clone(), limit)
                 .await;
             match answer {
                 Err(WorkerError::Cancelled { .. }) if left > 0 => {}
-                Err(err) => return Err(refused(&err)),
-                Ok(found) => {
-                    return model(&found).ok_or_else(|| {
-                        Failure::new(
-                            "import_broken",
-                            "the worker did not say what the file holds",
-                        )
-                    });
-                }
+                answer => return Ok(answer),
             }
         }
     }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use acw_core::prints::Verdict;
 use acw_core::{
     Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Plates,
-    Prices, PrintRecord, PrintResult, ReferenceFile, Source, Transactions,
+    Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source, Transactions,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -598,6 +598,43 @@ fn the_skeleton_and_the_placements_are_saved_and_read_back() {
         fs::read_to_string(&skeleton).unwrap(),
         "{\n  \"elements\": {},\n  \"schema_version\": 1\n}\n"
     );
+}
+
+/// F-702, NF-09: the export resolution is pinned in the project file, and a
+/// project at the finest one has the file it always had.
+#[test]
+fn the_export_resolution_is_saved_read_back_and_left_out_at_the_finest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let manifest = || fs::read_to_string(root.join(layout::PROJECT)).unwrap();
+    let untouched = manifest();
+    let set = |resolution: Resolution| {
+        let mut opened = ready(&root);
+        let revision = opened.transactions.revision();
+        opened
+            .transactions
+            .edit(
+                Source::Hand,
+                "Edit",
+                ChangeSet::default().set_export_resolution(resolution),
+                revision,
+                opened.session.journal(),
+            )
+            .unwrap();
+        opened.session.autosave(&opened.transactions).unwrap();
+        drop(opened);
+        ready(&root).transactions.state().export_resolution()
+    };
+    assert_eq!(
+        ready(&root).transactions.state().export_resolution(),
+        Resolution::Fine
+    );
+    assert_eq!(set(Resolution::Coarse), Resolution::Coarse);
+    let line = "export_resolution = \"coarse\"\n";
+    assert_eq!(manifest().replace(line, ""), untouched);
+    assert!(manifest().contains(line));
+    assert_eq!(set(Resolution::Fine), Resolution::Fine);
+    assert_eq!(manifest(), untouched);
 }
 
 /// F-700, F-709, F-704, F-103: what is known of a file the project brought

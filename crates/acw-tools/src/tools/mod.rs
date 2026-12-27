@@ -72,6 +72,7 @@ pub mod set_alias;
 pub mod set_blueprint;
 pub mod set_clearance;
 pub mod set_decisions;
+pub mod set_export_resolution;
 pub mod set_feature;
 pub mod set_name;
 pub mod set_orientation;
@@ -176,6 +177,7 @@ catalogue! {
     ProposeDecision => propose_decision::ProposeDecision,
     SetDecisions => set_decisions::SetDecisions,
     SetScale => set_scale::SetScale,
+    SetExportResolution => set_export_resolution::SetExportResolution,
     SetPrices => set_prices::SetPrices,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,

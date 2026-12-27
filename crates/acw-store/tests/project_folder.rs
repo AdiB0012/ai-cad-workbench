@@ -313,6 +313,10 @@ fn broken_or_wrong_files_name_the_file_and_the_problem() {
             "must be 0.001 to 100",
         ),
         (
+            "schema_version = 1\nname = \"car\"\nunits = \"mm\"\nexport_resolution = \"finest\"\n",
+            "unknown variant `finest`",
+        ),
+        (
             "schema_version = 1\nname = \"  \"\nunits = \"mm\"\n",
             "one line of text",
         ),

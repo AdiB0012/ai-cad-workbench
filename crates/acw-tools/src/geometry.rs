@@ -48,7 +48,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use acw_core::rebuild::{lies, part_request, request_key, version};
-use acw_core::{ProjectState, display};
+use acw_core::{ProjectState, Resolution, display};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
@@ -91,6 +91,8 @@ pub struct FileLabel {
     pub name: String,
     /// The first digits of the part's version (AD-14).
     pub version: String,
+    /// How fine the triangles of a 3MF or STL file are (F-702).
+    pub resolution: Resolution,
 }
 
 impl FileLabel {
@@ -102,6 +104,7 @@ impl FileLabel {
         Self {
             name: display::file_stem(&display::of_part(state, part), part),
             version,
+            resolution: state.export_resolution(),
         }
     }
 }

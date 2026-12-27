@@ -17,6 +17,7 @@ use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions, shopping};
 use acw_print::Catalog;
 use acw_print::packing::APART_MM;
 use acw_tools::geometry::{Blocked, FileLabel, PlateNow};
+use acw_tools::resolution::tag;
 use acw_tools::tools::export::Exported;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
@@ -82,7 +83,12 @@ impl Geometry for Worker {
     fn export_plate(&mut self, request: &Value, label: &FileLabel) -> Result<Exported, ToolError> {
         self.written.lock().unwrap().push(request.clone());
         Ok(Exported {
-            file: format!("exports/{}-{}-print.3mf", label.name, label.version),
+            file: format!(
+                "exports/{}-{}{}-print.3mf",
+                label.name,
+                label.version,
+                tag(label.resolution)
+            ),
             version: label.version.clone(),
             bytes: 10,
             triangles: Some(24),
@@ -1004,6 +1010,36 @@ fn a_file_counts_from_where_the_slicer_does() {
         written["parts"][0]["pieces"],
         json!([{ "center_mm": [0.0, 153.5], "turn_deg": 0 }])
     );
+}
+
+/// NF-09: a plate is written at the project's resolution and says so in its
+/// name. At the finest the request is the one it always was.
+#[test]
+fn a_plate_goes_out_at_the_projects_resolution() {
+    let (mut path, worker) = project(&[("cube", 40.0, 40.0)]);
+    arrange(&mut path, &[("cube", 1)]);
+    let fine = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    hand(
+        &mut path,
+        "set_export_resolution",
+        json!({ "resolution": "coarse" }),
+    );
+    let coarse = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    let version = fine.measure["version"].as_str().unwrap();
+    assert_eq!(coarse.measure["version"], json!(version));
+    assert_eq!(
+        coarse.measure["file"],
+        format!("exports/plate-1-{version}-coarse-print.3mf")
+    );
+    let written = worker.written.lock().unwrap();
+    assert_eq!(written[0].get("resolution"), None);
+    assert_eq!(
+        written[1]["resolution"],
+        json!({ "max_error_mm": 0.1, "max_turn_deg": 30.0 })
+    );
+    let mut same = written[1].clone();
+    same.as_object_mut().unwrap().remove("resolution");
+    assert_eq!(same, written[0]);
 }
 
 /// A part that is made for something else since lies on no plate. The next

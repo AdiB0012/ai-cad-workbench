@@ -20,12 +20,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_core::Resolution;
 use acw_core::rebuild::lies;
 use acw_store::{files, layout, references};
 use acw_tools::geometry::{Aside, FileLabel, Method, Question};
 use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
-use acw_tools::{ErrorCode, Geometry, ToolError};
+use acw_tools::{ErrorCode, Geometry, ToolError, resolution};
 use acw_workers::{Supervisor, WorkerError, WorkerSpec, rpc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -811,14 +812,16 @@ impl Geometry for WorkerGeometry {
     }
 
     /// As [`WorkerGeometry::export`], with every piece of a build plate in
-    /// one file (F-511). `label` holds the plate's name and version.
+    /// one file (F-511). `label` holds the plate's name and version, and how
+    /// fine the triangles are, which `request` asks for already.
     fn export_plate(&mut self, request: &Value, label: &FileLabel) -> Result<Exported, ToolError> {
         let cache = layout::export_cache_dir(folder_of(self.project.as_deref())?);
         let params = export_params(request, None, &cache)?;
         let stem = format!(
-            "{}-{}-{}",
+            "{}-{}{}-{}",
             label.name,
             label.version,
+            resolution::tag(label.resolution),
             export_slicer_3mf::SUFFIX
         );
         let written = self.write_file(EXPORT_PLATE, params, PRINT_FORMAT, &stem)?;
@@ -873,7 +876,8 @@ impl WorkerGeometry {
     /// `<name>-<version>.<extension>`, as `label` gives both. With `print`,
     /// the worker's field of that name, the file is the one for a slicer,
     /// `<name>-<version>-print.3mf`. A part that `request` turns has
-    /// [`laid_tag`] after the version.
+    /// [`laid_tag`] after the version, and triangles coarser than the finest
+    /// have [`resolution::tag`] after that.
     fn write_export(
         &mut self,
         request: &Value,
@@ -883,14 +887,26 @@ impl WorkerGeometry {
     ) -> Result<Exported, ToolError> {
         let cache = layout::export_cache_dir(folder_of(self.project.as_deref())?);
         let mut params = export_params(request, Some(extension), &cache)?;
-        if let (Some(print), Some(fields)) = (print, params.as_object_mut()) {
-            fields.insert("print".into(), print.clone());
+        // A STEP file holds the exact surfaces, so none is finer (F-702).
+        let resolution = if extension == Format::Step.extension() {
+            Resolution::Fine
+        } else {
+            label.resolution
+        };
+        if let Some(fields) = params.as_object_mut() {
+            if let Some(print) = print {
+                fields.insert("print".into(), print.clone());
+            }
+            if let Some(resolution) = resolution::worker_field(resolution) {
+                fields.insert("resolution".into(), resolution);
+            }
         }
-        let FileLabel { name, version } = label;
+        let FileLabel { name, version, .. } = label;
         let laid = laid_tag(&lies(request));
+        let fine = resolution::tag(resolution);
         let stem = match print {
-            None => format!("{name}-{version}{laid}"),
-            Some(_) => format!("{name}-{version}{laid}-{}", export_slicer_3mf::SUFFIX),
+            None => format!("{name}-{version}{laid}{fine}"),
+            Some(_) => format!("{name}-{version}{laid}{fine}-{}", export_slicer_3mf::SUFFIX),
         };
         let written = self.write_file(EXPORT, params, extension, &stem)?;
         let volume_mm3 = written

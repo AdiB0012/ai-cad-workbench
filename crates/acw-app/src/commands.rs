@@ -1839,6 +1839,22 @@ pub async fn model_sizes(
     blocking(move || bench.read(|wb| wb.model_sizes(&part, &reference))).await
 }
 
+/// What the files of `part` come to at each export resolution (F-702): how
+/// far their triangles lie from the surfaces, how many there are, and the
+/// bytes of a 3MF and an STL. It writes nothing. The second geometry worker
+/// makes the meshes, so no command waits for it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_sizes(
+    bench: State<'_, Bench>,
+    looker: State<'_, crate::imports::Looker>,
+    sizes: State<'_, crate::resolution::Sizes>,
+    part: String,
+) -> Result<Vec<crate::resolution::ExportSize>, Failure> {
+    let bench = bench.inner().clone();
+    let (root, request) = blocking(move || bench.read(|wb| wb.to_size(&part))).await??;
+    sizes.of(&looker, &root, &request).await
+}
+
 /// An export tool on the committed model, such as `export` (F-702): it
 /// writes a file to the project's `exports/`. The answer names the file. It
 /// rebuilds the part, so it runs on a blocking thread, as [`edit_call`]
