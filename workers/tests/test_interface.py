@@ -53,6 +53,39 @@ def test_a_face_that_looks_another_way_is_refused() -> None:
         assert "does not lie flat on this face" in str(err)
 
 
+# The interface at the plate's own faces: the plate is 6 mm thick.
+TOP: dict[str, Any] = {**UP, "origin_mm": [5.0, 3.0, 6.0]}
+BOTTOM: dict[str, Any] = {**UP, "origin_mm": [5.0, 3.0, 0.0]}
+
+
+@pytest.mark.parametrize("feature", [
+    pin("f", "pin", AT, 3.0, 4.0),
+    pin("f", "hole", AT, 3.0, 4.0),
+    hole("f", AT, 3.4, depth_mm=4.0),
+])
+def test_what_would_not_reach_the_other_part_is_refused(feature: dict[str, Any]) -> None:
+    """The other part is under the plate, so its top looks away: also with a
+    washer's thickness between the two."""
+    for seat in (BOTTOM, {**DOWN, "origin_mm": [5.0, 3.0, -2.0]}):
+        err = stops(part(*plate(), seated(feature, seat)))
+        assert (err.code, err.feature, err.reference) == ("INVALID_INPUT", "f", "plate.end")
+        assert "looks away from the other part" in str(err)
+    # From the face at the interface it does, and so does one that runs through.
+    near = {**feature, "on": {**feature["on"], "face": "plate.start"}}
+    rebuild_part(part(*plate(), seated(near, BOTTOM)))
+    rebuild_part(part(*plate(), seated(feature, TOP)))
+    rebuild_part(part(*plate(), seated(hole("f", AT, 3.4), BOTTOM)))
+
+
+def test_a_tongue_goes_past_the_interface() -> None:
+    """Its end lies 1 mm beyond the interface and still meets the other part."""
+    tongue = [sketch("s", [circle("o", 5.0, 3.0, 16.0)], face="plate.end"),
+              extrude("tongue", "s", 1.0, "add")]
+    pins = {**pin("f", "pin", AT, 3.0, 4.0), "on": {"face": "tongue.end", "expect": "one"}}
+    made = part(*plate(), *tongue, seated(pins, TOP))
+    assert where(made, "f[a].top")[2] == pytest.approx(11.0, abs=1e-6)
+
+
 def test_a_point_off_the_face_is_refused_there() -> None:
     far = {**UP, "origin_mm": [19.0, 3.0, 8.0]}
     err = stops(part(*plate(), seated(hole("f", AT, 3.4), far)))

@@ -177,6 +177,12 @@ def seat_frame(feature: dict[str, Any], frame: Frame, reference: str | None) -> 
     return Frame(_vec3(seat["origin_mm"]), x, _cross(normal, x), normal)
 
 
+def seat_behind(feature: dict[str, Any], frame: Frame) -> float:
+    """How far the interface's plane lies behind the plane of `frame`, less
+    than zero when it lies in front."""
+    return _dot(_sub(frame.origin, _vec3(feature["seat"]["origin_mm"])), frame.normal)
+
+
 def seated(feature: dict[str, Any], frame: Frame, reference: str | None) -> dict[str, Any]:
     """A sketch that draws an interface's outline, with its entities in the
     sketch's own `frame`, so that everything after it finds an ordinary

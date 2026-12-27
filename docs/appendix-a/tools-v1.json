@@ -7429,13 +7429,13 @@
             "type": "array"
           },
           "turn_deg": {
-            "description": "Turns the part about its anchor: about the project's X, then Y, then Z.",
-            "type": "array",
+            "description": "Turns the part about its anchor: about the project's X, then Y, then Z, or the interface's own.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
+            "maxItems": 3,
             "minItems": 3,
-            "maxItems": 3
+            "type": "array"
           },
           "flip": {
             "type": "boolean",
@@ -7595,7 +7595,7 @@
                 "type": "string"
               },
               "into": {
-                "description": "What holds the screws; heat_insert when left out.",
+                "description": "What holds the screws; heat_insert in a new joint.",
                 "enum": [
                   "heat_insert",
                   "tapped",

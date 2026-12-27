@@ -154,7 +154,7 @@ pub struct PlacePartInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<[Length; 3]>,
     /// Turns the part about its anchor: about the project's X, then Y, then
-    /// Z.
+    /// Z, or the interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_deg: Option<[Angle; 3]>,
     /// Turns the anchor the other way round, such as for a wheel on the

@@ -42,7 +42,7 @@ pub struct Joint {
     pub kind: JointKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
-    /// What holds the screws; heat_insert when left out.
+    /// What holds the screws; heat_insert in a new joint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into: Option<Into>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

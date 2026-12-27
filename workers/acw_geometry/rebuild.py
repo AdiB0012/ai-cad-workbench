@@ -149,6 +149,7 @@ from acw_geometry.sketch import (
     outward_normal,
     path_wire,
     profile,
+    seat_behind,
     seat_frame,
     seated,
 )
@@ -1618,6 +1619,33 @@ def _past_body(body: Body, frame: Frame, sense: float) -> float:
     return max(reach, 0.0) + math.sqrt(box.SquareExtent()) + THROUGH_MARGIN_MM
 
 
+# How far past an interface's plane the part has to go on for a face beyond
+# the plane to be the one that meets the other part, as the end of a tongue
+# is. More than a face misses the plane by, less than any wall.
+PAST_INTERFACE_MM = 0.05
+
+
+def _meets_other_part(f: dict[str, Any], body: Body, frame: Frame, reference: str,
+                      points: Sequence[tuple[str, gp_Pnt]]) -> None:
+    """Refuse the far face of a part for a pin, or for a hole that stops in
+    the part, at an interface (F-118): neither reaches the other part from
+    there. The interface's plane then lies behind the face, and the part ends
+    at it. The end of a tongue that goes into the other part lies beyond the
+    plane too, but the part goes on behind it."""
+    behind = seat_behind(f, frame)
+    if behind <= PAST_INTERFACE_MM:
+        return
+    step = gp_Vec(*frame.normal).Multiplied(-behind - PAST_INTERFACE_MM)
+    if any(BRepClass3d_SolidClassifier(body.shape, point.Translated(step), 1e-7).State()
+           == TopAbs_IN for _, point in points):
+        return
+    raise RebuildError(
+        "INVALID_INPUT", f["id"],
+        f"this face looks away from the other part, {behind:.6g} mm from the interface, so "
+        "nothing made in it gets there; choose the face at the interface, or turn the part round",
+        reference=reference)
+
+
 def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     """Holes by kind, one at each point, drilled into a planar face (F-503).
 
@@ -1668,6 +1696,8 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     else:
         points = _points(replay, f, frame, on["face"])
     through = f.get("through", False)
+    if "seat" in f and not through:
+        _meets_other_part(f, body, frame, on["face"], points)
     depth = _through_depth(body) if through else _length(f, "depth_mm")
     seat = kind == "bearing_seat"
     if seat and through:
@@ -2443,7 +2473,10 @@ def do_pin(replay: Replay, f: dict[str, Any]) -> None:
     names = Names()
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
-    for pid, point in _points(replay, f, frame, on["face"]):
+    points = _points(replay, f, frame, on["face"])
+    if "seat" in f:
+        _meets_other_part(f, body, frame, on["face"], points)
+    for pid, point in points:
         if _starts_in(faces, point, None if pin else radius) is None:
             raise RebuildError(
                 "INVALID_INPUT", fid,

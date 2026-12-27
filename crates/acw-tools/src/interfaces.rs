@@ -11,7 +11,9 @@
 
 use std::collections::BTreeSet;
 
-use acw_core::interface::{HOLE_POINTS, Joint, Made, Outline, Side, Taken, seat_in, taken_by};
+use acw_core::interface::{
+    HOLE_POINTS, Joint, Made, Outline, Side, Taken, Thread, seat_in, taken_by,
+};
 use acw_core::{ChangeSet, Error, Interface, Placement, ProjectState, Why};
 use serde_json::{Map, Value, json};
 
@@ -156,7 +158,12 @@ fn interface(input: &SetInterfaceInput, was: Option<&Interface>) -> Result<Inter
         && joint.into.is_none()
         && let Some(Value::Object(joint)) = given.get_mut("joint")
     {
-        joint.insert("into".into(), json!("heat_insert"));
+        // Another size alone leaves what holds the screws.
+        let into = match was.and_then(|was| was.joint.as_ref()) {
+            Some(Joint::Screws { into, .. }) => *into,
+            _ => Thread::HeatInsert,
+        };
+        joint.insert("into".into(), json!(into));
     }
     fields.extend(given);
     // Zeros say nothing, so the file leaves them out.
@@ -552,8 +559,10 @@ pub fn interface_input(interface: &Interface) -> Map<String, Value> {
 }
 
 /// One line on an interface for the model's summary (F-307), such as
-/// `on deck at front_x, 0 mm, 4 screws M3 into heat_insert, 40 mm x 30 mm;
-/// base chassis, attached mount`.
+/// `on deck at front_x, 0 mm, 2 screws M3 into heat_insert at a (-15 mm,
+/// 0 mm), b (15 mm, 0 mm), outline 40 mm x 30 mm; base chassis; attached
+/// mount`. The whole pattern is in it, since a call that moves one hole gives
+/// them all.
 pub fn interface_line(interface: &Interface, taken: &[Taken]) -> String {
     let mut line = format!("on {}", interface.on.skeleton);
     if let Some(at) = &interface.at {
@@ -579,10 +588,17 @@ pub fn interface_line(interface: &Interface, taken: &[Taken]) -> String {
             word(json!(fit))
         )),
     }
+    for (i, hole) in interface.holes.iter().enumerate() {
+        let before = if i == 0 { " at" } else { "," };
+        line.push_str(&format!("{before} {} ({})", hole.id, hole.at.join(", ")));
+    }
     match &interface.outline {
         None => {}
         Some(Outline::Rect(rect)) => {
             line.push_str(&format!(", outline {} x {}", rect.length, rect.width));
+            if let Some(radius) = &rect.corner_radius {
+                line.push_str(&format!(", corners {radius}"));
+            }
         }
         Some(Outline::Circle(circle)) => line.push_str(&format!(", outline round {}", circle.d)),
     }
@@ -601,7 +617,13 @@ pub fn interface_line(interface: &Interface, taken: &[Taken]) -> String {
 /// names a face of another part: a part never does (F-119), since that part
 /// could change without anyone asking this one.
 pub(crate) fn names_another_part(mut err: ToolError, model: &ProjectState) -> ToolError {
-    let Some((part, owner, face)) = foreign_face(&err, model) else {
+    let Some(Foreign {
+        part,
+        owner,
+        face,
+        by_name,
+    }) = foreign_face(&err, model)
+    else {
         return err;
     };
     let shared = model
@@ -617,16 +639,33 @@ pub(crate) fn names_another_part(mut err: ToolError, model: &ProjectState) -> To
              apply_interface"
         ),
     };
-    err.message = format!(
-        "{face:?} is a face of {owner}, and a part never names another part's faces: {advice}"
-    );
+    err.message = if by_name {
+        format!(
+            "{face:?} is a face of {owner}, and a part never names another part's faces: {advice}"
+        )
+    } else {
+        // Two parts may have a feature of one name, so this can be a slip in
+        // the name of a face of its own: what went wrong is said first.
+        format!(
+            "{}; if you mean the face of {owner}, a part never names another part's faces: {advice}",
+            err.message
+        )
+    };
     err.bare = None;
     err
 }
 
-/// The part of the failing feature, the part that has the face it names,
-/// and the face, when that is another part.
-fn foreign_face(err: &ToolError, model: &ProjectState) -> Option<(String, String, String)> {
+/// A face that a failing feature names and its own part lacks.
+struct Foreign {
+    part: String,
+    /// The part that has a feature of that name.
+    owner: String,
+    face: String,
+    /// The reference names the other part itself, as in `chassis/floor.end`.
+    by_name: bool,
+}
+
+fn foreign_face(err: &ToolError, model: &ProjectState) -> Option<Foreign> {
     let part = err.part.as_deref()?;
     let field = err.field.as_deref()?;
     let features = |part: &str| model.part(part)?.get("features")?.as_array();
@@ -640,12 +679,18 @@ fn foreign_face(err: &ToolError, model: &ProjectState) -> Option<(String, String
         return None;
     }
     let mut others = model.part_ids().filter(|other| *other != part);
-    let owner = if model.part(first).is_some() {
+    let by_name = model.part(first).is_some();
+    let owner = if by_name {
         first
     } else {
         others.find(|other| {
             features(other).is_some_and(|all| crate::edit::position(all, first).is_some())
         })?
     };
-    (owner != part).then(|| (part.to_string(), owner.to_string(), face.to_string()))
+    (owner != part).then(|| Foreign {
+        part: part.to_string(),
+        owner: owner.to_string(),
+        face: face.to_string(),
+        by_name,
+    })
 }

@@ -11218,7 +11218,7 @@
             "description": "The place's name, such as wheel_fl, for a part that stands in\nseveral places. The part's own id when left out. A place of this\nname is replaced."
           },
           "turn_deg": {
-            "description": "Turns the part about its anchor: about the project's X, then Y, then\nZ.",
+            "description": "Turns the part about its anchor: about the project's X, then Y, then\nZ, or the interface's own.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
@@ -13014,7 +13014,7 @@
                 "type": "string"
               },
               "into": {
-                "description": "What holds the screws; heat_insert when left out.",
+                "description": "What holds the screws; heat_insert in a new joint.",
                 "enum": [
                   "heat_insert",
                   "tapped",

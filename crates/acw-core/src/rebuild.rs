@@ -2052,6 +2052,18 @@ impl<'g> Resolver<'g> {
         Some(shape::SIDES.into_iter().chain(round).collect())
     }
 
+    /// Whether two lengths as written are one: the same expression, or two
+    /// plain numbers that come to the same, such as `3 mm` and `3.0mm`. A
+    /// parameter that happens to have the other's value now is another one.
+    fn same_length(&self, a: &str, b: &str) -> bool {
+        let plain = |source: &str| {
+            let parsed = parse(source).ok()?;
+            let length = self.values.resolve(source, Dimension::LENGTH);
+            length.ok().filter(|_| parsed.names().is_empty())
+        };
+        a == b || matches!((plain(a), plain(b)), (Some(a), Some(b)) if (a - b).abs() < 1e-9)
+    }
+
     /// The points of an interface for the hole or the pin `id`, whose own
     /// fields say it is made as `mine`. A side has what the interface's joint
     /// gives it, so that the two sides go together.
@@ -2081,7 +2093,7 @@ impl<'g> Resolver<'g> {
             ));
         };
         let theirs = joint.side(on.side);
-        if mine != theirs {
+        if !mine.agrees(&theirs, |a, b| self.same_length(a, b)) {
             return Err(self.error(
                 id,
                 "at.side",

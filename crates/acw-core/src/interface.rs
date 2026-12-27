@@ -176,6 +176,34 @@ impl fmt::Display for Made<'_> {
     }
 }
 
+impl Made<'_> {
+    /// Whether both make the same, where `equal` compares two quantities as
+    /// written.
+    pub fn agrees(&self, other: &Made<'_>, equal: impl Fn(&str, &str) -> bool) -> bool {
+        match (self, other) {
+            (
+                Self::Pin {
+                    end,
+                    diameter,
+                    length,
+                    fit,
+                },
+                Made::Pin {
+                    end: other_end,
+                    diameter: other_diameter,
+                    length: other_length,
+                    fit: other_fit,
+                },
+            ) => {
+                (end, fit) == (other_end, other_fit)
+                    && equal(diameter, other_diameter)
+                    && equal(length, other_length)
+            }
+            _ => self == other,
+        }
+    }
+}
+
 impl Joint {
     pub fn side(&self, side: Side) -> Made<'_> {
         match self {

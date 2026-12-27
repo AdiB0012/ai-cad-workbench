@@ -507,6 +507,17 @@ fn a_new_joint_is_written_into_both_sides_at_once() {
     // The rest of the features is as it was.
     assert_eq!(held["at"]["interface"], "motor_mount");
     assert_eq!(held["on"], json!({ "face": "base.start" }));
+    // Another size alone leaves what holds the screws.
+    car.done(
+        "set_interface",
+        json!({ "name": "motor_mount", "joint": { "kind": "screws", "size": "M3" } }),
+    );
+    let held = car.feature("mount", "inserts");
+    assert_eq!(
+        (&held["kind"], &held["size"]),
+        (&json!("captive_nut"), &json!("M3"))
+    );
+    car.undo();
     car.undo();
     assert_eq!(car.state(), &before);
 
@@ -563,6 +574,30 @@ fn pins_stand_on_the_attached_part_and_go_into_the_base() {
     );
     for (part, id) in [("chassis", "mount_holes"), ("mount", "inserts")] {
         assert_eq!(car.feature(part, id)["diameter"], "5 mm", "{part}");
+    }
+}
+
+/// A size counts by its value however it is written, and a parameter is
+/// another size than the number it has now.
+#[test]
+fn a_pins_size_counts_by_its_value_and_not_by_its_text() {
+    let pins = |diameter: Value| json!({ "joint": { "kind": "pins", "diameter_mm": diameter, "length_mm": 3, "fit": "press" } });
+    for written in ["3mm", "3.0 mm", "0.3 cm", "pin_d"] {
+        let mut car = apart();
+        car.done("set_parameter", json!({ "name": "pin_d", "value": "3 mm" }));
+        car.done(
+            "set_interface",
+            with(interface(), pins(json!({ "expr": written }))),
+        );
+        car.done("apply_interface", base());
+        car.done("apply_interface", attached());
+        // The same size in other words, and then another one.
+        for diameter in [json!(3), json!({ "expr": "4mm" })] {
+            car.done(
+                "set_interface",
+                with(json!({ "name": "motor_mount" }), pins(diameter)),
+            );
+        }
     }
 }
 
@@ -653,6 +688,21 @@ fn another_parts_faces_are_refused_with_the_interface_offered() {
         );
         assert!(err.message.contains("apply_interface"), "{}", err.message);
         assert!(err.message.contains("chassis"), "{}", err.message);
+    }
+    // The chassis has no feature `base`, but the mount does: this can be a
+    // slip in the name of a face of its own, so that is said too.
+    let err = car.refused(
+        "add_hole",
+        json!({ "part": "chassis", "id": "drain", "intent": "Water runs out",
+                "on": { "face": "base.end" }, "at": [{ "id": "a", "at_mm": [0, 0] }],
+                "kind": "plain", "diameter_mm": 3 }),
+    );
+    for word in [
+        "no feature \"base\" in this part",
+        "if you mean the face of mount",
+        "motor_mount",
+    ] {
+        assert!(err.message.contains(word), "{word}: {}", err.message);
     }
     // Two parts that share nothing yet are told how to begin.
     let err = car.refused(
@@ -790,7 +840,8 @@ fn a_part_stands_on_an_interface_and_the_summary_says_what_is_shared() {
         .unwrap();
     for word in [
         "deck",
-        "4 screws M3 into heat_insert",
+        "4 screws M3 into heat_insert at a (-15 mm, 10 mm), ",
+        "outline 40 mm x 30 mm, corners 3 mm",
         "base chassis",
         "attached mount",
     ] {
