@@ -1,11 +1,11 @@
 <script lang="ts">
   // Print prep's tool bar above the plate, as the mockup draws it (spec
   // section 7, "Modes"): the steps of the part on the plate, from how it
-  // lies (F-506) to how its print fits (F-904). Plate arranges the parts that
-  // are ready on plates (F-511). Split is to come and says so. "Open in Bambu
-  // Studio" and "Mark as printed…" are not in the mockup: with them no step
-  // needs another mode. While a build plate shows, its own bar has them for
-  // all that lies on it.
+  // prints best (F-505, F-506) to how its print fits (F-904). Plate arranges
+  // the parts that are ready on plates (F-511). Split is to come and says so.
+  // "Open in Bambu Studio" and "Mark as printed…" are not in the mockup: with
+  // them no step needs another mode. While a build plate shows, its own bar
+  // has them for all that lies on it.
   import { getContext } from 'svelte';
   import type { BarButton } from '../lib/bar-tools';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -31,6 +31,7 @@
 <ToolBar
   label={t('prep.tools')}
   buttons={[
+    { tool: 'optimize', action: 'prep.optimize' },
     { tool: 'orient', action: 'prep.orient' },
     { tool: 'split', action: 'prep.split' },
     { tool: 'plate', action: 'prep.plate' },

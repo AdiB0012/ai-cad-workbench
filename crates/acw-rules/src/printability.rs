@@ -38,6 +38,8 @@ pub struct Printability {
     pub walls: Walls,
     pub smallest_feature: SmallestFeature,
     pub sharp_corner: SharpCorner,
+    pub corner_rounding: CornerRounding,
+    pub foot_chamfer: FootChamfer,
     pub text: TextRules,
     pub tooth: ToothRules,
     pub orientation: OrientationRules,
@@ -119,6 +121,33 @@ pub struct Island {
 pub struct SharpCorner {
     /// How far the surface may turn at an edge, in degrees.
     pub max_turn_deg: f64,
+    pub cite: Vec<String>,
+}
+
+/// How a sharp inside corner is rounded (F-505).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CornerRounding {
+    /// The radius, as a share of the thinner wall that meets there.
+    pub wall_share: f64,
+    /// How wide a ring stays flat round a hole for a washer, in diameters of
+    /// the hole.
+    pub washer_share: f64,
+    /// The least radius worth having, in diameters of the target's nozzle.
+    pub least_nozzles: f64,
+    pub cite: Vec<String>,
+}
+
+/// The bevel along the outer edges a part stands on (F-505).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FootChamfer {
+    /// In diameters of the target's nozzle.
+    pub nozzles: f64,
+    /// How far the wall above the edge may lean from the vertical, in degrees.
+    pub max_lean_deg: f64,
+    /// How much of what lies on the plate the chamfer may take away.
+    pub max_contact_share: f64,
     pub cite: Vec<String>,
 }
 
@@ -222,6 +251,41 @@ impl Printability {
         for (name, value, least, most) in [
             ("text.detail_nozzles", self.text.detail_nozzles, 0.5, 10.0),
             ("tooth.module_nozzles", self.tooth.module_nozzles, 0.5, 10.0),
+            // More than the whole wall would fill the space between two.
+            (
+                "corner_rounding.wall_share",
+                self.corner_rounding.wall_share,
+                0.1,
+                1.0,
+            ),
+            // No washer is narrower than its hole.
+            (
+                "corner_rounding.washer_share",
+                self.corner_rounding.washer_share,
+                1.0,
+                4.0,
+            ),
+            (
+                "corner_rounding.least_nozzles",
+                self.corner_rounding.least_nozzles,
+                0.5,
+                10.0,
+            ),
+            // Wider, it is a chamfer that shows.
+            ("foot_chamfer.nozzles", self.foot_chamfer.nozzles, 0.25, 4.0),
+            (
+                "foot_chamfer.max_lean_deg",
+                self.foot_chamfer.max_lean_deg,
+                1.0,
+                40.0,
+            ),
+            // More than half leaves the part on tiptoe.
+            (
+                "foot_chamfer.max_contact_share",
+                self.foot_chamfer.max_contact_share,
+                0.01,
+                0.5,
+            ),
         ] {
             if !(value.is_finite() && (least..=most).contains(&value)) {
                 return Err(invalid(format!(
@@ -244,6 +308,14 @@ impl Printability {
                 (
                     "sharp_corner".to_string(),
                     self.sharp_corner.cite.as_slice(),
+                ),
+                (
+                    "corner_rounding".to_string(),
+                    self.corner_rounding.cite.as_slice(),
+                ),
+                (
+                    "foot_chamfer".to_string(),
+                    self.foot_chamfer.cite.as_slice(),
                 ),
                 ("walls".to_string(), self.walls.cite.as_slice()),
                 (
@@ -359,6 +431,51 @@ mod tests {
         assert_eq!(rules.tooth.cite.len(), 2);
         let err = with("module_nozzles = 2.5", "module_nozzles = 0.0").unwrap_err();
         assert!(err.to_string().contains("tooth.module_nozzles"), "{err}");
+    }
+
+    /// The chamfer and the radius an optimized part gets.
+    #[test]
+    fn a_bevel_and_a_rounding_go_by_published_sizes() {
+        let rules = builtin().unwrap();
+        // 0.4 mm with the usual nozzle, which every source allows.
+        assert!((rules.foot_chamfer.nozzles * 0.4 - 0.4).abs() < 1e-12);
+        assert_eq!(rules.foot_chamfer.cite.len(), 3);
+        assert_eq!(rules.corner_rounding.wall_share, 0.5);
+        // The ring for an M3 washer, 7 mm wide, round its 3.4 mm hole.
+        assert!(rules.corner_rounding.washer_share * 3.4 >= 7.0);
+        for (was, bad, says) in [
+            (
+                "wall_share = 0.5",
+                "wall_share = 5.0",
+                "corner_rounding.wall_share",
+            ),
+            (
+                "washer_share = 2.1",
+                "washer_share = 0.5",
+                "corner_rounding.washer_share",
+            ),
+            (
+                "least_nozzles = 1.0",
+                "least_nozzles = nan",
+                "corner_rounding.least_nozzles",
+            ),
+            (
+                "max_contact_share = 0.25",
+                "max_contact_share = 0.9",
+                "foot_chamfer.max_contact_share",
+            ),
+            (
+                "max_lean_deg = 20.0",
+                "max_lean_deg = 45.0",
+                "foot_chamfer.max_lean_deg",
+            ),
+        ] {
+            let err = with(was, bad).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("{says} must lie from")),
+                "{bad}: {err}"
+            );
+        }
     }
 
     #[test]

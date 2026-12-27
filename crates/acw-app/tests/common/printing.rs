@@ -1,8 +1,11 @@
 //! `golden/printing` on the real geometry worker, for the tests of the print
 //! checks and of the fixes for what they find.
 
+// Each of these tests is a program of its own and uses a part of this one.
+#![allow(dead_code)]
+
 use acw_core::transaction::NoJournal;
-use acw_tools::{CommandPath, Context, Envelope, MemoryLog, Request, Sinks};
+use acw_tools::{Actor, CommandPath, Context, Envelope, FixCall, MemoryLog, Request, Sinks};
 use serde_json::{Map, Value, json};
 
 use crate::common::open;
@@ -87,4 +90,71 @@ pub fn number(measure: &Map<String, Value>, check: &str, key: &str) -> f64 {
     let results = measure["results"].as_array().unwrap();
     let result = results.iter().find(|r| r["check"] == check).unwrap();
     result[key].as_f64().unwrap()
+}
+
+/// Makes `calls` as one change of the user's, named `label`.
+pub fn make(path: &mut CommandPath, label: &str, calls: &[FixCall]) {
+    let requests: Vec<Request<'_>> = calls
+        .iter()
+        .map(|call| Request {
+            tool: &call.tool,
+            input: &call.input,
+            confirmation: None,
+            at: AT,
+        })
+        .collect();
+    let based_on = path.transactions().revision();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    for made in path.hand_all(&requests, label, based_on, AT, &mut sinks) {
+        assert!(made.ok, "{label}: {:?}", made.error);
+    }
+}
+
+/// Takes the last change back.
+pub fn undo(path: &mut CommandPath) {
+    let based_on = path.transactions().revision();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    path.undo(Actor::User, based_on, AT, &mut sinks).unwrap();
+}
+
+/// Adds a part of a plate of 40 x 20 x 8 mm, and `features` of it.
+pub fn plate(path: &mut CommandPath, part: &str, features: &[(&str, Value)]) {
+    let outline =
+        json!({ "id": "r", "rect": { "centre_mm": [20, 10], "length_mm": 40, "width_mm": 20 } });
+    body(path, part, ("plate", "XY", 8, outline), features);
+}
+
+/// Adds a part with a body `(id, plane, distance_mm, outline)`, and
+/// `features` of it.
+pub fn body(
+    path: &mut CommandPath,
+    part: &str,
+    (id, plane, distance_mm, outline): (&str, &str, u32, Value),
+    features: &[(&str, Value)],
+) {
+    let mut calls = vec![
+        ("create_part", json!({})),
+        (
+            "add_sketch",
+            json!({ "id": "outline", "intent": "The body", "on": { "plane": plane },
+                    "entities": [outline] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "id": id, "intent": "The body", "profile": "outline",
+                    "distance_mm": distance_mm, "operation": "new" }),
+        ),
+    ];
+    calls.extend(features.iter().cloned());
+    for (tool, mut input) in calls {
+        input["part"] = json!(part);
+        let made = hand(path, tool, &input);
+        assert!(made.ok, "{part}: {tool}: {:?}", made.error);
+    }
 }

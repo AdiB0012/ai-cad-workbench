@@ -135,9 +135,8 @@ impl JsonSchema for On {
 #[serde(deny_unknown_fields)]
 pub struct PlacePartInput {
     pub part: Id,
-    /// The place's name, such as wheel_fl, for a part that stands in
-    /// several places. The part's own id when left out. A place of this
-    /// name is replaced.
+    /// Its name, such as wheel_fl, for a part that stands in several places.
+    /// The part's own id when left out. A place of this name is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
     /// Make the part this bought component and nothing else, to build around:
@@ -166,7 +165,6 @@ pub struct PlacePartInput {
     /// right side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip: Option<bool>,
-    /// Why it stands there, in one sentence (F-207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }
@@ -241,7 +239,7 @@ impl Tool for PlacePart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners.",
+        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners.",
         requirements: &["F-111", "F-117", "F-119", "F-404", "F-407"],
         errors: &PLACING_ERRORS,
     };

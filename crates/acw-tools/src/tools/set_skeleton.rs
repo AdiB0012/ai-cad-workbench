@@ -33,8 +33,7 @@ pub struct SpaceBetween {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetSkeletonInput {
-    /// The element's name, such as front_axle. An element of this name is
-    /// replaced.
+    /// Such as front_axle. An element of this name is replaced.
     pub name: Id,
     /// Make it a plane: XY looks up (+Z), XZ looks along -Y and YZ along
     /// +X. offset_mm moves it the way it looks.
@@ -50,7 +49,6 @@ pub struct SetSkeletonInput {
     /// on the middle of its floor and has to fit in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<SpaceBetween>,
-    /// Why it is there, in one sentence (F-207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }

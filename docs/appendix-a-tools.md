@@ -709,7 +709,17 @@ A version keeps the design of the whole project, and a variant is another idea t
 - **A part that does not rebuild** comes back broken, as it was kept, with a `KEPT_BROKEN` warning. A failure of the worker itself refuses the change (AD-17).
 - **Refused** with `INVALID_INPUT`: a version that is not there or cannot be read, a variant that is not there or open already, and a name another variant has.
 
-### 2.45 Layouts to start from
+### 2.45 Optimizing a part for printing
+
+`optimize_part` does in one call what `score_orientations`, `set_orientation` and the fixes of `check_printability` do one by one (F-505, F-506). How it finds the best way and its changes is in the architecture, "Optimize for printing".
+
+- **When to call it.** For a finished part: a feature added later may need the plate or a wall another way. It takes the part alone, since every number comes from the rules engine (AD-04).
+- **What changes.** It lays the part the best way and makes every change it needs there, as one change of the turn. The user can leave single ones out in the window, and a model with the tools of each.
+- **The answer** says how the part lay and printed `before` and does `after`, each change with the check it is for, what is `left_alone` and why, and the `findings` that no fix takes away.
+- **`already_good`** says that the part lies the best way and no check finds anything. Nothing changes then, and what would only be good practice is not made.
+- **Refused** with `INVALID_INPUT`: a part that is not there, has no body, does not rebuild or is made for no printer.
+
+### 2.46 Layouts to start from
 
 A layout is a proven arrangement that a new project starts from (F-413). What one holds, and how its rules are checked, is in the architecture, "Layouts to start from". A layout brings no part, so no geometry is built.
 
@@ -721,7 +731,7 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 
 ## 3. Catalogue
 
-"Full" marks the 90 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, the ready-made parts, and letting go of a rule of the layout. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, `start_layout`, the four tools that bring files in, the four of the build plates, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 91 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, making it ready to print, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, the ready-made parts, and letting go of a rule of the layout. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, `start_layout`, the four tools that bring files in, the four of the build plates, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -769,7 +779,7 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 | `set_name@1` | yes | propose | safe | Say what a part or a feature is called. Its id and its shape stay. | D-03, F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis, point or space of the project's skeleton, or remove it when no kind is given (F-117). Parts stand on it with place_part, and move with it. | F-117, F-119, F-407, F-411 |
-| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part itself stays as it is. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119, F-404, F-407 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119, F-404, F-407 |
 | `set_interface@1` | yes | propose | safe | What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it. | F-118, F-119 |
 | `apply_interface@1` | yes | propose | safe | Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both parts then follow set_interface. | F-118, F-503 |
 | `set_clearance@1` | yes | propose | never_ai | The user sets how much air the project wants between any two placed parts, or that only an overlap counts. | F-112 |
@@ -780,8 +790,9 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101, F-505 |
 | `check_printability@1` | yes | read | safe | Print checks of a part for its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
-| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, scored (F-506). set_orientation takes a way by its face, else its up. | F-506 |
+| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, scored (F-506), for set_orientation: by face, else up. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
+| `optimize_part@1` | yes | propose | safe | Optimize a finished part for printing: lay it the best way, then make every print fix it still needs (F-505, F-506). | F-505, F-506 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit. | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit. | F-503, F-501, F-101 |
@@ -790,7 +801,7 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 | `suggest_joints@1` | yes | read | safe | Joints that fit where two pieces meet (F-507), with their strength and needs. One is recommended. | F-507, F-503 |
 | `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit. | F-503, F-501, F-101 |
-| `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734). | F-503, F-501, F-101 |
+| `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin (ISO 8734), so in its sizes: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm. | F-503, F-501, F-101 |
 | `get_fit@1` | yes | read | safe | What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501). | F-501, F-503, F-208 |
 | `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
 | `suggest_material@1` | yes | read | safe | Which filament suits a part, best first, and why (F-502). Ask it before you plan a part that has something to stand, such as a motor's heat, if the user named no filament. Plan set_target for the one it recommends, and say why. | F-502, F-800 |
@@ -830,7 +841,7 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 | `set_decisions@1` | yes | propose | never_ai | Sets what the user decided for the whole project. The user's edit, or the offer of the assistant they clicked. | F-212, D-17 |
 | `set_prices@1` | yes | propose | never_ai | The user types in what things on the shopping list cost and who sells them, or the currency. | F-409 |
 | `start_layout@1` | yes | propose | never_ai | The user starts an empty project from a proven layout: its sizes, its skeleton, the slots for bought components, the interfaces, the rules and the open questions. | F-413, F-411 |
-| `set_layout_rule@1` | yes | propose | confirm | Let go of a rule of the layout the project started from, or keep it again. | F-413 |
+| `set_layout_rule@1` | yes | propose | confirm | Let go of a layout rule, with why, or keep it again. | F-413 |
 | `set_scale@1` | yes | propose | never_ai | The user sets the project's scale beside the real thing, such as 1:7. It applies to imports and blueprints at full size, never to parameters, fits or bought components. | F-103 |
 | `set_export_resolution@1` | yes | propose | never_ai | The user sets how closely the triangles of the project's 3MF and STL files follow the true surfaces. STEP is exact, and no part's version changes. | F-702, NF-09 |
 | `open_version@1` | yes | propose | never_ai | The user goes back to a kept version: the project's design becomes the one it holds, as a new step. Prints, prices, decisions and the plan stay. | F-114, F-209 |

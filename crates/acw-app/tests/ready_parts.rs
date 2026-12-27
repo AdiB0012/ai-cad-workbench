@@ -25,7 +25,6 @@
     reason = "it opens the golden projects, and these start empty"
 )]
 mod common;
-#[allow(dead_code, reason = "the same")]
 #[path = "common/printing.rs"]
 mod printing;
 

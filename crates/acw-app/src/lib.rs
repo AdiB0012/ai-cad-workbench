@@ -40,6 +40,7 @@ pub mod memory;
 pub mod mesh;
 pub mod models;
 pub mod navigation;
+pub mod optimize;
 pub mod orientation;
 pub mod outside;
 pub mod pictures;
@@ -228,6 +229,11 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::fix_preview,
             commands::fix_back,
             commands::fix_accept,
+            commands::optimize_start,
+            commands::optimize_way,
+            commands::optimize_change,
+            commands::optimize_accept,
+            commands::optimize_dismiss,
             commands::version_keep,
             commands::version_rename,
             commands::version_delete,

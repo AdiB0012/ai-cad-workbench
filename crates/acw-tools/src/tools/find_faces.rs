@@ -78,7 +78,7 @@ impl JsonSchema for Role {
         schemars::json_schema!({
             "type": "string",
             "pattern": "^[a-z][a-z_]*$",
-            "description": "A role, such as end, side, wall or floor"
+            "description": "Such as end, side, wall or floor"
         })
     }
 }

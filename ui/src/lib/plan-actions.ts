@@ -70,7 +70,8 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
     palette: false,
     run: () => {
       view.planOpen = false;
-      if (core.fixes === null && core.versions.comparing === null) view.showAssistant();
+      if (core.optimize !== null) view.showOptimize();
+      else if (core.fixes === null && core.versions.comparing === null) view.showAssistant();
     },
   });
 }

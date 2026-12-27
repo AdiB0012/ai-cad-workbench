@@ -61,7 +61,7 @@ impl Tool for ScoreOrientations {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "The best ways to lay a part on the plate, scored (F-506). set_orientation takes a way by its face, else its up.",
+        summary: "The best ways to lay a part on the plate, scored (F-506), for set_orientation: by face, else up.",
         requirements: &["F-506"],
         errors: &[
             ErrorCode::InvalidInput,

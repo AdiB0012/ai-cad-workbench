@@ -17,6 +17,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::spaces::Remedy;
+use acw_core::assembly::{On, OnSkeleton, Placement};
+use acw_core::skeleton::Element;
 use acw_core::{ChangeSet, ProjectState};
 
 use crate::envelope::{Outcome, Warning};
@@ -441,6 +443,62 @@ pub(crate) fn of_build(
     Some(judged(OF_BUILD, &new, &not_compared, left_out))
 }
 
+/// Whether `part` stands in the way of something in `after` that it did not
+/// in `before`, or stands worse: of another part, or of a bought part in it. A
+/// part without a place is held against its own bought parts alone, as if it
+/// stood somewhere.
+pub(crate) fn in_the_way(
+    gate: &mut Gate,
+    before: &ProjectState,
+    after: &ProjectState,
+    part: &str,
+) -> bool {
+    let placed = |state: &ProjectState| -> BTreeSet<String> {
+        let at = state.placements().filter(|(_, at)| at.part == part);
+        at.map(|(place, _)| place.to_string()).collect()
+    };
+    let (mut before, mut after) = (before.clone(), after.clone());
+    if placed(&after).is_empty() {
+        let zero = || "0 mm".to_string();
+        let stand = ChangeSet::default()
+            .set_element(
+                ALONE,
+                Element::Point {
+                    at: [zero(), zero(), zero()],
+                },
+            )
+            .set_placement(
+                ALONE,
+                Placement {
+                    part: part.to_string(),
+                    anchor: None,
+                    on: On::Skeleton(OnSkeleton {
+                        skeleton: ALONE.to_string(),
+                    }),
+                    offset: None,
+                    turn: None,
+                    flip: false,
+                },
+            );
+        if before.apply(&stand).is_err() || after.apply(&stand).is_err() {
+            return false;
+        }
+    }
+    let places = placed(&after);
+    let clearance_mm = after.clearance_mm();
+    let now = gate.collisions(&after, clearance_mm, Some(&places), true);
+    if now.findings.is_empty() {
+        return false;
+    }
+    let was = gate.collisions(&before, clearance_mm, Some(&places), true);
+    let known = |now: &Collision| was.findings.iter().any(|was| no_worse(now, was));
+    !now.findings.iter().all(known)
+}
+
+/// The name of the place that a part without one gets for
+/// [`in_the_way`]: no name of the user's, who gives none a number in front.
+const ALONE: &str = "only_for_this_look";
+
 /// A check of how parts go together. Whatever came of it, it says which
 /// parts it `left_out`.
 fn judged(
@@ -470,7 +528,7 @@ pub(crate) fn both(first: Option<String>, second: Option<String>) -> Option<Stri
 }
 
 /// Whether `now` is what `was` before, or less of it.
-fn no_worse(now: &Collision, was: &Collision) -> bool {
+pub(crate) fn no_worse(now: &Collision, was: &Collision) -> bool {
     let sides = |c: &Collision| {
         let mut sides =
             [&c.a, &c.b].map(|side| (side.place.clone(), side.item.clone(), side.body.clone()));

@@ -143,12 +143,13 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 # (section 2.8, F-204). A correction of a check is a check of the plan too:
 # the message says which name the build lacks.
 LATER_REFERENCES = {"submit_plan", "correct_checks"}
-# Manufacturing tools that change the model but no size: how a part lies on
-# the plate (F-506), and a warning the user accepts (F-900).
-NO_SIZES = {"set_orientation", "accept_warning"}
+# Manufacturing tools that change the model but no fit: how a part lies on the
+# plate (F-506), the fixes that make it print well (F-505), and a warning the
+# user accepts (F-900).
+NO_SIZES = {"set_orientation", "optimize_part", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 88
+FULL_COUNT = 89
 
 
 def load() -> dict[str, Any]:
