@@ -68,6 +68,8 @@ fn follows(rule: Rule, number: &str) -> &'static [&'static str] {
             "fit_correction",
         ],
         (Rule::GearBore, _) => &["bore.diameter_mm", "bore.fit", "fit_correction"],
+        // How much room the profile has for it, and that it has none given.
+        (Rule::WingTail, _) => &["entities"],
         (Rule::SnapHook, _) => &["end", "length_mm", "undercut_mm", "use"],
         (Rule::SnapCatch, "width_mm") => &["end", "width_mm", "fit", "fit_correction"],
         (Rule::SnapCatch, _) => &["end", "undercut_mm", "fit", "fit_correction"],

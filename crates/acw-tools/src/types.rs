@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use acw_core::{Why, display};
+use acw_rules::airfoil::Naca4;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
@@ -1115,6 +1116,87 @@ impl<'de> Deserialize<'de> for Polygon {
     }
 }
 
+/// A smooth curve through points, in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Spline {
+    pub points_mm: List<Point, 2, 100>,
+    /// Back to its first point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<bool>,
+    /// The end that carries on the line or arc it meets, without a kink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<Smooth>,
+    /// The way it runs there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_angle_deg: Option<Angle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_angle_deg: Option<Angle>,
+}
+
+// No doc comment: the field that takes it says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum Smooth {
+    Start,
+    End,
+    Both,
+}
+
+/// The number of a NACA four-digit profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Naca(String);
+
+impl Naca {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for Naca {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        match Naca4::of(&text) {
+            Ok(_) => Ok(Self(text)),
+            Err(why) => Err(de::Error::custom(format!("{text:?} is no profile: {why}"))),
+        }
+    }
+}
+
+impl JsonSchema for Naca {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "naca".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "pattern": "^[0-9]{4}$" })
+    }
+}
+
+/// A wing's profile by its NACA number, such as 6412. Its sides are upper,
+/// lower and trailing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Wing {
+    pub naca: Naca,
+    pub leading_edge_mm: Point,
+    pub chord_mm: PositiveLength,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<Angle>,
+    /// Upside down, for downforce.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flipped: Option<bool>,
+    /// Default: the thinnest that prints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailing_edge_mm: Option<PositiveLength>,
+}
+
 /// The geometry of a sketch entity: exactly one of these.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1126,6 +1208,8 @@ pub enum Shape {
     Rect(Rect),
     Slot(Slot),
     Polygon(Polygon),
+    Spline(Spline),
+    Wing(Wing),
 }
 
 /// A sketch entity: an id that names the faces made from it, and exactly
@@ -1148,6 +1232,8 @@ struct RawEntity {
     rect: Option<Rect>,
     slot: Option<Slot>,
     polygon: Option<Polygon>,
+    spline: Option<Spline>,
+    wing: Option<Wing>,
 }
 
 impl<'de> Deserialize<'de> for Entity {
@@ -1161,13 +1247,15 @@ impl<'de> Deserialize<'de> for Entity {
             raw.rect.map(Shape::Rect),
             raw.slot.map(Shape::Slot),
             raw.polygon.map(Shape::Polygon),
+            raw.spline.map(Shape::Spline),
+            raw.wing.map(Shape::Wing),
         ];
         let mut found = shapes.into_iter().flatten();
         match (found.next(), found.next()) {
             (Some(shape), None) => Ok(Self { id: raw.id, shape }),
             _ => Err(de::Error::custom(
-                "an entity has an id and exactly one of line, arc, circle, point, rect, slot \
-                 or polygon",
+                "an entity has an id and exactly one of line, arc, circle, point, rect, slot, \
+                 polygon, spline or wing",
             )),
         }
     }
@@ -1186,6 +1274,8 @@ impl JsonSchema for Entity {
         let rect = generator.subschema_for::<Rect>();
         let slot = generator.subschema_for::<RawSlot>();
         let polygon = generator.subschema_for::<RawPolygon>();
+        let spline = generator.subschema_for::<Spline>();
+        let wing = generator.subschema_for::<Wing>();
         json_schema!({
             "type": "object",
             "required": ["id"],
@@ -1194,7 +1284,7 @@ impl JsonSchema for Entity {
             "additionalProperties": false,
             "properties": {
                 "id": id, "line": line, "arc": arc, "circle": circle, "point": point,
-                "rect": rect, "slot": slot, "polygon": polygon
+                "rect": rect, "slot": slot, "polygon": polygon, "spline": spline, "wing": wing
             }
         })
     }
@@ -1485,11 +1575,13 @@ mod tests {
         assert!(matches!(circle.unwrap().shape, Shape::Circle(_)));
         let err = read::<Entity>(json!({"id": "c"})).unwrap_err();
         assert!(
-            err.contains("exactly one of line, arc, circle, point, rect, slot or polygon"),
+            err.contains(
+                "exactly one of line, arc, circle, point, rect, slot, polygon, spline or wing"
+            ),
             "{err}"
         );
-        let err = read::<Entity>(json!({"id": "c", "spline": {}})).unwrap_err();
-        assert!(err.contains("unknown field `spline`"), "{err}");
+        let err = read::<Entity>(json!({"id": "c", "ellipse": {}})).unwrap_err();
+        assert!(err.contains("unknown field `ellipse`"), "{err}");
         let err = read::<Entity>(json!({"circle": {"centre_mm": [0, 0], "d_mm": 3}})).unwrap_err();
         assert!(err.contains("missing field `id`"), "{err}");
         // The inner path is the registry's to name (tests/registry.rs).

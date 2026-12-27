@@ -131,6 +131,7 @@ pub fn set_feature(
     // sizes from a default fit table is flagged, as when it was added.
     let mut warnings: Vec<Warning> = crate::add::fit_warning(model, part, id, &change, &[id])
         .into_iter()
+        .chain(crate::add::tail_warnings(model, part, id, &change))
         .collect();
     let mut affected = vec![part.to_string()];
     if let Some(named) = named {
@@ -360,13 +361,14 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 26] = [
+const LENGTHS: [&str; 30] = [
     "across_corners",
     "across_flat",
     "across_flats",
     "backlash",
     "between_centres",
     "centre",
+    "chord",
     "corner_radius",
     "d",
     "depth",
@@ -375,15 +377,18 @@ const LENGTHS: [&str; 26] = [
     "distance2",
     "from",
     "height",
+    "leading_edge",
     "length",
     "module",
     "offset",
+    "points",
     "radius",
     "spacing",
     "thickness",
     "through",
     "tip",
     "to",
+    "trailing_edge",
     "undercut",
     "wall",
     "width",
@@ -447,7 +452,10 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
     if LENGTHS.contains(&key) || (key == "at" && point(value)) {
         return (format!("{key}_mm"), input_quantity(value, "mm"));
     }
-    if matches!(key, "angle" | "pressure_angle" | "toward" | "turn") {
+    if matches!(
+        key,
+        "angle" | "end_angle" | "pressure_angle" | "start_angle" | "toward" | "turn"
+    ) {
         return (format!("{key}_deg"), input_quantity(value, "deg"));
     }
     if COUNTS.contains(&key) {

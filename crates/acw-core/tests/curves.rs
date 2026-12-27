@@ -6,11 +6,13 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use acw_core::explain::Rule;
 use acw_core::fits::{TailUse, moved_sizes};
 use acw_core::rebuild::{Build, part_build};
 use acw_core::spline::Spline;
 use acw_core::{ChangeSet, Error, Intent, ProjectState, Why};
 use acw_rules::fit::default_table;
+use acw_rules::worked::What;
 use serde_json::{Value, json};
 
 type P = [f64; 2];
@@ -400,6 +402,37 @@ fn the_tail_is_the_thinnest_wall_the_target_prints() {
         tail(json!({ "trailing_edge": "0.5 mm" }), None).too_thin_for(),
         None
     );
+}
+
+/// F-208: a tail that is the thinnest wall says so. One number stands for a
+/// sketch, and none for a tail that the design gives.
+#[test]
+fn the_tail_says_what_it_is_made_of() {
+    let why = |entities: Value| {
+        let state = state(entities, vec![], Some(target("pla", Some(0.42))));
+        acw_core::explain::drawn(&state, "wing", &state.params().evaluate()).unwrap()
+    };
+    let small = json!({ "chord": "10 mm", "leading_edge": ["0 mm", "50 mm"] });
+    let mut second = wing(small.clone());
+    second["id"] = json!("w2");
+    let all = why(json!([second, wing(json!({}))]));
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        (all[0].feature.as_str(), all[0].rule),
+        ("s", Rule::WingTail)
+    );
+    let [tail] = &all[0].numbers[..] else {
+        panic!("{all:?}");
+    };
+    assert_eq!(tail.name, "trailing_edge_mm");
+    let line = &tail.terms[0];
+    assert_eq!(
+        (line.what, line.times, line.value),
+        (What::LineWidth, 2.0, 0.42)
+    );
+    assert!(!line.sources.is_empty());
+    assert!(why(json!([wing(small)]))[0].numbers[0].terms.is_empty());
+    assert!(why(json!([wing(json!({ "trailing_edge": "1 mm" }))])).is_empty());
 }
 
 /// F-805: another target moves the tail nobody gave a thickness.

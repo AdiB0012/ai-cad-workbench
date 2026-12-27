@@ -833,6 +833,8 @@ RAIL_SHAPES: dict[str, dict[str, Any]] = {
     "slot": {"centre": ["45 mm", "-34 mm"], "between_centres": "42 mm", "width": "8 mm"},
     "slot_between": {"from": ["24 mm", "-34 mm"], "to": ["66 mm", "-34 mm"], "width": "8 mm"},
     "polygon": {"centre": ["45 mm", "-34 mm"], "sides": 6, "across_flats": "8 mm"},
+    "wing": {"naca": "6412", "leading_edge": ["20 mm", "-34 mm"], "chord": "50 mm"},
+    "spline": {"points": [["20 mm", "-34 mm"], ["45 mm", "-38 mm"], ["70 mm", "-34 mm"]], "closed": True},
 }
 
 
@@ -864,6 +866,14 @@ def shaped_rail(shape: str, side: str, **patch: Any) -> dict[str, Any]:
         ("polygon", {}, "r.s7", False),
         ("polygon", {"sides": "bolts"}, "r.s7", True),
         ("polygon", {"across_flats": None, "across_corners": "9 mm"}, "r.s1", True),
+        ("wing", {}, "r.upper", True),
+        ("wing", {"angle": "-8 deg", "flipped": True, "trailing_edge": "1 mm"}, "r.trailing", True),
+        ("wing", {}, "r.south", False),
+        ("wing", {}, "r", False),
+        # A curve through points is one side, named as a line is.
+        ("spline", {}, "r", True),
+        ("spline", {"closed": False, "smooth": "start", "end_angle": "0 deg"}, "r", True),
+        ("spline", {}, "r.upper", False),
     ],
 )
 def test_a_shape_names_its_sides(shape: str, patch: dict[str, Any], side: str, ok: bool) -> None:
@@ -886,10 +896,20 @@ def test_a_shape_names_its_sides(shape: str, patch: dict[str, Any], side: str, o
         ("polygon", {"across_corners": "9 mm"}),
         ("polygon", {"across_flats": None}),
         ("polygon", {"sides": 2}),
+        ("wing", {"chord": None}),
+        ("wing", {"naca": "23012"}),
+        ("wing", {"naca": 6412}),
+        ("spline", {"points": None}),
+        ("spline", {"points": [["20 mm", "-34 mm"], ["70 mm", "-34 mm"]]}),
+        # A closed curve has no ends.
+        ("spline", {"smooth": "end"}),
+        ("spline", {"start_angle": "0 deg"}),
+        ("spline", {"closed": False, "smooth": "middle"}),
     ],
 )
 def test_the_schema_refuses_a_shape_without_its_sizes(shape: str, patch: dict[str, Any]) -> None:
-    assert check(shaped_rail(shape, "r.south", **patch)).errors
+    errors = check(shaped_rail(shape, "r.south", **patch)).errors
+    assert any(e.startswith("schema: ") for e in errors), errors
 
 
 @pytest.mark.parametrize(
@@ -899,10 +919,13 @@ def test_the_schema_refuses_a_shape_without_its_sizes(shape: str, patch: dict[st
         ("slot", "north", True),
         ("slot", "east", False),
         ("polygon", "s1", True),
+        ("wing", "trailing", True),
+        ("wing", "upper", False),
     ],
 )
 def test_a_straight_side_can_be_an_axis(shape: str, side: str, ok: bool) -> None:
-    g = shaped_rail(shape, "r.s1" if shape == "polygon" else "r.south")
+    first = {"polygon": "r.s1", "wing": "r.upper"}
+    g = shaped_rail(shape, first.get(shape, "r.south"))
     feature(g, "vents")["linear"]["direction"] = {"sketch_line": f"rail_sketch.r.{side}"}
     assert (check(g).errors == []) == ok, check(g).errors
 

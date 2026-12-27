@@ -500,6 +500,75 @@
               "$ref": "#/$defs/angle_deg"
             }
           }
+        },
+        "spline": {
+          "type": "object",
+          "required": [
+            "points_mm"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "points_mm": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 100,
+              "items": {
+                "$ref": "#/$defs/point_mm"
+              }
+            },
+            "closed": {
+              "type": "boolean",
+              "description": "Back to its first point"
+            },
+            "smooth": {
+              "type": "string",
+              "enum": [
+                "start",
+                "end",
+                "both"
+              ],
+              "description": "The end that carries on the line or arc it meets, without a kink"
+            },
+            "start_angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "end_angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            }
+          }
+        },
+        "wing": {
+          "type": "object",
+          "required": [
+            "naca",
+            "leading_edge_mm",
+            "chord_mm"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "naca": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$",
+              "description": "The number of a NACA four-digit profile, such as 6412"
+            },
+            "leading_edge_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "chord_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "flipped": {
+              "type": "boolean",
+              "description": "Upside down, for downforce"
+            },
+            "trailing_edge_mm": {
+              "$ref": "#/$defs/positive_length_mm",
+              "description": "Default: the thinnest that prints"
+            }
+          }
         }
       }
     },
@@ -2694,7 +2763,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face it is from, by name or alias. An extrude `base` has `base.start` on its sketch's plane, `base.end` at its far end and `base.side[e]` for each line, arc or circle `e`. A rect or slot `e` has `base.side[e.south]`, east, north and west, its length running east, and `e.south_east` at a round corner; a polygon `e.s1`, `e.s2`, ... A pocket is an extrude: its floor is its `.end`, or `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at its point `a` and, unless it goes through, the floor `bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
+                  "description": "clearance: the face it is from, by name or alias. An extrude `base` has `base.start` on its sketch's plane, `base.end` at its far end and `base.side[e]` for each curve `e`. A rect or slot `e` has `base.side[e.south]`, east, north and west, its length running east, and `e.south_east` at a round corner; a polygon `e.s1`, `e.s2`, ...; a wing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its `.end`, or `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at its point `a` and, unless it goes through, the floor `bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
                 },
                 "size": {
                   "type": "string",
@@ -5052,7 +5121,7 @@
         "core"
       ],
       "feature_type": "sketch",
-      "summary": "A sketch on a base plane or a planar face. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
+      "summary": "A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
       "requirements": [
         "F-101",
         "F-106"
@@ -6509,7 +6578,7 @@
           },
           "path": {
             "$ref": "#/$defs/id",
-            "description": "The sketch of open, joined lines and arcs the profile moves along."
+            "description": "The sketch of open, joined lines, arcs and splines the profile moves along."
           },
           "operation": {
             "$ref": "#/$defs/operation"

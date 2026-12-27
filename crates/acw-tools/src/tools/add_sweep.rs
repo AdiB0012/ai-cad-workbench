@@ -20,7 +20,7 @@ pub struct AddSweepInput {
     pub body: Option<Id>,
     /// The sketch whose closed loops are swept.
     pub profile: Id,
-    /// The sketch of open, joined lines and arcs the profile moves along.
+    /// The sketch of open, joined lines, arcs and splines the profile moves along.
     pub path: Id,
     pub operation: Operation,
 }

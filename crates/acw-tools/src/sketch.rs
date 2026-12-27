@@ -12,13 +12,14 @@
 //! - A circle is a closed loop by itself.
 //! - A shape, such as a rectangle, is a closed loop by itself, also where
 //!   it touches another one.
-//! - Lines and arcs that meet form chains. A chain whose every point joins
+//! - Lines, arcs and smooth curves that meet form chains. A closed smooth
+//!   curve is a loop by itself. A chain whose every point joins
 //!   exactly two curves is a closed loop; any other chain is open.
 //! - A loop inside an odd number of other loops is a hole, so the area is
 //!   that of the loops at an even depth less that of the loops at an odd
 //!   depth. Point entities take no part.
-//! - Whether a loop lies inside another is decided on the true lines, arcs
-//!   and circles, not on a polygon that stands for them, so a loop however
+//! - Whether a loop lies inside another is decided on the true lines, arcs,
+//!   circles and smooth curves, not on a polygon that stands for them, so a loop however
 //!   close to another nests as the worker nests it.
 //!
 //! The area comes only when the sketch has a closed loop and its curves can
@@ -28,6 +29,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
+use acw_core::spline::Spline;
 use serde_json::Value;
 
 use crate::tools::add_sketch::SketchMeasure;
@@ -37,17 +39,23 @@ pub const JOIN_MM: f64 = 1e-6;
 
 type P = [f64; 2];
 
-/// One curve of a chain: a line, or an arc through three points.
+/// How often a smooth piece is halved to tell on which side of it a point
+/// lies. What is left is far below [`JOIN_MM`].
+const HALVES: u32 = 40;
+
+/// One curve of a chain: a line, an arc through three points, or a piece of a
+/// smooth curve by its four Bézier points.
 #[derive(Debug, Clone, Copy)]
 enum Curve {
     Line(P, P),
     Arc(P, P, P),
+    Smooth([P; 4]),
 }
 
 impl Curve {
     fn ends(&self) -> (P, P) {
         match *self {
-            Self::Line(a, b) | Self::Arc(a, _, b) => (a, b),
+            Self::Line(a, b) | Self::Arc(a, _, b) | Self::Smooth([a, _, _, b]) => (a, b),
         }
     }
 
@@ -56,29 +64,43 @@ impl Curve {
         match self {
             Self::Line(a, b) => Self::Line(b, a),
             Self::Arc(a, m, b) => Self::Arc(b, m, a),
+            Self::Smooth([a, b, c, d]) => Self::Smooth([d, c, b, a]),
         }
     }
 
     /// A point on the curve away from its ends.
     fn middle(&self) -> P {
         match *self {
-            Self::Line(a, b) => [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+            Self::Line(a, b) => halfway(a, b),
             Self::Arc(_, m, _) => m,
+            Self::Smooth(piece) => halves(piece)[0][3],
         }
     }
+}
+
+fn halfway(a: P, b: P) -> P {
+    [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
+}
+
+/// The two halves of a smooth piece (de Casteljau).
+fn halves([a, b, c, d]: [P; 4]) -> [[P; 4]; 2] {
+    let (ab, bc, cd) = (halfway(a, b), halfway(b, c), halfway(c, d));
+    let (abc, bcd) = (halfway(ab, bc), halfway(bc, cd));
+    let middle = halfway(abc, bcd);
+    [[a, ab, abc, middle], [middle, bcd, cd, d]]
 }
 
 /// A closed loop: its signed area, counter-clockwise positive, and what
 /// it is made of, for the test of what lies inside it.
 #[derive(Debug, Clone)]
 struct Loop {
-    /// The circle or the shape it is; None for lines and arcs.
+    /// The circle or the shape it is; None for lines, arcs and smooth curves.
     shape: Option<String>,
     area: f64,
     boundary: Boundary,
     /// A point of the loop, for the test against the other loops: the middle
-    /// of a circle or a shape, so that it lies off a loop it touches, or else
-    /// a point on the loop.
+    /// of a circle or a shape without a smooth side, so that it lies off a
+    /// loop it touches, or else a point on the loop.
     at: P,
 }
 
@@ -89,18 +111,19 @@ enum Boundary {
         centre: P,
         r: f64,
     },
-    /// Lines and arcs in order, each run the way the loop goes.
+    /// Lines, arcs and smooth pieces in order, each run the way the loop goes.
     Curves(Vec<Curve>),
 }
 
 impl Boundary {
-    /// Whether `drawn` is a piece of this loop of lines and arcs.
+    /// Whether `drawn` is a piece of this loop of curves.
     fn has(&self, drawn: &Drawn) -> bool {
         match (self, drawn) {
             // Two of them never meet away from their ends.
-            (Self::Curves(all), Drawn::Curve(curve)) => {
-                all.iter().any(|one| one.middle() == curve.middle())
-            }
+            (Self::Curves(all), Drawn::Curves(curves)) => curves.first().is_some_and(|curve| {
+                let same = [curve.middle(), curve.reversed().middle()];
+                all.iter().any(|one| same.contains(&one.middle()))
+            }),
             _ => false,
         }
     }
@@ -118,9 +141,10 @@ impl Boundary {
     }
 }
 
-/// What an entity draws: a curve, or a loop by itself with its diameter.
+/// What an entity draws: a curve, a smooth one in its pieces, or a loop by
+/// itself with its diameter.
 enum Drawn {
-    Curve(Curve),
+    Curves(Vec<Curve>),
     Circle(P, f64),
 }
 
@@ -131,11 +155,15 @@ impl Drawn {
         let at = |shape: &Value, field: &str| point(shape.get(field));
         if let Some(line) = entity.get("line") {
             let ends = at(line, "from_mm").zip(at(line, "to_mm"));
-            Some(ends.map(|(a, b)| Self::Curve(Curve::Line(a, b))))
+            Some(ends.map(|(a, b)| Self::Curves(vec![Curve::Line(a, b)])))
         } else if let Some(arc) = entity.get("arc") {
             let ends = at(arc, "from_mm").zip(at(arc, "to_mm"));
             let drawn = ends.zip(at(arc, "through_mm"));
-            Some(drawn.map(|((a, b), m)| Self::Curve(Curve::Arc(a, m, b))))
+            Some(drawn.map(|((a, b), m)| Self::Curves(vec![Curve::Arc(a, m, b)])))
+        } else if let Some(spline) = entity.get("spline") {
+            let pieces = Spline::from_request(spline).map(|curve| curve.pieces());
+            let curves = |pieces: Vec<[P; 4]>| pieces.into_iter().map(Curve::Smooth).collect();
+            Some(pieces.map(|pieces| Self::Curves(curves(pieces))))
         } else {
             let circle = entity.get("circle")?;
             let d = circle.get("d_mm").and_then(Value::as_f64);
@@ -167,9 +195,9 @@ impl Loops {
         for entity in entities(feature) {
             let id = id_of(entity);
             match Drawn::of(entity) {
-                Some(Some(Drawn::Curve(curve))) => {
+                Some(Some(Drawn::Curves(drawn))) => {
                     let shape = Some(shape_of(id)).filter(|shape| shapes.contains(shape));
-                    curves.entry(shape).or_default().push(curve);
+                    curves.entry(shape).or_default().extend(drawn);
                 }
                 Some(Some(Drawn::Circle(c, d))) => {
                     closed.push(Some(circle_loop(id, c, d / 2.0)));
@@ -214,16 +242,21 @@ pub(crate) fn shape_of(id: &str) -> &str {
     id.split_once('.').map_or(id, |(shape, _)| shape)
 }
 
-/// The shapes of a resolved sketch whose sides the core drew. The round side
-/// of a circle with a roof has no name of its own.
+/// The shapes of a resolved sketch whose sides the core drew, and its closed
+/// smooth curves: each is a loop by itself. The round side of a circle with a
+/// roof has no name of its own.
 fn shapes(feature: &Value) -> BTreeSet<&str> {
-    let sides = entities(feature).iter().map(id_of);
-    sides.filter(|id| id.contains('.')).map(shape_of).collect()
+    let alone = |e: &&Value| {
+        let round = e.get("spline").and_then(|s| s.get("closed"));
+        id_of(e).contains('.') || round.and_then(Value::as_bool) == Some(true)
+    };
+    let sides = entities(feature).iter().filter(alone);
+    sides.map(|e| shape_of(id_of(e))).collect()
 }
 
 /// The measurements of a resolved sketch feature, as the rebuild request
-/// holds it: `entities` with `line`, `arc`, `circle` or `point` and their
-/// numbers under `<name>_mm`.
+/// holds it: `entities` with `line`, `arc`, `circle`, `spline` or `point`
+/// and their numbers under `<name>_mm`.
 pub fn measure(feature: &Value) -> SketchMeasure {
     let loops = Loops::of(feature);
     let (closed_loops, open_chains) = (loops.closed.len() as u32, loops.open_chains);
@@ -423,13 +456,18 @@ fn in_circle(a: P, m: P, b: P, p: P) -> bool {
 /// A line turns by the angle its ends make at `p`. An arc turns by the
 /// angle of its chord, plus a full turn when `p` lies in the segment
 /// between the arc and its chord, since the arc then runs around `p`. One
-/// cross product decides both, so a point on the chord gets one answer.
+/// cross product decides both, so a point on the chord gets one answer. A
+/// smooth piece turns by the angle of its chord when `p` lies outside its
+/// four points, which hold all of it, and else as its two halves do.
 fn turn_about(curve: Curve, p: P) -> f64 {
     let (a, b) = curve.ends();
     let (pa, pb) = (sub(a, p), sub(b, p));
     // Positive when `p` lies left of the chord from `a` to `b`.
     let side = cross(pa, pb);
     let chord = side.atan2(dot(pa, pb));
+    if let Curve::Smooth(piece) = curve {
+        return turn_smooth(piece, p, HALVES);
+    }
     let Curve::Arc(a, m, b) = curve else {
         return chord;
     };
@@ -450,9 +488,30 @@ fn turn_about(curve: Curve, p: P) -> f64 {
     }
 }
 
+/// The angle a smooth piece turns about `p`, looked at in halves until each
+/// lies on one side of `p`, or `left` times.
+fn turn_smooth(piece: [P; 4], p: P, left: u32) -> f64 {
+    let around = piece.map(|q| sub(q, p));
+    let [a, _, _, b] = around;
+    // Whether all four points lie on one side of a line through `p`: then the
+    // piece cannot run round it.
+    let one_side = around.iter().any(|&way| {
+        let sides = around.map(|q| (cross(way, q), dot(way, q)));
+        let ahead = sides
+            .iter()
+            .all(|(side, along)| *side != 0.0 || *along > 0.0);
+        ahead && (sides.iter().all(|s| s.0 >= 0.0) || sides.iter().all(|s| s.0 <= 0.0))
+    });
+    if one_side || left == 0 {
+        return cross(a, b).atan2(dot(a, b));
+    }
+    let halves = halves(piece).map(|half| turn_smooth(half, p, left - 1));
+    halves.iter().sum()
+}
+
 /// A loop from its curves in order: its signed area by Green's theorem
-/// (each line's chord term, and each arc's chord term plus the circular
-/// segment between the arc and its chord). None when an arc's three
+/// (each line's chord term, each arc's chord term plus the circular segment
+/// between the arc and its chord, and each smooth piece's own integral). None when an arc's three
 /// points lie on one line.
 fn closed_loop(shape: Option<&str>, curves: &[Curve]) -> Option<Loop> {
     let mut area = 0.0;
@@ -465,18 +524,24 @@ fn closed_loop(shape: Option<&str>, curves: &[Curve]) -> Option<Loop> {
             // counter-clockwise loop, so its segment adds to the area.
             area += r * r / 2.0 * turn_less_sine(theta);
         }
+        if let Curve::Smooth([a, b, c, d]) = *curve {
+            // The integral of the cubic between the piece and its chord.
+            let [b, c, d] = [b, c, d].map(|p| sub(p, a));
+            area += 3.0 / 20.0 * (cross(b, c) + cross(b, d) + 2.0 * cross(c, d));
+        }
     }
     let first = curves.first()?.middle();
     let at = match shape {
-        // Every shape is convex, so the mean of its corners lies inside it.
-        Some(_) => {
+        // A shape without a smooth side is convex, so the mean of its corners
+        // lies inside it.
+        Some(_) if !curves.iter().any(|c| matches!(c, Curve::Smooth(_))) => {
             let sum = curves.iter().fold([0.0, 0.0], |[x, y], curve| {
                 let ([a, b], _) = curve.ends();
                 [x + a, y + b]
             });
             sum.map(|c| c / curves.len() as f64)
         }
-        None => first,
+        _ => first,
     };
     Some(Loop {
         shape: shape.map(str::to_string),
@@ -656,6 +721,86 @@ mod tests {
         mixed.extend(shape("a", 0.0, 0.0, 10.0, 10.0));
         let m = sketch(mixed);
         assert_eq!((m.closed_loops, m.open_chains), (2, 0));
+    }
+
+    fn spline(id: &str, curve: &Spline) -> Value {
+        json!({ "id": id, "spline": curve.to_request() })
+    }
+
+    /// F-101: a smooth curve is measured on the curve itself.
+    #[test]
+    fn a_closed_smooth_curve_is_a_loop_by_itself() {
+        let round = |r: f64, count: u32| {
+            let points = (0..count).map(|i| {
+                let (sin, cos) = (2.0 * PI * f64::from(i) / f64::from(count)).sin_cos();
+                [r * cos, r * sin]
+            });
+            Spline::closed(&points.collect::<Vec<_>>())
+        };
+        let m = sketch(vec![spline("c", &round(10.0, 60))]);
+        assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+        assert!((m.area_mm2.unwrap() - PI * 100.0).abs() < 1e-3, "{m:?}");
+        // A hole whose points all but lie on it, and an island beside it. The
+        // straight lines between the 60 points would cut the hole's edge.
+        let entities = vec![
+            circle("hole", [0.0, 0.0], 19.99),
+            spline("c", &round(10.0, 60)),
+            circle("beside", [10.02, 0.0], 0.02),
+        ];
+        let feature = json!({ "id": "s", "type": "sketch", "entities": entities });
+        for (id, around) in [("c", 0), ("hole", 1), ("beside", 0)] {
+            assert_eq!(loops_around(&feature, id), Some(around), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_smooth_curve_closes_with_the_lines_it_meets() {
+        // The parabola y = x² / 10 from -10 to 10, under a line 10 high.
+        let points: Vec<P> = [-10.0, 0.0, 10.0].map(|x| [x, x * x / 10.0]).into();
+        let curve = Spline::open(&points, [None, None]);
+        for ends in [([10.0, 10.0], [-10.0, 10.0]), ([-10.0, 10.0], [10.0, 10.0])] {
+            let bowl = vec![line("lid", ends.0, ends.1), spline("c", &curve)];
+            let m = sketch(bowl.clone());
+            assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+            assert!(close(m.area_mm2.unwrap(), 2.0 / 3.0 * 200.0), "{m:?}");
+            let feature = |at: P| {
+                let mut entities = bowl.clone();
+                entities.push(circle("hole", at, 0.2));
+                json!({ "id": "s", "type": "sketch", "entities": entities })
+            };
+            // Just over the curve, and just under it.
+            assert_eq!(is_hole(&feature([5.0, 2.7]), "hole"), Some(true));
+            assert_eq!(is_hole(&feature([5.0, 2.3]), "hole"), Some(false));
+            assert_eq!(is_hole(&feature([5.0, 2.7]), "c"), Some(false));
+        }
+        let m = sketch(vec![spline("c", &curve)]);
+        assert_eq!((m.closed_loops, m.open_chains), (0, 1));
+    }
+
+    #[test]
+    fn a_wing_takes_a_hole_for_its_spar() {
+        let profile = acw_rules::airfoil::Naca4::of("9312").unwrap();
+        let place = acw_core::shape::Place::new([0.0, 0.0], 0.0);
+        let sides = acw_core::shape::wing(place, profile, 100.0, 1.0, false);
+        let mut entities: Vec<Value> = sides
+            .iter()
+            .map(|side| match &side.curve {
+                acw_core::shape::Curve::Spline(curve) => spline(&format!("w.{}", side.name), curve),
+                acw_core::shape::Curve::Line { from, to } => {
+                    line(&format!("w.{}", side.name), *from, *to)
+                }
+                arc => panic!("a wing has no {arc:?}"),
+            })
+            .collect();
+        // Over the chord by the bow of the middle line, 9 % of the chord.
+        entities.push(circle("spar", [30.0, 9.0], 4.0));
+        entities.push(circle("under", [60.0, -5.0], 4.0));
+        let m = sketch(entities.clone());
+        assert_eq!((m.closed_loops, m.open_chains), (3, 0));
+        let feature = json!({ "id": "s", "type": "sketch", "entities": entities });
+        for (id, hole) in [("spar", true), ("under", false), ("w.upper", false)] {
+            assert_eq!(is_hole(&feature, id), Some(hole), "{id}");
+        }
     }
 
     #[test]

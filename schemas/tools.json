@@ -1487,6 +1487,78 @@
             "width_mm"
           ],
           "type": "object"
+        },
+        "spline": {
+          "additionalProperties": false,
+          "description": "A smooth curve through points, in order.",
+          "properties": {
+            "closed": {
+              "description": "Back to its first point.",
+              "type": "boolean"
+            },
+            "end_angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "points_mm": {
+              "items": {
+                "$ref": "#/$defs/point_mm"
+              },
+              "maxItems": 100,
+              "minItems": 2,
+              "type": "array"
+            },
+            "smooth": {
+              "description": "The end that carries on the line or arc it meets, without a kink.",
+              "enum": [
+                "start",
+                "end",
+                "both",
+                null
+              ],
+              "type": "string"
+            },
+            "start_angle_deg": {
+              "$ref": "#/$defs/angle_deg",
+              "description": "The way it runs there."
+            }
+          },
+          "required": [
+            "points_mm"
+          ],
+          "type": "object"
+        },
+        "wing": {
+          "additionalProperties": false,
+          "description": "A wing's profile by its NACA number, such as 6412. Its sides are upper,\nlower and trailing.",
+          "properties": {
+            "angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "chord_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "flipped": {
+              "description": "Upside down, for downforce.",
+              "type": "boolean"
+            },
+            "leading_edge_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "naca": {
+              "pattern": "^[0-9]{4}$",
+              "type": "string"
+            },
+            "trailing_edge_mm": {
+              "$ref": "#/$defs/positive_length_mm",
+              "description": "Default: the thinnest that prints."
+            }
+          },
+          "required": [
+            "naca",
+            "leading_edge_mm",
+            "chord_mm"
+          ],
+          "type": "object"
         }
       },
       "required": [
@@ -5696,7 +5768,7 @@
         "F-106"
       ],
       "risk": "safe",
-      "summary": "A sketch on a base plane or a planar face. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
+      "summary": "A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
       "version": 1
     },
     {
@@ -6456,7 +6528,7 @@
           },
           "path": {
             "$ref": "#/$defs/id",
-            "description": "The sketch of open, joined lines and arcs the profile moves along."
+            "description": "The sketch of open, joined lines, arcs and splines the profile moves along."
           },
           "profile": {
             "$ref": "#/$defs/id",
@@ -14291,7 +14363,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each line, arc or circle `e`. A rect or\nslot `e` has `base.side[e.south]`, east, north and west, its length\nrunning east, and `e.south_east` at a round corner; a polygon `e.s1`,\n`e.s2`, ... A pocket is an extrude: its floor is its `.end`, or\n`.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at\nits point `a` and, unless it goes through, the floor `bolt[a].floor`,\na bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
+                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each curve `e`. A rect or slot `e` has\n`base.side[e.south]`, east, north and west, its length running east,\nand `e.south_east` at a round corner; a polygon `e.s1`, `e.s2`, ...;\na wing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its\n`.end`, or `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at\nits point `a` and, unless it goes through, the floor `bolt[a].floor`,\na bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
                 },
                 "size": {
                   "description": "hole: as in add_hole, such as M3 or 608.",

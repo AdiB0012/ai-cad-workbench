@@ -102,11 +102,11 @@ pub struct Assertion {
     pub point: Option<Id>,
     /// clearance: the face it is from, by name or alias. An extrude
     /// `base` has `base.start` on its sketch's plane, `base.end` at its far
-    /// end and `base.side[e]` for each line, arc or circle `e`. A rect or
-    /// slot `e` has `base.side[e.south]`, east, north and west, its length
-    /// running east, and `e.south_east` at a round corner; a polygon `e.s1`,
-    /// `e.s2`, ... A pocket is an extrude: its floor is its `.end`, or
-    /// `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at
+    /// end and `base.side[e]` for each curve `e`. A rect or slot `e` has
+    /// `base.side[e.south]`, east, north and west, its length running east,
+    /// and `e.south_east` at a round corner; a polygon `e.s1`, `e.s2`, ...;
+    /// a wing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its
+    /// `.end`, or `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at
     /// its point `a` and, unless it goes through, the floor `bolt[a].floor`,
     /// a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]

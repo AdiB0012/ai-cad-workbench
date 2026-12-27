@@ -291,7 +291,7 @@ fn set_parameter(
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name. A test holds the list against
 /// the add tools' schemas, so a new field cannot be missed.
-pub const QUANTITY_FIELDS: [&str; 37] = [
+pub const QUANTITY_FIELDS: [&str; 43] = [
     "across_corners",
     "across_flat",
     "across_flats",
@@ -301,6 +301,7 @@ pub const QUANTITY_FIELDS: [&str; 37] = [
     "backlash",
     "between_centres",
     "centre",
+    "chord",
     "corner_radius",
     "count",
     "d",
@@ -309,22 +310,27 @@ pub const QUANTITY_FIELDS: [&str; 37] = [
     "diametral_pitch",
     "distance",
     "distance2",
+    "end_angle",
     "from",
     "height",
+    "leading_edge",
     "length",
     "offset",
     "module",
     "per_side",
+    "points",
     "pressure_angle",
     "radius",
     "sides",
     "spacing",
+    "start_angle",
     "teeth",
     "thickness",
     "through",
     "tip",
     "to",
     "toward",
+    "trailing_edge",
     "turn",
     "undercut",
     "wall",
@@ -431,6 +437,11 @@ pub(crate) fn rewrite_quantities(value: &mut Value, f: &mut impl FnMut(&str) -> 
                     Value::String(_) if quantity => write(item, f),
                     Value::Array(items) if quantity && items.iter().all(Value::is_string) => {
                         items.iter_mut().for_each(|v| write(v, f));
+                    }
+                    // The points of a spline.
+                    Value::Array(points) if quantity && points.iter().all(Value::is_array) => {
+                        let points = points.iter_mut().filter_map(Value::as_array_mut);
+                        points.flatten().for_each(|v| write(v, f));
                     }
                     other => rewrite_quantities(other, f),
                 }

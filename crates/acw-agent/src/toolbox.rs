@@ -68,16 +68,18 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
 });
 
 /// The tools that only read and that a build seldom asks: why a number is
-/// what it is (F-208), and the ready-made parts and the filament that suits a
-/// part, which its plan has picked already (ACW-150, F-502). A build in a
-/// small window reaches them through [`USE_TOOL`]. In Clarify and Plan, a
+/// what it is (F-208), and the ready-made parts, the filament that suits a
+/// part and the joint between two pieces, which its plan has picked already
+/// (ACW-150, F-502, F-507). A build in a small window reaches them through
+/// [`USE_TOOL`], or has them when its plan names them. In Clarify and Plan, a
 /// small window does without the first three, and one too small for a build
 /// without the filament too.
-pub(crate) const SELDOM: [&str; 4] = [
+pub(crate) const SELDOM: [&str; 5] = [
     "explain_value",
     "get_fit",
     "find_ready_parts",
     SUGGEST_MATERIAL,
+    "suggest_joints",
 ];
 
 /// The tools every build has besides those that read: they repair what is
@@ -211,6 +213,8 @@ fn without_the_pickers_own(schema: &mut Value) {
 ///   no other field is allowed, a number's storage format, that a text or a
 ///   list is not empty, the pattern of a word its description shows, and a
 ///   limit so high ([`FAR`]) that a call seldom gets there.
+/// - A list with a fixed number of items, such as a point's, says that number
+///   once, and a size does not say that it is above zero.
 /// - A choice between ways to give a thing names the fields each way takes,
 ///   not those it rules out.
 /// - A description is one line, without the documents it points to
@@ -219,9 +223,12 @@ fn shortened(schema: Value) -> Value {
     let Value::Object(map) = schema else {
         return schema;
     };
+    let fixed = map.get("minItems").cloned();
     let mut out = Map::new();
     for (key, value) in map {
         let value = match (key.as_str(), value) {
+            ("maxItems", most) if fixed.as_ref() == Some(&most) => continue,
+            ("exclusiveMinimum", none) if none.as_f64() == Some(0.0) => continue,
             ("properties", Value::Object(fields))
                 if !fields.is_empty() && fields.values().all(|field| *field == false) =>
             {
@@ -648,10 +655,7 @@ mod tests {
         assert_eq!(sketch["properties"]["intent"], json!({ "type": "string" }));
         let entity = &sketch["properties"]["entities"]["items"]["properties"];
         let rect = &entity["rect"]["properties"];
-        assert_eq!(
-            rect["width_mm"],
-            json!({ "type": ["number", "object"], "exclusiveMinimum": 0 })
-        );
+        assert_eq!(rect["width_mm"], json!({ "type": ["number", "object"] }));
         // A field's own words and limits stay.
         assert_eq!(
             rect["length_mm"]["description"],
@@ -733,6 +737,8 @@ mod tests {
                 "\"double\"",
                 "\"pattern\"",
                 "\"minItems\":1,",
+                "\"maxItems\":2,\"minItems\":2",
+                "\"exclusiveMinimum\":0",
             ] {
                 assert!(
                     !text.contains(dropped),
