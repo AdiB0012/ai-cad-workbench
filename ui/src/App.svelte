@@ -32,6 +32,7 @@
   import StartPage from './components/StartPage.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TargetPicker from './components/TargetPicker.svelte';
+  import TestPiece from './components/TestPiece.svelte';
   import ToolForm from './components/ToolForm.svelte';
   import Viewport from './components/Viewport.svelte';
   import { Actions } from './lib/actions';
@@ -59,6 +60,7 @@
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
+  import { registerTestPieceActions } from './lib/test-piece';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
 
@@ -106,6 +108,9 @@
 
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // And the test pieces of holes and joints (F-513).
+  $effect.pre(() => registerTestPieceActions(actions, coreState, view));
 
   // And what each build plate can do, with the rows of its list (F-511).
   $effect.pre(() => registerPlateRows(actions, coreState, view));
@@ -251,7 +256,8 @@
       view.reviewing = false;
       view.reviewed = null;
       menu.joint = null;
-      if (view.dialog === 'joint') view.closeDialog();
+      view.tryFirst = null;
+      if (view.dialog === 'joint' || view.dialog === 'testPiece') view.closeDialog();
     });
   });
   $effect.pre(() => {
@@ -502,6 +508,8 @@
     <ToolForm form={menu.form} />
   {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}
     <JointPicker a={menu.joint.a} b={menu.joint.b} />
+  {:else if view.dialog === 'testPiece' && view.tryFirst}
+    <TestPiece {...view.tryFirst} />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

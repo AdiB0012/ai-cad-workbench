@@ -106,6 +106,7 @@ export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterVi
     version: mockPartVersion(part, parameters, sizes),
     at,
     result: 'ok',
+    test_piece: null,
     pieces: null,
     note: null,
     target: made.name,
@@ -158,7 +159,9 @@ export function mockLifecycle(
   const version = mockVersion(part, parameters, sizes);
   // F-903: only a print that came out counts, and only of this version.
   const short = mockPartVersion(part, parameters, sizes);
-  const came = part.prints.filter((p) => p.result === 'ok');
+  // F-513: a test piece is no print of the part.
+  const whole = part.prints.filter((p) => p.test_piece === null);
+  const came = whole.filter((p) => p.result === 'ok');
   const printed = came.some((p) => p.version === short);
   // F-904: the user said of such a print that everything fits.
   const confirmed = came.some((p) => p.version === short && p.confirmed);
@@ -196,7 +199,7 @@ export function mockLifecycle(
     checks: results,
     holds,
     required,
-    prints: part.prints.filter((p) => p.version === short),
+    prints: whole.filter((p) => p.version === short),
   });
   return { status, failures, warnings, accepted: accepted.length, failed, outdated: !printed && came.length > 0, next };
 }

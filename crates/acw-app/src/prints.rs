@@ -29,9 +29,9 @@ pub struct PrintView {
     /// When the user recorded it, in UTC as the core stamped it.
     pub at: String,
     pub result: PrintResult,
-    /// It is a print of a small block round one hole or joint, and not of
-    /// the part (F-513).
-    pub test_piece: bool,
+    /// The holes, seats and joints of the part that were on the test piece
+    /// it was (F-513). `None` for a print of the part.
+    pub test_piece: Option<Vec<String>>,
     /// How many pieces of the part it was, where the user said so (F-511).
     pub pieces: Option<u32>,
     pub note: Option<String>,
@@ -142,7 +142,9 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
                 version: record.version.chars().take(VERSION_DIGITS).collect(),
                 at: record.at.clone(),
                 result: record.result,
-                test_piece: record.test_piece,
+                test_piece: record
+                    .test_piece
+                    .then(|| record.drawn_mm.keys().cloned().collect()),
                 pieces: record.pieces,
                 note: record.note.clone(),
                 target: record.target.clone(),
@@ -169,7 +171,7 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
 fn ask(views: &mut [PrintView]) {
     let asked = views
         .iter_mut()
-        .filter(|v| !v.test_piece && !v.other_target && (v.whole || !v.fits.is_empty()))
+        .filter(|v| v.test_piece.is_none() && !v.other_target && (v.whole || !v.fits.is_empty()))
         .max_by_key(|v| (!v.outdated, v.id));
     if let Some(view) = asked {
         view.asks = true;
@@ -177,7 +179,7 @@ fn ask(views: &mut [PrintView]) {
     // A test piece shows one hole or joint, and another one shows another.
     let mut tried: Vec<String> = Vec::new();
     for view in views.iter_mut().rev() {
-        if !view.test_piece || view.other_target {
+        if view.test_piece.is_none() || view.other_target {
             continue;
         }
         view.asks = view.fits.iter().any(|fit| !tried.contains(&fit.feature));
@@ -403,7 +405,7 @@ mod tests {
         let view = of_part(&state, "plate", &state.params().evaluate()).prints[0].clone();
         let shows = |id: u64, test_piece: bool, features: &[&str]| PrintView {
             id,
-            test_piece,
+            test_piece: test_piece.then(Vec::new),
             other_target: false,
             fits: features
                 .iter()

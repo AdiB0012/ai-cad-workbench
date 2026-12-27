@@ -356,6 +356,8 @@ export interface PrintView {
   /** When the user recorded it, in UTC as the core stamped it. */
   at: string;
   result: 'ok' | 'failed';
+  /** The holes, seats and joints that were on the test piece it was (F-513); `null` for a print of the part. */
+  test_piece: string[] | null;
   /** How many pieces of the part it was, where the user said so (F-511). */
   pieces: number | null;
   note: string | null;
@@ -363,11 +365,11 @@ export interface PrintView {
   target: string;
   /** What it was printed with, or `null` when the record's values do not read as a target. */
   printed_with: TargetView | null;
-  /** The part has changed since: its version now is another one (AD-14). */
+  /** The part has changed since: its version now is another one (AD-14). A test piece is outdated once nothing it shows is drawn at that size any more. */
   outdated: boolean;
   /** The edit that made it so, by its name in the history (F-905); `null` while it is not outdated, or where no edit is known. */
   outdated_by: string | null;
-  /** The print the user is asked to report on (F-904): one of the part's version now before a newer one of another. At most one print of a part. */
+  /** The print the user is asked to report on (F-904): one of the part's version now before a newer one of another. At most one print of the part, and the newest test piece of each hole or joint. */
   asks: boolean;
   /** Made on another printer or in another material than the part is made for now, so its fits are not the part's. */
   other_target: boolean;
@@ -379,6 +381,45 @@ export interface PrintView {
   whole: boolean;
   /** The part is Fit confirmed by this print (F-900). */
   confirmed: boolean;
+}
+
+/** A hole, a seat or one side of a joint. */
+export interface SideId {
+  part: string;
+  feature: string;
+}
+
+/** What a test piece is asked for (F-513). */
+export interface TestPieceChoice extends SideId {
+  /** Which hole or place of the feature; its first one without it. */
+  point?: string | null;
+  /** The other side of the joint, for one that could go into several; the likeliest without it. */
+  with?: SideId | null;
+}
+
+/** A small block round a hole or a joint, to print before the part (F-513). Everything but `error` is empty where there is none. */
+export interface TestPieceView {
+  /** What goes onto the plate: the blocks, and the loose pin or key that goes with them. */
+  blocks: {
+    part: string;
+    /** What it is cut round; `null` for a pin or a key, which prints whole. */
+    feature: string | null;
+    size_mm: [number, number, number];
+    /** The block as it lies on the plate: a PNG file in base64 with nothing behind it. `null` when it cannot be drawn. */
+    png: string | null;
+  }[];
+  /** What a print of it is reported on. `kind` is a hole's kind, such as `bearing_seat`, or a joint's feature type, such as `pin`. */
+  tries: (SideId & { kind: string; size: string | null; drawn_mm: number })[];
+  /** Every feature that could be the other side of the joint, the likeliest first. */
+  others: SideId[];
+  /** The other side, where it is made for another printer or material and so prints on a plate of its own. */
+  left_out: SideId | null;
+  /** Printer, nozzle, material and plate. */
+  made_for: string | null;
+  /** A block hangs over, so it prints with supports. */
+  supports: boolean;
+  /** Why there is none. */
+  error: ToolError | null;
 }
 
 /** How a hole, a seat or a joint of a print fits (F-904). */
@@ -453,6 +494,7 @@ export type HistoryWhat =
   | { kind: 'change' }
   | { kind: 'print'; result: 'ok' | 'failed'; note: string | null; version: string; pieces: number | null }
   | { kind: 'plate'; plate: number; prints: PlatePrint[]; note: string | null }
+  | { kind: 'test_piece'; note: string | null }
   | {
       kind: 'export';
       tool: string;
@@ -1599,6 +1641,16 @@ export interface SlicingView {
   parts: PartSlicing[];
   /** The build plates that are sliced (F-511). One that cannot be printed as it is is not among them. */
   plates: PlateSlicing[];
+  /** The test piece whose form is open (F-513); `null` without one, or without a slicer. */
+  test_piece: TestPieceSlicing | null;
+}
+
+/** What a slicer says of a test piece, as {@link PartSlicing} of a part. */
+export interface TestPieceSlicing {
+  /** It is sliced with support, since a block hangs over. */
+  supports: boolean;
+  sliced: SlicedPart | null;
+  not_sliced: NotSliced | null;
 }
 
 /** What a slicer says of a build plate, as {@link PartSlicing} of a part. */
@@ -3284,6 +3336,8 @@ export interface Commands {
   looks_set: { args: { on: boolean }; result: Applied };
   /** Keeps which sections of the project tree are folded away, in the app's settings. */
   panel_set: { args: { closed: TreeSection[]; sizes: Partial<Record<PanelId, number>> }; result: Applied };
+  /** The test piece of a hole or a joint (F-513). The slicer works its print time out until another choice, or `null` once its form closes. */
+  test_piece: { args: { choice: TestPieceChoice | null }; result: { revision: number; piece: TestPieceView | null } };
   /** The pictures of the build that waits for the user's Accept or Reject (`no_review`, F-205, F-206). */
   build_pictures: { args: NoArgs; result: BuildPictures };
   /** Sets the price of an adapter's model, or goes back to the built-in one with `null` (F-305). */
