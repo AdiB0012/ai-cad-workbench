@@ -78,6 +78,11 @@ value = "2 * ({round} + {slide} + {screw.head} + 4 mm)"
 why = { en = "Room for a slot, a screw head and a rib on each side of the motor", de = "Platz für ein Langloch, einen Schraubenkopf und eine Rippe auf jeder Seite des Motors" }
 
 [[sizes]]
+id = "slot_w"
+value = "{screw.d} + 2 * {fit.loose}"
+why = { en = "How wide the slots are, for the foot's screws in the loose fit of the fit table", de = "Wie breit die Langlöcher sind, für die Schrauben des Fußes in der Spielpassung der Passungstabelle" }
+
+[[sizes]]
 id = "rib_h"
 value = "{axis_h} * 0.7"
 why = { en = "How far the ribs go up the wall", de = "Wie weit die Rippen an der Wand hinaufgehen" }
@@ -204,10 +209,10 @@ id = "slot_outline"
 intent = { en = "Two slots on each side of the motor", de = "Zwei Langlöcher auf jeder Seite des Motors" }
 on = { face = "foot.end" }
 entities = [
-  { id = "front_left", slot = { centre_mm = ["=-({round} + {screw.head} / 2 + {slide} / 2)", "=-({screw.head} / 2 + 2 mm)"], between_centres_mm = "={slide}", width_mm = "={screw.d} + 2 * {fit.loose}" } },
-  { id = "front_right", slot = { centre_mm = ["={round} + {screw.head} / 2 + {slide} / 2", "=-({screw.head} / 2 + 2 mm)"], between_centres_mm = "={slide}", width_mm = "={screw.d} + 2 * {fit.loose}" } },
-  { id = "back_left", slot = { centre_mm = ["=-({round} + {screw.head} / 2 + {slide} / 2)", "=-({foot} - {screw.head} / 2 - 1.5 mm)"], between_centres_mm = "={slide}", width_mm = "={screw.d} + 2 * {fit.loose}" } },
-  { id = "back_right", slot = { centre_mm = ["={round} + {screw.head} / 2 + {slide} / 2", "=-({foot} - {screw.head} / 2 - 1.5 mm)"], between_centres_mm = "={slide}", width_mm = "={screw.d} + 2 * {fit.loose}" } },
+  { id = "front_left", slot = { centre_mm = ["=-({round} + {screw.head} / 2 + {slide} / 2)", "=-({screw.head} / 2 + 2 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
+  { id = "front_right", slot = { centre_mm = ["={round} + {screw.head} / 2 + {slide} / 2", "=-({screw.head} / 2 + 2 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
+  { id = "back_left", slot = { centre_mm = ["=-({round} + {screw.head} / 2 + {slide} / 2)", "=-({foot} - {screw.head} / 2 - 1.5 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
+  { id = "back_right", slot = { centre_mm = ["={round} + {screw.head} / 2 + {slide} / 2", "=-({foot} - {screw.head} / 2 - 1.5 mm)"], between_centres_mm = "={slide}", width_mm = "={slot_w}" } },
 ]
 
 [[steps]]

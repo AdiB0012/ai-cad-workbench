@@ -157,6 +157,35 @@ def test_a_pair_at_its_distance_runs_free_with_the_backlash_between_the_teeth() 
     assert free["kind"] == "gap"
     # The play is shared by both sides of a tooth, square to the flank.
     assert free["gap_mm"] == pytest.approx(0.1 * math.cos(math.radians(20.0)), abs=0.01)
+    # The core knows a pair in mesh by the teeth on both sides, whichever of
+    # the two is wider, and whether they are printed or bought.
+    assert (free["a_faces"], free["b_faces"]) == (["s.teeth"], ["p.teeth"])
+    metal = [gear("motor_mount", "pinion", id="p", turn_deg=9.0, width_mm=9.0, offset_mm=-1.0,
+                  bought=True, bore={"diameter_mm": 3.17})]
+    del metal[0]["body"], metal[0]["operation"]
+    (free,) = pair(spur, metal, at(apart), clearance_mm=0.5)["found"]
+    assert (free["a_faces"], free["b_faces"]) == (["s.teeth"], ["p.teeth"])
     # Pushed together by the play and a little more, they run into each other.
     (tight,) = pair(spur, pinion, at(nominal - 0.1), clearance_mm=0.5)["found"]
     assert tight["kind"] == "overlap"
+
+
+def test_two_gears_on_one_shaft_look_at_each_other_with_their_ends() -> None:
+    spur, pinion = [gear(id="s")], [gear("motor_mount", "pinion", id="p", offset_mm=6.3)]
+    (over,) = pair(spur, pinion, at(0.0), clearance_mm=0.5)["found"]
+    assert over["gap_mm"] == pytest.approx(0.3)
+    assert (over["a_faces"], over["b_faces"]) == (["s.end"], ["p.start"])
+
+
+def test_a_guard_round_a_bought_gear_is_too_near_and_does_not_hold_it() -> None:
+    """A gear's bore is no nut's: walls all round its teeth are no hole that
+    it sits in."""
+    f = gear("motor_mount", "pinion", id="p", bought=True, bore={"diameter_mm": 3.17})
+    del f["body"], f["operation"]
+    inside = f["tip_d_mm"] + 0.6
+    guard = [sketch("s", [{"id": n, "circle": {"centre_mm": [0, 0], "d_mm": d}}
+                          for n, d in (("wall", inside + 4.0), ("room", inside))]),
+             extrude("guard", "s", 8.0)]
+    (near,) = pair(guard, [f], at(0.0), clearance_mm=0.5)["found"]
+    assert near["gap_mm"] == pytest.approx(0.3, abs=0.01)
+    assert "held" not in near

@@ -640,11 +640,12 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 **A pair.** `gear_mesh` takes two gears, each by its part and its feature. They need the same pitch and pressure angle.
 
 - **It writes parameters** (F-102), and no feature. `<name>_centre` is the distance between the axes, for a place, a hole or a sketch to use. It is a formula over the teeth of both gears. A gear whose teeth are a plain number gets a parameter for them, `<name>_pinion_teeth` or `<name>_gear_teeth`. So a pinion with other teeth moves whatever stands at that distance, without another call.
+- **The name belongs to the two gears.** Another call for them writes the parameters anew, and one without `pinion_teeth` removes the ends of the slots. Another pair needs a name of its own, unless a gear of the first is gone.
 - **The play.** The distance is the standard one, half the module times the teeth of both, and a little more, so that the teeth have `backlash_mm` of play. Without the field the rules engine picks it from the pitch and from the fit tables of the printed gears. 0 asks for none.
 - **`<name>_turn`** is how far to turn the second gear so that its teeth stand in the gaps of the first, with `toward_deg` the direction from the first to the second. It is for the picture and the check of collisions: a real pair finds its place by itself.
 - **The slots.** With `pinion_teeth`, `<name>_centre_min` and `<name>_centre_max` are the shortest and the longest distance the motor's slots have to reach: the smallest pinion without play, and the largest with twice the play. `slot_length_mm` is the way between them.
 - **`GEAR_CONTACT_LOW`** warns when fewer than 1.2 pairs of teeth touch on average, since the pair would run unevenly. More teeth, or a smaller pressure angle, mend it.
-- **Refused** with `INVALID_INPUT` at the field: a feature that is no gear, a gear with itself, two pitches or two pressure angles that differ, a play larger than the teeth allow, and a name whose parameters are taken.
+- **Refused** with `INVALID_INPUT` at the field: a feature that is no gear, a gear with itself, two pitches or two pressure angles that differ, a play larger than the teeth allow, and pinions that no gear can be. A `name` is refused when a parameter of it is the user's or another pair's, or gives a third gear its teeth. A call that would remove slots in use is refused at `pinion_teeth`.
 
 ## 3. Catalogue
 

@@ -273,6 +273,14 @@ fn few_teeth_on_a_printed_gear_warn_that_they_are_undercut() {
         spur(json!({ "teeth": 12, "module_mm": 1, "diametral_pitch": null })),
     );
     assert!(warned(&few), "{:?}", few.warnings);
+    // The pitch has no part in it: at one width, a coarser one leaves fewer
+    // teeth.
+    let says = few.warnings.iter().find(|w| w.code == "GEAR_UNDERCUT");
+    let says = says.unwrap().message.as_deref().unwrap();
+    assert!(
+        says.contains("more teeth") && !says.contains("pitch"),
+        "{says}"
+    );
     let enough = spur(json!({ "id": "other", "body": "second", "teeth": 18 }));
     assert!(!warned(&ok(&mut path, "add_gear", enough)));
 }
@@ -341,6 +349,36 @@ fn a_click_on_a_gear_shows_the_sizes_it_can_change() {
     );
     assert!(told.contains(&("bore.diameter_mm", None, None)), "{told:?}");
     assert_eq!(told.len(), 2, "{told:?}");
+}
+
+/// A correction from a print (F-904) is of one fit. Another fit of the bore
+/// is sized from the table again; the same one, written or not, keeps it.
+#[test]
+fn another_fit_of_the_bore_drops_its_correction() {
+    let mut path = parts("pla");
+    ok(&mut path, "add_gear", spur(json!({})));
+    let correction = json!({ "printer": "bambu-lab-p1s", "material": "pla",
+                             "value": "hole_shrink", "per_side": "0.2 mm", "size": "5 mm" });
+    let mut state = path.transactions().state().clone();
+    let mut graph = state.part("spur").unwrap().clone();
+    graph["features"][0]["fit_correction"] = correction.clone();
+    let corrected = ChangeSet::default().set_part("spur", graph);
+    state.apply(&corrected).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Kernel::default()),
+        Transactions::new(state, 1),
+    );
+    let mut edited = |set: Value| {
+        let set = json!({ "part": "spur", "id": "gear", "set": set });
+        ok(&mut path, "set_feature", set);
+        feature(&path, "spur", "gear")
+    };
+    let sliding = json!({ "bore": { "diameter_mm": 5, "fit": "sliding" }, "width_mm": 7 });
+    assert_eq!(edited(sliding)["fit_correction"], correction);
+    let press = edited(json!({ "bore": { "diameter_mm": 5, "fit": "press" } }));
+    assert!(press.get("fit_correction").is_none(), "{press}");
 }
 
 #[test]
@@ -481,12 +519,97 @@ fn a_range_of_pinions_gives_the_ends_of_the_motors_slot() {
     for (range, says) in [
         ((24, 30), "not from 24 to 30"),
         ((22, 18), "more than the largest"),
+        ((5, 22), "8 to 200 teeth, not 5"),
+        ((18, 300), "8 to 200 teeth, not 300"),
     ] {
         let range = json!({ "pinion_teeth": { "from": range.0, "to": range.1 } });
         let (field, message) = refused(&mut path, "gear_mesh", mesh(range));
         assert_eq!(field, "pinion_teeth");
         assert!(message.contains(says), "{message}");
     }
+}
+
+/// Without a range, the slots of an earlier call would keep its pitch and its
+/// play: they go, unless something stands on them.
+#[test]
+fn a_call_without_pinions_leaves_no_old_slots() {
+    let range = json!({ "pinion_teeth": { "from": 18, "to": 22 } });
+    let (mut path, _) = paired(range.clone());
+    let has = |path: &CommandPath, name: &str| {
+        let state = path.transactions().state();
+        let record = format!("parameter.{name}");
+        assert_eq!(
+            state.params().source(name).is_some(),
+            state.intents().any(|(id, _)| id == record),
+            "{name} and its record"
+        );
+        state.params().source(name).is_some()
+    };
+    assert!(has(&path, "drive_centre_min") && has(&path, "drive_centre_max"));
+    ok(&mut path, "gear_mesh", mesh(json!({ "backlash_mm": 0.3 })));
+    assert!(!has(&path, "drive_centre_min") && !has(&path, "drive_centre_max"));
+
+    ok(&mut path, "gear_mesh", mesh(range.clone()));
+    let slot = json!({ "name": "slot_l", "value": "drive_centre_max - drive_centre_min" });
+    ok(&mut path, "set_parameter", slot);
+    let (field, message) = refused(&mut path, "gear_mesh", mesh(json!({})));
+    assert_eq!(field, "pinion_teeth");
+    assert!(message.contains("the parameter slot_l"), "{message}");
+    ok(&mut path, "gear_mesh", mesh(range));
+}
+
+/// A name belongs to the two gears it was given for. Another pinion under it
+/// would change the first one's teeth, and a parameter of the user's is
+/// theirs.
+#[test]
+fn a_name_that_is_taken_is_no_name_for_another_pair() {
+    let range = json!({ "pinion_teeth": { "from": 18, "to": 26 } });
+    let (mut path, _) = paired(range.clone());
+    ok(
+        &mut path,
+        "add_gear",
+        pinion(json!({ "id": "pinion2", "teeth": 25 })),
+    );
+    let second = json!({ "pinion": { "part": "motor_mount", "id": "pinion2" } });
+    let (field, message) = refused(&mut path, "gear_mesh", mesh(second.clone()));
+    assert_eq!(field, "name");
+    assert!(message.contains("not of these two gears"), "{message}");
+    assert!(close(value(&path, "drive_pinion_teeth"), 20.0));
+    ok(
+        &mut path,
+        "gear_mesh",
+        mesh(patched(second.clone(), json!({ "name": "fast" }))),
+    );
+    assert_eq!(
+        feature(&path, "motor_mount", "pinion2")["teeth"],
+        "fast_pinion_teeth"
+    );
+
+    // The same two gears again, also after the pinion got a plain number.
+    let teeth = |id: &str, teeth: Value| json!({ "part": "motor_mount", "id": id, "set": { "teeth": teeth } });
+    ok(&mut path, "set_feature", teeth("pinion", json!(24)));
+    ok(&mut path, "gear_mesh", mesh(range));
+    assert!(close(value(&path, "drive_pinion_teeth"), 24.0));
+    // Unless another gear counts on that number.
+    let follows = json!({ "expr": "drive_pinion_teeth" });
+    ok(&mut path, "set_feature", teeth("pinion2", follows));
+    ok(&mut path, "set_feature", teeth("pinion", json!(22)));
+    let (field, message) = refused(&mut path, "gear_mesh", mesh(json!({})));
+    assert_eq!(field, "name");
+    assert!(message.contains("motor_mount/pinion2 takes"), "{message}");
+
+    // The pair of a pinion that is gone leaves its name to the next.
+    ok(&mut path, "set_feature", teeth("pinion2", json!(26)));
+    let gone = json!({ "part": "motor_mount", "id": "pinion" });
+    ok(&mut path, "delete_feature", gone);
+    ok(&mut path, "gear_mesh", mesh(second));
+    assert!(close(value(&path, "drive_pinion_teeth"), 26.0));
+
+    let own = json!({ "name": "axle_centre", "value": "100 mm", "intent": "Where the axle is" });
+    ok(&mut path, "set_parameter", own);
+    let pinion2 = json!({ "name": "axle", "pinion": { "part": "motor_mount", "id": "pinion2" } });
+    assert_eq!(refused(&mut path, "gear_mesh", mesh(pinion2)).0, "name");
+    assert_eq!(formula(&path, "axle_centre"), "100 mm");
 }
 
 /// Teeth and a module that are parameters already stay the user's own, and
@@ -587,7 +710,7 @@ fn a_pair_that_cannot_run_is_refused_with_the_reason() {
         (
             patched(at("good"), json!({ "name": "taken" })),
             "name",
-            "holds something else",
+            "not of these two gears",
         ),
     ] {
         let (at, message) = refused(&mut path, "gear_mesh", mesh(patch));
