@@ -1,0 +1,220 @@
+{
+  "replies": [
+    {
+      "text": "I look the motor up in the library first.",
+      "calls": [{"tool": "find_components", "input": {"text": "Mabuchi RS-540SH"}}]
+    },
+    {
+      "text": "The library says something else than you do.",
+      "calls": [
+        {
+          "tool": "ask_questions",
+          "input": {
+            "questions": [
+              {
+                "question": "The library gives the Mabuchi RS-540SH two M3 holes 25 mm apart, and you said 30 mm. Which is right?",
+                "default": "25 mm, as the maker's data sheet says"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Then the holes go where the library has them.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 x 40 x 4 mm plate with the motor in the middle, a 13 mm hole for its shaft and two M3 clearance holes 25 mm apart",
+            "steps": [
+              "A plate of 50 x 40 x 4 mm",
+              "The motor from the library on its top, in the middle",
+              "A plain 13 mm hole in the middle and M3 clearance holes at the motor's own"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_component", "add_hole"],
+            "assertions": [
+              {
+                "id": "motor_mount_x",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "motor_mount_y",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "motor_mount_z",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {"id": "motor_mount_prints", "kind": "checks_pass", "part": "motor_mount"}
+            ],
+            "call_count": 6
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, the motor and the holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "motor_mount"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "motor_mount",
+            "id": "outline",
+            "intent": "The outline of the motor mount",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 50, "width_mm": 40}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "motor_mount",
+            "id": "plate",
+            "intent": "The plate that holds the motor",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_component",
+          "input": {
+            "part": "motor_mount",
+            "id": "motor",
+            "intent": "The user's motor, which the plate holds",
+            "component": "mabuchi-rs-540sh",
+            "on": {"face": "plate.end"}
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "motor_mount",
+            "id": "bore",
+            "intent": "The motor's shaft goes through",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "diameter_mm": 13,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "motor_mount",
+            "id": "screws",
+            "intent": "The motor's own screws hold it",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "at": {"component": "motor", "item": "mount.holes"},
+            "size": "M3"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount is built, with its two screw holes 25 mm apart. The library does not know the shaft of this motor, so check that it goes through the 13 mm hole."
+    },
+    {
+      "text": "The motor turns, and its holes with it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The motor turned by 90 degrees, with its screws one behind the other",
+            "steps": ["Turn the motor by 90 degrees; the screw holes follow it"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {
+                "id": "motor_mount_x",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "motor_mount_y",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "motor_mount_z",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {"id": "motor_mount_prints", "kind": "checks_pass", "part": "motor_mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One turn.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "motor_mount", "id": "motor", "set": {"turn_deg": 90}}
+        }
+      ]
+    },
+    {"text": "The motor is turned, and its two screws stand one behind the other."}
+  ]
+}

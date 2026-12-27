@@ -1,0 +1,95 @@
+{
+  "replies": [
+    {
+      "text": "I compare the parts where they stand.",
+      "calls": [{"tool": "check_collisions", "input": {}}]
+    },
+    {
+      "text": "Yes. The chassis runs into all four wheels: it is 110 mm wide, and only 95 mm are free between the left and the right wheels. No other parts are in each other's way. I changed nothing."
+    },
+    {
+      "text": "Between the wheels are 95 mm. With 3 mm of air on each side, 89 mm are left for the chassis.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A chassis 89 mm wide, with 3 mm of air to each wheel",
+            "steps": ["Set the width of the chassis to 89 mm; it stays in the middle"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {
+                "id": "chassis_x",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": 259.95,
+                "max_mm": 260.05
+              },
+              {
+                "id": "chassis_y",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "Y",
+                "min_mm": 88.95,
+                "max_mm": 89.05
+              },
+              {
+                "id": "chassis_z",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "chassis_at_x",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "chassis_at_y",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "chassis_at_z",
+                "kind": "position",
+                "part": "chassis",
+                "axis": "Z",
+                "min_mm": 21.95,
+                "max_mm": 22.05
+              },
+              {"id": "clear", "kind": "no_collisions", "min_mm": 2.99}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One size changes.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "chassis",
+            "id": "outline",
+            "set": {
+              "entities": [
+                {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 260, "width_mm": 89}}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "The chassis is 89 mm wide now, 10.5 mm less on each side. There are 3 mm of air between it and each wheel, and nothing else moved."
+    }
+  ]
+}

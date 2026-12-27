@@ -1,0 +1,79 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The plate without its boss, with the screw hole where it is",
+            "steps": [
+              "Delete the boss and its sketch",
+              "Let the hole start on the top of the plate instead"
+            ],
+            "tools": ["delete_feature", "set_feature"],
+            "assertions": [
+              {
+                "id": "plate_x",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "plate_y",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "plate_z",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "screw",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "plate_prints", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The boss goes.",
+      "calls": [{"tool": "delete_feature", "input": {"part": "plate", "id": "boss"}}]
+    },
+    {
+      "text": "The hole starts on the boss, so I take the fix the app offers: the hole waits while the boss goes, and then starts on the plate.",
+      "calls": [
+        {"tool": "set_feature", "input": {"part": "plate", "id": "screw", "suppressed": true}},
+        {"tool": "delete_feature", "input": {"part": "plate", "id": "boss"}},
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "plate",
+            "id": "screw",
+            "set": {"on": {"face": "plate.end"}},
+            "suppressed": false
+          }
+        },
+        {"tool": "delete_feature", "input": {"part": "plate", "id": "boss_outline"}}
+      ]
+    },
+    {
+      "text": "The boss is gone. The screw hole is where it was and goes straight through the plate."
+    }
+  ]
+}

@@ -1,0 +1,440 @@
+{
+  "replies": [
+    {
+      "text": "The holes of the upper deck are drawn a quarter turn from those of the lower one, so it is turned.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The two decks with a spacer at each of the four screws, as high as the parameter spacer_h says",
+            "steps": [
+              "A skeleton with the planes under the lower deck, under the spacers and under the upper deck, the last one driven by spacer_h",
+              "The lower deck, a spacer on each of its four holes, and the upper deck on them, turned a quarter turn"
+            ],
+            "tools": ["set_skeleton", "place_part"],
+            "assertions": [
+              {
+                "id": "lower_deck_at_x",
+                "kind": "position",
+                "part": "lower_deck",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "lower_deck_at_y",
+                "kind": "position",
+                "part": "lower_deck",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "lower_deck_at_z",
+                "kind": "position",
+                "part": "lower_deck",
+                "axis": "Z",
+                "min_mm": 11.45,
+                "max_mm": 11.55
+              },
+              {
+                "id": "spacer_1_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_1",
+                "axis": "X",
+                "min_mm": -30.05,
+                "max_mm": -29.95
+              },
+              {
+                "id": "spacer_1_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_1",
+                "axis": "Y",
+                "min_mm": -20.05,
+                "max_mm": -19.95
+              },
+              {
+                "id": "spacer_1_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_1",
+                "axis": "Z",
+                "min_mm": 22.95,
+                "max_mm": 23.05
+              },
+              {
+                "id": "spacer_2_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_2",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "spacer_2_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_2",
+                "axis": "Y",
+                "min_mm": -20.05,
+                "max_mm": -19.95
+              },
+              {
+                "id": "spacer_2_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_2",
+                "axis": "Z",
+                "min_mm": 22.95,
+                "max_mm": 23.05
+              },
+              {
+                "id": "spacer_3_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_3",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "spacer_3_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_3",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "spacer_3_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_3",
+                "axis": "Z",
+                "min_mm": 22.95,
+                "max_mm": 23.05
+              },
+              {
+                "id": "spacer_4_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_4",
+                "axis": "X",
+                "min_mm": -30.05,
+                "max_mm": -29.95
+              },
+              {
+                "id": "spacer_4_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_4",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "spacer_4_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_4",
+                "axis": "Z",
+                "min_mm": 22.95,
+                "max_mm": 23.05
+              },
+              {
+                "id": "upper_deck_at_x",
+                "kind": "position",
+                "part": "upper_deck",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "upper_deck_at_y",
+                "kind": "position",
+                "part": "upper_deck",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "upper_deck_at_z",
+                "kind": "position",
+                "part": "upper_deck",
+                "axis": "Z",
+                "min_mm": 34.45,
+                "max_mm": 34.55
+              },
+              {"id": "clear", "kind": "no_collisions"}
+            ],
+            "call_count": 9
+          }
+        }
+      ]
+    },
+    {
+      "text": "The planes, then the parts.",
+      "calls": [
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "deck_underside",
+            "plane": {"plane": "XY", "offset_mm": 10},
+            "intent": "The lower deck lies on it"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "spacer_feet",
+            "plane": {"plane": "XY", "offset_mm": 13},
+            "intent": "The top of the lower deck, where the spacers stand"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "spacer_heads",
+            "plane": {"plane": "XY", "offset_mm": {"expr": "13 mm + spacer_h"}},
+            "intent": "The upper deck lies on the spacers, however high they are"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "lower_deck",
+            "on": {"skeleton": "deck_underside"},
+            "anchor": {"face": "plate.start"},
+            "intent": "The lower deck"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "spacer",
+            "place": "spacer_1",
+            "on": {"skeleton": "spacer_feet"},
+            "anchor": {"face": "tube.start"},
+            "offset_mm": [-30, -20, 0],
+            "intent": "A spacer round one screw"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "spacer",
+            "place": "spacer_2",
+            "on": {"skeleton": "spacer_feet"},
+            "anchor": {"face": "tube.start"},
+            "offset_mm": [30, -20, 0],
+            "intent": "A spacer round one screw"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "spacer",
+            "place": "spacer_3",
+            "on": {"skeleton": "spacer_feet"},
+            "anchor": {"face": "tube.start"},
+            "offset_mm": [30, 20, 0],
+            "intent": "A spacer round one screw"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "spacer",
+            "place": "spacer_4",
+            "on": {"skeleton": "spacer_feet"},
+            "anchor": {"face": "tube.start"},
+            "offset_mm": [-30, 20, 0],
+            "intent": "A spacer round one screw"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "upper_deck",
+            "on": {"skeleton": "spacer_heads"},
+            "anchor": {"face": "plate.start"},
+            "turn_deg": [0, 0, 90],
+            "intent": "The upper deck, turned so that its holes meet the others"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The stack stands: the lower deck, four spacers and the upper deck, with a screw hole through all three at each corner. The upper deck follows the parameter spacer_h."
+    },
+    {
+      "text": "One parameter changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Spacers 25 mm high, with the upper deck 5 mm higher",
+            "steps": [
+              "Set spacer_h to 25 mm: the spacers grow, and the upper deck goes up with them"
+            ],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "spacer_high",
+                "kind": "size",
+                "part": "spacer",
+                "axis": "Z",
+                "min_mm": 24.95,
+                "max_mm": 25.05
+              },
+              {
+                "id": "spacer_1_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_1",
+                "axis": "X",
+                "min_mm": -30.05,
+                "max_mm": -29.95
+              },
+              {
+                "id": "spacer_1_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_1",
+                "axis": "Y",
+                "min_mm": -20.05,
+                "max_mm": -19.95
+              },
+              {
+                "id": "spacer_1_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_1",
+                "axis": "Z",
+                "min_mm": 25.45,
+                "max_mm": 25.55
+              },
+              {
+                "id": "spacer_2_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_2",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "spacer_2_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_2",
+                "axis": "Y",
+                "min_mm": -20.05,
+                "max_mm": -19.95
+              },
+              {
+                "id": "spacer_2_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_2",
+                "axis": "Z",
+                "min_mm": 25.45,
+                "max_mm": 25.55
+              },
+              {
+                "id": "spacer_3_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_3",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "spacer_3_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_3",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "spacer_3_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_3",
+                "axis": "Z",
+                "min_mm": 25.45,
+                "max_mm": 25.55
+              },
+              {
+                "id": "spacer_4_at_x",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_4",
+                "axis": "X",
+                "min_mm": -30.05,
+                "max_mm": -29.95
+              },
+              {
+                "id": "spacer_4_at_y",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_4",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "spacer_4_at_z",
+                "kind": "position",
+                "part": "spacer",
+                "place": "spacer_4",
+                "axis": "Z",
+                "min_mm": 25.45,
+                "max_mm": 25.55
+              },
+              {
+                "id": "upper_deck_at_x",
+                "kind": "position",
+                "part": "upper_deck",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "upper_deck_at_y",
+                "kind": "position",
+                "part": "upper_deck",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "upper_deck_at_z",
+                "kind": "position",
+                "part": "upper_deck",
+                "axis": "Z",
+                "min_mm": 39.45,
+                "max_mm": 39.55
+              },
+              {"id": "clear", "kind": "no_collisions"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The height of the spacers.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "spacer_h", "value": "25 mm"}}]
+    },
+    {
+      "text": "The spacers are 25 mm high, and the upper deck lies on them, 5 mm higher than before."
+    }
+  ]
+}

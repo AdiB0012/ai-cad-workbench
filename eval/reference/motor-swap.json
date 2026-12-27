@@ -1,0 +1,155 @@
+{
+  "replies": [
+    {
+      "text": "I look the new motor up in the library first.",
+      "calls": [{"tool": "find_components", "input": {"text": "Mabuchi RS-540SH"}}]
+    },
+    {
+      "text": "It has two M3 holes 25 mm apart, and the library does not know its shaft, so the hole for the shaft gets a place of its own.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The same plate for the Mabuchi RS-540SH, with its two M3 holes",
+            "steps": [
+              "Hold the 13 mm hole at the middle of the plate, where it is",
+              "Put the new motor in the place of the old one; the screw holes follow it"
+            ],
+            "tools": ["set_feature"],
+            "assertions": [
+              {
+                "id": "motor_mount_x",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "motor_mount_y",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "motor_mount_z",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {"id": "motor_mount_prints", "kind": "checks_pass", "part": "motor_mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The hole for the shaft, then the motor.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "motor_mount",
+            "id": "bore",
+            "set": {"at": [{"id": "middle", "at_mm": [0, 0]}]}
+          }
+        },
+        {
+          "tool": "set_feature",
+          "input": {"part": "motor_mount", "id": "motor", "set": {"component": "mabuchi-rs-540sh"}}
+        }
+      ]
+    },
+    {
+      "text": "The mount holds the Mabuchi RS-540SH now, by its two M3 screws 25 mm apart. The library does not know how thick its shaft and the boss round it are: check on the motor that they go through the 13 mm hole."
+    },
+    {
+      "text": "Only the thickness changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The same mount, 8 mm thick",
+            "steps": ["Set the thickness of the plate to 8 mm"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {
+                "id": "motor_mount_x",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "motor_mount_y",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "motor_mount_z",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {"id": "motor_mount_prints", "kind": "checks_pass", "part": "motor_mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One size.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "motor_mount", "id": "plate", "set": {"distance_mm": 8}}
+        }
+      ]
+    },
+    {"text": "The plate is 8 mm thick, and its holes still go through."}
+  ]
+}
