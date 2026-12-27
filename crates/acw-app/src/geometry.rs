@@ -1199,6 +1199,8 @@ pub fn run_check(package_info: &tauri::PackageInfo) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -1743,11 +1745,21 @@ mod tests {
             parts[12]["features"] = json!([{ "id": "bad" }]);
             let (_supervisor, mut geometry, _) = fake_pool(workers);
             let requests: Vec<&Value> = parts.iter().collect();
-            let answers = geometry.rebuild_parts(&requests, &|_, err| err.is_none());
+            // How many had begun when the answer that ends it came: under load
+            // the others may be far ahead of it.
+            let ended = AtomicUsize::new(0);
+            let answers = geometry.rebuild_parts(&requests, &|_, err| {
+                if err.is_some() {
+                    ended.store(seen(dir.path()).1.len(), Ordering::Release);
+                }
+                err.is_none()
+            });
             assert!(answers[..12].iter().all(|a| matches!(a, Some(Ok(_)))));
             assert!(matches!(&answers[12], Some(Err(_))));
             let begun = answers.iter().flatten().count();
-            assert!(begun < 12 + 1 + workers, "{begun} with {workers}");
+            // Each other worker may have had its next part in hand.
+            let ended = ended.into_inner();
+            assert!(begun <= ended + workers, "{begun}, {ended} with {workers}");
             assert_eq!(seen(dir.path()).1.len(), begun);
         }
     }
