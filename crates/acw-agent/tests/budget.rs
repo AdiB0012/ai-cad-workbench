@@ -39,20 +39,28 @@ const BUDGETS: [(Phase, u64, u64); 3] = [
 
 /// The tools a small window goes without: a project plan does not fit there
 /// either (F-901), the user adds what they decided by hand (F-212), and the
-/// window says why a value is what it is (F-208), has a gallery of the
-/// ready-made parts (ACW-150) and says which filament suits a part (F-502).
-const FOR_LARGE: [&str; 6] = [
+/// window says why a value is what it is (F-208) and has a gallery of the
+/// ready-made parts (ACW-150).
+const FOR_LARGE: [&str; 5] = [
     "propose_project_plan",
     "propose_decision",
     "explain_value",
     "get_fit",
     "find_ready_parts",
-    "suggest_material",
 ];
 
-fn for_small(mut tools: Vec<ToolDef>) -> Vec<ToolDef> {
-    tools.retain(|tool| !FOR_LARGE.contains(&tool.name.as_str()));
+/// The tool a window goes without only where no build fits: a plan names the
+/// filament, and a model is not to pick that from memory (F-502, AD-04).
+const FOR_BUILDS: &str = "suggest_material";
+
+fn without(mut tools: Vec<ToolDef>, gone: &[&str]) -> Vec<ToolDef> {
+    tools.retain(|tool| !gone.contains(&tool.name.as_str()));
     tools
+}
+
+/// What a phase offers in a window of 8,192 tokens.
+fn for_small(tools: Vec<ToolDef>) -> Vec<ToolDef> {
+    without(without(tools, &FOR_LARGE), &[FOR_BUILDS])
 }
 
 fn fixed(request: &ChatRequest) -> u64 {
@@ -87,16 +95,22 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     assert!(BUDGETS[0].1 < small && BUDGETS[1].1 < small);
 }
 
-/// A small window does without six tools of Clarify, and the window a local
-/// model builds in has them (F-901, F-212, F-208, F-502).
+/// A small window does without five tools of Clarify, and one too small for a
+/// build without a sixth. The window a local model builds in has them all
+/// (F-901, F-212, F-208, F-502).
 #[test]
 fn a_small_window_leaves_out_what_the_user_has_in_the_window() {
-    for (tokens, there) in [
-        (Some(8_192), false),
-        (Some(16_384), false),
-        (Some(LOCAL), true),
-        (Some(200_000), true),
-        (None, true),
+    let every = offered(Phase::Clarify);
+    let here = |name: &str| every.iter().any(|tool| tool.name == name);
+    assert!(FOR_LARGE.into_iter().all(here) && here(FOR_BUILDS));
+    let small = without(every.clone(), &FOR_LARGE);
+    for (tokens, expected) in [
+        (Some(8_192), &for_small(every.clone())),
+        (Some(10_000), &small),
+        (Some(16_384), &small),
+        (Some(LOCAL), &every),
+        (Some(200_000), &every),
+        (None, &every),
     ] {
         let mut chat = Conversation::starting_at(1);
         chat.set_abilities(Abilities {
@@ -104,13 +118,7 @@ fn a_small_window_leaves_out_what_the_user_has_in_the_window() {
             ..Abilities::default()
         });
         let (_, request) = chat.send("Plan a 1:7 F1 car.", vec![]).unwrap();
-        let mut all = offered(Phase::Clarify);
-        let here = |name: &str| all.iter().any(|tool| tool.name == name);
-        assert!(FOR_LARGE.into_iter().all(here));
-        if !there {
-            all = for_small(all);
-        }
-        assert_eq!(request.tools, all, "{tokens:?}");
+        assert_eq!(&request.tools, expected, "{tokens:?}");
     }
 }
 

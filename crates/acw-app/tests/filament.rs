@@ -38,6 +38,13 @@ fn questions() -> Vec<Value> {
             "nozzle_mm": 0.4, "nozzle_material": "hardened_steel"
         }),
         json!({ "needs": ["load", "stiff"] }),
+        // What nobody knows of a filament keeps it from being the best.
+        stock(json!({ "needs": ["flexible"], "temperature_c": 150.0 })),
+        p1s(
+            json!({ "needs": ["heat", "knocks", "stiff", "sun"] }),
+            0.4,
+            "hardened_steel",
+        ),
     ]
 }
 

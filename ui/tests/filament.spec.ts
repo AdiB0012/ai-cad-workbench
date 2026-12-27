@@ -107,7 +107,7 @@ test('a temperature counts, one that is no number is named, and where none stand
   await expect(picker(page)).toContainText('Enter a temperature, such as 60.');
   await expect(filaments(page)).toHaveCount(0);
   await heat.fill('250');
-  await expect(picker(page)).toContainText('None of them stands all of this. The first one comes closest.');
+  await expect(picker(page)).toContainText('None of them is known to stand all of this. The first one comes closest.');
   await expect(picker(page).getByText('Best', { exact: true })).toHaveCount(0);
   expect((await order(page))[0]).toBe('pa');
 });

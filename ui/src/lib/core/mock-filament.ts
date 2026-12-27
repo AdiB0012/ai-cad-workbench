@@ -117,10 +117,11 @@ function compare(a: SuitedMaterial, b: SuitedMaterial): number {
     const [mine, other] = [merit(r), merit(b.reasons[i] as NeedReason)];
     return so || (mine === other ? 0 : other - mine);
   }, 0);
-  return poor(a) - poor(b) || points(b) - points(a) || (poor(a) === 0 ? care || values : values || care);
+  return poor(a) - poor(b) || unknown(a) - unknown(b) || points(b) - points(a) || (poor(a) === 0 ? care || values : values || care);
 }
 
 const poor = (m: SuitedMaterial) => m.reasons.filter((r) => r.grade === 'poor').length + Number(!!m.flexes);
+const unknown = (m: SuitedMaterial) => m.reasons.filter((r) => r.grade === 'unknown').length;
 const points = (m: SuitedMaterial) => m.reasons.reduce((sum, r) => sum + POINTS[r.grade], 0);
 
 /** `suggest_material`, for a question the core takes. */
@@ -165,6 +166,6 @@ export function mockSuggestMaterial(question: FilamentQuestion, library: Materia
   }
   materials.sort(compare);
   const [first] = materials;
-  if (first) first.recommended = poor(first) === 0 && points(first) > 0;
+  if (first) first.recommended = poor(first) === 0 && unknown(first) === 0;
   return { materials, left_out };
 }

@@ -774,7 +774,7 @@
   "filament.heatNumber": "Enter a temperature, such as 60.",
   "filament.list": "Filaments, the best one first",
   "filament.best": "Best",
-  "filament.none": "None of them stands all of this. The first one comes closest.",
+  "filament.none": "None of them is known to stand all of this. The first one comes closest.",
   "filament.noAnswer": "The app could not rank the filaments. Tick something again to ask once more.",
   "filament.source": "The order follows the values the makers publish.",
   "filament.leftOut": "{name} needs {why}",

@@ -1361,6 +1361,371 @@
           }
         ]
       }
+    },
+    {
+      "input": {
+        "needs": [
+          "flexible"
+        ],
+        "nozzle_material": "stainless_steel",
+        "nozzle_mm": 0.4,
+        "printer": "bambu-lab-p1s",
+        "temperature_c": 150.0
+      },
+      "measure": {
+        "left_out": [
+          {
+            "material": "pa-cf",
+            "name": "PA-CF",
+            "why": [
+              "hard_nozzle"
+            ]
+          }
+        ],
+        "materials": [
+          {
+            "care": [
+              "dry"
+            ],
+            "material": "tpu",
+            "name": "TPU",
+            "reasons": [
+              {
+                "grade": "unknown",
+                "need": "heat"
+              },
+              {
+                "grade": "good",
+                "need": "flexible",
+                "stiffness_mpa": 9.8
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "closed_chamber",
+              "dry",
+              "hard_nozzle"
+            ],
+            "material": "pa",
+            "name": "PA",
+            "reasons": [
+              {
+                "grade": "poor",
+                "need": "heat",
+                "softens_at_c": 111.0
+              },
+              {
+                "grade": "poor",
+                "need": "flexible",
+                "stiffness_mpa": 2510.0
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "closed_chamber",
+              "dry"
+            ],
+            "material": "asa",
+            "name": "ASA",
+            "reasons": [
+              {
+                "grade": "poor",
+                "need": "heat",
+                "softens_at_c": 100.0
+              },
+              {
+                "grade": "poor",
+                "need": "flexible",
+                "stiffness_mpa": 1920.0
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "closed_chamber",
+              "dry"
+            ],
+            "material": "abs",
+            "name": "ABS",
+            "reasons": [
+              {
+                "grade": "poor",
+                "need": "heat",
+                "softens_at_c": 87.0
+              },
+              {
+                "grade": "poor",
+                "need": "flexible",
+                "stiffness_mpa": 1880.0
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "dry"
+            ],
+            "material": "petg",
+            "name": "PETG",
+            "reasons": [
+              {
+                "grade": "poor",
+                "need": "heat",
+                "softens_at_c": 71.0
+              },
+              {
+                "grade": "poor",
+                "need": "flexible",
+                "stiffness_mpa": 1950.0
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "material": "pla",
+            "name": "PLA",
+            "reasons": [
+              {
+                "grade": "poor",
+                "need": "heat",
+                "softens_at_c": 57.0
+              },
+              {
+                "grade": "poor",
+                "need": "flexible",
+                "stiffness_mpa": 2750.0
+              }
+            ],
+            "recommended": false
+          }
+        ]
+      }
+    },
+    {
+      "input": {
+        "needs": [
+          "heat",
+          "knocks",
+          "stiff",
+          "sun"
+        ],
+        "nozzle_material": "hardened_steel",
+        "nozzle_mm": 0.4,
+        "printer": "bambu-lab-p1s"
+      },
+      "measure": {
+        "left_out": [],
+        "materials": [
+          {
+            "care": [
+              "closed_chamber",
+              "dry"
+            ],
+            "material": "asa",
+            "name": "ASA",
+            "reasons": [
+              {
+                "grade": "good",
+                "need": "heat",
+                "softens_at_c": 100.0
+              },
+              {
+                "grade": "fair",
+                "impact_kj_per_m2": 41.0,
+                "need": "knocks"
+              },
+              {
+                "grade": "fair",
+                "need": "stiff",
+                "stiffness_mpa": 1920.0
+              },
+              {
+                "grade": "good",
+                "need": "sun"
+              }
+            ],
+            "recommended": true
+          },
+          {
+            "care": [
+              "dry"
+            ],
+            "material": "petg",
+            "name": "PETG",
+            "reasons": [
+              {
+                "grade": "fair",
+                "need": "heat",
+                "softens_at_c": 71.0
+              },
+              {
+                "grade": "fair",
+                "impact_kj_per_m2": 34.2,
+                "need": "knocks"
+              },
+              {
+                "grade": "fair",
+                "need": "stiff",
+                "stiffness_mpa": 1950.0
+              },
+              {
+                "grade": "fair",
+                "need": "sun"
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "closed_chamber",
+              "dry"
+            ],
+            "material": "pa-cf",
+            "name": "PA-CF",
+            "reasons": [
+              {
+                "grade": "good",
+                "need": "heat",
+                "softens_at_c": 194.0
+              },
+              {
+                "grade": "good",
+                "impact_kj_per_m2": 57.5,
+                "need": "knocks"
+              },
+              {
+                "grade": "good",
+                "need": "stiff",
+                "stiffness_mpa": 4230.0
+              },
+              {
+                "grade": "unknown",
+                "need": "sun"
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "closed_chamber",
+              "dry"
+            ],
+            "material": "pa",
+            "name": "PA",
+            "reasons": [
+              {
+                "grade": "good",
+                "need": "heat",
+                "softens_at_c": 111.0
+              },
+              {
+                "grade": "unknown",
+                "need": "knocks"
+              },
+              {
+                "grade": "fair",
+                "need": "stiff",
+                "stiffness_mpa": 2510.0,
+                "wet_mpa": 636.0
+              },
+              {
+                "grade": "fair",
+                "need": "sun"
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "closed_chamber",
+              "dry"
+            ],
+            "material": "abs",
+            "name": "ABS",
+            "reasons": [
+              {
+                "grade": "good",
+                "need": "heat",
+                "softens_at_c": 87.0
+              },
+              {
+                "grade": "fair",
+                "impact_kj_per_m2": 39.3,
+                "need": "knocks"
+              },
+              {
+                "grade": "fair",
+                "need": "stiff",
+                "stiffness_mpa": 1880.0
+              },
+              {
+                "grade": "poor",
+                "need": "sun"
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "care": [
+              "dry"
+            ],
+            "material": "tpu",
+            "name": "TPU",
+            "reasons": [
+              {
+                "grade": "unknown",
+                "need": "heat"
+              },
+              {
+                "grade": "good",
+                "impact_kj_per_m2": 123.2,
+                "need": "knocks"
+              },
+              {
+                "grade": "poor",
+                "need": "stiff",
+                "stiffness_mpa": 9.8
+              },
+              {
+                "grade": "poor",
+                "need": "sun"
+              }
+            ],
+            "recommended": false
+          },
+          {
+            "material": "pla",
+            "name": "PLA",
+            "reasons": [
+              {
+                "grade": "poor",
+                "need": "heat",
+                "softens_at_c": 57.0
+              },
+              {
+                "grade": "poor",
+                "impact_kj_per_m2": 26.6,
+                "need": "knocks"
+              },
+              {
+                "grade": "good",
+                "need": "stiff",
+                "stiffness_mpa": 2750.0
+              },
+              {
+                "grade": "poor",
+                "need": "sun"
+              }
+            ],
+            "recommended": false
+          }
+        ]
+      }
     }
   ],
   "filament": {

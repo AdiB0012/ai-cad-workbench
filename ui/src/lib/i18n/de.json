@@ -774,7 +774,7 @@
   "filament.heatNumber": "Geben Sie eine Temperatur ein, etwa 60.",
   "filament.list": "Filamente, das beste zuerst",
   "filament.best": "Am besten",
-  "filament.none": "Keines hält das alles aus. Das erste kommt am nächsten.",
+  "filament.none": "Von keinem ist bekannt, dass es das alles aushält. Das erste kommt am nächsten.",
   "filament.noAnswer": "Die App konnte die Filamente nicht ordnen. Haken Sie etwas neu an, um noch einmal zu fragen.",
   "filament.source": "Die Reihenfolge folgt den Werten, die die Hersteller veröffentlichen.",
   "filament.leftOut": "{name} braucht {why}",

@@ -2910,6 +2910,11 @@ impl Conversation {
             if fixed > budget / 5 * 2 {
                 all.retain(|tool| !FOR_LARGE.contains(&tool.name.as_str()));
             }
+            // No build starts in a window of 8,192, so no plan there needs a
+            // filament, and the tool would leave no room for a message.
+            if context::fixed_tokens(system, &all) > budget / 5 * 4 {
+                all.retain(|tool| tool.name != toolbox::SUGGEST_MATERIAL);
+            }
             return all;
         }
         if fixed <= budget / 2 {
@@ -3465,15 +3470,15 @@ const PROPOSE_DECISION: &str = "propose_decision";
 /// project plan of some use (F-901), and what the user decided they add in
 /// the project panel there (F-212). The turn starts with it all the same.
 /// Why a value is what it is stands in the window without a model (F-208),
-/// and so do the gallery of ready-made parts (ACW-150) and the filaments that
-/// suit a part (F-502).
-const FOR_LARGE: [&str; 6] = [
+/// and so does the gallery of ready-made parts (ACW-150). Which filament
+/// suits a part stays while a build fits the window: the plan names it, and
+/// it is not the model's to know (F-502, AD-04).
+const FOR_LARGE: [&str; 5] = [
     PROPOSE_PROJECT_PLAN,
     PROPOSE_DECISION,
     toolbox::SELDOM[0],
     toolbox::SELDOM[1],
     toolbox::SELDOM[2],
-    toolbox::SELDOM[3],
 ];
 
 /// What a call does to the model: the tool and its input, without the reason

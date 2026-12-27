@@ -659,7 +659,7 @@ A build plate holds several parts that print at once (F-511). `plates.json` hold
 - **`needs`** names one or more of eight things: `heat`, `knocks`, `load` (weight and pull), `stiff` (it must not bend), `flexible` (it has to), `rubbing`, `sun` and `lightweight`. `temperature_c` is how hot the part gets. It counts as `heat` by itself, and without it heat means a place beside a motor.
 - **`materials`** lists every filament the printer prints, the best first. `reasons` has one entry for each need, in the order of the list above: the `grade`, `good`, `fair`, `poor` or `unknown`, and the value it goes by, such as `softens_at_c`. `unknown` means that no maker publishes the value. Rubbing and sun have a grade and no value, since makers compare them in words.
 - **`wet_mpa`** is the strength or the stiffness of a filament that took up water, where that costs it a grade, as with nylon.
-- **`recommended`** marks the first one when it is poor at nothing. When none is marked, no filament stands it all, and the first comes closest.
+- **`recommended`** marks the first one when it is known to stand every need: `poor` and `unknown` at nothing. When none is marked, the first comes closest.
 - **`flexes`** marks a filament that bends like rubber when nobody asked for that. It is never recommended.
 - **`care`** is what to see to before it prints well: `closed_chamber`, `dry` and `hard_nozzle`.
 - **`left_out`** lists what the printer cannot print, each with `why`: `hard_nozzle`, `wider_nozzle`, with `least_nozzle_mm`, or `closed_chamber`. The printer and the nozzle are those of the part's target, or of the project's without `part`. Without a target nothing is left out.

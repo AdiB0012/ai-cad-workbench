@@ -70,8 +70,9 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
 /// The tools that only read and that a build seldom asks: why a number is
 /// what it is (F-208), and the ready-made parts and the filament that suits a
 /// part, which its plan has picked already (ACW-150, F-502). A build in a
-/// small window reaches them through [`USE_TOOL`], and a small window does
-/// without them in Clarify and Plan.
+/// small window reaches them through [`USE_TOOL`]. In Clarify and Plan, a
+/// small window does without the first three, and one too small for a build
+/// without the filament too.
 pub(crate) const SELDOM: [&str; 4] = [
     "explain_value",
     "get_fit",
@@ -96,7 +97,7 @@ const ALWAYS: [&str; 7] = [
 const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
 
 const EDIT_SKETCH: &str = "edit_sketch";
-const SUGGEST_MATERIAL: &str = "suggest_material";
+pub(crate) const SUGGEST_MATERIAL: &str = "suggest_material";
 
 /// The tool that reaches the tools a build's list leaves out. It is the
 /// assistant's own: the registry does not know it, and [`unwrapped`] puts

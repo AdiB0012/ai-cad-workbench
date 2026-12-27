@@ -152,16 +152,23 @@ fn a_value_nobody_publishes_is_named_and_not_guessed() {
     assert!(at("abs") < at("pa") && at("pa") < at("pla"));
 }
 
-/// Nothing suits by what is not known alone.
+/// What is not known is not promised: a filament is recommended only when it
+/// is known to stand every need, whatever else speaks for it.
 #[test]
-fn a_material_with_nothing_known_for_it_is_not_recommended() {
-    let mut petg = crate::builtin_material("petg").unwrap().unwrap();
-    petg.heat_limit = None;
-    let materials = [petg];
-    let ranking = rules().rank(&materials, &wanted(&[Need::Heat]), &P1S);
-    assert!(!ranking.suited[0].suits());
-    let ranking = rules().rank(&materials, &wanted(&[Need::Heat, Need::Sun]), &P1S);
+fn a_material_with_a_need_nobody_knows_is_not_recommended() {
+    let materials = builtin().unwrap();
+    // Nobody says where TPU softens, and nothing else bends like it.
+    let hot_tyre = Wanted::new([Need::Flexible], Some(150.0)).unwrap();
+    let ranking = rules().rank(&materials, &hot_tyre, &P1S);
+    assert_eq!(ranking.suited[0].material.id, "tpu");
+    assert!(ranking.suited.iter().all(|s| !s.suits()));
+    // Nobody says how PA-CF stands the sun, however strong it is. ASA does.
+    let needs = [Need::Heat, Need::Knocks, Need::Stiff, Need::Sun];
+    let ranking = rules().rank(&materials, &wanted(&needs), &HARDENED);
+    assert_eq!(ranking.suited[0].material.id, "asa");
     assert!(ranking.suited[0].suits());
+    let pa_cf = ranking.suited.iter().find(|s| s.material.id == "pa-cf");
+    assert!(!pa_cf.unwrap().suits());
 }
 
 /// Nylon in use has taken up water: its dry bars alone would be good.

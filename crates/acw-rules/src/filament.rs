@@ -238,14 +238,20 @@ impl Suited<'_> {
         poor.count() + usize::from(self.flexes)
     }
 
+    /// For how many needs nobody says how it stands them.
+    fn unknown(&self) -> usize {
+        let unknown = self.reasons.iter().filter(|r| r.grade == Grade::Unknown);
+        unknown.count()
+    }
+
     fn points(&self) -> u32 {
         self.reasons.iter().map(|r| r.grade.points()).sum()
     }
 
-    /// Whether to recommend it, as the best one: it is poor at nothing, and
-    /// something is known to speak for it.
+    /// Whether to recommend it, as the best one: it is known to stand every
+    /// need.
     pub fn suits(&self) -> bool {
-        self.poor() == 0 && self.points() > 0
+        self.poor() == 0 && self.unknown() == 0
     }
 
     /// The better one first; materials that are equal in all of it keep the
@@ -256,7 +262,7 @@ impl Suited<'_> {
         let values = merits.fold(Ordering::Equal, |so_far, (a, b)| {
             so_far.then_with(|| merit(b).total_cmp(&merit(a)))
         });
-        let key = |s: &Self| (s.poor(), Reverse(s.points()));
+        let key = |s: &Self| (s.poor(), s.unknown(), Reverse(s.points()));
         key(self).cmp(&key(other)).then(if self.poor() == 0 {
             care.then(values)
         } else {
