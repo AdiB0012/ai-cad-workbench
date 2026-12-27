@@ -85,6 +85,7 @@ pub mod set_target;
 pub mod split_joint;
 pub mod submit_plan;
 pub mod suggest_joints;
+pub mod suggest_material;
 
 pub use add_extrude::{AddExtrude, AddExtrudeInput, Direction};
 pub use add_hole::{
@@ -225,6 +226,7 @@ catalogue! {
     SuggestJoints => suggest_joints::SuggestJoints,
     AddJoint => add_joint::AddJoint,
     GetFit => get_fit::GetFit,
+    SuggestMaterial => suggest_material::SuggestMaterial,
     ProposeFitCorrection => propose_fit_correction::ProposeFitCorrection,
     CheckPrintability => check_printability::CheckPrintability,
     ScoreOrientations => score_orientations::ScoreOrientations,

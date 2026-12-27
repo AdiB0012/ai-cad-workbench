@@ -21,6 +21,7 @@ use acw_core::units::Dimension;
 use acw_core::{ChangeSet, ProjectState, Transactions, display, rebuild};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
+use acw_tools::target::made_for;
 use acw_tools::tools::export::VERSION_DIGITS;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
@@ -86,6 +87,7 @@ pub fn name(check: &Check) -> String {
         Check::Feature { feature, count, .. } => format!("feature {feature} x{count}"),
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
+        Check::MadeFor { materials, .. } => format!("made_for {}", materials.join(" or ")),
         Check::PrintCheck { check, status, .. } => format!("print_check {check} {status}"),
         Check::Exported { format, .. } => format!("exported {}", format.ending()),
         Check::Placed { mm, middles_mm, .. } => format!(
@@ -501,6 +503,7 @@ impl<'a> Measurer<'a> {
             | Check::Feature { part, .. }
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
+            | Check::MadeFor { part, .. }
             | Check::PrintCheck { part, .. }
             | Check::Exported { part, .. }
             | Check::Section { part, .. }
@@ -710,6 +713,15 @@ impl<'a> Measurer<'a> {
             }
             Check::FitsTarget { .. } => {
                 self.verify(json!({ "id": "hidden", "kind": "fits_target", "part": part }))
+            }
+            Check::MadeFor { materials, .. } => {
+                let (_, target) = made_for(&self.state, part).ok_or("it has no target")?;
+                let id = target.map_err(|e| e.to_string())?.material.id;
+                if materials.contains(&id) {
+                    Ok(format!("made for {id}"))
+                } else {
+                    Err(format!("it is made for {id}"))
+                }
             }
             Check::PrintCheck { check, status, .. } => {
                 let read = self.read(
