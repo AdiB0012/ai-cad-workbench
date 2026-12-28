@@ -86,6 +86,8 @@ export interface FormField {
   shape?: 'cylinder' | 'box';
   /** The only category with the field; another shows it while it has a value. */
   only?: ComponentCategory;
+  /** One held by its eyes has no such size, and shows the field only while it has a value. */
+  notWithEyes?: boolean;
 }
 
 /** The screws a mounting hole can take: the threads of the standard parts (F-401). */
@@ -114,7 +116,7 @@ export const FIELDS: Record<Exclude<GroupId, 'mount' | 'keep_out'>, readonly For
     mm('length_mm', 'components.length'),
     mm('width_mm', 'components.width', { shape: 'box' }),
     mm('height_mm', 'components.height', { shape: 'box' }),
-    mm('sinks_mm', 'components.sinks', { optional: true }),
+    mm('sinks_mm', 'components.sinks', { optional: true, notWithEyes: true }),
   ],
   flange: [
     mm('length_mm', 'components.flange.length'),
@@ -313,7 +315,8 @@ export function fieldsOf(form: ComponentForm, group: keyof typeof FIELDS): reado
   return FIELDS[group].filter(
     (f) =>
       (f.shape === undefined || f.shape === form.text['envelope.shape']) &&
-      (f.only === undefined || f.only === form.category || (form.text[`${group}.${f.key}`] ?? '') !== ''),
+      (((f.only === undefined || f.only === form.category) && !(f.notWithEyes && WITH_EYES.includes(form.category))) ||
+        (form.text[`${group}.${f.key}`] ?? '') !== ''),
   );
 }
 

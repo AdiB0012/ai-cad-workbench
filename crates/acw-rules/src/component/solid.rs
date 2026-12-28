@@ -17,7 +17,7 @@ use crate::standard;
 #[serde(untagged)]
 pub enum Solid {
     /// A body on its mounting face, with what sticks out of it.
-    Standing(Standing),
+    Standing(Box<Standing>),
     /// A component with two ends ([`super::link`]).
     Linked(Linked),
 }
@@ -205,7 +205,9 @@ impl Component {
     pub fn solid(&self) -> Result<Solid, Error> {
         match self.link() {
             Some((pieces, holes)) => Ok(Solid::Linked(Linked { pieces, holes })),
-            None => self.standing().map(Solid::Standing),
+            None => self
+                .standing()
+                .map(|solid| Solid::Standing(Box::new(solid))),
         }
     }
 
