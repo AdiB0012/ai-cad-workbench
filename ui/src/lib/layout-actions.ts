@@ -43,7 +43,7 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
       // A thing that waits for something to stand on comes back to its form.
       const now = view.layoutForm;
       const waits = now?.kind === 'place' && now.place === null && core.skeleton.length === 0;
-      view.openLayout({ kind: 'element', name: null, ...(waits ? { then: $state.snapshot(now) } : {}) });
+      view.openLayout({ kind: 'element', name: null, ...(waits ? { then: { ...now } } : {}) });
     },
   });
   actions.register({

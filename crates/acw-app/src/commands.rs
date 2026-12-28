@@ -16,7 +16,6 @@ use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
-use acw_tools::layout::Tried;
 use acw_tools::on_model::ModelSize;
 use acw_tools::timeline::Page;
 use base64::Engine as _;
@@ -2106,7 +2105,7 @@ pub async fn plan_try<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     edited: Value,
-) -> Result<Tried, Failure> {
+) -> Result<acw_tools::layout::Tried, Failure> {
     let bench = bench.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         bench.change_with(&app, |wb, _| wb.plan_try(&edited))

@@ -147,7 +147,7 @@ test('the plan card shows each component at its place and the room for it, keeps
 
   // An edit of something else leaves them in the plan.
   await plan.getByRole('button', { name: 'Edit' }).click();
-  await expect(around).toHaveCount(2);
+  await expect(plan.getByRole('group', { name: /^(Motor|Battery):/ })).toHaveCount(2);
   await plan.getByRole('button', { name: 'Remove check prints' }).click();
   await plan.getByRole('button', { name: 'Approve and build' }).click();
   const approved = await page.evaluate(
@@ -271,6 +271,9 @@ test('a component comes from the library to its place by hand, and a hole in the
   await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Hole', exact: true }).click();
   const hole = page.getByRole('dialog', { name: 'Hole', exact: true });
   await hole.getByLabel('Where the holes go').selectOption('Mounting holes of Motor');
+  await expect(hole).toContainText('6 × M3, up to 5.5 mm deep');
+  await hole.getByLabel('Kind').selectOption('Clearance for a screw');
+  await hole.getByLabel('Size, such as M3').fill('M3');
   await hole.getByRole('button', { name: 'Add' }).click();
   await expect(hole).toHaveCount(0);
   expect((await edits()).at(-1)).toMatchObject({ tool: 'add_hole', input: { part: 'motor_mount', at: { component: 'motor', item: 'mount.holes' } } });
