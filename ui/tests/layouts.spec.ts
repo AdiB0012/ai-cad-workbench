@@ -119,6 +119,25 @@ test('a place takes the component that is chosen, in one step', async ({ page })
   expect(errors).toEqual([]);
 });
 
+test('what was picked and typed in one project is not in the next', async ({ page }) => {
+  const { errors } = await startCar(page);
+  const choice = slot(page, 'motor').getByRole('combobox');
+  const proposed = await choice.inputValue();
+  const other = await choice.locator('option').evaluateAll((all, first) => all.map((o) => (o as HTMLOptionElement).value).find((value) => value !== '' && value !== first)!, proposed);
+  await choice.selectOption(other);
+  await rule(page, 'width').getByRole('button', { name: /Let go of the rule/ }).click();
+  await page.getByRole('textbox', { name: 'Why does your project leave it?' }).fill('Wide');
+
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/another-car'));
+  await page.keyboard.press('Control+n');
+  await dialog(page).getByRole('radio', { name: /1:10/ }).check();
+  await dialog(page).getByRole('button', { name: 'Choose a folder…' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(choice).toHaveValue(proposed);
+  await expect(page.getByRole('textbox', { name: 'Why does your project leave it?' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('what the core says to a new component stands in its row alone', async ({ page }) => {
   await startCar(page);
   await page.evaluate(() => {

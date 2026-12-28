@@ -911,6 +911,7 @@
             },
             {
               "kind": "stands",
+              "slide": "motor_d / 4",
               "slot": "motor"
             }
           ],
@@ -921,6 +922,7 @@
           "checks": [
             {
               "kind": "stands",
+              "slide": "motor_d / 4",
               "slot": "differential"
             }
           ],

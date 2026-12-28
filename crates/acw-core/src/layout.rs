@@ -150,7 +150,13 @@ pub enum Check {
     /// The component of a slot, once it has one, stands on what the slot
     /// names, held the same way
     /// ([`stands_as`](crate::assembly::Mount::stands_as)).
-    Stands { slot: String },
+    Stands {
+        slot: String,
+        /// How far along its axis it may stand from there. Without it, as far
+        /// as it likes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slide: Option<Quantity>,
+    },
 }
 
 /// Why a check does not hold.
@@ -296,7 +302,7 @@ impl Layout {
                 return Some(format!("rule {id:?} checks nothing"));
             }
             let gone = rule.checks.iter().find_map(|check| match check {
-                Check::Stands { slot } if self.slot(slot).is_none() => Some(slot),
+                Check::Stands { slot, .. } if self.slot(slot).is_none() => Some(slot),
                 _ => None,
             });
             if let Some(slot) = gone {
@@ -392,7 +398,7 @@ impl Layout {
                     gear::reach(&one, &other).map_err(|err| unreadable(err.to_string()))?;
                 bounded(apart, Some(least), Some(most))
             }
-            Check::Stands { slot: id } => {
+            Check::Stands { slot: id, slide } => {
                 let Some(slot) = self.slot(id) else {
                     return Err(unreadable(format!("the layout has no slot {id:?}")));
                 };
@@ -406,12 +412,15 @@ impl Layout {
                     let mount = place.mount(id, state, values);
                     mount.map_err(|err| unreadable(err.to_string()))
                 };
-                let same = (&held.on, &held.anchor) == (&place.on, &place.anchor)
-                    && mount(held)?.stands_as(&mount(&place)?);
-                if same {
-                    Ok(())
+                let past = if (&held.on, &held.anchor) == (&place.on, &place.anchor) {
+                    mount(held)?.stands_as(&mount(&place)?)
                 } else {
-                    Err(Miss::Elsewhere { slot: id.clone() })
+                    None
+                };
+                let most = slide.as_ref().map(length).transpose()?;
+                match past {
+                    Some(past) if most.is_none_or(|most| past <= most + SLACK_MM) => Ok(()),
+                    _ => Err(Miss::Elsewhere { slot: id.clone() }),
                 }
             }
         }
@@ -469,7 +478,7 @@ impl Check {
                 gear_teeth,
                 ..
             } => vec![module, pinion_teeth, gear_teeth],
-            Self::Stands { .. } => Vec::new(),
+            Self::Stands { slide, .. } => slide.iter().collect(),
         }
     }
 
@@ -485,7 +494,7 @@ impl Check {
                 gear_teeth,
                 ..
             } => vec![module, pinion_teeth, gear_teeth],
-            Self::Stands { .. } => Vec::new(),
+            Self::Stands { slide, .. } => slide.iter_mut().collect(),
         }
     }
 
@@ -611,7 +620,7 @@ mod tests {
                 { "id": "clears", "text": "The floor clears the ground.", "checks": [{
                     "kind": "size", "value": "gap", "least": "5 mm" }] },
                 { "id": "motor", "text": "The motor stands on its axis.", "checks": [{
-                    "kind": "stands", "slot": "motor" }] },
+                    "kind": "stands", "slot": "motor", "slide": "2 * gap" }] },
                 { "id": "battery", "text": "The battery lies lengthwise.", "checks": [{
                     "kind": "stands", "slot": "battery" }] },
             ],
@@ -753,10 +762,14 @@ mod tests {
             }
             misses.is_empty()
         };
-        // Along its axis and about it a motor is free, so that the pinion
-        // reaches the gear and the cables come out where there is room.
+        // About its axis a motor is free, so that the cables come out where
+        // there is room, and along it a little: the pinion has to reach the
+        // gear.
         for (change, held) in [
             (json!({ "offset": ["0 mm", "gap + 7 mm", "0 mm"] }), true),
+            (json!({ "offset": ["0 mm", "-gap", "0 mm"] }), true),
+            (json!({ "offset": ["0 mm", "3.1 * gap", "0 mm"] }), false),
+            (json!({ "offset": ["0 mm", "-1.1 * gap", "0 mm"] }), false),
             (json!({ "turn": ["0 deg", "35 deg", "0 deg"] }), true),
             (json!({ "offset": ["80 mm", "0 mm", "60 mm"] }), false),
             (json!({ "offset": ["0 mm", "gap", "1 mm"] }), false),
@@ -771,6 +784,7 @@ mod tests {
         // In a space, a tray lifts it, and it goes in either way round.
         for (change, held) in [
             (json!({ "offset": ["0 mm", "0 mm", "2 mm"] }), true),
+            (json!({ "offset": ["0 mm", "0 mm", "-2 mm"] }), false),
             (json!({ "turn": ["0 deg", "0 deg", "180 deg"] }), true),
             (json!({ "offset": ["0 mm", "200 mm", "0 mm"] }), false),
             (json!({ "offset": ["9 mm", "0 mm", "0 mm"] }), false),

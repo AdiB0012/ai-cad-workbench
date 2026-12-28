@@ -248,7 +248,31 @@ fn made(
     if let Some((name, err)) = after.params().evaluate().errors.iter().next() {
         return Err(broken(file, format_args!("{name}: {err}")));
     }
+    stands(&after).map_err(|err| broken(file, err))?;
     Ok(Made { change, after })
+}
+
+/// Whether every element, interface and slot of a project that started from a
+/// layout has numbers to stand at. The first that has none says why.
+fn stands(state: &ProjectState) -> Result<(), acw_core::Error> {
+    let values = state.params().evaluate();
+    for (name, element) in state.skeleton() {
+        element.resolve(name, &values)?;
+    }
+    for (name, interface) in state.interfaces() {
+        interface.resolve(name, state, &values)?;
+    }
+    // Only a part has a place, so each slot gets an empty one to look at.
+    let mut filled = state.clone();
+    let slots = &state.layout().slots;
+    let parts = slots.iter().fold(ChangeSet::default(), |parts, slot| {
+        parts.set_part(&slot.place.part, crate::add::empty_graph(&slot.place.part))
+    });
+    filled.apply(&parts)?;
+    for slot in slots {
+        slot.place.mount(&slot.id, &filled, &values)?;
+    }
+    Ok(())
 }
 
 fn published(file: &File) -> Vec<Published> {

@@ -314,6 +314,18 @@ fn the_assistant_does_not_get_round_a_rule() {
                           "on": { "skeleton": "battery_bay" },
                           "offset_mm": [0, 200, 0], "turn_deg": [0, 0, 90] });
     refused(&[put("battery", battery)], "battery");
+    // The pinion reaches the gear, and nothing goes through the plate.
+    let far = json!({ "component": "mabuchi-rs-540sh", "on": { "skeleton": "motor_axis" },
+                      "anchor": { "axis": "Z" }, "flip": true, "offset_mm": [0, 150, 0] });
+    refused(&[put("motor", far)], "gears");
+    for (part, component, down) in [
+        ("battery", "gens-ace-redline-2s-5000", -30),
+        ("servo", "hitec-hs-422", -60),
+    ] {
+        let on = json!({ "skeleton": format!("{part}_bay") });
+        let low = json!({ "component": component, "on": on, "offset_mm": [0, 0, down] });
+        refused(&[put(part, low)], part);
+    }
 }
 
 /// F-413, "it asks before it leaves one of its rules".

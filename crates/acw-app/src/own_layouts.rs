@@ -127,6 +127,7 @@ impl OwnLayouts {
 
     /// Adds the layout `text` and answers its id. It takes the place of the
     /// user's layout with the same id, so an edited file can be added again.
+    /// No other file is written over, whatever it is called.
     pub fn add(
         &self,
         text: &str,
@@ -142,11 +143,7 @@ impl OwnLayouts {
         })?;
         let is_it = |found: &Found| found.layout.as_ref().is_ok_and(|one| one.id == layout.id);
         let there = self.found()?.into_iter().find(is_it);
-        // Not the bare id: Windows keeps names such as `con` for devices.
-        let path = there.map_or_else(
-            || folder.join(format!("layout_{}.{ENDING}", layout.id)),
-            |found| found.path,
-        );
+        let path = there.map_or_else(|| free_name(folder, &layout.id), |found| found.path);
         fs::create_dir_all(folder).map_err(|err| Failure::new("io", err.to_string()))?;
         acw_store::files::write_atomic(&path, text)?;
         Ok(layout.id)
@@ -197,6 +194,17 @@ impl OwnLayouts {
         found.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(found)
     }
+}
+
+/// A path in `folder` that nothing has yet, for the layout `id`. Its name is
+/// not the bare id, since Windows keeps some, such as `con`, for devices.
+fn free_name(folder: &Path, id: &str) -> PathBuf {
+    let first = std::iter::once(format!("layout_{id}.{ENDING}"));
+    let more = (2..).map(|n| format!("layout_{id}_{n}.{ENDING}"));
+    let mut paths = first.chain(more).map(|name| folder.join(name));
+    paths
+        .find(|path| path.symlink_metadata().is_err())
+        .expect("the numbers do not end")
 }
 
 /// The text of the file at `path`.
@@ -361,6 +369,18 @@ mod tests {
             ("gens-ace-redline-2s-5000", "no-such", "no component"),
             ("{battery.length}", "{motor.length}", "stands for nothing"),
             ("slot = \"battery\"", "", "picture"),
+            (
+                "skeleton = \"bay\"",
+                "skeleton = \"nowhere\"",
+                "no such element",
+            ),
+            ("offset = \"10 mm\"", "offset = \"no_such\"", "no_such"),
+            (
+                "[[slots]]",
+                "[interfaces.foot]\non = { skeleton = \"nowhere\" }\n\
+                 outline = { d = \"plate_l\" }\n[[slots]]",
+                "has no \"nowhere\"",
+            ),
         ] {
             assert!(CART.contains(from), "{from}");
             let failure = wb.layout_add(&CART.replacen(from, to, 1)).unwrap_err();
@@ -412,6 +432,35 @@ mod tests {
         for name in ["../library.toml", "notes.txt", "deep.toml", ""] {
             assert_eq!(wb.layout_remove(name).unwrap_err().code, "layout_unknown");
         }
+    }
+
+    /// The app may hold the only copy of a layout, so a file that is no longer
+    /// what its name says is never written over.
+    #[test]
+    fn another_file_is_never_written_over() {
+        let dir = TempDir::new().unwrap();
+        let wb = bench(&dir);
+        let file = |name: &str| dir.path().join(FOLDER).join(name);
+        wb.layout_add(CART).unwrap();
+        // The user edits the copy: once it is a layout of its own, once it is
+        // half done.
+        let boat = CART.replace("id = \"cart\"", "id = \"boat\"");
+        for (edited, usable) in [(boat.as_str(), 2), ("half done", 1)] {
+            fs::write(file("layout_cart.toml"), edited).unwrap();
+            wb.layout_add(CART).unwrap();
+            let kept = fs::read_to_string(file("layout_cart.toml")).unwrap();
+            assert_eq!(kept, edited);
+            assert_eq!(own(&wb).0.len(), usable);
+            assert!(
+                own(&wb)
+                    .0
+                    .contains(&("cart".into(), "layout_cart_2.toml".into()))
+            );
+        }
+        // Without a file of its own again, it takes the next name.
+        fs::write(file("layout_cart_2.toml"), "half done too").unwrap();
+        wb.layout_add(CART).unwrap();
+        assert!(file("layout_cart_3.toml").is_file());
     }
 
     /// Without an app-data folder the app's own layouts still start a project.

@@ -55,6 +55,15 @@
     return all.find((one) => one.id === wanted)?.id ?? '';
   }
 
+  // What was picked or typed belongs to its project, also when the next one
+  // started from the same layout.
+  let folder = untrack(() => core.project?.folder);
+  $effect.pre(() => {
+    if (core.project?.folder === folder) return;
+    folder = core.project?.folder;
+    [picks, leaving, answer] = [{}, null, null];
+  });
+
   // A project that closes, or an undo, takes the open form and the answer along.
   $effect.pre(() => {
     if (leaving !== null && ruleNow(leaving.rule)?.left !== null) leaving = null;

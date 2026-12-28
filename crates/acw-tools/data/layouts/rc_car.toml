@@ -252,7 +252,9 @@ to = ["battery_l / 2 + bay_room", "battery_w / 2 + plate_t + receiver_w + 3 * ba
 
 # --- Slots ------------------------------------------------------------------
 
-# Lengthwise in the middle of the car, with the shaft to the left.
+# Lengthwise in the middle of the car, with the shaft to the left. The spur
+# gear is a quarter of the motor's diameter beside it, so that is how far
+# either may slide along its axis before the gears miss each other.
 [[slots]]
 id = "motor"
 name = { en = "Motor", de = "Motor" }
@@ -384,14 +386,14 @@ text = { en = "The pinion on the motor meshes directly with the spur gear on the
 cite = ["direct-drive", "khk-gears"]
 checks = [
   { kind = "mesh", pinion_on = "motor_axis", gear_on = "rear_axle", module = "drive_module", pinion_teeth = "drive_pinion_teeth", gear_teeth = "drive_gear_teeth" },
-  { kind = "stands", slot = "motor" },
+  { kind = "stands", slot = "motor", slide = "motor_d / 4" },
 ]
 
 [[rules]]
 id = "differential"
 text = { en = "The differential sits on the rear axle, in the spur gear.", de = "Das Differenzial sitzt auf der Hinterachse, im Hauptzahnrad." }
 cite = ["x12-specs"]
-checks = [{ kind = "stands", slot = "differential" }]
+checks = [{ kind = "stands", slot = "differential", slide = "motor_d / 4" }]
 
 [[rules]]
 id = "motor"
