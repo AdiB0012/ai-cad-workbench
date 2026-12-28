@@ -586,8 +586,9 @@ fn a_wrong_joint_says_which_field_is_wrong() {
     assert!(err.message.contains("no moving joint"), "{}", err.message);
 }
 
-/// The joint that would close a ring is the one refused, whatever its name,
-/// and not one that was there before.
+/// Two parts that hold only each other hang in the air. The joint that would
+/// do that is the one refused, whatever its name, and not one that was there
+/// before.
 #[test]
 fn the_joint_that_closes_a_ring_is_at_fault() {
     let mut path = open(&corner(), &Kernel::default());
@@ -597,7 +598,7 @@ fn the_joint_that_closes_a_ring_is_at_fault() {
                              "on": "wheel_fl" });
         let err = refused(&mut path, "set_moving_joint", closes);
         assert_eq!(err.field.as_deref(), Some("on"), "{err:?}");
-        let says = "wheel_fl hangs on upright_fl itself";
+        let says = "nothing holds upright_fl and wheel_fl";
         assert!(err.message.contains(name), "{}", err.message);
         assert!(err.message.contains(says), "{}", err.message);
     }
