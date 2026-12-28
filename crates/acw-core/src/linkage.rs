@@ -19,7 +19,7 @@
 //! Wright, "Numerical Optimization", 2006, 10.3): what is held twice agrees
 //! with itself, and what nothing turns does not turn.
 
-use crate::assembly::{Matrix, Pose, dot, product, times};
+use crate::assembly::{Pose, dot, product, shortest_turn, times};
 use crate::motion::{Axle, Kind, Range, about_point, cross, square_to, turn};
 
 /// The two sides of a joint meet when they are this close. It is far below
@@ -45,8 +45,8 @@ const EXACT: f64 = 1e-6;
 /// that says the same as others, and too little to slow the rest.
 const DAMPING: f64 = 1e-11;
 
-/// A movement of which the joints leave less than this share is none: the
-/// joints decide it already.
+/// A movement of which the joints leave less than this share is none: they
+/// decide it already.
 const LEFT_FREE: f64 = 1e-5;
 
 /// A joint between two pieces of a linkage. Piece 0 is the one that the
@@ -173,7 +173,7 @@ impl Linkage {
             .map(|tie| {
                 let (from, to) = (tie.axle.direction, tie.on_axle.direction);
                 let mark = square_to(to);
-                (mark, times(&shortest(to, from), mark))
+                (mark, times(&shortest_turn(to, from), mark))
             })
             .collect();
         Self {
@@ -198,17 +198,57 @@ impl Linkage {
 
     /// Whether `drive` can move the linkage while the ones in `held` stay.
     pub fn is_free(&self, stand: &Stand, held: &[Drive], drive: Drive) -> bool {
+        self.freedom(stand, held, drive) > LEFT_FREE
+    }
+
+    /// The drives that settle where the pieces are, apart from idle spins:
+    /// of `asked`, from the last to the first, each that the ones after it
+    /// leave free, and then joints of the linkage that stay as they are. A
+    /// joint that has little to do with what is asked comes first there. So a
+    /// wheel that goes up takes its wishbones along, and does not steer.
+    pub fn settled(&self, stand: &Stand, asked: &[Drive]) -> (Vec<Drive>, Vec<Drive>) {
+        let mut wanted: Vec<Drive> = Vec::new();
+        for drive in asked.iter().rev() {
+            if !wanted.contains(drive) && self.is_free(stand, &wanted, *drive) {
+                wanted.push(*drive);
+            }
+        }
+        let mut others: Vec<(f64, Drive)> = (0..self.ties.len())
+            .filter(|i| matches!(self.ties[*i].kind, Kind::Revolute | Kind::Slider))
+            .map(Drive::Joint)
+            .filter_map(|drive| {
+                let alone = self.freedom(stand, &[], drive);
+                let beside = self.freedom(stand, &wanted, drive);
+                (beside > LEFT_FREE).then(|| (beside / alone, drive))
+            })
+            .collect();
+        // The order of joints that are as free as each other stays.
+        others.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut all = wanted.clone();
+        for (_, drive) in others {
+            if self.is_free(stand, &all, drive) {
+                all.push(drive);
+            }
+        }
+        wanted.reverse();
+        let still = all.split_off(wanted.len());
+        (wanted, still)
+    }
+
+    /// How much of the movement along `drive` the joints leave while the
+    /// ones in `held` stay, from 0 to 1.
+    fn freedom(&self, stand: &Stand, held: &[Drive], drive: Drive) -> f64 {
         let held: Vec<(Drive, f64)> = held.iter().map(|d| (*d, 0.0)).collect();
         let rows = self.rows(&stand.ways, &held);
         let row = self.lead(&stand.ways, drive, 0.0);
         let whole = across(&row, &row).sqrt();
         if whole <= f64::EPSILON {
-            return false;
+            return 0.0;
         }
         // What is left of it once all that the others say is taken away.
         let along: Vec<f64> = rows.iter().map(|other| across(other, &row)).collect();
         let Some(shares) = self.solved(&rows, along) else {
-            return false;
+            return 0.0;
         };
         let mut left = vec![[0.0; 6]; self.centres.len()];
         for (row, share) in rows.iter().zip(shares).chain([(&row, -1.0)]) {
@@ -219,7 +259,7 @@ impl Linkage {
             }
         }
         let left = left.iter().skip(1).flatten().map(|c| c * c).sum::<f64>();
-        left.sqrt() > LEFT_FREE * whole
+        left.sqrt() / whole
     }
 
     /// How far along `drive` the pieces are.
@@ -654,7 +694,7 @@ impl Idle {
             return;
         }
         let line = line.map(|c| c / long);
-        let wanted = shortest(was.map(|c| c / was_long), line);
+        let wanted = shortest_turn(was.map(|c| c / was_long), line);
         // The spin that takes a direction square to the line from where it
         // is to where it is wanted.
         let mark = square_to(line);
@@ -758,20 +798,6 @@ fn across(a: &Row, b: &Row) -> f64 {
 
 fn squares(rows: &[Row]) -> f64 {
     rows.iter().map(|row| row.off * row.off).sum()
-}
-
-/// The shortest turn from one unit vector to another less than half a turn
-/// away.
-fn shortest(from: [f64; 3], to: [f64; 3]) -> Matrix {
-    let about = cross(from, to);
-    let sin = length(about);
-    if sin <= 0.0 {
-        return Pose::AS_MODELED.rotation;
-    }
-    turn(
-        about.map(|c| c / sin),
-        sin.atan2(dot(from, to)).to_degrees(),
-    )
 }
 
 fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

@@ -12,8 +12,16 @@
 //! **One point says where a joint is**, by a name of the skeleton, of an
 //! interface or of the moving part itself (F-106, F-119). Both sides of the
 //! joint meet there as the parts stand, so where it is in each of them
-//! follows from the two placements, and a loop of joints is closed at
-//! position 0 whatever its parts look like.
+//! follows from the two placements.
+//!
+//! **A second name may say where it is on the part it hangs on**, `on_at`.
+//! Then the parts can fail to meet: a wishbone that got longer no longer ends
+//! where the upright begins. The joint brings them together, and position 0
+//! is where they stand once they meet.
+//!
+//! **Joints may close a loop**, as those of a suspension do. A place may then
+//! move by several joints, and whoever moves one of them moves them all
+//! ([`moved`]).
 //!
 //! Turning is counter-clockwise seen from the tip of the axis, and an axis
 //! points the positive way of the project's X, Y or Z it lies nearest. So a
@@ -22,12 +30,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod moved;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::assembly::{
     AxisAnchor, FaceAnchor, Found, Matrix, OnInterface, OnSkeleton, Placement, Pose, dot,
-    find_face, named_face, product, times,
+    find_face, named_face, product, shortest_turn, times,
 };
 use crate::error::{Error, Fault};
 use crate::graph::Quantity;
@@ -40,6 +50,10 @@ use crate::why::Why;
 /// Two parts of a direction are as large as each other within this, as for
 /// the worker's axes.
 const AS_LARGE: f64 = 1e-6;
+
+/// The sine of the tilt below which a ball is upright, so that it leans to no
+/// side.
+const UPRIGHT: f64 = 1e-9;
 
 /// How a joint moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +96,10 @@ pub struct MovingJoint {
     /// A fixed joint has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<At>,
+    /// The same spot on the part it hangs on. When absent, that part is taken
+    /// to be there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_at: Option<At>,
     /// How far it goes back and forth from where the part stands: angles, or
     /// lengths for a slider. A revolute joint without them turns all the way
     /// round. A ball has only `highest`, how far it tilts to any side.
@@ -110,29 +128,53 @@ pub struct Axle {
     pub direction: [f64; 3],
 }
 
-/// Where a joint is, before anybody knows where the moving part stands.
+/// Where a joint is on its two parts, before anybody knows where these stand.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Seat {
-    point: [f64; 3],
-    /// A ball at a bare point has none.
-    direction: Option<[f64; 3]>,
-    /// The two are in the space of the moving part.
-    in_part: bool,
+    kind: Kind,
+    at: Offer,
+    /// None when only the moving part says where the joint is.
+    on_at: Option<Offer>,
 }
 
 impl Seat {
-    /// The same in the project, once the moving part stands at `pose`.
-    pub fn axle(&self, pose: &Pose) -> Axle {
-        let (point, direction) = if self.in_part {
-            let turned = self.direction.map(|way| times(&pose.rotation, way));
-            (pose.apply(self.point), turned)
-        } else {
-            (self.point, self.direction)
+    /// The joint in the project, first on the part it moves and then on the
+    /// one it hangs on, once these stand at `moves` and `on`.
+    ///
+    /// A line says nothing of where along it the joint is. The other side
+    /// says that, as the parts stand, and between two lines the middle of the
+    /// moving part's own face does.
+    pub fn axles(&self, moves: &Pose, on: &Pose) -> (Axle, Axle) {
+        let at = self.at.seen(moves);
+        let Some(on) = self.on_at.map(|on_at| on_at.seen(on)) else {
+            let axle = Axle {
+                point: at.point(),
+                direction: at.direction(),
+            };
+            return (axle, axle);
         };
-        Axle {
-            point,
-            direction: direction.map_or(along(crate::graph::BaseAxis::Z), positive),
+        let (mut point, mut on_point) = (at.point(), on.point());
+        match self.kind {
+            Kind::Ball if at.exact && on.exact => {}
+            Kind::Ball if on.exact || !at.exact && at.middle.is_none() => {
+                point = at.nearest(on_point);
+            }
+            Kind::Slider if !(at.line && on.line) => on_point = point,
+            _ => on_point = on.nearest(point),
         }
+        // A ball that has an axis on one side only is upright as it stands.
+        let direction = if at.way.is_some() { &at } else { &on }.direction();
+        let on_direction = on.way.map_or(direction, |way| {
+            let same = dot(way, direction) >= 0.0;
+            way.map(|c| if same { c } else { 0.0 - c })
+        });
+        (
+            Axle { point, direction },
+            Axle {
+                point: on_point,
+                direction: on_direction,
+            },
+        )
     }
 }
 
@@ -151,13 +193,77 @@ fn positive(way: [f64; 3]) -> [f64; 3] {
 
 /// What a name offers a joint: a definite point, a line it can turn about,
 /// and a way it can slide.
-#[derive(Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Offer {
     middle: Option<[f64; 3]>,
+    /// The middle is a point of its own, not halfway along a hole.
+    exact: bool,
     /// A point of the line, or of the plane when there is no line.
     through: [f64; 3],
     line: bool,
+    /// A unit vector; a ball at a bare point has none.
     way: Option<[f64; 3]>,
+    /// All of it is in the space of the part.
+    in_part: bool,
+}
+
+impl Offer {
+    /// The same in the project, once its part stands at `pose`.
+    fn seen(self, pose: &Pose) -> Self {
+        if !self.in_part {
+            return self;
+        }
+        Self {
+            middle: self.middle.map(|point| pose.apply(point)),
+            through: pose.apply(self.through),
+            way: self.way.map(|way| times(&pose.rotation, way)),
+            ..self
+        }
+    }
+
+    fn point(&self) -> [f64; 3] {
+        self.middle.unwrap_or(self.through)
+    }
+
+    fn direction(&self) -> [f64; 3] {
+        self.way.map_or(along(crate::graph::BaseAxis::Z), positive)
+    }
+
+    /// The point of the line that is nearest to `point`.
+    fn nearest(&self, point: [f64; 3]) -> [f64; 3] {
+        let way = self.direction();
+        let off = std::array::from_fn(|i| point[i] - self.through[i]);
+        let far = dot(off, way);
+        std::array::from_fn(|i| self.through[i] + far * way[i])
+    }
+
+    /// Why no joint of the kind `kind` can be there. One side of a ball says
+    /// where its middle is, and `beside` another one a line is enough.
+    fn problem(&self, kind: Kind, beside: bool) -> Option<&'static str> {
+        match kind {
+            Kind::Revolute if !self.line || self.way.is_none() => Some(
+                "a part turns about an axis: a round face or an axis of the part, an axis of \
+                 the skeleton, or an interface",
+            ),
+            Kind::Slider if self.way.is_none() => {
+                Some("a part slides along an axis or square to a flat face, not at a point")
+            }
+            Kind::Ball if self.middle.is_none() && !(beside && self.line) => Some(
+                "a ball swings about a point: a point of the skeleton, a round face of the \
+                 part, or an interface",
+            ),
+            _ => None,
+        }
+    }
+}
+
+/// One of the two sides of a joint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// The part it moves, `at`.
+    Moves,
+    /// The part it hangs on, `on_at`.
+    On,
 }
 
 impl MovingJoint {
@@ -165,7 +271,7 @@ impl MovingJoint {
     pub fn problem(&self) -> Option<&'static str> {
         let (lowest, highest) = (self.lowest.is_some(), self.highest.is_some());
         match self.kind {
-            Kind::Fixed if self.at.is_some() || lowest || highest => {
+            Kind::Fixed if self.at.is_some() || self.on_at.is_some() || lowest || highest => {
                 return Some("a fixed joint does not move, so it has no at and no range");
             }
             Kind::Fixed => {}
@@ -183,32 +289,45 @@ impl MovingJoint {
             }
             _ => {}
         }
+        if self.on.is_none() && matches!(self.on_at, Some(At::Axis(_) | At::Face(_))) {
+            return Some("on_at names a face or an axis of the part it hangs on, so it needs on");
+        }
         (self.on.as_ref() == Some(&self.moves)).then_some("a part cannot hang on itself")
     }
 
-    /// The face of the moving part the joint is at, when one says so. Where
-    /// it is comes from the part's rebuild.
-    pub fn face(&self) -> Option<&str> {
-        match &self.at {
-            Some(At::Face(face)) => Some(&face.face),
+    /// The place and the face of its part that one side of the joint is at,
+    /// when a face says so. Where that is comes from the part's rebuild.
+    pub fn face(&self, side: Side) -> Option<(&str, &str)> {
+        let (place, at) = match side {
+            Side::Moves => (Some(&self.moves), &self.at),
+            Side::On => (self.on.as_ref(), &self.on_at),
+        };
+        match (place, at) {
+            (Some(place), Some(At::Face(face))) => Some((place, &face.face)),
             _ => None,
         }
     }
 
     /// The name that face has in `state`'s rebuild of the part.
-    pub fn face_in<'a>(&'a self, state: &'a ProjectState) -> Option<&'a str> {
-        let part = &state.placement(&self.moves)?.part;
-        Some(named_face(state, part, self.face()?))
+    pub fn face_in<'a>(&'a self, state: &'a ProjectState, side: Side) -> Option<&'a str> {
+        let (place, face) = self.face(side)?;
+        Some(named_face(state, &state.placement(place)?.part, face))
+    }
+
+    fn sides(&self) -> impl Iterator<Item = &At> {
+        self.at.iter().chain(&self.on_at)
     }
 
     /// Whether the joint is at `element` of the skeleton.
     pub fn is_at_element(&self, element: &str) -> bool {
-        matches!(&self.at, Some(At::Skeleton(at)) if at.skeleton == element)
+        self.sides()
+            .any(|at| matches!(at, At::Skeleton(at) if at.skeleton == element))
     }
 
     /// Whether the joint is at the interface `name`.
     pub fn is_at_interface(&self, name: &str) -> bool {
-        matches!(&self.at, Some(At::Interface(at)) if at.interface == name)
+        self.sides()
+            .any(|at| matches!(at, At::Interface(at) if at.interface == name))
     }
 
     /// Whether the joint moves the place or carries it.
@@ -263,8 +382,14 @@ impl MovingJoint {
         Some(state.placement(&self.moves)?.part.clone())
     }
 
-    /// The places the joint links, both there and in one tree with the other
-    /// joints: a part hangs on one joint, and on no part that hangs on it.
+    /// The place the joint moves and the one it hangs on.
+    fn ends(&self) -> (&str, Option<&str>) {
+        (&self.moves, self.on.as_deref())
+    }
+
+    /// The place the joint moves, once both its places are there and the
+    /// parts hang on the project: over other joints or not, one of them has
+    /// to be on a part that no joint moves.
     pub fn links<'s>(&self, name: &str, state: &'s ProjectState) -> Result<&'s Placement, Error> {
         let place = |field, place: &str| {
             state.placement(place).ok_or_else(|| {
@@ -276,26 +401,17 @@ impl MovingJoint {
         if let Some(on) = &self.on {
             place("on", on)?;
         }
-        let twin = state
-            .joints()
-            .find(|(other, joint)| *other != name && joint.moves == self.moves);
-        if let Some((twin, _)) = twin {
-            let message = format!("{} moves by the joint {twin} already", self.moves);
-            return Err(self.wrong(name, state, "moves", message));
-        }
-        let mut on = self.on.as_deref();
-        // Longer than there are joints is a loop that this one hangs on.
-        for _ in state.joints() {
-            let Some(carrier) = on else { break };
-            if carrier == self.moves {
-                let on = self.on.as_deref().unwrap_or_default();
-                let message = format!("{on} hangs on {} itself", self.moves);
-                return Err(self.wrong(name, state, "on", message));
-            }
-            on = state
-                .joints()
-                .find(|(_, joint)| joint.moves == carrier)
-                .and_then(|(_, joint)| joint.on.as_deref());
+        let others = state.joints().filter(|(other, _)| *other != name);
+        let mut joints: Vec<_> = others.map(|(_, joint)| joint.ends()).collect();
+        joints.push(self.ends());
+        if !moved::Graph::of(&joints).holds(&self.moves) {
+            let on = self.on.as_deref().unwrap_or_default();
+            let message = format!(
+                "nothing holds {} and {on}: every part they hang on is moved by a joint \
+                 itself, and none of these joints is on the project or on a part that stands still",
+                self.moves
+            );
+            return Err(self.wrong(name, state, "on", message));
         }
         Ok(moves)
     }
@@ -372,99 +488,115 @@ impl MovingJoint {
     ) -> Result<Option<Range>, Error> {
         self.links(name, state)?;
         let range = self.range(name, state, values)?;
-        if self.face().is_none() {
-            self.seat(name, state, values, None)?;
+        for side in [Side::Moves, Side::On] {
+            if self.face(side).is_none() {
+                self.offer(name, state, values, side, None)?;
+            }
         }
         Ok(range)
     }
 
-    /// Where the joint is; none for a fixed one. `rebuilt` is the
-    /// `rebuild_part` result of the moving part, which only a face needs.
+    /// Where the joint is; none for a fixed one. `rebuilt` gives the
+    /// `rebuild_part` results of the part it moves and of the one it hangs
+    /// on. Only a side at a face needs its own.
     pub fn seat(
         &self,
         name: &str,
         state: &ProjectState,
         values: &Evaluation,
-        rebuilt: Option<&Value>,
+        rebuilt: [Option<&Value>; 2],
     ) -> Result<Option<Seat>, Error> {
-        let Some(at) = &self.at else {
-            return Ok(None);
+        let offer = |side, rebuilt| self.offer(name, state, values, side, rebuilt);
+        let at = offer(Side::Moves, rebuilt[0])?;
+        let on_at = offer(Side::On, rebuilt[1])?;
+        let Some(at) = at else { return Ok(None) };
+        if self.kind == Kind::Ball
+            && at.middle.is_none()
+            && on_at.is_some_and(|on| on.middle.is_none())
+        {
+            let message = "both sides of a ball give a line, and none the point it swings about";
+            return Err(self.wrong(name, state, "on_at", message.to_string()));
+        }
+        Ok(Some(Seat {
+            kind: self.kind,
+            at,
+            on_at,
+        }))
+    }
+
+    /// Where one side of the joint is, once a joint of its kind can be there.
+    fn offer(
+        &self,
+        name: &str,
+        state: &ProjectState,
+        values: &Evaluation,
+        side: Side,
+        rebuilt: Option<&Value>,
+    ) -> Result<Option<Offer>, Error> {
+        let (at, beside) = match side {
+            Side::Moves => (&self.at, self.on_at.is_some()),
+            Side::On => (&self.on_at, true),
         };
-        let (field, offer) = match at {
-            At::Axis(AxisAnchor { axis }) => (
-                "at.axis",
-                Offer {
-                    middle: Some([0.0; 3]),
-                    line: true,
-                    way: Some(along(*axis)),
-                    ..Offer::default()
-                },
-            ),
-            At::Face(FaceAnchor { face }) => ("at.face", self.at_face(name, state, face, rebuilt)?),
+        let Some(at) = at else { return Ok(None) };
+        let field = match (side, at) {
+            (Side::Moves, At::Axis(_)) => "at.axis",
+            (Side::Moves, At::Face(_)) => "at.face",
+            (Side::Moves, At::Skeleton(_)) => "at.skeleton",
+            (Side::Moves, At::Interface(_)) => "at.interface",
+            (Side::On, At::Axis(_)) => "on_at.axis",
+            (Side::On, At::Face(_)) => "on_at.face",
+            (Side::On, At::Skeleton(_)) => "on_at.skeleton",
+            (Side::On, At::Interface(_)) => "on_at.interface",
+        };
+        let offer = match at {
+            At::Axis(AxisAnchor { axis }) => Offer {
+                middle: Some([0.0; 3]),
+                exact: true,
+                line: true,
+                way: Some(along(*axis)),
+                in_part: true,
+                ..Offer::default()
+            },
+            At::Face(_) => self.at_face(name, state, side, field, rebuilt)?,
             At::Skeleton(OnSkeleton { skeleton }) => {
                 let element = state.skeleton_element(skeleton).ok_or_else(|| {
                     let message = "the skeleton has no such element".to_string();
-                    let fault = Fault::NoElement;
-                    self.gone(name, state, "at.skeleton", skeleton, fault, message)
+                    self.gone(name, state, field, skeleton, Fault::NoElement, message)
                 })?;
                 let frame = element
                     .resolve(skeleton, values)
-                    .map_err(|err| self.wrong(name, state, "at.skeleton", err.to_string()))?;
-                let offer = Offer {
-                    middle: (frame.kind == FrameKind::Point).then_some(frame.point),
+                    .map_err(|err| self.wrong(name, state, field, err.to_string()))?;
+                let point = frame.kind == FrameKind::Point;
+                Offer {
+                    middle: point.then_some(frame.point),
+                    exact: point,
                     through: frame.point,
                     line: frame.kind == FrameKind::Axis,
                     way: frame.direction,
-                };
-                ("at.skeleton", offer)
+                    in_part: false,
+                }
             }
             At::Interface(OnInterface { interface }) => {
                 let shared = state.interface(interface).ok_or_else(|| {
                     let message = "the project has no such interface".to_string();
-                    let fault = Fault::NoInterface;
-                    self.gone(name, state, "at.interface", interface, fault, message)
+                    self.gone(name, state, field, interface, Fault::NoInterface, message)
                 })?;
                 let lies = shared
                     .resolve(interface, state, values)
-                    .map_err(|err| self.wrong(name, state, "at.interface", err.to_string()))?;
-                let offer = Offer {
+                    .map_err(|err| self.wrong(name, state, field, err.to_string()))?;
+                Offer {
                     middle: Some(lies.pose.move_mm),
+                    exact: true,
                     through: lies.pose.move_mm,
                     line: true,
                     way: Some(lies.pose.rotation.map(|row| row[2])),
-                };
-                ("at.interface", offer)
+                    in_part: false,
+                }
             }
         };
-        let point = offer.middle.unwrap_or(offer.through);
-        let fits = match self.kind {
-            Kind::Fixed => None,
-            Kind::Revolute => (offer.line && offer.way.is_some())
-                .then_some(())
-                .ok_or(
-                    "a part turns about an axis: a round face or an axis of the part, an axis of \
-                     the skeleton, or an interface",
-                )
-                .err(),
-            Kind::Slider => offer
-                .way
-                .ok_or("a part slides along an axis or square to a flat face, not at a point")
-                .err(),
-            Kind::Ball => offer
-                .middle
-                .ok_or(
-                    "a ball swings about a point: a point of the skeleton, a round face of the \
-                     part, or an interface",
-                )
-                .err(),
-        };
-        match fits {
+        match offer.problem(self.kind, beside) {
             Some(message) => Err(self.wrong(name, state, field, message.to_string())),
-            None => Ok(Some(Seat {
-                point,
-                direction: offer.way,
-                in_part: matches!(at, At::Axis(_) | At::Face(_)),
-            })),
+            None => Ok(Some(offer)),
         }
     }
 
@@ -472,12 +604,13 @@ impl MovingJoint {
         &self,
         name: &str,
         state: &ProjectState,
-        face: &str,
+        side: Side,
+        field: &'static str,
         rebuilt: Option<&Value>,
     ) -> Result<Offer, Error> {
-        let called = self.face_in(state).unwrap_or(face);
-        let fault =
-            |fault, message: String| self.gone(name, state, "at.face", face, fault, message);
+        let (_, face) = self.face(side).unwrap_or_default();
+        let called = self.face_in(state, side).unwrap_or(face);
+        let fault = |fault, message: String| self.gone(name, state, field, face, fault, message);
         match find_face(rebuilt, called) {
             Found::None => Err(fault(
                 Fault::NoFace,
@@ -490,7 +623,7 @@ impl MovingJoint {
             Found::NoFrame => Err(self.wrong(
                 name,
                 state,
-                "at.face",
+                field,
                 format!("{face:?} is neither flat nor round, so nothing moves about it"),
             )),
             Found::One(frame) => Ok(Offer {
@@ -499,9 +632,11 @@ impl MovingJoint {
                     FrameKind::Axis => middle_of(rebuilt, called, &frame),
                     FrameKind::Plane | FrameKind::Space => None,
                 },
+                exact: frame.kind == FrameKind::Point,
                 through: frame.point,
                 line: frame.kind == FrameKind::Axis,
                 way: frame.direction,
+                in_part: true,
             }),
         }
     }
@@ -525,124 +660,187 @@ fn middle_of(rebuilt: Option<&Value>, name: &str, axis: &crate::Frame) -> Option
     Some(std::array::from_fn(|i| axis.point[i] + way[i] * half))
 }
 
+/// Between the place of a bought part and its feature, in the name of the
+/// half that goes in and out: the rod of the shock `damper` at the place
+/// `shock_fl` is the piece `shock_fl/damper`. No name of a place or a feature
+/// holds this character.
+pub const HALF: char = '/';
+
 /// A joint with every number of it, as [`moved`] takes it. One that could
-/// not be worked out has no `axle` or no `range`, and moves nothing.
+/// not be worked out has no `axles` or no `range`, and moves nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub name: String,
     pub kind: Kind,
     pub moves: String,
     pub on: Option<String>,
-    pub axle: Option<Axle>,
+    /// Where the joint is on the part it moves and on the one it hangs on, as
+    /// these stand in their places ([`Seat::axles`]).
+    pub axles: Option<(Axle, Axle)>,
     pub range: Option<Range>,
+    /// What a slider's position is called when nothing has moved: the length
+    /// of a shock is said as a length. `range` counts from there.
+    pub zero: f64,
 }
 
-/// A joint, and the position it is to take: one number, in degrees or
-/// millimetres, and for a ball three angles, how far it tilts, to which side,
-/// and how far it spins.
+/// What is to move, and how far.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Asked {
-    pub joint: String,
-    pub position: Vec<f64>,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Asked {
+    /// A joint, and the position it is to take: one number, in degrees or
+    /// millimetres, and for a ball three angles, how far it tilts, to which
+    /// side, and how far it spins.
+    Joint { joint: String, position: Vec<f64> },
+    /// A place that hangs on a loop, and how far its part's origin goes up
+    /// from where it stands, as the wheel of a car over a bump.
+    Lift { place: String, up_mm: f64 },
+}
+
+impl Asked {
+    /// The joint `name` at `position`.
+    pub fn joint(name: &str, position: &[f64]) -> Self {
+        Self::Joint {
+            joint: name.to_string(),
+            position: position.to_vec(),
+        }
+    }
+
+    /// The place `name` goes up by `up_mm`, or down.
+    pub fn lift(name: &str, up_mm: f64) -> Self {
+        Self::Lift {
+            place: name.to_string(),
+            up_mm,
+        }
+    }
 }
 
 /// Where the parts stand with some joints moved.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Moved {
     /// Where every joint that can move is now. One that was asked for is at
-    /// the position asked for, or at the end of its range that is nearest.
+    /// the position asked for, or as near to it as it gets.
     pub positions: BTreeMap<String, Vec<f64>>,
-    /// Each place that stands elsewhere than its placement puts it.
+    /// How far up each place went that can be lifted ([`Asked::Lift`]).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lifts: BTreeMap<String, f64>,
+    /// Each place that stands elsewhere than its placement puts it, and each
+    /// half of a bought part that does ([`HALF`]).
     pub poses: BTreeMap<String, Pose>,
+    /// The joints of a loop that only go along: nothing can be asked of them
+    /// where the parts stand.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub follows: BTreeSet<String>,
+    /// Why what was asked for last did not go all the way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Stopped>,
+    /// The loops whose parts do not meet, however they are turned. They stay
+    /// in their places.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<OpenLoop>,
 }
 
-/// Where the parts stand once the joints are where `asked` wants them, the
-/// one asked for last at the end. All others are at 0. `placed` says where
-/// each part stands in its place.
+/// What ends the travel of a joint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stopped {
+    /// This joint is at the end of its own range.
+    Joint { joint: String, highest: bool },
+    /// The parts reach no further: two of them are in line.
+    Reach,
+}
+
+/// A loop of joints that cannot be closed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OpenLoop {
+    /// The joint whose two sides stay furthest apart.
+    pub joint: String,
+    pub gap_mm: f64,
+    pub gap_deg: f64,
+    /// The places in the loop.
+    pub places: Vec<String>,
+}
+
+/// Where the parts stand once all that `asked` names moved, what it asks for
+/// last at the end. All others are at 0, except in a loop,
+/// where they go where the parts take them. `placed` says where each part
+/// stands in its place.
 ///
-/// Every joint is moved where it was with all parts in their places, and
-/// then taken along by what it hangs on, the outermost joint first (the
-/// product of exponentials; Lynch and Park, "Modern Robotics", 4.1). So the
-/// order makes no difference while the joints are one tree.
+/// A joint that is in no loop is moved where it was with all parts in their
+/// places, and then taken along by what it hangs on, the outermost joint
+/// first (the product of exponentials; Lynch and Park, "Modern Robotics",
+/// 4.1). So the order makes no difference among those. The joints of a loop
+/// are solved together ([`crate::linkage`]): there the one asked for last
+/// gets its position, and the others keep theirs as far as they can.
 pub fn moved(links: &[Link], placed: &BTreeMap<String, Pose>, asked: &[Asked]) -> Moved {
-    let by_place: BTreeMap<&str, &Link> = links.iter().map(|l| (l.moves.as_str(), l)).collect();
-    let mut positions: BTreeMap<String, Vec<f64>> = links
-        .iter()
-        .filter_map(|link| Some((link.name.clone(), link.held(link.at_rest()?)?)))
-        .collect();
-    for Asked { joint, position } in asked {
-        let link = links.iter().find(|link| link.name == *joint);
-        if let Some(held) = link.and_then(|link| link.held(position)) {
-            positions.insert(joint.clone(), held);
-        }
-    }
-    let mut poses = BTreeMap::new();
-    for (place, pose) in placed {
-        let mut way = Pose::AS_MODELED;
-        let mut at = place.as_str();
-        // No chain is longer than there are joints, unless it is a loop,
-        // which has no link that moves.
-        for _ in links {
-            let Some(link) = by_place.get(at) else { break };
-            let Some(step) = link.step(positions.get(&link.name)) else {
-                way = Pose::AS_MODELED;
-                break;
-            };
-            way = step.then(&way);
-            let Some(on) = &link.on else { break };
-            at = on;
-        }
-        let stands = way.then(pose);
-        if stands.differs(pose) {
-            poses.insert(place.clone(), stands);
-        }
-    }
-    Moved { positions, poses }
+    moved::moved(links, placed, asked)
 }
 
-/// The places that go along when the one at `place` moves, in order.
+/// The places that go along when the one at `place` moves, in order. In a
+/// loop every part does.
 pub fn carried(state: &ProjectState, place: &str) -> Vec<String> {
-    let mut found = BTreeSet::from([place]);
-    // Each round finds at least one more, or is the last.
-    loop {
-        let more: Vec<&str> = state
-            .joints()
-            .filter(|(_, joint)| joint.on.as_deref().is_some_and(|on| found.contains(on)))
-            .map(|(_, joint)| joint.moves.as_str())
-            .filter(|moves| !found.contains(moves))
-            .collect();
-        if more.is_empty() {
-            break;
+    let joints = state
+        .joints()
+        .map(|(_, joint)| joint.ends())
+        .collect::<Vec<_>>();
+    let graph = moved::Graph::of(&joints);
+    let mut found = BTreeSet::new();
+    for (nth, (_, joint)) in state.joints().enumerate() {
+        if joint.moves == place {
+            found.extend(graph.carried(nth));
         }
-        found.extend(more);
     }
     found.remove(place);
     found.into_iter().map(str::to_string).collect()
 }
 
 impl Link {
-    /// The position in which the part stands in its place.
-    fn at_rest(&self) -> Option<&'static [f64]> {
-        match self.kind {
-            Kind::Fixed => None,
-            Kind::Revolute | Kind::Slider => Some(&[0.0]),
-            Kind::Ball => Some(&[0.0; 3]),
-        }
+    /// The position in which the part stands in its place. A ball between two
+    /// parts that each have an axis tilts there as these two do.
+    fn at_rest(&self) -> Option<Vec<f64>> {
+        let rest = match self.kind {
+            Kind::Fixed => return None,
+            Kind::Revolute | Kind::Slider => vec![0.0],
+            Kind::Ball => self.angles(&Pose::AS_MODELED.rotation)?,
+        };
+        self.held(&rest)
+    }
+
+    /// The position of a ball once its part has turned by `rotation` from its
+    /// place, seen from the part it hangs on.
+    fn angles(&self, rotation: &Matrix) -> Option<Vec<f64>> {
+        let (axle, on) = self.axles?;
+        let way = on.direction;
+        let rotation = product(rotation, &shortest_turn(way, axle.direction));
+        let leans = times(&rotation, way);
+        let hinge = cross(way, leans);
+        let sin = dot(hinge, hinge).sqrt();
+        let mark = square_to(way);
+        let about = |from, to| dot(cross(from, to), way).atan2(dot(from, to)).to_degrees();
+        let tilt = sin.atan2(dot(way, leans)).to_degrees();
+        let (side, spun) = if sin <= UPRIGHT {
+            (0.0, rotation)
+        } else {
+            let hinge = hinge.map(|c| c / sin);
+            (about(mark, hinge), product(&turn(hinge, -tilt), &rotation))
+        };
+        Some(vec![tilt, side, about(mark, times(&spun, mark))])
+    }
+
+    /// The position `held` as it is said to the user.
+    fn said(&self, held: Vec<f64>) -> Vec<f64> {
+        held.into_iter().map(|value| value + self.zero).collect()
+    }
+
+    /// The position the user means by `said`.
+    fn meant(&self, said: &[f64]) -> Vec<f64> {
+        said.iter().map(|value| value - self.zero).collect()
     }
 
     /// `position` within what the joint can do. None for a joint that does
     /// not move, and for a position that is none of this kind.
     fn held(&self, position: &[f64]) -> Option<Vec<f64>> {
         let range = self.range?;
-        self.axle?;
-        let whole = |angle: f64| {
-            if angle.abs() <= 180.0 {
-                angle
-            } else {
-                (angle + 180.0).rem_euclid(360.0) - 180.0
-            }
-        };
+        self.axles?;
         if !position.iter().all(|value| value.is_finite()) {
             return None;
         }
@@ -660,21 +858,18 @@ impl Link {
         }
     }
 
-    /// The way everything on the joint goes from position 0 to `position`,
+    /// The way everything on the joint goes from its place to `position`,
     /// while what it hangs on stays. None for a joint that is not worked
     /// out: what hangs there stays where it stands.
     fn step(&self, position: Option<&Vec<f64>>) -> Option<Pose> {
         if self.kind == Kind::Fixed {
             return Some(Pose::AS_MODELED);
         }
-        let axle = self.axle?;
+        let (axle, on) = self.axles?;
         self.range?;
-        let Some(position) = position else {
-            return Some(Pose::AS_MODELED);
-        };
-        let way = axle.direction;
-        Some(match (self.kind, position.as_slice()) {
-            (Kind::Revolute, [angle]) => about_point(&turn(way, *angle), axle.point),
+        let way = on.direction;
+        let step = match (self.kind, position?.as_slice()) {
+            (Kind::Revolute, [angle]) => about_point(&turn(way, *angle), on.point),
             (Kind::Slider, [far]) => Pose {
                 move_mm: way.map(|c| c * far),
                 ..Pose::AS_MODELED
@@ -682,10 +877,29 @@ impl Link {
             (Kind::Ball, [tilt, side, spin]) => {
                 let hinge = times(&turn(way, *side), square_to(way));
                 let rotation = product(&turn(hinge, *tilt), &turn(way, *spin));
-                about_point(&rotation, axle.point)
+                about_point(&rotation, on.point)
             }
-            _ => Pose::AS_MODELED,
-        })
+            _ => return None,
+        };
+        if axle == on {
+            return Some(step);
+        }
+        // The part comes to the one it hangs on, turned the shortest way.
+        let rotation = shortest_turn(axle.direction, way);
+        let meets = Pose {
+            move_mm: std::array::from_fn(|i| on.point[i] - times(&rotation, axle.point)[i]),
+            rotation,
+        };
+        Some(step.then(&meets))
+    }
+}
+
+/// The same angle within half a turn either way.
+fn whole(angle: f64) -> f64 {
+    if angle.abs() <= 180.0 {
+        angle
+    } else {
+        (angle + 180.0).rem_euclid(360.0) - 180.0
     }
 }
 
@@ -807,7 +1021,7 @@ mod tests {
             name,
             state,
             &state.params().evaluate(),
-            Some(&upright([0.0, 0.0, 1.0])),
+            [Some(&upright([0.0, 0.0, 1.0])); 2],
         )
     }
 
@@ -828,14 +1042,17 @@ mod tests {
             .map(|(name, joint)| {
                 joint.links(name, state).unwrap();
                 let rebuilt = upright(way);
-                let seat = joint.seat(name, state, &values, Some(&rebuilt)).unwrap();
+                let rebuilt = [Some(&rebuilt); 2];
+                let seat = joint.seat(name, state, &values, rebuilt).unwrap();
+                let on = joint.on.as_ref().map_or(Pose::AS_MODELED, |on| placed[on]);
                 Link {
                     name: name.to_string(),
                     kind: joint.kind,
                     moves: joint.moves.clone(),
                     on: joint.on.clone(),
-                    axle: seat.map(|seat| seat.axle(&placed[&joint.moves])),
+                    axles: seat.map(|seat| seat.axles(&placed[&joint.moves], &on)),
                     range: joint.range(name, state, &values).unwrap(),
+                    zero: 0.0,
                 }
             })
             .collect();
@@ -843,11 +1060,8 @@ mod tests {
     }
 
     fn at(positions: &[(&str, &[f64])]) -> Vec<Asked> {
-        let pairs = positions.iter().map(|(joint, position)| Asked {
-            joint: (*joint).into(),
-            position: position.to_vec(),
-        });
-        pairs.collect()
+        let asked = positions.iter();
+        asked.map(|(joint, to)| Asked::joint(joint, to)).collect()
     }
 
     fn close(a: [f64; 3], b: [f64; 3]) {
@@ -923,7 +1137,7 @@ mod tests {
         for lean in [0.0_f64, 7.0, 12.0] {
             let (sin, cos) = lean.to_radians().sin_cos();
             let (links, placed) = linked(&state, [0.0, -sin, cos]);
-            let axle = links[0].axle.unwrap();
+            let (axle, _) = links[0].axles.unwrap();
             close(axle.direction, [0.0, -sin, cos]);
             // The middle of the bore, 4 mm up along it.
             close(axle.point, [200.0, 70.0 - 4.0 * sin, 50.0 + 4.0 * cos]);
@@ -941,12 +1155,17 @@ mod tests {
     #[test]
     fn a_joint_turns_the_same_way_however_the_part_stands() {
         for way in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [-0.6, 0.0, -0.8]] {
-            let axle = Seat {
-                point: [0.0; 3],
-                direction: Some(way),
+            let at = Offer {
+                way: Some(way),
                 in_part: true,
-            }
-            .axle(&Pose::AS_MODELED);
+                ..Offer::default()
+            };
+            let seat = Seat {
+                kind: Kind::Revolute,
+                at,
+                on_at: None,
+            };
+            let (axle, _) = seat.axles(&Pose::AS_MODELED, &Pose::AS_MODELED);
             assert!(axle.direction[2] > 0.0, "{axle:?}");
         }
         // Halfway between two axes the earlier one says which way is on.
@@ -1063,7 +1282,10 @@ mod tests {
             }
         }
         // A ball sits halfway along its bore.
-        assert_eq!(of("ball", bore).unwrap().unwrap().point, [0.0, 0.0, 4.0]);
+        assert_eq!(
+            of("ball", bore).unwrap().unwrap().at.point(),
+            [0.0, 0.0, 4.0]
+        );
         for (at, fault) in [
             (json!({ "face": "gone.wall" }), Fault::NoFace),
             (json!({ "face": "ribs.side" }), Fault::SeveralFaces),
@@ -1084,38 +1306,32 @@ mod tests {
     }
 
     #[test]
-    fn the_joints_are_one_tree() {
+    fn the_joints_hang_on_something_that_stands() {
         let state = with(&corner(), &[("steer_fl", steer())]);
         let fixed = |moves: &str, on: &str| json!({ "kind": "fixed", "moves": moves, "on": on });
-        let why = |joints: &[(&str, Value)], name: &str| {
-            let state = with(&state, joints);
-            let err = state.joint(name).unwrap().links(name, &state).unwrap_err();
-            err.to_string()
-        };
-        assert!(
-            why(&[("again", fixed("upright_fl", "wheel_fl"))], "again")
-                .contains("moves by the joint steer_fl already")
-        );
         let ring = [
             ("a", fixed("wheel_fl", "cap_fl")),
             ("b", fixed("cap_fl", "wheel_fl")),
         ];
+        let turning = with(&state, &ring);
         for name in ["a", "b"] {
-            assert!(why(&ring, name).contains("itself"));
+            let joint = turning.joint(name).unwrap();
+            let err = joint.links(name, &turning).unwrap_err().to_string();
+            assert!(err.contains("nothing holds"), "{err}");
         }
-        // One that hangs on a ring it is no part of is not at fault.
-        let mut steers = steer();
-        steers["on"] = json!("wheel_fl");
-        let hung = with(
-            &state,
-            &[ring[0].clone(), ring[1].clone(), ("steer_fl", steers)],
-        );
         assert!(
-            hung.joint("steer_fl")
+            turning
+                .joint("steer_fl")
                 .unwrap()
-                .links("steer_fl", &hung)
+                .links("steer_fl", &turning)
                 .is_ok()
         );
+        // One that holds any of its parts holds the ring.
+        let held = with(&turning, &[("c", fixed("cap_fl", "upright_fl"))]);
+        for (name, joint) in held.joints() {
+            assert!(joint.links(name, &held).is_ok(), "{name}");
+        }
+        assert_eq!(carried(&held, "upright_fl"), ["cap_fl", "wheel_fl"]);
         for (joint, field) in [
             (fixed("mirror", "wheel_fl"), "moves"),
             (fixed("cap_fl", "mirror"), "on"),
@@ -1134,8 +1350,9 @@ mod tests {
                 kind: Kind::Revolute,
                 moves: moves.into(),
                 on: Some(on.into()),
-                axle: None,
+                axles: None,
                 range: None,
+                zero: 0.0,
             })
             .collect();
         let placed = ["x", "y", "z"].map(|p| (p.to_string(), Pose::AS_MODELED));

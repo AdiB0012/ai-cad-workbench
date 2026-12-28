@@ -415,3 +415,31 @@ fn a_ball_tilts_no_further_than_it_may() {
     assert_eq!(stop, Some(Stop::Joint { tie, highest: true }));
     assert!((stand.at[tie] - 3.0).abs() < SAME);
 }
+
+#[test]
+fn what_is_not_asked_for_stays_as_it_is() {
+    // The corner with a rack that steers: raising the wheel does not steer.
+    let mut ties = corner::ties();
+    let last = ties.len() - 1;
+    ties[last].on = 9;
+    let across = at(corner::RACK, [0.0, 1.0, 0.0]);
+    ties.push(tie(Kind::Slider, 9, 0, across, Some((-8.0, 8.0))));
+    let linkage = Linkage::new(10, ties);
+    let rest = linkage.rest().unwrap();
+    let rack = Drive::Joint(last + 1);
+    let arm = Drive::Joint(corner::LOWER_PIVOT);
+    let shock = Drive::Joint(corner::SHOCK);
+    assert_eq!(
+        linkage.settled(&rest, &[wheel_up()]),
+        (vec![wheel_up()], vec![rack])
+    );
+    // Steering leaves one more freedom, and one joint of the travel holds it.
+    let (wanted, still) = linkage.settled(&rest, &[rack]);
+    assert_eq!((wanted, still.len()), (vec![rack], 1));
+    // Of two that say the same, the last one counts.
+    assert_eq!(
+        linkage.settled(&rest, &[arm, rack, shock]),
+        (vec![rack, shock], vec![])
+    );
+    assert_eq!(linkage.settled(&rest, &[]).1.len(), 2);
+}
