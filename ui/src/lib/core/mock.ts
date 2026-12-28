@@ -33,6 +33,7 @@ import type {
   EditResult,
   ElementView,
   InterfaceView,
+  JointView,
   FixesView,
   EventName,
   Events,
@@ -106,6 +107,7 @@ import {
   NO_LAYOUT,
   type MockLayout,
 } from './mock-assembly';
+import { mockJointChanges, mockJointPositions, mockJoints, mockSetMovingJoint } from './mock-moving';
 import { mockInterfaceChanges, mockInterfaces, mockSetInterface, mockTakeSide, seatedParts } from './mock-interfaces';
 import { mockCollisions } from './mock-collisions';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
@@ -339,13 +341,14 @@ function alsoDiffers(now: Model, then: Model): AlsoDiffers[] {
 const VARIANTS = ['start_variant', 'open_variant', 'change_variant'];
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
-function laidOut(model: Model): { skeleton: ElementView[]; interfaces: InterfaceView[]; places: PlaceView[] } {
+function laidOut(model: Model): { skeleton: ElementView[]; interfaces: InterfaceView[]; places: PlaceView[]; joints: JointView[] } {
   const { parts, parameters, layout = NO_LAYOUT } = model;
-  if (layout === NO_LAYOUT) return { skeleton: [], interfaces: [], places: [] };
+  if (layout === NO_LAYOUT) return { skeleton: [], interfaces: [], places: [], joints: [] };
   return {
     skeleton: mockSkeleton(layout, parameters),
     interfaces: mockInterfaces(layout, parts, parameters),
     places: mockPlaces(layout, around(model)),
+    joints: mockJoints(layout, around(model)),
   };
 }
 
@@ -426,6 +429,7 @@ const EDITS = [
   'gear_mesh',
   'set_skeleton',
   'set_interface',
+  'set_moving_joint',
   'apply_interface',
   'place_part',
   'set_clearance',
@@ -476,7 +480,7 @@ function withComponents(tool: string, input: unknown, proposed: Proposed, model:
 }
 
 /** The tools that say where parts stand and what they share, and change no shape by themselves (F-111, F-117, F-118). */
-const LAYOUT_TOOLS = ['set_skeleton', 'set_interface', 'place_part'];
+const LAYOUT_TOOLS = ['set_skeleton', 'set_interface', 'place_part', 'set_moving_joint'];
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
 function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
@@ -532,7 +536,7 @@ function setRule(args: Record<string, unknown>, model: Model): Proposed {
   return { model: { ...model, start: made.start }, result: { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
 }
 
-/** `set_skeleton`, `set_interface` and `place_part` (F-111, F-117, F-118). */
+/** `set_skeleton`, `set_interface`, `set_moving_joint` and `place_part` (F-111, F-117, F-118). */
 function layOut(tool: string, args: Record<string, unknown>, model: Model): Proposed {
   const { parameters, layout = NO_LAYOUT } = model;
   const input = args as Record<string, InputValue>;
@@ -541,6 +545,8 @@ function layOut(tool: string, args: Record<string, unknown>, model: Model): Prop
       ? mockSetSkeleton(input, layout, parameters, WRITTEN_AT)
       : tool === 'set_interface'
         ? mockSetInterface(input, layout, around(model), WRITTEN_AT)
+        : tool === 'set_moving_joint'
+          ? mockSetMovingJoint(input, layout, around(model), WRITTEN_AT)
         : mockPlacePart(input, layout, around(model), WRITTEN_AT);
   if ('code' in made) {
     const { code, message, ...where } = made;
@@ -661,6 +667,7 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return gearMesh(args, model);
     case 'set_skeleton':
     case 'set_interface':
+    case 'set_moving_joint':
       return layOut(tool, args, model);
     case 'place_part':
       return args.component === undefined ? layOut(tool, args, model) : placeComponent(args, model);
@@ -1246,13 +1253,16 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   // Its places go with it (F-111), and its pieces on build plates (F-511).
   const plates = (model.plates ?? []).map((p) => ({ ...p, pieces: p.pieces.filter((piece) => piece.part !== part.id) }));
   const places = Object.entries(model.layout?.places ?? {}).filter(([, place]) => place.part !== part.id);
+  // And what moves it or hangs on it (F-111).
+  const stays = (place: unknown) => place === undefined || places.some(([name]) => name === place);
+  const joints = Object.entries(model.layout?.joints ?? {}).filter(([, { input }]) => stays(input.moves) && stays(input.on));
   return dropped({
     model: {
       ...model,
       parts: model.parts.filter((p) => p !== part),
       ...(model.plates && { plates: plates.filter((p) => p.pieces.length > 0) }),
       ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
-      ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places) } }),
+      ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places), ...(model.layout.joints && { joints: Object.fromEntries(joints) }) } }),
     },
     result: {
       ok: true,
@@ -2123,6 +2133,51 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A front corner whose wheel rolls on an upright that steers (F-111): it
+  // swings about the king pin by 30 degrees each way, and what hangs on it goes
+  // along. The arm slides with the travel of the suspension.
+  const steered: MockProject = {
+    name: 'steered',
+    made_for,
+    asSketched: true,
+    parts: [
+      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 200, width_mm: 80 } }, 6, 'Plate that carries the front axle'),
+      plain('arm', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 24, width_mm: 40 } }, 6, 'Carries the upright'),
+      plain('upright', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 24, width_mm: 20 } }, 40, 'Holds the wheel, and steers it'),
+      plain('wheel', { id: 'c', circle: { centre_mm: [0, 0], d_mm: 60 } }, 24, 'The left front wheel'),
+    ],
+    parameters: [
+      { name: 'lock', expression: '30 deg', value: '30.00 deg', error: null, used_by: NO_USERS },
+      { name: 'track_width', expression: '160 mm', value: '160.00 mm', error: null, used_by: NO_USERS },
+      { name: 'travel', expression: '12 mm', value: '12.00 mm', error: null, used_by: NO_USERS },
+    ],
+    layout: {
+      skeleton: {
+        floor: { input: { plane: { plane: 'XY' } }, intent: why('The underside of the car') },
+        front_axle: { input: { axis: { axis: 'Y', through_mm: [70, 0, 30] } }, intent: why('The front wheels turn about it') },
+        king_pin: { input: { axis: { axis: 'Z', through_mm: [70, { expr: 'track_width / 2 - 10 mm' }, 0] } }, intent: why('The upright steers about it') },
+      },
+      places: {
+        chassis: { part: 'chassis', input: { on: { skeleton: 'floor' } }, intent: null },
+        arm: { part: 'arm', input: { on: { skeleton: 'floor' }, offset_mm: [70, 60, 2] }, intent: null },
+        upright: { part: 'upright', input: { on: { skeleton: 'king_pin' }, offset_mm: [0, 0, 10] }, intent: null },
+        wheel: { part: 'wheel', input: { anchor: { axis: 'Z' }, on: { skeleton: 'front_axle' }, offset_mm: [0, { expr: 'track_width / 2 + 2 mm' }, 0] }, intent: null },
+      },
+      joints: {
+        bump: {
+          input: { kind: 'slider', moves: 'arm', on: 'chassis', at: { axis: 'Z' }, range_mm: [{ expr: '-travel / 3' }, { expr: 'travel' }] },
+          intent: why('The wheel gives way to a bump'),
+        },
+        roll: { input: { kind: 'revolute', moves: 'wheel', on: 'upright', at: { skeleton: 'front_axle' } }, intent: why('The wheel rolls') },
+        steer: {
+          input: { kind: 'revolute', moves: 'upright', on: 'arm', at: { skeleton: 'king_pin' }, range_deg: [{ expr: '-lock' }, { expr: 'lock' }] },
+          intent: why('The front wheels steer'),
+        },
+      },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   // A plate and a mount that share four screw holes (F-118): each has a side of the interface.
   const holes = [[-15, 10], [15, 10], [15, -10], [-15, -10]].map((at_mm, i) => ({ id: 'abcd'[i]!, at_mm }));
   const takes = (side: 'base' | 'attached', face: string, kind: string, why: string): FeatureView =>
@@ -2406,6 +2461,7 @@ export function mockProjects(): Record<string, MockProject> {
     // The same without the files Git left out, as on another computer (F-709).
     '/projects/cloned': { ...tracedCar(gearbox), name: 'cloned', lacks: [MOCK_FILES.motor.file, MOCK_FILES.sideView.file] },
     '/projects/buggy': buggy,
+    '/projects/steered': steered,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/box': screwedLid,
@@ -2628,6 +2684,7 @@ function emptySlices(): Slices {
     skeleton: [],
     interfaces: [],
     places: [],
+    joints: [],
     layout: null,
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
@@ -3524,6 +3581,7 @@ export function createMockCore(
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
       interfaces: mockInterfaceChanges(state.interfaces, laidOut(change).interfaces),
       places: mockPlaceChanges(state.places, laidOut(change).places),
+      joints: mockJointChanges(state.joints, laidOut(change).joints),
       rules: mockRuleChanges(start, change.start ?? null),
       blueprints: movedBlueprints(change.brought ?? NOTHING_BROUGHT),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
@@ -3843,6 +3901,7 @@ export function createMockCore(
       skeleton: [],
       interfaces: [],
       places: [],
+      joints: [],
       layout: null,
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,
@@ -4071,6 +4130,7 @@ export function createMockCore(
       return Promise.resolve(startMs);
     },
     project_snapshot: () => Promise.resolve({ revision, slices: structuredClone(shown) } satisfies Snapshot),
+    joint_positions: ({ asked }) => Promise.resolve(mockJointPositions(shown.places, shown.joints, asked)),
     project_pick_folder: () => {
       const answer = picked;
       picked = null;

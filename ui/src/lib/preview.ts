@@ -4,7 +4,7 @@
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
 import { movedParts } from './assembly';
-import type { ElementChange, FieldChange, InputValue, InterfaceChange, Measured, PartSlicing, PlaceChange, PreviewView, RuleChange, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
+import type { ElementChange, FieldChange, InputValue, InterfaceChange, JointChange, MotionKind, Measured, PartSlicing, PlaceChange, PreviewView, RuleChange, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
 import { featureName, fullName, partName, placeName } from './names.svelte';
@@ -200,6 +200,21 @@ function interfaceRows({ name, change, fields }: InterfaceChange, t: Translate):
   });
 }
 
+/** A moving joint that comes or goes, or each of its values that is written otherwise (F-111). */
+function jointRows({ joint, kind, moves, change, fields }: JointChange, t: Translate): PreviewRow[] {
+  const label = t('preview.joint', { name: joint });
+  if (change === 'removed') return [{ label, before: null, after: null, note: t('preview.removed') }];
+  if (change === 'added') return [{ label, before: null, after: t('preview.jointMoves', { place: placeName(moves, moves), does: t(`moving.does.${kind}`) }), note: t('preview.new') }];
+  return fields.map((field): PreviewRow => {
+    if (field.field === 'kind') return { label, before: t(`moving.does.${field.before as MotionKind}`), after: t(`moving.does.${field.after as MotionKind}`), note: null };
+    if (!field.field.startsWith('range_')) return fieldRow(label, field, t);
+    const ends = (value: InputValue) => (Array.isArray(value) ? value.map((end) => fieldText(field.field, end, t)).join(' … ') : null);
+    const [before, after] = [ends(field.before), ends(field.after)];
+    const none = kind === 'revolute' ? t('moving.free') : t('preview.removed');
+    return { label: t('preview.jointRange', { name: joint }), before, after, note: after === null ? none : null };
+  });
+}
+
 /** What the change does to parts it does not write to (F-118, F-119), or `null` when there are none. */
 export interface AlsoAffected {
   /** The ids of all of them, the ones with another shape first. */
@@ -215,8 +230,8 @@ export interface AlsoAffected {
  * the layout alone, so no part looks different, or it puts parts at several
  * new places, and as modeled they would lie one inside the other.
  */
-export function isLaidOut({ parts, meshes, places, skeleton, interfaces }: PreviewView): boolean {
-  const alone = parts.length === 0 && meshes.length === 0 && places.length + skeleton.length + interfaces.length > 0;
+export function isLaidOut({ parts, meshes, places, skeleton, interfaces, joints }: PreviewView): boolean {
+  const alone = parts.length === 0 && meshes.length === 0 && places.length + skeleton.length + interfaces.length + joints.length > 0;
   return alone || places.filter((p) => p.change === 'added').length > 1;
 }
 
@@ -258,7 +273,8 @@ function ruleRow({ text, why }: RuleChange, t: Translate): PreviewRow {
  * The rows of the preview: the named parameters first, then the rules of
  * the layout that go or come back, then what the project and its parts are
  * made for, then the elements of the skeleton, the
- * interfaces between parts and the places that change or move, then each
+ * interfaces between parts, the moving joints and the places that change or
+ * move, then each
  * part with its size along each axis, its volume, its estimated mass and
  * what it takes to print where they change, its own fields and its features.
  * A new part shows its whole size. `slicing` says what the parts take as
@@ -289,6 +305,7 @@ export function previewRows(preview: PreviewView, t: Translate, slicing: readonl
   rows.push(...preview.targets.map((change) => targetRow(change, t)));
   rows.push(...preview.skeleton.flatMap((change) => elementRows(change, t)));
   rows.push(...preview.interfaces.flatMap((change) => interfaceRows(change, t)));
+  rows.push(...preview.joints.flatMap((change) => jointRows(change, t)));
   rows.push(...preview.places.flatMap((change) => placeRows(change, t)));
   for (const part of preview.parts) {
     const name = partName(part.part);

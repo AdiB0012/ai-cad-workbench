@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import { createMockCore } from './core/mock';
+import { mockJointPositions } from './core/mock-moving';
+import type { ElementView, InterfaceView, JointsMoved, JointView, PlaceView, Pose, Vec3 } from './core';
+import type { CoreState } from './core-state.svelte';
+import {
+  anchorOf,
+  anchorsFor,
+  carriedBy,
+  freeJoint,
+  jointCall,
+  jointFields,
+  jointWords,
+  knobsOf,
+  looseEnd,
+  markedJoint,
+  positionOf,
+  positionText,
+  rangeWords,
+  stopAt,
+  stopsOf,
+} from './moving';
+import type { View } from './view.svelte';
+
+const Z: Vec3 = [0, 0, 1];
+const joint = (name: string, more: Partial<JointView> = {}): JointView => ({
+  joint: name,
+  kind: 'revolute',
+  moves: name,
+  on: null,
+  input: {},
+  axle: { point: [0, 0, 0], direction: Z },
+  range: { lowest: -30, highest: 30, free: false },
+  waits: false,
+  error: null,
+  intent: null,
+  ...more,
+});
+const place = (name: string, on: Record<string, string> = { skeleton: 'floor' }, part = name): PlaceView => ({
+  place: name,
+  part,
+  input: { part, on },
+  pose: null,
+  waits: false,
+  error: null,
+  intent: null,
+});
+const element = (name: string, kind: ElementView['kind']): ElementView => ({ name, kind, input: {}, frame: null, error: null, intent: null });
+const SKELETON = [element('floor', 'plane'), element('king_pin', 'axis'), element('ball_top', 'point'), element('bay', 'space')];
+const MOUNT: InterfaceView = { name: 'mount', input: {}, holes: [], taken: [], error: null, intent: null };
+
+describe('the stops of a slider (F-111)', () => {
+  it('hold 0, both ends and round values between them', () => {
+    const steer = stopsOf(-30, 30, '°');
+    expect(steer.slice(0, 3)).toEqual([-30, -29.5, -29]);
+    expect(steer).toContain(0);
+    expect(steer.at(-1)).toBe(30);
+    const travel = stopsOf(-7.25, 12.33, 'mm');
+    expect([travel[0], travel[1], travel.at(-2), travel.at(-1)]).toEqual([-7.25, -7.2, 12.3, 12.33]);
+    expect(travel).toContain(0);
+  });
+
+  it('are a degree apart all the way round, and none is there twice', () => {
+    const round = stopsOf(-180, 180, '°');
+    expect(round).toHaveLength(361);
+    expect(new Set(round).size).toBe(361);
+    // A small slide keeps fine steps, however short it is.
+    expect(stopsOf(0, 0.5, 'mm').slice(0, 3)).toEqual([0, 0.005, 0.01]);
+    expect(stopsOf(0, 1e-9, 'mm').length).toBeLessThan(400);
+  });
+
+  it('take the one nearest to where the core says the joint is', () => {
+    const [knob] = knobsOf(joint('steer'));
+    expect(knob!.stops[stopAt(knob!, 29.9)]).toBe(30);
+    expect(knob!.stops[stopAt(knob!, 0)]).toBe(0);
+  });
+
+  it('are one slider for a turn or a slide, three for a ball and none for what cannot move', () => {
+    const names = (more: Partial<JointView>) => knobsOf(joint('a', more)).map(({ name, unit }) => `${name} ${unit}`);
+    expect(names({})).toEqual(['null °']);
+    expect(names({ kind: 'slider' })).toEqual(['null mm']);
+    expect(names({ kind: 'ball', range: { lowest: 0, highest: 20, free: false } })).toEqual(['tilt °', 'side °', 'spin °']);
+    expect(names({ kind: 'fixed', range: null, axle: null })).toEqual([]);
+    expect(names({ axle: null, range: null })).toEqual([]);
+  });
+});
+
+describe('what the panel says of a joint', () => {
+  const places = [place('chassis'), place('wheel_fl', { skeleton: 'floor' }, 'wheel')];
+  it('names what it does and on what, and how far it goes', () => {
+    expect(jointWords(joint('a', { on: 'chassis' }), places)).toBe('turns on Chassis');
+    expect(jointWords(joint('a', { on: 'wheel_fl', kind: 'slider' }), places)).toBe('slides on wheel_fl');
+    expect(jointWords(joint('a'), places)).toBe('turns');
+    expect(rangeWords(joint('a'))).toBe('-30° to 30°');
+    expect(rangeWords(joint('a', { range: { lowest: -180, highest: 180, free: true } }))).toBe('all the way round');
+    expect(rangeWords(joint('a', { kind: 'slider', range: { lowest: 0, highest: 12.5, free: false } }))).toBe('0 mm to 12.5 mm');
+    expect(rangeWords(joint('a', { kind: 'ball', range: { lowest: 0, highest: 20, free: false } }))).toBe('tilts by up to 20°');
+    expect(rangeWords(joint('a', { kind: 'fixed', range: null }))).toBeNull();
+    expect(positionText(-0.001, '°')).toBe('0°');
+  });
+
+  it('marks the axis of the open form, else of the joint moved last, and none that its carrier took along', () => {
+    const joints = [joint('steer', { moves: 'upright' }), joint('roll', { moves: 'wheel', on: 'upright' })];
+    const at = (poses: JointsMoved['poses'], moved: string[], form: string | null) =>
+      markedJoint(
+        { joints, jointsMoved: { positions: {}, poses } } as unknown as CoreState,
+        { moved: moved.map((name) => ({ joint: name, position: [1] })), layoutForm: form === null ? null : { kind: 'joint', name: form } } as unknown as View,
+      )?.joint ?? null;
+    const turned: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [1, 0, 0] };
+    expect(at({}, [], null)).toBeNull();
+    expect(at({}, ['steer', 'roll'], null)).toBe('roll');
+    expect(at({}, ['steer'], 'roll')).toBe('roll');
+    expect(at({ upright: turned }, ['steer', 'roll'], null)).toBeNull();
+    expect(at({ upright: turned }, ['roll', 'steer'], null)).toBe('steer');
+  });
+
+  it('lists what goes along, however far down the chain', () => {
+    const joints = [joint('roll', { moves: 'wheel', on: 'upright' }), joint('steer', { moves: 'upright', on: 'arm' }), joint('bump', { moves: 'arm', on: 'chassis' })];
+    expect(carriedBy('arm', joints)).toEqual(['upright', 'wheel']);
+    expect(carriedBy('wheel', joints)).toEqual([]);
+  });
+
+  it('a joint nobody moved is at 0', () => {
+    const core = { jointsMoved: { positions: { roll: [12] }, poses: {} } } as unknown as CoreState;
+    expect(positionOf(core, joint('roll'))).toEqual([12]);
+    expect(positionOf(core, joint('steer'))).toEqual([0]);
+    expect(positionOf(core, joint('top', { kind: 'ball' }))).toEqual([0, 0, 0]);
+  });
+});
+
+describe('the form of a joint', () => {
+  it('offers only what a joint of the kind can be at, and starts at what the part stands on', () => {
+    expect(anchorsFor('revolute', SKELETON, [MOUNT])).toEqual({ skeleton: ['skeleton.king_pin'], interfaces: ['interface.mount'] });
+    expect(anchorsFor('slider', SKELETON, []).skeleton).toEqual(['skeleton.floor', 'skeleton.king_pin']);
+    expect(anchorsFor('ball', SKELETON, []).skeleton).toEqual(['skeleton.ball_top']);
+    expect(anchorOf('revolute', place('upright', { skeleton: 'king_pin' }), SKELETON, [])).toBe('skeleton.king_pin');
+    // A part does not turn about a plane, so its own axis is the start.
+    expect(anchorOf('revolute', place('upright'), SKELETON, [])).toBe('axis.Z');
+    expect(anchorOf('revolute', place('mount', { interface: 'mount' }), SKELETON, [MOUNT])).toBe('interface.mount');
+  });
+
+  it('starts with a part that nothing moves yet, and a free name', () => {
+    const joints = [joint('chassis_joint', { moves: 'chassis' })];
+    expect(looseEnd([place('chassis'), place('wheel')], joints)).toBe('wheel');
+    expect(looseEnd([], [])).toBe('');
+    expect(freeJoint('wheel', joints)).toBe('wheel_joint');
+    expect(freeJoint('chassis', joints)).toBe('chassis_joint_2');
+  });
+
+  it('sends what the tool takes, each kind with its own range', () => {
+    const fields = jointFields(null, 'upright', 'skeleton.king_pin', 'steer');
+    expect(jointCall(fields)).toEqual({ name: 'steer', kind: 'revolute', moves: 'upright', at: { skeleton: 'king_pin' } });
+    expect(jointCall({ ...fields, on: 'arm', free: false, turn: ['-lock', '30'], intent: ' It steers ' })).toEqual({
+      name: 'steer',
+      kind: 'revolute',
+      moves: 'upright',
+      on: 'arm',
+      at: { skeleton: 'king_pin' },
+      range_deg: [{ expr: '-lock' }, 30],
+      intent: 'It steers',
+    });
+    expect(jointCall({ ...fields, kind: 'slider', at: 'face', face: 'body.end', slide: ['0', '12,5'] })).toMatchObject({ at: { face: 'body.end' }, range_mm: [0, 12.5] });
+    expect(jointCall({ ...fields, kind: 'ball', at: 'interface.mount', tilt: '15' })).toMatchObject({ at: { interface: 'mount' }, tilt_deg: 15 });
+    expect(jointCall({ ...fields, kind: 'fixed' })).toEqual({ name: 'steer', kind: 'fixed', moves: 'upright' });
+  });
+
+  it('sends nothing while a field it needs is empty', () => {
+    const fields = jointFields(null, 'upright', 'axis.Z', 'steer');
+    expect(jointCall({ ...fields, name: ' ' })).toBeNull();
+    expect(jointCall({ ...fields, moves: '' })).toBeNull();
+    expect(jointCall({ ...fields, at: 'face' })).toBeNull();
+    expect(jointCall({ ...fields, free: false, turn: ['', '30'] })).toBeNull();
+    expect(jointCall({ ...fields, kind: 'ball', tilt: '' })).toBeNull();
+    // An empty range of another kind is none of this one's.
+    expect(jointCall({ ...fields, slide: ['', ''] })).not.toBeNull();
+  });
+
+  it('opened on a joint makes the call that made it', () => {
+    for (const input of [
+      { kind: 'revolute', moves: 'upright', on: 'arm', at: { skeleton: 'king_pin' }, range_deg: [{ expr: '-lock' }, 30] },
+      { kind: 'revolute', moves: 'wheel', at: { axis: 'Z' } },
+      { kind: 'slider', moves: 'arm', at: { face: 'body.end' }, range_mm: [0, { expr: 'travel' }] },
+      { kind: 'ball', moves: 'rod', at: { interface: 'mount' }, tilt_deg: 20 },
+      { kind: 'fixed', moves: 'rod', on: 'arm' },
+    ] as const) {
+      const made = joint('a', { kind: input.kind, moves: input.moves, on: 'on' in input ? input.on : null, input: structuredClone(input) as unknown as JointView['input'] });
+      expect(jointCall(jointFields(made, '', '', ''))).toEqual({ name: 'a', ...input });
+    }
+  });
+});
+
+describe('the mocked core', () => {
+  it('moves what hangs on a joint along with it, and holds both limits', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/steered' });
+    const { places, joints } = (await core.invoke('project_snapshot')).slices;
+    expect(joints.map(({ joint: name, range }) => [name, range?.lowest, range?.highest])).toEqual([['bump', -4, 12], ['roll', -180, 180], ['steer', -30, 30]]);
+    const { positions, poses } = mockJointPositions(places, joints, [{ joint: 'steer', position: [90] }]);
+    expect(positions).toEqual({ bump: [0], roll: [0], steer: [30] });
+    expect(Object.keys(poses).sort()).toEqual(['upright', 'wheel']);
+    const wheel = poses.wheel!.move_mm;
+    // 12 mm beside the king pin, turned about it by 30 degrees.
+    expect(wheel[0]).toBeCloseTo(70 - 12 * Math.sin(Math.PI / 6), 6);
+    expect(wheel[1]).toBeCloseTo(70 + 12 * Math.cos(Math.PI / 6), 6);
+    const bumped = mockJointPositions(places, joints, [{ joint: 'bump', position: [12] }]);
+    expect(Object.keys(bumped.poses).sort()).toEqual(['arm', 'upright', 'wheel']);
+  });
+});

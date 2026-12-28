@@ -12,6 +12,7 @@
   import type { EditResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { movedParts } from '../lib/assembly';
+  import { calledAt } from '../lib/moving';
   import { kernelBroke } from '../lib/failure';
   import { touchingFaces } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
@@ -51,10 +52,13 @@
       if (users.length > 0) out.push(t('edit.usedBy', { features: users.map((user) => pathName(user)).join(', ') }));
       else if (result.moves.length + reshaped.length === 0) out.push(t('edit.unused'));
     }
+    // A joint moves nothing by itself: it says what goes along once the part moves (F-111).
+    const carries = Array.isArray(m.carries) ? m.carries.map(String) : null;
+    if (carries && carries.length > 0) out.push(t('moving.carries', { places: carries.map((place) => calledAt(place, core.places)).join(', ') }));
     if (reshaped.length > 0) out.push(t('edit.reshapes', { parts: reshaped.map((part) => partName(part)).join(', ') }));
     if (result.moves.length > 0) {
       out.push(t('edit.moves', { parts: movedParts(result.moves) }));
-    } else if (layout && reshaped.length === 0) {
+    } else if (layout && !carries && reshaped.length === 0) {
       out.push(t('edit.movesNone'));
     }
     return out;

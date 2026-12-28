@@ -272,6 +272,8 @@ export interface Users {
   interfaces: string[];
   /** Places of parts, by their offset or turn. */
   places: string[];
+  /** Moving joints, by how far they go (F-111). */
+  joints: string[];
   /** Rules of the layout the project started from (F-413). */
   rules: string[];
   /** Its places for bought parts, by their offset or turn. */
@@ -772,6 +774,8 @@ export interface Slices {
   interfaces: InterfaceView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
+  /** What turns, slides or swings between them, by name (F-111). */
+  joints: JointView[];
   /** The layout the project started from, with its slots and rules (F-413); `null` in one that started empty. */
   layout: LayoutView | null;
   /** Which placed parts run into each other or come too near (F-112). */
@@ -1853,6 +1857,8 @@ export interface PreviewView {
   interfaces: InterfaceChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
+  /** Each moving joint the change adds, removes or alters (F-111). */
+  joints: JointChange[];
   /** Each rule of the project's layout the change lets go of or takes up again (F-413). */
   rules: RuleChange[];
   /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
@@ -2033,6 +2039,42 @@ export interface PlaceView {
   /** Why the part stands nowhere: a tool's error code, or `rebuild_stopped`. */
   error: Failure | null;
   intent: IntentView | null;
+}
+
+/** How a joint moves: not at all, about an axis, along one, or about a point to any side. */
+export type MotionKind = 'fixed' | 'revolute' | 'slider' | 'ball';
+
+/** One moving joint between placed parts (F-111). */
+export interface JointView {
+  joint: string;
+  kind: MotionKind;
+  /** The place that moves. */
+  moves: string;
+  /** The place it hangs on, or `null` for the project itself. */
+  on: string | null;
+  /** The joint as `set_moving_joint@1` takes it, without its name. */
+  input: Record<string, InputValue>;
+  /** Where it is while every part stands in its place: a point, and the way it turns about or slides along. */
+  axle: { point: Vec3; direction: Vec3 } | null;
+  /** How far it goes from there, in degrees or, for a slider, in millimetres. `free` is all the way round. */
+  range: { lowest: number; highest: number; free: boolean } | null;
+  /** A rebuild says where it is, and that is still to come. */
+  waits: boolean;
+  /** Why nothing moves by it: a tool's error code, or `rebuild_stopped`. */
+  error: Failure | null;
+  intent: IntentView | null;
+}
+
+/** A joint in another position than the parts stand in: one number, and for a ball how far it tilts, to which side, and how far it spins. */
+export interface JointPosition {
+  joint: string;
+  position: number[];
+}
+
+/** What the core makes of joints that are moved in the view: where each joint is, and each place that stands elsewhere. */
+export interface JointsMoved {
+  positions: Record<string, number[]>;
+  poses: Record<string, Pose>;
 }
 
 /** One of two things that meet: a placed part's body, or a bought part in it (F-112). */
@@ -2257,6 +2299,17 @@ export interface InterfaceChange {
   name: string;
   change: 'added' | 'changed' | 'removed';
   /** Each value written otherwise, and each hole as `holes.<id>`. */
+  fields: FieldChange[];
+}
+
+/** A moving joint a waiting change adds, removes or alters (F-111, F-205). */
+export interface JointChange {
+  joint: string;
+  kind: MotionKind;
+  /** The place that moves by it. */
+  moves: string;
+  change: 'added' | 'changed' | 'removed';
+  /** Each value written otherwise. */
   fields: FieldChange[];
 }
 
@@ -3751,6 +3804,8 @@ export interface Commands {
   app_info: { args: NoArgs; result: AppInfo };
   ui_ready: { args: NoArgs; result: number };
   project_snapshot: { args: NoArgs; result: Snapshot };
+  /** Where the parts stand with the joints moved as `asked`, the last one moved at the end (F-111). It changes nothing. */
+  joint_positions: { args: { asked: JointPosition[] }; result: JointsMoved };
   /** The system's folder picker; `null` when the user cancels. */
   project_pick_folder: { args: { title: string }; result: string | null };
   project_create: { args: { folder: string; layout?: LayoutStart }; result: Applied };

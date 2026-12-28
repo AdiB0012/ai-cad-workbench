@@ -233,6 +233,7 @@ export function toggleFinding(view: View, key: string, parts: string[]): void {
   }
   view.mode = 'assemble';
   view.apart = null;
+  view.moved = [];
   view.setHidden(parts, false);
   view.clash = key;
 }
