@@ -3149,6 +3149,8 @@ export interface PlanComponent {
   at_mm?: InputValue[];
   /** About X, then Y, then Z. */
   turn_deg?: InputValue[];
+  /** How long a shock is there, eye to eye: as long as it goes without it. */
+  length_mm?: InputValue;
   /** The part it is screwed to. */
   held_by?: string;
 }

@@ -645,6 +645,7 @@
   "plan.inSpaceAt": "in {space}, bei X / Y / Z {at} mm von der Mitte des Bodens aus",
   "plan.inSpace": "in {space}, in der Mitte des Bodens",
   "plan.turned": "um X / Y / Z gedreht: {turn}°",
+  "plan.long": "{length} mm lang",
   "plan.heldBy": "angeschraubt an {part}",
   "plan.spaces": "Dafür freigehaltener Raum",
   "plan.fromTo": "X / Y / Z von {from} bis {to} mm",

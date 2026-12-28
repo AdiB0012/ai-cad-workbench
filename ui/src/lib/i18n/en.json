@@ -645,6 +645,7 @@
   "plan.inSpaceAt": "in {space}, at X / Y / Z {at} mm from the middle of its floor",
   "plan.inSpace": "in {space}, in the middle of its floor",
   "plan.turned": "turned about X / Y / Z by {turn}°",
+  "plan.long": "{length} mm long",
   "plan.heldBy": "screwed to {part}",
   "plan.spaces": "Room kept for them",
   "plan.fromTo": "X / Y / Z from {from} to {to} mm",

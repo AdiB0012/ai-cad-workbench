@@ -175,7 +175,10 @@ test('the user moves a component on the plan card, and a place that does not fit
         { name: 'floor_t', value: '4 mm' },
         { name: 'bay_l', value: '150 mm' },
       ],
-      components: [{ part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay' }],
+      components: [
+        { part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay' },
+        { part: 'shock', component: 'rc4wd-king-dual-spring-110', at_mm: [200, 0, 40], length_mm: 90 },
+      ],
       spaces: [{ name: 'battery_bay', from_mm: [0, -25, { expr: 'floor_t' }], to_mm: [{ expr: 'bay_l' }, 25, 34] }],
       steps: ['Put the battery in place', 'Draw the floor'],
       assertions: [
@@ -198,9 +201,13 @@ test('the user moves a component on the plan card, and a place that does not fit
   // The card says so before any edit too, and only what speaks against the plan.
   await expect(tried).toContainText('Not compared Battery: the worker died');
   await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [] }));
+  await expect(plan).toContainText('at X / Y / Z 200 / 0 / 40 mm, 90 mm long');
   await plan.getByRole('button', { name: 'Edit' }).click();
   await expect(tried).toHaveText('At their real size they go together like this.');
   await expect(approve).toBeEnabled();
+  // Only the shock has a length to set (ACW-244).
+  await expect(plan.getByLabel('Length', { exact: true })).toHaveCount(1);
+  await plan.getByRole('group', { name: /^Shock:/ }).getByLabel('Length', { exact: true }).fill('85');
 
   // The core answers each change with the component at its real size.
   await page.evaluate((found) => window.__acwMockCore!.planTried(found), { collisions: [], no_room: [{ ...TOO_LONG, place: 'battery', part: 'battery' }], not_compared: [] });
@@ -240,7 +247,10 @@ test('the user moves a component on the plan card, and a place that does not fit
   );
   expect(approved).toMatchObject({
     parameters: [{ name: 'bay_l', value: '150 mm' }],
-    components: [{ part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay', turn_deg: [0, 0, 180] }],
+    components: [
+      { part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay', turn_deg: [0, 0, 180] },
+      { part: 'shock', component: 'rc4wd-king-dual-spring-110', at_mm: [200, 0, 40], length_mm: 85 },
+    ],
     spaces: [{ name: 'battery_bay', from_mm: [0, -25, { expr: '4 mm' }], to_mm: [160, 25, 34] }],
   });
   expect(approved!.assertions).toContainEqual({ id: 'long', kind: 'size', part: 'floor', axis: 'X', min_mm: 150 });
