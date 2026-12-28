@@ -93,6 +93,10 @@ pub struct ModelSummary {
     /// in one line with the parts that take a side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interfaces: Option<Map<String, Value>>,
+    /// What moves between the places (F-111): each moving joint by name, in
+    /// one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joints: Option<Map<String, Value>>,
     /// The project plan (F-901): its entries, in their order, and its
     /// questions. An entry whose part is not among `parts` does not exist
     /// yet. `outline` has the entries' ids alone. None while there is no

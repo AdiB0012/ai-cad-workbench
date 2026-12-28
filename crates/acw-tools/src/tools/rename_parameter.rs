@@ -38,6 +38,9 @@ pub struct RenamedParameter {
     /// The places whose offset or turn uses it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<String>,
+    /// The moving joints that go as far as it says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<String>,
     /// The rules of the project's layout that use it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<String>,
