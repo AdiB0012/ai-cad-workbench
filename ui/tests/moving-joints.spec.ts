@@ -362,3 +362,29 @@ test('arms that do not meet are named with what is missing, and meet again with 
   });
   expect(errors).toEqual([]);
 });
+
+test('a shock gets shorter and longer in the view, as far as its stroke goes', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openProject(page, 'damped', '2');
+  await page.keyboard.press('Control+2');
+  const shock = joints(page).locator('[data-shock="shock_fl"]');
+  await expect(shock).toContainText('80 mm to 110 mm');
+  const length = slider(page, 'shock_fl');
+  await expect(length).toHaveAttribute('aria-valuetext', '100 mm');
+  await expect(moved(page)).toHaveCount(0);
+  const reach = () => page.evaluate(() => window.__acwScene!.boxes().filter(({ key }) => key.startsWith('shock_fl')).flatMap(({ min, max }) => [min[0]!, max[0]!].map(Math.round)));
+  expect(await reach()).toEqual([-30, 70]);
+
+  // The far end goes with the rod, and the housing stays where it is.
+  await length.press('Home');
+  await expect(length).toHaveAttribute('aria-valuetext', '80 mm');
+  await expect.poll(reach).toEqual([-30, 50]);
+  await length.press('End');
+  await expect(length).toHaveAttribute('aria-valuetext', '110 mm');
+  await expect.poll(reach).toEqual([-30, 80]);
+  await moved(page).getByRole('button', { name: 'Back in place' }).click();
+  await expect.poll(reach).toEqual([-30, 70]);
+  await expect(length).toHaveAttribute('aria-valuetext', '100 mm');
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});

@@ -17,6 +17,7 @@ import type {
   PlaceChange,
   PlaceView,
   Pose,
+  ShockView,
   ToolError,
   Vec3,
 } from './types';
@@ -28,7 +29,7 @@ export interface MockLayout {
   skeleton: Record<string, { input: Input; intent: IntentView | null }>;
   /** What parts share where they meet (F-118). */
   interfaces?: Record<string, { input: Input; intent: IntentView | null }>;
-  places: Record<string, { part: string; input: Input; intent: IntentView | null }>;
+  places: Record<string, { part: string; input: Input; intent: IntentView | null; shock?: ShockView }>;
   /** What turns, slides or swings between them (F-111): see ./mock-moving. */
   joints?: Record<string, { input: Input; intent: IntentView | null }>;
   /** The air the user wants between two placed parts (F-112). */
@@ -203,10 +204,10 @@ export function mockSkeleton(layout: MockLayout, parameters: ParameterView[]): E
 export function mockPlaces(layout: MockLayout, around: Around): PlaceView[] {
   return Object.entries(layout.places)
     .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([place, { part, input, intent }]) => {
+    .map(([place, { part, input, intent, shock }]) => {
       const pose = poseOf(part, input, layout, around);
       const why = 'code' in pose ? { code: pose.code, detail: pose.message } : null;
-      return { place, part, input: { part, ...input }, pose: 'code' in pose ? null : pose, waits: false, error: why, intent };
+      return { place, part, input: { part, ...input }, pose: 'code' in pose ? null : pose, waits: false, error: why, intent, ...(shock && { shock }) };
     });
 }
 

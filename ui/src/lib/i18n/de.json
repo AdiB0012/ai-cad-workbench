@@ -1887,7 +1887,6 @@
   "moving.stop.jointAt": "{joint} ist am Ende, {at}",
   "moving.stop.shortest": "{shock} ist ganz zusammengedrückt, {at}",
   "moving.stop.longest": "{shock} ist ganz ausgezogen, {at}",
-  "moving.shock": "Dämpfer, {range}",
   "moving.shockHint": "Ein Dämpfer bewegt sich von selbst: Seine Länge von Auge zu Auge folgt den Gelenken, die seine beiden Enden halten.",
   "moving.stops": "Weiter geht es nicht: {why}.",
   "moving.follows": "geht mit, jetzt bei {at}",

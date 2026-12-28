@@ -108,6 +108,7 @@
   .at {
     flex: 0 0 62px;
     text-align: right;
+    white-space: nowrap;
   }
   p {
     margin: 2px 0 0;

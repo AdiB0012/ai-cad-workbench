@@ -18,6 +18,7 @@ import {
   positionOf,
   positionText,
   rangeWords,
+  shocksOf,
   stopAt,
   stopsOf,
   stopWords,
@@ -144,6 +145,23 @@ describe('what the panel says of a loop', () => {
     expect(travelWords({ lowest: 0, highest: 3, ends: [null, 'reach'] }, { joints, places: [] })).toEqual(['Up to 3 mm, where two of the parts stand in line and reach no further.', 'Down to 0 mm.']);
     // A joint that is gone meanwhile has a name only.
     expect(stopWords(at('gone', true), { joints, places: [] })).toBe('gone is at its end');
+  });
+
+  it('calls the rod of a shock by its place, and says at which length it ends', () => {
+    const shock = { rod: 'shock_fl/damper', length_mm: 92, shortest_mm: 75, longest_mm: 110, rod_faces: [], spring_faces: [] };
+    const places = [{ ...place('shock_fl', {}, 'damper'), shock }, place('arm')];
+    const at = (highest: boolean) => stopWords({ joint: { joint: shock.rod, highest } }, { joints, places });
+    expect(at(false)).toBe('shock_fl is pushed together as far as it goes, 75 mm');
+    expect(at(true)).toBe('shock_fl is pulled out as far as it goes, 110 mm');
+    const open = { joint: shock.rod, gap_mm: 2, gap_deg: 0, places: ['arm', 'shock_fl'] };
+    expect(openWords(open, places)).toContain('at shock_fl 2 mm are missing');
+    // A shock that no joint holds has nothing to move it by.
+    expect(shocksOf(places, joints)).toEqual([]);
+    const [held] = shocksOf(places, [joint('shock_in', { kind: 'fixed', moves: 'shock_fl' })]);
+    expect(held?.place).toBe('shock_fl');
+    expect(rangeWords(held!.slides)).toBe('75 mm to 110 mm');
+    const core = { jointsMoved: { positions: {}, poses: {} } } as unknown as CoreState;
+    expect(positionOf(core, held!.slides)).toEqual([92]);
   });
 
   it('names the parts that do not meet, and by how much', () => {

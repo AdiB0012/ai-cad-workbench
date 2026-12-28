@@ -159,7 +159,7 @@
             <li data-shock={place}>
               <div class="line" title={t('moving.shockHint')}>
                 <span class="name">{calledAt(place, core.places)}</span>
-                <span class="value">{t('moving.shock', { range: rangeWords(slides) ?? '' })}</span>
+                <span class="value">{rangeWords(slides)}</span>
               </div>
               <JointSliders joint={slides} called={calledAt(place, core.places)} />
             </li>

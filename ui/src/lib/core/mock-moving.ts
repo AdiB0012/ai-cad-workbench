@@ -283,6 +283,12 @@ export function mockJointPositions(places: PlaceView[], joints: JointView[], eve
     const held = (value: number) => Math.min(Math.max(value, range.lowest), range.highest);
     positions[joint] = wanted.map((value, i) => (i === 0 ? held(value) : value));
   }
+  // The rod of a shock goes as far as it is asked to: here nothing else holds it.
+  for (const { place, shock } of places) {
+    if (!shock || !joints.some(({ moves, on }) => moves === place || on === place)) continue;
+    const wanted = asked.find((one) => one.joint === shock.rod)?.position[0] ?? shock.length_mm;
+    positions[shock.rod] = [Math.min(Math.max(wanted, shock.shortest_mm), shock.longest_mm)];
+  }
   const step = ({ joint, kind, axle }: JointView): Pose | null => {
     const at = positions[joint];
     if (!at || !axle) return null;
@@ -318,6 +324,11 @@ export function mockJointPositions(places: PlaceView[], joints: JointView[], eve
     gap_deg: 0,
     places: [one.holds, ...one.arms.map(({ swing }) => swing.moves)].sort(),
   }));
+  // The rod is a piece of its own, which stands with the housing.
+  for (const { shock, pose } of places) {
+    const by = shock && positions[shock.rod] ? positions[shock.rod]![0]! - shock.length_mm : 0;
+    if (shock && pose && by !== 0) poses[shock.rod] = then({ rotation: AS_MODELED, move_mm: [by, 0, 0] }, pose);
+  }
   return { positions, poses, ...(loops.length > open.length && { lifts, follows: follows.sort() }), ...(stopped && { stopped }), ...(open.length > 0 && { open }) };
 }
 

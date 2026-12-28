@@ -1887,7 +1887,6 @@
   "moving.stop.jointAt": "{joint} is at its end, {at}",
   "moving.stop.shortest": "{shock} is pushed together as far as it goes, {at}",
   "moving.stop.longest": "{shock} is pulled out as far as it goes, {at}",
-  "moving.shock": "shock, {range}",
   "moving.shockHint": "A shock moves by itself: its length from eye to eye follows the joints that hold its two ends.",
   "moving.stops": "It goes no further: {why}.",
   "moving.follows": "goes along, now at {at}",

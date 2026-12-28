@@ -2230,6 +2230,40 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A bought shock on a chassis (F-111): its rod goes 20 mm in and 10 mm out.
+  // It is a box here, so its far end stands for the rod and its long sides for the spring.
+  const damped: MockProject = {
+    name: 'damped',
+    made_for,
+    asSketched: true,
+    parts: [
+      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 200, width_mm: 60 } }, 6, 'Carries the suspension'),
+      plain('damper', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 100, width_mm: 16 } }, 16, 'The front shock'),
+    ],
+    parameters: [],
+    layout: {
+      skeleton: { floor: { input: { plane: { plane: 'XY' } }, intent: why('The underside of the car') } },
+      places: {
+        chassis: { part: 'chassis', input: { on: { skeleton: 'floor' } }, intent: null },
+        shock_fl: {
+          part: 'damper',
+          input: { on: { skeleton: 'floor' }, offset_mm: [20, 0, 10] },
+          intent: null,
+          shock: {
+            rod: 'shock_fl/damper',
+            length_mm: 100,
+            shortest_mm: 80,
+            longest_mm: 110,
+            rod_faces: ['.side[right]'],
+            spring_faces: ['.start', '.end', '.side[front]', '.side[back]'],
+          },
+        },
+      },
+      joints: { shock_in: { input: { kind: 'fixed', moves: 'shock_fl', on: 'chassis' }, intent: why('The shock is bolted to the chassis') } },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   // A plate and a mount that share four screw holes (F-118): each has a side of the interface.
   const holes = [[-15, 10], [15, 10], [15, -10], [-15, -10]].map((at_mm, i) => ({ id: 'abcd'[i]!, at_mm }));
   const takes = (side: 'base' | 'attached', face: string, kind: string, why: string): FeatureView =>
@@ -2515,6 +2549,7 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/buggy': buggy,
     '/projects/steered': steered,
     '/projects/wishbones': wishbones,
+    '/projects/damped': damped,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/box': screwedLid,

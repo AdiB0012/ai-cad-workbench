@@ -51,8 +51,8 @@
     <span class="at num">{text}</span>
   </label>
 {/each}
-{#if follows}<p class="hint">{t('moving.follows', { at: positionText(position[0] ?? 0, joint.kind === 'slider' ? 'mm' : '°') })}</p>{/if}
-{#if stop}<p class="hint" role="status">{t('moving.stops', { why: stop })}</p>{/if}
+{#if follows}<p>{t('moving.follows', { at: positionText(position[0] ?? 0, joint.kind === 'slider' ? 'mm' : '°') })}</p>{/if}
+{#if stop}<p role="status">{t('moving.stops', { why: stop })}</p>{/if}
 
 <style>
   .knob {
@@ -74,5 +74,11 @@
   .at {
     flex: 0 0 62px;
     text-align: right;
+    white-space: nowrap;
+  }
+  p {
+    margin: 0 0 4px;
+    font-size: 12px;
+    color: var(--muted);
   }
 </style>
