@@ -199,12 +199,13 @@ impl OwnLayouts {
 /// A path in `folder` that nothing has yet, for the layout `id`. Its name is
 /// not the bare id, since Windows keeps some, such as `con`, for devices.
 fn free_name(folder: &Path, id: &str) -> PathBuf {
-    let first = std::iter::once(format!("layout_{id}.{ENDING}"));
-    let more = (2..).map(|n| format!("layout_{id}_{n}.{ENDING}"));
-    let mut paths = first.chain(more).map(|name| folder.join(name));
-    paths
-        .find(|path| path.symlink_metadata().is_err())
-        .expect("the numbers do not end")
+    let mut path = folder.join(format!("layout_{id}.{ENDING}"));
+    let mut number = 2;
+    while path.symlink_metadata().is_ok() {
+        path = folder.join(format!("layout_{id}_{number}.{ENDING}"));
+        number += 1;
+    }
+    path
 }
 
 /// The text of the file at `path`.
