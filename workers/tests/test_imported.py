@@ -324,7 +324,9 @@ def test_the_result_describes_it_beside_the_bodies(project: Path, tmp_path: Path
     assert (project / ".cache" / "mesh" / f"{found['mesh']['handle']}.bin").is_file()
     assert result["features"][-1] == {"id": "motor", "faces_made": []}
     axes = [frame for frame in found["frames"].values() if frame["kind"] == "axis"]
-    assert {"kind": "axis", "point": near(0, 0, 0), "direction": near(0, 0, 1)} in axes
+    # The shaft, from its boss to its end.
+    assert {"kind": "axis", "point": near(0, 0, 0), "direction": near(0, 0, 1),
+            "along_mm": near(-14, -2)} in axes
 
 
 def test_the_mesh_of_a_file_lies_where_it_stands(plate_file: str, project: Path) -> None:
