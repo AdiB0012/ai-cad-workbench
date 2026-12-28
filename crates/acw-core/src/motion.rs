@@ -20,7 +20,7 @@
 //! part that was turned round in its place turns the same way as before, and
 //! two wheels on one axle have one direction.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -521,34 +521,46 @@ pub struct Link {
     pub range: Option<Range>,
 }
 
+/// A joint, and the position it is to take: one number, in degrees or
+/// millimetres, and for a ball three angles, how far it tilts, to which side,
+/// and how far it spins.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    pub joint: String,
+    pub position: Vec<f64>,
+}
+
 /// Where the parts stand with some joints moved.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Moved {
-    /// Each joint asked for, with the position it took: the one asked for,
-    /// or the end of its range that is nearest.
+    /// Where every joint that can move is now. One that was asked for is at
+    /// the position asked for, or at the end of its range that is nearest.
     pub positions: BTreeMap<String, Vec<f64>>,
     /// Each place that stands elsewhere than its placement puts it.
     pub poses: BTreeMap<String, Pose>,
 }
 
-/// Where the parts stand once the joints named in `asked` are at the
-/// positions it gives: one number, in degrees or millimetres, and for a ball
-/// three angles, how far it tilts, to which side, and how far it spins. All
-/// others are at 0. `placed` says where each part stands in its place.
+/// Where the parts stand once the joints are where `asked` wants them, the
+/// one asked for last at the end. All others are at 0. `placed` says where
+/// each part stands in its place.
 ///
 /// Every joint is moved where it was with all parts in their places, and
 /// then taken along by what it hangs on, the outermost joint first (the
-/// product of exponentials; Lynch and Park, "Modern Robotics", 4.1).
-pub fn moved(
-    links: &[Link],
-    placed: &BTreeMap<String, Pose>,
-    asked: &BTreeMap<String, Vec<f64>>,
-) -> Moved {
+/// product of exponentials; Lynch and Park, "Modern Robotics", 4.1). So the
+/// order makes no difference while the joints are one tree.
+pub fn moved(links: &[Link], placed: &BTreeMap<String, Pose>, asked: &[Asked]) -> Moved {
     let by_place: BTreeMap<&str, &Link> = links.iter().map(|l| (l.moves.as_str(), l)).collect();
-    let positions: BTreeMap<String, Vec<f64>> = links
+    let mut positions: BTreeMap<String, Vec<f64>> = links
         .iter()
-        .filter_map(|link| Some((link.name.clone(), link.held(asked.get(&link.name)?)?)))
+        .filter_map(|link| Some((link.name.clone(), link.held(link.at_rest()?)?)))
         .collect();
+    for Asked { joint, position } in asked {
+        let link = links.iter().find(|link| link.name == *joint);
+        if let Some(held) = link.and_then(|link| link.held(position)) {
+            positions.insert(joint.clone(), held);
+        }
+    }
     let mut poses = BTreeMap::new();
     for (place, pose) in placed {
         let mut way = Pose::AS_MODELED;
@@ -573,7 +585,36 @@ pub fn moved(
     Moved { positions, poses }
 }
 
+/// The places that go along when the one at `place` moves, in order.
+pub fn carried(state: &ProjectState, place: &str) -> Vec<String> {
+    let mut found = BTreeSet::from([place]);
+    // Each round finds at least one more, or is the last.
+    loop {
+        let more: Vec<&str> = state
+            .joints()
+            .filter(|(_, joint)| joint.on.as_deref().is_some_and(|on| found.contains(on)))
+            .map(|(_, joint)| joint.moves.as_str())
+            .filter(|moves| !found.contains(moves))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        found.extend(more);
+    }
+    found.remove(place);
+    found.into_iter().map(str::to_string).collect()
+}
+
 impl Link {
+    /// The position in which the part stands in its place.
+    fn at_rest(&self) -> Option<&'static [f64]> {
+        match self.kind {
+            Kind::Fixed => None,
+            Kind::Revolute | Kind::Slider => Some(&[0.0]),
+            Kind::Ball => Some(&[0.0; 3]),
+        }
+    }
+
     /// `position` within what the joint can do. None for a joint that does
     /// not move, and for a position that is none of this kind.
     fn held(&self, position: &[f64]) -> Option<Vec<f64>> {
@@ -785,9 +826,12 @@ mod tests {
         (links, placed)
     }
 
-    fn at(positions: &[(&str, &[f64])]) -> BTreeMap<String, Vec<f64>> {
-        let pairs = positions.iter();
-        pairs.map(|(n, p)| (n.to_string(), p.to_vec())).collect()
+    fn at(positions: &[(&str, &[f64])]) -> Vec<Asked> {
+        let pairs = positions.iter().map(|(joint, position)| Asked {
+            joint: (*joint).into(),
+            position: position.to_vec(),
+        });
+        pairs.collect()
     }
 
     fn close(a: [f64; 3], b: [f64; 3]) {
@@ -823,7 +867,7 @@ mod tests {
         // The knuckle is at (200, 70); the wheel stands 20 mm further out.
         for (asked, took) in [(30.0, 30.0), (-30.0, -30.0), (75.0, 30.0), (-31.0, -30.0)] {
             let there = moved(&links, &placed, &at(&[("steer_fl", &[asked])]));
-            assert_eq!(there.positions, at(&[("steer_fl", &[took])]));
+            assert_eq!(there.positions["steer_fl"], [took]);
             let (sin, cos) = f64::to_radians(took).sin_cos();
             let along = |out: f64| [200.0 - out * sin, 70.0 + out * cos, 50.0];
             close(there.poses["upright_fl"].move_mm, along(0.0));
@@ -832,6 +876,8 @@ mod tests {
         }
 
         // The steered wheel turns about its own axle, which went along.
+        assert_eq!(carried(&state, "upright_fl"), ["cap_fl", "wheel_fl"]);
+        assert_eq!(carried(&state, "cap_fl"), [""; 0]);
         let both = at(&[("steer_fl", &[30.0]), ("spin_fl", &[90.0])]);
         let there = moved(&links, &placed, &both);
         let (sin, cos) = f64::to_radians(30.0).sin_cos();
@@ -844,7 +890,13 @@ mod tests {
         close(times(&cap.rotation, [1.0, 0.0, 0.0]), [0.0, 0.0, -1.0]);
         // A wheel stops nowhere: once round is where it was.
         let round = moved(&links, &placed, &at(&[("spin_fl", &[450.0])]));
-        assert_eq!(round.positions, at(&[("spin_fl", &[90.0])]));
+        assert_eq!(round.positions["spin_fl"], [90.0]);
+        // Every joint that moves says where it is, asked for or not, and of
+        // two positions for one joint the last counts.
+        let twice = at(&[("spin_fl", &[10.0]), ("spin_fl", &[20.0])]);
+        let there = moved(&links, &placed, &twice).positions;
+        assert_eq!(there["spin_fl"], [20.0]);
+        assert_eq!((there["steer_fl"].as_slice(), there.len()), (&[0.0][..], 2));
     }
 
     /// The bore says where the axis is, so it leans with the part and stays
@@ -899,7 +951,7 @@ mod tests {
         let (links, placed) = linked(&state, [0.0, 0.0, 1.0]);
         for (asked, took) in [(12.5, 12.5), (90.0, 20.0), (-90.0, -5.0)] {
             let there = moved(&links, &placed, &at(&[("travel", &[asked])]));
-            assert_eq!(there.positions, at(&[("travel", &[took])]));
+            assert_eq!(there.positions["travel"], [took]);
             close(
                 there.poses["upright_fl"].move_mm,
                 [200.0, 70.0, 50.0 + took],
@@ -930,7 +982,7 @@ mod tests {
             (180.0, [-sin, 0.0, cos]),
         ] {
             let there = moved(&links, &placed, &at(&[("rod", &[60.0, side, 70.0])]));
-            assert_eq!(there.positions, at(&[("rod", &[25.0, side, 70.0])]));
+            assert_eq!(there.positions["rod"], [25.0, side, 70.0]);
             let pose = &there.poses["wheel_fl"];
             close(up(pose), leans);
             // The knuckle, 20 mm in from the wheel's origin.
@@ -943,10 +995,9 @@ mod tests {
         assert_eq!(there.poses.len(), 1);
         // A position of another kind, or none at all, moves nothing.
         for wrong in [&[5.0][..], &[f64::NAN, 0.0, 0.0], &[]] {
-            assert_eq!(
-                moved(&links, &placed, &at(&[("rod", wrong)])),
-                Moved::default()
-            );
+            let there = moved(&links, &placed, &at(&[("rod", wrong)]));
+            assert!(there.poses.is_empty(), "{wrong:?}");
+            assert_eq!(there.positions["rod"], [0.0; 3]);
         }
     }
 
