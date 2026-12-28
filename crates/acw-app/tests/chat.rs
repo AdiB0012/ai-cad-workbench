@@ -754,10 +754,10 @@ fn an_edited_place_is_tried_before_the_plan_is_approved() {
     let reply = planned["messages"][1]["id"].clone();
 
     let tried = |edited: &Value| s.invoke("plan_try", json!({ "edited": edited }));
-    assert_eq!(
-        tried(&proposed).unwrap(),
-        json!({ "collisions": [], "no_room": [] })
-    );
+    let fits = tried(&proposed).unwrap();
+    assert_eq!([&fits["collisions"], &fits["no_room"]], [&json!([]); 2]);
+    // This session has no worker to compare the battery with, and says so.
+    assert_eq!(fits["not_compared"][0]["places"], json!(["battery"]));
     let mut short = proposed.clone();
     short["spaces"] = bay(120);
     let found = tried(&short).unwrap();
