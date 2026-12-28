@@ -134,11 +134,22 @@ fn ends(spec: &Spec) -> Option<String> {
         format!("{longest} mm")
     };
     let joint = spec.category == Category::BallJoint;
-    let mut words = vec![match (spec.lies(), joint) {
-        (true, false) => format!("{far} from m1, at its origin, to m2 on its +X"),
-        (true, true) => format!("{far} from m1, at its origin, to the end of its shank on its +X"),
-        (false, _) => format!("{far} between the middles of its two ends, along its +Z"),
+    // An eye nobody knows has no hole to name.
+    let [one, other] = match &spec.eyes {
+        Some(_) => ["m1", "m2"],
+        None => ["one eye", "the other"],
+    };
+    let mut words = vec![if spec.lies() {
+        let other = if joint { "the end of its shank" } else { other };
+        format!("{far} from {one}, at its origin, to {other} on its +X")
+    } else {
+        format!("{far} between the middles of its two ends, along its +Z")
     }];
+    if spec.lies() && spec.eyes.is_none() {
+        words.push(
+            "nobody knows its eyes: ask the user to measure them before anything holds it".into(),
+        );
+    }
     if let Some(eyes) = &spec.eyes {
         let tilt = eyes.tilt_deg.map(|deg| format!(" and swings {deg}°"));
         words.push(format!(

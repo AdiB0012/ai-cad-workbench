@@ -658,7 +658,7 @@ describe("the tool bar's forms", () => {
     expect(at('rc4wd-bilstein-sz-100')).toEqual([]);
     expect(at('bambu-lab-m3-rod-end')).toEqual(['mount.holes']);
     expect(at('arrma-dboots-hoons-42-100')).toEqual(['shaft']);
-    expect(at('hpi-dogbone-8x150')).toEqual(['shaft']);
+    expect(at('rc4me-dogbone-8x150')).toEqual(['shaft']);
     const part = plate(feature('shock', 'component', { component: 'rc4wd-king-dual-spring-110' }));
     const bolt = send(formOn('add_hole', part, [face('base.end')]), part, { kind: 'clearance', size: 'M3', at: 'shock/m2' });
     expect(bolt).toMatchObject({ at: { component: 'shock', item: 'm2' } });

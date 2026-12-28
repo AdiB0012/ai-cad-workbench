@@ -189,7 +189,7 @@ fn laid(
                 err.field = Some(at("component"));
                 err
             })?;
-        let length = length(one);
+        let length = length(one).or_else(|| stood(&state, part, id));
         if let Some(length) = &length {
             component::long_enough(&spec, length, &state).map_err(|mut err| {
                 err.field = Some(at("length_mm"));
@@ -235,6 +235,13 @@ fn laid(
 fn length(one: &PlanComponent) -> Option<Value> {
     let length = one.length_mm.as_ref()?;
     Some(crate::edit::to_graph("length_mm", &json!(length)))
+}
+
+/// The length that `part` has in `state`, when it is the component `id`
+/// already: a place that is changed without one keeps it.
+fn stood(state: &ProjectState, part: &str, id: &str) -> Option<Value> {
+    let there = carried::carried(state, part).filter(|there| there.component == id)?;
+    there.length.map(|length| json!(length))
 }
 
 /// The space as `skeleton.json` would hold it.
@@ -290,8 +297,12 @@ pub(crate) fn held_by(plan: &SubmitPlanInput) -> BTreeMap<&str, &str> {
 
 /// Verify's checks that the build in `state` has each component of `plan`
 /// where the plan says, as `layout.<part>`, and each space as large, as
-/// `spaces.<name>`.
-pub(crate) fn checks(plan: &SubmitPlanInput, state: &ProjectState) -> Vec<Check> {
+/// `spaces.<name>`. `before` is the model the build started from.
+pub(crate) fn checks(
+    plan: &SubmitPlanInput,
+    before: Option<&ProjectState>,
+    state: &ProjectState,
+) -> Vec<Check> {
     let check = |id: String, came: Result<(), String>| match came {
         Ok(()) => Check::passed(&id, None),
         Err(why) => Check::failed(&id, None, why),
@@ -302,7 +313,7 @@ pub(crate) fn checks(plan: &SubmitPlanInput, state: &ProjectState) -> Vec<Check>
     });
     let components = plan.bought().map(|one| {
         let part = one.part.as_str();
-        check(format!("layout.{part}"), as_planned(one, state))
+        check(format!("layout.{part}"), as_planned(one, before, state))
     });
     spaces.chain(components).collect()
 }
@@ -338,7 +349,11 @@ fn as_large(space: &PlanSpace, state: &ProjectState) -> Result<(), String> {
     Ok(())
 }
 
-fn as_planned(one: &PlanComponent, state: &ProjectState) -> Result<(), String> {
+fn as_planned(
+    one: &PlanComponent,
+    before: Option<&ProjectState>,
+    state: &ProjectState,
+) -> Result<(), String> {
     let (part, id) = (one.part.as_str(), one.component.as_str());
     let Ok(there) = carried::at(state, part) else {
         return Err(format!(
@@ -360,18 +375,22 @@ fn as_planned(one: &PlanComponent, state: &ProjectState) -> Result<(), String> {
         ));
     }
     let values = state.params().evaluate();
-    if let Some(length) = length(one) {
-        let spec = carried::spec_at(state, part)?;
-        let planned = acw_core::component::at_length(spec, length.as_str(), &values)?;
+    // A plan that gives no length was tried with the one the component had
+    // before the build, or the longest. Without a build nobody knows that.
+    let length = length(one);
+    if length.is_some() || before.is_some() {
+        let length = length.or_else(|| stood(before?, part, id));
+        let to = length.as_ref().and_then(Value::as_str);
+        let meant = acw_core::component::at_length(carried::spec_at(state, part)?, to, &values)?;
         let made = carried::set_at(state, &values, part)?;
         let far = |spec: &Spec| spec.lengths_mm().map(|[_, longest]| longest);
-        if let (Some(made), Some(planned)) = (far(&made), far(&planned))
-            && (made - planned).abs() > OFF_MM
+        if let (Some(made), Some(meant)) = (far(&made), far(&meant))
+            && (made - meant).abs() > OFF_MM
         {
             return Err(format!(
-                "it is {} mm long between its eyes, and the plan says {} mm",
+                "it is {} mm long between its eyes, and the plan has it {} mm long",
                 round(made),
-                round(planned)
+                round(meant)
             ));
         }
     }

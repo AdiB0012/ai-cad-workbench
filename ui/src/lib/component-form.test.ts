@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fromAbove, fromSide, holePlaces, sheet } from './component-drawing';
-import { copyOf, draftOf, fieldsOf, formOf, groupsOf, type ComponentForm } from './component-form';
+import { copyOf, draftOf, fieldsOf, formOf, groupsOf, liesDown, type ComponentForm } from './component-form';
 import { byCategory } from './component-list';
 import { bodyText, componentTitle, electricalLines, holesText, rangeOf, rangeText, sizeLines, sourcesOf, toMeasureText, unmeasuredText, zoneLines } from './component-text';
 import BUILT_IN from './core/mock-components.json';
@@ -199,10 +199,20 @@ describe('the drawing of a component', () => {
   it('lays a shock whose eyes nobody knows the same way, without them', () => {
     const slim = spec('rc4wd-bilstein-sz-100');
     const above = fromAbove(slim);
-    expect(above.shapes.map((s) => s.role)).toEqual(['shaft', 'body']);
+    // Both ends are as wide as the body, since nobody knows how wide the eyes are.
+    expect(above.shapes.map((s) => s.role)).toEqual(['shaft', 'body', 'flange', 'flange']);
+    const far = above.shapes[3]!;
+    expect(far.kind === 'rect' && [far.x, far.w, far.h]).toEqual([expect.closeTo(95.4), expect.closeTo(9.2), 10]);
     expect([above.box.x, above.box.w]).toEqual([expect.closeTo(-4.6), expect.closeTo(109.2)]);
     expect(fromSide(slim).box).toMatchObject({ y: 0, h: 10 });
     expect(fromSide(slim).sizes.map((d) => d.mm)).toEqual([10]);
+  });
+
+  it('stands a shock of unknown length on its mounting face, as the plain body it is', () => {
+    const { span: _, rod: __, ...rest } = spec('rc4wd-bilstein-sz-100');
+    const short: ComponentSpec = { ...rest, unknown: ['eyes', 'span', 'rod'] };
+    expect(fromSide(short).box).toEqual({ x: -5, y: 0, w: 10, h: 109.2 });
+    expect([liesDown(formOf(short)), liesDown(formOf(spec('rc4wd-bilstein-sz-100')))]).toEqual([false, true]);
   });
 
   it('lays a shock on the flat side of its eyes, as long as it goes', () => {
@@ -222,9 +232,9 @@ describe('the drawing of a component', () => {
   });
 
   it('draws the ends of a drive shaft, both axles of a differential, and the hex of a wheel', () => {
-    const shaft = fromSide(spec('hpi-dogbone-8x150'));
+    const shaft = fromSide(spec('rc4me-dogbone-8x150'));
     expect(shaft.shapes.map((s) => s.role)).toEqual(['shaft', 'body', 'body']);
-    expect(shaft.box.h).toBeCloseTo(spec('hpi-dogbone-8x150').envelope.length_mm);
+    expect(shaft.box.h).toBeCloseTo(spec('rc4me-dogbone-8x150').envelope.length_mm);
     const axles: ComponentDraft = { ...spec('hsp-02024-differential'), shaft: { diameter_mm: 6, length_mm: 9, side: 'both' } };
     expect(fromSide(axles).shapes.filter((s) => s.role === 'shaft').map((s) => s.kind === 'rect' && s.y)).toEqual([-9, 47]);
     const hex = fromAbove(spec('arrma-dboots-hoons-42-100')).shapes.find((s) => s.kind === 'polygon')!;
@@ -363,7 +373,7 @@ describe('what the window says of a component', () => {
     expect(said('rc4wd-bilstein-sz-100')).toContainEqual(['eyes', '?']);
     expect(said('arrma-dboots-hoons-42-100')).toContainEqual(['hex', '17 mm | across the flats']);
     expect(rangeOf(spec(SHOCK))).toEqual([75, 110]);
-    expect(rangeOf(spec('hpi-dogbone-8x150'))).toBeNull();
+    expect(rangeOf(spec('rc4me-dogbone-8x150'))).toBeNull();
     expect(rangeText([75, 110])).toBe('75 to 110 mm, from eye to eye. Empty: as long as it goes.');
   });
 
@@ -419,7 +429,7 @@ describe('the list of the library', () => {
       ['shock', 2],
       ['ball_joint', 1],
       ['differential', 1],
-      ['drive_shaft', 2],
+      ['drive_shaft', 1],
     ]);
   });
 

@@ -376,6 +376,14 @@ fn bought_suspension_parts_are_placed_held_and_compared() {
             Some(90.0),
             vec![("m1", bolt()), ("m2", bolt())],
         ),
+        // Nobody knows its eyes, so nothing is drilled for them, and both of
+        // its ends are as wide as its body.
+        (
+            "slim_shock",
+            "rc4wd-bilstein-sz-100",
+            Some(80.0),
+            Vec::new(),
+        ),
         (
             "ball_joint",
             "bambu-lab-m3-rod-end",
@@ -390,7 +398,7 @@ fn bought_suspension_parts_are_placed_held_and_compared() {
         ),
         (
             "drive_shaft",
-            "hpi-dogbone-8x150",
+            "rc4me-dogbone-8x150",
             None,
             vec![("shaft", bore(6.0))],
         ),

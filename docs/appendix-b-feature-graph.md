@@ -303,6 +303,7 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 | Rim of a wheel | `side[rim]` round the room inside it, whose floor is the `seat` |
 | Hex a wheel is turned by | `side[hex]` and `face[hex]` |
 | Eye | `side[m1]` round it, `face[m1]` on the plane, `face[m1_far]` opposite, and `side[m1_neck]` where the bar behind it is wider than the eye |
+| End whose eye nobody knows, as wide as the body | `side[m1_end]` round it, `face[m1_end]` outside, `face[m1_end_in]` towards the other end |
 | Shock between its eyes | `side[housing]` and `face[housing]`; `side[spring]`, `side[spring_in]`, `face[spring_near]` and `face[spring]`; `side[rod]` and `face[rod_near]` |
 | Shank of a ball joint | `side[rod]`, `face[rod]`, and `f[rod].wall` and `f[rod].floor` for its thread |
 | Drive shaft | `side[rod]` round the bar; `seat`, `side[near]` and `face[near]` at the near end; `face[far]`, `side[far]` and `top` at the far one |
