@@ -14,8 +14,7 @@ use crate::types::*;
 pub struct DeletePartInput {
     /// The part to remove, with its file parts/<part>.feat.json.
     pub part: Id,
-    /// Why it goes, in one sentence. The core keeps it as a record of its
-    /// own; the records of the part's features stay (F-207).
+    /// Why it goes (F-207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }

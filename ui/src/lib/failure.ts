@@ -91,6 +91,8 @@ export const REFUSED = [
   'not_a_slicer',
   'slicer_missing',
   'preset_missing',
+  'layout_file',
+  'layout_unknown',
 ];
 
 /** What a tool answers when the kernel or its process failed, and not the input. */

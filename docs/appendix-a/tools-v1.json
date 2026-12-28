@@ -752,11 +752,12 @@
       "executor": [
         "core"
       ],
-      "summary": "The model as it is now, in the detail asked for (F-307).",
+      "summary": "The model as it is now (F-307).",
       "requirements": [
         "F-307",
         "F-110",
         "F-117",
+        "F-413",
         "F-901"
       ],
       "input": {
@@ -833,6 +834,10 @@
             "additionalProperties": true,
             "description": "What the parts share where they meet (F-118): each interface by name, in one line with the parts that take a side.",
             "type": "object"
+          },
+          "layout": {
+            "type": "object",
+            "description": "The layout the project started from (F-413): `slots` for bought components, each with where it stands and the `component` in it or the one `proposed`, and the `rules` to keep. `outline` has the slots' names alone. None in a summary of one part, and in a project without a layout."
           }
         }
       },
@@ -3901,6 +3906,184 @@
       }
     },
     {
+      "name": "start_layout",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "The user starts an empty project from a proven layout: its sizes, its skeleton, the slots for bought components, the interfaces, the rules and the open questions.",
+      "requirements": [
+        "F-413",
+        "F-411"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "enum": [
+              "en",
+              "de"
+            ],
+            "description": "The language of its texts. Default: en."
+          },
+          "layout": {
+            "$ref": "#/$defs/id",
+            "description": "Such as rc_car."
+          }
+        },
+        "required": [
+          "layout"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What the project holds now.",
+        "properties": {
+          "element_count": {
+            "description": "Of the skeleton",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "interface_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "layout": {
+            "type": "string"
+          },
+          "open_question_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "parameter_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part_count": {
+            "description": "The parts of its plan, none of which exists yet",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rule_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slot_count": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "layout",
+          "parameter_count",
+          "element_count",
+          "slot_count",
+          "interface_count",
+          "rule_count",
+          "part_count",
+          "open_question_count"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "language": "en",
+          "layout": "rc_car"
+        },
+        "measure": {
+          "element_count": 11,
+          "interface_count": 6,
+          "layout": "rc_car",
+          "open_question_count": 9,
+          "parameter_count": 30,
+          "part_count": 13,
+          "rule_count": 9,
+          "slot_count": 6
+        }
+      }
+    },
+    {
+      "name": "set_layout_rule",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "summary": "Let go of a layout rule, with why, or keep it again.",
+      "requirements": [
+        "F-413"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "keep": {
+            "description": "False lets go of it.",
+            "type": "boolean"
+          },
+          "rule": {
+            "$ref": "#/$defs/id"
+          },
+          "why": {
+            "description": "Why it goes.",
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "keep"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "type": "boolean"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "text": {
+            "description": "The rule in a sentence.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "text",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "keep": false,
+          "rule": "battery",
+          "why": "Two packs, one on each side, keep the middle free for a gearbox"
+        },
+        "measure": {
+          "kept": false,
+          "rule": "battery",
+          "text": "The battery lies lengthwise on the centre line, between the motor and the steering servo."
+        }
+      }
+    },
+    {
       "name": "propose_decision",
       "version": 1,
       "group": "project",
@@ -5637,6 +5820,20 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The rules of the project's layout that use it."
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The slots of the project's layout whose offset or turn uses it."
           }
         }
       },
@@ -9802,7 +9999,7 @@
       ],
       "feature_type": "alignment_pin",
       "fit_critical": true,
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin (ISO 8734), so in its sizes: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
       "requirements": [
         "F-503",
         "F-501",

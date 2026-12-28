@@ -1,6 +1,6 @@
 <script lang="ts">
   // The project tree, in the project panel (spec section 7, "Layout"):
-  // sections that open and close, each with its count. The parts, one line
+  // sections that open and close, each with its count: the parts, one line
   // each; the bought parts of the whole project; then the features and the
   // prints (F-903) of the part that is open, which is the one last in view;
   // the parameters (F-102); the files the user brought in (F-700); and what

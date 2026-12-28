@@ -13,6 +13,16 @@ function opened(parts: string[] = []): Framing {
   return framing;
 }
 
+describe('a component that comes to its place in Assemble mode', () => {
+  it('leaves the view as it is where the picture holds it', () => {
+    const framing = opened(['plate']);
+    expect(framing.showModel(['plate', 'motor'], false, fits, [], ['motor'])).toEqual([]);
+    expect(framing.showModel(['plate', 'motor', 'servo'], false, outgrown, [], ['motor', 'servo'])).toEqual(['servo']);
+    // A part that is made without a place is framed as anywhere else.
+    expect(framing.showModel(['plate', 'motor', 'servo', 'lid'], false, fits, [], ['motor', 'servo'])).toEqual(['lid']);
+  });
+});
+
 describe('a project that opens', () => {
   it('is framed again with each part that is built, whichever comes first', () => {
     const framing = new Framing();
@@ -226,6 +236,20 @@ describe('a change that makes a part outgrow the picture', () => {
     const framing = opened(chassis);
     framing.begin();
     expect(framing.showGhost(['chassis', 'wheel'], outgrown, chassis)).toEqual(['wheel']);
+  });
+
+  it('leaves the view alone for a bought part that comes to a place in the picture (F-404)', () => {
+    const framing = opened(chassis);
+    framing.begin();
+    expect(framing.showGhost(['motor'], fits, chassis, ['motor'])).toEqual([]);
+    // The user accepts, and puts another in by hand.
+    expect(framing.showModel(['chassis', 'motor'], false, fits, chassis, ['motor'])).toEqual([]);
+    framing.edited();
+    expect(framing.showModel(['chassis', 'motor', 'servo'], false, fits, chassis, ['motor', 'servo'])).toEqual([]);
+    // One that the picture does not hold is framed, and so is one that lies nowhere.
+    framing.begin();
+    expect(framing.showGhost(['battery'], outgrown, [], ['battery'])).toEqual(['battery']);
+    expect(framing.showGhost(['receiver'], fits)).toEqual(['receiver']);
   });
 
   it('waits with a project that opens until all is there', () => {

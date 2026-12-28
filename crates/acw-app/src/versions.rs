@@ -97,6 +97,8 @@ pub enum Also {
     Components,
     BuildPlates,
     ExportResolution,
+    /// The slots and rules of the layout it started from (F-413).
+    Layout,
 }
 
 /// Why the tool `name` has the design kept before it runs: it takes another
@@ -400,6 +402,7 @@ fn also(change: &ChangeSet) -> Vec<Also> {
         (!change.components.is_empty(), Also::Components),
         (change.plates.is_some(), Also::BuildPlates),
         (change.export_resolution.is_some(), Also::ExportResolution),
+        (change.layout.is_some(), Also::Layout),
     ]
     .into_iter()
     .filter_map(|(differs, also)| differs.then_some(also))

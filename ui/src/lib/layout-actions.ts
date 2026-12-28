@@ -78,6 +78,13 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     },
   });
   actions.register({
+    id: 'layout.rules',
+    label: () => 'layouts.showRules',
+    enabled: () => core.layout !== null,
+    why: () => noProject() ?? 'layouts.none',
+    run: () => view.show('rules'),
+  });
+  actions.register({
     id: 'clash.done',
     label: () => 'clash.done',
     title: () => 'clash.doneTitle',

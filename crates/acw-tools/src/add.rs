@@ -513,6 +513,16 @@ pub(crate) fn new_part_name(
     Ok(name)
 }
 
+/// The graph of `part` with no body and no feature.
+pub(crate) fn empty_graph(part: &str) -> Value {
+    json!({
+        "schema_version": acw_core::graph::SCHEMA_VERSION,
+        "part": part,
+        "bodies": [],
+        "features": [],
+    })
+}
+
 /// `create_part@1`: an empty part, with no body and no feature (F-100;
 /// Appendix B, section 2). Its first feature declares its body.
 pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outcome, ToolError> {
@@ -521,12 +531,7 @@ pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outc
         return Err(invalid("part", format!("there is a part {part:?} already")));
     }
     let name = new_part_name(model, part, input.name.as_ref().map(|name| name.as_str()))?;
-    let mut graph = json!({
-        "schema_version": acw_core::graph::SCHEMA_VERSION,
-        "part": part,
-        "bodies": [],
-        "features": [],
-    });
+    let mut graph = empty_graph(part);
     if let Some(name) = name {
         graph["name"] = json!(name);
     }

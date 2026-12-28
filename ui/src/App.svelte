@@ -18,6 +18,7 @@
   import Inspector from './components/Inspector.svelte';
   import JointPicker from './components/JointPicker.svelte';
   import LastRunNotice from './components/LastRunNotice.svelte';
+  import NewProject from './components/NewProject.svelte';
   import Notice from './components/Notice.svelte';
   import OptimizePanel from './components/OptimizePanel.svelte';
   import OptimizeWaits from './components/OptimizeWaits.svelte';
@@ -27,6 +28,7 @@
   import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
+  import StartingLayout from './components/StartingLayout.svelte';
   import ReadyGallery from './components/ReadyGallery.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -80,7 +82,7 @@
   const actions = new Actions();
   const menu = new EditMenu();
   registerShellActions(actions, view);
-  registerProjectActions(actions, coreState);
+  registerProjectActions(actions, coreState, view);
   registerProgramActions(actions, coreState, view);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
@@ -467,6 +469,8 @@
       icon="cube"
       foot={printing ? cardHeight + 16 : 0}
     >
+      <!-- One for both modes: what the user began in it stays when the mode changes. -->
+      {#if view.mode === 'design' || view.mode === 'assemble'}<StartingLayout />{/if}
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
       {#if view.mode === 'analyze'}<AnalyzePanel />{/if}
       <div class:prep={printing}>
@@ -533,6 +537,8 @@
     <JointPicker a={menu.joint.a} b={menu.joint.b} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
+  {:else if view.dialog === 'newProject'}
+    <NewProject />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

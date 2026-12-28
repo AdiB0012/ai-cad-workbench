@@ -84,6 +84,12 @@ impl Executor for CoreExecutor {
             Call::SetDecisions(input) => decisions::set(input, model),
             // What things on the shopping list cost (F-409).
             Call::SetPrices(input) => crate::shopping::set_prices(input, model),
+            // What a project starts from, and the rules that come with it
+            // (F-413).
+            Call::StartLayout(input) => {
+                crate::layouts::start(input, ctx, model, &builtin_components()?, &[])
+            }
+            Call::SetLayoutRule(input) => crate::layouts::set_rule(input, model),
             // Modeling (F-101, F-107).
             Call::AddSketch(input) => add::add_sketch(input, ctx, model),
             Call::EditSketch(input) => add::edit_sketch(input, ctx, model),
@@ -669,6 +675,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         } else {
             json!(plan)
         };
+    }
+    // F-413: the slots that wait for a component and the rules to keep.
+    if input.part.is_none() && !model.layout().is_empty() {
+        measure["layout"] = crate::layouts::summary(model, detail == Detail::Outline);
     }
     Ok(Outcome {
         quotes_outside_text,

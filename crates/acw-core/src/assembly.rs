@@ -599,6 +599,45 @@ impl Mount {
             move_mm: std::array::from_fn(|i| self.on.point[i] + self.offset_mm[i] - held[i] + 0.0),
         }
     }
+
+    /// Whether a part held here stands as it does at `other`, on the same
+    /// element and by the same anchor, but for what that element leaves free:
+    /// on an axis, how far along and how far round. In a space it may stand
+    /// higher, never lower, and the other way round, with its front where its
+    /// back was. If it does, the answer is how far along the axis it stands
+    /// from there, in mm.
+    pub fn stands_as(&self, other: &Self) -> Option<f64> {
+        let turned = |mount: &Self| {
+            let turns = mount.turn_deg.iter().enumerate();
+            turns.fold(Pose::AS_MODELED.rotation, |all, (axis, degrees)| {
+                product(&about(axis, *degrees), &all)
+            })
+        };
+        let (here, there) = (turned(self), turned(other));
+        let mut moved: [f64; 3] = std::array::from_fn(|i| self.offset_mm[i] - other.offset_mm[i]);
+        let mut past = 0.0;
+        let alike = match (self.on.kind, self.on.direction) {
+            (FrameKind::Axis, Some(way)) => {
+                past = dot(moved, way);
+                moved = std::array::from_fn(|i| moved[i] - past * way[i]);
+                near(times(&here, way), times(&there, way), ALIGNED)
+            }
+            (FrameKind::Space, _) => {
+                moved[2] = moved[2].min(0.0);
+                // From the one to the other: about Z alone, by nothing or by
+                // half a turn.
+                let back = std::array::from_fn(|i| std::array::from_fn(|j| there[j][i]));
+                let between = product(&here, &back);
+                let [x, z] = [along(BaseAxis::X), along(BaseAxis::Z)];
+                let front = times(&between, x);
+                near(times(&between, z), z, ALIGNED)
+                    && (near(front, x, ALIGNED) || near(front, x.map(|c| -c), ALIGNED))
+            }
+            _ => (0..3).all(|row| near(here[row], there[row], ALIGNED)),
+        };
+        let alike = alike && self.flip == other.flip && near(moved, [0.0; 3], ALIGNED);
+        alike.then_some(past.abs())
+    }
 }
 
 /// Rows of a 3x3 matrix.

@@ -203,6 +203,11 @@ pub struct Round {
     /// the call that changes what a part is made for.
     #[serde(default)]
     pub takes_filament: bool,
+    /// Whether the request leaves a rule of the layout the project started
+    /// from (F-413): the user allows the call that lets go of it. In any
+    /// other round they decline it.
+    #[serde(default)]
+    pub leaves_rule: bool,
     /// Whether the user asks for the plan of the whole project, or a change
     /// to it (F-901): the round ends when they accept the card the model
     /// proposed, and nothing is built.
@@ -561,6 +566,15 @@ pub enum Check {
     /// one (F-212, D-17). The model words them, so each is given by
     /// [`Wordings`].
     Decisions { says: Vec<Wordings> },
+    /// The project follows the layout it started from (F-413): every rule
+    /// holds, but for those of `leaves`, which the user may have let go of,
+    /// and the parameters that the layout names have these `values_mm`.
+    Layout {
+        #[serde(default)]
+        values_mm: BTreeMap<String, f64>,
+        #[serde(default)]
+        leaves: Vec<String>,
+    },
     /// A parameter of `value_mm` changes the right sizes and no others
     /// (F-102): written as `to_mm`, as its slider would, every check of
     /// `then` holds. The model names its parameters as it likes, so any
@@ -775,6 +789,7 @@ impl Check {
             Self::ProjectPlan { .. } => "project_plan",
             Self::Answer { .. } => "answer",
             Self::Decisions { .. } => "decisions",
+            Self::Layout { .. } => "layout",
             Self::Parameter { .. } => "parameter",
         }
     }

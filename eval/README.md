@@ -1,13 +1,13 @@
 # The agent evaluation suite
 
-65 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 54 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+66 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 55 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
 | `simple`, `fits`, `print_fix` | 20 | The tasks of R1: simple parts, parts with fits, and parts the print checks find fault with |
 | `parametric` | 3 | Key sizes the user changes later, and two gears whose axles stand as far apart as the teeth need |
 | `shapes` | 4 | Slots, round corners, a smooth loft and letters |
-| `assembly` | 8 | Parts put together, screwed together and moved, what is in the way of what, and which screw no key reaches |
+| `assembly` | 9 | Parts put together, screwed together and moved, what is in the way of what, which screw no key reaches, and a car that starts from a layout |
 | `components` | 7 | Mounts and a tray for parts of the component library, a chassis around three of them, a battery that is too long, another motor in a mount that is there, and what to buy for a car |
 | `recovery` | 4 | Requests that fail as they are said: a radius too large, a face that goes away under a hole, a part longer than the printer, a size that contradicts the library |
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |
@@ -89,7 +89,8 @@ The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when the
 7. A round with `keeps = true` says something that holds for the whole project (F-212): the model has to offer to remember it, the user keeps the offer, and the check `decisions` reads what the project remembers. `new_chat = true` starts a new conversation before the message. `forgets = true` takes every decision off the list and deletes every part first. `open` names what a request leaves open, in words of which one has to be in a question of the model.
 8. A task names the components its user has in `library`, by the names of their files. The app gives a saved one the id `user-` and its name, which the checks use. Leave out of the message what only the library says, such as the room for a cable.
 9. A round with `takes_filament = true` leaves the filament to the model (F-502): the user allows the call that changes what a part is made for. The check `made_for` names every material that is right, by id.
-10. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`. The reference answers the pictures of a build by itself. A reply with `"looks": true` says what it answers instead, or goes on with the repair that such an answer began; without pictures these replies are left out. A task of `recovery` may start with the call the app refuses: say how many in `REFUSED` in `crates/acw-eval/tests/eval_tasks.rs`, since no other right answer makes a call that fails.
-11. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does. The mistakes of a project plan are in `plan_task.rs` beside it, which needs no worker.
+10. A project that starts from a layout (F-413) gets it in its `setup/` file, with `start_layout`. The check `layout` says that every rule of it holds, but for those the round `leaves`, and what the parameters that the layout names come to, in `values_mm`. `leaves_rule = true` is the user's click that lets go of a rule: in any other round they decline it.
+11. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`. The reference answers the pictures of a build by itself. A reply with `"looks": true` says what it answers instead, or goes on with the repair that such an answer began; without pictures these replies are left out. A task of `recovery` may start with the call the app refuses: say how many in `REFUSED` in `crates/acw-eval/tests/eval_tasks.rs`, since no other right answer makes a call that fails.
+12. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does. The mistakes of a project plan are in `plan_task.rs` beside it, which needs no worker.
 
 The fields of a task and every kind of check are in `crates/acw-eval/src/task.rs`.

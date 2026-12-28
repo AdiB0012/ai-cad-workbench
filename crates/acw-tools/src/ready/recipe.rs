@@ -26,12 +26,37 @@ use serde_json::Value;
 /// The version of the layout this build reads.
 const SCHEMA_VERSION: u32 = 1;
 
-/// A text in the languages of the window.
+/// A text in the languages of the window. A file may write one text for both:
+/// `"Motor"` in place of `{ en = "Motor", de = "Motor" }`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "Written")]
 pub struct Words {
     pub en: String,
     pub de: String,
+}
+
+/// [`Words`] as a file writes them.
+#[derive(Deserialize)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "a text takes a string, or one string each for en and de"
+)]
+enum Written {
+    Both(String),
+    Each { en: String, de: String },
+}
+
+impl From<Written> for Words {
+    fn from(written: Written) -> Self {
+        match written {
+            Written::Both(text) => Self {
+                en: text.clone(),
+                de: text,
+            },
+            Written::Each { en, de } => Self { en, de },
+        }
+    }
 }
 
 /// One ready-made part.

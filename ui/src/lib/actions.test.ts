@@ -179,8 +179,9 @@ describe('project actions', () => {
     const core = createMockCore();
     const state = new CoreState(core);
     const actions = new Actions();
-    registerProjectActions(actions, state);
-    return { core, state, actions };
+    const view = new View();
+    registerProjectActions(actions, state, view);
+    return { core, state, view, actions };
   }
 
   it('cover new, open, close, undo, redo, the picked feature and the recovery answer', () => {
@@ -343,9 +344,13 @@ describe('project actions', () => {
   });
 
   it('leave the state alone when the picker is cancelled', async () => {
-    const { core, state, actions } = project();
+    const { core, state, view, actions } = project();
     await state.start();
+    // F-413: what a new project starts from comes first, and its folder last.
     actions.run('project.new');
+    expect(view.dialog).toBe('newProject');
+    expect(actions.isEnabled('project.new')).toBe(false);
+    expect(await state.pickAndCreate('Choose', null)).toBe(false);
     await expect.poll(() => core.calls.some((c) => c.command === 'project_pick_folder')).toBe(true);
     await Promise.resolve();
     expect(core.calls.some((c) => c.command === 'project_create')).toBe(false);
