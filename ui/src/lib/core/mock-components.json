@@ -424,6 +424,500 @@
         }
       ],
       "error": null
+    },
+    {
+      "id": "rc4wd-king-dual-spring-110",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "rc4wd-king-dual-spring-110",
+        "maker": "RC4WD",
+        "model": "King Off-Road Dual Spring Shock 110 mm (Z-D0065)",
+        "category": "shock",
+        "note": "Sold in pairs; the sizes and the weight are those of one. How far the ball in each eye swings is not published: try it on yours before the suspension moves far.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 16.8,
+          "length_mm": 119.44,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "span": {
+          "longest_mm": 110.0,
+          "shortest_mm": 75.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "eyes": {
+          "hole_mm": 3.0,
+          "width_mm": 6.3,
+          "thread": "M3",
+          "cite": [
+            "product-page"
+          ]
+        },
+        "rod": {
+          "diameter_mm": 3.97,
+          "housing_mm": 12.6,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 28.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "RC4WD Z-D0065 King Off-Road Dual Spring Shock Absorber 110mm (Medium OD), product page (MonsterHopups)",
+            "url": "https://www.monsterhopups.de/RC4WD-Z-D0065-King-Off-Road-Dual-Spring-Shock-Absorber-110mm-Medium-OD",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "span",
+          "basis": "published"
+        },
+        {
+          "size": "eyes",
+          "basis": "published"
+        },
+        {
+          "size": "rod",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "rc4wd-bilstein-sz-100",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "rc4wd-bilstein-sz-100",
+        "maker": "RC4WD",
+        "model": "Bilstein SZ Series Shock 100 mm (Z-D0060)",
+        "category": "shock",
+        "note": "Sold in pairs; the sizes and the weight are those of one. Measure the hole and the width of its eyes before you make what holds it.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "eyes"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 10.0,
+          "length_mm": 109.2,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "span": {
+          "longest_mm": 100.0,
+          "shortest_mm": 72.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "rod": {
+          "diameter_mm": 3.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 12.5,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "RC4WD Bilstein SZ Series Internal Spring Shocks (Chrome) (100mm) (2), product page (AMain Hobbies)",
+            "url": "https://amainhobbies.com/rc4wd-bilstein-sz-series-scale-shock-absorbers-100mm-rc4zd0074/p727231",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "span",
+          "basis": "published"
+        },
+        {
+          "size": "eyes",
+          "basis": "unknown"
+        },
+        {
+          "size": "rod",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "bambu-lab-m3-rod-end",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "bambu-lab-m3-rod-end",
+        "maker": "Bambu Lab",
+        "model": "M3 Aluminum Rod End Ball Joint (PJ001)",
+        "category": "ball_joint",
+        "note": "Sold by the dozen. An M3 rod or screw goes into the shank; how deep, the drawing does not say, so try it on yours. The ring round the ball is 3.0 mm thick.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "box",
+          "length_mm": 18.0,
+          "width_mm": 9.0,
+          "height_mm": 4.8,
+          "cite": [
+            "drawing"
+          ]
+        },
+        "span": {
+          "longest_mm": 13.5,
+          "cite": [
+            "drawing"
+          ]
+        },
+        "eyes": {
+          "hole_mm": 3.05,
+          "width_mm": 4.7,
+          "thread": "M3",
+          "tilt_deg": 20.0,
+          "cite": [
+            "drawing"
+          ]
+        },
+        "rod": {
+          "diameter_mm": 4.8,
+          "thread": "M3",
+          "cite": [
+            "drawing"
+          ]
+        },
+        "mass": {
+          "g": 1.5,
+          "cite": [
+            "drawing"
+          ]
+        },
+        "sources": {
+          "drawing": {
+            "title": "M3 Aluminum Rod End Ball Joint, specification B-PJ001 (Bambu Lab)",
+            "url": "https://store.bblcdn.com/s7/default/44361ed8254c4630b818f46d603fe350/B-PJ001-specification.pdf",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "span",
+          "basis": "published"
+        },
+        {
+          "size": "eyes",
+          "basis": "published"
+        },
+        {
+          "size": "rod",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "arrma-dboots-hoons-42-100",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "arrma-dboots-hoons-42-100",
+        "maker": "ARRMA",
+        "model": "dBoots Hoons 42/100 2.9 (ARA550063)",
+        "category": "wheel",
+        "note": "Sold in pairs, mounted. Measure how deep the hub lies in the wheel, the room inside the rim and the hole for the axle before you make the upright.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "bore",
+          "rim"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 100.0,
+          "length_mm": 42.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "hex": {
+          "across_mm": 17.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "dBoots Hoons 42/100 2.9 Pre-Mounted Belted Tires, White, 17mm Hex, Speed, product page (Horizon Hobby)",
+            "url": "https://horizonhobby.com/product/dboots-hoons-42-100-2.9-pre-mounted-belted-tires-white-17mm-hex-speed-2/ARA550063.html",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "bore",
+          "basis": "unknown"
+        },
+        {
+          "size": "rim",
+          "basis": "unknown"
+        },
+        {
+          "size": "hex",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "arrma-dboots-hoons-53-107",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "arrma-dboots-hoons-53-107",
+        "maker": "ARRMA",
+        "model": "dBoots Hoons 53/107 2.9 (ARA550085)",
+        "category": "wheel",
+        "note": "Sold in pairs, mounted. Measure how deep the hub lies in the wheel, the room inside the rim and the hole for the axle before you make the upright.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "bore",
+          "rim"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 107.0,
+          "length_mm": 53.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "hex": {
+          "across_mm": 17.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "ARRMA dBoots Hoons 53/107 2.9 Belted 5-Spoke Pre-Mounted Tires (2), product page (RC Visions)",
+            "url": "https://rcvisions.com/products/arrma-dboots-hoons-53-107-2-9-belted-5-spoke-pre-mounted-tires-2",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "bore",
+          "basis": "unknown"
+        },
+        {
+          "size": "rim",
+          "basis": "unknown"
+        },
+        {
+          "size": "hex",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "hsp-02024-differential",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hsp-02024-differential",
+        "maker": "HSP",
+        "model": "Differential 38T (02024)",
+        "category": "differential",
+        "note": "The size is a seller's, in whole millimetres, over the case, the gear and both outputs. Measure the case, the outputs and the bearings on yours before you make what holds it.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "shaft",
+          "bearings"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 38.0,
+          "length_mm": 47.0,
+          "cite": [
+            "seller-page"
+          ]
+        },
+        "sources": {
+          "seller-page": {
+            "title": "1:10 RC Car Diff Differential for HSP 02024, listing (worldwidelectro, eBay)",
+            "url": "https://www.ebay.de/itm/392813360075",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "shaft",
+          "basis": "unknown"
+        },
+        {
+          "size": "bearings",
+          "basis": "unknown"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "hpi-dogbone-6x70",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hpi-dogbone-6x70",
+        "maker": "HPI Racing",
+        "model": "Universal Dogbone 6 x 70 mm (86198)",
+        "category": "drive_shaft",
+        "note": "Measure the bar between the balls. The pins through the balls stand out to the sides, and how far is not published either.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "rod"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 6.0,
+          "length_mm": 76.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "span": {
+          "longest_mm": 70.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "86198 Universal Dogbone 6 x 70mm, part page (HPI Racing)",
+            "url": "https://www.hpiracing.com/en/part/86198",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "span",
+          "basis": "published"
+        },
+        {
+          "size": "rod",
+          "basis": "unknown"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "hpi-dogbone-8x150",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hpi-dogbone-8x150",
+        "maker": "HPI Racing",
+        "model": "Dogbone 8 x 150 mm (86054)",
+        "category": "drive_shaft",
+        "note": "The pins through its balls stand out to the sides, and how far is not published: measure them before something goes close by.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 8.0,
+          "length_mm": 158.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "span": {
+          "longest_mm": 150.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "rod": {
+          "diameter_mm": 5.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 34.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "HPI86054 Dogbone 8 x 150mm, product page (RC4ME)",
+            "url": "https://rc4me.us/product/hpi86054-150mm/",
+            "checked": "2026-12-28"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "span",
+          "basis": "published"
+        },
+        {
+          "size": "rod",
+          "basis": "published"
+        }
+      ],
+      "error": null
     }
   ],
   "editable": false,

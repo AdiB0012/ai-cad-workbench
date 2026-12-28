@@ -166,6 +166,10 @@ export interface PlaceFields {
   part: string;
   /** The component of the library that comes by itself, as a part named like its place (F-404). Empty for a part of the project. */
   component: string;
+  /** The component that stands there by itself already, by its id. Empty for any other part. */
+  stands: string;
+  /** How far apart a shock's eyes are. Empty for as far as they go. */
+  length: string;
   place: string;
   held: string;
   face: string;
@@ -183,6 +187,8 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
   return {
     part,
     component: '',
+    stands: '',
+    length: '',
     place: name,
     held: own !== '' ? 'face' : (anchor?.axis ?? 'origin'),
     face: own,
@@ -195,13 +201,14 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
 }
 
 /** The `place_part` input for the form, or `null` while a field it needs is empty. */
-export function placeCall({ part, component, place, held, face, on, flip, offset, turn, intent }: PlaceFields): Input | null {
+export function placeCall({ part, component, stands, length, place, held, face, on, flip, offset, turn, intent }: PlaceFields): Input | null {
   const comes = component !== '';
   if ((part === '' && !comes) || place.trim() === '' || on === '' || (held === 'face' && face === '')) return null;
   if ([...offset, ...turn].some((v) => v.trim() === '')) return null;
   const some = (values: string[]) => values.some((v) => quantity(v) !== 0);
   return {
     ...(comes ? { part: place.trim(), component } : { part, ...(place.trim() === part ? {} : { place: place.trim() }) }),
+    ...(length.trim() !== '' && (comes || stands !== '') ? { component: comes ? component : stands, length_mm: quantity(length) } : {}),
     ...(held === 'origin' ? {} : { anchor: held === 'face' ? { face } : { axis: held } }),
     on: { [on.startsWith(INTERFACE) ? 'interface' : 'skeleton']: onName(on) },
     ...(flip && held !== 'origin' ? { flip } : {}),

@@ -621,7 +621,7 @@ describe("the tool bar's forms", () => {
   it('put a component on a base plane or a face, with one offset (F-404)', () => {
     const empty: PartView = { ...PART, features: [] };
     const form = formOn('add_component', empty, []);
-    expect(form.asks.map((ask) => ask.name)).toEqual(['component', 'on', 'offset_mm', 'reverse', 'turn_deg', 'at_mm']);
+    expect(form.asks.map((ask) => ask.name)).toEqual(['component', 'on', 'length_mm', 'offset_mm', 'reverse', 'turn_deg', 'at_mm']);
     expect(send(form, empty, { on: 'XY' })).toBeNull();
     const alone = send(form, empty, { component: SERVO, on: 'XY' });
     expect(alone).toEqual({ part: 'plate', id: 'component_1', intent: 'By hand', component: SERVO, on: { plane: 'XY' }, at_mm: [0, 0] });
@@ -649,6 +649,20 @@ describe("the tool bar's forms", () => {
     expect(stillOffered(form, part, { at: 'motor/shaft' }).at).toBe('motor/shaft');
     // A pin takes no component: it has no holes to be at.
     expect(formOn('add_pin', part, [face('base.end')]).asks.find((ask) => ask.name === 'at')?.kind).toEqual({ kind: 'position', component: false });
+  });
+
+  it('drill for one eye of a shock, and for the axis of what turns (ACW-244)', () => {
+    const at = (component: string) => componentPoints(plate(feature('it', 'component', { component })), library).map((points) => points.item);
+    expect(at('rc4wd-king-dual-spring-110')).toEqual(['m1', 'm2']);
+    // Nobody knows the eyes of this one yet.
+    expect(at('rc4wd-bilstein-sz-100')).toEqual([]);
+    expect(at('bambu-lab-m3-rod-end')).toEqual(['mount.holes']);
+    expect(at('arrma-dboots-hoons-42-100')).toEqual(['shaft']);
+    expect(at('hpi-dogbone-8x150')).toEqual(['shaft']);
+    const part = plate(feature('shock', 'component', { component: 'rc4wd-king-dual-spring-110' }));
+    const bolt = send(formOn('add_hole', part, [face('base.end')]), part, { kind: 'clearance', size: 'M3', at: 'shock/m2' });
+    expect(bolt).toMatchObject({ at: { component: 'shock', item: 'm2' } });
+    expect(holds(tool('add_hole').input, bolt)).toBe(true);
   });
 
   it('drill for a component that stands by itself over the part (F-404)', () => {

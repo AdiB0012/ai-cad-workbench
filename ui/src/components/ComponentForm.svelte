@@ -19,8 +19,9 @@
     FIELDS,
     fieldsOf,
     formOf,
-    GROUPS,
+    groupsOf,
     isBeside,
+    liesDown,
     numbersOf,
     THREADS,
     ZONE_KINDS,
@@ -277,7 +278,7 @@
     disabled={!editable}
     bind:value={() => value, (next) => set(String(next))}
   >
-    {#if value === ''}<option value="" disabled>{t('components.files.choose')}</option>{/if}
+    {#if value === '' && !choices.some((c) => c.value === '')}<option value="" disabled>{t('components.files.choose')}</option>{/if}
     {#each choices as choice (choice.value)}<option value={choice.value}>{choice.label}</option>{/each}
   </select>
 {/snippet}
@@ -315,7 +316,7 @@
     {@render aside?.()}
     <div class="card drawn">
       {#if now.envelope}<ComponentDrawing spec={{ ...now, envelope: now.envelope }} height={Math.round(Math.min(340, Math.max(210, tall * 0.33)))} />{/if}
-      <p class="note">{t('components.frame')}</p>
+      <p class="note">{t(liesDown(form) ? 'components.frameLying' : 'components.frame')}</p>
     </div>
   </div>
   <div class="groups">
@@ -330,7 +331,7 @@
         (v) => onedit((f) => (f.category = v as ComponentForm['category'])),
       )}
     </div>
-    {#each GROUPS as group (group)}
+    {#each groupsOf(form) as group (group)}
       <div class="card" class:empty={form.presence[group] !== 'known'} role="group" aria-labelledby={`component-group-${group}`}>
         <div class="head">
           <h4 id={`component-group-${group}`}>{t(`components.group.${group}`)}</h4>
@@ -430,7 +431,7 @@
                   name,
                   t(field.label),
                   form.text[name] ?? '',
-                  field.options.map((o) => ({ value: o.value, label: t(o.label) })),
+                  field.options.map((o) => ({ value: o.value, label: o.label ? t(o.label) : o.value })),
                   (v) => onedit((f) => (f.text[name] = v)),
                 )}
               {:else}
@@ -440,6 +441,7 @@
                   form.text[name] ?? '',
                   (v) => onedit((f) => (f.text[name] = v)),
                   field.unit,
+                  !field.word,
                 )}
               {/if}
             {/each}

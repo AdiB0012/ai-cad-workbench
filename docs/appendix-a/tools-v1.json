@@ -3201,6 +3201,10 @@
                   "$ref": "#/$defs/id",
                   "description": "The part it is screwed to."
                 },
+                "length_mm": {
+                  "$ref": "#/$defs/positive_length_mm",
+                  "description": "Of a shock, eye to eye."
+                },
                 "part": {
                   "$ref": "#/$defs/id",
                   "description": "Its part and its place, such as motor."
@@ -8487,6 +8491,10 @@
           "component": {
             "description": "Make the part this bought component alone, to build around: add_hole\nin another part drills for it.",
             "type": "string"
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye. Default: the longest."
           }
         }
       },
@@ -8575,6 +8583,18 @@
               "shaft_d_mm": {
                 "format": "double",
                 "type": "number"
+              },
+              "ends": {
+                "description": "How a shock, a ball joint or a drive shaft goes from one end to the other",
+                "type": "string"
+              },
+              "hex_mm": {
+                "description": "The hex a wheel is turned by, across its flats",
+                "type": "number"
+              },
+              "bearings": {
+                "description": "The bearings it turns in, one on each side",
+                "type": "string"
               }
             },
             "required": [
@@ -9255,7 +9275,9 @@
                   "item": {
                     "enum": [
                       "mount.holes",
-                      "shaft"
+                      "shaft",
+                      "m1",
+                      "m2"
                     ],
                     "type": "string"
                   }
@@ -13889,6 +13911,9 @@
                     "gear",
                     "spring",
                     "shock",
+                    "ball_joint",
+                    "differential",
+                    "drive_shaft",
                     "other"
                   ],
                   "type": "string"
@@ -13919,6 +13944,18 @@
                   "type": "array"
                 },
                 "shaft": {
+                  "type": "string"
+                },
+                "ends": {
+                  "description": "How a shock, a ball joint or a drive shaft goes from one end to the other",
+                  "type": "string"
+                },
+                "hex_mm": {
+                  "description": "The hex a wheel is turned by, across its flats",
+                  "type": "number"
+                },
+                "bearings": {
+                  "description": "The bearings it turns in, one on each side",
                   "type": "string"
                 }
               },
@@ -14006,6 +14043,10 @@
           "intent": {
             "$ref": "#/$defs/intent"
           },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye. Default: the longest."
+          },
           "offset_mm": {
             "$ref": "#/$defs/length_mm",
             "description": "Along the plane's outward normal."
@@ -14088,6 +14129,18 @@
           },
           "shaft_d_mm": {
             "type": "number"
+          },
+          "ends": {
+            "description": "How a shock, a ball joint or a drive shaft goes from one end to the other",
+            "type": "string"
+          },
+          "hex_mm": {
+            "description": "The hex a wheel is turned by, across its flats",
+            "type": "number"
+          },
+          "bearings": {
+            "description": "The bearings it turns in, one on each side",
+            "type": "string"
           },
           "keeps_free": {
             "items": {

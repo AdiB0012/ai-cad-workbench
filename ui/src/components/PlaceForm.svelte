@@ -5,10 +5,11 @@
   // take a component of the library, which then stands there by itself, to
   // build around (F-404). It sends `place_part`.
   import { getContext, untrack } from 'svelte';
-  import { freeName, freePlace, INTERFACE, placeCall, placeFields, unplaced } from '../lib/assembly';
+  import { freeName, freePlace, INTERFACE, placeCall, placeFields, shown, unplaced } from '../lib/assembly';
   import type { PlaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { byCategory, categoryOf, nameOf } from '../lib/component-list';
+  import { rangeOf, rangeText } from '../lib/component-text';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, placeName, readable } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
@@ -33,6 +34,8 @@
   const view = getContext<View>('view');
   /** What a new place can take from the library. */
   const library = $derived(byCategory(core.components.components.filter((c) => c.spec !== null), ''));
+  /** The component a part is, which stands in the project by itself. */
+  const held = (id: string) => core.parts.find((p) => p.id === id && p.bought)?.features[0];
   const nameFor = (id: string): string => {
     const from = core.components.components.find((c) => c.id === id);
     return from ? freeName(categoryOf(from), core.parts, core.places) : '';
@@ -42,10 +45,17 @@
   // another card for another one, and when the values change.
   const start = untrack(() => {
     const fields = placeFields(place, first, place?.place ?? (first === '' ? '' : freePlace(first, core.places)), face, core.skeleton[0]?.name ?? '');
-    return component === null ? fields : { ...fields, part: '', component, place: nameFor(component) };
+    if (component !== null) return { ...fields, part: '', component, place: nameFor(component) };
+    const own = held(fields.part);
+    const length = own?.inputs.length_mm;
+    return { ...fields, stands: String(own?.inputs.component ?? ''), length: length === undefined ? '' : shown(length) };
   });
   let fields = $state(untrack(() => ({ ...start, offset: [...start.offset], turn: [...start.turn] })));
-  const input = $derived(placeCall(fields));
+  /** How long the component there can be, when its place decides (F-404). */
+  const range = $derived(rangeOf(core.components.components.find((c) => c.id === (fields.component || fields.stands))?.spec));
+  // An emptied field gives a shock that stands there its whole length back.
+  const length = $derived(range === null ? '' : fields.length.trim() === '' && start.length !== '' && fields.part === start.part ? String(range[1]) : fields.length);
+  const input = $derived(placeCall({ ...fields, length }));
   const name = $derived(fields.place.trim());
   /** The user typed a name for the place, so another part does not change it. */
   let named = $state(false);
@@ -60,6 +70,8 @@
     const bought = what.startsWith(COMPONENT);
     fields.component = bought ? what.slice(COMPONENT.length) : '';
     fields.part = bought ? '' : what;
+    fields.stands = String(held(fields.part)?.inputs.component ?? '');
+    fields.length = '';
     fields.face = '';
     if (!named) fields.place = bought ? nameFor(fields.component) : freePlace(what, core.places);
     if (isBought && fields.held === 'face') fields.held = 'origin';
@@ -152,6 +164,21 @@
         </p>
       {/if}
     </div>
+    {#if range}
+      <div class="field">
+        <label for="layout-length">{t('field.length_mm')}</label>
+        <input
+          id="layout-length"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          aria-describedby="layout-length-hint"
+          title={t('layout.quantityTitle', { unit: 'mm' })}
+          bind:value={fields.length}
+        />
+        <p class="hint" id="layout-length-hint">{rangeText(range)}</p>
+      </div>
+    {/if}
     {#if fields.held !== 'origin'}
       <div class="field">
         <label for="layout-flip">{t('layout.flip')}</label>

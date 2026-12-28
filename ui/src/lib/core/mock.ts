@@ -515,12 +515,15 @@ function proposeAll(calls: EditCall[], model: Model, context: EditContext): Prop
 }
 
 /** `place_part` with a component: a part that is this component and nothing else comes to the place (F-404). */
-function placeComponent({ component, ...args }: Record<string, unknown>, model: Model): Proposed {
+function placeComponent({ component, length_mm, ...args }: Record<string, unknown>, model: Model): Proposed {
   const id = String(args.part);
+  const was = model.parts.find((p) => p.id === id)?.features[0]?.inputs;
+  // It keeps the length it has, unless the call gives another.
+  const length = (length_mm as InputValue | undefined) ?? (was?.component === component ? was?.length_mm : undefined);
   const made = model.parts.some((p) => p.id === id) ? { model, result: null } : createPart({ part: id }, model);
   if (!made.model) return made;
   const intent = { text: String(args.intent ?? 'Bought, and built around'), author: 'user' as const, at: WRITTEN_AT };
-  const held: FeatureView = { id, name: readable(id), kind: 'component', suppressed: false, inputs: { id, on: { plane: 'XY' }, component: String(component) }, settable: true, sizes: [], gist: null, worked: [], intent };
+  const held: FeatureView = { id, name: readable(id), kind: 'component', suppressed: false, inputs: { id, on: { plane: 'XY' }, component: String(component), ...(length === undefined ? {} : { length_mm: length }) }, settable: true, sizes: [], gist: null, worked: [], intent };
   const parts = made.model.parts.map((p) => (p.id === id ? { ...p, bought: true, features: [held] } : p));
   return layOut('place_part', args, { ...made.model, parts });
 }
