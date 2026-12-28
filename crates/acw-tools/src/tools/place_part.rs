@@ -162,7 +162,6 @@ pub struct PlacePartInput {
     /// Turns the anchor the other way round, such as for a right wheel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip: Option<bool>,
-    /// Why it stands there, in one sentence (F-207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }

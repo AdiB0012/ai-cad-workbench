@@ -1,0 +1,91 @@
+{
+  "replies": [
+    {
+      "text": "The layout has a place for the steering servo, the servo_bay, and proposes the Hitec HS-422 for it. The bay follows the wheelbase.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A wheelbase of 260 mm, and the steering servo in its place",
+            "steps": [
+              "Set the wheelbase to 260 mm: the axles, the motor and the servo's place follow",
+              "Put the Hitec HS-422 in the servo's place"
+            ],
+            "tools": ["set_parameter", "place_part"],
+            "assertions": [
+              {
+                "id": "servo_at_x",
+                "kind": "position",
+                "part": "servo",
+                "place": "servo",
+                "axis": "X",
+                "min_mm": 99.7,
+                "max_mm": 99.8
+              },
+              {"id": "clear", "kind": "no_collisions"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wheelbase first, so that the servo comes to its new place.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "wheelbase", "value": "260 mm"}},
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "servo",
+            "component": "hitec-hs-422",
+            "on": {"skeleton": "servo_bay"},
+            "intent": "It steers the front wheels"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wheelbase is 260 mm, and the Hitec HS-422 stands in the place that the layout has for the steering servo, halfway between the battery and the front axle. Every rule of the layout still holds."
+    },
+    {
+      "text": "With 175 mm between the rear tyres the car is 201 mm wide over them. The layout's rule is that the wheels stay within 190 mm, so I ask you to let go of it first.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "175 mm between the middles of the rear tyres, wider than the layout's car",
+            "steps": [
+              "Let go of the rule that the wheels stay within the width of the car",
+              "Set rear_track to 175 mm"
+            ],
+            "tools": ["set_layout_rule", "set_parameter"],
+            "assertions": [
+              {"id": "clear", "kind": "no_collisions"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First the rule, which needs your click.",
+      "calls": [
+        {
+          "tool": "set_layout_rule",
+          "input": {
+            "rule": "width",
+            "keep": false,
+            "why": "The rear tyres stand 175 mm apart, so the car is wider"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now the size itself.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "rear_track", "value": "175 mm"}}
+      ]
+    },
+    {
+      "text": "The middles of the rear tyres are 175 mm apart now, so the car is 201 mm wide over them. The project has let go of the layout's rule on the width, and every other size is as it was."
+    }
+  ]
+}

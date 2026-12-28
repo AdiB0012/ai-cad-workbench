@@ -411,6 +411,7 @@ impl CommandPath {
     fn gated(
         &mut self,
         staged: bool,
+        actor: Actor,
         change: &ChangeSet,
         tool: &str,
         envelope: &mut Envelope,
@@ -424,7 +425,9 @@ impl CommandPath {
         if after.apply(change).is_err() {
             return Ok(Vec::new());
         }
-        Self::gated_on(
+        // F-413: before the rebuild, which a refused step does not need.
+        let broken = crate::layouts::follows(before, &after, actor)?;
+        let mut warnings = Self::gated_on(
             &self.registry,
             &mut self.gate,
             before,
@@ -435,7 +438,9 @@ impl CommandPath {
         .map_err(|mut err| {
             err.slip = err.slip && Self::wrote(before, &after, &err);
             crate::interfaces::names_another_part(err, &after)
-        })
+        })?;
+        warnings.extend(broken);
+        Ok(warnings)
     }
 
     /// [`CommandPath::gated`] for the step from `before` to `after`, any
@@ -1142,6 +1147,10 @@ impl CommandPath {
                 Ok(warnings) => envelope.warnings.extend(warnings),
                 Err(err) => return Self::failed(&id, err),
             }
+            match crate::layouts::follows(before, model, ctx.actor) {
+                Ok(broken) => envelope.warnings.extend(broken),
+                Err(err) => return Self::failed(&id, err),
+            }
         }
         envelope
     }
@@ -1191,7 +1200,7 @@ impl CommandPath {
         match Self::change_of(&mut envelope, request.at) {
             Err(err) => (Self::failed(&id, err), Proposed::Nothing),
             Ok(None) => (envelope, Proposed::Nothing),
-            Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
+            Ok(Some(change)) => match self.gated(false, ctx.actor, &change, &id, &mut envelope) {
                 // The user's own typing slip is told at the field and
                 // starts no search (F-107).
                 Err(err) if err.slip => (Self::failed(&id, err), Proposed::Nothing),
@@ -1364,7 +1373,7 @@ impl CommandPath {
             Ok(None) => return envelope,
             Err(err) => return Self::failed(&id, err),
         };
-        let warnings = match self.gated(true, &change, &id, &mut envelope) {
+        let warnings = match self.gated(true, ctx.actor, &change, &id, &mut envelope) {
             Ok(warnings) => warnings,
             Err(err) => {
                 // A slip is mended by another value, never by a change of

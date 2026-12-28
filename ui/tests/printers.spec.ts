@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { makeEmpty, open } from './app';
 
 // Settings > Printers and calibration, the printers (F-500, F-801): the
 // built-in ones, the import from OrcaSlicer and PrusaSlicer, the printer
@@ -127,6 +127,7 @@ test('a new project starts with the picked printer, and an open one can be made 
 
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/bracket'));
   await page.getByRole('button', { name: 'New project…' }).click();
+  await makeEmpty(page);
   await expect(page.getByRole('banner')).toContainText('bracket');
   const line = page.locator('[data-target-line="viewport"]');
   await expect(line).toHaveText('Made for Beta Mini 0.25 nozzle · 0.25 mm nozzle · PLA · Standard plate');

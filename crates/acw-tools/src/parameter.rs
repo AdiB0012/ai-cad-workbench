@@ -9,7 +9,9 @@
 //!
 //! - **Rename.** Every expression that uses the parameter follows: in the
 //!   other parameters, in the features, suppressed ones too, in the
-//!   skeleton, in the interfaces and in the places of parts (F-117, F-118). Its intent record follows as well.
+//!   skeleton, in the interfaces, in the places of parts (F-117, F-118) and in
+//!   the layout the project started from (F-413). Its intent record follows as
+//!   well.
 //! - **Delete.** Refused while anything uses it, naming every user, so a
 //!   parameter in use is never lost.
 //! - **Make.** A number of a feature becomes a parameter. Numbers that lie
@@ -57,6 +59,10 @@ pub struct Users {
     pub interfaces: Vec<String>,
     /// The places of parts, by their offset or turn.
     pub places: Vec<String>,
+    /// The rules of the project's layout (F-413).
+    pub rules: Vec<String>,
+    /// The slots of the project's layout, by their offset or turn.
+    pub slots: Vec<String>,
 }
 
 impl Users {
@@ -74,6 +80,8 @@ impl Users {
             of("the skeleton's ", &self.elements),
             of("the interface ", &self.interfaces),
             of("the place ", &self.places),
+            of("the layout's rule ", &self.rules),
+            of("the layout's slot ", &self.slots),
         ]
         .concat()
     }
@@ -136,6 +144,19 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
     for (place, held) in model.placements() {
         for name in names_of(held.quantities()) {
             all.entry(name).or_default().places.push(place.to_string());
+        }
+    }
+    for (rule, quantity) in model.layout().quantities() {
+        for name in names_in(quantity) {
+            let rules = &mut all.entry(name).or_default().rules;
+            if rules.last().is_none_or(|last| last != rule) {
+                rules.push(rule.to_string());
+            }
+        }
+    }
+    for slot in &model.layout().slots {
+        for name in names_of(slot.place.quantities()) {
+            all.entry(name).or_default().slots.push(slot.id.clone());
         }
     }
     all
@@ -268,6 +289,16 @@ pub fn rename_parameter(
             change = change.set_placement(place, renamed);
         }
     }
+    // A rule the user let go of follows as well, though it counts as no user.
+    let mut layout = model.layout().clone();
+    for quantity in layout.quantities_mut() {
+        if names_in(quantity).contains(name) {
+            *quantity = follow(quantity)?;
+        }
+    }
+    if layout != *model.layout() {
+        change = change.set_layout(layout);
+    }
     if let Some(intent) = model.intent(&intent_record(name)) {
         change.intents.insert(intent_record(name), None);
         change = change.add_intent(&intent_record(to), intent.clone());
@@ -285,6 +316,8 @@ pub fn rename_parameter(
         elements: used.elements,
         interfaces: used.interfaces,
         places: used.places,
+        rules: used.rules,
+        slots: used.slots,
     });
     outcome.affected = parts_of(&used.features);
     outcome.change = serde_json::to_value(&change).ok();
@@ -297,7 +330,8 @@ pub fn delete_parameter(
 ) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
     let source = known(model, name)?;
-    let all = users(model, name).named();
+    let used = users(model, name);
+    let all = used.named();
     if !all.is_empty() {
         let more = all.len().saturating_sub(USERS_NAMED);
         let named = all[..all.len() - more].join(", ");
@@ -306,9 +340,14 @@ pub fn delete_parameter(
         } else {
             String::new()
         };
+        let then = if used.slots.is_empty() {
+            "give them a value of their own first"
+        } else {
+            "a slot always follows its layout, so the parameter stays"
+        };
         return Err(invalid(
             "name",
-            format!("{name} is in use by {named}{rest}; give them a value of their own first"),
+            format!("{name} is in use by {named}{rest}; {then}"),
         ));
     }
     let mut change = ChangeSet::default().remove_parameter(name);

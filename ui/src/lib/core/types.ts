@@ -272,6 +272,10 @@ export interface Users {
   interfaces: string[];
   /** Places of parts, by their offset or turn. */
   places: string[];
+  /** Rules of the layout the project started from (F-413). */
+  rules: string[];
+  /** Its places for bought parts, by their offset or turn. */
+  slots: string[];
 }
 
 /** An intent record: why a feature exists, who wrote it and when (D-09). */
@@ -580,7 +584,7 @@ export interface VersionView {
 }
 
 /** What of the whole project two versions can differ in, beside what the preview lists. */
-export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution';
+export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution' | 'layout';
 
 /** The core's versions slice (F-114). */
 export interface VersionsView {
@@ -659,6 +663,102 @@ export type SelectTarget =
   /** What an entry of the history changed: these features, or the whole part where they show nothing. */
   | { changed: Touched[] };
 
+/** The languages of the texts a layout or a ready-made part brings into the project. */
+export type TextLanguage = 'en' | 'de';
+
+/** A layout a new project can start from (F-413), as `crates/acw-tools/src/layouts.rs` offers it. */
+export interface LayoutOffer {
+  id: string;
+  name: string;
+  about: string;
+  /** The bought components it has a place for. */
+  components: { slot: string; name: string; kinds: ComponentCategory[]; /** The one it proposes, by its name; `null` for none. */ proposed: string | null }[];
+  /** What else the build needs. */
+  needs: string[];
+  /** The layout from above, in mm: X points forward and Y to the left. */
+  picture: LayoutShape[];
+  sources: Published[];
+}
+
+/** What a new project can start from, as `crates/acw-app/src/own_layouts.rs` answers it. */
+export interface OfferedLayouts {
+  /** The app's, then the user's, each of those with the name of its `file`. */
+  layouts: (LayoutOffer & { file: string | null })[];
+  /** The user's files that no project can start from, and why. */
+  unusable: { file: string; why: string }[];
+}
+
+/** One thing of a layout's picture, as the box it takes up from above. */
+export interface LayoutShape {
+  kind: 'plate' | 'axle' | 'tyre' | 'gear' | 'slot';
+  /** The slot it stands for. */
+  slot: string | null;
+  /** Its middle. */
+  at_mm: [number, number];
+  size_mm: [number, number];
+}
+
+/** A page something was published on. */
+export interface Published {
+  title: string;
+  url: string;
+}
+
+/** The layout a new project starts from: what `start_layout@1` takes, and what the step is called in the history. */
+export interface LayoutStart {
+  input: { layout: string; language: TextLanguage };
+  label: string;
+}
+
+/** The layout the open project started from (F-413). */
+export interface LayoutView {
+  name: string;
+  slots: SlotView[];
+  rules: RuleView[];
+  /** Where its proportions were published. */
+  sources: Published[];
+}
+
+/** A place for a bought component. */
+export interface SlotView {
+  id: string;
+  name: string;
+  kinds: ComponentCategory[];
+  /** The component in it, by its id; `null` while it waits for one. */
+  component: string | null;
+  /** The component of the library the layout proposes, by its id. */
+  proposed: string | null;
+  /** Its place as `place_part@1` takes it, without the component. */
+  input: Record<string, InputValue>;
+}
+
+/** A rule of the layout, such as that the wheels stay within the width. */
+export interface RuleView {
+  id: string;
+  text: string;
+  /** What is wrong, while it does not hold. */
+  miss: RuleMiss | null;
+  /** Why the user let go of it. It is checked no more. */
+  left: string | null;
+}
+
+/** Why a rule does not hold. */
+export type RuleMiss =
+  /** A size or a distance is out of its bounds. */
+  | { why: 'out'; is_mm: number; least_mm?: number; most_mm?: number }
+  /** The component stands elsewhere than in its slot. */
+  | { why: 'elsewhere'; slot: string }
+  /** It cannot be worked out: something it names is gone or does not evaluate. */
+  | { why: 'unreadable'; message: string };
+
+/** A rule that a waiting change lets go of or takes up again. */
+export interface RuleChange {
+  rule: string;
+  text: string;
+  /** Why it goes; `null` when it is taken up again. */
+  why: string | null;
+}
+
 /** What the window shows. Each slice has its own store in the UI. */
 export interface Slices {
   project: ProjectInfo | null;
@@ -672,6 +772,8 @@ export interface Slices {
   interfaces: InterfaceView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
+  /** The layout the project started from, with its slots and rules (F-413); `null` in one that started empty. */
+  layout: LayoutView | null;
   /** Which placed parts run into each other or come too near (F-112). */
   collisions: CollisionsView;
   /** Whether the placed parts can be put together, and in which order (F-112, F-708). */
@@ -917,7 +1019,7 @@ export interface PickedModel {
 }
 
 /** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */
-export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters', 'imports', 'decisions'] as const;
+export const TREE_SECTIONS = ['layout', 'parts', 'components', 'features', 'prints', 'parameters', 'imports', 'decisions'] as const;
 export type TreeSection = (typeof TREE_SECTIONS)[number];
 
 /** The panels the user can resize (spec section 7, "Layout"). */
@@ -1751,6 +1853,8 @@ export interface PreviewView {
   interfaces: InterfaceChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
+  /** Each rule of the project's layout the change lets go of or takes up again (F-413). */
+  rules: RuleChange[];
   /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
   blueprints: BlueprintView[] | null;
   /** How the change lays each part of its model on the plate. */
@@ -3643,7 +3747,12 @@ export interface Commands {
   project_snapshot: { args: NoArgs; result: Snapshot };
   /** The system's folder picker; `null` when the user cancels. */
   project_pick_folder: { args: { title: string }; result: string | null };
-  project_create: { args: { folder: string }; result: Applied };
+  project_create: { args: { folder: string; layout?: LayoutStart }; result: Applied };
+  layouts_offered: { args: { language: TextLanguage }; result: OfferedLayouts };
+  /** The system's file picker for a layout of the user's, which the core reads and keeps a copy of (F-413): its id, or `null` when the user cancels. */
+  layout_add: { args: { title: string; filter: string }; result: string | null };
+  /** Removes a file of the user's, by the name `layouts_offered` gives it. */
+  layout_remove: { args: { file: string }; result: null };
   project_open: { args: { folder: string }; result: Applied };
   project_recover: { args: { restore: boolean }; result: Applied };
   project_close: { args: NoArgs; result: Applied };

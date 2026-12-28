@@ -52,7 +52,7 @@ export function mockPreview(
   boxes: Map<string, MockBox>,
   stagedBoxes: Map<string, MockBox>,
   materials: MaterialsView,
-): Omit<PreviewView, 'blueprints' | 'skeleton' | 'interfaces' | 'places' | 'plates' | 'slicing' | 'checks'> {
+): Omit<PreviewView, 'blueprints' | 'skeleton' | 'interfaces' | 'places' | 'rules' | 'plates' | 'slicing' | 'checks'> {
   const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
   const partOf = (model: Model, id: string) => (model.seated ?? model.parts).find((p) => p.id === id);
   const altered = (id: string) => {

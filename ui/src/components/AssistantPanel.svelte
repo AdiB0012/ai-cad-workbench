@@ -35,6 +35,7 @@
   import { answers as somebodyAnswers } from '../lib/programs';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
+  import { ruleAsked } from '../lib/starting-layout';
   import { turnWait } from '../lib/turn-wait';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -374,7 +375,8 @@
   }
 
   /**
-   * What the user allows. Opening a part in the slicer starts a program, in
+   * What the user allows. A rule of the layout to let go of stands there in
+   * its own words (F-413). Opening a part in the slicer starts a program, in
    * a build with a part the user has not accepted yet, so it says that
    * (F-509). The model wrote the part's id and may have named the part:
    * only an id that reads as one is put into the sentence, and in its place
@@ -391,6 +393,8 @@
       const building = chat.plans.at(-1)?.state === 'building';
       return t(building ? 'chat.confirmSlicerBuild' : 'chat.confirmSlicer', { who, part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
     }
+    const rule = ruleAsked(who, tool, input, core.layout?.rules ?? []);
+    if (rule !== null) return rule;
     if (why !== 'risky' && chat.program !== null) return t('chat.confirmProgram', { tool, who });
     return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool, who });
   }

@@ -59,6 +59,10 @@ const SAME_WAY: f64 = 4e-7;
 /// in an expression.
 const LENGTH_SLACK_MM: f64 = 1e-6;
 
+/// How far a parameter may be from the value that a task writes to a
+/// hundredth of a millimetre.
+const ROUNDED_MM: f64 = 0.005;
+
 /// How thick a slice of the part stands for a flat cut through it: thin
 /// enough that a sloped or round side is as good as straight across it.
 const SLICE_MM: f64 = 0.01;
@@ -123,6 +127,8 @@ pub fn name(check: &Check) -> String {
             None => format!("answer {}: not {}", wanted.about[0], wanted.never[0]),
         },
         Check::Decisions { says } => format!("decisions {}", says.len()),
+        Check::Layout { leaves, .. } if leaves.is_empty() => "layout".into(),
+        Check::Layout { leaves, .. } => format!("layout but for {}", leaves.join(", ")),
         Check::Parameter {
             value_mm, to_mm, ..
         } => format!("parameter {value_mm} to {to_mm} mm"),
@@ -424,6 +430,45 @@ fn remembered(decisions: &[Decision], says: &[Wordings]) -> Result<String, Strin
     Ok(format!("the project remembers {kept:?}"))
 }
 
+/// Whether the project follows the layout it started from (F-413): each rule
+/// holds or is one of `leaves` that the user let go of, and the parameters
+/// have the values of `values_mm`.
+fn follows_layout(
+    state: &ProjectState,
+    values_mm: &BTreeMap<String, f64>,
+    leaves: &[String],
+) -> Result<String, String> {
+    let layout = state.layout();
+    if layout.is_empty() {
+        return Err("the project has no layout".into());
+    }
+    if let Some((rule, miss)) = layout.misses(state).first() {
+        return Err(format!("the rule {:?} is broken: {miss}", rule.id));
+    }
+    let left: Vec<&str> = layout
+        .rules
+        .iter()
+        .filter(|rule| rule.left.is_some())
+        .map(|rule| rule.id.as_str())
+        .collect();
+    if let Some(rule) = left.iter().find(|id| !leaves.iter().any(|one| one == **id)) {
+        return Err(format!("the project let go of the rule {rule:?}"));
+    }
+    let values = state.params().evaluate();
+    for (name, wanted) in values_mm {
+        let is = values
+            .resolve(name, Dimension::LENGTH)
+            .map_err(|err| format!("{name}: {err}"))?;
+        if (is - wanted).abs() > ROUNDED_MM {
+            return Err(format!("{name} is {is:.3} mm in place of {wanted} mm"));
+        }
+    }
+    Ok(match left.as_slice() {
+        [] => format!("all {} rules hold", layout.rules.len()),
+        left => format!("every rule holds but {}", left.join(", ")),
+    })
+}
+
 /// Whether `question` leaves open what one of `open` says.
 pub fn leaves_open(open: &Phrases, question: &str) -> bool {
     said(open, &words(question)).is_some()
@@ -634,6 +679,12 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
+        if let Check::Layout { values_mm, leaves } = check {
+            return match follows_layout(&self.state, values_mm, leaves) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         if let Check::Decisions { says } = check {
             return match remembered(self.state.decisions(), says) {
                 Ok(detail) => Finding::pass(title, detail),
@@ -652,6 +703,7 @@ impl<'a> Measurer<'a> {
             | Check::ProjectPlan { .. }
             | Check::Answer(_)
             | Check::Decisions { .. }
+            | Check::Layout { .. }
             | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
@@ -777,6 +829,7 @@ impl<'a> Measurer<'a> {
             | Check::ProjectPlan { .. }
             | Check::Answer(_)
             | Check::Decisions { .. }
+            | Check::Layout { .. }
             | Check::Parameter { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {

@@ -196,6 +196,7 @@ pub enum Panel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
+    Layout,
     Parts,
     Components,
     Features,
