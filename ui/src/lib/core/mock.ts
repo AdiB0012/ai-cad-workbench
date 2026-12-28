@@ -3229,6 +3229,7 @@ export function createMockCore(
 
   /** `submit_plan`'s rules, as far as the card can break them (Appendix A). */
   function planInvalid(plan: PlanInput): string | null {
+    if (JSON.stringify(plan).includes(':null')) return 'null is not a value; leave the field out instead';
     if ((plan.summary ?? '').length > 500) return 'summary: at most 500 characters';
     if (plan.steps.length === 0) return 'steps: at least one step';
     const short = plan.steps.findIndex((step) => step.trim().length < 3);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PlanInput, PlanTried } from './core';
 import { setLocale } from './i18n/index.svelte';
-import { isTyped, layoutDraft, layoutWithout, misfits, withLayout } from './plan-layout';
+import { isTyped, layoutDraft, layoutWithout, misfits, trialOf, withLayout } from './plan-layout';
 import { withoutSize } from './plan-size';
 
 afterEach(() => setLocale('en'));
@@ -53,6 +53,13 @@ describe('the places on a plan card (F-204, F-407)', () => {
     expect(isTyped(draft)).toBe(true);
     draft.spaces[0]!.from = ['', '-25', '4'];
     expect(isTyped(draft)).toBe(false);
+  });
+
+  it('are tried without the steps and checks, which may be half typed', () => {
+    const half: PlanInput = { ...PLAN, parameters: [{ name: 'motor_x', value: '4 mm' }], steps: [''], assertions: [{ id: 'long', kind: 'size', min_mm: null as unknown as number }] };
+    const { components, spaces, parameters, steps, assertions } = trialOf(half);
+    expect({ components, spaces, parameters }).toEqual({ components: half.components, spaces: half.spaces, parameters: half.parameters });
+    expect([steps.every((step) => step.length >= 3), JSON.stringify(assertions)]).toEqual([true, expect.not.stringContaining('null')]);
   });
 
   it('say what does not fit, by the names the parts will have', () => {

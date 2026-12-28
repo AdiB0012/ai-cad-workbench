@@ -79,6 +79,20 @@ export function isTyped({ components, spaces }: LayoutDraft): boolean {
   return fields.every((text) => text.trim() !== '');
 }
 
+/** What speaks against the places of a plan: a field that is empty, one the core cannot take, or components that do not go together. */
+export type Standing = 'sound' | 'empty' | 'refused' | 'misfit';
+
+/** What the core has to know of `plan` to try its places. Its steps and checks stay out, since the user may be in the middle of one. */
+export function trialOf({ parameters, components, spaces }: PlanInput): PlanInput {
+  return {
+    ...(parameters?.length ? { parameters } : {}),
+    ...(components?.length ? { components } : {}),
+    ...(spaces?.length ? { spaces } : {}),
+    steps: ['Try the places'],
+    assertions: [{ id: 'apart', kind: 'no_collisions' }],
+  };
+}
+
 /** What does not go together where the plan puts it, one line each, the ones without room first. */
 export function misfits({ collisions, no_room }: Omit<PlanTried, 'not_compared'>): { key: string; status: 'fail' | 'warn'; label: string; detail: string }[] {
   return [

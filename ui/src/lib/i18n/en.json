@@ -657,6 +657,8 @@
   "plan.together": "At their real size they go together like this.",
   "plan.notTogether": "They do not go together like this:",
   "plan.whyNotTogether": "The components do not go together where you put them.",
+  "plan.whyEmpty": "Fill in every field of the places first.",
+  "plan.whyRefused": "A place cannot be used as you typed it. The line below the places says why.",
   "plan.doneWhen": "Done when",
   "plan.edited": "You edited this plan before approving it.",
   "plan.verified": "Verified by the app, not the assistant: {held} of {all} hold",

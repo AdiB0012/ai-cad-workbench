@@ -178,9 +178,14 @@ test('the user moves a component on the plan card, and a place that does not fit
       components: [{ part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay' }],
       spaces: [{ name: 'battery_bay', from_mm: [0, -25, { expr: 'floor_t' }], to_mm: [{ expr: 'bay_l' }, 25, 34] }],
       steps: ['Put the battery in place', 'Draw the floor'],
-      assertions: [{ id: 'apart', kind: 'no_collisions' }],
+      assertions: [
+        { id: 'apart', kind: 'no_collisions' },
+        { id: 'long', kind: 'size', part: 'floor', axis: 'X', min_mm: 150, max_mm: 160 },
+      ],
     };
     window.__acwMockCore?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
+    // The worker fails while the assistant's own plan is tried.
+    window.__acwMockCore?.planTried({ collisions: [], no_room: [], not_compared: [{ places: ['battery'], message: 'the worker died' }] });
   });
   const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
   await assistant.getByRole('tab', { name: 'Assistant' }).click();
@@ -188,9 +193,12 @@ test('the user moves a component on the plan card, and a place that does not fit
   await box.fill('Build a floor for my battery.');
   await box.press('Enter');
   const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
-  await plan.getByRole('button', { name: 'Edit' }).click();
   const tried = plan.getByTestId('plan-tried');
   const approve = plan.getByRole('button', { name: 'Approve and build' });
+  // The card says so before any edit too, and only what speaks against the plan.
+  await expect(tried).toContainText('Not compared Battery: the worker died');
+  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [] }));
+  await plan.getByRole('button', { name: 'Edit' }).click();
   await expect(tried).toHaveText('At their real size they go together like this.');
   await expect(approve).toBeEnabled();
 
@@ -202,8 +210,20 @@ test('the user moves a component on the plan card, and a place that does not fit
   await expect(approve).toBeDisabled();
   await expect(approve).toHaveAttribute('title', /./);
   await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [] }));
+  // A field that is empty is no misfit, and the old answer goes.
+  await room.getByLabel('To X').fill('');
+  await expect(tried).toHaveText('Fill in every field of the places first.');
+  await expect(approve).toHaveAttribute('title', /Fill in every field/);
   await room.getByLabel('To X').fill('160');
   await expect(tried).toHaveText('At their real size they go together like this.');
+  // A limit that is taken out of a check says nothing about the places, and neither does a new step.
+  await plan.getByLabel('Maximum in mm for long').fill('');
+  await plan.getByRole('button', { name: 'Add step' }).click();
+  await expect(tried).toHaveAttribute('data-current', 'true');
+  await expect(approve).toBeDisabled();
+  await expect(approve).not.toHaveAttribute('title', /go together/);
+  await plan.getByRole('textbox', { name: 'Step 3' }).fill('Check it all');
+  await expect(approve).toBeEnabled();
   // What the worker could not compare is said, and holds nothing up.
   await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [{ places: ['battery'], message: 'the worker died' }] }));
   await plan.getByRole('group', { name: /^Battery:/ }).getByLabel('Turn Z').fill('180');
@@ -223,6 +243,7 @@ test('the user moves a component on the plan card, and a place that does not fit
     components: [{ part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay', turn_deg: [0, 0, 180] }],
     spaces: [{ name: 'battery_bay', from_mm: [0, -25, { expr: '4 mm' }], to_mm: [160, 25, 34] }],
   });
+  expect(approved!.assertions).toContainEqual({ id: 'long', kind: 'size', part: 'floor', axis: 'X', min_mm: 150 });
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });

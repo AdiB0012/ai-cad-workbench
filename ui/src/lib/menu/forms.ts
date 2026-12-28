@@ -362,8 +362,8 @@ export function componentPoints(
   const stands = around.places.some((p) => p.part === part.id);
   const others = (stands ? around.places : []).flatMap(({ place, part: id }) => {
     const other = around.parts.find((p) => p.id === id);
-    // A feature of the part goes before a place of the same name.
-    if (!other?.bought || id === part.id || own.some(({ feature }) => feature === place)) return [];
+    // Any feature of the part goes before a place of the same name.
+    if (!other?.bought || id === part.id || part.features.some((f) => f.id === place)) return [];
     return [{ feature: place, alone: id, component: other.features[0]?.inputs.component }];
   });
   return [...own, ...others].flatMap((at) => {

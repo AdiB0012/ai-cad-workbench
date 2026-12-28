@@ -664,6 +664,7 @@ describe("the tool bar's forms", () => {
     // The part's own feature goes before a place of the same name.
     const own = plate(feature('motor', 'component', { component: MOTOR }));
     expect(componentPoints(own, library, { parts, places }).filter((p) => p.feature === 'motor').map((p) => p.alone)).toEqual([null, null]);
+    expect(at(plate(feature('motor', 'extrude', {})), places.slice(0, 2))).toEqual([]);
 
     const form = formOn('add_hole', PART, [face('base.end')]);
     expect(send(form, PART, { kind: 'clearance', size: 'M3', at: 'motor_2/mount.holes' })).toMatchObject({ at: { component: 'motor_2', item: 'mount.holes' } });
