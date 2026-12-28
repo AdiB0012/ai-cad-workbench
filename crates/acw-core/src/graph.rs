@@ -1074,6 +1074,10 @@ feature_type!(
         /// How far its mounting face stands off the plane, along the normal.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub offset: Option<Quantity>,
+        /// How far apart its two ends are, for one that can be pushed
+        /// together, such as a shock. The longest it can be without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub length: Option<Quantity>,
         /// `true` turns it round, so that its body goes in where it stood
         /// out.
         #[serde(default, skip_serializing_if = "is_false")]

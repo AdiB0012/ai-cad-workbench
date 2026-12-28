@@ -184,17 +184,24 @@ fn laid(
             ));
         }
         let id = one.component.as_str();
-        let (change, _) =
+        let (change, spec) =
             component::chosen(ChangeSet::default(), &state, library, id).map_err(|mut err| {
                 err.field = Some(at("component"));
                 err
             })?;
+        let length = length(one);
+        if let Some(length) = &length {
+            component::long_enough(&spec, length, &state).map_err(|mut err| {
+                err.field = Some(at("length_mm"));
+                err
+            })?;
+        }
         let why = crate::add::feature_record(&state, part, part);
         let mut said = crate::assembly::record(Some(part), "To build around it", &Context::user());
         said.feature = Some(part.to_string());
-        let change = change
-            .set_part(part, carried::graph(part, id, &why))
-            .add_intent(&why, said);
+        let mut graph = carried::graph(part, id, &why);
+        crate::assembly::set_length(&mut graph, length);
+        let change = change.set_part(part, graph).add_intent(&why, said);
         state.apply(&change).map_err(from_core)?;
         let (placement, stands_on) = placement(one, &state)?;
         let mut change = ChangeSet::default();
@@ -222,6 +229,12 @@ fn laid(
         })?;
     }
     Ok(state)
+}
+
+/// How far apart the plan has a component's two ends, as the graph stores it.
+fn length(one: &PlanComponent) -> Option<Value> {
+    let length = one.length_mm.as_ref()?;
+    Some(crate::edit::to_graph("length_mm", &json!(length)))
 }
 
 /// The space as `skeleton.json` would hold it.
@@ -347,6 +360,21 @@ fn as_planned(one: &PlanComponent, state: &ProjectState) -> Result<(), String> {
         ));
     }
     let values = state.params().evaluate();
+    if let Some(length) = length(one) {
+        let spec = carried::spec_at(state, part)?;
+        let planned = acw_core::component::at_length(spec, length.as_str(), &values)?;
+        let made = carried::set_at(state, &values, part)?;
+        let far = |spec: &Spec| spec.lengths_mm().map(|[_, longest]| longest);
+        if let (Some(made), Some(planned)) = (far(&made), far(&planned))
+            && (made - planned).abs() > OFF_MM
+        {
+            return Err(format!(
+                "it is {} mm long between its eyes, and the plan says {} mm",
+                round(made),
+                round(planned)
+            ));
+        }
+    }
     let stands = carried::stands(state, &values, part)?;
     let planned = planned(one, state)?;
     let gap = |a: [f64; 3], b: [f64; 3]| {

@@ -25,6 +25,7 @@ const AT: &str = "2026-12-28T10:00:00Z";
 const MOTOR: &str = "hobbywing-quicrun-3652sl-g2";
 const OTHER: &str = "mabuchi-rs-540sh";
 const BATTERY: &str = "gens-ace-redline-2s-5000";
+const SHOCK: &str = "rc4wd-king-dual-spring-110";
 
 type Shared<T> = Arc<Mutex<T>>;
 
@@ -792,4 +793,225 @@ fn verify_holds_the_build_to_the_planned_places() {
     );
     let (_, why) = said(&mut bench, "layout.motor");
     assert_eq!(why, "it is turned another way than in the plan");
+}
+
+/// A shock on the point at the rear, `patch` over the call.
+fn shock(patch: Value) -> Value {
+    let mut call = json!({ "part": "shock", "component": SHOCK, "on": { "skeleton": "rear" },
+                           "intent": "It carries the rear axle" });
+    (call.as_object_mut().unwrap()).extend(patch.as_object().unwrap().clone());
+    call
+}
+
+/// How long the shock is between its eyes, in the shape the worker draws.
+fn drawn(bench: &Bench) -> f64 {
+    let state = bench.state();
+    let request = part_request(state, "shock", &state.params().evaluate())
+        .unwrap()
+        .unwrap();
+    let holes = request["features"][0]["solid"]["holes"].as_array().unwrap();
+    holes[1]["at_mm"][0].as_f64().unwrap() - holes[0]["at_mm"][0].as_f64().unwrap()
+}
+
+/// ACW-244: a shock is as long as its place needs, within what its maker
+/// says, and the project holds that beside its name.
+#[test]
+fn a_shock_stands_at_the_length_its_place_needs() {
+    let mut bench = Bench::new();
+    let made = bench.done("place_part", shock(json!({})));
+    assert_eq!(
+        made.measure["component"]["ends"],
+        "75 to 110 mm, as length_mm sets it, from m1, at its origin, to m2 on its +X; the ball \
+         for the M3 screw is 6.3 mm thick; its bar is 3.97 mm round in a housing of 12.6 mm"
+    );
+    assert_eq!(drawn(&bench), 110.0);
+
+    let half = json!({ "expr": "wheelbase / 2 - 10 mm" });
+    bench.done("place_part", shock(json!({ "length_mm": half })));
+    assert_eq!(drawn(&bench), 90.0);
+    let graph = bench.state().part("shock").unwrap();
+    assert_eq!(graph["features"][0]["length"], "wheelbase / 2 - 10 mm");
+    // It follows the parameter, and keeps its length where it moves.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "wheelbase", "value": "210 mm" }),
+    );
+    assert_eq!(drawn(&bench), 95.0);
+    bench.done("place_part", shock(json!({ "on": { "skeleton": "deck" } })));
+    assert_eq!(drawn(&bench), 95.0);
+
+    // An edit sets it as well, and null gives it back its own.
+    let set =
+        |length: Value| json!({ "part": "shock", "id": "shock", "set": { "length_mm": length } });
+    bench.done("set_feature", set(json!(80)));
+    assert_eq!(drawn(&bench), 80.0);
+    bench.done("set_feature", set(Value::Null));
+    assert_eq!(drawn(&bench), 110.0);
+
+    // Another component that takes its place has a length of its own.
+    bench.done("set_feature", set(json!(80)));
+    bench.done("place_part", shock(json!({ "component": MOTOR })));
+    let graph = bench.state().part("shock").unwrap();
+    assert_eq!(graph["features"][0].get("length"), None);
+}
+
+#[test]
+fn a_length_that_no_shock_has_is_refused() {
+    let mut bench = Bench::new();
+    let of = |bench: &mut Bench, call: Value| {
+        let err = bench.refused("place_part", call);
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{}", err.message);
+        (err.field.clone().unwrap_or_default(), err.message.clone())
+    };
+    let (field, why) = of(&mut bench, shock(json!({ "length_mm": 120 })));
+    assert_eq!(field, "length_mm");
+    assert!(
+        why.contains("is 75 to 110 mm long between its ends"),
+        "{why}"
+    );
+    let (field, why) = of(
+        &mut bench,
+        shock(json!({ "component": MOTOR, "length_mm": 50 })),
+    );
+    assert_eq!(field, "length_mm");
+    assert!(why.contains("has no length to set"), "{why}");
+    let (field, why) = of(
+        &mut bench,
+        json!({ "part": "shock", "on": { "skeleton": "rear" }, "length_mm": 90 }),
+    );
+    assert_eq!(field, "length_mm");
+    assert!(why.contains("name it in component"), "{why}");
+
+    // A parameter that would pull it apart is refused, and the shock stays.
+    bench.done(
+        "place_part",
+        shock(json!({ "length_mm": { "expr": "wheelbase / 2" } })),
+    );
+    let err = bench.refused(
+        "set_parameter",
+        json!({ "name": "wheelbase", "value": "240 mm" }),
+    );
+    assert!(
+        err.message.contains("75 to 110 mm long between its ends"),
+        "{}",
+        err.message
+    );
+    assert_eq!(drawn(&bench), 100.0);
+}
+
+/// ACW-244: a shock hangs on two parts, each with the hole for its own eye,
+/// and the hole at the far eye goes along when the shock gets shorter.
+#[test]
+fn each_eye_of_a_shock_is_drilled_for_by_itself() {
+    let mut bench = Bench::new().with_chassis();
+    bench.done("place_part", shock(json!({ "length_mm": 100 })));
+    let bolt = |id: &str, item: &str| {
+        json!({ "part": "chassis", "id": id, "intent": "It holds the shock",
+                "on": { "face": "plate.start" }, "at": { "component": "shock", "item": item },
+                "kind": "clearance", "size": "M3" })
+    };
+    let near = bench.done("add_hole", bolt("near", "m1"));
+    assert_eq!(near.measure["holes"], json!(["m1"]));
+    let far = bench.done("add_hole", bolt("far", "m2"));
+    assert_eq!(far.measure["holes"], json!(["m2"]));
+    let points = |bench: &Bench, id: &str| {
+        let state = bench.state();
+        let request = part_request(state, "chassis", &state.params().evaluate())
+            .unwrap()
+            .unwrap();
+        let features = request["features"].as_array().unwrap();
+        let hole = features.iter().find(|f| f["id"] == id).unwrap();
+        hole["points"].clone()
+    };
+    assert_eq!(
+        points(&bench, "near"),
+        json!([{ "id": "m1", "at_mm": [0.0, 0.0] }])
+    );
+    assert_eq!(
+        points(&bench, "far"),
+        json!([{ "id": "m2", "at_mm": [100.0, 0.0] }])
+    );
+    let shorter = bench.done("place_part", shock(json!({ "length_mm": 80 })));
+    assert!(shorter.affected.contains(&"chassis".to_string()));
+    assert_eq!(
+        points(&bench, "far"),
+        json!([{ "id": "m2", "at_mm": [80.0, 0.0] }])
+    );
+    // A motor's holes are one pattern, and one of them holds nothing alone.
+    bench.done("place_part", motor());
+    let one = bench.done(
+        "add_hole",
+        json!({ "part": "chassis", "id": "one", "intent": "One screw",
+                "on": { "face": "plate.start" }, "at": { "component": "motor", "item": "m2" },
+                "kind": "clearance", "size": "M3" }),
+    );
+    assert_eq!(one.measure["holes"], json!(["m2"]));
+}
+
+/// A shock turns on its bolts, so one screw at an eye holds that eye. A part
+/// at the far eye is found where the shock is as long as it is there.
+#[test]
+fn verify_takes_one_screw_at_each_eye() {
+    let mut bench = Bench::new().with_chassis();
+    bench.done("place_part", shock(json!({ "length_mm": 80 })));
+    let holes = json!([
+        { "id": "m1", "wall_mm": 3.0, "near": { "at_mm": [0.0, 0.0], "off_mm": 0.0, "d_mm": 3.4 } }
+    ]);
+    *bench.kernel.mounting.lock().unwrap() = json!({ "holes": holes, "in_the_way_mm3": {} });
+    let plan: SubmitPlanInput = serde_json::from_value(json!({
+        "steps": ["Look at the shock"],
+        "assertions": [{ "id": "there", "kind": "position", "part": "shock", "axis": "X",
+                         "min_mm": -50, "max_mm": -50 }]
+    }))
+    .unwrap();
+    let mut checks = bench.path.verify(&plan, Depth::Full, None).checks;
+    checks.retain(|check| check.id == "components.shock");
+    let check = checks.remove(0);
+    assert_eq!(check.status, Status::Passed, "{check:?}");
+    let note = check.detail.unwrap();
+    assert!(note.contains("held at m1, not at m2"), "{note}");
+    // The motor beside it was measured as well.
+    let asked = bench.kernel.asked.lock().unwrap().clone();
+    let far: Vec<&Value> = asked
+        .iter()
+        .map(|one| &one["solid"]["holes"])
+        .filter(|holes| holes.as_array().is_some_and(|holes| holes.len() == 2))
+        .map(|holes| &holes[1]["at_mm"][0])
+        .collect();
+    assert_eq!(far, [80.0]);
+}
+
+/// F-407: the plan's shock is compared at the length the plan gives it, and
+/// Verify asks for the same.
+#[test]
+fn a_plan_says_how_long_its_shock_stands() {
+    let mut bench = Bench::new();
+    let of = |long: Value| {
+        plan(json!({ "spaces": [], "components": [
+            { "part": "shock", "component": SHOCK, "at_mm": [0, 0, 5], "length_mm": long }] }))
+    };
+    let err = bench.refused("submit_plan", of(json!(60)));
+    assert_eq!(err.field.as_deref(), Some("components[0].length_mm"));
+    *bench.kernel.shared.lock().unwrap() = Some(json!([]));
+    bench.done("submit_plan", of(json!(90)));
+
+    let plan: SubmitPlanInput = serde_json::from_value(of(json!(90))).unwrap();
+    let said = |bench: &mut Bench| {
+        let mut checks = bench.path.verify(&plan, Depth::Full, None).checks;
+        checks.retain(|check| check.id == "layout.shock");
+        let check = checks.remove(0);
+        (check.status, check.detail.unwrap_or_default())
+    };
+    let at = json!({ "name": "rear", "point_mm": [0, 0, 5] });
+    bench.done("set_skeleton", at);
+    bench.done("place_part", shock(json!({})));
+    assert_eq!(
+        said(&mut bench),
+        (
+            Status::Failed,
+            "it is 110 mm long between its eyes, and the plan says 90 mm".into()
+        )
+    );
+    bench.done("place_part", shock(json!({ "length_mm": 90 })));
+    assert_eq!(said(&mut bench), (Status::Passed, String::new()));
 }

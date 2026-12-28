@@ -362,6 +362,9 @@ pub struct PlanComponent {
     /// Its part and its place, such as motor.
     pub part: Id,
     pub component: ComponentId,
+    /// Of a shock, eye to eye.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<PositiveLength>,
     /// The space it stands on and has to fit in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<Id>,

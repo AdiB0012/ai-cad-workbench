@@ -41,6 +41,60 @@ SERVO: dict[str, Any] = {
                "floor": False}],
 }
 WHEEL: dict[str, Any] = {"body": {"d_mm": 60.0, "from_mm": 0.0, "to_mm": 26.0}, "bore_d_mm": 12.0}
+# A wheel whose hub lies 25 mm deep in its rim, with a hex pocket for the axle.
+RIM: dict[str, Any] = {"body": {"d_mm": 100.0, "from_mm": -25.0, "to_mm": 17.0},
+                       "rim_d_mm": 70.0, "hex": {"across_mm": 17.0, "to_mm": 6.0},
+                       "bore_d_mm": 8.0}
+# A differential: a case with an output on both sides.
+DIFFERENTIAL: dict[str, Any] = {
+    "body": {"d_mm": 38.0, "from_mm": 0.0, "to_mm": 28.0},
+    "shaft": {"d_mm": 10.0, "x_mm": 0.0, "from_mm": 0.0, "to_mm": -9.0},
+    "shaft_far": {"d_mm": 10.0, "x_mm": 0.0, "from_mm": 28.0, "to_mm": 37.0},
+}
+
+
+def bar(along: str, at: float, d: float, low: float, high: float,
+        *names: str | None) -> dict[str, Any]:
+    """A round bar as the core sends it, with the names of its round side and
+    its two ends."""
+    named = dict(zip(("side", "low", "high"), names, strict=False))
+    return {"along": along, "at_mm": at, "d_mm": d, "from_mm": low, "to_mm": high,
+            **{end: name for end, name in named.items() if name is not None}}
+
+
+def eye(name: str, x: float) -> tuple[dict[str, Any], dict[str, Any]]:
+    """An eye 10 mm wide and 6 mm thick at `x`, and the hole through it."""
+    return (bar("z", x, 10.0, 0.0, 6.0, f".side[{name}]", f".face[{name}]", f".face[{name}_far]"),
+            bar("z", x, 3.0, 0.0, 6.0, f"[{name}].wall"))
+
+
+NEAR_EYE, FAR_EYE = eye("m1", 0.0), eye("m2", 100.0)
+# A shock 100 mm long between its eyes, with its spring round it: three
+# solids, as the core makes them (`acw_rules::component::link`).
+SHOCK: dict[str, Any] = {
+    "pieces": [
+        {"name": "housing", "bores": [NEAR_EYE[1]],
+         "bars": [NEAR_EYE[0], bar("x", 3.0, 5.4, 0.0, 18.75, ".side[m1_neck]"),
+                  bar("x", 3.0, 12.0, 5.5, 64.0, ".side[housing]", ".face[housing_near]",
+                      ".face[housing]")]},
+        {"name": "spring", "bores": [bar("x", 3.0, 12.0, 5.5, 94.5, ".side[spring_in]")],
+         "bars": [bar("x", 3.0, 16.0, 5.5, 94.5, ".side[spring]", ".face[spring_near]",
+                      ".face[spring]")]},
+        {"name": "rod", "bores": [FAR_EYE[1]],
+         "bars": [FAR_EYE[0], bar("x", 3.0, 4.0, 64.0, 100.0, ".side[rod]", ".face[rod_near]")]},
+    ],
+    "holes": [{"id": name, "at_mm": [x, 0.0], "d_mm": 3.0, "from_mm": 0.0, "to_mm": 6.0,
+               "floor": False} for name, x in (("m1", 0.0), ("m2", 100.0))],
+}
+# A shaft with a thread 9 mm deep in its far end, and one with two balls.
+SHANK: dict[str, Any] = {"pieces": [{
+    "name": "rod", "bars": [bar("x", 2.0, 4.8, 0.0, 13.5, ".side[rod]", ".face[rod_near]",
+                                ".face[rod]")],
+    "bores": [bar("x", 2.0, 3.0, 4.5, 13.5, "[rod].wall", "[rod].floor")]}]}
+DOGBONE: dict[str, Any] = {"pieces": [{
+    "name": "shaft", "bars": [bar("z", 0.0, 8.0, 0.0, 8.0, ".side[near]", ".seat", ".face[near]"),
+                              bar("z", 0.0, 8.0, 90.0, 98.0, ".side[far]", ".face[far]", ".top"),
+                              bar("z", 0.0, 5.0, 4.0, 94.0, ".side[rod]")]}]}
 
 
 def component(solid: dict[str, Any], fid: str = "c", on: dict[str, Any] | None = None,
@@ -86,6 +140,19 @@ def built(solid: dict[str, Any], **more: Any) -> dict[str, Any]:
         for side in ("east", "north", "west", "south"))}),
     (WHEEL, disc(60, 26) - disc(12, 26), (-30, -30, 0), (30, 30, 26),
      {"c.seat", "c.top", "c.outer", "c.bore"}),
+    (RIM,
+     disc(100, 42) - disc(70, 25) - math.sqrt(3) / 2 * 17**2 * 6 - disc(8, 11),
+     (-50, -50, -25), (50, 50, 17),
+     {"c.seat", "c.top", "c.bottom", "c.outer", "c.bore", "c.side[rim]", "c.side[hex]",
+      "c.face[hex]"}),
+    (DIFFERENTIAL, disc(38, 28) + 2 * disc(10, 9), (-19, -19, -9), (19, 19, 37),
+     {"c.seat", "c.top", "c.outer", "c.side[shaft]", "c.face[shaft]", "c.side[shaft_far]",
+      "c.face[shaft_far]"}),
+    (SHANK, disc(4.8, 13.5) - disc(3, 9), (0, -2.4, -0.4), (13.5, 2.4, 4.4),
+     {"c.side[rod]", "c.face[rod_near]", "c.face[rod]", "c[rod].wall", "c[rod].floor"}),
+    (DOGBONE, 2 * disc(8, 8) + disc(5, 82), (-4, -4, 0), (4, 4, 98),
+     {"c.seat", "c.top", "c.side[near]", "c.face[near]", "c.side[rod]", "c.side[far]",
+      "c.face[far]"}),
 ])
 def test_a_component_has_the_size_and_the_faces_of_its_spec(
         solid: dict[str, Any], volume: float, low: tuple[float, ...], high: tuple[float, ...],
@@ -97,6 +164,26 @@ def test_a_component_has_the_size_and_the_faces_of_its_spec(
     assert made["bbox_mm"]["max"] == pytest.approx(high, abs=1e-6)
     named = set(made["names"])
     assert named == names
+
+
+def test_a_shock_is_three_solids_with_faces_of_their_own() -> None:
+    made = built(SHOCK)
+    assert made["solids"] == 3
+    # The spring is round the housing and the rod, and shares nothing with
+    # them.
+    assert made["bbox_mm"]["min"] == pytest.approx((-5, -8, -5), abs=1e-6)
+    assert made["bbox_mm"]["max"] == pytest.approx((105, 8, 11), abs=1e-6)
+    assert set(made["names"]) == {
+        "c.side[m1]", "c.face[m1]", "c.face[m1_far]", "c.side[m1_neck]", "c[m1].wall",
+        "c.side[housing]", "c.face[housing_near]", "c.face[housing]",
+        "c.side[spring]", "c.face[spring_near]", "c.face[spring]", "c.side[spring_in]",
+        "c.side[m2]", "c.face[m2]", "c.face[m2_far]", "c[m2].wall",
+        "c.side[rod]", "c.face[rod_near]"}
+    alone = {name: made["volume_mm3"] - built({"pieces": [
+        piece for piece in SHOCK["pieces"] if piece["name"] != name]})["volume_mm3"]
+        for name in ("housing", "spring", "rod")}
+    assert alone["spring"] == pytest.approx(disc(16, 89) - disc(12, 89), rel=1e-6)
+    assert sum(alone.values()) == pytest.approx(made["volume_mm3"], rel=1e-9)
 
 
 def test_a_component_that_cannot_be_built_is_refused_at_its_feature() -> None:
@@ -310,6 +397,34 @@ def test_what_fits_snugly_is_not_in_the_way() -> None:
     rib = [sketch("b", rect("b", 26, -9, 30, 9), face="plate.end"), extrude("rib", "b", 2.0, "add")]
     ears = meets(SERVO, *window, *rib, on=TRAY)["in_the_way_mm3"]
     assert ears == {"ears": pytest.approx(0.8 * 17.6 * 2.0, rel=1e-6)}
+
+
+def test_a_tab_holds_a_shock_at_one_eye() -> None:
+    # A tab as wide as the eye, with the hole for its screw. The other eye
+    # hangs in the air.
+    tab = [sketch("outline", rect("e", -15.0, -5.0, 5.0, 5.0)), extrude("plate", "outline", 6.0)]
+    found = meets(SHOCK, screws(SHOCK, only=1), on=tab)
+    assert found["in_the_way_mm3"] == {}
+    assert "wall_mm" in found["holes"]["m1"]
+    assert "open_mm" not in found["holes"]["m1"]
+    assert "wall_mm" not in found["holes"]["m2"]
+    # A plate that goes on under the shock is where its housing and spring
+    # are, which reach below the eyes.
+    long = [sketch("outline", rect("e", -15.0, -5.0, 60.0, 5.0)), extrude("plate", "outline", 6.0)]
+    assert set(meets(SHOCK, screws(SHOCK, only=1), on=long)["in_the_way_mm3"]) \
+        == {"housing", "spring"}
+
+
+def test_an_axle_goes_into_a_wheel_s_hub_and_no_further() -> None:
+    def hub(d: float, height: float) -> list[dict[str, Any]]:
+        """A round upright 30 mm wide in the rim, with an axle on it."""
+        return [sketch("outline", [circle("o", 0.0, 0.0, 30.0)]), extrude("plate", "outline", 24.0),
+                sketch("a", [circle("a", 0.0, 0.0, d)], face="plate.end"),
+                extrude("axle", "a", height, "add")]
+
+    assert meets(RIM, on=hub(16.0, 6.0))["in_the_way_mm3"] == {}
+    assert meets(RIM, on=hub(8.0, 30.0))["in_the_way_mm3"] == {}
+    assert set(meets(RIM, on=hub(16.0, 10.0))["in_the_way_mm3"]) == {"body"}
 
 
 def test_a_part_that_does_not_reach_the_component_has_a_gap() -> None:

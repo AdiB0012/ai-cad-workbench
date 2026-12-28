@@ -1,0 +1,38 @@
+# HPI 86054 dogbone, 8 x 150 mm: a drive shaft with a ball and a pin at each
+# end, which sit in the cups of the differential and the axle (F-400,
+# F-402). See src/component/link.rs for how a component with two ends is
+# measured.
+#
+# The page gives 150 mm from pin to pin, balls of 8 mm and a shaft of 5 mm.
+# Half a ball stands past each pin, so the whole is 158 mm long.
+
+schema_version = 1
+id = "hpi-dogbone-8x150"
+maker = "HPI Racing"
+model = "Dogbone 8 x 150 mm (86054)"
+category = "drive_shaft"
+note = "The pins through its balls stand out to the sides, and how far is not published: measure them before something goes close by."
+license = "Sizes only. The app holds no file of the maker."
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 8.0
+length_mm = 158.0
+cite = ["product-page"]
+
+[span]
+longest_mm = 150.0
+cite = ["product-page"]
+
+[rod]
+diameter_mm = 5.0
+cite = ["product-page"]
+
+[mass]
+g = 34.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "HPI86054 Dogbone 8 x 150mm, product page (RC4ME)"
+url = "https://rc4me.us/product/hpi86054-150mm/"
+checked = "2026-12-28"

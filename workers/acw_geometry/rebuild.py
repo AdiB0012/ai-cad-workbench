@@ -2124,8 +2124,8 @@ def do_component(replay: Replay, f: dict[str, Any]) -> None:
     at `at_mm` in the plane's frame, and it stands out of the plane, or into
     it with `reverse`. `turn_deg` turns it about the outward normal, from the
     plane's first axis, and `offset_mm` moves it along that normal. How it is
-    built is in `acw_geometry.component`. A face is named `f.<role>`, and a
-    mounting hole's `f[<id>].<role>`.
+    built is in `acw_geometry.component`: a shock is several solids. A face is
+    named `f.<role>`, and a mounting hole's `f[<id>].<role>`.
     """
     fid = f["id"]
     on = f["on"]
@@ -2139,14 +2139,15 @@ def do_component(replay: Replay, f: dict[str, Any]) -> None:
                     f["solid"])
     trsf = gp_Trsf()
     trsf.SetDisplacement(gp_Ax3(), placed.axes)
-    part = build_component(f)
-    mover = BRepBuilderAPI_Transform(part.shape, trsf, True)
-    names = Names()
-    for role, faces in part.roles.faces.items():
-        name = f"{fid}{role}" if role.startswith("[") else f"{fid}.{role}"
-        names.add(name, [mover.ModifiedShape(face) for face in faces])
+    names, moved = Names(), []
+    for part in build_component(f):
+        mover = BRepBuilderAPI_Transform(part.shape, trsf, True)
+        for role, faces in part.roles.faces.items():
+            name = f"{fid}{role}" if role.startswith("[") else f"{fid}.{role}"
+            names.add(name, [mover.ModifiedShape(face) for face in faces])
+        moved.append(mover.Shape())
     replay.components[fid] = placed
-    _stand(replay, fid, [mover.Shape()], names)
+    _stand(replay, fid, moved, names)
 
 
 def do_import(replay: Replay, f: dict[str, Any]) -> None:

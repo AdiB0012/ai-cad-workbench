@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_component import MOTOR, component, screws
+from test_component import MOTOR, SHOCK, component, screws
 from test_export import project
 from test_holes_patterns import circle, hole, linear
 from test_rebuild import extrude, main, part, plate, rect, sketch
@@ -346,6 +346,38 @@ def test_a_component_gives_way_by_its_slack() -> None:
     box[0] = sketch("walls", [circle("o", 0, 0, 40.0), circle("i", 0, 0, 26.0)])
     (tight,) = inside(*box, motor)
     assert tight["past_fit_mm3"] == pytest.approx(ring(27.6, 26.0, 20.0), rel=1e-6)
+
+
+def test_a_shock_is_one_thing_though_it_has_three_solids() -> None:
+    shock = component(SHOCK, on=ON_XY)
+    # Its housing, spring and rod touch, and that is how it is made.
+    assert inside(shock) == []
+    # A wall 4 mm thick across it, from the plane 3 mm under its axis up: one
+    # finding, with all the wall shares. First over the housing, which the
+    # spring fits round, then past it, where there is air round the rod.
+
+    def over(r: float) -> float:
+        """What of a circle of radius `r` lies over that plane."""
+        return math.pi * r**2 if r <= 3 else \
+            math.pi * r**2 - (r**2 * math.acos(3 / r) - 3 * math.sqrt(r**2 - 9))
+
+    for x, area in ((30, over(8)), (80, over(8) - over(6) + over(2))):
+        wall = [sketch("line", rect("e", x, -20, x + 4, 20)), extrude("wall", "line", 30.0)]
+        (one,) = inside(*wall, shock)
+        assert (one["a"], one["b"]) == (None, "c")
+        assert one["volume_mm3"] == pytest.approx(4 * area, rel=1e-6)
+        assert 0 < one["past_fit_mm3"] < one["volume_mm3"]
+        # It lies, so no side of a body says how much room it has.
+        assert "room" not in one
+        # The same of a wall that is a part of its own.
+        (beside,) = around([*wall], [shock], at(), {})
+        assert beside["volume_mm3"] == pytest.approx(4 * area, rel=1e-6)
+    near = [sketch("line", rect("e", 105.3, -20, 110, 20)), extrude("wall", "line", 30.0)]
+    params = {"parts": {"a": part(*near), "b": part(shock)},
+              "pairs": [{"a": "a", "b": "b", "at": at(), "clearance_mm": 0.5}]}
+    ((one,),) = [pair["found"] for pair in collide(params, None)["pairs"]]
+    assert (one["kind"], one["gap_mm"]) == ("gap", pytest.approx(0.3, abs=1e-6))
+    assert one["b_faces"] == ["c.side[m2]"]
 
 
 # ---- The room a component needs (F-404, F-407) ---------------------------------

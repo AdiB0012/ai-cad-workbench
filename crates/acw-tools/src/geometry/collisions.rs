@@ -703,11 +703,14 @@ fn kept_free(
 ) -> BTreeMap<String, Vec<acw_rules::component::room::Free>> {
     let features = state.part(part).and_then(|graph| graph.get("features"));
     let placed = features.and_then(Value::as_array).into_iter().flatten();
+    let values = state.params().evaluate();
     placed
         .filter(|feature| feature["type"] == "component" && feature["suppressed"] != true)
         .filter_map(|feature| {
             let id = feature["component"].as_str()?;
             let spec = acw_core::component::pinned(id, state.component(id)?).ok()?;
+            let length = feature["length"].as_str();
+            let spec = acw_core::component::at_length(spec, length, &values).ok()?;
             let zones = spec.keeps_free();
             (!zones.is_empty()).then(|| Some((feature["id"].as_str()?.to_string(), zones)))?
         })
