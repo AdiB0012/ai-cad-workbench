@@ -32,6 +32,7 @@ const TOO_LONG: NoRoom = {
   part: 'battery_tray',
   space: 'battery_bay',
   zone: null,
+  sticks_out: true,
   out_mm: [[9.5, 9.5], [0, 0], [0, 0]],
   too_long: [{ axis: 0, needs_mm: 139, has_mm: 120 }],
   move_mm: null,

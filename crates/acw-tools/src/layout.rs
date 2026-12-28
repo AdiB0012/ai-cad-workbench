@@ -5,8 +5,8 @@
 //! stand, and the spaces they have to fit in ([`PlanComponent`],
 //! [`PlanSpace`]). [`tried`] puts them into a copy of the model and compares
 //! them there with their real sizes: `submit_plan@1` refuses a plan that
-//! cannot be built and says by how much, and the plan card shows the same for
-//! the user's own edits. Nothing of the copy is kept.
+//! cannot be built and says by how much, and an edit of the user's is held to
+//! the same before its build starts. Nothing of the copy is kept.
 //!
 //! Only components are compared with each other here. A part to make may
 //! still get a pocket, so what a component meets of one, Verify says at the

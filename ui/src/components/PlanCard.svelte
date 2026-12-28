@@ -20,6 +20,7 @@
   import type { Actions } from '../lib/actions';
   import { shown as written } from '../lib/assembly';
   import { componentTitle } from '../lib/component-text';
+  import { withoutSize } from '../lib/plan-size';
   import type {
     ChatCorrection,
     ChatPlan,
@@ -186,7 +187,7 @@
           label: () => 'chat.removeSize',
           title: () => 'chat.removeSizeTitle',
           params: () => ({ name: p.name }),
-          run: () => draft?.parameters?.splice(i, 1),
+          run: () => (draft = draft && withoutSize($state.snapshot(draft) as PlanInput, p.name)),
         }),
       ),
       ...Array.from({ length: steps }, (_, i) =>

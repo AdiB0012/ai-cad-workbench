@@ -551,12 +551,17 @@ pub(crate) fn no_worse(now: &Collision, was: &Collision) -> bool {
             }
             (
                 Meets::KeepOut {
-                    volume_mm3: now, ..
+                    number,
+                    volume_mm3: now,
+                    ..
                 },
                 Meets::KeepOut {
-                    volume_mm3: was, ..
+                    number: of,
+                    volume_mm3: was,
+                    ..
                 },
-            ) => *now <= was * (1.0 + WORSE_SHARE) + WORSE_MM3,
+                // Another zone of the component is another finding.
+            ) => number == of && *now <= was * (1.0 + WORSE_SHARE) + WORSE_MM3,
             (Meets::Close { .. }, Meets::Overlap { .. } | Meets::KeepOut { .. })
             | (Meets::KeepOut { .. }, Meets::Overlap { .. }) => true,
             _ => false,
@@ -661,5 +666,39 @@ pub(crate) fn sentence(found: &Collision) -> String {
                 at(*from_mm)
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F-404: a component can keep two spaces free for the same thing. What
+    /// lies in the second one is new, however much lay in the first before.
+    #[test]
+    fn each_zone_is_compared_with_itself() {
+        let side = |place: &str, item: Option<&str>| Side {
+            place: place.into(),
+            part: place.into(),
+            item: item.map(str::to_string),
+            body: None,
+            faces: vec![],
+        };
+        let lies_in = |number: usize, volume_mm3: f64| Collision {
+            a: side("motor", Some("motor")),
+            b: side("chassis", None),
+            how: Meets::KeepOut {
+                zone: acw_rules::component::ZoneKind::Cables,
+                number,
+                volume_mm3,
+                size_mm: [5.0; 3],
+                deep_mm: 5.0,
+                at_mm: [0.0; 3],
+                shape: None,
+            },
+        };
+        assert!(no_worse(&lies_in(0, 80.0), &lies_in(0, 100.0)));
+        assert!(!no_worse(&lies_in(0, 200.0), &lies_in(0, 100.0)));
+        assert!(!no_worse(&lies_in(1, 80.0), &lies_in(0, 100.0)));
     }
 }

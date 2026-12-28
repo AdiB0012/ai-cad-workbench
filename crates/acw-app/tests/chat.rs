@@ -736,9 +736,8 @@ fn planned(s: &Session) -> Value {
 /// by how much, and builds no edit that does not go together.
 #[test]
 fn an_edited_place_is_tried_before_the_plan_is_approved() {
-    let bay = |length: u32| {
-        json!([{ "name": "bay", "from_mm": [0, -30, 0], "to_mm": [length, 30, 40] }])
-    };
+    let bay =
+        |length: u32| json!([{ "name": "bay", "from_mm": [0, -30, 0], "to_mm": [length, 30, 40] }]);
     let mut proposed = plan();
     proposed["components"] =
         json!([{ "part": "battery", "component": "gens-ace-redline-2s-5000", "space": "bay" }]);
@@ -777,9 +776,8 @@ fn an_edited_place_is_tried_before_the_plan_is_approved() {
         assert_eq!(err["code"], "plan_invalid", "{at}: {err}");
     }
 
-    let approve = |edited: &Value| {
-        s.invoke("chat_approve", json!({ "plan": reply, "edited": edited }))
-    };
+    let approve =
+        |edited: &Value| s.invoke("chat_approve", json!({ "plan": reply, "edited": edited }));
     let err = approve(&short).unwrap_err();
     assert_eq!(err["code"], "plan_invalid");
     let why = err["detail"].as_str().unwrap();

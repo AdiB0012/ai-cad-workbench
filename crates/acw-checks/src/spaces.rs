@@ -58,8 +58,10 @@ pub struct TooLong {
 /// Why something does not fit its space.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Misfit {
-    /// The zone that has no room, when the thing itself fits.
+    /// The zone that has no room, when the thing itself is not too long.
     pub zone: Option<ZoneKind>,
+    /// Whether the thing itself sticks out, and not only a zone it keeps free.
+    pub sticks_out: bool,
     /// How far it sticks out below and above along X, Y and Z; 0 where it
     /// does not.
     pub out_mm: Extent,
@@ -85,28 +87,32 @@ pub fn misfit(
     }
     // The room for a zone is a question only for a thing that has its own.
     let own_size = !too_long(itself, has).is_empty();
-    let zone = if own_size || !fits(itself, has) {
-        None
-    } else {
-        zones
-            .iter()
-            .find(|(_, extent)| !fits(*extent, has))
-            .map(|(zone, _)| *zone)
-    };
+    let sticks_out = !fits(itself, has);
     let judged = if own_size { itself } else { all };
     let too_long = too_long(judged, has);
+    // How much further than the thing itself a zone reaches along an axis.
+    let beyond = |extent: &Extent, axis: usize| {
+        (itself[axis][0] - extent[axis][0]).max(0.0) + (extent[axis][1] - itself[axis][1]).max(0.0)
+    };
+    let zone = match too_long.first() {
+        _ if own_size => None,
+        // Its own length fits, so the length is one of the thing with a zone,
+        // wherever the thing stands.
+        Some(TooLong { axis, .. }) => zones
+            .iter()
+            .max_by(|(_, a), (_, b)| beyond(a, *axis).total_cmp(&beyond(b, *axis))),
+        None if sticks_out => None,
+        None => zones.iter().find(|(_, extent)| !fits(*extent, has)),
+    };
+    let zone = zone.map(|(zone, _)| *zone);
     let turned = [judged[1], judged[0], judged[2]];
     Some(Misfit {
         zone,
+        sticks_out,
         out_mm: std::array::from_fn(|i| {
-            let named = if zone.is_some() || !own_size {
-                all
-            } else {
-                itself
-            };
             [
-                (has[i][0] - named[i][0]).max(0.0),
-                (named[i][1] - has[i][1]).max(0.0),
+                (has[i][0] - judged[i][0]).max(0.0),
+                (judged[i][1] - has[i][1]).max(0.0),
             ]
         }),
         move_mm: too_long.is_empty().then(|| {
@@ -314,6 +320,20 @@ mod tests {
         // What is too long itself is said of the thing, not of its plug.
         let far = misfit(itself, &zones, space(120.0, 50.0)).unwrap();
         assert_eq!((far.zone, far.too_long[0].needs_mm), (None, 139.0));
+        // A thing that also stands too low is no longer for it: the length is
+        // still the one with its plug.
+        let mut low = itself;
+        low[2] = low[2].map(|z| z - 1.0);
+        let short = misfit(low, &zones, space(150.0, 50.0)).unwrap();
+        assert_eq!(
+            (short.zone, short.sticks_out),
+            (Some(ZoneKind::Connector), true)
+        );
+        assert_eq!(short.too_long[0].needs_mm, 154.0);
+        // Where only the place is wrong, the thing itself is what stands out.
+        let off = misfit(low, &zones, space(160.0, 50.0)).unwrap();
+        assert_eq!((off.zone, off.sticks_out), (None, true));
+        assert_eq!(off.move_mm, Some([0.0, 0.0, 1.0]));
     }
 
     #[test]
