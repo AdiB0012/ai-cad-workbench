@@ -186,6 +186,8 @@ interface Drawn {
   /** The borders between smoothly joined faces, which the view may draw lighter or not at all (F-109). */
   smooth: DrawnEdges;
   parsed: ParsedMesh;
+  /** The mesh as it was loaded: a moved shock is drawn with another one. */
+  loaded: ParsedMesh;
   /** Where it stands while the parts are not apart. */
   pose: Pose | null;
   /** Its part waits for a rebuild. */
@@ -493,13 +495,34 @@ export class ViewportScene {
 
   /**
    * Draws the bodies of `poses`, by their keys, where a moved joint puts them
-   * (F-111), and all others where they stand. Only the picture changes: a body
-   * keeps its pose, so what is measured on it is measured there.
+   * (F-111), and all others where they stand. `meshes` are those of the bodies
+   * that have another shape there: a shock gets shorter. Only the picture
+   * changes: a body keeps its pose, so what is measured on it is measured there.
    */
-  setMoved(poses: ReadonlyMap<string, Pose>): void {
-    if (poses.size === 0 && this.moved.size === 0) return;
+  setMoved(poses: ReadonlyMap<string, Pose>, meshes: ReadonlyMap<string, ParsedMesh> = new Map()): void {
+    const other = [...this.bodies].filter(([key, drawn]) => (meshes.get(key) ?? drawn.loaded) !== drawn.parsed);
+    if (poses.size === 0 && this.moved.size === 0 && other.length === 0) return;
     this.moved = poses;
+    for (const [key, drawn] of other) this.reshape(drawn, meshes.get(key) ?? drawn.loaded);
+    this.shapes.sweep();
     this.settle();
+  }
+
+  /** Draws `drawn` as `mesh`, which has the same faces and edges elsewhere. What marks them goes along. */
+  private reshape(drawn: Drawn, mesh: ParsedMesh): void {
+    const shape = this.shapes.take(mesh);
+    const before = drawn.mesh.geometry.getAttribute('position');
+    this.shapes.leave(drawn.parsed);
+    drawn.parsed = mesh;
+    drawn.mesh.geometry = shape.faces;
+    drawn.sharp.lines.geometry = shape.sharp.geometry;
+    drawn.smooth.lines.geometry = shape.smooth.geometry;
+    for (const mark of [...this.selectionMarks, ...this.highlights]) {
+      if (mark.parent !== drawn.group) continue;
+      const between = mark.userData.between as EdgesBetween | undefined;
+      if (between) mark.geometry.setAttribute('position', new BufferAttribute(pointsBetween(mesh, between), 3));
+      else if (mark.geometry.getAttribute('position') === before) mark.geometry.setAttribute('position', shape.faces.getAttribute('position'));
+    }
   }
 
   /** Draws the bodies `keys` moved by `by` from where they stand, or all of them back for `null`: what the user drags over the plate (F-511). */
@@ -1150,28 +1173,19 @@ export class ViewportScene {
   }
 
   /** The edges between two sets of faces, drawn over their body in `material`, or `null` when it has none. */
-  private edgeMark({ body, a, b }: EdgesBetween, material: LineBasicMaterial): Mark | null {
-    const drawn = this.bodies.get(body);
+  private edgeMark(between: EdgesBetween, material: LineBasicMaterial): Mark | null {
+    const drawn = this.bodies.get(between.body);
     if (!drawn) {
       return null;
     }
-    const { edgeFaces, edgeStart, edgePoints } = drawn.parsed;
-    const points: number[] = [];
-    for (let e = 0; e + 1 < edgeStart.length; e += 1) {
-      const [f, g] = [edgeFaces[2 * e]!, edgeFaces[2 * e + 1]!];
-      if (!((a.includes(f) && b.includes(g)) || (a.includes(g) && b.includes(f)))) {
-        continue;
-      }
-      for (let k = edgeStart[e]!; k + 1 < edgeStart[e + 1]!; k += 1) {
-        points.push(...edgePoints.subarray(3 * k, 3 * k + 6));
-      }
-    }
+    const points = pointsBetween(drawn.parsed, between);
     if (points.length === 0) {
       return null;
     }
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(Float32Array.from(points), 3));
+    geometry.setAttribute('position', new BufferAttribute(points, 3));
     const mark = new LineSegments(geometry, material);
+    mark.userData.between = between;
     mark.renderOrder = MARK_ORDER;
     drawn.group.add(mark);
     return mark;
@@ -1474,7 +1488,7 @@ export class ViewportScene {
     group.add(mesh, sharp.lines, smooth.lines);
     // They stand where the group does, so no frame works their places out.
     for (const object of group.children) object.matrixAutoUpdate = false;
-    return { group, mesh, sharp, smooth, parsed, pose: null, waiting: false, standard: false };
+    return { group, mesh, sharp, smooth, parsed, loaded: parsed, pose: null, waiting: false, standard: false };
   }
 
   /**
@@ -1896,6 +1910,21 @@ export class ViewportScene {
     }
     this.renderer.dispose();
   }
+}
+
+/** The two ends of every segment of the edges between two sets of faces of `mesh`. */
+function pointsBetween({ edgeFaces, edgeStart, edgePoints }: ParsedMesh, { a, b }: EdgesBetween): Float32Array {
+  const points: number[] = [];
+  for (let e = 0; e + 1 < edgeStart.length; e += 1) {
+    const [f, g] = [edgeFaces[2 * e]!, edgeFaces[2 * e + 1]!];
+    if (!((a.includes(f) && b.includes(g)) || (a.includes(g) && b.includes(f)))) {
+      continue;
+    }
+    for (let k = edgeStart[e]!; k + 1 < edgeStart[e + 1]!; k += 1) {
+      points.push(...edgePoints.subarray(3 * k, 3 * k + 6));
+    }
+  }
+  return Float32Array.from(points);
 }
 
 /**

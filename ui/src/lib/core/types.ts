@@ -2039,6 +2039,8 @@ export interface PlaceView {
   /** Why the part stands nowhere: a tool's error code, or `rebuild_stopped`. */
   error: Failure | null;
   intent: IntentView | null;
+  /** How long the shock is that stands there, when the part is one. */
+  shock?: ShockView;
 }
 
 /** How a joint moves: not at all, about an axis, along one, or about a point to any side. */
@@ -2073,6 +2075,19 @@ export interface JointView {
 export interface JointPosition {
   joint: string;
   position: number[];
+}
+
+/** A shock at a place: its rod goes in and out of the housing (F-111). */
+export interface ShockView {
+  /** What the joints call its rod, and the joint by which it slides. */
+  rod: string;
+  /** From eye to eye, as it stands in its place, and how far that goes. */
+  length_mm: number;
+  shortest_mm: number;
+  longest_mm: number;
+  /** The faces that go along with the rod, and those of the spring, which gets shorter with it: what follows the feature's name in each. */
+  rod_faces: string[];
+  spring_faces: string[];
 }
 
 /** A place on a loop of joints that is lifted by so much from where its part stands, or let down. */

@@ -12,7 +12,7 @@ import { boughtKey, boughtName } from './gist';
 import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { interfaceFields, interfaceWord, jointWord, outlineWord, sideWord } from './interfaces';
-import { anchorName, calledAt, FACE, jointFields, rangeWords } from './moving';
+import { anchorName, calledAt, FACE, jointFields, jointName, rangeWords } from './moving';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
 import { instead, sizeText } from './references';
@@ -236,7 +236,7 @@ function moving(core: CoreState, one: JointView): Inspected {
     result: {
       main: one.axle ? [t('inspector.goesThrough'), pointText(one.axle.point)] : null,
       error: one.error?.detail ?? (one.waits ? t('inspector.waits') : null),
-      lines: [...(range === null ? [] : ([[t('moving.goes'), range]] as Line[])), ...(one.in_loop_with.length === 0 ? [] : ([[t('moving.loopWith'), one.in_loop_with.join(', ')]] as Line[]))],
+      lines: [...(range === null ? [] : ([[t('moving.goes'), range]] as Line[])), ...(one.in_loop_with.length === 0 ? [] : ([[t('moving.loopWith'), one.in_loop_with.map((name) => jointName(name, core.places)).join(', ')]] as Line[]))],
     },
     table: along.length > 0 ? { title: t('moving.goesAlong', { place: called(one.moves) }), columns: [t('inspector.place'), t('layout.part')], rows: along.map((place) => [called(place), partName(core.places.find((p) => p.place === place)?.part ?? place)]) } : null,
     reason: one.intent?.text ?? null,

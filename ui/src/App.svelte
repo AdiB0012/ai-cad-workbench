@@ -233,7 +233,7 @@
   // it lasts, the parts follow every change of the model (F-111).
   $effect.pre(() => {
     const away = view.mode !== 'assemble' || coreState.pendingChange !== null;
-    const there = (one: Asked) => ('joint' in one ? coreState.joints.some(({ joint }) => joint === one.joint) : coreState.places.some(({ place }) => place === one.place));
+    const there = (one: Asked) => ('joint' in one ? coreState.joints.some(({ joint }) => joint === one.joint) || coreState.places.some(({ shock }) => shock?.rod === one.joint) : coreState.places.some(({ place }) => place === one.place));
     const left = away ? [] : view.moved.filter(there);
     if (left.length !== view.moved.length) view.moved = left;
   });

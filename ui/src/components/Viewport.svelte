@@ -22,6 +22,7 @@
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
   import { parseMesh, SMOOTH_LINES, type ParsedMesh, type SmoothLines } from '../lib/viewport/mesh';
+  import { stretched } from '../lib/viewport/stroke';
   import { Cutting } from '../lib/viewport/cutting.svelte';
   import { BOUGHT_KINDS, PART_COLORS } from '../lib/viewport/cut';
   import {
@@ -1274,12 +1275,25 @@
     if (!current) return;
     untrack(() => {
       const places = poses && sceneMode === 'assemble' ? shownStands() : [];
-      current.setMoved(new Map(places.flatMap(({ key, place }) => (place !== null && poses?.[place] ? [[key, poses[place]] as const] : []))));
+      current.setMoved(new Map(places.flatMap(({ key, place }) => (place !== null && poses?.[place] ? [[key, poses[place]] as const] : []))), shocksIn(places));
       cutting.follow(current, false);
       // The parts move through the plane, which cuts them elsewhere then.
       keepPicks();
     });
   });
+  /** The meshes of the shocks at `places` that the joints pushed together or pulled apart, by their keys. */
+  function shocksIn(places: Stand[]): Map<string, ParsedMesh> {
+    const shocks = new Map(core.places.flatMap(({ place, shock }) => (shock ? [[place, shock] as const] : [])));
+    return new Map(
+      places.flatMap(({ key, handle, place, faces }) => {
+        const shock = place === null ? undefined : shocks.get(place);
+        const by = shock ? (core.jointsMoved.positions[shock.rod]?.[0] ?? shock.length_mm) - shock.length_mm : 0;
+        const mesh = by === 0 ? undefined : loadedBodies.find((body) => body.handle === handle)?.mesh;
+        return shock && mesh ? [[key, stretched(mesh, faces, shock, by)] as const] : [];
+      }),
+    );
+  }
+
   /** Whether the view shows a part elsewhere than in its place, since a joint is moved. */
   const showsMoved = $derived(jointed !== null && isMoved(core, view));
   /** The joint whose axis shows, which is another object only when the core says something new of it. */

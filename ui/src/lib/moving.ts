@@ -4,7 +4,7 @@
 // `set_moving_joint`. The core works out where a joint is and where the parts
 // stand once it is moved (AD-04).
 import { INTERFACE, onName, quantity, shown, standsOn } from './assembly';
-import type { ElementView, InputValue, InterfaceView, LiftTravel, MotionKind, OpenLoop, JointView, PlaceView, Stopped } from './core';
+import type { ElementView, InputValue, InterfaceView, LiftTravel, MotionKind, OpenLoop, JointView, PlaceView, Stopped, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t } from './i18n/index.svelte';
 import { placeName } from './names.svelte';
@@ -61,8 +61,31 @@ export function stopsOf(lowest: number, highest: number, unit: Knob['unit']): nu
   return [...stops, highest];
 }
 
+/** What a slider moves: a joint, or the rod of a shock. */
+export type Movable = Pick<JointView, 'joint' | 'kind' | 'range' | 'axle'> & {
+  /** Its position while every part stands in its place, where that is not 0. */
+  rest?: number;
+};
+
+/** The shocks that a joint holds, each with its place, as what slides in them: the position is the length from eye to eye. */
+export function shocksOf(places: PlaceView[], joints: JointView[]): { place: string; slides: Movable }[] {
+  const held = places.filter(({ place }) => joints.some(({ moves, on }) => moves === place || on === place));
+  return held.flatMap(({ place, shock, pose }) => {
+    if (!shock) return [];
+    const range = { lowest: shock.shortest_mm, highest: shock.longest_mm, free: false };
+    const axle = pose && { point: pose.move_mm, direction: [pose.rotation[0][0], pose.rotation[1][0], pose.rotation[2][0]] as Vec3 };
+    return [{ place, slides: { joint: shock.rod, kind: 'slider' as const, range, axle, rest: shock.length_mm } }];
+  });
+}
+
+/** What the window calls the joint `name`: a shock's own has its place's name. */
+export function jointName(name: string, places: PlaceView[]): string {
+  const shock = places.find((one) => one.shock?.rod === name);
+  return shock ? calledAt(shock.place, places) : name;
+}
+
 /** The sliders of `joint`: none while the core cannot say how far it goes, and none for one that does not move. */
-export function knobsOf({ kind, range, axle }: JointView): Knob[] {
+export function knobsOf({ kind, range, axle }: Movable): Knob[] {
   if (!range || !axle || kind === 'fixed') return [];
   const unit = kind === 'slider' ? 'mm' : '°';
   const own = stopsOf(range.lowest, range.highest, unit);
@@ -81,8 +104,8 @@ export function stopAt({ stops }: Knob, position: number): number {
 }
 
 /** Where `joint` is in the view: the core's answer, else in its place. */
-export function positionOf(core: CoreState, { joint, kind }: JointView): number[] {
-  return core.jointsMoved.positions[joint] ?? (kind === 'ball' ? [0, 0, 0] : [0]);
+export function positionOf(core: CoreState, { joint, kind, rest }: Movable): number[] {
+  return core.jointsMoved.positions[joint] ?? (kind === 'ball' ? [0, 0, 0] : [rest ?? 0]);
 }
 
 /** A position as the panel writes it, such as "-12.5°". */
@@ -93,7 +116,7 @@ export function positionText(position: number, unit: Knob['unit']): string {
 }
 
 /** How far a joint goes, such as "-30° to 30°"; `null` for one that is fixed or that the core cannot work out. */
-export function rangeWords({ kind, range }: JointView): string | null {
+export function rangeWords({ kind, range }: Movable): string | null {
   if (!range || kind === 'fixed') return null;
   if (range.free) return t('moving.free');
   const unit = kind === 'slider' ? 'mm' : '°';
@@ -103,10 +126,18 @@ export function rangeWords({ kind, range }: JointView): string | null {
 
 // ---- Joints that close a loop ----
 
-/** What ends the travel, such as "upper_in is at 50°". */
-export function stopWords(stopped: Stopped, joints: JointView[]): string {
+/** What the words about a loop speak of. */
+type Joined = Pick<CoreState, 'joints' | 'places'>;
+
+/** What ends the travel, such as "upper_in is at its end, 50°". */
+export function stopWords(stopped: Stopped, { joints, places }: Joined): string {
   if (stopped === 'reach') return t('moving.stop.reach');
   const { joint: name, highest } = stopped.joint;
+  const shock = places.find((one) => one.shock?.rod === name)?.shock;
+  if (shock) {
+    const at = positionText(highest ? shock.longest_mm : shock.shortest_mm, 'mm');
+    return t(highest ? 'moving.stop.longest' : 'moving.stop.shortest', { shock: jointName(name, places), at });
+  }
   const joint = joints.find((one) => one.joint === name);
   if (!joint?.range) return t('moving.stop.joint', { joint: name });
   const at = positionText(highest ? joint.range.highest : joint.range.lowest, joint.kind === 'slider' ? 'mm' : '°');
@@ -114,17 +145,17 @@ export function stopWords(stopped: Stopped, joints: JointView[]): string {
 }
 
 /** How far a lifted part goes to one end, and what ends it there, such as "Up to 24.5 mm, where upper_in is at 50°". */
-export function travelWords({ lowest, highest, ends }: LiftTravel, joints: JointView[]): string[] {
+export function travelWords({ lowest, highest, ends }: LiftTravel, joined: Joined): string[] {
   const words = (key: 'moving.liftUp' | 'moving.liftDown', far: number, end: Stopped | null) => {
     const to = positionText(far, 'mm');
-    return end ? t(`${key}Where`, { to, why: stopWords(end, joints) }) : t(key, { to });
+    return end ? t(`${key}Where`, { to, why: stopWords(end, joined) }) : t(key, { to });
   };
   return [words('moving.liftUp', highest, ends[1]), words('moving.liftDown', lowest, ends[0])];
 }
 
 /** What is wrong with a loop whose parts do not meet. */
 export function openWords({ joint, gap_mm, gap_deg, places: names }: OpenLoop, places: PlaceView[]): string {
-  const said = { parts: names.map((place) => calledAt(place, places)).join(', '), joint };
+  const said = { parts: names.map((place) => calledAt(place, places)).join(', '), joint: jointName(joint, places) };
   return gap_mm >= 0.005 ? t('moving.openBy', { ...said, gap: positionText(gap_mm, 'mm') }) : t('moving.openLeans', { ...said, gap: positionText(gap_deg, '°') });
 }
 

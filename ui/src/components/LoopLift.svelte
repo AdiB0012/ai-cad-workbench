@@ -75,7 +75,7 @@
       <span class="at num">{text}</span>
     </div>
     {#if far}
-      {#each travelWords(far, core.joints) as words (words)}<p>{words}</p>{/each}
+      {#each travelWords(far, core) as words (words)}<p>{words}</p>{/each}
     {/if}
   </div>
 {/if}

@@ -1,17 +1,16 @@
 <script lang="ts">
-  // The sliders of one moving joint (F-111): each one moves the parts in the
+  // The sliders of one moving joint, or of a shock (F-111): each one moves the parts in the
   // view and nothing in the project, so there is no undo step for it. A slider
   // stops at round values and at both ends of what the joint can do, and it
   // stands where the core says the joint is. A joint of a loop that the others
   // move has no slider, only its position.
   import { getContext } from 'svelte';
-  import type { JointView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { knobsOf, positionOf, positionText, stopAt, stopWords } from '../lib/moving';
+  import { knobsOf, positionOf, positionText, stopAt, stopWords, type Movable } from '../lib/moving';
   import type { View } from '../lib/view.svelte';
 
-  let { joint }: { joint: JointView } = $props();
+  let { joint, called = joint.joint }: { joint: Movable; called?: string } = $props();
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -23,7 +22,7 @@
     const { stopped } = core.jointsMoved;
     const last = view.moved.at(-1);
     if (!stopped || !last || !('joint' in last) || last.joint !== joint.joint) return null;
-    return stopped !== 'reach' && stopped.joint.joint === joint.joint ? null : stopWords(stopped, core.joints);
+    return stopped !== 'reach' && stopped.joint.joint === joint.joint ? null : stopWords(stopped, core);
   });
 
   /** A change that waits for the user shows the parts where they stand. */
@@ -45,7 +44,7 @@
       step="1"
       value={stopAt(knob, position[i] ?? 0)}
       disabled={held}
-      aria-label={knob.name ? t('moving.moveBy', { joint: joint.joint, way: t(`moving.${knob.name}`) }) : t('moving.move', { joint: joint.joint })}
+      aria-label={knob.name ? t('moving.moveBy', { joint: called, way: t(`moving.${knob.name}`) }) : t('moving.move', { joint: called })}
       aria-valuetext={text}
       oninput={(event) => move(i, knob.stops[Number(event.currentTarget.value)] ?? 0)}
     />

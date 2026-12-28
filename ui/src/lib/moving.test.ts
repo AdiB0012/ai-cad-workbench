@@ -137,13 +137,13 @@ describe('what the panel says of a loop', () => {
 
   it('is how far a part is lifted, and which joint ends it at which value', () => {
     const at = (joint: string, highest: boolean) => ({ joint: { joint, highest } });
-    expect(travelWords({ lowest: -17.1, highest: 24.55, ends: [at('lower_in', false), at('rod', true)] }, joints)).toEqual([
+    expect(travelWords({ lowest: -17.1, highest: 24.55, ends: [at('lower_in', false), at('rod', true)] }, { joints, places: [] })).toEqual([
       'Up to 24.55 mm, where rod is at its end, 100 mm.',
       'Down to -17.1 mm, where lower_in is at its end, -20°.',
     ]);
-    expect(travelWords({ lowest: 0, highest: 3, ends: [null, 'reach'] }, joints)).toEqual(['Up to 3 mm, where two of the parts stand in line and reach no further.', 'Down to 0 mm.']);
+    expect(travelWords({ lowest: 0, highest: 3, ends: [null, 'reach'] }, { joints, places: [] })).toEqual(['Up to 3 mm, where two of the parts stand in line and reach no further.', 'Down to 0 mm.']);
     // A joint that is gone meanwhile has a name only.
-    expect(stopWords(at('gone', true), joints)).toBe('gone is at its end');
+    expect(stopWords(at('gone', true), { joints, places: [] })).toBe('gone is at its end');
   });
 
   it('names the parts that do not meet, and by how much', () => {
@@ -257,7 +257,7 @@ describe('the mocked core', () => {
     expect(up.positions.lower_in![0]).toBeCloseTo(30, 6);
     expect(up.follows).toEqual(['lower_out', 'upper_out']);
     expect(mockJointPositions(places, joints, [{ joint: 'lower_in', position: [40] }]).stopped).toEqual({ joint: { joint: 'upper_in', highest: true } });
-    await core.invoke('edit_call', { tool: 'set_parameter', input: { name: 'upper_arm', value: '52 mm' }, based_on: 0 });
+    await core.invoke('edit_call', { tool: 'set_parameter', input: { name: 'upper_arm', value: '52 mm' }, label: 'Longer', based_on: 0 });
     const longer = (await core.invoke('project_snapshot')).slices;
     const open = mockJointPositions(longer.places, longer.joints, []);
     expect(open.open).toEqual([{ joint: 'upper_out', gap_mm: expect.closeTo(2, 6), gap_deg: 0, places: ['lower_arm', 'upper_arm', 'upright'] }]);
