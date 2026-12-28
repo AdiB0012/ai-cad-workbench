@@ -382,6 +382,18 @@ fn what_cannot_be_asked_for_is_refused_at_its_field() {
         assert_eq!(at, field, "{more}: {message}");
         assert!(message.contains(says), "{more}: {message}");
     }
+    // The window words the ones about a number itself (NF-19).
+    let mut why = |more: Value| json!(error(call(&mut path, "add_body_over", over(more))).why);
+    for more in [json!({ "from_mm": -120 }), json!({ "from_mm": 200 })] {
+        let reach = json!({ "kind": "out_of_range", "least": "-100", "most": "200" });
+        assert_eq!(why(more), reach);
+    }
+    let coarse = json!({ "kind": "out_of_range", "least": "7.7", "most": "300" });
+    assert_eq!(why(json!({ "every_mm": 5 })), coarse);
+    let fine = json!({ "kind": "out_of_range", "least": "2.7", "most": "120" });
+    assert_eq!(why(json!({ "detail_mm": 1 })), fine);
+    let unknown = json!({ "kind": "no_parameter", "name": "thick" });
+    assert_eq!(why(json!({ "wall_mm": { "expr": "thick" } })), unknown);
     // None of them reached the worker.
     assert!(kernel.asked.lock().unwrap().is_empty());
 }
@@ -406,9 +418,17 @@ fn a_model_that_gives_no_outline_says_where_and_what_helps() {
         nothing.message
     );
     assert!(nothing.message.contains("smaller detail_mm"));
+    assert_eq!(
+        json!(nothing.why),
+        json!({ "kind": "nothing_there", "along": "X", "at": "80", "detail": "4.8" })
+    );
     let hangs = answer(json!({ "none": "hangs", "at_mm": 80.0 }));
     assert_eq!(hangs.field.as_deref(), Some("flat_at_mm"));
     assert!(hangs.message.contains("stays above Z 12 mm"));
+    assert_eq!(
+        json!(hangs.why),
+        json!({ "kind": "no_underside", "along": "X", "at": "80", "level": "12" })
+    );
     let tight = answer(json!({ "none": "tight", "at_mm": 80.0 }));
     assert_eq!(tight.field.as_deref(), Some("detail_mm"));
     assert!(
@@ -417,6 +437,10 @@ fn a_model_that_gives_no_outline_says_where_and_what_helps() {
             .contains("a wall of 1.6 mm; give a detail_mm above 4.8 mm"),
         "{}",
         tight.message
+    );
+    assert_eq!(
+        json!(tight.why),
+        json!({ "kind": "too_tight", "along": "X", "at": "80", "wall": "1.6", "detail": "4.8" })
     );
 
     // An answer that is none is the worker's fault, not the user's.

@@ -97,6 +97,8 @@ from __future__ import annotations
 
 import math
 import re
+from copy import deepcopy
+from hashlib import sha256
 from typing import Any
 
 import numpy as np
@@ -154,6 +156,10 @@ MAX_POINTS = 100_000
 BESIDE = "beside"
 # Smooth sections of an imported file, for a body over it (F-704).
 SECTIONS = "sections"
+# The sections found last, by the model's triangles and what was asked: the
+# call that adds a body asks again for what its preview was drawn from, and a
+# large model takes seconds.
+_found: dict[tuple[bytes, Asked], dict[str, Any]] = {}
 # How far a face's border may lie from the lines `outline` gives for it, in
 # mm, and how far each line may turn, in radians.
 OUTLINE_MM = 0.02
@@ -399,10 +405,15 @@ def _sections(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
     asked = Asked(AXES.index(spec["axis"]), spec["from_mm"], spec["to_mm"], tuple(spec["loose"]),
                   spec["every_mm"], spec["detail_mm"], spec.get("above_mm"), spec["undercuts"],
                   spec["mirrored"], spec.get("wall_mm"))
-    try:
-        return smooth_sections(triangles, asked)
-    except NoSection as none:
-        return {"none": none.why, "at_mm": round(none.at_mm, 2)}
+    key = (sha256(triangles.tobytes()).digest(), asked)
+    if key not in _found:
+        try:
+            answer = smooth_sections(triangles, asked)
+        except NoSection as none:
+            answer = {"none": none.why, "at_mm": round(none.at_mm, 2)}
+        _found.clear()
+        _found[key] = answer
+    return deepcopy(_found[key])
 
 
 def _mounting(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:

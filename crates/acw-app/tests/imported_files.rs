@@ -659,9 +659,9 @@ fn a_hollow_body_is_laid_over_a_model_and_stays_without_it() {
     import.1["origin"] = json!("file");
     assert!(app.edit(&[new_part(), keep(&picked), import]).ok);
 
-    let over = json!({ "part": "mount", "id": "skin", "over": "model", "along": "X",
-        "intent": "The outside of the cover", "flat_at_mm": 1, "wall_mm": 1.6 });
-    let done = app.edit(&[("add_body_over", over)]);
+    let based_on = app.revision();
+    let done = app.wb.edit_all(&by_hand("body"), "Add", based_on, AT);
+    let done = done.unwrap();
     assert!(done.ok, "{:?}", done.error);
     assert!(done.warnings.is_empty(), "{:?}", done.warnings);
     let mm = |key: &str| done.measure[key].as_f64().unwrap();

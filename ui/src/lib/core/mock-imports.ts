@@ -9,6 +9,8 @@ export interface Brought {
   one_to: number;
   files: Record<string, Omit<ReferenceFile, 'file' | 'missing' | 'parts'>>;
   blueprints: Record<string, Blueprint>;
+  /** The lofts drawn over a file: each keeps it when the import goes (F-709). */
+  over?: { part: string; loft: string; file: string }[];
 }
 
 export const NOTHING_BROUGHT: Brought = { one_to: 1, files: {}, blueprints: {} };
@@ -96,11 +98,17 @@ export function mockLay({ id, blueprint }: Record<string, unknown>, brought: Bro
 
 /** `brought` without the files that neither an import of `parts` nor a blueprint uses any more, as each tool leaves it. */
 export function withoutUnused(brought: Brought, parts: PartView[]): Brought {
-  const used = new Set([...Object.values(brought.blueprints).map((b) => b.file), ...parts.flatMap(importsOf).map((f) => String(f.inputs.file))]);
+  const used = new Set([...Object.values(brought.blueprints).map((b) => b.file), ...parts.flatMap((part) => filesOf(part, brought))]);
   return { ...brought, files: Object.fromEntries(Object.entries(brought.files).filter(([file]) => used.has(file))) };
 }
 
 const importsOf = (part: PartView): FeatureView[] => part.features.filter((f) => f.kind === 'import');
+
+/** The files `part` holds or has a loft drawn over. */
+const filesOf = (part: PartView, { over = [] }: Brought): string[] => [
+  ...importsOf(part).map((f) => String(f.inputs.file)),
+  ...over.filter((one) => one.part === part.id && part.features.some((f) => f.id === one.loft)).map((one) => one.file),
+];
 
 const AXES: Record<Blueprint['plane'], [Vec3, Vec3, Vec3]> = {
   XY: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
@@ -139,7 +147,7 @@ export function mockImports(brought: Brought, parts: PartView[], missing: Readon
         file,
         ...known,
         missing: missing.has(file),
-        parts: parts.filter((part) => importsOf(part).some((f) => f.inputs.file === file)).map((part) => part.id),
+        parts: parts.filter((part) => filesOf(part, brought).includes(file)).map((part) => part.id),
       })),
     blueprints: mockBlueprints(brought),
   };

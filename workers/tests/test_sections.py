@@ -302,6 +302,28 @@ def test_no_outline_is_an_answer(project: Path) -> None:
     assert found == {"sections": {"none": "nothing", "at_mm": -40.0}}
 
 
+def test_the_same_question_again_takes_no_second_look(
+        project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    looked: list[Asked] = []
+
+    def look(triangles: Floats, asked: Asked) -> dict[str, Any]:
+        looked.append(asked)
+        return smooth_sections(triangles, asked)
+
+    monkeypatch.setattr("acw_geometry.query.smooth_sections", look)
+    one = part(feature(keep(project, stl_of(tube()), "stl")))
+    other = part(feature(keep(project, stl_of(tube(count=90)), "stl")))
+    first = query({**one, "measure": spec()})
+    first["sections"]["points_mm"].clear()
+    again = query({**one, "measure": spec()})
+    assert len(looked) == 1
+    assert again["sections"]["points_mm"]
+
+    query({**one, "measure": spec(detail_mm=7.0)})
+    query({**other, "measure": spec(detail_mm=7.0)})
+    assert len(looked) == 3
+
+
 @pytest.mark.parametrize("more", [
     {"axis": "w"}, {"from_mm": 95.0}, {"every_mm": 0.0}, {"detail_mm": math.nan},
     {"loose": [True]}, {"mirrored": 1}, {"above_mm": "5"}, {"wall_mm": 0.0},

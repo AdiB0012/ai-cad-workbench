@@ -15,7 +15,7 @@
 //!   over (Appendix B, 4.3, `drawn_over`), so the warning on an export and the
 //!   entry in `references.lock` stay after the import is deleted (F-709).
 
-use acw_core::{ChangeSet, Dimension, ProjectState};
+use acw_core::{ChangeSet, Dimension, ProjectState, Why};
 use serde_json::{Map, Value, json};
 
 use crate::add::{MAIN, added};
@@ -68,6 +68,20 @@ struct Sections {
 
 fn invalid(field: &str, message: impl Into<String>) -> ToolError {
     ToolError::invalid(field, message)
+}
+
+/// [`invalid`], with the reason as the window words it (NF-19).
+fn because(field: &str, why: Why, message: impl Into<String>) -> ToolError {
+    let mut err = invalid(field, message);
+    err.why = Some(why);
+    err
+}
+
+fn between(least: f64, most: f64) -> Why {
+    Why::OutOfRange {
+        least: hundredth(least).to_string(),
+        most: hundredth(most).to_string(),
+    }
 }
 
 fn index(axis: BaseAxis) -> usize {
@@ -137,10 +151,12 @@ fn wall(model: &ProjectState, input: &AddBodyOverInput) -> Result<Option<f64>, T
     let values = model.params().evaluate();
     let wall_mm = values
         .resolve(source.as_str().unwrap_or_default(), Dimension::LENGTH)
-        .map_err(|err| invalid("wall_mm", err.to_string()))?;
+        .map_err(|err| ToolError::invalid_value("wall_mm", &err))?;
     if wall_mm <= 0.0 {
-        return Err(invalid(
+        let value = wall_mm.to_string();
+        return Err(because(
             "wall_mm",
+            Why::NotAboveZero { value },
             format!("a wall is thicker than 0 mm, not {wall_mm} mm"),
         ));
     }
@@ -206,7 +222,7 @@ fn asked(
     // A hundredth more, since the box is given in rounded numbers.
     for (field, at) in [("from_mm", from_mm), ("to_mm", to_mm)] {
         if at < first - 0.01 || at > last + 0.01 {
-            return Err(invalid(field, reaches()));
+            return Err(because(field, between(first, last), reaches()));
         }
     }
     let length = to_mm - from_mm;
@@ -219,16 +235,18 @@ fn asked(
         } else {
             "from_mm"
         };
-        return Err(invalid(
+        return Err(because(
             field,
+            between(first, last),
             format!("the body has no length; {}", reaches()),
         ));
     }
     let count = (length / every_mm).round() as usize + 1;
     if count > MOST_SECTIONS {
         let least = (length / (MOST_SECTIONS - 1) as f64 * 10.0).ceil() / 10.0;
-        return Err(invalid(
+        return Err(because(
             "every_mm",
+            between(least, length),
             format!(
                 "a body has at most {MOST_SECTIONS} sections, and this one would have {count}: \
                  give {least} mm or more, or make it two bodies"
@@ -245,12 +263,11 @@ fn asked(
     });
     let finest = widest * FINEST_DETAIL;
     if detail_mm < finest {
-        return Err(invalid(
+        let least = (finest * 10.0).ceil() / 10.0;
+        return Err(because(
             "detail_mm",
-            format!(
-                "for a model this wide the smallest detail is {} mm",
-                (finest * 10.0).ceil() / 10.0
-            ),
+            between(least, widest),
+            format!("for a model this wide the smallest detail is {least} mm"),
         ));
     }
     Ok(Asked {
@@ -313,34 +330,53 @@ fn sections(
 
 /// Why there is no body, and what helps.
 fn none(why: &str, at_mm: Option<f64>, input: &AddBodyOverInput, asked: &Asked) -> ToolError {
-    let at = format!("at {} {} mm", letter(asked.axis), at_mm.unwrap_or_default());
+    let (along, at) = (letter(asked.axis), at_mm.unwrap_or_default());
     let detail = asked.detail_mm;
     let flat = input.flat_at_mm;
     if why == "hangs" {
         let level = flat.unwrap_or_default();
-        return invalid(
+        return because(
             "flat_at_mm",
+            Why::NoUnderside {
+                along: along.into(),
+                at: at.to_string(),
+                level: level.to_string(),
+            },
             format!(
-                "{at} the model stays above Z {level} mm, so there is no flat underside there; \
-                 give a higher flat_at_mm, or leave undercuts out to go straight down"
+                "at {along} {at} mm the model stays above Z {level} mm, so there is no flat \
+                 underside there; give a higher flat_at_mm, or leave undercuts out to go \
+                 straight down"
             ),
         );
     }
     if let ("tight", Some(wall)) = (why, asked.wall_mm) {
-        return invalid(
+        return because(
             "detail_mm",
+            Why::TooTight {
+                along: along.into(),
+                at: at.to_string(),
+                wall: wall.to_string(),
+                detail: detail.to_string(),
+            },
             format!(
-                "{at} the body bends too tightly for a wall of {wall} mm; give a detail_mm above \
-                 {detail} mm, a thinner wall or, for a body that is open below, flat_at_mm"
+                "at {along} {at} mm the body bends too tightly for a wall of {wall} mm; give a \
+                 detail_mm above {detail} mm, a thinner wall or, for a body that is open below, \
+                 flat_at_mm"
             ),
         );
     }
     let above = flat.map_or_else(String::new, |level| format!(" above Z {level} mm"));
-    invalid(
+    because(
         "over",
+        Why::NothingThere {
+            along: along.into(),
+            at: at.to_string(),
+            detail: detail.to_string(),
+        },
         format!(
-            "{at} the model has nothing{above} on its middle that is {detail} mm thick; start or \
-             end the body where it does (from_mm, to_mm), or give a smaller detail_mm"
+            "at {along} {at} mm the model has nothing{above} on its middle that is {detail} mm \
+             thick; start or end the body where it does (from_mm, to_mm), or give a smaller \
+             detail_mm"
         ),
     )
 }

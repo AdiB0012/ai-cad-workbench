@@ -1,7 +1,8 @@
 <script lang="ts">
   // The files the user brought into the project (F-700, F-704, F-709,
   // F-103), in the project panel: a STEP or STL file with the parts it
-  // stands in, an image with the blueprints laid from it. Each says where it
+  // stands in and the way to a body of one's own over it, an image with the
+  // blueprints laid from it. Each says where it
   // comes from and whether its license lets the user pass it on. A file goes
   // from the list with the last thing that uses it. Names, sources and
   // licenses are text from outside, and show as text (F-810).
@@ -13,7 +14,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { asText, keepCall, originOf, scaleIn, type Origin } from '../lib/menu/imports';
   import { partName, readable } from '../lib/names.svelte';
-  import { originText } from '../lib/references';
+  import { importsOf, originText } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -132,6 +133,11 @@
               </div>
             {/if}
             {#if known.parts.length > 0}<p class="note">{t('reference.in', { parts: known.parts.map(partName).join(', ') })}</p>{/if}
+            {#each known.parts as part (part)}
+              {#each importsOf(core, part).filter(({ inputs }) => inputs.file === known.file) as { id } (id)}
+                <ActionButton id={`reference.body.${part}.${id}`} variant="text" />
+              {/each}
+            {/each}
             {#each sheets as { id, blueprint } (id)}
               <div class="line sheet" class:hidden={view.hiddenSheets.has(id)} data-blueprint={id}>
                 <ActionButton id={`blueprint.eye.${id}`}><Icon name={view.hiddenSheets.has(id) ? 'eyeOff' : 'eye'} size={14} /></ActionButton>
