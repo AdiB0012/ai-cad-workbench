@@ -199,6 +199,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::history_read,
             commands::edit_call,
             commands::edit_preview,
+            commands::plan_try,
             commands::test_piece,
             commands::edit_calls,
             commands::edit_calls_preview,

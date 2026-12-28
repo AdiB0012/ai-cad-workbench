@@ -52,7 +52,8 @@ function itemName(part: string, item: string): string {
 /** What a finding calls one of its two things. */
 export function sideName({ place, part, item }: CollisionSide): string {
   const at = placeName(place, part);
-  return item === null || isAlone(part) ? at : t('clash.item', { item: itemName(part, item), at });
+  // A component that stands by itself is named as its part is, also in a plan, which has no part of it yet.
+  return item === null || item === part || isAlone(part) ? at : t('clash.item', { item: itemName(part, item), at });
 }
 
 /** A length in mm, to 0.01 mm (NF-21). */

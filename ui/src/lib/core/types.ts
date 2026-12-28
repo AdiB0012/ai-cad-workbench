@@ -3036,6 +3036,9 @@ export interface PlanSpace {
   to_mm: InputValue[];
 }
 
+/** What does not go together of the components of a plan, where it puts them (F-407). */
+export type PlanTried = { collisions: Collision[]; no_room: NoRoom[] };
+
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
   id: string;
@@ -3714,6 +3717,8 @@ export interface Commands {
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
+  /** Tries the components of an edited plan where it puts them, before its approval (F-407). Answers `plan_invalid` for one that breaks `submit_plan`'s rules. */
+  plan_try: { args: { edited: PlanInput }; result: PlanTried };
   /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user; as `chat_unsaved` while the conversation cannot be written, unless the user lets it go with `drop_unsaved`. */
   chat_new: { args: { drop_unsaved: boolean }; result: Applied };
   /** Shows the conversation `id` of the list again, to go on with it (D-11); refused as `chat_new` is. */

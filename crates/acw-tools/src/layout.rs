@@ -50,7 +50,8 @@ pub struct Tried {
 }
 
 impl Tried {
-    fn sentences(&self) -> Vec<String> {
+    /// Each misfit in a sentence of its own, with the numbers.
+    pub fn sentences(&self) -> Vec<String> {
         let no_room = self.no_room.iter().map(crate::spaces::sentence);
         let met = self.collisions.iter().map(crate::collisions::sentence);
         no_room.chain(met).collect()
