@@ -3,7 +3,7 @@
 import type { InputValue, PlanInput } from './core';
 
 /** `text` with `value` wherever the size `name` stands in it. */
-function inlined(text: string, name: string, value: string): string {
+export function inlined(text: string, name: string, value: string): string {
   if (text.trim() === name) return value;
   return text.replace(new RegExp(`(?<![\\w.])${name}(?![\\w.])`, 'g'), () => `(${value})`);
 }

@@ -528,6 +528,16 @@ function layOut(tool: string, args: Record<string, unknown>, model: Model): Prop
   };
 }
 
+/** `place_part` with a component of the library: it comes as a part of its own (F-404). */
+function placeBought({ component, ...args }: Record<string, unknown>, model: Model): Proposed {
+  const id = String(args.part);
+  const made = createPart({ part: id }, model);
+  if (!made.model) return refusal('place_part', made.result.error!.code, made.result.error!.message, { field: 'part' });
+  const added = addFeature('add_component', { part: id, id, component, on: { plane: 'XY' }, intent: args.intent ?? '' }, made.model);
+  if (!added.model) return added;
+  return layOut('place_part', args, { ...added.model, parts: added.model.parts.map((p) => (p.id === id ? { ...p, bought: true } : p)) });
+}
+
 /** `apply_interface`: a hole, a pin or a sketch of the part that follows the interface, and its place when it has none (F-118). */
 function applyInterface(args: Record<string, unknown>, model: Model): Proposed {
   const made = mockTakeSide(args as Record<string, InputValue>, model.layout ?? NO_LAYOUT);
@@ -636,7 +646,7 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
     case 'set_skeleton':
     case 'set_interface':
     case 'place_part':
-      return layOut(tool, args, model);
+      return typeof args.component === 'string' ? placeBought(args, model) : layOut(tool, args, model);
     case 'apply_interface':
       return applyInterface(args, model);
     case 'set_clearance':

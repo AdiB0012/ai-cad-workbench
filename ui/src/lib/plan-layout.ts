@@ -5,6 +5,7 @@
 import { quantity, shown } from './assembly';
 import { clashDetail, clashLabel, clashStatus, roomDetail, roomLabel, roomStatus } from './collisions';
 import type { InputValue, PlanInput, PlanTried } from './core';
+import { inlined } from './plan-size';
 
 /** Where a component of the plan stands, as typed: `space` is empty for none. */
 export interface PlacedDraft {
@@ -61,6 +62,15 @@ export function withLayout(plan: PlanInput, draft: LayoutDraft): PlanInput {
     return { name, from_mm: from.map(quantity), to_mm: to.map(quantity) };
   });
   return { ...plan, ...(components.length > 0 ? { components } : {}), ...(spaces.length > 0 ? { spaces } : {}) };
+}
+
+/** What was typed, with `value` wherever the size `name` stands in it: the card's size was taken out. */
+export function layoutWithout({ components, spaces }: LayoutDraft, name: string, value: string): LayoutDraft {
+  const all = (texts: string[]) => texts.map((text) => inlined(text, name, value));
+  return {
+    components: components.map(({ space, at, turn }) => ({ space, at: all(at), turn: all(turn) })),
+    spaces: spaces.map(({ from, to }) => ({ from: all(from), to: all(to) })),
+  };
 }
 
 /** Whether every field holds something: an empty one is still being typed. */

@@ -2470,6 +2470,9 @@ export interface ComponentZone {
   zone: ZoneKind;
   side: 'mount' | 'away' | 'around' | 'east' | 'west' | 'north' | 'south';
   reach_mm: number;
+  /** Beside the body: where it begins and ends, from the mounting face. The body's whole height without them. */
+  from_mm?: number;
+  to_mm?: number;
 }
 
 /** A component's spec without its id and sources: what the user can set (F-402). Every length is in millimetres and counts from the mounting face. */

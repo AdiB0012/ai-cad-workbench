@@ -250,6 +250,14 @@
     if (!focused()) focusOn('[data-action="components.edit"]');
   }
 
+  /** Closes the library and opens the form that puts the shown component in its place, by itself (F-404). */
+  function buildAround(): void {
+    if (!shown) return;
+    const { id } = shown;
+    view.closeDialog();
+    view.openLayout({ kind: 'place', place: null, part: null, face: null, component: id });
+  }
+
   /** Closes the library and opens the tool bar's form with the shown component in it (F-404). */
   function use(): void {
     if (!shown) return;
@@ -278,6 +286,13 @@
         enabled: () => shown?.spec != null && actions.isEnabled('design.component'),
         why: () => actions.get('design.component').why?.() ?? null,
         run: use,
+      }),
+      add('components.buildAround', () => 'components.buildAround', {
+        title: () => 'components.buildAroundTitle',
+        params: named,
+        enabled: () => shown?.spec != null && actions.isEnabled('layout.addPlace'),
+        why: () => actions.get('layout.addPlace').why?.() ?? null,
+        run: buildAround,
       }),
       add('components.edit', () => 'components.edit', {
         title: () => 'components.editTitle',
@@ -471,7 +486,8 @@
                   {#if shown.origin === 'added'}<ActionButton id="components.delete" variant="text" />{/if}
                   <ActionButton id="components.copy" variant="text" />
                   <ActionButton id="components.edit" variant="text" tone="secondary" />
-                  <ActionButton id="components.use" variant="text" tone="primary" />
+                  <ActionButton id="components.use" variant="text" tone="secondary" />
+                  <ActionButton id="components.buildAround" variant="text" tone="primary" />
                 </div>
               {/if}
             </div>

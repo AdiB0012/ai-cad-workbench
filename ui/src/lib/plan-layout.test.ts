@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PlanInput, PlanTried } from './core';
 import { setLocale } from './i18n/index.svelte';
-import { isTyped, layoutDraft, misfits, withLayout } from './plan-layout';
+import { isTyped, layoutDraft, layoutWithout, misfits, withLayout } from './plan-layout';
+import { withoutSize } from './plan-size';
 
 afterEach(() => setLocale('en'));
 
@@ -60,12 +61,19 @@ describe('the places on a plan card (F-204, F-407)', () => {
       collisions: [
         { kind: 'overlap', a: side('motor'), b: side('battery'), volume_mm3: 1200, size_mm: [10, 12, 10], deep_mm: 9.5, at_mm: [0, 0, 0], remedy: null, shape: null },
       ],
-      no_room: [{ place: 'battery', part: 'battery', space: 'bay', zone: null, out_mm: [[9.5, 9.5], [0, 0], [0, 0]], too_long: [{ axis: 0, needs_mm: 139, has_mm: 120 }], move_mm: null, fits_turned: false }],
+      no_room: [{ place: 'battery', part: 'battery', space: 'bay', zone: null, sticks_out: true, out_mm: [[9.5, 9.5], [0, 0], [0, 0]], too_long: [{ axis: 0, needs_mm: 139, has_mm: 120 }], move_mm: null, fits_turned: false }],
     };
     expect(misfits(tried).map(({ status, label, detail }) => [status, label, detail])).toEqual([
       ['fail', '19.00 mm too long', 'Battery needs 139.00 mm along X, and bay has 120.00 mm.'],
       ['fail', expect.stringContaining('1,200 mm³'), expect.stringContaining('Motor and Battery')],
     ]);
     expect(misfits({ collisions: [], no_room: [] })).toEqual([]);
+  });
+
+  it('keep the number of a size that the user takes out', () => {
+    const plan = { ...PLAN, parameters: [{ name: 'bay_l', value: '150 mm' }], spaces: [{ name: 'bay', from_mm: [0, 0, 0], to_mm: [{ expr: 'bay_l / 2' }, 25, 30] }] };
+    const draft = layoutWithout(layoutDraft(plan), 'bay_l', '150 mm');
+    expect(draft.spaces[0]!.to).toEqual(['(150 mm) / 2', '25', '30']);
+    expect(withLayout(withoutSize(plan, 'bay_l'), draft).spaces).toEqual([{ name: 'bay', from_mm: [0, 0, 0], to_mm: [{ expr: '(150 mm) / 2' }, 25, 30] }]);
   });
 });

@@ -36,7 +36,7 @@
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import { featureName, fullName, partName } from '../lib/names.svelte';
-  import { layoutDraft, withLayout, type LayoutDraft } from '../lib/plan-layout';
+  import { layoutDraft, layoutWithout, withLayout, type LayoutDraft } from '../lib/plan-layout';
   import { answers } from '../lib/programs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
@@ -187,7 +187,11 @@
           label: () => 'chat.removeSize',
           title: () => 'chat.removeSizeTitle',
           params: () => ({ name: p.name }),
-          run: () => (draft = draft && withoutSize($state.snapshot(draft) as PlanInput, p.name)),
+          run: () => {
+            if (!draft) return;
+            layout = layoutWithout($state.snapshot(layout), p.name, p.value);
+            draft = withoutSize($state.snapshot(draft) as PlanInput, p.name);
+          },
         }),
       ),
       ...Array.from({ length: steps }, (_, i) =>

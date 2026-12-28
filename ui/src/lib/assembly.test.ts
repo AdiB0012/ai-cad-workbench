@@ -3,6 +3,7 @@ import {
   elementCall,
   elementFields,
   elementKind,
+  freeName,
   freePlace,
   layoutParameters,
   movedParts,
@@ -136,6 +137,17 @@ describe('the place form (F-111)', () => {
     expect(placeCall(fields)).toEqual({ part: 'nose', anchor: { face: 'body.end' }, on: { skeleton: 'floor' } });
     // Turned round means something for a face or an axis alone.
     expect(placeCall({ ...fields, held: 'origin', flip: true })).toEqual({ part: 'nose', on: { skeleton: 'floor' } });
+  });
+
+  it('puts a component of the library there as a part of its own, called like its place (F-404)', () => {
+    const fields = { ...placeFields(null, '', 'motor', null, 'rear'), component: 'user-motor' };
+    expect(placeCall({ ...fields, turn: ['0', '90', '0'] })).toEqual({ part: 'motor', component: 'user-motor', on: { skeleton: 'rear' }, turn_deg: [0, 90, 0] });
+    expect(placeCall({ ...fields, place: '' })).toBeNull();
+    expect(placeCall({ ...fields, component: '' })).toBeNull();
+    const parts = [{ id: 'motor' }, { id: 'esc' }] as PartView[];
+    expect(freeName('motor_brushless', parts, [place('motor_2', 'motor')])).toBe('motor_3');
+    expect(freeName('battery', parts, [])).toBe('battery');
+    expect(freeName('other', parts, [])).toBe('component');
   });
 
   it('waits for a face, an element and every value', () => {
