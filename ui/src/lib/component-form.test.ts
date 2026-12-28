@@ -141,6 +141,8 @@ describe('the form of a component', () => {
     expect(groups('hsp-02024-differential')).toContain('bearings');
     const form = formOf(spec(SHOCK));
     expect(fieldsOf(form, 'rod').map(({ key }) => key)).toEqual(['diameter_mm', 'housing_mm']);
+    // Its eyes say how high it lies.
+    expect(fieldsOf(form, 'envelope').map(({ key }) => key)).not.toContain('sinks_mm');
     form.category = 'motor_brushless';
     expect(groupsOf(form)).toEqual(expect.arrayContaining(['span', 'eyes', 'rod', 'mount']));
     expect(fieldsOf(form, 'rod').map(({ key }) => key)).toContain('housing_mm');
