@@ -289,6 +289,14 @@ fn a_part_of_a_suspension_says_how_it_is_joined() {
     assert_eq!(shock["category"], "shock");
     assert_eq!(shock["holes"], "2 x M3, plain, 3 mm wide");
     assert!(shock["ends"].as_str().unwrap().starts_with("75 to 110 mm"));
+    // An eye nobody knows has no name a hole could be put at.
+    let bilstein = one("rc4wd-bilstein-sz-100");
+    let ends = bilstein["ends"].as_str().unwrap();
+    assert!(
+        ends.contains("from one eye, at its origin, to the other on its +X; nobody knows its eyes"),
+        "{ends}"
+    );
+    assert!(!ends.contains("m1") && !ends.contains("m2"), "{ends}");
     let joint = one("bambu-lab-m3-rod-end");
     assert_eq!(joint["category"], "ball_joint");
     assert!(
@@ -298,7 +306,7 @@ fn a_part_of_a_suspension_says_how_it_is_joined() {
             .contains("with an M3 thread"),
         "{joint}"
     );
-    let shaft = one("hpi-dogbone-8x150");
+    let shaft = one("rc4me-dogbone-8x150");
     assert_eq!(shaft["category"], "drive_shaft");
     let ends = shaft["ends"].as_str().unwrap();
     assert!(ends.contains("150 mm between the middles"), "{ends}");

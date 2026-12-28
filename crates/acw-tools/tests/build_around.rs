@@ -16,8 +16,8 @@ use acw_tools::mass::Missing;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Check, Depth, Status};
 use acw_tools::{
-    Actor, CommandPath, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Registry, Request,
-    Sinks, ToolError,
+    Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase,
+    Registry, Request, Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -33,12 +33,14 @@ type Shared<T> = Arc<Mutex<T>>;
 /// lies on its plane, a hole its walls. It lists the parts it rebuilds and
 /// what it is asked, and answers `mounting` with what it was told. What two
 /// parts share is `shared`, and without it the worker cannot compare them.
+/// `far` has where the far eye of each shock it built stood.
 #[derive(Clone, Default)]
 struct Kernel {
     rebuilt: Shared<Vec<String>>,
     asked: Shared<Vec<Value>>,
     mounting: Shared<Value>,
     shared: Shared<Option<Value>>,
+    far: Shared<Vec<f64>>,
 }
 
 impl Geometry for Kernel {
@@ -58,6 +60,12 @@ impl Geometry for Kernel {
                     vec![format!("{id}.start"), format!("{id}.end")]
                 }
                 "component" => {
+                    if let Some(holes) = feature["solid"]["holes"].as_array()
+                        && let Some(far) = holes.iter().find(|hole| hole["id"] == "m2")
+                    {
+                        let far = far["at_mm"][0].as_f64().unwrap();
+                        self.far.lock().unwrap().push(far);
+                    }
                     bought[id] = json!({ "names": {}, "bbox_mm": {
                         "min": [-18.0, -18.0, 0.0], "max": [18.0, 18.0, 50.0],
                         "size": [36.0, 36.0, 50.0] } });
@@ -173,6 +181,34 @@ impl Bench {
         let envelope = self.hand(tool, input);
         assert!(!envelope.ok, "{tool} went through");
         envelope.error.unwrap()
+    }
+
+    /// Opens a build of the assistant.
+    fn begin(&mut self) {
+        let revision = self.path.transactions().revision();
+        let agent = Context::agent(Phase::Act);
+        let log = &mut MemoryLog::default();
+        self.path.begin(&agent, revision, AT, log).unwrap();
+    }
+
+    /// A call of the assistant in the build that is open.
+    fn builds(&mut self, tool: &str, input: &Value) {
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at: AT,
+        };
+        let agent = Context::agent(Phase::Act);
+        let envelope = self.path.call(&agent, request, &mut MemoryLog::default());
+        assert!(envelope.ok, "{tool}: {:?}", envelope.error);
+    }
+
+    /// Takes the open build out again.
+    fn reject(&mut self) {
+        let agent = Context::agent(Phase::Act);
+        let log = &mut MemoryLog::default();
+        self.path.reject(&agent, AT, log).unwrap();
     }
 
     fn state(&self) -> &ProjectState {
@@ -1009,9 +1045,65 @@ fn a_plan_says_how_long_its_shock_stands() {
         said(&mut bench),
         (
             Status::Failed,
-            "it is 110 mm long between its eyes, and the plan says 90 mm".into()
+            "it is 110 mm long between its eyes, and the plan has it 90 mm long".into()
         )
     );
     bench.done("place_part", shock(json!({ "length_mm": 90 })));
     assert_eq!(said(&mut bench), (Status::Passed, String::new()));
+}
+
+/// F-407: a plan that gives no length means the one the shock has already,
+/// both where it is tried and where Verify compares the build with it.
+#[test]
+fn a_plan_without_a_length_keeps_the_one_there_is() {
+    let mut bench = Bench::new();
+    bench.done(
+        "set_skeleton",
+        json!({ "name": "rear", "point_mm": [0, 0, 5] }),
+    );
+    let of = |long: Option<u8>| {
+        let mut shock = json!({ "part": "shock", "component": SHOCK, "at_mm": [0, 0, 5] });
+        if let Some(long) = long {
+            shock["length_mm"] = json!(long);
+        }
+        plan(json!({ "spaces": [], "components": [shock] }))
+    };
+    let parsed: SubmitPlanInput = serde_json::from_value(of(None)).unwrap();
+    let said = |bench: &mut Bench| {
+        let mut checks = bench.path.verify(&parsed, Depth::Full, None).checks;
+        checks.retain(|check| check.id == "layout.shock");
+        let check = checks.remove(0);
+        (check.status, check.detail.unwrap_or_default())
+    };
+    let failed = |made: u8, meant: u8| {
+        let why =
+            format!("it is {made} mm long between its eyes, and the plan has it {meant} mm long");
+        (Status::Failed, why)
+    };
+    let passed = (Status::Passed, String::new());
+
+    // New in the build, it stands as long as it goes.
+    bench.begin();
+    bench.builds("place_part", &shock(json!({ "length_mm": 90 })));
+    assert_eq!(said(&mut bench), failed(90, 110));
+    bench.reject();
+
+    // It has 90 mm already, so it is tried at that and stays at it.
+    bench.done("place_part", shock(json!({ "length_mm": 90 })));
+    *bench.kernel.shared.lock().unwrap() = Some(json!([]));
+    bench.kernel.far.lock().unwrap().clear();
+    bench.done("submit_plan", of(None));
+    let far = |bench: &Bench| bench.kernel.far.lock().unwrap().clone();
+    assert!(far(&bench).iter().all(|x| *x == 90.0), "{:?}", far(&bench));
+    bench.done("submit_plan", of(Some(105)));
+    assert!(far(&bench).contains(&105.0), "{:?}", far(&bench));
+    bench.begin();
+    assert_eq!(said(&mut bench), passed);
+    bench.builds("place_part", &shock(json!({ "length_mm": 80 })));
+    assert_eq!(said(&mut bench), failed(80, 90));
+    bench.reject();
+
+    // Without a build nobody knows what the plan started from.
+    bench.done("place_part", shock(json!({ "length_mm": 80 })));
+    assert_eq!(said(&mut bench), passed);
 }

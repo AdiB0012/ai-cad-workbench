@@ -601,7 +601,7 @@ pub struct Price {
 }
 
 /// The built-in components, by id, with the text of their files.
-const BUILTIN: [(&str, &str); 15] = [
+const BUILTIN: [(&str, &str); 14] = [
     (
         "hobbywing-quicrun-3652sl-g2",
         include_str!("../data/components/hobbywing-quicrun-3652sl-g2.toml"),
@@ -655,12 +655,8 @@ const BUILTIN: [(&str, &str); 15] = [
         include_str!("../data/components/hsp-02024-differential.toml"),
     ),
     (
-        "hpi-dogbone-6x70",
-        include_str!("../data/components/hpi-dogbone-6x70.toml"),
-    ),
-    (
-        "hpi-dogbone-8x150",
-        include_str!("../data/components/hpi-dogbone-8x150.toml"),
+        "rc4me-dogbone-8x150",
+        include_str!("../data/components/rc4me-dogbone-8x150.toml"),
     ),
 ];
 

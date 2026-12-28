@@ -106,7 +106,8 @@ const box = (role: Role, [x0, x1]: readonly [number, number], [y0, y1]: readonly
 const RIM_GAP = 0.5;
 
 /** Whether it lies on its mounting face, held by its eyes. One whose eyes nobody knows lies there too, without them. */
-export const lies = ({ eyes, unknown }: Pick<Drawn, 'eyes' | 'unknown'>): boolean => eyes !== undefined || unknown?.includes('eyes') === true;
+export const lies = ({ span, eyes, unknown }: Pick<Drawn, 'span' | 'eyes' | 'unknown'>): boolean =>
+  span !== undefined && (eyes !== undefined || unknown?.includes('eyes') === true);
 
 /**
  * A component held by its eyes, lying along X from the middle of the first
@@ -137,8 +138,10 @@ function lying(spec: Drawn, above: boolean): Projection | null {
     if (housing < wide) shapes.push(box('spring', ends, across(wide)));
   }
   for (const x of two ? [0, span.longest_mm] : [0]) {
-    if (!eyes) break;
-    if (above) shapes.push({ kind: 'circle', role: 'flange', x, y: 0, r: past }, { kind: 'circle', role: 'hole', x, y: 0, r: eyes.hole_mm / 2 });
+    if (!eyes) {
+      // As wide as the body, so what clears it clears the real one.
+      if (past > 0) shapes.push(box('flange', [x - past, x + past], across(wide)));
+    } else if (above) shapes.push({ kind: 'circle', role: 'flange', x, y: 0, r: past }, { kind: 'circle', role: 'hole', x, y: 0, r: eyes.hole_mm / 2 });
     else shapes.push(box('flange', [x - past, x + past], [0, eyes.width_mm]));
   }
   const widest = Math.max(rodWide, span.shortest_mm === undefined ? 0 : wide);

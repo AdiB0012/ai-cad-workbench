@@ -129,9 +129,10 @@ struct Lying {
 
 impl Component {
     /// Whether it lies on its mounting face, held by its eyes. One whose eyes
-    /// nobody knows lies there too.
+    /// nobody knows lies there too. One whose length nobody knows is no more
+    /// than its body, and stands as any other does.
     pub fn lies(&self) -> bool {
-        self.eyes.is_some() || self.unknown.contains(&Feature::Eyes)
+        self.span.is_some() && (self.eyes.is_some() || self.unknown.contains(&Feature::Eyes))
     }
 
     fn lying(&self) -> Option<Lying> {
@@ -245,9 +246,22 @@ impl Component {
         if let Some(rod) = &self.rod {
             self.check_rod(rod)?;
         }
-        if !self.lies() {
-            return Ok(());
+        if self.eyes.is_some() && self.span.is_none() {
+            return Err(
+                "a component with eyes needs span.longest_mm, how far they are apart".into(),
+            );
         }
+        let Some(lying) = self.lying() else {
+            // Drawn as a drive shaft, a shock would lose its housing.
+            return match (self.category, &self.span) {
+                (Category::Shock | Category::BallJoint, Some(_)) => Err(
+                    "a component of this kind is held by its eyes: give their sizes, or say in \
+                     unknown that nobody knows the eyes"
+                        .into(),
+                ),
+                _ => Ok(()),
+            };
+        };
         let others = [
             ("ears", self.flange.is_some()),
             ("boss", self.boss.is_some()),
@@ -267,11 +281,13 @@ impl Component {
                 "envelope.sinks_mm does not go with eyes: these say how high the body lies".into(),
             );
         }
-        let Some(lying) = self.lying() else {
-            return Err(
-                "a component with eyes needs span.longest_mm, how far they are apart".into(),
-            );
-        };
+        let [shortest, _] = lying.span.range_mm();
+        let ends = if lying.two { 2.0 } else { 1.0 };
+        if shortest <= ends * (lying.past_mm + RIM_GAP_MM) + RIM_GAP_MM + SAME_MM {
+            return Err(format!(
+                "{shortest} mm between the ends leave no room for what is between them"
+            ));
+        }
         let Some(eyes) = &self.eyes else {
             return Ok(());
         };
@@ -289,13 +305,6 @@ impl Component {
                 "eyes.hole_mm {} leaves nothing of an eye that reaches {} mm past its middle: \
                  envelope.length_mm goes over everything, span.longest_mm from middle to middle",
                 eyes.hole_mm, lying.past_mm
-            ));
-        }
-        let [shortest, _] = lying.span.range_mm();
-        let ends = if lying.two { 2.0 } else { 1.0 };
-        if shortest <= ends * (lying.past_mm + RIM_GAP_MM) + RIM_GAP_MM + SAME_MM {
-            return Err(format!(
-                "{shortest} mm between the ends leave no room for what is between them"
             ));
         }
         Ok(())
@@ -474,8 +483,29 @@ impl Component {
             let way = if i == 0 { 1.0 } else { -1.0 };
             let edge = if i == 0 { &mut low } else { &mut high };
             let Some(eye) = &self.eyes else {
-                // Nobody knows the eye, only that something is there.
-                *edge = at - way * lying.past_mm;
+                // Nobody knows the eye, so it takes all the body is wide:
+                // what clears that clears the real one.
+                let wide = across(&self.envelope)[0];
+                if d_mm >= wide || lying.past_mm <= SAME_MM {
+                    *edge = at - way * lying.past_mm;
+                    continue;
+                }
+                let mut faces = [
+                    Some(format!(".face[{id}_end]")),
+                    Some(format!(".face[{id}_end_in]")),
+                ];
+                if i == 1 {
+                    faces.reverse();
+                }
+                let [low, high] = faces;
+                piece.bars.push(Bar {
+                    side: Some(format!(".side[{id}_end]")),
+                    low,
+                    high,
+                    ..Bar::along_x(axis, wide, at - lying.past_mm, at + lying.past_mm)
+                });
+                // The bar ends inside it.
+                ends[i] = None;
                 continue;
             };
             piece.bars.push(Bar {

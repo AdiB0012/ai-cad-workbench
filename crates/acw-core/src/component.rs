@@ -69,7 +69,7 @@ const SIDES: [&str; 4] = ["east", "north", "west", "south"];
 /// - a component with two ends says itself what the faces of its bars are,
 ///   such as `.side[housing]`, `.side[spring]` and `.side[rod]` of a shock,
 ///   whose eyes have `.side[m1]`, `.face[m1]` on the mounting face and
-///   `.face[m1_far]`.
+///   `.face[m1_far]`, or `.side[m1_end]` where nobody knows the eye.
 pub fn faces(solid: &Solid) -> Vec<String> {
     match solid {
         Solid::Standing(standing) => standing_faces(standing),

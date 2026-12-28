@@ -696,8 +696,9 @@ fn a_shock_is_drawn_at_the_length_it_is_set_to() {
     assert!(bars(&bare).contains(&"housing: x 16.0 5.5..64.0".to_string()));
 }
 
-/// F-402: what nobody knows is not drawn, and what is known is as wide as it
-/// may be. A shock without known eyes rests on its body.
+/// F-402: where nobody knows a size, the solid is as wide as the body, so
+/// what clears it clears the real one. A shock without known eyes rests on
+/// its body, and both of its ends are as wide.
 #[test]
 fn a_shock_of_unknown_sizes_is_as_wide_as_its_body() {
     let text = SHOCK.replacen(
@@ -714,11 +715,32 @@ fn a_shock_of_unknown_sizes_is_as_wide_as_its_body() {
     assert_eq!(
         bars(&shock),
         [
-            "housing: x 12.0 -5.0..64.0",
+            "housing: x 16.0 -5.0..5.0",
+            "housing: x 12.0 0.0..64.0",
             "spring: x 16.0 5.5..94.5",
-            "rod: x 4.0 64.0..105.0"
+            "rod: x 16.0 95.0..105.0",
+            "rod: x 4.0 64.0..100.0"
         ]
     );
+    let names: Vec<serde_json::Value> = solid(&shock)["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|piece| {
+            let end = &piece["bars"][0];
+            json!([end["low"], end["side"], end["high"]])
+        })
+        .collect();
+    assert_eq!(
+        [&names[0], &names[2]],
+        [
+            &json!([".face[m1_end]", ".side[m1_end]", ".face[m1_end_in]"]),
+            &json!([".face[m2_end_in]", ".side[m2_end]", ".face[m2_end]"])
+        ]
+    );
+    // A housing as wide as the body reaches to the end itself.
+    let plain = spec(&without.replacen("housing_mm = 12.0\n", "", 1));
+    assert_eq!(bars(&plain)[0], "housing: x 16.0 -5.0..64.0");
     let rod = SHOCK.find("[rod]").unwrap();
     let shock = spec(&SHOCK[..rod].replacen(
         "category = \"shock\"",
@@ -734,6 +756,23 @@ fn a_shock_of_unknown_sizes_is_as_wide_as_its_body() {
         bars.contains(&"rod: x 16.0 64.0..94.5".to_string()),
         "{bars:?}"
     );
+}
+
+/// F-402: nobody knows how far apart the eyes of a shock are, nor their
+/// sizes: it is its body, which stands on its mounting face.
+#[test]
+fn a_shock_of_unknown_length_is_its_body() {
+    let mut text = SHOCK[..SHOCK.find("[span]").unwrap()].to_string();
+    text = text.replacen(
+        "category = \"shock\"",
+        "category = \"shock\"\nunknown = [\"eyes\", \"span\", \"rod\"]",
+        1,
+    );
+    let shock = spec(&text);
+    assert!(!shock.lies());
+    assert_eq!(shock.lengths_mm(), None);
+    assert_eq!(shock.extent_mm(), [[-8.0, 8.0], [-8.0, 8.0], [0.0, 110.0]]);
+    assert_eq!(solid(&shock)["body"]["d_mm"], json!(16.0));
 }
 
 /// A ball joint has one eye, and its shank ends where the length says.
@@ -805,6 +844,8 @@ fn a_differential_has_two_outputs() {
 
 #[test]
 fn an_end_a_wheel_or_a_bearing_that_makes_no_sense_is_refused() {
+    let eyes =
+        |text: &'static str| &text[text.find("[eyes]").unwrap()..text.find("[rod]").unwrap()];
     for (text, from, to, why) in [
         (
             SHOCK,
@@ -831,6 +872,8 @@ fn an_end_a_wheel_or_a_bearing_that_makes_no_sense_is_refused() {
             "leave no room",
         ),
         (SHOCK, "shortest_mm = 70.0\n", "", "needs span.shortest_mm"),
+        (SHOCK, eyes(SHOCK), "", "give their sizes, or say"),
+        (BALL_JOINT, eyes(BALL_JOINT), "", "give their sizes, or say"),
         (
             SHOCK,
             "[span]\nlongest_mm = 100.0\nshortest_mm = 70.0\nmeasured = true\n",
@@ -963,8 +1006,10 @@ fn the_built_in_suspension_parts_are_the_published_ones() {
         assert_eq!(wheel.hex.unwrap().across_mm, 17.0);
         assert_eq!(wheel.unknown, BTreeSet::from([Feature::Bore, Feature::Rim]));
     }
-    assert_eq!(part("hpi-dogbone-8x150").lengths_mm(), Some([150.0, 150.0]));
-    assert_eq!(part("hpi-dogbone-6x70").lengths_mm(), Some([70.0, 70.0]));
+    assert_eq!(
+        part("rc4me-dogbone-8x150").lengths_mm(),
+        Some([150.0, 150.0])
+    );
     let differential = part("hsp-02024-differential");
     assert_eq!(
         differential.unknown,

@@ -55,8 +55,9 @@ const ONLY_FOR: Partial<Record<GroupId, readonly ComponentCategory[]>> = {
 const NOT_WITH_EYES: readonly GroupId[] = ['flange', 'boss', 'shaft', 'bore', 'rim', 'hex', 'mount'];
 const WITH_EYES: readonly string[] = ['shock', 'ball_joint'];
 
-/** Whether the component lies on its mounting face, held by its eyes. */
-export const liesDown = (form: ComponentForm): boolean => form.presence.eyes !== 'none';
+/** Whether the component lies on its mounting face, held by its eyes. Without a known length, unknown eyes say nothing. */
+export const liesDown = ({ presence }: ComponentForm): boolean =>
+  presence.eyes === 'known' || (presence.eyes === 'unknown' && presence.span === 'known');
 
 /** The groups the form shows: those that fit its category, and any that has a value all the same. */
 export function groupsOf(form: ComponentForm): GroupId[] {

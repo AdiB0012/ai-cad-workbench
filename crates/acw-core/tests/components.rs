@@ -431,12 +431,12 @@ fn a_length_a_component_cannot_have_is_refused_at_its_feature() {
             "has no length to set",
         ),
         (
-            shock(json!({ "component": "hpi-dogbone-8x150", "length": "140 mm" })),
+            shock(json!({ "component": "rc4me-dogbone-8x150", "length": "140 mm" })),
             "damper",
             "always 150 mm long",
         ),
     ] {
-        let specs = [spec(SHOCK), spec(MOTOR), spec("hpi-dogbone-8x150")];
+        let specs = [spec(SHOCK), spec(MOTOR), spec("rc4me-dogbone-8x150")];
         let (at, field, reason) = refused(&state(&specs, vec![feature]));
         assert_eq!((at.as_str(), field.as_str()), (id, "length"));
         assert!(reason.contains(why), "{reason}");
@@ -469,11 +469,7 @@ fn what_turns_has_its_hole_on_its_axis() {
         json!({ "id": "bore", "kind": "plain", "size": null, "diameter": "9 mm",
                              "at": { "component": "damper", "item": "shaft" } }),
     );
-    for of in [
-        "arrma-dboots-hoons-42-100",
-        "hpi-dogbone-8x150",
-        "hpi-dogbone-6x70",
-    ] {
+    for of in ["arrma-dboots-hoons-42-100", "rc4me-dogbone-8x150"] {
         let features = vec![shock(json!({ "component": of })), bore.clone()];
         let points = feature(&state(&[spec(of)], features), "bore")["points"].clone();
         assert_eq!(
@@ -482,7 +478,7 @@ fn what_turns_has_its_hole_on_its_axis() {
             "{of}"
         );
     }
-    let of = "hpi-dogbone-8x150";
+    let of = "rc4me-dogbone-8x150";
     let tight = patched(bore, json!({ "diameter": "5 mm" }));
     let features = vec![shock(json!({ "component": of })), tight];
     assert!(
