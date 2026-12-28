@@ -36,10 +36,13 @@
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import { featureName, fullName, partName } from '../lib/names.svelte';
+  import { layoutDraft, layoutWithout, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
   import { answers } from '../lib/programs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
+  import PlanLayout from './PlanLayout.svelte';
+  import PlanTrial from './PlanTrial.svelte';
   import PreviewList from './PreviewList.svelte';
 
   let { plan, onstart }: { plan: ChatPlan; onstart?: () => void } = $props();
@@ -58,6 +61,10 @@
   let editing = $state(false);
   /** The user's version of the plan while they edit it. */
   let draft = $state<PlanInput | null>(null);
+  /** Where that version puts the components, and the rooms for them, as typed (F-404, F-407). */
+  let layout = $state<LayoutDraft>({ components: [], spaces: [] });
+  /** What the core found to speak against those places. */
+  let standing = $state<Standing>('sound');
   let busy = $state(false);
 
   const shown = $derived<PlanInput>(editing && draft ? draft : (plan.approved ?? plan.proposed));
@@ -74,6 +81,9 @@
       draft = null;
     }
   });
+
+  /** Why an edit cannot be approved, by what speaks against its places. */
+  const WHY_NOT = { sound: null, empty: 'plan.whyEmpty', refused: 'plan.whyRefused', misfit: 'plan.whyNotTogether' } as const;
 
   /** The plan as the user edited it, with blank limits left out. */
   function cleaned(input: PlanInput): PlanInput {
@@ -107,7 +117,7 @@
   async function approve(): Promise<void> {
     busy = true;
     try {
-      const version = editing && draft ? cleaned(draft) : null;
+      const version = editing && draft ? cleaned(withLayout(draft, layout)) : null;
       if (await core.approvePlan(plan.reply, version)) {
         editing = false;
         draft = null;
@@ -131,7 +141,8 @@
           chat.turn === null &&
           answers(chat) &&
           core.previewed === null &&
-          (!editing || (draft !== null && keepsRules(draft))),
+          (!editing || (draft !== null && keepsRules(draft) && standing === 'sound')),
+        why: () => (editing ? WHY_NOT[standing] : null),
         run: () => void approve(),
       }),
       actions.register({
@@ -142,6 +153,8 @@
         run: () => {
           // A card that came back after its approval keeps the user's edits (F-307).
           draft = structuredClone($state.snapshot(plan.approved ?? plan.proposed));
+          layout = layoutDraft(draft);
+          standing = 'sound';
           editing = true;
         },
       }),
@@ -178,7 +191,11 @@
           label: () => 'chat.removeSize',
           title: () => 'chat.removeSizeTitle',
           params: () => ({ name: p.name }),
-          run: () => (draft = draft && withoutSize($state.snapshot(draft) as PlanInput, p.name)),
+          run: () => {
+            if (!draft) return;
+            layout = layoutWithout($state.snapshot(layout), p.name, p.value);
+            draft = withoutSize($state.snapshot(draft) as PlanInput, p.name);
+          },
         }),
       ),
       ...Array.from({ length: steps }, (_, i) =>
@@ -399,6 +416,7 @@
       {/each}
     </ul>
   {/if}
+  {#if approvable && shown.components?.length}<PlanTrial plan={shown} quiet />{/if}
 {/snippet}
 
 <!-- A check that was wrong, beside the one it should have been (F-204, AD-18). -->
@@ -459,7 +477,9 @@
         </ol>
         <div class="row"><ActionButton id="chat.addStep" variant="text" /></div>
       </fieldset>
-      {@render around()}
+      {#if draft.components?.length || draft.spaces?.length}
+        <PlanLayout plan={draft} bind:draft={layout} bind:standing />
+      {/if}
       {#if draft.parameters?.length}
         <fieldset>
           <legend>{t('plan.sizes')}</legend>

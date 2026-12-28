@@ -111,8 +111,8 @@ describe('a component and the room it needs (F-404, F-407)', () => {
 
   it('says what lies in a zone it keeps free, and what the zone is for', () => {
     expect(clashLabel(keptOut())).toBe('In the space for cables');
-    expect(clashDetail(keptOut())).toBe('Chassis (rib.end) is in the space that Motor in Motor keeps free, 2.00 mm deep');
-    expect(clashLine(keptOut())).toBe('Chassis is in the space that Motor in Motor keeps free for cables, 2.00 mm deep.');
+    expect(clashDetail(keptOut())).toBe('Chassis (rib.end) is in the space that Motor keeps free, 2.00 mm deep');
+    expect(clashLine(keptOut())).toBe('Chassis is in the space that Motor keeps free for cables, 2.00 mm deep.');
     // Cables may leave it at both ends, and each end is a finding of its own.
     expect(clashKey(keptOut(1))).not.toBe(clashKey(keptOut()));
     expect(clashSummary(view({ findings: [keptOut()] }))).toEqual({ status: 'warn', detail: '1 thing in a space to keep free.' });

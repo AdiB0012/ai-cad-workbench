@@ -3852,7 +3852,7 @@ impl Workbench {
     /// puts them, and by how much. A value that is none, or a component that
     /// is not in the library, answers `plan_invalid`. Nothing starts and
     /// nothing changes.
-    fn plan_try(&mut self, input: &Value) -> Result<Tried, Failure> {
+    pub fn plan_try(&mut self, input: &Value) -> Result<Tried, Failure> {
         let plan = self.edited_plan(input)?;
         let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;

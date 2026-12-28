@@ -2170,6 +2170,25 @@ pub async fn chat_approve<R: Runtime>(
     bench.start_turn(&app, start).await
 }
 
+/// What an edit of a plan card comes to before its approval: which of its
+/// components do not go together where the user puts them (F-407). `edited`
+/// is the plan as `submit_plan` takes it; one that breaks that tool's rules
+/// answers `plan_invalid`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plan_try<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    edited: Value,
+) -> Result<acw_tools::layout::Tried, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, _| wb.plan_try(&edited))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(tried, _)| tried)
+}
+
 /// Starts a new conversation; the one before stays in the list (D-11).
 /// `drop_unsaved` is the user's word that a conversation whose file cannot
 /// be written may be lost.

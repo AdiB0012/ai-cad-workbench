@@ -731,8 +731,9 @@ fn planned(s: &Session) -> Value {
     planned
 }
 
-/// F-204, F-407: the user's edit of a plan is held to what the model's plan
-/// was: its components go together at their real sizes, or no build starts.
+/// F-204, F-407: the user moves a component on the plan card. The core tries
+/// each edit with the component at its real size and says what does not fit,
+/// by how much, and builds no edit that does not go together.
 #[test]
 fn an_edited_place_is_tried_before_the_plan_is_approved() {
     let bay =
@@ -752,14 +753,17 @@ fn an_edited_place_is_tried_before_the_plan_is_approved() {
     let planned = planned(&s);
     let reply = planned["messages"][1]["id"].clone();
 
-    let approve =
-        |edited: &Value| s.invoke("chat_approve", json!({ "plan": reply, "edited": edited }));
+    let tried = |edited: &Value| s.invoke("plan_try", json!({ "edited": edited }));
+    let fits = tried(&proposed).unwrap();
+    assert_eq!([&fits["collisions"], &fits["no_room"]], [&json!([]); 2]);
+    // This session has no worker to compare the battery with, and says so.
+    assert_eq!(fits["not_compared"][0]["places"], json!(["battery"]));
     let mut short = proposed.clone();
     short["spaces"] = bay(120);
-    let err = approve(&short).unwrap_err();
-    assert_eq!(err["code"], "plan_invalid");
-    let why = err["detail"].as_str().unwrap();
-    assert!(why.contains("19 mm too long"), "{why}");
+    let found = tried(&short).unwrap();
+    assert_eq!(found["no_room"][0]["place"], "battery");
+    assert_eq!(found["no_room"][0]["too_long"][0]["needs_mm"], 139.0);
+    assert_eq!(found["no_room"][0]["too_long"][0]["has_mm"], 120.0);
     // Half a value, a room that is not there, and a component nobody has.
     for (at, value) in [
         ("at_mm", json!([{ "expr": "nope / 2" }, 0, 0])),
@@ -768,9 +772,16 @@ fn an_edited_place_is_tried_before_the_plan_is_approved() {
     ] {
         let mut wrong = proposed.clone();
         wrong["components"][0][at] = value;
-        let err = approve(&wrong).unwrap_err();
+        let err = tried(&wrong).unwrap_err();
         assert_eq!(err["code"], "plan_invalid", "{at}: {err}");
     }
+
+    let approve =
+        |edited: &Value| s.invoke("chat_approve", json!({ "plan": reply, "edited": edited }));
+    let err = approve(&short).unwrap_err();
+    assert_eq!(err["code"], "plan_invalid");
+    let why = err["detail"].as_str().unwrap();
+    assert!(why.contains("19 mm too long"), "{why}");
     let mut moved = proposed.clone();
     moved["components"][0]["at_mm"] = json!([10, 0, 0]);
     approve(&moved).unwrap();

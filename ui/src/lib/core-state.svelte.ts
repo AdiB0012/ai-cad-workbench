@@ -70,6 +70,7 @@ import type {
   PanelView,
   PlaceView,
   PlanInput,
+  PlanTried,
   PreviewView,
   Price,
   ProjectPlan,
@@ -937,6 +938,20 @@ export class CoreState {
         return await this.core.invoke('edit_preview', { tool, input, based_on: this.project?.revision ?? 0 });
       } catch {
         return null;
+      }
+    });
+  }
+
+  /**
+   * What does not go together of the components of an edited plan (F-407),
+   * or why the core cannot try it. Nothing starts and nothing changes.
+   */
+  tryPlan(edited: PlanInput): Promise<{ tried: PlanTried | null; refused: Failure | null }> {
+    return this.send(async () => {
+      try {
+        return { tried: await this.core.invoke('plan_try', { edited }), refused: null };
+      } catch (err) {
+        return { tried: null, refused: isFailure(err) ? err : { code: 'unknown', detail: String(err) } };
       }
     });
   }

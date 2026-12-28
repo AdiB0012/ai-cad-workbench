@@ -58,7 +58,7 @@ describe('the form of a component', () => {
         f.presence.boss = 'known';
         f.holes[0]!.count = '';
         f.presence.keep_out = 'known';
-        f.zones.push({ zone: 'cables', side: 'away', reach_mm: '' });
+        f.zones.push({ zone: 'cables', side: 'east', reach_mm: '', from_mm: 'low', to_mm: '' });
       }),
     );
     expect(draft).toBeNull();
@@ -69,7 +69,20 @@ describe('the form of a component', () => {
       'boss.height_mm',
       'mount.0.count',
       'keep_out.0.reach_mm',
+      'keep_out.0.from_mm',
     ]);
+  });
+
+  it('keeps how high a zone beside the body lies, and drops it at an end of the body (F-402)', () => {
+    const zones = [
+      { zone: 'cables' as const, side: 'east' as const, reach_mm: 15, from_mm: 4, to_mm: 12.5 },
+      { zone: 'moving' as const, side: 'around' as const, reach_mm: 3 },
+    ];
+    const with_zones: ComponentSpec = { ...spec(MOTOR), keep_out: { zones, measured: true } };
+    expect(draftOf(formOf(with_zones)).draft?.keep_out).toEqual({ zones, measured: true });
+    const turned = formOf(with_zones);
+    turned.zones[0]!.side = 'away';
+    expect(draftOf(turned).draft?.keep_out?.zones[0]).toEqual({ zone: 'cables', side: 'away', reach_mm: 15 });
   });
 
   it('takes whole numbers of holes only, as the core does', () => {
@@ -282,6 +295,11 @@ describe('what the window says of a component', () => {
     expect(electricalLines({ ...SERVO, electrical: { max_voltage_v: 6 } })).toEqual([{ label: 'Highest voltage', value: '6 V' }]);
     expect(zoneLines({ ...SERVO, keep_out: { zones: [{ zone: 'cables', side: 'away', reach_mm: 20 }] } })).toEqual([
       { label: 'For cables', value: '20 mm at the far end' },
+    ]);
+    const low = { zone: 'cables' as const, side: 'east' as const, reach_mm: 20 };
+    expect(zoneLines({ ...SERVO, keep_out: { zones: [{ ...low, from_mm: 0, to_mm: 8.5 }, { ...low, to_mm: 8.5 }] } }).map(({ value }) => value)).toEqual([
+      "20 mm at the length's end, from 0 mm, up to 8.5 mm",
+      "20 mm at the length's end, up to 8.5 mm",
     ]);
   });
 

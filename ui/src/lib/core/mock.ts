@@ -61,6 +61,7 @@ import type {
   PlanCheck,
   PlaceView,
   PlanInput,
+  PlanTried,
   PlanRaises,
   PreviewView,
   ProjectPlan,
@@ -1481,6 +1482,8 @@ export interface MockCore extends Core {
   unreachable(findings: Unreachable[]): void;
   /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
   roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
+  /** What an edit of a plan card comes to (F-407). */
+  planTried(tried: PlanTried): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -2925,6 +2928,7 @@ export function createMockCore(
   let unreachable: Unreachable[] = [];
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
+  let planTried: PlanTried = { collisions: [], no_room: [], not_compared: [] };
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report, calibrated.get(`${printer} ${material}`));
@@ -3251,6 +3255,7 @@ export function createMockCore(
 
   /** `submit_plan`'s rules, as far as the card can break them (Appendix A). */
   function planInvalid(plan: PlanInput): string | null {
+    if (JSON.stringify(plan).includes(':null')) return 'null is not a value; leave the field out instead';
     if ((plan.summary ?? '').length > 500) return 'summary: at most 500 characters';
     if (plan.steps.length === 0) return 'steps: at least one step';
     const short = plan.steps.findIndex((step) => step.trim().length < 3);
@@ -4284,6 +4289,11 @@ export function createMockCore(
       streamReply(turn, scripts.shift() ?? { pieces: ['Planned with your answers.'] });
       return result;
     },
+    plan_try: ({ edited }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      const invalid = planInvalid(edited);
+      return invalid ? fail('plan_invalid', invalid) : Promise.resolve(structuredClone(planTried));
+    },
     chat_approve: ({ plan, edited }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       // F-310: what the user says to a program that waits for them goes to it.
@@ -4296,6 +4306,7 @@ export function createMockCore(
       }
       const invalid = edited ? planInvalid(edited) : null;
       if (invalid) return fail('plan_invalid', invalid);
+      if (edited && planTried.collisions.length + planTried.no_room.length > 0) return fail('plan_invalid', 'the components do not go together');
       if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       if (optimizing?.previewing) return fail('optimize_waiting', 'apply the previewed optimization, or discard it first');
       const waits = comparisonWaits();
@@ -5562,6 +5573,9 @@ export function createMockCore(
     unreachable(findings) {
       unreachable = findings;
       publish();
+    },
+    planTried(tried) {
+      planTried = tried;
     },
     roomless(found) {
       roomless = found;

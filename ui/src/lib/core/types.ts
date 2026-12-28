@@ -2574,6 +2574,9 @@ export interface ComponentZone {
   zone: ZoneKind;
   side: 'mount' | 'away' | 'around' | 'east' | 'west' | 'north' | 'south';
   reach_mm: number;
+  /** Beside the body: where it begins and ends, from the mounting face. The body's whole height without them. */
+  from_mm?: number;
+  to_mm?: number;
 }
 
 /** A component's spec without its id and sources: what the user can set (F-402). Every length is in millimetres and counts from the mounting face. */
@@ -3141,6 +3144,9 @@ export interface PlanSpace {
   from_mm: InputValue[];
   to_mm: InputValue[];
 }
+
+/** What does not go together of the components of a plan, where it puts them, and what may not, since it could not be compared (F-407). */
+export type PlanTried = { collisions: Collision[]; no_room: NoRoom[] } & Pick<CollisionsView, 'not_compared'>;
 
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
@@ -3825,6 +3831,8 @@ export interface Commands {
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
+  /** Tries the components of an edited plan where it puts them, before its approval (F-407). Answers `plan_invalid` for one that breaks `submit_plan`'s rules. */
+  plan_try: { args: { edited: PlanInput }; result: PlanTried };
   /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user; as `chat_unsaved` while the conversation cannot be written, unless the user lets it go with `drop_unsaved`. */
   chat_new: { args: { drop_unsaved: boolean }; result: Applied };
   /** Shows the conversation `id` of the list again, to go on with it (D-11); refused as `chat_new` is. */

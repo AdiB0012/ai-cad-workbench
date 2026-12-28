@@ -79,12 +79,14 @@ export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' |
  * What the forms of Assemble mode have open (F-111, F-117): an element of
  * the skeleton, a place of a part, or a parameter the layout hangs on.
  * `null` as a name makes a new one. `face` is the face a new place holds
- * the part by, when the user pointed at one.
+ * the part by, when the user pointed at one. `component` is one of the
+ * library that a new place is for, by itself (F-404), and `then` the form
+ * that comes back once a new element is there.
  */
 export type LayoutForm =
-  | { kind: 'element'; name: string | null }
+  | { kind: 'element'; name: string | null; then?: LayoutForm }
   | { kind: 'interface'; name: string | null }
-  | { kind: 'place'; place: string | null; part: string | null; face: string | null }
+  | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null }
   | { kind: 'parameter'; name: string };
 
 /** A part, or a feature of it, by their ids. */

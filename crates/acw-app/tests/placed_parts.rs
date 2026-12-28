@@ -321,6 +321,36 @@ fn thirty_parts_are_compared_again_within_a_second() {
     car.run.stop();
 }
 
+/// F-204, F-407: the window tries an edit of a plan with every component at
+/// its real size, in a project that has none of them yet, and changes nothing.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_edited_plan_is_tried_at_the_real_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    let tried = |battery_x: f64| {
+        let plan = json!({
+            "components": [
+                { "part": "motor", "component": "hobbywing-quicrun-3652sl-g2",
+                  "at_mm": [0, 0, 0] },
+                { "part": "battery", "component": "gens-ace-redline-2s-5000",
+                  "at_mm": [battery_x, 0, 5] }
+            ],
+            "steps": ["Put both in their places"],
+            "assertions": [{ "id": "apart", "kind": "no_collisions" }]
+        });
+        car.run
+            .invoke("plan_try", json!({ "edited": plan }))
+            .unwrap()
+    };
+    // The battery is 139 mm long and the motor 36 mm wide.
+    let nothing = json!({ "collisions": [], "no_room": [], "not_compared": [] });
+    assert_eq!(tried(100.0), nothing);
+    let found = tried(80.0);
+    assert_eq!(names(&found["collisions"][0]), ["battery", "motor"]);
+    assert_eq!(tried(100.0), nothing);
+}
+
 /// What cannot be put in: its kind, its place, which bought part it is, and
 /// the places in its way.
 fn stuck(order: &Value) -> Vec<Value> {

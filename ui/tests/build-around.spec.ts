@@ -147,7 +147,7 @@ test('the plan card shows each component at its place and the room for it, keeps
 
   // An edit of something else leaves them in the plan.
   await plan.getByRole('button', { name: 'Edit' }).click();
-  await expect(around).toHaveCount(2);
+  await expect(plan.getByRole('group', { name: /^(Motor|Battery):/ })).toHaveCount(2);
   await plan.getByRole('button', { name: 'Remove check prints' }).click();
   await plan.getByRole('button', { name: 'Approve and build' }).click();
   const approved = await page.evaluate(
@@ -163,6 +163,146 @@ test('the plan card shows each component at its place and the room for it, keeps
     /Holds\s*Motor: the mount fits it/,
     /Warning\s*Every component fits its space\s*the battery is 9 mm too long/,
   ]);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('the user moves a component on the plan card, and a place that does not fit cannot be approved (F-204, F-407)', async ({ page }) => {
+  const { errors, outside } = await openCar(page);
+  await page.evaluate(() => {
+    const input = {
+      parameters: [
+        { name: 'floor_t', value: '4 mm' },
+        { name: 'bay_l', value: '150 mm' },
+      ],
+      components: [{ part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay' }],
+      spaces: [{ name: 'battery_bay', from_mm: [0, -25, { expr: 'floor_t' }], to_mm: [{ expr: 'bay_l' }, 25, 34] }],
+      steps: ['Put the battery in place', 'Draw the floor'],
+      assertions: [
+        { id: 'apart', kind: 'no_collisions' },
+        { id: 'long', kind: 'size', part: 'floor', axis: 'X', min_mm: 150, max_mm: 160 },
+      ],
+    };
+    window.__acwMockCore?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
+    // The worker fails while the assistant's own plan is tried.
+    window.__acwMockCore?.planTried({ collisions: [], no_room: [], not_compared: [{ places: ['battery'], message: 'the worker died' }] });
+  });
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await assistant.getByRole('tab', { name: 'Assistant' }).click();
+  const box = assistant.getByRole('textbox', { name: 'Message to the assistant' });
+  await box.fill('Build a floor for my battery.');
+  await box.press('Enter');
+  const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
+  const tried = plan.getByTestId('plan-tried');
+  const approve = plan.getByRole('button', { name: 'Approve and build' });
+  // The card says so before any edit too, and only what speaks against the plan.
+  await expect(tried).toContainText('Not compared Battery: the worker died');
+  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [] }));
+  await plan.getByRole('button', { name: 'Edit' }).click();
+  await expect(tried).toHaveText('At their real size they go together like this.');
+  await expect(approve).toBeEnabled();
+
+  // The core answers each change with the component at its real size.
+  await page.evaluate((found) => window.__acwMockCore!.planTried(found), { collisions: [], no_room: [{ ...TOO_LONG, place: 'battery', part: 'battery' }], not_compared: [] });
+  const room = plan.getByRole('group', { name: 'Room: battery_bay' });
+  await room.getByLabel('To X').fill('120');
+  await expect(tried).toContainText('Battery needs 139.00 mm along X, and battery_bay has 120.00 mm.');
+  await expect(approve).toBeDisabled();
+  await expect(approve).toHaveAttribute('title', /./);
+  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [] }));
+  // A field that is empty is no misfit, and the old answer goes.
+  await room.getByLabel('To X').fill('');
+  await expect(tried).toHaveText('Fill in every field of the places first.');
+  await expect(approve).toHaveAttribute('title', /Fill in every field/);
+  await room.getByLabel('To X').fill('160');
+  await expect(tried).toHaveText('At their real size they go together like this.');
+  // A limit that is taken out of a check says nothing about the places, and neither does a new step.
+  await plan.getByLabel('Maximum in mm for long').fill('');
+  await plan.getByRole('button', { name: 'Add step' }).click();
+  await expect(tried).toHaveAttribute('data-current', 'true');
+  await expect(approve).toBeDisabled();
+  await expect(approve).not.toHaveAttribute('title', /go together/);
+  await plan.getByRole('textbox', { name: 'Step 3' }).fill('Check it all');
+  await expect(approve).toBeEnabled();
+  // What the worker could not compare is said, and holds nothing up.
+  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [{ places: ['battery'], message: 'the worker died' }] }));
+  await plan.getByRole('group', { name: /^Battery:/ }).getByLabel('Turn Z').fill('180');
+  await expect(tried).toContainText('No overlap found, but not every pair could be compared');
+  await expect(tried).toContainText('Not compared Battery: the worker died');
+  await expect(approve).toBeEnabled();
+  // A size that is taken out leaves its number where it was used.
+  await plan.getByRole('button', { name: 'Take out floor_t' }).click();
+  await expect(room.getByLabel('From Z')).toHaveValue('4 mm');
+  await expect(tried).toHaveAttribute('data-current', 'true');
+  await approve.click();
+  const approved = await page.evaluate(
+    () => window.__acwMockCore!.calls.filter((c) => c.command === 'chat_approve').map((c) => c.args as { edited: Record<string, unknown> })[0]?.edited,
+  );
+  expect(approved).toMatchObject({
+    parameters: [{ name: 'bay_l', value: '150 mm' }],
+    components: [{ part: 'battery', component: 'gens-ace-redline-2s-5000', space: 'battery_bay', turn_deg: [0, 0, 180] }],
+    spaces: [{ name: 'battery_bay', from_mm: [0, -25, { expr: '4 mm' }], to_mm: [160, 25, 34] }],
+  });
+  expect(approved!.assertions).toContainEqual({ id: 'long', kind: 'size', part: 'floor', axis: 'X', min_mm: 150 });
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a component comes from the library to its place by hand, and a hole in the plate below goes by it (F-404)', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await page.evaluate(() => {
+    window.__acwMockCore?.connectModel(null);
+    window.__acwMockCore?.pickFolder('/projects/gearbox');
+  });
+  await project(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  const edits = () =>
+    page.evaluate(() => window.__acwMockCore!.calls.filter((c) => c.command === 'edit_call').map((c) => c.args as { tool: string; input: Record<string, unknown> }));
+
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  const library = page.getByRole('dialog', { name: 'Component library' });
+  await library.getByRole('button', { name: /3652SL/ }).click();
+  await library.getByRole('button', { name: 'Build around it…' }).click();
+  await expect(library).toHaveCount(0);
+  const form = project(page).getByRole('group', { name: 'New place' });
+  await expect(form.getByLabel('Part', { exact: true }).locator('option:checked')).toHaveText(/3652SL/);
+  await expect(form.getByLabel('Place name')).toHaveValue('motor');
+
+  // Nothing to stand on yet: the first plane is made on the way, and the form comes back with the motor.
+  await form.getByRole('button', { name: 'Add a plane, axis, point or space…' }).click();
+  const element = project(page).getByRole('group', { name: 'New in the skeleton' });
+  await element.getByLabel('Name').fill('deck');
+  await element.getByLabel('Kind').selectOption('Plane');
+  await element.getByRole('button', { name: 'Apply' }).click();
+  await expect(form.getByLabel('Part', { exact: true }).locator('option:checked')).toHaveText(/3652SL/);
+  // It has no face that a rebuild made.
+  await expect(form.getByLabel('Held by').locator('option')).toHaveText(['its mounting face', 'its axis X', 'its axis Y', 'its axis Z']);
+  await form.getByLabel('Offset X').fill('30');
+  await form.getByRole('button', { name: 'Apply' }).click();
+  await expect(form).toHaveCount(0);
+  expect((await edits()).at(-1)).toMatchObject({
+    tool: 'place_part',
+    input: { part: 'motor', component: 'hobbywing-quicrun-3652sl-g2', on: { skeleton: 'deck' }, offset_mm: [30, 0, 0] },
+  });
+  await expect(project(page).locator('li[data-place=motor]')).toBeVisible();
+
+  // The plate stands there too, so its holes can go where the motor has its own.
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Place', exact: true }).click();
+  await form.getByLabel('Part', { exact: true }).selectOption('Motor mount');
+  await form.getByRole('button', { name: 'Apply' }).click();
+  await expect(form).toHaveCount(0);
+  await mode(page, 'Design').click();
+  const top = await page.evaluate(() => window.__acwScene?.screenPoint([55, 0, 4]));
+  await canvas(page).click({ position: { x: top![0], y: top![1] } });
+  await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Hole', exact: true }).click();
+  const hole = page.getByRole('dialog', { name: 'Hole', exact: true });
+  await hole.getByLabel('Where the holes go').selectOption('Mounting holes of Motor');
+  await expect(hole).toContainText('6 × M3, up to 5.5 mm deep');
+  await hole.getByLabel('Kind').selectOption('Clearance for a screw');
+  await hole.getByLabel('Size, such as M3').fill('M3');
+  await hole.getByRole('button', { name: 'Add' }).click();
+  await expect(hole).toHaveCount(0);
+  expect((await edits()).at(-1)).toMatchObject({ tool: 'add_hole', input: { part: 'motor_mount', at: { component: 'motor', item: 'mount.holes' } } });
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });

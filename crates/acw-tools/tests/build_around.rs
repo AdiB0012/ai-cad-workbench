@@ -30,12 +30,14 @@ type Shared<T> = Arc<Mutex<T>>;
 
 /// A stand-in for the worker: an extrude makes a plate of 160 by 160 mm that
 /// lies on its plane, a hole its walls. It lists the parts it rebuilds and
-/// what it is asked, and answers `mounting` with what it was told.
+/// what it is asked, and answers `mounting` with what it was told. What two
+/// parts share is `shared`, and without it the worker cannot compare them.
 #[derive(Clone, Default)]
 struct Kernel {
     rebuilt: Shared<Vec<String>>,
     asked: Shared<Vec<Value>>,
     mounting: Shared<Value>,
+    shared: Shared<Option<Value>>,
 }
 
 impl Geometry for Kernel {
@@ -78,6 +80,20 @@ impl Geometry for Kernel {
         asked["part"] = request["part"].clone();
         self.asked.lock().unwrap().push(asked);
         Ok(json!({ "mounting": self.mounting.lock().unwrap().clone() }))
+    }
+
+    fn collide(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let Some(shared) = self.shared.lock().unwrap().clone() else {
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        };
+        let pairs = request["pairs"].as_array().unwrap().iter();
+        let pairs: Vec<Value> = pairs
+            .map(|pair| match pair["b"].is_null() {
+                true => json!({ "found": [] }),
+                false => json!({ "found": shared }),
+            })
+            .collect();
+        Ok(json!({ "pairs": pairs }))
     }
 }
 
@@ -590,6 +606,37 @@ fn plan(patch: Value) -> Value {
         plan[key] = value.clone();
     }
     plan
+}
+
+/// F-407: components of a plan that share room are found although the project
+/// has none of them yet. Where they could not be compared, the answer says so
+/// and does not pass them as fitting.
+#[test]
+fn a_plan_whose_components_share_room_is_refused() {
+    let mut bench = Bench::new();
+    let near = |x: &str| plan(json!({ "parameters": [{ "name": "motor_x", "value": x }] }));
+    let unknown = bench.done("submit_plan", near("60 mm"));
+    let codes: Vec<&str> = unknown.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["COLLISIONS_NOT_COMPARED"], "{unknown:?}");
+    let message = unknown.warnings[0].message.as_deref().unwrap();
+    assert!(
+        message.contains("battery with motor (the worker died)"),
+        "{message}"
+    );
+
+    *bench.kernel.shared.lock().unwrap() = Some(json!([{
+        "a": "battery", "a_body": null, "b": "motor", "b_body": null, "kind": "overlap",
+        "volume_mm3": 900.0, "at_mm": [2, 0, 10], "size_mm": [8, 30, 20], "deep_mm": 8,
+        "a_faces": [], "b_faces": []
+    }]));
+    let err = bench.refused("submit_plan", near("60 mm"));
+    assert_eq!(err.code, ErrorCode::CheckFailed);
+    assert_eq!(err.field.as_deref(), Some("components"));
+    assert!(err.message.contains("8 mm"), "{}", err.message);
+
+    *bench.kernel.shared.lock().unwrap() = Some(json!([]));
+    let apart = bench.done("submit_plan", near("61 mm"));
+    assert!(apart.warnings.is_empty(), "{apart:?}");
 }
 
 /// F-407: what does not fit is said when the plan is made, with the numbers,

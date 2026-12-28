@@ -129,7 +129,13 @@ export interface ZoneRow {
   zone: (typeof ZONE_KINDS)[number];
   side: (typeof ZONE_SIDES)[number];
   reach_mm: string;
+  /** Where one beside the body begins and ends, from the mounting face. Both empty for the body's whole height. */
+  from_mm: string;
+  to_mm: string;
 }
+
+/** Whether a zone on `side` lies beside the body and not at an end of it: only there it can be lower than the body. */
+export const isBeside = (side: ZoneRow['side']): boolean => side !== 'mount' && side !== 'away';
 
 /** What the form holds. */
 export interface ComponentForm {
@@ -166,7 +172,7 @@ export function emptyHoles(): HolesRow {
 }
 
 export function emptyZone(): ZoneRow {
-  return { zone: 'cables', side: 'away', reach_mm: '' };
+  return { zone: 'cables', side: 'away', reach_mm: '', from_mm: '', to_mm: '' };
 }
 
 const record = <T>(value: (group: GroupId) => T) =>
@@ -208,7 +214,13 @@ export function formOf(spec: ComponentSpec | null): ComponentForm {
       depth_mm: shown(h.depth_mm),
       diameter_mm: shown(h.diameter_mm),
     })),
-    zones: (spec?.keep_out?.zones ?? []).map((z) => ({ zone: z.zone, side: z.side, reach_mm: shown(z.reach_mm) })),
+    zones: (spec?.keep_out?.zones ?? []).map((z) => ({
+      zone: z.zone,
+      side: z.side,
+      reach_mm: shown(z.reach_mm),
+      from_mm: shown(z.from_mm),
+      to_mm: shown(z.to_mm),
+    })),
     amount: spec?.price ? String(spec.price.amount) : '',
     currency: spec?.price?.currency ?? 'EUR',
   };
@@ -307,7 +319,14 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; gr
       : null,
     keep_out: known('keep_out')
       ? {
-          zones: form.zones.map((row, i) => ({ ...row, reach_mm: read(`keep_out.${i}.reach_mm`, row.reach_mm, false) })),
+          zones: form.zones.map(({ zone, side, ...row }, i) => {
+            const out: Record<string, unknown> = { zone, side, reach_mm: read(`keep_out.${i}.reach_mm`, row.reach_mm, false) };
+            for (const key of isBeside(side) ? (['from_mm', 'to_mm'] as const) : []) {
+              const value = read(`keep_out.${i}.${key}`, row[key], true);
+              if (value !== undefined) out[key] = value;
+            }
+            return out;
+          }),
           measured: form.measured.keep_out,
         }
       : null,
