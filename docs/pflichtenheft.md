@@ -241,7 +241,7 @@ Components are first-class objects with a machine-readable mounting interface. T
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-400 | Component library with categories: brushless and brushed motors, ESCs, servos, receivers, batteries, wheels and tyres, bearings, screws, nuts, heat inserts, shafts, gears, springs, shock absorbers. | Must | R2 |
+| F-400 | Component library with categories: brushless and brushed motors, ESCs, servos, receivers, batteries, wheels and tyres, bearings, screws, nuts, heat inserts, shafts, gears, springs, shock absorbers, ball joints, differentials, drive shafts. | Must | R2 |
 | F-401 | Built-in generators for standard parts, no download needed: ISO metric screws and nuts, heat inserts, common ball bearings, shafts. | Must | R1 |
 | F-402 | Component spec: size, envelope, mounting interface (hole pattern, thread, shaft diameter and flats), keep-out zones (cooling, cables, connectors), weight, electrical data, source, price, license. | Must | R2 |
 | F-403 | Import a manufacturer STEP file and fill in the spec. The AI proposes the spec from the STEP and the datasheet; the user confirms it. | Should | R2 |

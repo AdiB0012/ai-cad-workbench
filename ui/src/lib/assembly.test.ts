@@ -150,6 +150,22 @@ describe('the place form (F-111)', () => {
     expect(freeName('other', parts, [])).toBe('component');
   });
 
+  it('gives a shock the length its place needs, where it comes and where it stands (ACW-244)', () => {
+    const fields = { ...placeFields(null, '', 'shock', null, 'rear'), component: 'some-shock', length: ' 92,5 ' };
+    expect(placeCall(fields)).toEqual({ part: 'shock', component: 'some-shock', length_mm: 92.5, on: { skeleton: 'rear' } });
+    const stands = { ...placeFields(null, 'shock', 'shock_fl', null, 'rear'), stands: 'some-shock' };
+    expect(placeCall({ ...stands, length: 'travel + 80' })).toEqual({
+      part: 'shock',
+      place: 'shock_fl',
+      component: 'some-shock',
+      length_mm: { expr: 'travel + 80' },
+      on: { skeleton: 'rear' },
+    });
+    // Without a length it only moves, and what is no component has none.
+    expect(placeCall(stands)).toEqual({ part: 'shock', place: 'shock_fl', on: { skeleton: 'rear' } });
+    expect(placeCall({ ...stands, stands: '', length: '90' })).not.toHaveProperty('length_mm');
+  });
+
   it('waits for a face, an element and every value', () => {
     const fields = placeFields(null, 'nose', 'nose', null, 'floor');
     expect(placeCall({ ...fields, held: 'face' })).toBeNull();

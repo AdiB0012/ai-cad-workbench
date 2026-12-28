@@ -34,7 +34,7 @@
 <div class="page">
   <section class="card drawn">
     <ComponentDrawing {spec} height={Math.round(Math.min(460, Math.max(260, tall * 0.42)))} />
-    <p class="note">{t('components.frameShort')}</p>
+    <p class="note">{t(spec.eyes ? 'components.frameLying' : 'components.frameShort')}</p>
   </section>
 
   <section class="card" aria-labelledby="component-sizes">

@@ -16,15 +16,57 @@ export const CATEGORIES: readonly ComponentCategory[] = [
   'gear',
   'spring',
   'shock',
+  'ball_joint',
+  'differential',
+  'drive_shaft',
   'other',
 ];
 
 /** The groups of values, in the order the form shows them. */
-export const GROUPS = ['envelope', 'flange', 'boss', 'shaft', 'bore', 'mount', 'keep_out', 'mass', 'electrical'] as const;
+export const GROUPS = [
+  'envelope',
+  'span',
+  'eyes',
+  'rod',
+  'flange',
+  'boss',
+  'shaft',
+  'bearings',
+  'bore',
+  'rim',
+  'hex',
+  'mount',
+  'keep_out',
+  'mass',
+  'electrical',
+] as const;
 export type GroupId = (typeof GROUPS)[number];
 
+/** The groups that only some kinds of component have. */
+const ONLY_FOR: Partial<Record<GroupId, readonly ComponentCategory[]>> = {
+  span: ['shock', 'ball_joint', 'drive_shaft', 'other'],
+  eyes: ['shock', 'ball_joint', 'other'],
+  rod: ['shock', 'ball_joint', 'drive_shaft', 'other'],
+  bearings: ['differential'],
+  rim: ['wheel'],
+  hex: ['wheel'],
+};
+/** What a component held by its eyes has none of: the core refuses both together. */
+const NOT_WITH_EYES: readonly GroupId[] = ['flange', 'boss', 'shaft', 'bore', 'rim', 'hex', 'mount'];
+const WITH_EYES: readonly string[] = ['shock', 'ball_joint'];
+
+/** Whether the component lies on its mounting face, held by its eyes. */
+export const liesDown = (form: ComponentForm): boolean => form.presence.eyes !== 'none';
+
+/** The groups the form shows: those that fit its category, and any that has a value all the same. */
+export function groupsOf(form: ComponentForm): GroupId[] {
+  const fits = (group: GroupId) =>
+    (ONLY_FOR[group]?.some((c) => c === form.category) ?? true) && !(WITH_EYES.includes(form.category) && NOT_WITH_EYES.includes(group));
+  return GROUPS.filter((group) => form.presence[group] !== 'none' || fits(group));
+}
+
 /** The groups whose size may be unknown though the component has one. */
-export const FEATURES: readonly ComponentFeature[] = ['flange', 'boss', 'shaft', 'bore', 'mount'];
+export const FEATURES: readonly ComponentFeature[] = ['flange', 'boss', 'shaft', 'bore', 'rim', 'hex', 'bearings', 'span', 'eyes', 'rod', 'mount'];
 
 /** Whether the component has the group: it has none, it has one of unknown size, or the form holds its values. */
 export type Presence = 'none' | 'unknown' | 'known';
@@ -34,13 +76,20 @@ export interface FormField {
   key: string;
   label: MessageKey;
   unit: MessageKey | null;
-  /** The choices of a select; a number without them. */
-  options?: readonly { value: string; label: MessageKey }[];
+  /** The choices of a select; a number without them. One without a label shows its value, and an empty one is none of the others. */
+  options?: readonly { value: string; label?: MessageKey }[];
+  /** It holds a word and no number. */
+  word?: boolean;
   /** The field may stay empty. */
   optional?: boolean;
   /** The body's shape the field belongs to. */
   shape?: 'cylinder' | 'box';
+  /** The only category with the field; another shows it while it has a value. */
+  only?: ComponentCategory;
 }
+
+/** The screws a mounting hole can take: the threads of the standard parts (F-401). */
+export const THREADS = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'] as const;
 
 const mm = (key: string, label: MessageKey, more: Partial<FormField> = {}): FormField => ({
   key,
@@ -83,6 +132,7 @@ export const FIELDS: Record<Exclude<GroupId, 'mount' | 'keep_out'>, readonly For
       options: [
         { value: 'mount', label: 'components.shaft.mount' },
         { value: 'away', label: 'components.shaft.away' },
+        { value: 'both', label: 'components.shaft.both' },
       ],
     },
     mm('offset_mm', 'components.shaft.offset', { optional: true }),
@@ -90,6 +140,29 @@ export const FIELDS: Record<Exclude<GroupId, 'mount' | 'keep_out'>, readonly For
     mm('flat_length_mm', 'components.shaft.flatLength', { optional: true }),
   ],
   bore: [mm('diameter_mm', 'components.diameter')],
+  rim: [mm('diameter_mm', 'components.rim.diameter')],
+  hex: [mm('across_mm', 'components.hex.across'), mm('depth_mm', 'components.hex.depth', { optional: true })],
+  bearings: [{ key: 'size', label: 'components.bearings.size', unit: null, word: true }],
+  span: [mm('longest_mm', 'components.span.longest'), mm('shortest_mm', 'components.span.shortest', { optional: true })],
+  eyes: [
+    { key: 'thread', label: 'components.holes.thread', unit: null, options: THREADS.map((value) => ({ value })) },
+    mm('hole_mm', 'components.eyes.hole'),
+    mm('width_mm', 'components.eyes.width'),
+    { key: 'tilt_deg', label: 'components.eyes.tilt', unit: 'components.unit.degrees', optional: true },
+  ],
+  rod: [
+    mm('diameter_mm', 'components.diameter'),
+    mm('housing_mm', 'components.rod.housing', { optional: true, only: 'shock' }),
+    {
+      key: 'thread',
+      label: 'components.rod.thread',
+      unit: null,
+      options: [{ value: '', label: 'components.rod.noThread' }, ...THREADS.map((value) => ({ value }))],
+      optional: true,
+      only: 'ball_joint',
+    },
+    mm('depth_mm', 'components.holes.depth', { optional: true, only: 'ball_joint' }),
+  ],
   mass: [{ key: 'g', label: 'components.mass.g', unit: 'components.unit.g' }],
   electrical: [
     { key: 'kv', label: 'components.electrical.kv', unit: 'components.unit.kv', optional: true },
@@ -100,9 +173,6 @@ export const FIELDS: Record<Exclude<GroupId, 'mount' | 'keep_out'>, readonly For
     { key: 'capacity_mah', label: 'components.electrical.capacity', unit: 'components.unit.mah', optional: true },
   ],
 };
-
-/** The screws a mounting hole can take: the threads of the standard parts (F-401). */
-export const THREADS = ['M2', 'M2.5', 'M3', 'M4', 'M5', 'M6', 'M8'] as const;
 
 /** One group of mounting holes. Only the fields of its layout and kind count. */
 export interface HolesRow {
@@ -182,7 +252,7 @@ const shown = (value: number | undefined) => (value === undefined ? '' : String(
 
 /** The form of `spec`, or an empty one for a new component. */
 export function formOf(spec: ComponentSpec | null): ComponentForm {
-  const text: Record<string, string> = { 'envelope.shape': 'cylinder', 'shaft.side': 'mount' };
+  const text: Record<string, string> = { 'envelope.shape': 'cylinder', 'shaft.side': 'mount', 'eyes.thread': 'M3', 'rod.thread': '' };
   for (const [group, fields] of Object.entries(FIELDS)) {
     const values = spec?.[group as keyof typeof FIELDS] as Record<string, unknown> | null | undefined;
     for (const { key } of fields) {
@@ -240,7 +310,11 @@ export function numberIn(text: string | undefined): number | null {
 
 /** The fields of a group as the form shows them now. */
 export function fieldsOf(form: ComponentForm, group: keyof typeof FIELDS): readonly FormField[] {
-  return FIELDS[group].filter((f) => f.shape === undefined || f.shape === form.text['envelope.shape']);
+  return FIELDS[group].filter(
+    (f) =>
+      (f.shape === undefined || f.shape === form.text['envelope.shape']) &&
+      (f.only === undefined || f.only === form.category || (form.text[`${group}.${f.key}`] ?? '') !== ''),
+  );
 }
 
 /** The numbers a row of mounting holes holds, by its layout and kind, with whether each may stay empty. */
@@ -280,11 +354,17 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; gr
     if (value === null) bad.push(name);
     return value ?? undefined;
   };
+  /** The word of one field, by the same rule. */
+  const wordIn = (name: string, optional: boolean): string | undefined => {
+    const word = (form.text[name] ?? '').trim();
+    if (word === '' && !optional) bad.push(name);
+    return word === '' ? undefined : word;
+  };
   const values = (group: keyof typeof FIELDS): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     for (const field of fieldsOf(form, group)) {
       const name = `${group}.${field.key}`;
-      const value = field.options ? form.text[name] : read(name, form.text[name], field.optional ?? false);
+      const value = field.options || field.word ? wordIn(name, field.optional ?? false) : read(name, form.text[name], field.optional ?? false);
       if (value !== undefined) out[field.key] = value;
     }
     return { ...out, measured: form.measured[group] };
@@ -300,6 +380,12 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; gr
     boss: single('boss'),
     shaft: single('shaft'),
     bore: single('bore'),
+    rim: single('rim'),
+    hex: single('hex'),
+    bearings: single('bearings'),
+    span: single('span'),
+    eyes: single('eyes'),
+    rod: single('rod'),
     mount: known('mount')
       ? {
           holes: form.holes.map((row, i) => {
