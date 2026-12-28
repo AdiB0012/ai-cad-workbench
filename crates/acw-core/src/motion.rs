@@ -251,7 +251,7 @@ impl MovingJoint {
     ) -> Error {
         Error::JointReference {
             name: name.to_string(),
-            part: self.part(state),
+            part: self.part(state).map(String::into_boxed_str),
             field,
             reference: reference.to_string(),
             fault,

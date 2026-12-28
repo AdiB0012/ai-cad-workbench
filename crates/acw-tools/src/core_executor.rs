@@ -820,7 +820,7 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
             message,
             ..
         } => (
-            part.unwrap_or_default(),
+            part.map(String::from).unwrap_or_default(),
             String::new(),
             field.to_string(),
             reference,
