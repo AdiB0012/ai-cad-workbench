@@ -1,13 +1,13 @@
 # The agent evaluation suite
 
-66 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 55 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+67 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 56 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
 | `simple`, `fits`, `print_fix` | 20 | The tasks of R1: simple parts, parts with fits, and parts the print checks find fault with |
 | `parametric` | 3 | Key sizes the user changes later, and two gears whose axles stand as far apart as the teeth need |
 | `shapes` | 4 | Slots, round corners, a smooth loft and letters |
-| `assembly` | 9 | Parts put together, screwed together and moved, what is in the way of what, which screw no key reaches, and a car that starts from a layout |
+| `assembly` | 10 | Parts put together, screwed together and moved, a wheel that steers and rolls, what is in the way of what, which screw no key reaches, and a car that starts from a layout |
 | `components` | 7 | Mounts and a tray for parts of the component library, a chassis around three of them, a battery that is too long, another motor in a mount that is there, and what to buy for a car |
 | `recovery` | 4 | Requests that fail as they are said: a radius too large, a face that goes away under a hole, a part longer than the printer, a size that contradicts the library |
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |

@@ -1071,6 +1071,73 @@ fn a_wrong_assembly_fails_the_check_that_names_the_mistake() {
     h.shutdown();
 }
 
+/// F-111: every box is where it belongs, and only what the joints do is
+/// wrong. No plan can say how a part moves, so Verify passes each of them.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_joint_that_moves_the_wrong_way_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let (steers, rolls) = (
+        "moves 20 x 16 x 40 mm, turns Z",
+        "moves 64 x 24 x 64 mm, turns Y",
+    );
+    type Mistake = fn(&mut [&mut Value]);
+    // The calls that set joints are the steering, the rolling and, in the
+    // second round, the steering with its new lock.
+    let mistakes: [(&str, usize, Mistake, &[&str]); 6] = [
+        (
+            "the upright leans over instead of steering",
+            1,
+            |joints| joints[0]["at"] = json!({ "axis": "Y" }),
+            &[steers],
+        ),
+        (
+            "the upright turns all the way round",
+            1,
+            |joints| drop(joints[0].as_object_mut().unwrap().remove("range_deg")),
+            &[steers],
+        ),
+        (
+            "the wheel stays behind when the upright steers",
+            1,
+            |joints| drop(joints[1].as_object_mut().unwrap().remove("on")),
+            &[steers],
+        ),
+        (
+            "the wheel slides along its axle",
+            1,
+            |joints| {
+                joints[1]["kind"] = json!("slider");
+                joints[1]["range_mm"] = json!([0, 5]);
+            },
+            &[rolls],
+        ),
+        (
+            "the wheel turns about the king pin",
+            1,
+            |joints| joints[1]["at"] = json!({ "skeleton": "king_pin" }),
+            &[rolls],
+        ),
+        (
+            "the lock stays as it was",
+            2,
+            |joints| joints[2]["range_deg"] = json!([-30, 30]),
+            &[steers],
+        ),
+    ];
+    for (mistake, rounds, change, wrong) in mistakes {
+        let result = planted.run_rounds(&mut h, "wheel-that-steers", rounds, |a| {
+            let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+            let set = calls.filter(|c| c.tool == "set_moving_joint");
+            change(&mut set.map(|c| &mut c.input).collect::<Vec<_>>());
+        });
+        assert_eq!(failed(&result), wrong, "{mistake}");
+    }
+    h.shutdown();
+}
+
 /// ACW-126 (F-413): a rule of the layout is neither gone round, by changing
 /// what it is measured against, nor is another one let go of with it.
 #[test]
