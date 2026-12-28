@@ -149,8 +149,17 @@ impl Corner {
             "chassis",
             "post",
             ("XY", 49.0),
-            rect([-20.0 - SHOCK_MM, -26.0], [12.0, 12.0]),
+            rect([-20.0 - SHOCK_MM, -26.0], [10.0, 12.0]),
             7.0,
+        );
+        // Room for the push rod on its way up to the rocker.
+        self.extrude(
+            "chassis",
+            "notch",
+            ("XY", 40.0),
+            rect([5.0, 24.0], [14.0, 14.0]),
+            json!(11),
+            "cut",
         );
         self.place("chassis", [0.0, 0.0, 5.0], 0.0, json!({}));
 
@@ -191,7 +200,7 @@ impl Corner {
             "upper_arm",
             "window",
             ("XY", -1.0),
-            rect([0.0, 23.0], [20.0, 42.0]),
+            rect([0.0, 20.0], [20.0, 48.0]),
             json!(7),
             "cut",
         );
@@ -278,7 +287,7 @@ impl Corner {
             "push_rod",
             "body",
             ("YZ", 3.0),
-            rect([long / 2.0, 0.0], [long + 8.0, 7.0]),
+            rect([long / 2.0, 0.0], [long + 6.0, 7.0]),
             4.0,
         );
         let eyes = [
@@ -296,7 +305,7 @@ impl Corner {
             "rocker",
             "body",
             ("XY", 0.0),
-            rect([10.5, 10.0], [31.0, 10.0]),
+            rect([9.0, 10.0], [28.0, 10.0]),
             5.0,
         );
         self.block(
