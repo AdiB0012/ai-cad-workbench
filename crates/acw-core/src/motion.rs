@@ -676,7 +676,7 @@ impl Link {
 /// The unit vector a ball with the axis `way` tilts about when it leans to
 /// side 0: towards the project's axis after the one `way` lies nearest, from
 /// X to Y, from Y to Z and from Z to X. Side 90 is then the one after that.
-fn square_to(way: [f64; 3]) -> [f64; 3] {
+pub(crate) fn square_to(way: [f64; 3]) -> [f64; 3] {
     let largest = way.iter().fold(0.0_f64, |most, c| most.max(c.abs()));
     let nearest = way.iter().position(|c| c.abs() >= largest - AS_LARGE);
     let next = (nearest.unwrap_or(2) + 1) % 3;
@@ -688,7 +688,7 @@ fn square_to(way: [f64; 3]) -> [f64; 3] {
     cross(way, level.map(|c| c / long))
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -698,7 +698,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// The turn about the unit vector `way` by `degrees` (Rodrigues' formula),
 /// exact for quarter turns about X, Y and Z.
-fn turn(way: [f64; 3], degrees: f64) -> Matrix {
+pub(crate) fn turn(way: [f64; 3], degrees: f64) -> Matrix {
     let (sin, cos) = crate::assembly::sin_cos(degrees);
     let [x, y, z] = way;
     let over = [[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]];
@@ -711,7 +711,7 @@ fn turn(way: [f64; 3], degrees: f64) -> Matrix {
 }
 
 /// `rotation` about `point` instead of the origin.
-fn about_point(rotation: &Matrix, point: [f64; 3]) -> Pose {
+pub(crate) fn about_point(rotation: &Matrix, point: [f64; 3]) -> Pose {
     let goes = times(rotation, point);
     Pose {
         rotation: rotation.map(|row| row.map(|c| c + 0.0)),

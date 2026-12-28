@@ -76,6 +76,7 @@ pub mod graph;
 pub mod interface;
 pub mod layout;
 pub mod lifecycle;
+pub mod linkage;
 mod memo;
 pub mod motion;
 pub mod names;
