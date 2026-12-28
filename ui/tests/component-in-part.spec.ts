@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { makeEmpty, open } from './app';
 
 // A bought component in a part (F-404, F-407, F-414; docs/architecture.md,
 // "Component library"): picked from the library in the Design tool bar, with
@@ -34,6 +34,7 @@ async function start(page: Page, folder: string, action: string) {
     window.__acwMockCore?.pickFolder(at);
   }, folder);
   await panel(page).getByRole('button', { name: action }).click();
+  if (action === 'New project…') await makeEmpty(page);
   return opened;
 }
 

@@ -447,7 +447,7 @@ pub struct FaceRef {
     pub expect: Option<Expect>,
 }
 
-/// One of the three base planes.
+// One of the three base planes: its values say it, so a schema does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub enum BasePlane {

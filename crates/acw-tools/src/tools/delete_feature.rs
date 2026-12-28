@@ -14,8 +14,7 @@ use crate::types::*;
 pub struct DeleteFeatureInput {
     pub part: Id,
     pub id: Id,
-    /// Why it goes, in one sentence. The core keeps it beside the feature's
-    /// own intent record (F-207).
+    /// Why it goes (F-207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }

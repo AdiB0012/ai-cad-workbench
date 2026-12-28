@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { called, frames, lineAt, open, viewPicture } from './app';
+import { called, frames, lineAt, makeEmpty, open, viewPicture } from './app';
 
 // What the view frames by itself (F-109; docs/architecture.md, "Viewport",
 // "Framing"): a project as its parts come, the first shape of a new part,
@@ -42,6 +42,7 @@ async function newProject(page: Page) {
   const opened = await open(page);
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/new'));
   await project(page).getByRole('button', { name: 'New project…' }).click();
+  await makeEmpty(page);
   await expect(project(page)).toContainText('No parts yet.');
   return opened;
 }

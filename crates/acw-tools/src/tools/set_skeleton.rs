@@ -49,7 +49,6 @@ pub struct SetSkeletonInput {
     /// middle of its floor and has to fit in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<SpaceBetween>,
-    /// Why it is there, in one sentence (F-207).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }

@@ -149,7 +149,7 @@ export function registerLastRunAction(actions: Actions, state: CoreState): () =>
 }
 
 /** Registers the project actions on `actions`. */
-export function registerProjectActions(actions: Actions, state: CoreState): void {
+export function registerProjectActions(actions: Actions, state: CoreState, view: View): void {
   // While a recovery waits, nothing else happens to a project (F-115).
   const free = () => state.recovery === null;
   // F-304: a toggle in Settings, Privacy; the status bar shows it while on.
@@ -204,15 +204,18 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
     label: () => 'project.new',
     title: () => 'project.new.title',
     shortcut: 'Ctrl+N',
-    run: () => void state.pickAnd('project_create', t('project.pickNew')),
-    enabled: free,
+    // F-413: what it starts from comes first, then its folder.
+    run: () => {
+      view.dialog = 'newProject';
+    },
+    enabled: () => free() && view.dialog !== 'newProject',
   });
   actions.register({
     id: 'project.open',
     label: () => 'project.open',
     title: () => 'project.open.title',
     shortcut: 'Ctrl+O',
-    run: () => void state.pickAnd('project_open', t('project.pickOpen')),
+    run: () => void state.pickAndOpen(t('project.pickOpen')),
     enabled: free,
   });
   actions.register({

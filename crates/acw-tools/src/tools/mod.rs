@@ -82,6 +82,7 @@ pub mod set_decisions;
 pub mod set_export_resolution;
 pub mod set_feature;
 pub mod set_interface;
+pub mod set_layout_rule;
 pub mod set_name;
 pub mod set_orientation;
 mod set_parameter;
@@ -91,6 +92,7 @@ pub mod set_scale;
 pub mod set_skeleton;
 pub mod set_target;
 pub mod split_joint;
+pub mod start_layout;
 pub mod start_variant;
 pub mod submit_plan;
 pub mod suggest_joints;
@@ -189,6 +191,8 @@ catalogue! {
     SetScale => set_scale::SetScale,
     SetExportResolution => set_export_resolution::SetExportResolution,
     SetPrices => set_prices::SetPrices,
+    StartLayout => start_layout::StartLayout,
+    SetLayoutRule => set_layout_rule::SetLayoutRule,
     OpenVersion => open_version::OpenVersion,
     StartVariant => start_variant::StartVariant,
     OpenVariant => open_variant::OpenVariant,

@@ -18,6 +18,7 @@ pub const INTERFACES: &str = "interfaces.json";
 pub const ASSEMBLY: &str = "assembly.json";
 /// The project plan: parts, tasks, their order and open questions (F-901).
 pub const PLAN: &str = "plan.json";
+pub const LAYOUT: &str = "layout.json";
 /// The images laid on a plane at true scale (F-704).
 pub const BLUEPRINTS: &str = "blueprints.json";
 /// What the user decided for the whole project (F-212).

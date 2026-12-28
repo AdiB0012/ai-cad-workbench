@@ -425,14 +425,21 @@
     );
     return () => removes.forEach((remove) => remove());
   });
+
+  /** Whether the assembly has rows of its own: in Assemble mode, and elsewhere while something is in the way or a rule of the layout does not hold. */
+  const assembly = $derived(
+    view.mode === 'assemble'
+      ? core.parts.length > 0 || core.layout !== null
+      : core.collisions.findings.length + core.collisions.no_room.length + core.assemblyOrder.findings.length > 0 || (core.layout?.rules.some((rule) => rule.miss !== null) ?? false),
+  );
 </script>
 
 <div class="issues" bind:this={root}>
-  {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length + core.collisions.no_room.length > 0 || core.assemblyOrder.findings.length > 0}
+  {#if assembly}
     <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
   {/if}
   {#if checks.length === 0}
-    <p class="empty">{t('checks.empty')}</p>
+    {#if !assembly}<p class="empty">{t('checks.empty')}</p>{/if}
   {:else}
     <TargetChange bind:this={change} />
     {#if refused}

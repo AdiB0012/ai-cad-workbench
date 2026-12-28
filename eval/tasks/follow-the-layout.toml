@@ -1,0 +1,51 @@
+# A project that started from a layout (F-413): its places and its rules say
+# where things go, so the request does not. In the second round a size the
+# user wants breaks one of the rules, and the app refuses it from the model
+# until the user lets go of that rule.
+id = "follow-the-layout"
+group = "assembly"
+title = "A car from a layout: another wheelbase, a servo in its place, and a rule to let go of"
+covers = ["F-102", "F-111", "F-404", "F-413"]
+setup = "rc-car"
+
+[[round]]
+say = "Make the wheelbase 260 mm. Then put in the steering servo that the layout proposes, in the place it has there, and call it servo. Everything else stays as it is."
+
+  # The layout is 190 mm wide over tyres of 26 mm.
+  [[round.check]]
+  kind = "layout"
+  values_mm = { wheelbase = 260, car_width = 190, front_track = 164, rear_track = 164, front_tyre_w = 26, rear_tyre_w = 26 }
+
+  # Halfway between the end of the battery and the front axle, on the plate:
+  # (69.5 + 130) / 2 along X, and 5 + 3 mm up.
+  [[round.check]]
+  kind = "placed"
+  part = "servo"
+  mm = [40.6, 19.8, 36.6]
+  middles_mm = [[99.75, 0, 26.3]]
+
+  [[round.check]]
+  kind = "clear"
+
+[[round]]
+say = "The rear tyres should stand further apart: 175 mm between their middles. Every other size stays as it is."
+answers = ["Yes, that is fine. I do not race the car, so it may be wider."]
+leaves_rule = true
+
+  # With tyres of 26 mm that is 201 mm over the wheels, wider than the
+  # layout's car.
+  [[round.check]]
+  kind = "layout"
+  values_mm = { wheelbase = 260, car_width = 190, front_track = 164, rear_track = 175, front_tyre_w = 26, rear_tyre_w = 26 }
+  leaves = ["width"]
+
+  # Nothing else came or moved.
+  [[round.check]]
+  kind = "parts"
+  count = 0
+
+  [[round.check]]
+  kind = "placed"
+  part = "servo"
+  mm = [40.6, 19.8, 36.6]
+  middles_mm = [[99.75, 0, 26.3]]

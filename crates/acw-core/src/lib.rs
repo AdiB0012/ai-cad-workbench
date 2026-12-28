@@ -32,6 +32,8 @@
 //!   (F-117).
 //! - [`assembly`]: placed parts, and where each one stands (F-111).
 //! - [`interface`]: what two parts share where they meet (F-118).
+//! - [`layout`]: the slots and the rules of the layout a project started
+//!   from (F-413).
 //! - [`reference`]: the files a project refers to, with their source and
 //!   license (F-700, F-709).
 //! - [`resolution`]: how closely an export's triangles follow the surfaces
@@ -70,6 +72,7 @@ pub mod fits;
 pub mod gist;
 pub mod graph;
 pub mod interface;
+pub mod layout;
 pub mod lifecycle;
 mod memo;
 pub mod names;
@@ -100,6 +103,7 @@ pub use decisions::Decision;
 pub use error::Error;
 pub use expr::Expr;
 pub use interface::Interface;
+pub use layout::Layout;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use plates::{BuildPlate, Piece, PieceId, Plates};
 pub use prices::{Price, Prices};

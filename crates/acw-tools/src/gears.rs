@@ -463,26 +463,32 @@ impl<'m> Drafts<'m> {
 
     /// Whether an earlier call wrote the parameter `name` for this pair. Its
     /// record says so (F-208), and names the two gears. A pair of which a
-    /// gear is gone leaves its parameters to the next one.
+    /// gear is gone leaves its parameters to the next one, and a layout that
+    /// has a pair of this name leaves its own to the first (F-413).
     fn wrote(&self, name: &str) -> bool {
         let Some(record) = self.model.intent(&intent_record(name)) else {
             return false;
         };
+        if !record.text.contains(OF_A_PAIR) {
+            let layout = self.model.layout();
+            return ["pinion_teeth", "gear_teeth"]
+                .iter()
+                .all(|role| layout.counts_teeth(&format!("{}_{role}", self.name)));
+        }
         let speaks_of = |part: &str, id: &str| {
             let gear = named(part, id);
             [" of ", " and "]
                 .iter()
                 .any(|before| record.text.contains(&format!("{before}{gear} (")))
         };
-        record.text.contains(OF_A_PAIR)
-            && !gears(self.model).any(|(part, gear)| {
-                let id = gear["id"].as_str().unwrap_or_default();
-                let of_the_call = self
-                    .pair
-                    .iter()
-                    .any(|at| at.part.as_str() == part && at.id.as_str() == id);
-                !of_the_call && speaks_of(part, id)
-            })
+        !gears(self.model).any(|(part, gear)| {
+            let id = gear["id"].as_str().unwrap_or_default();
+            let of_the_call = self
+                .pair
+                .iter()
+                .any(|at| at.part.as_str() == part && at.id.as_str() == id);
+            !of_the_call && speaks_of(part, id)
+        })
     }
 
     /// Refuses to give the teeth `name` another number while a gear beside

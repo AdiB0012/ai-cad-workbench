@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName, RecentItem } from '../src/lib/core/types';
-import { open } from './app';
+import { makeEmpty, open } from './app';
 
 // ACW-96: the start page with the projects opened last, and the same list
 // behind the project's name in the header.
@@ -278,6 +278,7 @@ test('the project name in the header goes to another project without a dialog', 
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/nose'));
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: 'New project…' }).click();
+  await makeEmpty(page);
   await expect(trigger(page)).toHaveText('nose');
   await trigger(page).click();
   await menu(page).getByRole('menuitemradio', { name: 'gearbox' }).click();

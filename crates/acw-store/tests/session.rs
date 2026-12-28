@@ -901,6 +901,59 @@ fn the_project_plan_is_saved_and_read_back() {
     );
 }
 
+/// F-413: the layout a project started from is kept with it, also through a
+/// crash.
+#[test]
+fn the_layout_is_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::LAYOUT);
+    let started: acw_core::Layout = serde_json::from_value(json!({
+        "id": "rc_car", "name": "RC car",
+        "slots": [{ "id": "motor", "name": "Motor", "kinds": ["motor_brushless"],
+                    "place": { "part": "motor", "on": { "skeleton": "motor_axis" } } }],
+        "rules": [{ "id": "width", "text": "The wheels stay within the width.",
+                    "checks": [{ "kind": "size", "value": "track", "most": "200 mm" }] }]
+    }))
+    .unwrap();
+    let edit = |change: ChangeSet, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        let journal = opened.session.journal();
+        opened
+            .transactions
+            .edit(Source::Hand, "Edit", change, revision, journal)
+            .unwrap();
+    };
+    let mut opened = ready(&root);
+    let track = ChangeSet::default().set_parameter("track", "160 mm");
+    edit(track, &mut opened);
+    opened.session.autosave(&opened.transactions).unwrap();
+    // A project that started empty has no file for one (NF-22).
+    assert!(!file.exists());
+    edit(
+        ChangeSet::default().set_layout(started.clone()),
+        &mut opened,
+    );
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().layout(), &started);
+    drop(opened);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        json!({ "schema_version": 1, "layout": started })
+    );
+    let mut opened = ready(&root);
+    assert_eq!(opened.transactions.state().layout(), &started);
+    // Gone by an undo, it leaves an empty file and not the old one.
+    let none = ChangeSet::default().set_layout(acw_core::Layout::default());
+    edit(none, &mut opened);
+    opened.session.autosave(&opened.transactions).unwrap();
+    drop(opened);
+    let opened = ready(&root);
+    assert!(opened.transactions.state().layout().is_empty());
+}
+
 /// F-212: the user's decisions are kept with the project, also through a
 /// crash.
 #[test]

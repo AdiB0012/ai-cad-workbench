@@ -6,8 +6,8 @@
 //! target, a bought component, a print record, an element of the skeleton,
 //! an interface, a placement, a file brought in, a blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
-//! decisions, the prices of the shopping list, the build plates and the
-//! variants. Applying a change set returns its exact inverse, so undo
+//! decisions, the prices of the shopping list, the build plates, the variants
+//! and the layout the project started from. Applying a change set returns its exact inverse, so undo
 //! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
@@ -27,6 +27,7 @@ use crate::blueprint::Blueprint;
 use crate::decisions::{self, Decision};
 use crate::error::Error;
 use crate::interface::Interface;
+use crate::layout::Layout;
 use crate::memo::Builds;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
@@ -145,6 +146,10 @@ pub struct ChangeSet {
     /// change sets them (F-114).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<Variants>,
+    /// The layout of `layout.json`, whole, when the change sets it (F-413).
+    /// An empty one takes it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -210,6 +215,7 @@ impl ChangeSet {
             && self.prices.is_none()
             && self.plates.is_none()
             && self.variants.is_none()
+            && self.layout.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -326,6 +332,12 @@ impl ChangeSet {
         self
     }
 
+    /// Make `layout` the one the project started from (F-413).
+    pub fn set_layout(mut self, layout: Layout) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
     /// Make `plan` the project's plan (F-901).
     pub fn set_plan(mut self, plan: ProjectPlan) -> Self {
         self.plan = Some(plan);
@@ -435,6 +447,9 @@ impl ChangeSet {
         if later.variants.is_some() {
             self.variants.clone_from(&later.variants);
         }
+        if later.layout.is_some() {
+            self.layout.clone_from(&later.layout);
+        }
         self
     }
 }
@@ -464,6 +479,7 @@ pub struct ProjectState {
     prices: Prices,
     plates: Plates,
     variants: Variants,
+    layout: Layout,
     /// What the parts are built from, as far as it was worked out.
     builds: Builds,
 }
@@ -631,6 +647,12 @@ impl ProjectState {
         &self.variants
     }
 
+    /// The layout the project started from: its slots and its rules (F-413).
+    /// A project that started without one has an empty one.
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
     /// Takes over the records of `other`: what the user did, wants and
     /// knows, which is none of a design ([`crate::variants`]).
     pub(crate) fn take_records_of(&mut self, other: &Self) {
@@ -713,6 +735,7 @@ impl ProjectState {
             prices: _,
             plates: _,
             variants: _,
+            layout: _,
         } = change;
         if !parameters.is_empty()
             || !targets.is_empty()
@@ -1004,6 +1027,14 @@ impl ProjectState {
                 inverse.variants = Some(self.variants.clone());
             }
         }
+        if let Some(layout) = &change.layout {
+            if let Some(reason) = layout.problem() {
+                return Err(Error::BadLayout { reason });
+            }
+            if *layout != self.layout {
+                inverse.layout = Some(self.layout.clone());
+            }
+        }
         self.forget_builds(change);
         self.params = params;
         for (id, graph) in &change.parts {
@@ -1093,6 +1124,9 @@ impl ProjectState {
         if let Some(variants) = &change.variants {
             self.variants.clone_from(variants);
         }
+        if let Some(layout) = &change.layout {
+            self.layout.clone_from(layout);
+        }
         Ok(inverse)
     }
 
@@ -1147,6 +1181,9 @@ impl ProjectState {
         }
         if self.variants != after.variants {
             change.variants = Some(after.variants.clone());
+        }
+        if self.layout != after.layout {
+            change.layout = Some(after.layout.clone());
         }
         change
     }
