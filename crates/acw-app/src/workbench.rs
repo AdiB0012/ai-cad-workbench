@@ -78,6 +78,7 @@ use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
 use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
+use acw_tools::layout::Tried;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
@@ -255,6 +256,10 @@ pub struct PartView {
     /// The features the user's prints show not to fit as they are drawn
     /// now, so `propose_fit_correction` has something to correct (F-904).
     pub fits_off: Vec<String>,
+    /// Whether it is a bought component that stands in the project by itself
+    /// (F-404): the window shows it as bought, and nobody prints, checks or
+    /// plans it.
+    pub bought: bool,
 }
 
 impl PartView {
@@ -3750,8 +3755,8 @@ impl Workbench {
     /// Approves the plan card of the reply `plan`, with the current
     /// selection, and starts its build in Act (F-204). `edited` is the
     /// user's version of the plan, from the card's fields: it must pass
-    /// `submit_plan`'s input rules, as the model's plan did, or nothing
-    /// starts (`plan_invalid`).
+    /// `submit_plan`'s input rules and its components have to go together,
+    /// as the model's plan did, or nothing starts (`plan_invalid`).
     pub fn chat_approve(
         &mut self,
         plan: u64,
@@ -3760,11 +3765,35 @@ impl Workbench {
     ) -> Result<ChatTurn, Failure> {
         let edited = match edited {
             None => None,
-            Some(input) => Some(self.edited_plan(input)?),
+            Some(input) => Some(self.sound_plan(input)?),
         };
         self.chat_start(at, false, |chat, selection| {
             chat.approve(plan, edited, selection)
         })
+    }
+
+    /// What the edit of a plan card comes to before its approval (F-204,
+    /// F-407): which of its components do not go together where the user
+    /// puts them, and by how much. A value that is none, or a component that
+    /// is not in the library, answers `plan_invalid`. Nothing starts and
+    /// nothing changes.
+    fn plan_try(&mut self, input: &Value) -> Result<Tried, Failure> {
+        let plan = self.edited_plan(input)?;
+        let meter = self.meter.clone();
+        let Open { path, .. } = self.open_mut()?;
+        meter
+            .unless(|_| true, || path.try_plan(&plan))
+            .map_err(|err| Failure::new("plan_invalid", err.to_string()))
+    }
+
+    /// The user's edit of a plan that may be built: as with a model's plan,
+    /// its components go together (F-407).
+    fn sound_plan(&mut self, input: &Value) -> Result<PlanInput, Failure> {
+        let tried = self.plan_try(input)?;
+        match tried.sentences().first() {
+            Some(wrong) => Err(Failure::new("plan_invalid", wrong.clone())),
+            None => self.edited_plan(input),
+        }
     }
 
     /// The user's edit of a plan, checked by the registry against
@@ -4761,6 +4790,7 @@ impl Workbench {
                     features: features.clone(),
                     prints: printed.prints,
                     fits_off: printed.off,
+                    bought: acw_core::carried::carried(state, id).is_some(),
                 }
             })
             .collect()
@@ -5884,10 +5914,11 @@ const TOLD_COLLISIONS: usize = 5;
 
 /// The summary with the placed parts that run into each other or come too
 /// near among its warnings, the worst first, by the names of their places
-/// (F-112). `check_collisions@1` gives the rest, the result of a comparison
-/// that still runs (NF-05), and why two parts could not be compared: without
-/// a word of these, the model would take them for free of each other. So it
-/// would the parts of `model` that have no place while others have one.
+/// (F-112), and with what does not fit the space it stands in (F-407).
+/// `check_collisions@1` gives the rest, the result of a comparison that still
+/// runs (NF-05), and why two parts could not be compared: without a word of
+/// these, the model would take them for free of each other. So it would the
+/// parts of `model` that have no place while others have one.
 fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &ProjectState) -> Value {
     use acw_tools::geometry::Meets;
     let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
@@ -5900,6 +5931,11 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         });
         let (what, amount) = match finding.how {
             Meets::Overlap { volume_mm3, .. } => ("overlap_mm3", volume_mm3),
+            Meets::KeepOut { zone, deep_mm, .. } => {
+                warning["code"] = json!("IN_KEEP_OUT");
+                warning["zone"] = json!(zone);
+                ("deep_mm", deep_mm)
+            }
             Meets::Close { gap_mm, .. } => ("gap_mm", gap_mm),
         };
         warning[what] = json!((amount * 1000.0).round() / 1000.0);
@@ -5909,6 +5945,12 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         warnings.push(json!({
             "code": "PARTS_COLLIDE", "more_count": findings.len() - TOLD_COLLISIONS,
             "message": "check_collisions lists them"
+        }));
+    }
+    for found in collisions.no_room.iter().take(TOLD_COLLISIONS) {
+        warnings.push(json!({
+            "code": "NO_ROOM", "place": found.place, "space": found.space,
+            "message": acw_tools::spaces::sentence(found)
         }));
     }
     let unknown = &collisions.found.not_compared;
@@ -11931,6 +11973,7 @@ mod tests {
                 not_compared: (1..=7).map(unknown).collect(),
                 ..Collisions::default()
             },
+            ..CollisionsView::default()
         };
         let summary = with_collisions(json!({ "warnings": [] }), &view, &ProjectState::new());
         let places: Vec<_> = (1..=5)
@@ -12030,7 +12073,7 @@ mod tests {
                 "a": { "place": "plate", "part": "plate", "item": null, "body": null, "faces": ["body.end"] },
                 "b": { "place": "second", "part": "plate", "item": null, "body": null, "faces": ["body.start"] },
                 "kind": "overlap", "volume_mm3": 400.0, "size_mm": [20.0, 20.0, 1.0], "deep_mm": 1.0,
-                "at_mm": [12.0, 0.0, 54.0],
+                "at_mm": [12.0, 0.0, 54.0], "remedy": null,
                 "shape": { "mesh": "0f", "pose": {
                     "rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                     "move_mm": [12.0, 0.0, 50.0] } }

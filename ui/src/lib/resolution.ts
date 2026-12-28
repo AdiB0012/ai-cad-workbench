@@ -4,7 +4,7 @@
 // from the core; this draws and words them.
 import type { ExportSize, PartView, ScrewHole } from './core';
 import { locale, type MessageKey } from './i18n/index.svelte';
-import { isReference } from './references';
+import { isMade } from './references';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -96,5 +96,5 @@ export function sizeLines(size: ExportSize, t: Translate): { triangles: string; 
 
 /** The parts whose files have a size: those with something of their own to print. */
 export function sizeable(parts: PartView[]): PartView[] {
-  return parts.filter((part) => part.features.length > 0 && !isReference(part));
+  return parts.filter((part) => part.features.length > 0 && isMade(part));
 }

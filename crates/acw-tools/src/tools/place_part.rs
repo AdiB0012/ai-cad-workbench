@@ -9,10 +9,11 @@ use std::borrow::Cow;
 
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_component::{ComponentId, ComponentMade};
 use crate::tools::set_skeleton::PLACING_ERRORS;
 use crate::types::*;
 
-/// An axis of the part, through its origin.
+// An axis of the part, through its origin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -134,31 +135,31 @@ impl JsonSchema for On {
 #[serde(deny_unknown_fields)]
 pub struct PlacePartInput {
     pub part: Id,
-    /// The place's name, such as wheel_fl, for a part that stands in
-    /// several places. The part's own id when left out. A place of this
-    /// name is replaced.
+    /// The place's name, such as wheel_fl, for a part in several places.
+    /// Default: the part's id. A place of this name is replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
-    /// What the part stands on. Leave it out to take the part out of this
-    /// place.
+    /// Make the part this bought component alone, to build around: add_hole
+    /// in another part drills for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ComponentId>,
+    /// What the part stands on. Left out, the part leaves this place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<On>,
     /// What of the part goes there: a flat face, a round face by its axis,
-    /// or an axis of the part. The part's origin when left out. The part
-    /// turns the shortest way: a flat face against a plane, everything else
-    /// along the element.
+    /// or an axis of the part. Default: the part's origin. The part turns
+    /// the shortest way: a flat face against a plane, all else along the
+    /// element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
-    /// Moves the part from there along the project's X, Y and Z, or the
-    /// interface's own.
+    /// From there along the project's X, Y and Z, or the interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<[Length; 3]>,
-    /// Turns the part about its anchor: about the project's X, then Y, then
-    /// Z, or the interface's own.
+    /// About its anchor: about the project's X, then Y, then Z, or the
+    /// interface's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_deg: Option<[Angle; 3]>,
-    /// Turns the anchor the other way round, such as for a wheel on the
-    /// right side.
+    /// Turns the anchor the other way round, such as for a right wheel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip: Option<bool>,
     /// Why it stands there, in one sentence (F-207).
@@ -176,6 +177,7 @@ impl PlacePartInput {
 impl Validate for PlacePartInput {
     fn validate(&self) -> Result<(), Problem> {
         let given = [
+            ("component", self.component.is_some()),
             ("anchor", self.anchor.is_some()),
             ("offset_mm", self.offset_mm.is_some()),
             ("turn_deg", self.turn_deg.is_some()),
@@ -187,9 +189,17 @@ impl Validate for PlacePartInput {
             return Err(Problem::new(
                 "on",
                 format!(
-                    "{field} says how the part stands, but on, what it stands on, is missing; \
-                     give on, or leave everything but the part and the place out to remove it"
+                    "{field} says what stands there or how, but on, what it stands on, is \
+                     missing; give on, or leave everything but the part and the place out to remove it"
                 ),
+            ));
+        }
+        // Where its holes lie in another part has to follow without a rebuild.
+        if self.component.is_some() && matches!(self.anchor, Some(Anchor::Face(_))) {
+            return Err(Problem::new(
+                "anchor.face",
+                "a component stands by its origin, the middle of its mounting face, or by an \
+                 axis through it; leave anchor out and move it with offset_mm",
             ));
         }
         Ok(())
@@ -208,9 +218,12 @@ pub struct PlaceMeasure {
     pub origin_mm: Option<[f64; 3]>,
     /// The box around the part's box where it stands, in the project: the
     /// part's own box unless it is turned by other than right angles. None
-    /// for a part without a body.
+    /// for a part without a body, unless it is a component.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bbox_mm: Option<BBox>,
+    /// The component the call put there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<ComponentMade>,
 }
 
 pub struct PlacePart;
@@ -224,8 +237,8 @@ impl Tool for PlacePart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
-        requirements: &["F-111", "F-117", "F-119"],
+        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners.",
+        requirements: &["F-111", "F-117", "F-119", "F-404", "F-407"],
         errors: &PLACING_ERRORS,
     };
     type Input = PlacePartInput;

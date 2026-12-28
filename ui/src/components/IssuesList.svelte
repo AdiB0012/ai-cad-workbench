@@ -44,7 +44,7 @@
   import { Gradual } from '../lib/gradual.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
-  import { isReference } from '../lib/references';
+  import { isMade } from '../lib/references';
   import { betterWay, showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
@@ -64,10 +64,10 @@
 
   /** What says that a part was not checked: it has no shape, or no printer to check it for. */
   const NOT_CHECKED: (string | undefined)[] = ['no_shape', 'no_target'];
-  /** The parts with something to check. One that only holds a file to design around is made nowhere, so it needs neither (F-704). */
+  /** The parts with something to check. One that only holds a file to design around, or a bought component, is made nowhere, so it needs neither (F-704, F-404). */
   const checks = $derived(
     core.checks.filter(
-      ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && isReference(one)),
+      ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && !isMade(one)),
     ),
   );
   const list = new Gradual(() => checks.length);
@@ -428,7 +428,7 @@
 </script>
 
 <div class="issues" bind:this={root}>
-  {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length > 0 || core.assemblyOrder.findings.length > 0}
+  {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length + core.collisions.no_room.length > 0 || core.assemblyOrder.findings.length > 0}
     <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
   {/if}
   {#if checks.length === 0}

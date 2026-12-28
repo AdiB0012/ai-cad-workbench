@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::carried;
 use crate::component;
 use crate::graph::{
     Count, CrossPartRef, Entity, Extrude, Feature, Gear, Hole, HoleAt, HoleKind, Mirror, Operation,
@@ -401,17 +402,15 @@ impl<'a> Graph<'a> {
     /// How many holes a hole feature makes. At a component's points, its
     /// spec says (F-404).
     fn points(&self, f: &Hole) -> Option<u32> {
-        let HoleAt::CrossPart(CrossPartRef::Component { component, item }) = &f.at else {
-            return self.at(&f.at);
+        let item = match &f.at {
+            HoleAt::CrossPart(CrossPartRef::Component { item, .. }) => item,
+            HoleAt::CrossPart(CrossPartRef::Placed(on)) => &on.item,
+            _ => return self.at(&f.at),
         };
         if item == component::SHAFT {
             return Some(1);
         }
-        let Feature::Component(placed) = self.feature(component)? else {
-            return None;
-        };
-        let spec = self.state.component(&placed.component)?;
-        let spec = component::pinned(&placed.component, spec).ok()?;
+        let spec = self.drilled_for(f)?;
         let holes = component::holes_for(&spec, f.kind, f.size.as_deref()).ok()?;
         counted(holes.len())
     }
@@ -527,17 +526,28 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// The component `f` has its holes for: one of the part, or one that stands
+    /// in the project by itself (F-404).
+    fn drilled_for(&self, f: &Hole) -> Option<component::Spec> {
+        match &f.at {
+            HoleAt::CrossPart(CrossPartRef::Component { component, .. }) => {
+                let Feature::Component(placed) = self.feature(component)? else {
+                    return None;
+                };
+                let spec = self.state.component(&placed.component)?;
+                component::pinned(&placed.component, spec).ok()
+            }
+            HoleAt::CrossPart(CrossPartRef::Placed(on)) => {
+                carried::spec_at(self.state, &on.placed).ok()
+            }
+            _ => None,
+        }
+    }
+
     /// The holes of `f` whose screw goes into a thread of the component they
     /// are drilled at.
     fn ends_in_component(&self, f: &Hole) -> bool {
-        let HoleAt::CrossPart(CrossPartRef::Component { component, .. }) = &f.at else {
-            return false;
-        };
-        let Some(Feature::Component(placed)) = self.feature(component) else {
-            return false;
-        };
-        let spec = self.state.component(&placed.component);
-        spec.and_then(|spec| component::pinned(&placed.component, spec).ok())
+        self.drilled_for(f)
             .and_then(|spec| component::holes_for(&spec, f.kind, f.size.as_deref()).ok())
             // `holes_for` gives the holes of one thread, which are all
             // threaded or all plain.

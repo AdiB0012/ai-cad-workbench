@@ -49,6 +49,18 @@ describe('inspected', () => {
     expect(inspected(car.state, car.view)?.inputs?.lines).toContainEqual(['Offset Y', '-track_width / 2']);
   });
 
+  it('says how much room a space has, and what stands on it (F-407)', async () => {
+    const { state, view } = car;
+    const space = { from_mm: [-70, -25, 4], to_mm: [70, 25, 24] };
+    expect((await state.edit('set_skeleton', { name: 'battery_bay', space }, 'Add battery_bay'))?.ok).toBe(true);
+    view.openLayout({ kind: 'element', name: 'battery_bay' });
+    expect(inspected(state, view)).toMatchObject({ subtitle: 'Skeleton, space', result: { main: ['Room inside', '140 × 50 × 20 mm'] } });
+    expect(inspected(state, view)?.inputs?.lines.slice(2, 4)).toEqual([
+      ['From Z', '4 mm'],
+      ['To X', '70 mm'],
+    ]);
+  });
+
   it('shows what the user turned to last: the form or the selection', async () => {
     const { state, view } = car;
     await select('nose');

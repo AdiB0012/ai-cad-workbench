@@ -1,4 +1,5 @@
 import type {
+  CollisionsView,
   AlsoDiffers,
   ChangeSource,
   BodyMesh,
@@ -801,7 +802,7 @@ function createPart(args: Record<string, unknown>, model: Model): Proposed {
   const taken = nameRefusal('create_part', model, id, name);
   if (taken) return taken;
   const { made_for } = model;
-  const part: PartView = { id, name, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
+  const part: PartView = { id, name, bought: false, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
   return {
     model: { ...model, parts: [...model.parts, part] },
     result: { ok: true, measure: { part: id }, warnings: [], affected: [id], rebuilt: [], moves: [], error: null },
@@ -897,7 +898,7 @@ function addJoint(args: Record<string, unknown>, model: Model): Proposed {
   const loosePart: PartView[] =
     loose === null
       ? []
-      : [{ id: loose, name: readable(loose), made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
+      : [{ id: loose, name: readable(loose), bought: false, made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
   const count = typeof args.count === 'number' ? args.count : undefined;
   const calibrated = pieces.a.made_for?.target?.calibrated ?? false;
   return {
@@ -1449,6 +1450,8 @@ export interface MockCore extends Core {
   comparing(count: number): void;
   /** What cannot be put in where it stands, of the open project (F-112). */
   unreachable(findings: Unreachable[]): void;
+  /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
+  roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -1701,6 +1704,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
+        bought: false,
         aliases: { top: 'base.end' },
         prints: [],
         fits_off: [],
@@ -1741,6 +1745,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1797,6 +1802,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1826,6 +1832,7 @@ export function mockProjects(): Record<string, MockProject> {
     made_for,
     weight: null,
     lifecycle: MOCK_MODELED,
+    bought: false,
     aliases: {},
     prints: [],
     fits_off: [],
@@ -1889,6 +1896,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for: petg,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1903,6 +1911,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for: petg,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1927,6 +1936,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1943,6 +1953,7 @@ export function mockProjects(): Record<string, MockProject> {
         made_for,
         lifecycle: MOCK_MODELED,
         weight: null,
+        bought: false,
         aliases: {},
         prints: [],
         fits_off: [],
@@ -1966,6 +1977,7 @@ export function mockProjects(): Record<string, MockProject> {
     made_for,
     lifecycle: MOCK_MODELED,
     weight: null,
+    bought: false,
     aliases: {},
     prints: [],
     fits_off: [],
@@ -2012,6 +2024,7 @@ export function mockProjects(): Record<string, MockProject> {
     made_for,
     lifecycle: MOCK_MODELED,
     weight: null,
+    bought: false,
     aliases: {},
     prints: [],
     fits_off: [],
@@ -2184,6 +2197,7 @@ export function mockProjects(): Record<string, MockProject> {
       made_for,
       lifecycle: MOCK_MODELED,
       weight: null,
+      bought: false,
       aliases: {},
       prints: [],
       fits_off: [],
@@ -2414,6 +2428,7 @@ export function mockProjects(): Record<string, MockProject> {
           made_for,
           lifecycle: MOCK_MODELED,
           weight: null,
+          bought: false,
           aliases: {},
           prints: [],
           fits_off: [],
@@ -2445,6 +2460,7 @@ export function mockProjects(): Record<string, MockProject> {
           made_for,
           lifecycle: MOCK_MODELED,
           weight: null,
+          bought: false,
           aliases: {},
           prints: [],
           fits_off: [],
@@ -2872,6 +2888,8 @@ export function createMockCore(
   /** How many pairs of placed parts still wait to be compared (F-112). */
   let comparing = 0;
   let unreachable: Unreachable[] = [];
+  /** What a test says of the room components have (F-404, F-407). */
+  let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report, calibrated.get(`${printer} ${material}`));
@@ -3153,6 +3171,9 @@ export function createMockCore(
             ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
             : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
         ),
+        // F-404, F-407: each space and each component where the plan has it.
+        ...(plan.spaces ?? []).map((s): PlanCheck => ({ id: `spaces.${s.name}`, status: 'passed', measured_mm: null, detail: null })),
+        ...(plan.components ?? []).map((c): PlanCheck => ({ id: `layout.${c.part}`, status: 'passed', measured_mm: null, detail: null })),
         // F-102: Verify tries each key size, after the plan's own checks.
         ...(plan.parameters ?? []).map((p): PlanCheck => ({ id: `parameters.${p.name}`, status: 'passed', measured_mm: null, detail: null })),
       ],
@@ -3530,6 +3551,10 @@ export function createMockCore(
     // F-112: the core compares the placed parts after a change; here at once, unless a test holds it.
     const compared = mockCollisions(state.places, boxes, layout.clearance_mm ?? null, meshFiles);
     state.collisions = comparing === 0 || compared.pair_count === 0 ? compared : { ...compared, state: 'checking', findings: [], waiting_count: Math.min(comparing, compared.pair_count) };
+    // The zones and the sizes come from the components' specs, which the mock does not place: a test says what the core found.
+    if (state.collisions.state === 'checked') {
+      state.collisions = { ...state.collisions, findings: [...state.collisions.findings, ...roomless.findings], no_room: roomless.no_room };
+    }
     // F-112: how the parts go together takes the real shapes, so a test says what comes of it.
     const looking = state.collisions.state === 'checking';
     const atPlace = state.places.filter((place) => place.pose);
@@ -5473,6 +5498,10 @@ export function createMockCore(
     },
     unreachable(findings) {
       unreachable = findings;
+      publish();
+    },
+    roomless(found) {
+      roomless = found;
       publish();
     },
     saveCouponAs(answer) {

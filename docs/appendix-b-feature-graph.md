@@ -196,7 +196,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
-| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or `{"component": id, "item": "mount.holes"}` or `"item": "shaft"` for a `component` feature of the part, or an interface's hole points (section 5.3); `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it, or the steps of a bearing seat's shoulder), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
+| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or `{"component": id, "item": "mount.holes"}` or `"item": "shaft"` for a `component` feature of the part, or the same with `"placed": place` for one that stands in the project by itself, or an interface's hole points (section 5.3); `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it, or the steps of a bearing seat's shoulder), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 | `component` | `component` (its id in `components.lock`); `on` (plane or face); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | the roles in "Components" below: `f.seat`, `f.outer`, `f[m1].wall` and so on |
 | `import` | `file` (its name in `references/`: a SHA-256 with `step` or `stl`); `on` (plane or face); optional `unit`, only for STL (`mm`, `cm`, `m` or `inch`, default `mm`); optional `full_size`; optional `up` (`+X` to `-Z`, the axis of the file that points out of the plane, default `+Z`); optional `origin` (`file`, the default, or `base`: what of the file lies at the point); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | `f.face[1]`, `f.face[2]` and so on, in the order of the file |
@@ -432,15 +432,16 @@ An axis has a sense, so a pattern or a revolve never depends on how the kernel o
 
 ### 5.3 Cross-part references
 
-A `hole` takes the interface's and the component's form in `at`, and a `pin` the interface's. The skeleton's form is reserved: the schema accepts it in a feature, and the core refuses it there with `INVALID_INPUT`.
+A `hole` takes the interface's and both components' forms in `at`, and a `pin` the interface's. The skeleton's form is reserved: the schema accepts it in a feature, and the core refuses it there with `INVALID_INPUT`.
 
 Where a part stands is not in its file. `skeleton.json` holds the skeleton and `assembly.json` the places of the parts, which use the first form, or `{"interface": "motor_mount"}` for a part on an interface (architecture, "Skeleton and placed parts"). So a part that only moves keeps its feature graph and its version (AD-14).
 
 | Form | Example | Points at |
 | --- | --- | --- |
-| Skeleton | `{"skeleton": "deck"}` | A named plane, axis or point of the skeleton (F-117) |
+| Skeleton | `{"skeleton": "deck"}` | A named plane, axis, point or space of the skeleton (F-117) |
 | Interface | `{"interface": "motor_mount", "item": "hole_points", "side": "base"}` | The holes of an interface, for this part's side of it (F-118) |
 | Component | `{"component": "motor", "item": "mount.holes"}` | The mounting holes, or with `"item": "shaft"` the shaft, of the `component` feature `motor` of the same part (section 4.3, "Components") |
+| Placed component | `{"placed": "motor", "item": "mount.holes"}` | The same of the component that stands in the project by itself at the place `motor` (F-404) |
 
 Rules:
 
@@ -449,6 +450,7 @@ Rules:
 - Where the interface lies in the part follows from where the part stands, so the reference does not say it (architecture, "Interfaces between parts").
 - A sketch takes an interface's outline by its entity `outline`, not by this form. An `alignment_pin` and a `snap_fit` take no interface.
 - A component is a feature of the part that holds it, so the form names that feature and not the library's id. Where the component stands is then said once, in the feature.
+- A placed component is a part that holds nothing else. Where it lies in this part follows from where both stand, so this part needs exactly one place of its own, and the rebuild fails without one (architecture, "Components to build around").
 - Hole points carry ids in the interface. A hole `f[<id>]` on one side meets the hole with the same id on the other.
 - Every cross-part reference records what its value is computed from. Before a change is applied, the core lists the parts it rebuilds and the parts it only moves (F-119).
 

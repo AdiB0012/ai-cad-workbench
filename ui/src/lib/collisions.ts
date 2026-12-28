@@ -1,11 +1,12 @@
-// Which placed parts run into each other or come too near (F-112), in the
-// words of the Checks tab and as the viewport shows it. The core compares
+// Which placed parts run into each other or come too near (F-112), and which
+// components lack the room they need (F-404, F-407), in the words of the
+// Checks tab and as the viewport shows it. The core compares
 // the parts and says what is a finding; this file words one and finds the
 // bodies it speaks of. Names come from the model and show as text (F-810).
-import type { Collision, CollisionSide, CollisionsView, Vec3 } from './core';
+import type { Collision, CollisionSide, CollisionsView, NoRoom, Vec3, ZoneKind } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t } from './i18n/index.svelte';
-import { featureName, placeName } from './names.svelte';
+import { featureName, isAlone, placeName } from './names.svelte';
 import type { View } from './view.svelte';
 import type { ClashDrawing } from './viewport/clash';
 import type { FaceAt } from './viewport/scene';
@@ -17,6 +18,7 @@ export const NO_COLLISIONS: CollisionsView = {
   state: 'nothing',
   clearance_mm: null,
   findings: [],
+  no_room: [],
   touching: [],
   not_compared: [],
   pair_count: 0,
@@ -27,9 +29,10 @@ export const NO_COLLISIONS: CollisionsView = {
 /** The least and the most clearance `set_clearance` takes, in mm: above the first, up to the second. */
 export const CLEARANCE_MM = [0, 100] as const;
 
-/** Names a finding as long as the same two things meet, however they do. */
-export function clashKey({ a, b }: Pick<Collision, 'a' | 'b'>): string {
-  return [a, b].map(({ place, item, body }) => `${place}/${item ?? ''}/${body ?? ''}`).join('|');
+/** Names a finding as long as the same two things meet, however they do. What lies in several zones of a component is several findings. */
+export function clashKey(found: Collision): string {
+  const things = [found.a, found.b].map(({ place, item, body }) => `${place}/${item ?? ''}/${body ?? ''}`);
+  return [...things, ...(found.kind === 'keep_out' ? [`zone ${found.number}`] : [])].join('|');
 }
 
 /** The finding the viewport shows, or `null` when there is none, such as after an edit that ended it. */
@@ -49,7 +52,7 @@ function itemName(part: string, item: string): string {
 /** What a finding calls one of its two things. */
 export function sideName({ place, part, item }: CollisionSide): string {
   const at = placeName(place, part);
-  return item === null ? at : t('clash.item', { item: itemName(part, item), at });
+  return item === null || isAlone(part) ? at : t('clash.item', { item: itemName(part, item), at });
 }
 
 /** A length in mm, to 0.01 mm (NF-21). */
@@ -62,24 +65,69 @@ function mm3(value: number): string {
   return new Intl.NumberFormat(locale(), value < 100 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 0 }).format(value);
 }
 
-/** The finding's short label: how much two things overlap, or how near they come. */
+/** What a zone keeps room for, such as "cables". */
+const zoneFor = (zone: ZoneKind): string => t(`components.zone.${zone}`);
+
+/** A move along the project's axes, such as "9.00 mm along −X". */
+export function moveText(by: Vec3): string {
+  const ways = by.flatMap((along, i) => (Math.abs(along) < 0.0005 ? [] : [t('clash.along', { by: mm(Math.abs(along)), axis: `${along < 0 ? '−' : '+'}${'XYZ'[i]!}` })]));
+  return ways.join(', ');
+}
+
+/** What would make room for the component that is in the way (F-407), or `null` where no one thing would. */
+function remedyText(found: Collision): string | null {
+  if (found.kind !== 'overlap' || found.remedy === null) return null;
+  const what = sideName(found.a.item === null ? found.b : found.a);
+  const { remedy } = found;
+  return remedy.kind === 'move'
+    ? t('clash.moveIt', { what, way: moveText(remedy.by_mm) })
+    : t('clash.tooLong', { what, needs: mm(remedy.needs_mm), has: mm(remedy.has_mm), over: mm(remedy.needs_mm - remedy.has_mm) });
+}
+
+/** Whether a finding is a failure, or something to look at. */
+export const clashStatus = ({ kind }: Collision): 'fail' | 'warn' => (kind === 'overlap' ? 'fail' : 'warn');
+
+/** The finding's short label: how much two things overlap, whose room one lies in, or how near they come. */
 export function clashLabel(found: Collision): string {
+  if (found.kind === 'keep_out') return t('clash.keepOut', { what: zoneFor(found.zone) });
   return found.kind === 'overlap' ? t('clash.overlap', { volume: mm3(found.volume_mm3) }) : t('clash.close', { gap: mm(found.gap_mm) });
 }
 
-/** Both things with their faces, and how deep the one is in the other. */
+/** Both things with their faces, how deep the one is in the other, and what would help. */
 export function clashDetail(found: Collision): string {
   const side = (one: CollisionSide) => (one.faces.length === 0 ? sideName(one) : t('clash.side', { name: sideName(one), faces: one.faces.join(', ') }));
+  if (found.kind === 'keep_out') return t('clash.keepOutDetail', { a: sideName(found.a), b: side(found.b), deep: mm(found.deep_mm) });
   const both = t('clash.both', { a: side(found.a), b: side(found.b) });
-  return found.kind === 'overlap' ? t('clash.deep', { both, deep: mm(found.deep_mm) }) : both;
+  if (found.kind === 'close') return both;
+  const deep = t('clash.deep', { both, deep: mm(found.deep_mm) });
+  const help = remedyText(found);
+  return help === null ? deep : `${deep}. ${help}`;
 }
 
 /** What the card over the view says of the finding it shows. */
 export function clashLine(found: Collision): string {
   const names = { a: sideName(found.a), b: sideName(found.b) };
-  return found.kind === 'overlap'
-    ? t('clash.overlapLine', { ...names, volume: mm3(found.volume_mm3), deep: mm(found.deep_mm) })
-    : t('clash.closeLine', { ...names, gap: mm(found.gap_mm) });
+  if (found.kind === 'keep_out') return t('clash.keepOutLine', { ...names, what: zoneFor(found.zone), deep: mm(found.deep_mm) });
+  if (found.kind === 'close') return t('clash.closeLine', { ...names, gap: mm(found.gap_mm) });
+  const help = remedyText(found);
+  return [t('clash.overlapLine', { ...names, volume: mm3(found.volume_mm3), deep: mm(found.deep_mm) }), ...(help === null ? [] : [help])].join(' ');
+}
+
+/** How a component does not fit the space it stands on (F-407): the room it keeps free is less than the component itself. */
+export const roomStatus = ({ sticks_out }: NoRoom): 'fail' | 'warn' => (sticks_out ? 'fail' : 'warn');
+
+/** The short label of a component without room: how much too long it is, or that it only stands wrong. */
+export function roomLabel({ too_long, space }: NoRoom): string {
+  const [worst] = too_long;
+  return worst ? t('clash.roomLong', { over: mm(worst.needs_mm - worst.has_mm) }) : t('clash.roomOut', { space });
+}
+
+/** What does not fit, by how much, and what would help. */
+export function roomDetail({ place, part, space, zone, too_long, move_mm, fits_turned }: NoRoom): string {
+  const name = placeName(place, part);
+  const what = zone === null ? name : t('clash.withZone', { name, what: zoneFor(zone) });
+  const long = too_long.map(({ axis, needs_mm, has_mm }) => t('clash.roomNeeds', { what, space, axis: 'XYZ'[axis]!, needs: mm(needs_mm), has: mm(has_mm) }));
+  return [...long, ...(fits_turned ? [t('clash.roomTurned')] : []), ...(move_mm ? [t('clash.roomMove', { what, way: moveText(move_mm) })] : [])].join(' ');
 }
 
 /** How the assembly as a whole does: the row above its findings. */
@@ -89,14 +137,17 @@ export interface ClashSummary {
 }
 
 export function clashSummary(view: CollisionsView): ClashSummary {
-  const { findings, clearance_mm, pair_count, waiting_count, waiting_parts, not_compared } = view;
-  const overlaps = findings.filter((found) => found.kind === 'overlap').length;
-  const near = findings.length - overlaps;
+  const { findings, no_room, clearance_mm, pair_count, waiting_count, waiting_parts, not_compared } = view;
+  const many = (kind: Collision['kind']) => findings.filter((found) => found.kind === kind).length;
+  const [overlaps, kept, near, roomless] = [many('overlap'), many('keep_out'), many('close'), no_room.length];
   const said = [
     ...(overlaps > 0 ? [t(overlaps === 1 ? 'clash.oneOverlap' : 'clash.overlaps', { count: overlaps })] : []),
+    ...(roomless > 0 ? [t(roomless === 1 ? 'clash.oneRoomless' : 'clash.roomless', { count: roomless })] : []),
+    ...(kept > 0 ? [t(kept === 1 ? 'clash.oneKeptOut' : 'clash.keptOut', { count: kept })] : []),
     ...(near > 0 && clearance_mm !== null ? [t(near === 1 ? 'clash.oneNear' : 'clash.near', { count: near, clearance: mm(clearance_mm) })] : []),
   ];
-  const status = overlaps > 0 ? 'fail' : near > 0 ? 'warn' : 'none';
+  const worst = [...findings.map(clashStatus), ...no_room.map(roomStatus)];
+  const status = worst.includes('fail') ? 'fail' : worst.length > 0 ? 'warn' : 'none';
   if (view.state === 'checking') {
     const left = waiting_count > 0 ? t('clash.left', { count: waiting_count, all: pair_count }) : t('clash.waits', { count: waiting_parts.length });
     return { status, detail: [...said, left].join(' ') };
@@ -141,9 +192,9 @@ function facesOf(stands: Stand[], side: CollisionSide): FaceAt[] {
  */
 export function clashDrawing(found: Collision, stands: Stand[], shape: ParsedMesh | null): ClashDrawing {
   const things = [found.a, found.b].map((side) => new Set(bodiesOf(stands, side).map(({ key }) => key))) as unknown as ClashDrawing['things'];
-  if (found.kind === 'overlap') {
+  if (found.kind !== 'close') {
     return {
-      kind: found.kind,
+      kind: clashStatus(found) === 'fail' ? 'overlap' : 'close',
       things,
       shape: shape && found.shape && { mesh: shape, pose: found.shape.pose },
       gap: null,

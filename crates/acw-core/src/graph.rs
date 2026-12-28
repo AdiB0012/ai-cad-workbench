@@ -387,16 +387,26 @@ pub struct SketchLineRef {
     pub reverse: bool,
 }
 
-/// A reference to the skeleton, an interface or a component of the part
-/// (Appendix B, 5.3). A hole may go at a component's points or an
-/// interface's, and a pin at an interface's. The skeleton is reserved: the
-/// file may hold one, and the core refuses it.
+/// A reference to the skeleton, an interface, a component of the part or one
+/// that stands in the project by itself (Appendix B, 5.3). A hole may go at a
+/// component's points or an interface's, and a pin at an interface's. The
+/// skeleton is reserved: the file may hold one, and the core refuses it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CrossPartRef {
     Skeleton { skeleton: String },
     Interface(InterfaceRef),
     Component { component: String, item: String },
+    Placed(PlacedRef),
+}
+
+/// `{"placed": "motor", "item": "mount.holes"}`: the points of the component
+/// that stands in the project at the place `motor` ([`crate::carried`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedRef {
+    pub placed: String,
+    pub item: String,
 }
 
 /// `{"interface": "mount", "item": "hole_points", "side": "base"}`: what an

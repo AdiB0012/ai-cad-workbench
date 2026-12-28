@@ -25,7 +25,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::assembly::{Mount, OnSkeleton, Pose};
+use crate::assembly::{OnSkeleton, Pose, unbuilt};
 use crate::error::Error;
 use crate::graph::{FitClass, HoleKind, HolePoint, PinEnd, Point, Quantity};
 use crate::names::is_identifier;
@@ -504,27 +504,8 @@ pub fn seat_in(
         .interface(name)
         .ok_or_else(|| format!("the project has no interface {name:?}"))?;
     let of_part = || state.placements().filter(|(_, held)| held.part == part);
-    // The part as it stands at `id`, without its rebuild.
-    let stands = |id: &str| -> Result<(Mount, Pose), String> {
-        let held = state
-            .placement(id)
-            .ok_or_else(|| format!("there is no place {id:?}"))?;
-        if let Some(face) = held.face() {
-            return Err(format!(
-                "{part} is held at {id:?} by its own face {face:?}, whose place comes after the \
-                 holes; hold it by its origin or one of its axes, so that the app knows where \
-                 interface {name:?} lies in it"
-            ));
-        }
-        let mount = held
-            .mount(id, state, values)
-            .map_err(|err| err.to_string())?;
-        let anchor = held
-            .anchored(id, state, None)
-            .map_err(|err| err.to_string())?;
-        let pose = mount.on_its_base(&anchor);
-        Ok((mount, pose))
-    };
+    let what = format!("interface {name:?}");
+    let stands = |id: &str| unbuilt(state, values, id, &what);
     let mut on_it = of_part()
         .filter(|(_, held)| held.on.interface() == Some(name))
         .map(|(id, _)| id);
@@ -540,7 +521,7 @@ pub fn seat_in(
                 ));
             }
         }
-        return Ok(tidy(Pose::AS_MODELED.seen_from(&pose)));
+        return Ok(Pose::AS_MODELED.seen_from(&pose).tidy());
     }
     let places: Vec<&str> = of_part().map(|(id, _)| id).collect();
     match places.as_slice() {
@@ -553,24 +534,13 @@ pub fn seat_in(
             let lies = interface
                 .resolve(name, state, values)
                 .map_err(|err| err.to_string())?;
-            Ok(tidy(lies.pose.seen_from(&mount.base.then(&pose))))
+            Ok(lies.pose.seen_from(&mount.base.then(&pose)).tidy())
         }
         all => Err(format!(
             "{part} stands in {} places, and interface {name:?} would lie elsewhere in it at each; \
                  put one of them on the interface",
             all.len()
         )),
-    }
-}
-
-/// `pose` without the noise of the arithmetic, so that a part whose place
-/// and interface move together has the same numbers as before (AD-14,
-/// NF-09).
-fn tidy(pose: Pose) -> Pose {
-    let to = |digits: f64| move |c: f64| (c * digits).round() / digits + 0.0;
-    Pose {
-        rotation: pose.rotation.map(|row| row.map(to(1e12))),
-        move_mm: pose.move_mm.map(to(1e9)),
     }
 }
 

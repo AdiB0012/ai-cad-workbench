@@ -43,6 +43,7 @@ use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Enough, Gate, Geometry, NoWorker, Placed, Shown};
+use crate::layout::Tried;
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
@@ -52,6 +53,7 @@ use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
 use crate::story::{NoStory, Story};
+use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, open_in_slicer};
 use crate::versions::{self, NoVersions, Versions};
 
@@ -327,6 +329,15 @@ impl CommandPath {
         search.is_searching()
     }
 
+    /// What does not go together of the components of `plan` in the committed
+    /// model, where the plan puts them (F-407): what `submit_plan` refuses a
+    /// plan for, for a user who edits one.
+    pub fn try_plan(&mut self, plan: &SubmitPlanInput) -> Result<Tried, ToolError> {
+        let library = self.executor.components();
+        let model = self.transactions.state();
+        crate::layout::tried(plan, &mut self.gate, model, &library)
+    }
+
     /// The search for the best way to print `part` of the committed model,
     /// with every fix it needs (F-505, F-506).
     pub fn optimization(&self, part: &str) -> Optimization {
@@ -552,7 +563,7 @@ impl CommandPath {
     /// call it: it is no tool (see [`crate::verify`]).
     pub fn verify(
         &mut self,
-        plan: &crate::tools::submit_plan::SubmitPlanInput,
+        plan: &SubmitPlanInput,
         depth: crate::verify::Depth,
         parts: Option<&[String]>,
     ) -> crate::verify::Verdict {
@@ -621,6 +632,12 @@ impl CommandPath {
         let state = self.transactions.state();
         self.gate
             .collisions(state, state.clearance_mm(), None, false)
+    }
+
+    /// What of the committed model does not fit the space it stands in (F-407),
+    /// as far as the gate knows: see [`crate::spaces::no_room`].
+    pub fn no_room(&mut self) -> Vec<crate::spaces::NoRoom> {
+        crate::spaces::no_room(&mut self.gate, self.transactions.state())
     }
 
     /// Compares some more pairs of parts of the committed model, and says
@@ -1900,9 +1917,9 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
 /// window does, with the registry's tools, and so does `optimize_part`.
-/// `explain_value` asks the project's
-/// history who set a value, and `open_version`, `start_variant` and
-/// `open_variant` read the project's kept versions.
+/// `explain_value` asks the project's history who set a value, `submit_plan`
+/// compares the components it puts in place first, and `open_version`,
+/// `start_variant` and `open_variant` read the project's kept versions.
 struct Routed<'a> {
     registry: &'a Registry,
     core: &'a dyn Executor,
@@ -1967,6 +1984,12 @@ impl Executor for Routed<'_> {
             }
             Call::CheckCollisions(input) => {
                 crate::collisions::check_collisions(&mut self.gate.borrow_mut(), model, input)
+            }
+            // What a plan is built around has to go together (F-407).
+            Call::SubmitPlan(input) => {
+                let library = self.core.components();
+                crate::layout::go_together(input, &mut self.gate.borrow_mut(), model, &library)?;
+                self.core.run(call, ctx, model)
             }
             Call::ScoreOrientations(input) => {
                 self.gate.borrow_mut().score_orientations(model, input)

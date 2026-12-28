@@ -624,7 +624,7 @@
   });
   /** The mesh of what its two things share, by handle: `null` when it could not be read. */
   let shared = $state.raw<{ handle: string; mesh: ParsedMesh | null } | null>(null);
-  const sharedHandle = $derived(clash?.kind === 'overlap' ? (clash.shape?.mesh ?? null) : null);
+  const sharedHandle = $derived(clash && clash.kind !== 'close' ? (clash.shape?.mesh ?? null) : null);
   $effect(() => {
     const handle = sharedHandle;
     if (handle === null) return;
@@ -1848,10 +1848,10 @@
       </div>
     {/if}
     {#if clash}
-      <div class="clash" role="group" bind:this={clashCard} aria-label={t('clash.view')} data-kind={clash.kind}>
+      <div class="clash" role="group" bind:this={clashCard} aria-label={t('clash.view')} data-kind={clash.kind === 'overlap' ? 'overlap' : 'close'}>
         <p role="status">
           {clashLine(clash)}
-          {#if clash.kind === 'overlap' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
+          {#if clash.kind !== 'close' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
         </p>
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>

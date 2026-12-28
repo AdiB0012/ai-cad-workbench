@@ -1,0 +1,46 @@
+# A servo of the standard size that the user measured, with the room its cable
+# and its horn need (F-402). Nobody makes it: the sizes are those of the class.
+model = "Steering servo"
+category = "servo"
+
+[envelope]
+shape = "box"
+length_mm = 40.0
+width_mm = 20.0
+height_mm = 37.0
+sinks_mm = 27.0
+measured = true
+
+[flange]
+length_mm = 54.0
+width_mm = 20.0
+thickness_mm = 2.5
+measured = true
+
+[shaft]
+diameter_mm = 6.0
+length_mm = 4.0
+side = "away"
+offset_mm = 10.0
+measured = true
+
+[mount]
+measured = true
+
+[[mount.holes]]
+thread = "M3"
+spacing_x_mm = 49.5
+spacing_y_mm = 10.0
+diameter_mm = 3.5
+
+[[keep_out.zones]]
+zone = "cables"
+side = "south"
+reach_mm = 15.0
+from_mm = -27.0
+to_mm = -17.0
+
+[[keep_out.zones]]
+zone = "moving"
+side = "away"
+reach_mm = 12.0

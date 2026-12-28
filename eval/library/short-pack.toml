@@ -1,0 +1,17 @@
+# A short battery pack that the user measured, with the room its cable needs at
+# one end (F-402). Nobody makes it: it is there to be shorter than the built-in
+# one.
+model = "Short pack"
+category = "battery"
+
+[envelope]
+shape = "box"
+length_mm = 96.0
+width_mm = 47.0
+height_mm = 25.0
+measured = true
+
+[[keep_out.zones]]
+zone = "cables"
+side = "east"
+reach_mm = 20.0

@@ -14,7 +14,7 @@ import pytest
 from test_component import MOTOR, component, screws
 from test_export import project
 from test_holes_patterns import circle, hole, linear
-from test_rebuild import extrude, part, plate, rect, sketch
+from test_rebuild import extrude, main, part, plate, rect, sketch
 from test_standard import B608, M3, M3_INSERT, M3_NUT, ring, standard
 
 from acw_geometry import collide as module
@@ -22,6 +22,7 @@ from acw_geometry import frame
 from acw_geometry.collide import collide, forget, request
 from acw_geometry.mesh import HEADER, MAGIC
 from acw_geometry.query import QueryError
+from acw_geometry.rebuild import rebuild_part
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
 
 Features = list[dict[str, Any]]
@@ -347,6 +348,108 @@ def test_a_component_gives_way_by_its_slack() -> None:
     assert tight["past_fit_mm3"] == pytest.approx(ring(27.6, 26.0, 20.0), rel=1e-6)
 
 
+# ---- The room a component needs (F-404, F-407) ---------------------------------
+
+# A battery of 140 x 50 x 20 mm on its own, and the zones it keeps free.
+BATTERY: dict[str, Any] = {"body": {"size_mm": [140.0, 50.0], "from_mm": 0.0, "to_mm": 20.0}}
+PLUG = [{"min_mm": [70.0, -25.0, 0.0], "max_mm": [85.0, 25.0, 20.0]}]
+ON_XY = {"plane": "XY", "offset_mm": 0.0}
+
+
+def around(a: Features, b: Features, where: dict[str, Any],
+           keep_out: dict[str, Any]) -> list[dict[str, Any]]:
+    """What `a` and `b` at `where` come to when `b` keeps `keep_out` free."""
+    params = {"parts": {"a": part(*a), "b": {**part(*b), "keep_out": keep_out}},
+              "pairs": [{"a": "a", "b": "b", "at": where, "clearance_mm": 0.0}]}
+    assert request(params) is None
+    (answer,) = collide(params, None)["pairs"]
+    assert "failed" not in answer, answer
+    return answer["found"]
+
+
+def wall(name: str, x: float, thick: float = 4.0) -> Features:
+    """An upright wall across X from `x` on, as high as the battery."""
+    return [sketch(f"{name}_line", rect("e", x, -30, x + thick, 30)),
+            extrude(name, f"{name}_line", 20.0, body=name)]
+
+
+def test_a_wall_in_the_room_of_a_plug_is_found_though_it_touches_nothing() -> None:
+    battery = component(BATTERY, on=ON_XY)
+    front = wall("front", 80.0)
+    (one,) = around(front, [battery], at(), {"c": [PLUG]})
+    assert (one["kind"], one["of"], one["zone"]) == ("keep_out", "b", 0)
+    # The wall reaches 4 mm of the plug's 15, over its whole width and height.
+    assert one["volume_mm3"] == pytest.approx(4.0 * 50.0 * 20.0)
+    assert one["deep_mm"] == pytest.approx(4.0, abs=1e-6)
+    assert one["at_mm"] == pytest.approx([82.0, 0.0, 10.0])
+    assert one["a_faces"][0].startswith("front.")
+    assert (one["b_faces"], one["a_body"], one["b"]) == ([], "front", "c")
+    # Past the plug's room there is nothing to find, nor where the zone is
+    # another component's own.
+    assert around(wall("front", 85.0), [battery], at(), {"c": [PLUG]}) == []
+    # The zone goes along with the component.
+    (moved,) = around(front, [battery], at(x=5.0), {"c": [PLUG]})
+    assert moved["volume_mm3"] == pytest.approx(4.0 * 50.0 * 20.0)
+    assert around(front, [battery], at(x=20.0), {"c": [PLUG]})[0]["kind"] == "overlap"
+
+
+def test_a_hollow_zone_leaves_the_component_itself_out() -> None:
+    motor = component(MOTOR, on=ON_XY)
+    air = [{"at_mm": [0.0, 0.0], "d_mm": 38.0, "inner_d_mm": 28.0, "from_mm": 0.0, "to_mm": 30.0}]
+    rib = [sketch("r", rect("e", 16, -1, 30, 1)), extrude("rib", "r", 30.0)]
+    (one,) = around(rib, [motor], at(), {"c": [air]})
+    assert one["kind"] == "keep_out"
+    assert one["deep_mm"] == pytest.approx(2.0, abs=0.05)
+    # A plate it stands on only touches the zone; the shaft goes into it.
+    top = main(rebuild_part(part(*plate())))["bbox_mm"]["max"][2]
+    assert [f["kind"] for f in around(plate(), [motor], at(z=top), {"c": [air]})] == ["overlap"]
+
+
+def test_another_component_in_a_zone_is_found() -> None:
+    battery = component(BATTERY, on=ON_XY)
+    motor = component(MOTOR, on=ON_XY)
+    (one,) = around([motor], [battery], at(x=-90.0), {"c": [PLUG]})
+    assert (one["kind"], one["a"], one["of"]) == ("keep_out", "c", "b")
+
+
+@pytest.mark.parametrize(("walls", "free"), [
+    # Between two walls 120 mm apart.
+    ((-64.0, 60.0), [60.0, 60.0]),
+    # Only the front one is in the way.
+    ((-90.0, 60.0), [86.0, 60.0]),
+    ((None, 60.0), [None, 60.0]),
+])
+def test_an_overlap_says_how_much_room_the_component_has(
+        walls: tuple[float | None, float], free: list[float | None]) -> None:
+    back, front = walls
+    both = [*wall("front", front), *(wall("back", back) if back is not None else [])]
+    # The two walls are bodies of their own, and each is compared by itself.
+    found_ = around(both, [component(BATTERY, on=ON_XY)], at(), {})
+    room = {one["a_body"]: one["room"] for one in found_ if one["kind"] == "overlap"}
+    ahead = room["front"]
+    assert ahead["of"] == "b"
+    assert ahead["size_mm"] == pytest.approx([140.0, 50.0, 20.0])
+    assert ahead["axes"][0] == pytest.approx([1.0, 0.0, 0.0])
+    assert ahead["free_mm"][0] == [None, pytest.approx(free[1], abs=1e-6)]
+    if back is not None and back > -70.0:
+        assert room["back"]["free_mm"][0] == [pytest.approx(free[0], abs=1e-6), None]
+
+
+def test_a_floor_it_stands_on_takes_none_of_a_component_s_room() -> None:
+    floor = [sketch("f", rect("e", -100, -40, 100, 40)), extrude("floor", "f", 4.0, direction="reverse", body="floor")]
+    turned = {"rotation": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+              "move_mm": [0.0, 0.0, -1.0]}
+    (one,) = around(floor, [component(BATTERY, on=ON_XY)], turned, {})
+    # It is 1 mm deep in the floor, and free to go up.
+    assert one["room"]["free_mm"][2] == [pytest.approx(9.0, abs=1e-6), None]
+    # Its length runs along the project's Y.
+    assert one["room"]["axes"][0] == pytest.approx([0.0, 1.0, 0.0])
+    # A round one has its length alone.
+    (motor,) = around(floor, [component(MOTOR, on=ON_XY)], at(z=-3.0), {})
+    assert motor["room"]["free_mm"][:2] == [None, None]
+    assert motor["room"]["free_mm"][2] == [pytest.approx(12.0, abs=1e-6), None]
+
+
 def test_every_copy_of_a_bought_part_has_its_own_name() -> None:
     row = [*plate(), standard("s", "screw", M3, [("a", -10, 0)], TOP),
            linear("row", ["s"], 3, 10.0)]
@@ -413,6 +516,13 @@ def test_a_nut_is_held_by_its_pocket() -> None:
     ({"parts": {"a": {"part": "test"}}}, "a part id and a feature list"),
     ({"parts": {"a": {**part(*plate()), "fits_mm": {"s": {"shank": -0.1}}}}}, "fits_mm"),
     ({"parts": {"a": {**part(*plate()), "fits_mm": {"s": {"head": 0.1}}}}}, "round faces"),
+    ({"parts": {"a": {**part(*plate()), "keep_out": {"s": [[{"min_mm": [0, 0, 0]}]]}}}},
+     "the blocks of each zone"),
+    ({"parts": {"a": {**part(*plate()), "keep_out": {"s": [[
+        {"min_mm": [0, 0, 0], "max_mm": [1, 0, 1]}]]}}}}, "the blocks of each zone"),
+    ({"parts": {"a": {**part(*plate()), "keep_out": {"s": [[
+        {"at_mm": [0, 0], "d_mm": 5, "inner_d_mm": 6, "from_mm": 0, "to_mm": 1}]]}}}},
+     "the blocks of each zone"),
     ({"pairs": [{"a": "c"}]}, "names its first part"),
     ({"pairs": [{"a": "a", "clearance_mm": 0.5}]}, "no more than that"),
     ({"pairs": [{"a": "a", "b": "c", "at": at(), "clearance_mm": 0.5}]}, "b, at and clearance_mm"),

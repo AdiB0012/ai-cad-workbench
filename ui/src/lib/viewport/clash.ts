@@ -1,5 +1,6 @@
-// What two parts share, the air between them where it is too thin, or how far
-// a tool gets (F-112): the one finding the view shows. Its two things are
+// What two parts share, what lies in the room a component keeps free (F-404),
+// the air between two parts where it is too thin, or how far a tool gets
+// (F-112): the one finding the view shows. Its two things are
 // drawn see-through and all else faint (see the scene); here is what lies over
 // them: the shared solid, or the line across the gap, and a ring that keeps
 // its size on the screen, so a spot of a tenth of a millimetre is found on a
@@ -29,7 +30,7 @@ import type { FaceAt } from './scene';
 
 /** A finding as the scene draws it. Every point is where the parts stand. */
 export interface ClashDrawing {
-  /** `close` also for what cannot be put in: both are warnings. */
+  /** `close` also for what cannot be put in and what lies in a keep-out zone: all are warnings. */
   kind: 'overlap' | 'close';
   /** The bodies of its two things, by key. */
   things: [ReadonlySet<string>, ReadonlySet<string>];

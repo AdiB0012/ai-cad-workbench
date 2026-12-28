@@ -40,6 +40,7 @@ use crate::source::{Source, check_listed, is_word_list};
 pub mod catalog;
 pub mod edit;
 pub mod reading;
+pub mod room;
 pub mod solid;
 
 /// The version of the spec layout this crate reads.
@@ -428,6 +429,13 @@ pub struct Zone {
     pub side: Side,
     /// How far the zone reaches from the component.
     pub reach_mm: f64,
+    /// Beside the body: where the zone begins and ends, from the mounting
+    /// face, such as at the end a servo's cable comes out of. The whole
+    /// height of the body without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_mm: Option<f64>,
 }
 
 /// What a keep-out zone is for.
@@ -768,6 +776,7 @@ impl Component {
             }
             for (i, zone) in keep_out.zones.iter().enumerate() {
                 size(&format!("keep_out.zones[{i}].reach_mm"), zone.reach_mm)?;
+                self.check_heights(&format!("keep_out.zones[{i}]"), zone)?;
             }
         }
         if let Some(mass) = &self.mass {
@@ -793,6 +802,26 @@ impl Component {
             .map(|(group, _, cite)| (group.to_string(), cite))
             .collect();
         check_listed(&self.sources, &cited)
+    }
+
+    /// A zone beside the body lies at the body's own height.
+    fn check_heights(&self, field: &str, zone: &Zone) -> Result<(), String> {
+        if zone.from_mm.is_none() && zone.to_mm.is_none() {
+            return Ok(());
+        }
+        if matches!(zone.side, Side::Mount | Side::Away) {
+            return Err(format!(
+                "{field} lies at an end of the body, so it takes no from_mm and no to_mm"
+            ));
+        }
+        let [low, high] = self.envelope.span_mm();
+        let (from, to) = (zone.from_mm.unwrap_or(low), zone.to_mm.unwrap_or(high));
+        if !(low <= from && from < to && to <= high) {
+            return Err(format!(
+                "{field} runs from {from} to {to} mm, and the body from {low} to {high} mm"
+            ));
+        }
+        Ok(())
     }
 
     fn check_unknown(&self) -> Result<(), String> {

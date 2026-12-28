@@ -167,18 +167,25 @@ def _vec3(numbers: list[float]) -> Vec3:
 
 def seat_frame(feature: dict[str, Any], frame: Frame, reference: str | None) -> Frame:
     """Where an interface lies in the part, for a feature that takes a side
-    of it on the plane of `frame` (F-118). The core gives its middle, its
+    of it on the plane of `frame` (F-118), or a component that stands beside
+    the part, for its mounting holes (F-404). The core gives its middle, its
     first axis and the way it faces. The plane must be square to that way, or
     the two sides would not meet."""
     seat = feature["seat"]
     normal = _vec3(seat["normal"])
     if not gp_Dir(*normal).IsParallel(gp_Dir(*frame.normal), SQUARE_RAD):
+        what = seated_at(feature)
         raise RebuildError("INVALID_INPUT", feature["id"],
-                           "the interface does not lie flat on this face; choose a face that "
-                           "looks the way the interface does, or the opposite way",
+                           f"the {what} does not lie flat on this face; choose a face that "
+                           f"looks the way the {what} does, or the opposite way",
                            reference=reference)
     x = _vec3(seat["x"])
     return Frame(_vec3(seat["origin_mm"]), x, _cross(normal, x), normal)
+
+
+def seated_at(feature: dict[str, Any]) -> str:
+    """What a message calls the thing whose place a feature follows."""
+    return "component" if feature["seat"].get("of") == "component" else "interface"
 
 
 def seat_behind(feature: dict[str, Any], frame: Frame) -> float:

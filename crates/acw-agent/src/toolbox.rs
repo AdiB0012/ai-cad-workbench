@@ -16,7 +16,7 @@ use acw_tools::spec::Effect;
 use acw_tools::{Context, Phase, Registry, ToolError, catalogue};
 use serde_json::{Map, Value, json};
 
-use crate::{context, tool_name};
+use crate::{SUBMIT_PLAN, context, tool_name};
 
 /// The tool lists of this build, made once from the registry.
 struct Toolbox {
@@ -202,6 +202,19 @@ fn without_the_pickers_own(schema: &mut Value) {
         for own in ["printer", "nozzle_mm", "nozzle_material"] {
             fields.remove(own);
         }
+    }
+}
+
+/// The plan of a small window has no fields for the components it builds
+/// around and for their spaces (F-404, F-407): a layout of several takes more
+/// than such a window holds. Its steps can still place one, and Verify and
+/// `check_collisions` find what does not fit.
+pub(crate) fn without_layout(tools: &mut [ToolDef]) {
+    let plan = tools.iter_mut().find(|tool| tool.name == SUBMIT_PLAN);
+    let fields = plan.and_then(|plan| plan.input_schema.get_mut("properties"));
+    if let Some(Value::Object(fields)) = fields {
+        fields.remove("components");
+        fields.remove("spaces");
     }
 }
 

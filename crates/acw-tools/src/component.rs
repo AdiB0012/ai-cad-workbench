@@ -20,14 +20,14 @@ use std::collections::BTreeSet;
 pub use acw_core::component::Spec;
 use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
-use acw_rules::component::{Basis, MountingHole, Shape, Unmeasured};
+use acw_rules::component::{Basis, MountingHole, Shape, Side, Unmeasured};
 use serde_json::{Value, json};
 
 use crate::add::{added, rebuilt};
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::policy::Context;
-use crate::tools::add_component::{AddComponentInput, MountHoles};
+use crate::tools::add_component::{AddComponentInput, ComponentMade, MountHoles};
 use crate::tools::find_components::{
     ComponentCategory, FindComponentsInput, FoundComponent, FoundComponents,
 };
@@ -100,6 +100,7 @@ fn listed(spec: &Spec) -> FoundComponent {
             .shaft
             .as_ref()
             .map(|s| format!("{} mm round, {} mm long", s.diameter_mm, s.length_mm)),
+        keeps_free: keeps_free(spec),
         not_measured: words(open),
         not_known: words(unknown),
     }
@@ -142,6 +143,12 @@ pub(crate) fn knows(library: &[Spec], named: &Named) -> bool {
     holds(library, &named.id, &named.maker, &named.model)
 }
 
+/// Whether the name of `spec` came with the project (NF-12): the user's
+/// library does not hold it.
+pub(crate) fn from_outside(spec: &Spec, library: &[Spec]) -> bool {
+    !holds(library, &spec.id, &spec.maker, &spec.model)
+}
+
 fn holds(library: &[Spec], id: &str, maker: &str, model: &str) -> bool {
     library
         .iter()
@@ -159,39 +166,112 @@ pub fn add(
 ) -> Result<Outcome, ToolError> {
     let id = input.component.as_str();
     let mut added = added("component", input, ctx, model)?;
-    let spec = match pinned(model, id)? {
-        Some(spec) => spec,
-        None => {
-            let spec = in_library(library, id)?;
-            added.change = added.change.set_component(id, written(spec)?);
-            spec.clone()
-        }
-    };
+    let (change, spec) = chosen(added.change, model, library, id)?;
+    added.change = change;
     let mut outcome = rebuilt(added, false);
     if let Some(at) = &mut outcome.measure_from {
         at.faces_only = true;
     }
     // NF-12: the name of a component the user's library does not hold came
     // with the project.
-    outcome.quotes_outside_text = !holds(library, &spec.id, &spec.maker, &spec.model);
-    let measure = &mut outcome.measure;
-    measure.insert("name".into(), json!(spec.title()));
-    measure.insert("body".into(), json!(body(&spec)));
-    let holes = groups(&spec.mounting_holes());
-    if !holes.is_empty() {
-        measure.insert("holes".into(), json!(holes));
-    }
-    if let Some(shaft) = &spec.shaft {
-        measure.insert("shaft_d_mm".into(), json!(shaft.diameter_mm));
-    }
-    if let Some(boss) = &spec.boss {
-        measure.insert("boss_d_mm".into(), json!(boss.diameter_mm));
+    outcome.quotes_outside_text = from_outside(&spec, library);
+    if let Ok(Value::Object(made)) = serde_json::to_value(made(&spec)) {
+        outcome.measure.extend(made);
     }
     let (part, feature) = (input.part.as_str(), input.id.as_str());
     outcome
         .warnings
         .extend(warnings(&spec, library, part, feature));
     Ok(outcome)
+}
+
+/// What a call that puts the component `spec` in tells of it.
+pub(crate) fn made(spec: &Spec) -> ComponentMade {
+    ComponentMade {
+        name: spec.title(),
+        body: body(spec),
+        holes: groups(&spec.mounting_holes()),
+        shaft_d_mm: spec.shaft.as_ref().map(|shaft| shaft.diameter_mm),
+        boss_d_mm: spec.boss.as_ref().map(|boss| boss.diameter_mm),
+        keeps_free: keeps_free(spec),
+    }
+}
+
+/// The component's keep-out zones in words, such as `25 mm at its +X side,
+/// 2 to 12 mm high, for its connector`.
+fn keeps_free(spec: &Spec) -> Vec<String> {
+    let zones = spec.keep_out.iter().flat_map(|keep_out| &keep_out.zones);
+    zones
+        .map(|zone| {
+            let at = match zone.side {
+                Side::Mount => "below its mounting face",
+                Side::Away => "past its far end",
+                Side::East => "at its +X side",
+                Side::West => "at its -X side",
+                Side::North => "at its +Y side",
+                Side::South => "at its -Y side",
+                Side::Around => "all around it",
+            };
+            let high = match (zone.from_mm, zone.to_mm) {
+                (None, None) => String::new(),
+                (from, to) => {
+                    let [low, high] = spec.envelope.span_mm();
+                    format!(
+                        ", {} to {} mm above its mounting face",
+                        from.unwrap_or(low),
+                        to.unwrap_or(high)
+                    )
+                }
+            };
+            let what = zone.zone.words();
+            let what = what.strip_prefix("the room ").unwrap_or(what);
+            format!("{} mm {at}{high}, {what}", zone.reach_mm)
+        })
+        .collect()
+}
+
+/// `feature` as the graph stores it: its `at` names a component of the part's
+/// own `features`, or else the place of one that stands in the project by
+/// itself (Appendix B, 5.3), which the add tools name alike. The rebuild
+/// request says so when what stands there is no component.
+///
+/// The holes for such a component may start on several posts of one height,
+/// whose ends have one name. The component says where each hole is, so the
+/// name takes them together unless the call says otherwise.
+pub(crate) fn seated(feature: &mut Value, features: &[Value], model: &ProjectState) {
+    let Some(at) = feature.get_mut("at").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(named) = at.get("component").and_then(Value::as_str) else {
+        return;
+    };
+    let own = features.iter().any(|f| f["id"] == named);
+    if !own
+        && model.placement(named).is_some()
+        && let Some(place) = at.remove("component")
+    {
+        at.insert("placed".into(), place);
+        if let Some(on) = feature.get_mut("on").and_then(Value::as_object_mut)
+            && on.contains_key("face")
+        {
+            on.entry("expect").or_insert_with(|| json!("all"));
+        }
+    }
+}
+
+/// The component `id` as the project has it, or as `library` does, with
+/// `change` pinning it in that case. A project keeps the sizes it has.
+pub(crate) fn chosen(
+    change: ChangeSet,
+    model: &ProjectState,
+    library: &[Spec],
+    id: &str,
+) -> Result<(ChangeSet, Spec), ToolError> {
+    if let Some(spec) = pinned(model, id)? {
+        return Ok((change, spec));
+    }
+    let spec = in_library(library, id)?;
+    Ok((change.set_component(id, written(spec)?), spec.clone()))
 }
 
 /// What to know about the component that `feature` of `part` places: which
