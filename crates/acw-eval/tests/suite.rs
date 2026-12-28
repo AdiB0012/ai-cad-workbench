@@ -29,7 +29,7 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Assembly), 10);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(tasks(Group::Components), 7);
+    assert_eq!(tasks(Group::Components), 8);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
     assert_eq!(tasks(Group::Memory), 1);

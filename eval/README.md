@@ -8,7 +8,7 @@
 | `parametric` | 3 | Key sizes the user changes later, and two gears whose axles stand as far apart as the teeth need |
 | `shapes` | 4 | Slots, round corners, a smooth loft and letters |
 | `assembly` | 10 | Parts put together, screwed together and moved, a wheel that steers and rolls, what is in the way of what, which screw no key reaches, and a car that starts from a layout |
-| `components` | 7 | Mounts and a tray for parts of the component library, a chassis around three of them, a battery that is too long, another motor in a mount that is there, and what to buy for a car |
+| `components` | 8 | Mounts and a tray for parts of the component library, a chassis around three of them, a frame for a shock at two lengths, a battery that is too long, another motor in a mount that is there, and what to buy for a car |
 | `recovery` | 4 | Requests that fail as they are said: a radius too large, a face that goes away under a hole, a part longer than the printer, a size that contradicts the library |
 | `pictures`, `measuring` | 2 | A likely mistake that only a picture shows, and a size taken from a part that is there |
 | `planning`, `memory`, `reasons` | 3 | The plan of a whole car, a decision that holds over several conversations, and why a value is what it is |

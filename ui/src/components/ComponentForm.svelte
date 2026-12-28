@@ -315,7 +315,7 @@
   <div class="beside" class:long={aside}>
     {@render aside?.()}
     <div class="card drawn">
-      {#if now.envelope}<ComponentDrawing spec={{ ...now, envelope: now.envelope }} height={Math.round(Math.min(340, Math.max(210, tall * 0.33)))} />{/if}
+      {#if now.envelope}<ComponentDrawing spec={{ ...now, envelope: now.envelope, unknown: liesDown(form) ? ['eyes'] : [] }} height={Math.round(Math.min(340, Math.max(210, tall * 0.33)))} />{/if}
       <p class="note">{t(liesDown(form) ? 'components.frameLying' : 'components.frame')}</p>
     </div>
   </div>

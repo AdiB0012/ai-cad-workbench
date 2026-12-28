@@ -350,12 +350,13 @@
     return t('plan.bought', { part: partName(part), component: spec ? componentTitle(spec) : component });
   }
 
-  /** Where the plan puts it, how it is turned and what holds it. */
-  function stands({ space, at_mm, turn_deg, held_by }: PlanComponent): string {
+  /** Where the plan puts it, how it is turned, how long it is there and what holds it. */
+  function stands({ space, at_mm, turn_deg, length_mm, held_by }: PlanComponent): string {
     const at = numbers(at_mm ?? [0, 0, 0]);
     return [
       !space ? t('plan.at', { at }) : at_mm ? t('plan.inSpaceAt', { space, at }) : t('plan.inSpace', { space }),
       turn_deg ? t('plan.turned', { turn: numbers(turn_deg) }) : '',
+      length_mm === undefined ? '' : t('plan.long', { length: written(length_mm) }),
       held_by ? t('plan.heldBy', { part: partName(held_by) }) : '',
     ].filter((s) => s !== '').join(', ');
   }

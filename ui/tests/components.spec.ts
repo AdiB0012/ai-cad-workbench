@@ -72,8 +72,9 @@ test('everything of a motor is in sight at a normal window size', async ({ page 
   const box = await library(page).boundingBox();
   expect(box!.width).toBeGreaterThan(1300);
   expect(box!.height).toBeGreaterThan(800);
+  // Only the list beside it is longer than the window.
   const scrolls = await library(page).evaluate((dialog) =>
-    [...dialog.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY === 'auto').map((e) => e.className),
+    [...dialog.querySelectorAll(':not(nav *)')].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY === 'auto').map((e) => e.className),
   );
   expect(scrolls).toEqual([]);
 });
@@ -169,6 +170,43 @@ test('a size the user measured is confirmed, and Restore takes it back', async (
   await expect(button(page, 'Edit')).toBeFocused();
   await expect(entry(page, '3652SL')).not.toContainText('Edited');
   expect(errors).toEqual([]);
+});
+
+test('a shock shows its two ends and how long it can be, and takes the size of its eyes once they are measured (ACW-244)', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openLibrary(page);
+  await expect(list(page).getByRole('list', { name: 'Shock absorbers' }).getByRole('button')).toHaveCount(2);
+  for (const [name, count] of [['Ball joints', 1], ['Differentials', 1], ['Drive shafts', 2], ['Wheels and tyres', 2]] as const) {
+    await expect(list(page).getByRole('list', { name }).getByRole('button')).toHaveCount(count);
+  }
+  await entry(page, 'King Off-Road').getByRole('button').click();
+  await expect(size(page, 'span')).toHaveText(/110 mm from middle to middle, 75 mm pushed together/);
+  // Nothing says what nobody has published of a shock that is whole.
+  await expect(library(page)).not.toContainText('not known yet');
+
+  // Of the other one the maker does not say how thick its eyes are.
+  await entry(page, 'Bilstein').getByRole('button').click();
+  await expect(size(page, 'eyes')).toHaveText(/not known yet/);
+  await expect(library(page).getByRole('note').first()).toContainText('Still to measure on your own part');
+  await button(page, 'Edit').click();
+  // The form asks for what a shock has, and for nothing a motor has.
+  await expect(group(page, 'Mounting holes')).toHaveCount(0);
+  await expect(group(page, 'Shaft')).toHaveCount(0);
+  const eyes = group(page, 'Eyes');
+  await eyes.getByLabel('This part').selectOption('known');
+  await eyes.getByLabel('Hole').fill('3');
+  await eyes.getByLabel('Width of the ball').fill('5');
+  await eyes.getByRole('checkbox').check();
+  await expect(library(page).getByRole('img', { name: 'From above' }).locator('.hole')).toHaveCount(2);
+  await button(page, 'Save').click();
+  await expect(size(page, 'eyes')).not.toHaveText(/not known yet/);
+  await expect(entry(page, 'Bilstein')).toContainText('Edited');
+  const last = (await sent(page))!.at(-1) as { id: string; draft: { eyes: unknown; unknown: string[] } };
+  expect(last.id).toBe('rc4wd-bilstein-sz-100');
+  expect(last.draft.eyes).toMatchObject({ hole_mm: 3, width_mm: 5, measured: true });
+  expect(last.draft.unknown).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
 });
 
 test('a component entered by hand joins the list', async ({ page }) => {
