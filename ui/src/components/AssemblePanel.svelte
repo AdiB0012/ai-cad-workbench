@@ -22,6 +22,7 @@
   import InterfaceForm from './InterfaceForm.svelte';
   import JointSliders from './JointSliders.svelte';
   import LayoutParameterForm from './LayoutParameterForm.svelte';
+  import LoopLift from './LoopLift.svelte';
   import MovingJointForm from './MovingJointForm.svelte';
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
@@ -138,6 +139,7 @@
       <div class="rows">
         {#if form?.kind === 'joint' && form.name === null}<MovingJointForm joint={null} />{/if}
         {#if core.joints.length === 0}<p class="empty">{t('moving.none')}</p>{/if}
+        <LoopLift />
         <ul>
           {#each core.joints as joint (joint.joint)}
             <li data-joint={joint.joint}>

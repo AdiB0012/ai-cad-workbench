@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::assembly::Pose;
 use acw_core::interface::{Interface, Taken, taken_by};
-use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Range, moved};
+use acw_core::motion::{
+    Asked, Axle, Kind, Link, Moved, Range, Travel, carried, in_loop_with, moved, travel,
+};
 use acw_core::skeleton::{Frame, FrameKind};
 use acw_core::{Evaluation, ProjectState};
 use acw_tools::assembly::{element_input, place_input};
@@ -94,13 +96,22 @@ pub struct JointView {
     pub moves: String,
     /// The place it hangs on; the project itself when `None`.
     pub on: Option<String>,
+    /// The places that go along when it moves, beside the one it moves.
+    pub carries: Vec<String>,
+    /// The joints it closes a loop with: whoever moves one moves them all.
+    pub in_loop_with: Vec<String>,
     /// The joint as `set_moving_joint@1` takes it, without its name: the
     /// form starts from it.
     pub input: Map<String, Value>,
-    /// Where it is while every part stands in its place; a fixed joint has
-    /// neither. While the joint waits for a rebuild both are what they were
-    /// before it, if it was somewhere.
+    /// Where it is on the part it hangs on while every part stands in its
+    /// place, and how far it goes; a fixed joint has neither. While the joint
+    /// waits for a rebuild both are what they were before it, if it was
+    /// somewhere.
     pub axle: Option<Axle>,
+    /// Where it is on the part it moves, when that is not the same spot: the
+    /// core brings the two together, so the window has no use for it.
+    #[serde(skip)]
+    pub own_axle: Option<Axle>,
     pub range: Option<Range>,
     /// A face says where the joint is, or holds its part, and that part's
     /// rebuild is still to come.
@@ -176,15 +187,17 @@ pub fn joints(
         .into_iter()
         .filter_map(|(name, at)| {
             let joint = state.joint(&name)?;
-            let (axle, range, waits, error) = match at {
-                Jointed::At { axle, range } => (axle, range, false, None),
+            let (axles, range, waits, error) = match at {
+                Jointed::At { axles, range } => (axles, range, false, None),
                 Jointed::Nowhere(err) => {
                     let why = Failure::new(err.code.as_str(), err.message.clone());
                     (None, None, false, Some(why))
                 }
                 Jointed::Waits => {
-                    let part = state.placement(&joint.moves).map(|place| &place.part);
-                    match part.and_then(|part| stopped.get(part)) {
+                    let ends = [Some(&joint.moves), joint.on.as_ref()];
+                    let mut parts = ends.into_iter().flatten();
+                    let why = parts.find_map(|at| stopped.get(&state.placement(at)?.part));
+                    match why {
                         Some(why) => {
                             let why = Failure::new("rebuild_stopped", why.clone());
                             (None, None, false, Some(why))
@@ -192,8 +205,8 @@ pub fn joints(
                         None => {
                             let same = |w: &&JointView| w.joint == name && w.kind == joint.kind;
                             let before = was.iter().find(same);
-                            let axle = before.and_then(|w| w.axle);
-                            (axle, before.and_then(|w| w.range), true, None)
+                            let axles = before.and_then(JointView::axles);
+                            (axles, before.and_then(|w| w.range), true, None)
                         }
                     }
                 }
@@ -202,8 +215,11 @@ pub fn joints(
                 kind: joint.kind,
                 moves: joint.moves.clone(),
                 on: joint.on.clone(),
+                carries: carried(state, &joint.moves),
+                in_loop_with: in_loop_with(state, &name),
                 input: joint_input(joint),
-                axle,
+                axle: axles.map(|(_, on)| on),
+                own_axle: axles.filter(|(own, on)| own != on).map(|(own, _)| own),
                 range,
                 waits,
                 error,
@@ -218,22 +234,46 @@ pub fn joints(
 /// window was last sent (F-111). It reads two slices and nothing else, so a
 /// slider moves the parts while a rebuild runs (NF-05).
 pub fn positions(places: &[PlaceView], joints: &[JointView], asked: &[Asked]) -> Moved {
-    let links: Vec<Link> = joints
-        .iter()
-        .map(|joint| Link {
-            name: joint.joint.clone(),
-            kind: joint.kind,
-            moves: joint.moves.clone(),
-            on: joint.on.clone(),
-            axle: joint.axle,
-            range: joint.range,
-        })
-        .collect();
-    let placed = places
-        .iter()
-        .filter_map(|place| Some((place.place.clone(), place.pose?)))
-        .collect();
-    moved(&links, &placed, asked)
+    moved(&links(joints), &poses(places), asked)
+}
+
+/// How far the part at `place` goes up and down in its loop, with the joints
+/// moved as `asked`, and what ends it there (F-111). It reads what
+/// [`positions`] does.
+pub fn lift_travel(
+    places: &[PlaceView],
+    joints: &[JointView],
+    asked: &[Asked],
+    place: &str,
+) -> Option<Travel> {
+    travel(&links(joints), &poses(places), asked, place)
+}
+
+fn links(joints: &[JointView]) -> Vec<Link> {
+    let links = joints.iter().map(|joint| Link {
+        name: joint.joint.clone(),
+        kind: joint.kind,
+        moves: joint.moves.clone(),
+        on: joint.on.clone(),
+        axles: joint.axles(),
+        range: joint.range,
+        zero: 0.0,
+    });
+    links.collect()
+}
+
+fn poses(places: &[PlaceView]) -> BTreeMap<String, Pose> {
+    let stand = places.iter();
+    let stand = stand.filter_map(|place| Some((place.place.clone(), place.pose?)));
+    stand.collect()
+}
+
+impl JointView {
+    /// Where it is on the part it moves and on the one it hangs on.
+    fn axles(&self) -> Option<(Axle, Axle)> {
+        let on = self.axle?;
+        Some((self.own_axle.unwrap_or(on), on))
+    }
 }
 
 /// The skeleton slice: each element of `state`, by name.

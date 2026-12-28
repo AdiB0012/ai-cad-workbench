@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createMockCore } from './core/mock';
-import { mockJointPositions } from './core/mock-moving';
+import { mockJointPositions, mockLiftTravel } from './core/mock-moving';
 import type { ElementView, InterfaceView, JointsMoved, JointView, PlaceView, Pose, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import {
   anchorOf,
   anchorsFor,
-  carriedBy,
+  firstLifted,
   freeJoint,
   jointCall,
   jointFields,
@@ -14,11 +14,14 @@ import {
   knobsOf,
   looseEnd,
   markedJoint,
+  openWords,
   positionOf,
   positionText,
   rangeWords,
   stopAt,
   stopsOf,
+  stopWords,
+  travelWords,
 } from './moving';
 import type { View } from './view.svelte';
 
@@ -28,6 +31,8 @@ const joint = (name: string, more: Partial<JointView> = {}): JointView => ({
   kind: 'revolute',
   moves: name,
   on: null,
+  carries: [],
+  in_loop_with: [],
   input: {},
   axle: { point: [0, 0, 0], direction: Z },
   range: { lowest: -30, highest: 30, free: false },
@@ -114,17 +119,44 @@ describe('what the panel says of a joint', () => {
     expect(at({ upright: turned }, ['roll', 'steer'], null)).toBe('steer');
   });
 
-  it('lists what goes along, however far down the chain', () => {
-    const joints = [joint('roll', { moves: 'wheel', on: 'upright' }), joint('steer', { moves: 'upright', on: 'arm' }), joint('bump', { moves: 'arm', on: 'chassis' })];
-    expect(carriedBy('arm', joints)).toEqual(['upright', 'wheel']);
-    expect(carriedBy('wheel', joints)).toEqual([]);
-  });
-
   it('a joint nobody moved is at 0', () => {
     const core = { jointsMoved: { positions: { roll: [12] }, poses: {} } } as unknown as CoreState;
     expect(positionOf(core, joint('roll'))).toEqual([12]);
     expect(positionOf(core, joint('steer'))).toEqual([0]);
     expect(positionOf(core, joint('top', { kind: 'ball' }))).toEqual([0, 0, 0]);
+  });
+});
+
+describe('what the panel says of a loop', () => {
+  const joints = [
+    joint('lower_in', { moves: 'arm', range: { lowest: -20, highest: 40, free: false }, in_loop_with: ['lower_out'] }),
+    joint('lower_out', { moves: 'upright', on: 'arm', kind: 'ball', in_loop_with: ['lower_in'] }),
+    joint('roll', { moves: 'wheel', on: 'upright', range: { lowest: -180, highest: 180, free: true } }),
+    joint('rod', { moves: 'damper', kind: 'slider', range: { lowest: 80, highest: 100, free: false } }),
+  ];
+
+  it('is how far a part is lifted, and which joint ends it at which value', () => {
+    const at = (joint: string, highest: boolean) => ({ joint: { joint, highest } });
+    expect(travelWords({ lowest: -17.1, highest: 24.55, ends: [at('lower_in', false), at('rod', true)] }, joints)).toEqual([
+      'Up to 24.55 mm, where rod is at its end, 100 mm.',
+      'Down to -17.1 mm, where lower_in is at its end, -20°.',
+    ]);
+    expect(travelWords({ lowest: 0, highest: 3, ends: [null, 'reach'] }, joints)).toEqual(['Up to 3 mm, where two of the parts stand in line and reach no further.', 'Down to 0 mm.']);
+    // A joint that is gone meanwhile has a name only.
+    expect(stopWords(at('gone', true), joints)).toBe('gone is at its end');
+  });
+
+  it('names the parts that do not meet, and by how much', () => {
+    const places = [place('arm'), place('upright_fl', { skeleton: 'floor' }, 'upright')];
+    const open = { joint: 'lower_out', gap_mm: 2.5, gap_deg: 0, places: ['arm', 'upright_fl'] };
+    expect(openWords(open, places)).toBe('Arm, upright_fl do not meet: at lower_out 2.5 mm are missing, however they are turned. They stay in their places.');
+    expect(openWords({ ...open, gap_mm: 0.001, gap_deg: 4 }, places)).toContain('lean 4° from each other');
+  });
+
+  it('is first about a wheel, then about a part that nothing hangs on', () => {
+    expect(firstLifted(['arm', 'upright', 'wheel'], joints)).toBe('wheel');
+    expect(firstLifted(['arm', 'upright'], joints.filter(({ joint: name }) => name !== 'roll'))).toBe('upright');
+    expect(firstLifted([], joints)).toBeNull();
   });
 });
 
@@ -134,6 +166,8 @@ describe('the form of a joint', () => {
     expect(anchorsFor('slider', SKELETON, []).skeleton).toEqual(['skeleton.floor', 'skeleton.king_pin']);
     expect(anchorsFor('ball', SKELETON, []).skeleton).toEqual(['skeleton.ball_top']);
     expect(anchorOf('revolute', place('upright', { skeleton: 'king_pin' }), SKELETON, [])).toBe('skeleton.king_pin');
+    // A ball sits on a bolt of the part it hangs on, so a line is enough there.
+    expect(anchorsFor('ball', SKELETON, [], true).skeleton).toEqual(['skeleton.king_pin', 'skeleton.ball_top']);
     // A part does not turn about a plane, so its own axis is the start.
     expect(anchorOf('revolute', place('upright'), SKELETON, [])).toBe('axis.Z');
     expect(anchorOf('revolute', place('mount', { interface: 'mount' }), SKELETON, [MOUNT])).toBe('interface.mount');
@@ -169,6 +203,7 @@ describe('the form of a joint', () => {
     expect(jointCall({ ...fields, name: ' ' })).toBeNull();
     expect(jointCall({ ...fields, moves: '' })).toBeNull();
     expect(jointCall({ ...fields, at: 'face' })).toBeNull();
+    expect(jointCall({ ...fields, on: 'arm', onAt: 'face' })).toBeNull();
     expect(jointCall({ ...fields, free: false, turn: ['', '30'] })).toBeNull();
     expect(jointCall({ ...fields, kind: 'ball', tilt: '' })).toBeNull();
     // An empty range of another kind is none of this one's.
@@ -181,6 +216,8 @@ describe('the form of a joint', () => {
       { kind: 'revolute', moves: 'wheel', at: { axis: 'Z' } },
       { kind: 'slider', moves: 'arm', at: { face: 'body.end' }, range_mm: [0, { expr: 'travel' }] },
       { kind: 'ball', moves: 'rod', at: { interface: 'mount' }, tilt_deg: 20 },
+      { kind: 'ball', moves: 'rod', on: 'arm', at: { face: 'eye.wall' }, on_at: { face: 'pin.side' }, tilt_deg: 20 },
+      { kind: 'revolute', moves: 'rod', on: 'arm', at: { axis: 'Z' }, on_at: { skeleton: 'king_pin' } },
       { kind: 'fixed', moves: 'rod', on: 'arm' },
     ] as const) {
       const made = joint('a', { kind: input.kind, moves: input.moves, on: 'on' in input ? input.on : null, input: structuredClone(input) as unknown as JointView['input'] });
@@ -204,5 +241,26 @@ describe('the mocked core', () => {
     expect(wheel[1]).toBeCloseTo(70 + 12 * Math.cos(Math.PI / 6), 6);
     const bumped = mockJointPositions(places, joints, [{ joint: 'bump', position: [12] }]);
     expect(Object.keys(bumped.poses).sort()).toEqual(['arm', 'upright', 'wheel']);
+  });
+
+  it('lifts a wheel on two arms, which end the travel, and leaves arms of two lengths alone', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/wishbones' });
+    const { places, joints } = (await core.invoke('project_snapshot')).slices;
+    expect(joints.find(({ joint: name }) => name === 'lower_in')).toMatchObject({ in_loop_with: ['lower_out', 'upper_in', 'upper_out'], carries: ['upright', 'wheel'] });
+    const travel = mockLiftTravel(joints, 'wheel')!;
+    expect(travel.ends).toEqual([{ joint: { joint: 'lower_in', highest: false } }, { joint: { joint: 'upper_in', highest: true } }]);
+    expect([travel.lowest, travel.highest]).toEqual([expect.closeTo(-50 * Math.sin(Math.PI / 9), 6), expect.closeTo(25, 6)]);
+    expect(mockLiftTravel(joints, 'chassis')).toBeNull();
+    const up = mockJointPositions(places, joints, [{ place: 'wheel', up_mm: 25 }]);
+    expect(up.poses.wheel!.move_mm[2]).toBeCloseTo(50, 6);
+    expect(up.positions.lower_in![0]).toBeCloseTo(30, 6);
+    expect(up.follows).toEqual(['lower_out', 'upper_out']);
+    expect(mockJointPositions(places, joints, [{ joint: 'lower_in', position: [40] }]).stopped).toEqual({ joint: { joint: 'upper_in', highest: true } });
+    await core.invoke('edit_call', { tool: 'set_parameter', input: { name: 'upper_arm', value: '52 mm' }, based_on: 0 });
+    const longer = (await core.invoke('project_snapshot')).slices;
+    const open = mockJointPositions(longer.places, longer.joints, []);
+    expect(open.open).toEqual([{ joint: 'upper_out', gap_mm: expect.closeTo(2, 6), gap_deg: 0, places: ['lower_arm', 'upper_arm', 'upright'] }]);
+    expect([open.poses, open.lifts]).toEqual([{}, undefined]);
   });
 });

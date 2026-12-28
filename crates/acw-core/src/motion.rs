@@ -55,6 +55,9 @@ const AS_LARGE: f64 = 1e-6;
 /// side.
 const UPRIGHT: f64 = 1e-9;
 
+/// Further than any project is large, in millimetres.
+const OUT_OF_REACH_MM: f64 = 1e5;
+
 /// How a joint moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -773,6 +776,42 @@ pub struct OpenLoop {
 /// gets its position, and the others keep theirs as far as they can.
 pub fn moved(links: &[Link], placed: &BTreeMap<String, Pose>, asked: &[Asked]) -> Moved {
     moved::moved(links, placed, asked)
+}
+
+/// How far a place goes up and down in its loop.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Travel {
+    /// Millimetres from where its part stands; below 0 is down.
+    pub lowest: f64,
+    pub highest: f64,
+    /// What ends it there: at the lowest first.
+    pub ends: [Option<Stopped>; 2],
+}
+
+/// How far the part at `place` can be lifted ([`Asked::Lift`]), with all else
+/// as `asked` has it. None for a place that cannot be.
+pub fn travel(
+    links: &[Link],
+    placed: &BTreeMap<String, Pose>,
+    asked: &[Asked],
+    place: &str,
+) -> Option<Travel> {
+    let own = |asked: &&Asked| matches!(asked, Asked::Lift { place: other, .. } if other == place);
+    let mut asked: Vec<Asked> = asked.iter().filter(|one| !own(one)).cloned().collect();
+    asked.push(Asked::lift(place, 0.0));
+    let last = asked.len() - 1;
+    let mut end = |up_mm| {
+        asked[last] = Asked::lift(place, up_mm);
+        let there = moved(links, placed, &asked);
+        Some((*there.lifts.get(place)?, there.stopped))
+    };
+    let (lowest, low_end) = end(-OUT_OF_REACH_MM)?;
+    let (highest, high_end) = end(OUT_OF_REACH_MM)?;
+    Some(Travel {
+        lowest,
+        highest,
+        ends: [low_end, high_end],
+    })
 }
 
 /// The places that go along when the one at `place` moves, in order. In a

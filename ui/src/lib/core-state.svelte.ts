@@ -30,8 +30,9 @@ import type {
   ExportSize,
   ElementView,
   InterfaceView,
-  JointPosition,
+  Asked,
   JointsMoved,
+  LiftTravel,
   JointView,
   ExportKind,
   Failure,
@@ -956,12 +957,13 @@ export class CoreState {
 
   /**
    * Shows the parts where the joints put them once they are moved as `asked`,
-   * or in their places again for an empty list (F-111). It does not queue
+   * or as they stand for an empty list (F-111). The core is asked for that
+   * too: a loop of joints brings its parts together. It does not queue
    * behind the commands, as nothing changes, and a fast drag skips the
    * positions the core cannot keep up with. A failed look shows nowhere.
    */
-  moveJoints(asked: JointPosition[]): void {
-    this.looksAtJoints = asked.length > 0;
+  moveJoints(asked: Asked[]): void {
+    this.looksAtJoints = this.joints.length > 0;
     if (this.looksAtJoints) {
       this.moving.push(asked);
     } else {
@@ -971,11 +973,20 @@ export class CoreState {
   }
 
   private looksAtJoints = false;
-  private readonly moving = new Coalescer<JointPosition[]>(async (asked) => {
+  private readonly moving = new Coalescer<Asked[]>(async (asked) => {
     const moved = await this.core.invoke('joint_positions', { asked });
-    // The user may have put the parts back meanwhile.
+    // Another project may be open meanwhile, without a joint.
     if (this.looksAtJoints) this.jointsMoved = moved;
   });
+
+  /** How far down and up the part at `place` goes with the other joints as `asked` (F-111). `null` when it is on no loop, or the core cannot say. */
+  async liftTravel(place: string, asked: Asked[]): Promise<LiftTravel | null> {
+    try {
+      return await this.core.invoke('lift_travel', { asked, place });
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * What does not go together of the components of an edited plan (F-407),

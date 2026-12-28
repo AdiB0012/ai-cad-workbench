@@ -2,7 +2,7 @@
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
 import type { Piece } from './calibration';
-import type { CheckName, EditResult, JointPosition, PanelId, PieceId, TreeSection } from './core';
+import type { Asked, CheckName, EditResult, PanelId, PieceId, TreeSection } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 
@@ -211,11 +211,12 @@ export class View {
    */
   apart = $state<number | null>(null);
   /**
-   * The joints the user looks at in another position than the parts stand in,
-   * the one moved last at the end (F-111). It belongs to the window: no
-   * position is part of the model, and none is an undo step.
+   * The joints and the lifted places the user looks at in another position
+   * than the parts stand in, the one moved last at the end (F-111). It
+   * belongs to the window: no position is part of the model, and none is an
+   * undo step.
    */
-  moved = $state.raw<JointPosition[]>([]);
+  moved = $state.raw<Asked[]>([]);
   /** The place of the body clicked last in the view, as a part may stand at several (F-111). */
   pickedPlace = $state<string | null>(null);
   /** Whether the user turned to a form of Assemble mode after the last selection: the inspector shows what came last. */
@@ -380,7 +381,14 @@ export class View {
   moveJoint(joint: string, position: number[]): void {
     this.apart = null;
     this.clash = null;
-    this.moved = [...this.moved.filter((one) => one.joint !== joint), { joint, position }];
+    this.moved = [...this.moved.filter((one) => !('joint' in one) || one.joint !== joint), { joint, position }];
+  }
+
+  /** Looks at the part at `place` lifted by `up_mm`, with all that hangs together with it (F-111). */
+  lift(place: string, up_mm: number): void {
+    this.apart = null;
+    this.clash = null;
+    this.moved = [...this.moved.filter((one) => !('place' in one) || one.place !== place), { place, up_mm }];
   }
 
   /** Opens a form of Assemble mode, in that mode and in the open project panel. */

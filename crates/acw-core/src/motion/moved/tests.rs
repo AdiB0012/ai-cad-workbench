@@ -1,6 +1,6 @@
 use super::*;
 use crate::assembly::Matrix;
-use crate::motion::{about_point, moved};
+use crate::motion::{about_point, moved, travel};
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Z: [f64; 3] = [0.0, 0.0, 1.0];
@@ -452,6 +452,14 @@ fn a_place_on_a_loop_is_lifted_and_says_how_far_it_went() {
     assert!(joint.ends_with("_in") && highest, "{joint}");
     let top = 40.0 * f64::to_radians(50.0).sin();
     assert!((there.lifts["wheel"] - top).abs() < 1e-3);
+    // Its whole travel, wherever it is now, with the wheel turned.
+    let asked = [Asked::lift("wheel", 3.0), Asked::joint("spin", &[33.0])];
+    let travel = travel(&links, &places, &asked, "wheel").unwrap();
+    assert!((travel.highest - top).abs() < 1e-3 && (travel.lowest + top).abs() < 1e-3);
+    let at = |highest: bool| travel.ends[usize::from(highest)].clone().unwrap();
+    assert!(matches!(at(true), Stopped::Joint { highest: true, .. }));
+    assert!(matches!(at(false), Stopped::Joint { highest: false, .. }));
+    assert_eq!(super::super::travel(&links, &places, &asked, "lamp"), None);
     // What cannot be lifted stays, and so does all that has no number.
     for asked in [Asked::lift("lamp", 5.0), Asked::lift("wheel", f64::NAN)] {
         assert!(moved(&links, &places, &[asked]).poses.is_empty());

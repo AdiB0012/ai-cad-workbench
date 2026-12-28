@@ -2052,9 +2052,13 @@ export interface JointView {
   moves: string;
   /** The place it hangs on, or `null` for the project itself. */
   on: string | null;
+  /** The places that go along when it moves, beside the one it moves. */
+  carries: string[];
+  /** The joints it closes a loop with: whoever moves one moves them all. */
+  in_loop_with: string[];
   /** The joint as `set_moving_joint@1` takes it, without its name. */
   input: Record<string, InputValue>;
-  /** Where it is while every part stands in its place: a point, and the way it turns about or slides along. */
+  /** Where it is on the part it hangs on, while every part stands in its place: a point, and the way it turns about or slides along. */
   axle: { point: Vec3; direction: Vec3 } | null;
   /** How far it goes from there, in degrees or, for a slider, in millimetres. `free` is all the way round. */
   range: { lowest: number; highest: number; free: boolean } | null;
@@ -2071,10 +2075,45 @@ export interface JointPosition {
   position: number[];
 }
 
+/** A place on a loop of joints that is lifted by so much from where its part stands, or let down. */
+export interface Lift {
+  place: string;
+  up_mm: number;
+}
+
+/** What the user looks at in another position. */
+export type Asked = JointPosition | Lift;
+
+/** What ends the travel: a joint at its own end, or parts that reach no further. */
+export type Stopped = { joint: { joint: string; highest: boolean } } | 'reach';
+
+/** A loop of joints whose parts do not meet, however they are turned. */
+export interface OpenLoop {
+  /** The joint whose two sides stay furthest apart, and by how much. */
+  joint: string;
+  gap_mm: number;
+  gap_deg: number;
+  places: string[];
+}
+
 /** What the core makes of joints that are moved in the view: where each joint is, and each place that stands elsewhere. */
 export interface JointsMoved {
   positions: Record<string, number[]>;
   poses: Record<string, Pose>;
+  /** How far up each place went that can be lifted. */
+  lifts?: Record<string, number>;
+  /** The joints of a loop that only go along: nothing can be asked of them. */
+  follows?: string[];
+  /** Why what was moved last did not go all the way. */
+  stopped?: Stopped;
+  open?: OpenLoop[];
+}
+
+/** How far a place goes down and up in its loop, and what ends it there. */
+export interface LiftTravel {
+  lowest: number;
+  highest: number;
+  ends: [Stopped | null, Stopped | null];
 }
 
 /** One of two things that meet: a placed part's body, or a bought part in it (F-112). */
@@ -3805,7 +3844,9 @@ export interface Commands {
   ui_ready: { args: NoArgs; result: number };
   project_snapshot: { args: NoArgs; result: Snapshot };
   /** Where the parts stand with the joints moved as `asked`, the last one moved at the end (F-111). It changes nothing. */
-  joint_positions: { args: { asked: JointPosition[] }; result: JointsMoved };
+  joint_positions: { args: { asked: Asked[] }; result: JointsMoved };
+  /** How far down and up the part at `place` goes with the other joints as `asked` (F-111); `null` for one on no loop. It changes nothing. */
+  lift_travel: { args: { asked: Asked[]; place: string }; result: LiftTravel | null };
   /** The system's folder picker; `null` when the user cancels. */
   project_pick_folder: { args: { title: string }; result: string | null };
   project_create: { args: { folder: string; layout?: LayoutStart }; result: Applied };

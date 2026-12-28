@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
-use acw_core::motion::{Asked, Moved};
+use acw_core::motion::{Asked, Moved, Travel};
 use acw_gateway::Provider;
 use acw_tools::on_model::ModelSize;
 use acw_tools::timeline::Page;
@@ -1427,6 +1427,15 @@ impl Bench {
         crate::assembly::positions(&slices.places, &slices.joints, asked)
     }
 
+    /// How far the part at `place` goes up and down in its loop of joints,
+    /// with the others moved as `asked` (F-111). As
+    /// [`Bench::joint_positions`], it does not wait.
+    pub fn lift_travel(&self, asked: &[Asked], place: &str) -> Option<Travel> {
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let slices = &shown.slices;
+        crate::assembly::lift_travel(&slices.places, &slices.joints, asked, place)
+    }
+
     /// The open project's folder, as last sent to the window. It does not
     /// wait for a command under way.
     pub fn project_folder(&self) -> Option<PathBuf> {
@@ -1498,6 +1507,14 @@ pub fn project_snapshot(bench: State<'_, Bench>) -> Snapshot {
 #[tauri::command(rename_all = "snake_case")]
 pub fn joint_positions(bench: State<'_, Bench>, asked: Vec<Asked>) -> Moved {
     bench.joint_positions(&asked)
+}
+
+/// How far up and down the part at `place` goes with the other joints as
+/// `asked`, and which joint ends its travel (F-111). `None` for one that is on
+/// no loop of joints. It only looks.
+#[tauri::command(rename_all = "snake_case")]
+pub fn lift_travel(bench: State<'_, Bench>, asked: Vec<Asked>, place: String) -> Option<Travel> {
+    bench.lift_travel(&asked, &place)
 }
 
 /// The system's folder picker, over the window. `title` comes from the

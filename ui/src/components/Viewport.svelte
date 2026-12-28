@@ -1281,7 +1281,7 @@
     });
   });
   /** Whether the view shows a part elsewhere than in its place, since a joint is moved. */
-  const showsMoved = $derived(jointed !== null && isMoved(core));
+  const showsMoved = $derived(jointed !== null && isMoved(core, view));
   /** The joint whose axis shows, which is another object only when the core says something new of it. */
   const marksJoint = $derived(markedJoint(core, view));
 

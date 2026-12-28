@@ -2,20 +2,29 @@
   // The sliders of one moving joint (F-111): each one moves the parts in the
   // view and nothing in the project, so there is no undo step for it. A slider
   // stops at round values and at both ends of what the joint can do, and it
-  // stands where the core says the joint is.
+  // stands where the core says the joint is. A joint of a loop that the others
+  // move has no slider, only its position.
   import { getContext } from 'svelte';
   import type { JointView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { knobsOf, positionOf, positionText, stopAt } from '../lib/moving';
+  import { knobsOf, positionOf, positionText, stopAt, stopWords } from '../lib/moving';
   import type { View } from '../lib/view.svelte';
 
   let { joint }: { joint: JointView } = $props();
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
-  const knobs = $derived(knobsOf(joint));
+  const follows = $derived(core.jointsMoved.follows?.includes(joint.joint) === true);
+  const knobs = $derived(follows ? [] : knobsOf(joint));
   const position = $derived(positionOf(core, joint));
+  /** Why this one, which was moved last, goes no further than another joint of its loop lets it. */
+  const stop = $derived.by(() => {
+    const { stopped } = core.jointsMoved;
+    const last = view.moved.at(-1);
+    if (!stopped || !last || !('joint' in last) || last.joint !== joint.joint) return null;
+    return stopped !== 'reach' && stopped.joint.joint === joint.joint ? null : stopWords(stopped, core.joints);
+  });
 
   /** A change that waits for the user shows the parts where they stand. */
   const held = $derived(core.pendingChange !== null);
@@ -43,6 +52,8 @@
     <span class="at num">{text}</span>
   </label>
 {/each}
+{#if follows}<p class="hint">{t('moving.follows', { at: positionText(position[0] ?? 0, joint.kind === 'slider' ? 'mm' : '°') })}</p>{/if}
+{#if stop}<p class="hint" role="status">{t('moving.stops', { why: stop })}</p>{/if}
 
 <style>
   .knob {

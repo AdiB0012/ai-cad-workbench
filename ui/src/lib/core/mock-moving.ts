@@ -2,7 +2,9 @@
 // crates/acw-core/src/motion.rs. It is test data, not CAD: a face is one of a
 // box, so a joint at a face can only slide, and a joint is refused for the
 // few reasons the window's tests need. It is enough for the window to show
-// parts that turn, slide and swing with everything that hangs on them.
+// parts that turn, slide and swing with everything that hangs on them. Of
+// loops it knows one: two arms of one length that stay side by side, so that
+// the part between them goes up and never leans.
 import {
   AS_MODELED,
   intentOf,
@@ -18,7 +20,7 @@ import {
 } from './mock-assembly';
 import { mockSide } from './mock-mesh';
 import { resolve } from './mock-model';
-import type { InputValue, JointChange, MotionKind, JointPosition, JointsMoved, JointView, PlaceView, Pose, Vec3 } from './types';
+import type { Asked, InputValue, JointChange, JointsMoved, JointView, LiftTravel, MotionKind, PlaceView, Pose, Stopped, Vec3 } from './types';
 
 type Input = Record<string, InputValue>;
 type Axle = NonNullable<JointView['axle']>;
@@ -53,10 +55,10 @@ function positive(way: Vec3): Vec3 {
   return map((i) => (first < 0 ? -way[i] : way[i]) + 0);
 }
 
-/** Where a joint is with every part in its place, or why it is nowhere. */
+/** Where a joint is with every part in its place, as the part it hangs on says when `on_at` names a spot there, or why it is nowhere. */
 function axleOf(input: Input, layout: MockLayout, around: Around): Axle | Refused {
-  const at = (input.at ?? {}) as { axis?: string; face?: string; skeleton?: string; interface?: string };
-  const { part, input: placed } = layout.places[String(input.moves)]!;
+  const at = (input.on_at ?? input.at ?? {}) as { axis?: string; face?: string; skeleton?: string; interface?: string };
+  const { part, input: placed } = layout.places[String(input.on_at && input.on !== undefined ? input.on : input.moves)]!;
   const wrong = (field: string, message: string): Refused => ({ code: 'INVALID_INPUT', message, part, field });
   if (at.skeleton !== undefined) {
     const element = layout.skeleton[at.skeleton];
@@ -117,6 +119,8 @@ export function mockJoints(layout: MockLayout, around: Around): JointView[] {
       kind,
       moves: String(input.moves),
       on: input.on === undefined ? null : String(input.on),
+      carries: carried(layout, String(input.moves)),
+      in_loop_with: loopOf(layout, joint).filter((other) => other !== joint),
       input,
       axle: why ? null : (axle as Axle | null),
       range: why ? null : (range as JointView['range']),
@@ -130,7 +134,15 @@ export function mockJoints(layout: MockLayout, around: Around): JointView[] {
 /** The places that go along when the one at `place` moves. */
 function carried(layout: MockLayout, place: string): string[] {
   const own = sorted(layout).filter(([, { input }]) => input.on === place).map(([, { input }]) => String(input.moves));
-  return own.flatMap((moves) => [moves, ...carried(layout, moves)]).sort();
+  return [...new Set(own.flatMap((moves) => [moves, ...carried(layout, moves)]))].sort();
+}
+
+/** The joints of the loop that `name` is in: the two that hold one part, and the ones that move what those hang on. */
+function loopOf(layout: MockLayout, name: string): string[] {
+  const all = sorted(layout).map(([joint, { input }]) => ({ joint, moves: input.moves, on: input.on }));
+  const loops = all.map(({ moves }) => all.filter((one) => one.moves === moves)).filter((ends) => ends.length > 1);
+  const whole = loops.map((ends) => [...ends, ...all.filter(({ moves }) => ends.some(({ on }) => on === moves))].map(({ joint }) => joint).sort());
+  return whole.find((loop) => loop.includes(name)) ?? [];
 }
 
 /** `set_moving_joint@1`: a joint comes, changes or goes. */
@@ -150,8 +162,6 @@ export function mockSetMovingJoint(args: Input, layout: MockLayout, around: Arou
     return { code: 'REF_NOT_FOUND', message: 'no part stands at a place of this name', reference: lost, field: lost === moves ? 'moves' : 'on' };
   }
   const { part } = layout.places[moves]!;
-  const twin = Object.entries(others).find(([, one]) => one.input.moves === moves);
-  if (twin) return { code: 'INVALID_INPUT', message: `${moves} moves by the joint ${twin[0]} already`, part, field: 'moves' };
   if (on !== undefined && carried({ ...layout, joints: others }, moves).includes(on)) {
     return { code: 'INVALID_INPUT', message: `${on} hangs on ${moves} itself`, part, field: 'on' };
   }
@@ -162,16 +172,113 @@ export function mockSetMovingJoint(args: Input, layout: MockLayout, around: Arou
   const next = { ...layout, joints: { ...others, [name]: { input, intent: intentOf(args, was?.intent, at) } } };
   return {
     layout: next,
-    measure: { name, kind: input.kind, ...(axle && { point_mm: axle.point, direction_unit: axle.direction }), carries: carried(next, moves) },
+    measure: {
+      name,
+      kind: input.kind,
+      ...(axle && { point_mm: axle.point, direction_unit: axle.direction }),
+      carries: carried(next, moves),
+      in_loop_with: loopOf(next, name).filter((other) => other !== name),
+    },
     affected: [part],
   };
 }
 
+/** Two arms that hold one part between them, each by the joint that swings it and the one at its end. */
+interface Loop {
+  holds: string;
+  arms: { swing: JointView; end: JointView; reach: Vec3 }[];
+}
+
+/** The loops the mock can move, or whose arms are not of one length. */
+function loopsOf(joints: JointView[]): Loop[] {
+  const twice = joints.filter(({ joint, moves }) => joints.some((one) => one.joint < joint && one.moves === moves));
+  return twice.flatMap(({ moves: holds }) => {
+    const arms = joints.flatMap((end) => {
+      const swing = joints.find(({ moves }) => moves === end.on);
+      if (end.moves !== holds || !swing?.axle || !swing.range || !end.axle) return [];
+      const [from, to] = [swing.axle.point, end.axle.point];
+      return [{ swing, end, reach: map((i) => to[i] - from[i]) }];
+    });
+    return arms.length === 2 ? [{ holds, arms }] : [];
+  });
+}
+
+/** How much longer one arm is than the other, in mm. */
+const gapOf = ({ arms: [a, b] }: Loop) => Math.hypot(...map((i) => a!.reach[i] - b!.reach[i]));
+
+/** Where the end of the arms goes once they swing by `degrees`. */
+function swung({ arms: [arm] }: Loop, degrees: number): Vec3 {
+  const to = times(about(arm!.swing.axle!, degrees).rotation, arm!.reach);
+  return map((i) => to[i] - arm!.reach[i]);
+}
+
+/** How far the arms swing, and which joint ends it. */
+function swings({ arms }: Loop): { lowest: number; highest: number; ends: [Stopped, Stopped] } {
+  const [low, high] = [
+    arms.reduce((a, b) => (b.swing.range!.lowest > a.swing.range!.lowest ? b : a)).swing,
+    arms.reduce((a, b) => (b.swing.range!.highest < a.swing.range!.highest ? b : a)).swing,
+  ];
+  return { lowest: low.range!.lowest, highest: high.range!.highest, ends: [{ joint: { joint: low.joint, highest: false } }, { joint: { joint: high.joint, highest: true } }] };
+}
+
+/** The swing that lifts by `up`, which grows with it as long as the arms stand less than upright. */
+function swingFor(loop: Loop, up: number): number {
+  let [low, high] = [swings(loop).lowest, swings(loop).highest];
+  for (let i = 0; i < 50; i += 1) {
+    const middle = (low + high) / 2;
+    if (swung(loop, middle)[2] < up) low = middle;
+    else high = middle;
+  }
+  return (low + high) / 2;
+}
+
+/** `place` and all that hangs on it. */
+function hangingOn(joints: JointView[], place: string): string[] {
+  return [place, ...(joints.find((one) => one.moves === place)?.carries ?? [])].sort();
+}
+
+/** How far down and up the part at `place` goes, as the core's `travel` works it out: the other joints never shorten the way here. */
+export function mockLiftTravel(joints: JointView[], place: string): LiftTravel | null {
+  const loop = loopsOf(joints).find((one) => gapOf(one) < 0.01 && hangingOn(joints, one.holds).includes(place));
+  if (!loop) return null;
+  const { lowest, highest, ends } = swings(loop);
+  return { lowest: swung(loop, lowest)[2], highest: swung(loop, highest)[2], ends };
+}
+
 /** Where the joints and the parts are with the joints moved as `asked`, as the core's `moved` works it out. */
-export function mockJointPositions(places: PlaceView[], joints: JointView[], asked: JointPosition[]): JointsMoved {
+export function mockJointPositions(places: PlaceView[], joints: JointView[], everything: Asked[]): JointsMoved {
   const positions: Record<string, number[]> = {};
+  const asked = everything.filter((one) => 'joint' in one);
+  const lifts: Record<string, number> = {};
+  const follows: string[] = [];
+  let stopped: Stopped | undefined;
+  /** What the loops do with their parts. */
+  const looped: Record<string, Pose> = {};
+  const loops = loopsOf(joints);
+  for (const loop of loops.filter((one) => gapOf(one) < 0.01)) {
+    const { arms, holds } = loop;
+    const held = hangingOn(joints, holds);
+    const { lowest, highest, ends } = swings(loop);
+    let to = 0;
+    for (const one of everything) {
+      const lifted = 'place' in one ? held.includes(one.place) : false;
+      if (!lifted && !('joint' in one && arms.some(({ swing }) => swing.joint === one.joint))) continue;
+      const wanted = 'place' in one ? swingFor(loop, one.up_mm) : one.position[0]!;
+      to = Math.min(Math.max(wanted, lowest), highest);
+      if (one === everything.at(-1) && wanted !== to) stopped = ends[wanted < lowest ? 0 : 1];
+    }
+    const move_mm = swung(loop, to);
+    looped[holds] = { rotation: AS_MODELED, move_mm };
+    for (const { swing, end } of arms) {
+      positions[swing.joint] = [to];
+      positions[end.joint] = [Math.abs(to), 0, 0];
+      looped[swing.moves] = about(swing.axle!, to);
+      follows.push(end.joint);
+    }
+    for (const place of held) lifts[place] = move_mm[2];
+  }
   for (const { joint, kind, range, axle } of joints) {
-    if (kind === 'fixed' || !range || !axle) continue;
+    if (kind === 'fixed' || !range || !axle || positions[joint]) continue;
     const wanted = asked.find((one) => one.joint === joint)?.position ?? (kind === 'ball' ? [0, 0, 0] : [0]);
     const held = (value: number) => Math.min(Math.max(value, range.lowest), range.highest);
     positions[joint] = wanted.map((value, i) => (i === 0 ? held(value) : value));
@@ -190,15 +297,28 @@ export function mockJointPositions(places: PlaceView[], joints: JointView[], ask
   const poses: Record<string, Pose> = {};
   for (const { place, pose } of places) {
     let now = pose;
-    // From the part outwards: each joint takes along what the ones before it did.
-    for (let by = joints.find((j) => j.moves === place); now && by; by = joints.find((j) => j.moves === by!.on)) {
-      const way = by.kind === 'fixed' ? null : step(by);
+    // From the part outwards: each joint takes along what the ones before it
+    // did. A loop hangs on a part that stands still.
+    for (let at: string | null = place; now && at !== null; ) {
+      if (looped[at]) {
+        now = then(now, looped[at]!);
+        break;
+      }
+      const by = joints.find((j) => j.moves === at);
+      const way = !by || by.kind === 'fixed' ? null : step(by);
       if (way) now = then(now, way);
+      at = by?.on ?? null;
     }
     const near = (a: Vec3, b: Vec3) => a.every((n, i) => Math.abs(n - b[i]!) < 1e-6);
     if (now && pose && !(near(now.move_mm, pose.move_mm) && now.rotation.every((row, i) => near(row, pose.rotation[i]!)))) poses[place] = now;
   }
-  return { positions, poses };
+  const open = loops.filter((one) => gapOf(one) >= 0.01).map((one) => ({
+    joint: one.arms[1]!.end.joint,
+    gap_mm: gapOf(one),
+    gap_deg: 0,
+    places: [one.holds, ...one.arms.map(({ swing }) => swing.moves)].sort(),
+  }));
+  return { positions, poses, ...(loops.length > open.length && { lifts, follows: follows.sort() }), ...(stopped && { stopped }), ...(open.length > 0 && { open }) };
 }
 
 /** The preview's joints: each one that differs (F-205). */
