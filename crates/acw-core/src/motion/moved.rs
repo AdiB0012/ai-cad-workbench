@@ -228,26 +228,25 @@ pub(super) fn moved(links: &[Link], placed: &BTreeMap<String, Pose>, asked: &[As
             work.out.positions.insert(link.name.clone(), said);
         }
     }
-    // The way each piece went from its place. None for one that hangs on a
-    // joint nobody could work out: it stays where it stands.
-    let mut ways: Vec<Option<Pose>> = vec![None; work.graph.pieces.len() + 1];
-    ways[0] = Some(Pose::AS_MODELED);
+    // The way each piece went from its place.
+    let mut ways = vec![Pose::AS_MODELED; work.graph.pieces.len() + 1];
     for group in work.graph.groups.clone() {
         let pieces = work.graph.pieces_of(&group);
-        let Some(root) = ways[pieces[0]] else {
-            continue;
-        };
+        let root = ways[pieces[0]];
         let went = match group.as_slice() {
-            [one] => work.alone(*one, pieces[0]),
-            _ => work.looped(&group, &pieces),
+            [one] => vec![work.alone(*one, pieces[0])],
+            // The parts of a loop that nobody could work out go along with
+            // the one it hangs on.
+            _ => (work.looped(&group, &pieces))
+                .unwrap_or_else(|| vec![Pose::AS_MODELED; pieces.len() - 1]),
         };
-        for (piece, way) in pieces.iter().skip(1).zip(went.into_iter().flatten()) {
-            ways[*piece] = Some(root.then(&way));
+        for (piece, way) in pieces.iter().skip(1).zip(went) {
+            ways[*piece] = root.then(&way);
         }
     }
     let Work { graph, mut out, .. } = work;
     for (piece, way) in graph.pieces.iter().zip(ways.iter().skip(1)) {
-        let (Some(way), Some(pose)) = (way, placed.get(place_of(piece))) else {
+        let Some(pose) = placed.get(place_of(piece)) else {
             continue;
         };
         let stands = way.then(pose);
@@ -285,7 +284,7 @@ impl Work<'_> {
     /// The way the one piece on a joint of its own goes. When the joint moves
     /// the piece nearer to the project, `root`, the other one goes the way
     /// back.
-    fn alone(&mut self, edge: usize, root: usize) -> Option<Vec<Pose>> {
+    fn alone(&mut self, edge: usize, root: usize) -> Pose {
         let link = &self.links[edge];
         let mut position = link.at_rest();
         for (nth, asked) in self.asked.iter().enumerate() {
@@ -304,9 +303,9 @@ impl Work<'_> {
             self.out.positions.insert(link.name.clone(), said);
             position = Some(held);
         }
-        let way = link.step(position.as_ref())?;
+        let way = link.step(position.as_ref());
         let turned = self.graph.edges[edge].0 == root;
-        Some(vec![if turned { back(&way) } else { way }])
+        if turned { back(&way) } else { way }
     }
 
     /// The way each piece of a loop goes, but for the first, on which the

@@ -376,7 +376,7 @@ impl MovingJoint {
     ) -> Error {
         Error::JointReference {
             name: name.to_string(),
-            part: self.part(state),
+            part: self.part(state).map(String::into_boxed_str),
             field,
             reference: reference.to_string(),
             fault,
@@ -681,7 +681,7 @@ fn middle_of(rebuilt: Option<&Value>, name: &str, axis: &crate::Frame) -> Option
 pub const HALF: char = '/';
 
 /// A joint with every number of it, as [`moved`] takes it. One that could
-/// not be worked out has no `axles` or no `range`, and moves nothing.
+/// not be worked out has no `axles` or no `range`, and moves nothing itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub name: String,
@@ -891,16 +891,15 @@ impl Link {
     }
 
     /// The way everything on the joint goes from its place to `position`,
-    /// while what it hangs on stays. None for a joint that is not worked
-    /// out: what hangs there stays where it stands.
-    fn step(&self, position: Option<&Vec<f64>>) -> Option<Pose> {
-        if self.kind == Kind::Fixed {
-            return Some(Pose::AS_MODELED);
-        }
-        let (axle, on) = self.axles?;
-        self.range?;
+    /// while what it hangs on stays. A joint that is not worked out has no
+    /// position, so it is at rest like a fixed one: it moves nothing itself,
+    /// and goes along with what it hangs on.
+    fn step(&self, position: Option<&Vec<f64>>) -> Pose {
+        let (Some((axle, on)), Some(position)) = (self.axles, position) else {
+            return Pose::AS_MODELED;
+        };
         let way = on.direction;
-        let step = match (self.kind, position?.as_slice()) {
+        let step = match (self.kind, position.as_slice()) {
             (Kind::Revolute, [angle]) => about_point(&turn(way, *angle), on.point),
             (Kind::Slider, [far]) => Pose {
                 move_mm: way.map(|c| c * far),
@@ -911,10 +910,10 @@ impl Link {
                 let rotation = product(&turn(hinge, *tilt), &turn(way, *spin));
                 about_point(&rotation, on.point)
             }
-            _ => return None,
+            _ => return Pose::AS_MODELED,
         };
         if axle == on {
-            return Some(step);
+            return step;
         }
         // The part comes to the one it hangs on, turned the shortest way.
         let rotation = shortest_turn(axle.direction, way);
@@ -922,7 +921,7 @@ impl Link {
             move_mm: std::array::from_fn(|i| on.point[i] - times(&rotation, axle.point)[i]),
             rotation,
         };
-        Some(step.then(&meets))
+        step.then(&meets)
     }
 }
 
@@ -1162,6 +1161,29 @@ mod tests {
         let there = moved(&links, &placed, &twice).positions;
         assert_eq!(there["spin_fl"], [20.0]);
         assert_eq!((there["steer_fl"].as_slice(), there.len()), (&[0.0][..], 2));
+    }
+
+    /// A joint that is broken, or waits for a rebuild, stays at 0. The joints
+    /// on both sides of it go on working.
+    #[test]
+    fn a_joint_that_is_not_worked_out_holds_up_no_other() {
+        let spin = json!({ "kind": "revolute", "moves": "wheel_fl", "on": "upright_fl",
+                           "at": { "skeleton": "front_axle" } });
+        let cap = json!({ "kind": "revolute", "moves": "cap_fl", "on": "wheel_fl",
+                          "at": { "skeleton": "front_axle" } });
+        let joints = [("steer_fl", steer()), ("spin_fl", spin), ("cap", cap)];
+        let (mut links, placed) = linked(&with(&corner(), &joints), [0.0, 0.0, 1.0]);
+        let asked = |names: &[&str]| -> Vec<Asked> {
+            let one = |name: &&str| at(&[(*name, &[20.0])]);
+            names.iter().flat_map(one).collect()
+        };
+        let sound = moved(&links, &placed, &asked(&["steer_fl", "cap"]));
+        let spin = links.iter_mut().find(|l| l.name == "spin_fl").unwrap();
+        (spin.axles, spin.range) = (None, None);
+        let there = moved(&links, &placed, &asked(&["steer_fl", "spin_fl", "cap"]));
+        assert_eq!(there.poses, sound.poses);
+        assert_eq!(there.poses.len(), 3);
+        assert!(!there.positions.contains_key("spin_fl"));
     }
 
     /// The bore says where the axis is, so it leans with the part and stays

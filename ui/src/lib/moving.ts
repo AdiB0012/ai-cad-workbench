@@ -41,7 +41,7 @@ const STOPS = 200;
 /** An angle never moves in steps larger than this. */
 const LARGEST_TURN = 1;
 
-/** Steps of 1, 2 or 5 times a power of ten that cut `span` into {@link STEPS} or fewer. */
+/** Steps of 1, 2 or 5 times a power of ten that cut `span` into {@link STOPS} or fewer. */
 function stepOf(span: number, unit: Knob['unit']): number {
   const rough = span / STOPS;
   const power = 10 ** Math.floor(Math.log10(rough));

@@ -242,7 +242,8 @@ pub enum Error {
     /// cannot be used. The joint then moves nothing (F-106).
     JointReference {
         name: String,
-        part: Option<String>,
+        /// A boxed one, or an error would be larger than it should be.
+        part: Option<Box<str>>,
         field: &'static str,
         reference: String,
         fault: Fault,

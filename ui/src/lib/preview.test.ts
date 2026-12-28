@@ -437,6 +437,18 @@ describe('what a change does to other parts (F-118, F-119)', () => {
   });
 });
 
+it('a joint that turns without its range goes all the way round, and one of another kind only loses its range (F-111)', () => {
+  const joint = (kind: 'revolute' | 'slider', fields: PreviewView['joints'][number]['fields']) => ({ ...EMPTY, joints: [{ joint: 'steer', kind, moves: 'upright', change: 'changed' as const, fields }] });
+  const range = { label: 'preview.jointRange(steer)' };
+  expect(previewRows(joint('revolute', [{ field: 'range_deg', before: [-30, 30], after: null }]), t)).toMatchObject([{ ...range, after: null, note: 'moving.free' }]);
+  const turned = previewRows(joint('revolute', [
+    { field: 'kind', before: 'slider', after: 'revolute' },
+    { field: 'range_deg', before: null, after: [-30, 30] },
+    { field: 'range_mm', before: [0, 10], after: null },
+  ]), t);
+  expect(turned).toMatchObject([{ note: null }, { ...range, before: null, note: null }, { ...range, after: null, note: 'preview.removed' }]);
+});
+
 it('a rule of the layout that goes shows why, and one that comes back says so (F-413)', () => {
   const rules = [
     { rule: 'battery', text: 'The battery lies on the centre line.', why: 'Two packs' },

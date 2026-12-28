@@ -586,6 +586,23 @@ fn a_wrong_joint_says_which_field_is_wrong() {
     assert!(err.message.contains("no moving joint"), "{}", err.message);
 }
 
+/// The joint that would close a ring is the one refused, whatever its name,
+/// and not one that was there before.
+#[test]
+fn the_joint_that_closes_a_ring_is_at_fault() {
+    let mut path = open(&corner(), &Kernel::default());
+    done(&mut path, "set_moving_joint", spin());
+    for name in ["aa", "zz"] {
+        let closes = json!({ "name": name, "kind": "fixed", "moves": "upright_fl",
+                             "on": "wheel_fl" });
+        let err = refused(&mut path, "set_moving_joint", closes);
+        assert_eq!(err.field.as_deref(), Some("on"), "{err:?}");
+        let says = "wheel_fl hangs on upright_fl itself";
+        assert!(err.message.contains(name), "{}", err.message);
+        assert!(err.message.contains(says), "{}", err.message);
+    }
+}
+
 /// A joint that was broken before, as after a merge of the files, blocks no
 /// edit, moves nothing, and is named in the summary.
 #[test]
