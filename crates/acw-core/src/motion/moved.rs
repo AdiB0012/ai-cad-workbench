@@ -28,7 +28,7 @@ pub(super) struct Graph<'l> {
 }
 
 /// The place a piece belongs to: a shock's rod is a piece of its own.
-fn place_of(piece: &str) -> &str {
+pub(super) fn place_of(piece: &str) -> &str {
     piece.split_once(HALF).map_or(piece, |(place, _)| place)
 }
 

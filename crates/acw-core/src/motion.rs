@@ -31,6 +31,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod moved;
+pub mod shocks;
+
+pub use shocks::Net;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -385,11 +388,6 @@ impl MovingJoint {
         Some(state.placement(&self.moves)?.part.clone())
     }
 
-    /// The place the joint moves and the one it hangs on.
-    fn ends(&self) -> (&str, Option<&str>) {
-        (&self.moves, self.on.as_deref())
-    }
-
     /// The place the joint moves, once both its places are there and the
     /// parts hang on the project: over other joints or not, one of them has
     /// to be on a part that no joint moves.
@@ -405,9 +403,22 @@ impl MovingJoint {
             place("on", on)?;
         }
         let others = state.joints().filter(|(other, _)| *other != name);
-        let mut joints: Vec<_> = others.map(|(_, joint)| joint.ends()).collect();
-        joints.push(self.ends());
-        if !moved::Graph::of(&joints).holds(&self.moves) {
+        let net = Net::with(state, others.chain([(name, self)]));
+        // A shock is two pieces, and only a face of it says which one.
+        let sides = [
+            ("at", Some(&self.moves), &self.at),
+            ("on_at", self.on.as_ref(), &self.on_at),
+        ];
+        for (field, place, at) in sides {
+            let shock = place.and_then(|place| net.shocks.get(place));
+            if let Some(shock) = shock
+                && self.kind != Kind::Fixed
+                && !matches!(at, Some(At::Face(_)))
+            {
+                return Err(self.wrong(name, state, field, shock.hint()));
+            }
+        }
+        if !net.graph().holds(&self.moves) {
             let on = self.on.as_deref().unwrap_or_default();
             let message = format!(
                 "nothing holds {} and {on}: the joints that carry them lead to no part that \
@@ -663,9 +674,9 @@ fn middle_of(rebuilt: Option<&Value>, name: &str, axis: &crate::Frame) -> Option
     Some(std::array::from_fn(|i| axis.point[i] + way[i] * half))
 }
 
-/// Between the place of a bought part and its feature, in the name of the
-/// half that goes in and out: the rod of the shock `damper` at the place
-/// `shock_fl` is the piece `shock_fl/damper`. No name of a place or a feature
+/// Between the place of a shock and its feature, in the name of the half that
+/// goes in and out: the rod of the shock `damper` at the place `shock_fl` is
+/// the piece `shock_fl/damper` ([`shocks`]). No name of a place or a feature
 /// holds this character.
 pub const HALF: char = '/';
 
@@ -812,36 +823,6 @@ pub fn travel(
         highest,
         ends: [low_end, high_end],
     })
-}
-
-/// The places that go along when the one at `place` moves, in order. In a
-/// loop every part does.
-pub fn carried(state: &ProjectState, place: &str) -> Vec<String> {
-    let joints = state
-        .joints()
-        .map(|(_, joint)| joint.ends())
-        .collect::<Vec<_>>();
-    let graph = moved::Graph::of(&joints);
-    let mut found = BTreeSet::new();
-    for (nth, (_, joint)) in state.joints().enumerate() {
-        if joint.moves == place {
-            found.extend(graph.carried(nth));
-        }
-    }
-    found.remove(place);
-    found.into_iter().map(str::to_string).collect()
-}
-
-/// The joints that move together with the joint `name`, since they close a
-/// loop with it. None for one in no loop.
-pub fn in_loop_with(state: &ProjectState, name: &str) -> Vec<String> {
-    let names: Vec<&str> = state.joints().map(|(name, _)| name).collect();
-    let joints: Vec<_> = state.joints().map(|(_, joint)| joint.ends()).collect();
-    let graph = moved::Graph::of(&joints);
-    let own = |group: &&Vec<usize>| group.iter().any(|nth| names[*nth] == name);
-    let group = graph.groups.iter().find(own).into_iter().flatten();
-    let others = group.map(|nth| names[*nth]).filter(|other| *other != name);
-    others.map(str::to_string).collect()
 }
 
 impl Link {
@@ -1157,8 +1138,11 @@ mod tests {
         }
 
         // The steered wheel turns about its own axle, which went along.
-        assert_eq!(carried(&state, "upright_fl"), ["cap_fl", "wheel_fl"]);
-        assert_eq!(carried(&state, "cap_fl"), [""; 0]);
+        assert_eq!(
+            Net::of(&state).carried("upright_fl"),
+            ["cap_fl", "wheel_fl"]
+        );
+        assert_eq!(Net::of(&state).carried("cap_fl"), [""; 0]);
         let both = at(&[("steer_fl", &[30.0]), ("spin_fl", &[90.0])]);
         let there = moved(&links, &placed, &both);
         let (sin, cos) = f64::to_radians(30.0).sin_cos();
@@ -1382,7 +1366,7 @@ mod tests {
         for (name, joint) in held.joints() {
             assert!(joint.links(name, &held).is_ok(), "{name}");
         }
-        assert_eq!(carried(&held, "upright_fl"), ["cap_fl", "wheel_fl"]);
+        assert_eq!(Net::of(&held).carried("upright_fl"), ["cap_fl", "wheel_fl"]);
         for (joint, field) in [
             (fixed("mirror", "wheel_fl"), "moves"),
             (fixed("cap_fl", "mirror"), "on"),

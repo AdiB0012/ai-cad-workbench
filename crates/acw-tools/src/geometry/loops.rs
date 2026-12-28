@@ -14,9 +14,10 @@
 
 use std::collections::BTreeMap;
 
-use acw_core::ProjectState;
 use acw_core::assembly::Pose;
-use acw_core::motion::{Asked, Kind, Link, MovingJoint, OpenLoop, Stopped, in_loop_with, moved};
+use acw_core::motion::shocks::Shock;
+use acw_core::motion::{Asked, HALF, Kind, Link, MovingJoint, Net, OpenLoop, Stopped, moved};
+use acw_core::{Evaluation, ProjectState};
 use serde_json::{Map, Value, json};
 
 use super::Gate;
@@ -25,17 +26,35 @@ use crate::envelope::Warning;
 use crate::error::ToolError;
 
 /// The joints of `state`, as [`moved`] takes them, with what the kept
-/// rebuilds say of each ([`Gate::joints`]). One that waits or is nowhere
-/// moves nothing.
-pub fn links(state: &ProjectState, joints: &[(String, Jointed)]) -> Vec<Link> {
+/// rebuilds say of each ([`Gate::joints`]) and of where the parts stand
+/// ([`Gate::places`]). One that waits or is nowhere moves nothing. Each shock
+/// that a joint holds has one more, by which its rod slides.
+pub fn links(
+    state: &ProjectState,
+    placed: &[(String, Placed)],
+    joints: &[(String, Jointed)],
+) -> Vec<Link> {
+    let net = Net::of(state);
     let known = joints.iter().filter_map(|(name, at)| {
-        let mut link = bare(name, state.joint(name)?);
+        let mut link = bare(&net, name, state.joint(name)?);
         if let Jointed::At { axles, range } = at {
             (link.axles, link.range) = (*axles, *range);
         }
         Some(link)
     });
-    known.collect()
+    let mut links: Vec<Link> = known.collect();
+    if !net.shocks.is_empty() {
+        let (values, stands) = (state.params().evaluate(), poses(placed));
+        let shocks = net.shocks.values();
+        links.extend(shocks.map(|shock| slide(shock, &values, stands.get(&shock.place))));
+    }
+    links
+}
+
+/// The joint by which the rod of `shock` slides, which stands at `pose`.
+fn slide(shock: &Shock, values: &Evaluation, pose: Option<&Pose>) -> Link {
+    // The rebuild of the shock says what is wrong with its length.
+    shock.link(shock.stroke(values).ok(), pose)
 }
 
 /// Where the places are that stand somewhere.
@@ -47,12 +66,14 @@ pub fn poses(placed: &[(String, Placed)]) -> BTreeMap<String, Pose> {
     stands.collect()
 }
 
-fn bare(name: &str, joint: &MovingJoint) -> Link {
+fn bare(net: &Net, name: &str, joint: &MovingJoint) -> Link {
+    let ends = net.pieces(name).cloned();
+    let (moves, on) = ends.unwrap_or_else(|| (joint.moves.clone(), joint.on.clone()));
     Link {
         name: name.to_string(),
         kind: joint.kind,
-        moves: joint.moves.clone(),
-        on: joint.on.clone(),
+        moves,
+        on,
         axles: None,
         range: None,
         zero: 0.0,
@@ -83,15 +104,12 @@ impl Gate {
     }
 
     fn open_loops(&mut self, state: &ProjectState) -> Vec<OpenLoop> {
-        if !state
-            .joints()
-            .any(|(name, _)| !in_loop_with(state, name).is_empty())
-        {
+        if !Net::of(state).has_loop() {
             return Vec::new();
         }
         let placed = self.places(state);
         let joints = self.joints(state, &placed);
-        moved(&links(state, &joints), &poses(&placed), &[]).open
+        moved(&links(state, &placed, &joints), &poses(&placed), &[]).open
     }
 
     /// The joint `name` with where it is, whose parts are rebuilt for it when
@@ -99,11 +117,12 @@ impl Gate {
     pub(super) fn link_of(
         &mut self,
         layout: &Layout<'_>,
+        net: &Net,
         name: &str,
         joint: &MovingJoint,
     ) -> Result<Link, ToolError> {
         let (range, seat) = self.seat_of(layout, name, joint)?;
-        let mut link = bare(name, joint);
+        let mut link = bare(net, name, joint);
         link.range = range;
         if let Some(seat) = seat {
             let mut stands = |place: Option<&String>| {
@@ -123,19 +142,26 @@ impl Gate {
     pub(super) fn measure_travel(
         &mut self,
         layout: &Layout<'_>,
+        net: &Net,
         link: Link,
     ) -> Result<Map<String, Value>, String> {
         let state = layout.state;
-        let beside = in_loop_with(state, &link.name);
+        let beside = net.in_loop_with(&link.name);
         let mut measure = Map::new();
         if beside.is_empty() {
             return Ok(measure);
         }
         let mut links = Vec::new();
         for name in &beside {
+            let said = |err: ToolError| err.message.clone();
             if let Some(joint) = state.joint(name) {
-                let link = self.link_of(layout, name, joint);
-                links.push(link.map_err(|err| err.message.clone())?);
+                links.push(self.link_of(layout, net, name, joint).map_err(said)?);
+            }
+            let shock = name.split_once(HALF);
+            let shock = shock.and_then(|(place, _)| net.shocks.get(place));
+            if let Some((shock, at)) = shock.zip(shock.and_then(|s| state.placement(&s.place))) {
+                let pose = self.pose_of(layout, &shock.place, at).map_err(said)?;
+                links.push(slide(shock, &layout.values, Some(&pose)));
             }
         }
         measure.insert("in_loop_with".into(), json!(beside));

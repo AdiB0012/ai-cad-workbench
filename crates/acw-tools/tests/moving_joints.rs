@@ -192,7 +192,7 @@ fn joined(kernel: &Kernel) -> CommandPath {
 fn stands(path: &mut CommandPath, asked: &[(&str, f64)]) -> (Vec<Link>, Vec<(String, Pose)>) {
     let places = path.places();
     let joints = path.joints(&places);
-    let links = links(path.transactions().state(), &joints);
+    let links = links(path.transactions().state(), &places, &joints);
     assert!(
         links
             .iter()

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use acw_core::assembly::Pose;
 use acw_core::decisions::Decision;
 use acw_core::fits::Fits;
-use acw_core::motion::{self, Kind};
+use acw_core::motion::{Kind, Net};
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::skeleton::Frame;
 use acw_core::units::Dimension;
@@ -1189,18 +1189,19 @@ impl<'a> Measurer<'a> {
             })
             .collect();
         let placed = self.path.places();
+        let net = Net::of(&self.state);
         let mut others = Vec::new();
         for (name, joined) in self.path.joints(&placed) {
             let Some(joint) = self.state.joint(&name) else {
                 continue;
             };
             let (axle, goes) = match joined {
-                Jointed::At { axle, range } => (axle, range),
+                Jointed::At { axles, range } => (axles.map(|(_, on)| on), range),
                 Jointed::Waits => return Err(format!("{name} was not worked out")),
                 Jointed::Nowhere(err) => return Err(format!("{name}: {}", err.message)),
             };
             let size = sizes.get(&joint.moves).copied().unwrap_or_default();
-            let mut taken: Vec<[f64; 3]> = (motion::carried(&self.state, &joint.moves).iter())
+            let mut taken: Vec<[f64; 3]> = (net.carried(&joint.moves).iter())
                 .filter_map(|place| sizes.get(place).copied())
                 .collect();
             let goes_far = goes.map_or("nowhere".to_string(), |goes| {

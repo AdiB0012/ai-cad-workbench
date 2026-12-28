@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use acw_core::assembly::{Mount, Pose};
-use acw_core::motion::{Axle, MovingJoint, Range, Seat, Side};
+use acw_core::motion::{Axle, MovingJoint, Net, Range, Seat, Side};
 use acw_core::{Evaluation, Placement, ProjectState};
 use serde_json::{Map, Value, json};
 
@@ -270,15 +270,16 @@ impl Gate {
         let joint = state
             .joint(name)
             .ok_or_else(|| format!("there is no moving joint {name:?}"))?;
+        let net = Net::of(state);
         let link = self
-            .link_of(&layout, name, joint)
+            .link_of(&layout, &net, name, joint)
             .map_err(|err| err.message.clone())?;
         let mut measure = Map::new();
         if let Some((_, on)) = link.axles {
             measure.insert("point_mm".into(), json!(on.point));
             measure.insert("direction_unit".into(), json!(on.direction));
         }
-        measure.extend(self.measure_travel(&layout, link)?);
+        measure.extend(self.measure_travel(&layout, &net, link)?);
         Ok(measure)
     }
 

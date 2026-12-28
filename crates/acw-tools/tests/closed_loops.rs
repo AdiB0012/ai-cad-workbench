@@ -156,7 +156,7 @@ fn joined() -> (CommandPath, Envelope) {
 fn there(path: &mut CommandPath, asked: &[Asked]) -> Moved {
     let places = path.places();
     let joints = path.joints(&places);
-    let links = links(path.transactions().state(), &joints);
+    let links = links(path.transactions().state(), &places, &joints);
     moved(&links, &poses(&places), asked)
 }
 

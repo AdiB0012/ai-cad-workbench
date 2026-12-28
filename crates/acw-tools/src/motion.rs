@@ -6,7 +6,7 @@
 //! part's rebuild, so the rebuild gate finds that out, and refuses a change
 //! that takes a joint's place, face or element away ([`crate::geometry`]).
 
-use acw_core::motion::{At, Kind, MovingJoint};
+use acw_core::motion::{At, Kind, MovingJoint, Net};
 use acw_core::{ChangeSet, Error, ProjectState, Why};
 use serde_json::{Map, Value, json};
 
@@ -77,7 +77,7 @@ pub fn set_moving_joint(
         .apply(&change)
         .map_err(|err| ToolError::invalid("name", err.to_string()))?;
     let moves = input.moves.as_ref().map_or("", |moves| moves.as_str());
-    measure.carries = acw_core::motion::carried(&after, moves);
+    measure.carries = Net::of(&after).carried(moves);
     if let Some(intent) = &input.intent {
         change = change.add_intent(&intent_record(name), record(None, intent.as_str(), ctx));
     }

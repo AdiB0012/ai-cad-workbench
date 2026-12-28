@@ -12,9 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::assembly::Pose;
 use acw_core::interface::{Interface, Taken, taken_by};
-use acw_core::motion::{
-    Asked, Axle, Kind, Link, Moved, Range, Travel, carried, in_loop_with, moved, travel,
-};
+use acw_core::motion::shocks::{Shock, Stroke, slide};
+use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Net, Range, Travel, moved, travel};
 use acw_core::skeleton::{Frame, FrameKind};
 use acw_core::{Evaluation, ProjectState};
 use acw_tools::assembly::{element_input, place_input};
@@ -85,6 +84,47 @@ pub struct PlaceView {
     pub error: Option<Failure>,
     /// Why the part stands there (F-207).
     pub intent: Option<IntentView>,
+    /// How long the shock is that stands there, when the part is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shock: Option<ShockView>,
+}
+
+/// A shock at a place: its rod goes in and out of the housing (F-111).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShockView {
+    /// What the joints call its rod, and the joint by which it slides.
+    pub rod: String,
+    /// From eye to eye, as it stands in its place, and how far that goes.
+    pub length_mm: f64,
+    pub shortest_mm: f64,
+    pub longest_mm: f64,
+    /// The faces that go along with the rod, and those of the spring, which
+    /// gets shorter with it: what follows the feature's name in each.
+    pub rod_faces: Vec<String>,
+    pub spring_faces: Vec<String>,
+}
+
+impl ShockView {
+    fn of(shock: &Shock, values: &Evaluation) -> Option<Self> {
+        let stroke = shock.stroke(values).ok()?;
+        let [rod_faces, spring_faces] = shock.faces();
+        Some(Self {
+            rod: shock.rod.clone(),
+            length_mm: stroke.length_mm,
+            shortest_mm: stroke.shortest_mm,
+            longest_mm: stroke.longest_mm,
+            rod_faces,
+            spring_faces,
+        })
+    }
+
+    fn stroke(&self) -> Stroke {
+        Stroke {
+            length_mm: self.length_mm,
+            shortest_mm: self.shortest_mm,
+            longest_mm: self.longest_mm,
+        }
+    }
 }
 
 /// One moving joint between placed parts (F-111).
@@ -112,6 +152,10 @@ pub struct JointView {
     /// core brings the two together, so the window has no use for it.
     #[serde(skip)]
     pub own_axle: Option<Axle>,
+    /// The piece it moves and the one it hangs on: a shock is two
+    /// ([`acw_core::motion::shocks`]).
+    #[serde(skip)]
+    pub pieces: (String, Option<String>),
     pub range: Option<Range>,
     /// A face says where the joint is, or holds its part, and that part's
     /// rebuild is still to come.
@@ -183,6 +227,7 @@ pub fn joints(
     was: &[JointView],
     stopped: &BTreeMap<String, String>,
 ) -> Vec<JointView> {
+    let net = Net::of(state);
     jointed
         .into_iter()
         .filter_map(|(name, at)| {
@@ -215,8 +260,9 @@ pub fn joints(
                 kind: joint.kind,
                 moves: joint.moves.clone(),
                 on: joint.on.clone(),
-                carries: carried(state, &joint.moves),
-                in_loop_with: in_loop_with(state, &name),
+                carries: net.carried(&joint.moves),
+                in_loop_with: net.in_loop_with(&name),
+                pieces: net.pieces(&name).cloned()?,
                 input: joint_input(joint),
                 axle: axles.map(|(_, on)| on),
                 own_axle: axles.filter(|(own, on)| own != on).map(|(own, _)| own),
@@ -234,7 +280,7 @@ pub fn joints(
 /// window was last sent (F-111). It reads two slices and nothing else, so a
 /// slider moves the parts while a rebuild runs (NF-05).
 pub fn positions(places: &[PlaceView], joints: &[JointView], asked: &[Asked]) -> Moved {
-    moved(&links(joints), &poses(places), asked)
+    moved(&links(places, joints), &poses(places), asked)
 }
 
 /// How far the part at `place` goes up and down in its loop, with the joints
@@ -246,20 +292,31 @@ pub fn lift_travel(
     asked: &[Asked],
     place: &str,
 ) -> Option<Travel> {
-    travel(&links(joints), &poses(places), asked, place)
+    travel(&links(places, joints), &poses(places), asked, place)
 }
 
-fn links(joints: &[JointView]) -> Vec<Link> {
+/// The joints, and one more for the rod of each shock that they hold.
+fn links(places: &[PlaceView], joints: &[JointView]) -> Vec<Link> {
     let links = joints.iter().map(|joint| Link {
         name: joint.joint.clone(),
         kind: joint.kind,
-        moves: joint.moves.clone(),
-        on: joint.on.clone(),
+        moves: joint.pieces.0.clone(),
+        on: joint.pieces.1.clone(),
         axles: joint.axles(),
         range: joint.range,
         zero: 0.0,
     });
-    links.collect()
+    let held = |place: &str| {
+        let ends = |joint: &JointView| joint.moves == place || joint.on.as_deref() == Some(place);
+        joints.iter().any(ends)
+    };
+    let shocks = places.iter().filter(|at| held(&at.place));
+    let slides = shocks.filter_map(|at| {
+        let shock = at.shock.as_ref()?;
+        let stroke = Some(shock.stroke());
+        Some(slide(&at.place, &shock.rod, stroke, at.pose.as_ref()))
+    });
+    links.chain(slides).collect()
 }
 
 fn poses(places: &[PlaceView]) -> BTreeMap<String, Pose> {
@@ -328,6 +385,7 @@ pub fn interfaces(state: &ProjectState, values: &Evaluation) -> Vec<InterfaceVie
 
 /// The places slice: each place of `state`, by name.
 pub fn places(state: &ProjectState, stood: &[Stood]) -> Vec<PlaceView> {
+    let values = state.params().evaluate();
     stood
         .iter()
         .filter_map(|s| {
@@ -339,6 +397,7 @@ pub fn places(state: &ProjectState, stood: &[Stood]) -> Vec<PlaceView> {
                 waits: s.waits,
                 error: s.error.clone(),
                 intent: intent_of(state, &format!("place.{}", s.place)),
+                shock: Shock::at(state, &s.place).and_then(|at| ShockView::of(&at, &values)),
             })
         })
         .collect()

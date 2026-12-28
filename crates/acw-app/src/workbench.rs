@@ -12600,6 +12600,7 @@ mod tests {
             input: Map::new(),
             axle: None,
             own_axle: None,
+            pieces: (moves.into(), None),
             range: None,
             waits: false,
             error: Some(error),
