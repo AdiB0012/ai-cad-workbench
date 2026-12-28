@@ -1,0 +1,46 @@
+# Bambu Lab M3 aluminum rod end ball joint (PJ001): an eye with a brass ball
+# on a shank with an M3 thread in it (F-400, F-402). See
+# src/component/link.rs for how a component with two ends is measured.
+#
+# The drawing gives the eye as 9.0 mm wide and 13.5 mm from the middle of the
+# ball to the end of the shank, so the whole is 18.0 mm long.
+
+schema_version = 1
+id = "bambu-lab-m3-rod-end"
+maker = "Bambu Lab"
+model = "M3 Aluminum Rod End Ball Joint (PJ001)"
+category = "ball_joint"
+note = "Sold by the dozen. An M3 rod or screw goes into the shank; how deep, the drawing does not say, so try it on yours. The ring round the ball is 3.0 mm thick."
+license = "Sizes only. The app holds no file of the maker."
+
+[envelope]
+shape = "box"
+length_mm = 18.0
+width_mm = 9.0
+height_mm = 4.8
+cite = ["drawing"]
+
+[span]
+longest_mm = 13.5
+cite = ["drawing"]
+
+[eyes]
+hole_mm = 3.05
+width_mm = 4.7
+thread = "M3"
+tilt_deg = 20.0
+cite = ["drawing"]
+
+[rod]
+diameter_mm = 4.8
+thread = "M3"
+cite = ["drawing"]
+
+[mass]
+g = 1.5
+cite = ["drawing"]
+
+[sources.drawing]
+title = "M3 Aluminum Rod End Ball Joint, specification B-PJ001 (Bambu Lab)"
+url = "https://store.bblcdn.com/s7/default/44361ed8254c4630b818f46d603fe350/B-PJ001-specification.pdf"
+checked = "2026-12-28"

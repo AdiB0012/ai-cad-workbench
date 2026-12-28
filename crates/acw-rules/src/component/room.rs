@@ -12,8 +12,8 @@
 
 use serde::Serialize;
 
-use super::solid::Solid;
-use super::{Component, Side, Zone, ZoneKind};
+use super::solid::{Along, Bar, Linked, Solid, Standing};
+use super::{Component, Shape, Side, Zone, ZoneKind};
 
 /// A plain block in the component's own frame, along its Z.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -43,6 +43,9 @@ pub enum Takes {
     Ears,
     Boss,
     Shaft,
+    Housing,
+    Spring,
+    Rod,
 }
 
 impl Takes {
@@ -52,6 +55,9 @@ impl Takes {
             Self::Ears => "ears",
             Self::Boss => "boss",
             Self::Shaft => "shaft",
+            Self::Housing => "housing",
+            Self::Spring => "spring",
+            Self::Rod => "rod",
         }
     }
 }
@@ -127,11 +133,10 @@ impl Component {
     }
 
     fn free(&self, zone: &Zone) -> Vec<Block> {
-        let [low, high] = self.envelope.span_mm();
-        let [length, width] = self.envelope.across_mm();
-        let round = self.envelope.diameter_mm;
+        let [[west, east], [south, north], [low, high]] = self.extent_mm();
+        let upright = self.envelope.shape == Shape::Cylinder && !self.lies();
+        let round = self.envelope.diameter_mm.filter(|_| upright);
         let reach = zone.reach_mm;
-        let (x, y) = (length / 2.0, width / 2.0);
         let square = |min_mm, max_mm| Block::Square { min_mm, max_mm };
         // Over the ends the zone is as wide as the body there.
         let end = |from_mm: f64, to_mm: f64| match round {
@@ -142,17 +147,17 @@ impl Component {
                 from_mm,
                 to_mm,
             },
-            None => square([-x, -y, from_mm], [x, y, to_mm]),
+            None => square([west, south, from_mm], [east, north, to_mm]),
         };
         let from = zone.from_mm.unwrap_or(low);
         let to = zone.to_mm.unwrap_or(high);
         match zone.side {
             Side::Mount => vec![end(low - reach, low)],
             Side::Away => vec![end(high, high + reach)],
-            Side::East => vec![square([x, -y, from], [x + reach, y, to])],
-            Side::West => vec![square([-x - reach, -y, from], [-x, y, to])],
-            Side::North => vec![square([-x, y, from], [x, y + reach, to])],
-            Side::South => vec![square([-x, -y - reach, from], [x, -y, to])],
+            Side::East => vec![square([east, south, from], [east + reach, north, to])],
+            Side::West => vec![square([west - reach, south, from], [west, north, to])],
+            Side::North => vec![square([west, north, from], [east, north + reach, to])],
+            Side::South => vec![square([west, south - reach, from], [east, south, to])],
             Side::Around => match round {
                 Some(d_mm) => vec![Block::Round {
                     at_mm: [0.0; 2],
@@ -162,10 +167,16 @@ impl Component {
                     to_mm: to,
                 }],
                 None => vec![
-                    square([x, -y - reach, from], [x + reach, y + reach, to]),
-                    square([-x - reach, -y - reach, from], [-x, y + reach, to]),
-                    square([-x, y, from], [x, y + reach, to]),
-                    square([-x, -y - reach, from], [x, -y, to]),
+                    square(
+                        [east, south - reach, from],
+                        [east + reach, north + reach, to],
+                    ),
+                    square(
+                        [west - reach, south - reach, from],
+                        [west, north + reach, to],
+                    ),
+                    square([west, north, from], [east, north + reach, to]),
+                    square([west, south - reach, from], [east, south, to]),
                 ],
             },
         }
@@ -173,6 +184,42 @@ impl Component {
 }
 
 fn takes(solid: &Solid) -> Vec<(Takes, Block)> {
+    match solid {
+        Solid::Standing(standing) => standing_takes(standing),
+        Solid::Linked(Linked { pieces, .. }) => pieces
+            .iter()
+            .flat_map(|piece| {
+                let what = match piece.name {
+                    "housing" => Takes::Housing,
+                    "spring" => Takes::Spring,
+                    "shaft" => Takes::Shaft,
+                    _ => Takes::Rod,
+                };
+                piece.bars.iter().map(move |bar| (what, block(bar)))
+            })
+            .collect(),
+    }
+}
+
+/// The block of one bar: one that lies along X takes up the box round it.
+fn block(bar: &Bar) -> Block {
+    let half = bar.d_mm / 2.0;
+    match bar.along {
+        Along::X => Block::Square {
+            min_mm: [bar.from_mm, -half, bar.at_mm - half],
+            max_mm: [bar.to_mm, half, bar.at_mm + half],
+        },
+        Along::Z => Block::Round {
+            at_mm: [bar.at_mm, 0.0],
+            d_mm: bar.d_mm,
+            inner_d_mm: None,
+            from_mm: bar.from_mm,
+            to_mm: bar.to_mm,
+        },
+    }
+}
+
+fn standing_takes(solid: &Standing) -> Vec<(Takes, Block)> {
     let upright = |x: f64, d_mm: f64, a: f64, b: f64| Block::Round {
         at_mm: [x, 0.0],
         d_mm,
@@ -195,8 +242,8 @@ fn takes(solid: &Solid) -> Vec<(Takes, Block)> {
     all.extend(ears.map(|ears| (Takes::Ears, plate(ears.size_mm, 0.0, ears.to_mm))));
     let boss = solid.boss.as_ref();
     all.extend(boss.map(|b| (Takes::Boss, upright(b.x_mm, b.d_mm, -b.height_mm, 0.0))));
-    let shaft = solid.shaft.as_ref();
-    all.extend(shaft.map(|s| (Takes::Shaft, upright(s.x_mm, s.d_mm, s.from_mm, s.to_mm))));
+    let shafts = solid.shaft.iter().chain(&solid.shaft_far);
+    all.extend(shafts.map(|s| (Takes::Shaft, upright(s.x_mm, s.d_mm, s.from_mm, s.to_mm))));
     all
 }
 

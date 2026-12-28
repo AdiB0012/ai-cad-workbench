@@ -276,6 +276,44 @@ fn the_library_is_searched_by_kind_maker_and_model() {
     assert_eq!(first["not_known"], json!(["the boss round the shaft"]));
 }
 
+/// ACW-244: what the library knows of the parts of a suspension, so that the
+/// assistant picks one by its sizes.
+#[test]
+fn a_part_of_a_suspension_says_how_it_is_joined() {
+    let mut bench = Bench::new();
+    let mut one = |id: &str| {
+        let found = bench.hand("find_components", json!({ "text": spec(id).title() }));
+        found.measure["components"][0].clone()
+    };
+    let shock = one("rc4wd-king-dual-spring-110");
+    assert_eq!(shock["category"], "shock");
+    assert_eq!(shock["holes"], "2 x M3, plain, 3 mm wide");
+    assert!(shock["ends"].as_str().unwrap().starts_with("75 to 110 mm"));
+    let joint = one("bambu-lab-m3-rod-end");
+    assert_eq!(joint["category"], "ball_joint");
+    assert!(
+        joint["ends"]
+            .as_str()
+            .unwrap()
+            .contains("with an M3 thread"),
+        "{joint}"
+    );
+    let shaft = one("hpi-dogbone-8x150");
+    assert_eq!(shaft["category"], "drive_shaft");
+    let ends = shaft["ends"].as_str().unwrap();
+    assert!(ends.contains("150 mm between the middles"), "{ends}");
+    let wheel = one("arrma-dboots-hoons-42-100");
+    assert_eq!(wheel["category"], "wheel");
+    assert_eq!(wheel["hex_mm"], 17.0);
+    // What nobody published is asked for, and never made up.
+    let differential = one("hsp-02024-differential");
+    assert_eq!(differential["category"], "differential");
+    assert_eq!(
+        differential["not_known"],
+        json!(["the shaft", "the bearings"])
+    );
+}
+
 #[test]
 fn a_long_library_is_cut_and_says_so() {
     let mut bench = Bench::new();

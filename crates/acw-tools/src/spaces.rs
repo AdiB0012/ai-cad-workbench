@@ -43,7 +43,6 @@ pub struct NoRoom {
 struct OnSpace<'s> {
     place: &'s str,
     part: &'s str,
-    component: &'s str,
     space: &'s str,
     room: Room,
 }
@@ -56,10 +55,10 @@ fn on_spaces(state: &ProjectState) -> Vec<OnSpace<'_>> {
         .placements()
         .filter_map(|(place, held)| {
             let space = held.on.skeleton()?;
+            carried::carried(state, &held.part)?;
             Some(OnSpace {
                 place,
                 part: held.part.as_str(),
-                component: carried::carried(state, &held.part)?.component,
                 space,
                 room: state.skeleton_element(space)?.room(space, &values).ok()??,
             })
@@ -75,13 +74,13 @@ pub fn no_room(gate: &mut Gate, state: &ProjectState) -> Vec<NoRoom> {
     }
     let stands: std::collections::BTreeMap<String, Placed> =
         gate.places(state).into_iter().collect();
+    let values = state.params().evaluate();
     all.into_iter()
         .filter_map(|one| {
             let Some(Placed::At(pose)) = stands.get(one.place) else {
                 return None;
             };
-            let spec = state.component(one.component)?;
-            let spec = acw_core::component::pinned(one.component, spec).ok()?;
+            let spec = carried::set_at(state, &values, one.place).ok()?;
             let (itself, zones) = of_spec(&spec, pose)?;
             Some(NoRoom {
                 place: one.place.to_string(),

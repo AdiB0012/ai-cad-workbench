@@ -94,8 +94,8 @@ fn every_built_in_component_reads_and_cites_its_sources() {
             Ok(component)
         );
     }
-    // The categories the ticket asks for: something to drive, steer and
-    // power a car with.
+    // Something to drive, steer and power a car with, and what its
+    // suspension is bought for.
     let categories: BTreeSet<Category> = all.iter().map(|c| c.category).collect();
     for wanted in [
         Category::MotorBrushless,
@@ -104,6 +104,11 @@ fn every_built_in_component_reads_and_cites_its_sources() {
         Category::Battery,
         Category::Esc,
         Category::Receiver,
+        Category::Wheel,
+        Category::Shock,
+        Category::BallJoint,
+        Category::Differential,
+        Category::DriveShaft,
     ] {
         assert!(categories.contains(&wanted), "{wanted:?}");
     }
@@ -456,8 +461,15 @@ fn a_motors_shaft_reaches_into_the_mount_and_its_holes_end_inside() {
 #[test]
 fn every_built_in_component_can_be_built() {
     for component in builtin().unwrap() {
-        let solid = component.solid().unwrap();
-        assert!(solid.body.to_mm > solid.body.from_mm, "{}", component.id);
+        assert!(component.solid().is_ok(), "{}", component.id);
+        let takes = component.takes();
+        assert!(!takes.is_empty(), "{}", component.id);
+        for (what, block) in takes {
+            for way in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                let [low, high] = block.reach(way);
+                assert!(low < high, "{} {}", component.id, what.word());
+            }
+        }
     }
 }
 
@@ -477,4 +489,485 @@ fn a_pinned_spec_reads_back_as_it_was_and_is_checked() {
     // Its key in the lock is its own id.
     let own = serde_json::to_value(servo()).unwrap();
     assert!(Component::pinned("user-other", &own).is_err());
+}
+
+// ---- Components with two ends, wheels and differentials --------------------
+
+/// A shock with its spring round it, as [`SERVO`] is a servo.
+const SHOCK: &str = r#"
+schema_version = 1
+id = "user-shock"
+model = "Shock"
+category = "shock"
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 16.0
+length_mm = 110.0
+measured = true
+
+[span]
+longest_mm = 100.0
+shortest_mm = 70.0
+measured = true
+
+[eyes]
+hole_mm = 3.0
+width_mm = 6.0
+thread = "M3"
+tilt_deg = 30.0
+measured = true
+
+[rod]
+diameter_mm = 4.0
+housing_mm = 12.0
+measured = true
+"#;
+
+const BALL_JOINT: &str = r#"
+schema_version = 1
+id = "user-ball-joint"
+model = "Ball joint"
+category = "ball_joint"
+
+[envelope]
+shape = "box"
+length_mm = 18.0
+width_mm = 9.0
+height_mm = 5.0
+
+[span]
+longest_mm = 13.5
+
+[eyes]
+hole_mm = 3.0
+width_mm = 5.0
+thread = "M3"
+
+[rod]
+diameter_mm = 4.8
+thread = "M3"
+depth_mm = 9.0
+"#;
+
+const DRIVE_SHAFT: &str = r#"
+schema_version = 1
+id = "user-drive-shaft"
+model = "Drive shaft"
+category = "drive_shaft"
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 8.0
+length_mm = 98.0
+
+[span]
+longest_mm = 90.0
+shortest_mm = 74.0
+
+[rod]
+diameter_mm = 5.0
+"#;
+
+const WHEEL: &str = r#"
+schema_version = 1
+id = "user-wheel"
+model = "Wheel"
+category = "wheel"
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 100.0
+length_mm = 42.0
+sinks_mm = 25.0
+
+[rim]
+diameter_mm = 70.0
+
+[hex]
+across_mm = 17.0
+depth_mm = 6.0
+
+[bore]
+diameter_mm = 8.0
+"#;
+
+const DIFFERENTIAL: &str = r#"
+schema_version = 1
+id = "user-differential"
+model = "Differential"
+category = "differential"
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 38.0
+length_mm = 28.0
+
+[shaft]
+diameter_mm = 10.0
+length_mm = 9.0
+side = "both"
+
+[bearings]
+size = "6800"
+"#;
+
+fn spec(text: &str) -> Component {
+    Component::parse_edited("spec", text).unwrap()
+}
+
+fn solid(component: &Component) -> serde_json::Value {
+    serde_json::to_value(component.solid().unwrap()).unwrap()
+}
+
+/// The bars of each solid of `component`, as `name: d from..to`.
+fn bars(component: &Component) -> Vec<String> {
+    let solid = solid(component);
+    let pieces = solid["pieces"].as_array().unwrap().iter();
+    pieces
+        .flat_map(|piece| {
+            piece["bars"].as_array().unwrap().iter().map(|bar| {
+                format!(
+                    "{}: {} {} {}..{}",
+                    piece["name"].as_str().unwrap(),
+                    bar["along"].as_str().unwrap(),
+                    bar["d_mm"],
+                    bar["from_mm"],
+                    bar["to_mm"]
+                )
+            })
+        })
+        .collect()
+}
+
+/// F-402: a shock is held by its two eyes, which are as far apart as it is
+/// set, and its body lies half an eye over the face it rests on.
+#[test]
+fn a_shock_is_held_by_its_eyes() {
+    let shock = spec(SHOCK);
+    let holes = |shock: &Component| -> Vec<(String, f64, Option<f64>)> {
+        let holes = shock.mounting_holes().into_iter();
+        holes.map(|h| (h.id, h.x_mm, h.diameter_mm)).collect()
+    };
+    let at = |x: f64| [("m1".into(), 0.0, Some(3.0)), ("m2".into(), x, Some(3.0))];
+    assert_eq!(holes(&shock), at(100.0));
+    assert_eq!(
+        shock.extent_mm(),
+        [[-5.0, 105.0], [-8.0, 8.0], [-5.0, 11.0]]
+    );
+    assert_eq!(shock.lengths_mm(), Some([70.0, 100.0]));
+
+    let short = shock.at_length(80.0).unwrap();
+    assert_eq!(holes(&short), at(80.0));
+    assert_eq!(short.extent_mm()[0], [-5.0, 85.0]);
+    assert_eq!(short.lengths_mm(), Some([70.0, 80.0]));
+    assert_eq!(shock.at_length(100.0).unwrap(), shock);
+    for wrong in [69.0, 101.0, f64::NAN] {
+        let why = shock.at_length(wrong).unwrap_err();
+        assert!(
+            why.contains("is 70 to 100 mm long between its ends"),
+            "{why}"
+        );
+    }
+}
+
+/// The housing keeps its length, and the rod slides out of it. Pushed
+/// together, the two still have the rod's eye between them.
+#[test]
+fn a_shock_is_drawn_at_the_length_it_is_set_to() {
+    let shock = spec(SHOCK);
+    let drawn = |to: f64| -> Vec<String> {
+        [
+            "housing: z 10.0 0.0..6.0".to_string(),
+            "housing: x 5.4 0.0..18.75".into(),
+            "housing: x 12.0 5.5..64.0".into(),
+            format!("spring: x 16.0 5.5..{:?}", to - 5.5),
+            "rod: z 10.0 0.0..6.0".into(),
+            format!("rod: x 4.0 64.0..{to:?}"),
+        ]
+        .into()
+    };
+    assert_eq!(bars(&shock), drawn(100.0));
+    assert_eq!(bars(&shock.at_length(70.0).unwrap()), drawn(70.0));
+    // Without a housing of its own there is no spring to draw, and the
+    // housing is as wide as the body.
+    let bare = spec(&SHOCK.replacen("housing_mm = 12.0\n", "", 1));
+    assert!(bars(&bare).iter().all(|bar| !bar.starts_with("spring")));
+    assert!(bars(&bare).contains(&"housing: x 16.0 5.5..64.0".to_string()));
+}
+
+/// F-402: what nobody knows is not drawn, and what is known is as wide as it
+/// may be. A shock without known eyes rests on its body.
+#[test]
+fn a_shock_of_unknown_sizes_is_as_wide_as_its_body() {
+    let text = SHOCK.replacen(
+        "category = \"shock\"",
+        "category = \"shock\"\nunknown = [\"eyes\"]",
+        1,
+    );
+    let eyes = text.find("[eyes]").unwrap()..text.find("[rod]").unwrap();
+    let mut without = text.clone();
+    without.replace_range(eyes, "");
+    let shock = spec(&without);
+    assert!(shock.mounting_holes().is_empty());
+    assert_eq!(shock.extent_mm(), [[-5.0, 105.0], [-8.0, 8.0], [0.0, 16.0]]);
+    assert_eq!(
+        bars(&shock),
+        [
+            "housing: x 12.0 -5.0..64.0",
+            "spring: x 16.0 5.5..94.5",
+            "rod: x 4.0 64.0..105.0"
+        ]
+    );
+    let rod = SHOCK.find("[rod]").unwrap();
+    let shock = spec(&SHOCK[..rod].replacen(
+        "category = \"shock\"",
+        "category = \"shock\"\nunknown = [\"rod\"]",
+        1,
+    ));
+    let bars = bars(&shock);
+    assert!(
+        bars.contains(&"housing: x 16.0 5.5..64.0".to_string()),
+        "{bars:?}"
+    );
+    assert!(
+        bars.contains(&"rod: x 16.0 64.0..94.5".to_string()),
+        "{bars:?}"
+    );
+}
+
+/// A ball joint has one eye, and its shank ends where the length says.
+#[test]
+fn a_ball_joint_has_one_eye_and_a_shank() {
+    let joint = spec(BALL_JOINT);
+    let holes = joint.mounting_holes();
+    assert_eq!(holes.len(), 1);
+    assert_eq!((holes[0].x_mm, holes[0].thread.as_str()), (0.0, "M3"));
+    assert_eq!(joint.extent_mm(), [[-4.5, 13.5], [-4.5, 4.5], [0.0, 5.0]]);
+    let solid = solid(&joint);
+    assert_eq!(solid["pieces"].as_array().unwrap().len(), 1);
+    let thread = &solid["pieces"][0]["bores"][1];
+    assert_eq!(
+        (&thread["from_mm"], &thread["to_mm"], &thread["d_mm"]),
+        (&json!(4.5), &json!(13.5), &json!(3.0))
+    );
+    let why = joint.at_length(14.0).unwrap_err();
+    assert!(why.contains("always 13.5 mm long"), "{why}");
+}
+
+/// A drive shaft turns about Z, with its balls half past the length.
+#[test]
+fn a_drive_shaft_is_a_bar_between_two_balls() {
+    let shaft = spec(DRIVE_SHAFT);
+    assert!(!shaft.lies());
+    assert_eq!(
+        bars(&shaft),
+        [
+            "shaft: z 8.0 0.0..8.0",
+            "shaft: z 8.0 90.0..98.0",
+            "shaft: z 5.0 4.0..94.0"
+        ]
+    );
+    let short = shaft.at_length(74.0).unwrap();
+    assert_eq!(short.extent_mm()[2], [0.0, 82.0]);
+    // Without its bar it is as wide as its balls all the way.
+    let rod = DRIVE_SHAFT.find("[rod]").unwrap();
+    let unknown = DRIVE_SHAFT[..rod].replacen("[envelope]", "unknown = [\"rod\"]\n[envelope]", 1);
+    assert_eq!(solid(&spec(&unknown))["body"]["d_mm"], json!(8.0));
+}
+
+/// F-402: a wheel's hub rests on the mounting face, and its rim reaches
+/// round what holds it.
+#[test]
+fn a_wheel_has_room_inside_its_rim() {
+    let wheel = solid(&spec(WHEEL));
+    assert_eq!(
+        wheel["body"],
+        json!({ "d_mm": 100.0, "from_mm": -25.0, "to_mm": 17.0 })
+    );
+    assert_eq!(wheel["rim_d_mm"], json!(70.0));
+    assert_eq!(wheel["hex"], json!({ "across_mm": 17.0, "to_mm": 6.0 }));
+    // A hex nobody knows the depth of is not drawn.
+    let flat = spec(&WHEEL.replacen("depth_mm = 6.0\n", "", 1));
+    assert_eq!(solid(&flat).get("hex"), None);
+}
+
+/// F-402: a differential has an output on each side.
+#[test]
+fn a_differential_has_two_outputs() {
+    let differential = solid(&spec(DIFFERENTIAL));
+    let ends = |shaft: &serde_json::Value| (shaft["from_mm"].clone(), shaft["to_mm"].clone());
+    assert_eq!(ends(&differential["shaft"]), (json!(0.0), json!(-9.0)));
+    assert_eq!(ends(&differential["shaft_far"]), (json!(28.0), json!(37.0)));
+    // Every other shaft has one end.
+    assert_eq!(solid(&servo()).get("shaft_far"), None);
+}
+
+#[test]
+fn an_end_a_wheel_or_a_bearing_that_makes_no_sense_is_refused() {
+    for (text, from, to, why) in [
+        (
+            SHOCK,
+            "shortest_mm = 70.0",
+            "shortest_mm = 100.0",
+            "must be less than span.longest_mm",
+        ),
+        (
+            SHOCK,
+            "longest_mm = 100.0",
+            "longest_mm = 111.0",
+            "more than the whole length",
+        ),
+        (
+            SHOCK,
+            "longest_mm = 100.0",
+            "longest_mm = 107.0",
+            "leaves nothing of an eye",
+        ),
+        (
+            SHOCK,
+            "shortest_mm = 70.0",
+            "shortest_mm = 11.0",
+            "leave no room",
+        ),
+        (SHOCK, "shortest_mm = 70.0\n", "", "needs span.shortest_mm"),
+        (
+            SHOCK,
+            "[span]\nlongest_mm = 100.0\nshortest_mm = 70.0\nmeasured = true\n",
+            "",
+            "rod goes with a span",
+        ),
+        (
+            SHOCK,
+            "housing_mm = 12.0",
+            "housing_mm = 17.0",
+            "more than the body is wide",
+        ),
+        (
+            SHOCK,
+            "housing_mm = 12.0",
+            "housing_mm = 4.0",
+            "less than rod.housing_mm",
+        ),
+        (
+            SHOCK,
+            "housing_mm = 12.0",
+            "thread = \"M3\"",
+            "a ball joint's shank",
+        ),
+        (
+            SHOCK,
+            "tilt_deg = 30.0",
+            "tilt_deg = 180.0",
+            "less than 180",
+        ),
+        (SHOCK, "thread = \"M3\"", "thread = \"M47\"", "M47"),
+        (
+            SHOCK,
+            "length_mm = 110.0",
+            "length_mm = 110.0\nsinks_mm = 3.0",
+            "does not go with eyes",
+        ),
+        (
+            SHOCK,
+            "[rod]",
+            "[bore]\ndiameter_mm = 3.0\n[rod]",
+            "has no bore",
+        ),
+        (
+            SHOCK,
+            "[rod]",
+            "[[mount.holes]]\nthread = \"M3\"\nspacing_x_mm = 5.0\ndiameter_mm = 3.0\n[rod]",
+            "has no mounting holes",
+        ),
+        (
+            BALL_JOINT,
+            "thread = \"M3\"\ndepth_mm = 9.0",
+            "depth_mm = 9.0",
+            "needs a rod.thread",
+        ),
+        (
+            BALL_JOINT,
+            "thread = \"M3\"\ndepth_mm = 9.0",
+            "thread = \"M5\"",
+            "no room for an M5",
+        ),
+        (
+            BALL_JOINT,
+            "depth_mm = 9.0",
+            "depth_mm = 14.0",
+            "longer than the shank",
+        ),
+        (
+            WHEEL,
+            "sinks_mm = 25.0\n",
+            "",
+            "goes with a round body and envelope.sinks_mm",
+        ),
+        (
+            WHEEL,
+            "diameter_mm = 70.0",
+            "diameter_mm = 100.0",
+            "less than the body is wide",
+        ),
+        (
+            WHEEL,
+            "across_mm = 17.0",
+            "across_mm = 65.0",
+            "over its corners",
+        ),
+        (
+            WHEEL,
+            "depth_mm = 6.0",
+            "depth_mm = 17.0",
+            "past the mounting face",
+        ),
+        (DIFFERENTIAL, "size = \"6800\"", "size = \"6899\"", "6899"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        let err = Component::parse_edited("spec", &text.replacen(from, to, 1))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(why), "{from} -> {to}: {err}");
+    }
+}
+
+/// The sizes of the bought suspension parts, as their pages give them.
+#[test]
+fn the_built_in_suspension_parts_are_the_published_ones() {
+    let part = |id: &str| builtin_component(id).unwrap().unwrap();
+    let shock = part("rc4wd-king-dual-spring-110");
+    assert_eq!(shock.lengths_mm(), Some([75.0, 110.0]));
+    let eyes: Vec<(f64, Option<f64>)> = shock
+        .mounting_holes()
+        .iter()
+        .map(|h| (h.x_mm, h.diameter_mm))
+        .collect();
+    assert_eq!(eyes, [(0.0, Some(3.0)), (110.0, Some(3.0))]);
+    assert_eq!(shock.extent_mm()[1], [-8.4, 8.4]);
+
+    let joint = part("bambu-lab-m3-rod-end");
+    let eyes = joint.eyes.as_ref().unwrap();
+    assert_eq!((eyes.hole_mm, eyes.width_mm), (3.05, 4.7));
+    assert_eq!(joint.extent_mm()[0], [-4.5, 13.5]);
+
+    for (id, size) in [
+        ("arrma-dboots-hoons-42-100", [100.0, 42.0]),
+        ("arrma-dboots-hoons-53-107", [107.0, 53.0]),
+    ] {
+        let wheel = part(id);
+        assert_eq!(
+            [wheel.envelope.across_mm()[0], wheel.envelope.tall_mm()],
+            size
+        );
+        assert_eq!(wheel.hex.unwrap().across_mm, 17.0);
+        assert_eq!(wheel.unknown, BTreeSet::from([Feature::Bore, Feature::Rim]));
+    }
+    assert_eq!(part("hpi-dogbone-8x150").lengths_mm(), Some([150.0, 150.0]));
+    assert_eq!(part("hpi-dogbone-6x70").lengths_mm(), Some([70.0, 70.0]));
+    let differential = part("hsp-02024-differential");
+    assert_eq!(
+        differential.unknown,
+        BTreeSet::from([Feature::Shaft, Feature::Bearings])
+    );
 }

@@ -1,0 +1,39 @@
+# RC4WD Bilstein SZ Series Shock, 100 mm (Z-D0060): a slim shock with its spring
+# inside (F-400, F-402). See src/component/link.rs for how a component with
+# two ends is measured.
+#
+# The page gives the lengths from hole to hole, the whole length and the
+# widths, but not the eyes, so these are listed as unknown.
+
+schema_version = 1
+id = "rc4wd-bilstein-sz-100"
+maker = "RC4WD"
+model = "Bilstein SZ Series Shock 100 mm (Z-D0060)"
+category = "shock"
+note = "Sold in pairs; the sizes and the weight are those of one. Measure the hole and the width of its eyes before you make what holds it."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["eyes"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 10.0
+length_mm = 109.2
+cite = ["product-page"]
+
+[span]
+longest_mm = 100.0
+shortest_mm = 72.0
+cite = ["product-page"]
+
+[rod]
+diameter_mm = 3.0
+cite = ["product-page"]
+
+[mass]
+g = 12.5
+cite = ["product-page"]
+
+[sources.product-page]
+title = "RC4WD Bilstein SZ Series Internal Spring Shocks (Chrome) (100mm) (2), product page (AMain Hobbies)"
+url = "https://amainhobbies.com/rc4wd-bilstein-sz-series-scale-shock-absorbers-100mm-rc4zd0074/p727231"
+checked = "2026-12-28"

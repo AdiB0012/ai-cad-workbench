@@ -143,6 +143,9 @@ pub struct PlacePartInput {
     /// in another part drills for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<ComponentId>,
+    /// Of a shock, eye to eye. Default: the longest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<PositiveLength>,
     /// What the part stands on. Left out, the part leaves this place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<On>,
@@ -177,6 +180,7 @@ impl Validate for PlacePartInput {
     fn validate(&self) -> Result<(), Problem> {
         let given = [
             ("component", self.component.is_some()),
+            ("length_mm", self.length_mm.is_some()),
             ("anchor", self.anchor.is_some()),
             ("offset_mm", self.offset_mm.is_some()),
             ("turn_deg", self.turn_deg.is_some()),
@@ -191,6 +195,13 @@ impl Validate for PlacePartInput {
                     "{field} says what stands there or how, but on, what it stands on, is \
                      missing; give on, or leave everything but the part and the place out to remove it"
                 ),
+            ));
+        }
+        if self.length_mm.is_some() && self.component.is_none() {
+            return Err(Problem::new(
+                "length_mm",
+                "length_mm is how long the bought component is that stands there; name it in \
+                 component",
             ));
         }
         // Where its holes lie in another part has to follow without a rebuild.

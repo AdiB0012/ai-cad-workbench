@@ -243,7 +243,8 @@ impl Gate {
             .ok_or_else(|| ToolError::invalid("place", format!("there is no place {id:?}")))?;
         let layout = Layout::of(state);
         let pose = self.pose_of(&layout, id, placement)?;
-        if let Ok(spec) = acw_core::carried::spec_at(state, id) {
+        let values = state.params().evaluate();
+        if let Ok(spec) = acw_core::carried::set_at(state, &values, id) {
             let takes = spec.takes();
             let blocks = takes.iter().map(|(_, block)| block);
             let as_it_is = Pose::AS_MODELED;

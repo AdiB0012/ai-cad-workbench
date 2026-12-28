@@ -16,6 +16,7 @@
 //! commit check: a turn may make a helper body before the `boolean` that
 //! uses it up.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -201,7 +202,7 @@ fn pinned(state: &ProjectState, values: &Evaluation, part: &str, graph: &PartGra
     for place in carried::named_in(graph) {
         let beside = || {
             Ok(Beside {
-                spec: carried::spec_at(state, place)?,
+                spec: carried::set_at(state, values, place)?,
                 seat: carried::seat_in(state, values, place, part)?,
             })
         };
@@ -2939,7 +2940,7 @@ impl<'g> Resolver<'g> {
             HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
             HoleAt::CrossPart(CrossPartRef::Component { component, item }) => {
                 let spec = self.mounted(id, component)?;
-                self.at_component(f, spec, item, &mut out)?;
+                self.at_component(f, &spec, item, &mut out)?;
                 out[COMPONENT] = json!(component);
             }
             HoleAt::CrossPart(CrossPartRef::Placed(at)) => {
@@ -3863,7 +3864,7 @@ impl<'g> Resolver<'g> {
             f.reverse,
         )?;
         let solid = self
-            .spec(id, "component", f)?
+            .set(id, f)?
             .solid()
             .map_err(|e| self.error(id, "component", e.to_string()))?;
         out["solid"] = json!(solid);
@@ -3976,9 +3977,28 @@ impl<'g> Resolver<'g> {
         }
     }
 
+    /// The spec of the component that `f` places, with its two ends as far
+    /// apart as `f` says. An error names feature `id`, which asks for it, or
+    /// the length of `f`.
+    fn set(&self, id: &str, f: &Component) -> Result<Cow<'g, component::Spec>, Error> {
+        let field = if id == f.id {
+            "component"
+        } else {
+            "at.component"
+        };
+        let spec = self.spec(id, field, f)?;
+        let Some(source) = &f.length else {
+            return Ok(Cow::Borrowed(spec));
+        };
+        let length = self.quantity(&f.id, "length", source, Dimension::LENGTH)?;
+        spec.at_length(length)
+            .map(Cow::Owned)
+            .map_err(|why| self.out_of_range(&f.id, "length", source, why))
+    }
+
     /// The spec of the component that the earlier feature `component`
     /// places, for the holes `id` at its points.
-    fn mounted(&self, id: &str, component: &str) -> Result<&'g component::Spec, Error> {
+    fn mounted(&self, id: &str, component: &str) -> Result<Cow<'g, component::Spec>, Error> {
         let placed = match self.earlier(id, "at.component", component)? {
             Feature::Component(placed) if placed.suppressed => {
                 return Err(self.error(
@@ -3996,7 +4016,7 @@ impl<'g> Resolver<'g> {
                 ));
             }
         };
-        self.spec(id, "at.component", placed)
+        self.set(id, placed)
     }
 
     /// The component that stands in the project at `place`, for the holes `id`
@@ -4026,15 +4046,15 @@ impl<'g> Resolver<'g> {
         let wide = out["diameter_mm"].as_f64();
         if item == component::SHAFT
             && f.kind == HoleKind::Plain
-            && let Some(shaft) = &spec.shaft
-            && wide.is_some_and(|d| d <= shaft.diameter_mm)
+            && let Some(shaft) = component::shaft_wide(spec)
+            && wide.is_some_and(|d| d <= shaft)
         {
             return Err(self.error(
                 &f.id,
                 "diameter",
                 format!(
-                    "the shaft of {} is {} mm wide; its hole must be wider",
-                    spec.id, shaft.diameter_mm
+                    "the shaft of {} is {shaft} mm wide; its hole must be wider",
+                    spec.id
                 ),
             ));
         }
@@ -4043,7 +4063,7 @@ impl<'g> Resolver<'g> {
 
     /// The points of a component's mounting interface that hole `f` is
     /// drilled at, in the component's own frame (Appendix B, 5.3): the
-    /// spec's mounting holes, or its shaft. The spec decides them, so
+    /// spec's mounting holes, one of them, or its shaft. The spec decides them, so
     /// nobody copies a hole pattern (F-404).
     fn component_points(
         &self,
@@ -4065,8 +4085,14 @@ impl<'g> Resolver<'g> {
                 let x = component::shaft_for(spec).map_err(refused)?;
                 Ok(json!([{ "id": "shaft", "at_mm": [x, 0.0] }]))
             }
+            one if component::is_hole_id(one) => {
+                let hole = component::hole_for(spec, one, f.kind, f.size.as_deref());
+                let hole = hole.map_err(refused)?;
+                Ok(json!([{ "id": hole.id, "at_mm": [hole.x_mm, hole.y_mm] }]))
+            }
             other => Err(refused(format!(
-                "{other:?} is not something a component is mounted by; it is {:?} or {:?}",
+                "{other:?} is not something a component is mounted by; it is {:?}, {:?} or one \
+                 mounting hole, such as \"m1\"",
                 component::HOLES,
                 component::SHAFT
             ))),

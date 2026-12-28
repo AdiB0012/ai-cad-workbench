@@ -1066,10 +1066,12 @@ impl<'a> Measurer<'a> {
     fn stands(&mut self) -> Result<Vec<Stand>, String> {
         let mut boxes = BTreeMap::new();
         // A bought component that stands by itself has the size of its spec.
+        let values = self.state.params().evaluate();
         for bought in carried::all(&self.state) {
             let spec = (self.state.component(bought.component))
                 .ok_or_else(|| format!("{}: the project holds no spec of it", bought.part))
-                .and_then(|spec| acw_core::component::pinned(bought.component, spec))?;
+                .and_then(|spec| acw_core::component::pinned(bought.component, spec))
+                .and_then(|spec| acw_core::component::at_length(spec, bought.length, &values))?;
             let takes = spec.takes();
             // How far all its blocks reach along X, Y and Z, below and above.
             let along = |axis: usize, end: usize| {
@@ -1299,9 +1301,9 @@ impl<'a> Measurer<'a> {
                 all.join(", ")
             ));
         };
-        let spec = carried::spec_at(&self.state, place)?;
-        let pose = carried::stands(&self.state, &self.state.params().evaluate(), place)
-            .map_err(|e| e.to_string())?;
+        let values = self.state.params().evaluate();
+        let spec = carried::set_at(&self.state, &values, place)?;
+        let pose = carried::stands(&self.state, &values, place).map_err(|e| e.to_string())?;
         let origin = pose.apply([0.0; 3]);
         let tip = pose.apply([0.0, 0.0, 1.0]);
         let way: [f64; 3] = std::array::from_fn(|i| tip[i] - origin[i]);

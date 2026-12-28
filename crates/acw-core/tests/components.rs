@@ -369,3 +369,153 @@ fn a_change_of_the_lock_is_undone_as_one() {
         );
     }
 }
+
+// ---- Components with two ends ------------------------------------------------
+
+const SHOCK: &str = "rc4wd-king-dual-spring-110";
+
+fn shock(patch: Value) -> Value {
+    patched(
+        json!({ "type": "component", "id": "damper", "intent": "i-1", "component": SHOCK,
+                "on": { "face": "plate.end" } }),
+        patch,
+    )
+}
+
+/// A hole for the screw of one eye.
+fn eye(id: &str, item: &str) -> Value {
+    holes(json!({ "id": id, "at": { "component": "damper", "item": item } }))
+}
+
+/// F-404: a shock stands as far pushed together as its place says, and each
+/// eye takes a hole of its own, where the eye is then.
+#[test]
+fn a_shock_stands_at_the_length_its_place_says() {
+    let at = |length: Value| {
+        let features = vec![
+            shock(json!({ "length": length })),
+            eye("tower", "m1"),
+            eye("rocker", "m2"),
+        ];
+        let mut project = state(&[spec(SHOCK)], features);
+        project
+            .apply(&ChangeSet::default().set_parameter("sag", "10 mm"))
+            .unwrap();
+        let near = feature(&project, "tower")["points"].clone();
+        let far = feature(&project, "rocker")["points"].clone();
+        assert_eq!(near, json!([{ "id": "m1", "at_mm": [0.0, 0.0] }]));
+        assert_eq!(far.as_array().unwrap().len(), 1);
+        assert_eq!(far[0]["id"], "m2");
+        let solid = &feature(&project, "damper")["solid"];
+        assert_eq!(solid["holes"][1]["at_mm"], far[0]["at_mm"]);
+        far[0]["at_mm"][0].as_f64().unwrap()
+    };
+    assert_eq!(at(json!(null)), 110.0);
+    assert_eq!(at(json!("90 mm")), 90.0);
+    // It follows a parameter as every length does.
+    assert_eq!(at(json!("110 mm - 3 * sag")), 80.0);
+}
+
+#[test]
+fn a_length_a_component_cannot_have_is_refused_at_its_feature() {
+    for (feature, id, why) in [
+        (
+            shock(json!({ "length": "120 mm" })),
+            "damper",
+            "75 to 110 mm long",
+        ),
+        (shock(json!({ "length": "30 deg" })), "damper", "length"),
+        (
+            motor(json!({ "length": "30 mm" })),
+            "motor",
+            "has no length to set",
+        ),
+        (
+            shock(json!({ "component": "hpi-dogbone-8x150", "length": "140 mm" })),
+            "damper",
+            "always 150 mm long",
+        ),
+    ] {
+        let specs = [spec(SHOCK), spec(MOTOR), spec("hpi-dogbone-8x150")];
+        let (at, field, reason) = refused(&state(&specs, vec![feature]));
+        assert_eq!((at.as_str(), field.as_str()), (id, "length"));
+        assert!(reason.contains(why), "{reason}");
+    }
+}
+
+#[test]
+fn a_hole_for_one_eye_names_one_there_is() {
+    for (of, item, why) in [
+        (SHOCK, "m3", "it has m1, m2"),
+        (
+            "rc4wd-bilstein-sz-100",
+            "m1",
+            "nobody knows where the mounting holes",
+        ),
+        (SHOCK, "shaft", "has no shaft"),
+    ] {
+        let features = vec![shock(json!({ "component": of })), eye("screw", item)];
+        let (at, field, reason) = refused(&state(&[spec(of)], features));
+        assert_eq!((at.as_str(), field.as_str()), ("screw", "at.item"));
+        assert!(reason.contains(why), "{reason}");
+    }
+}
+
+/// F-404: a wheel, a drive shaft and a differential turn about the middle of
+/// their mounting face, so that is where a mount has its hole.
+#[test]
+fn what_turns_has_its_hole_on_its_axis() {
+    let bore = holes(
+        json!({ "id": "bore", "kind": "plain", "size": null, "diameter": "9 mm",
+                             "at": { "component": "damper", "item": "shaft" } }),
+    );
+    for of in [
+        "arrma-dboots-hoons-42-100",
+        "hpi-dogbone-8x150",
+        "hpi-dogbone-6x70",
+    ] {
+        let features = vec![shock(json!({ "component": of })), bore.clone()];
+        let points = feature(&state(&[spec(of)], features), "bore")["points"].clone();
+        assert_eq!(
+            points,
+            json!([{ "id": "shaft", "at_mm": [0.0, 0.0] }]),
+            "{of}"
+        );
+    }
+    let of = "hpi-dogbone-8x150";
+    let tight = patched(bore, json!({ "diameter": "5 mm" }));
+    let features = vec![shock(json!({ "component": of })), tight];
+    assert!(
+        refused(&state(&[spec(of)], features))
+            .2
+            .contains("5 mm wide")
+    );
+}
+
+/// F-407: each solid of a shock has faces of its own, by names the graph can
+/// hold.
+#[test]
+fn the_faces_of_a_shock_have_names() {
+    let on = |face: &str| {
+        let nut = json!({ "type": "standard_part", "id": "nut", "intent": "i-1", "kind": "nut",
+            "size": "M3", "on": { "face": face }, "at": [{ "id": "a", "at": ["0 mm", "0 mm"] }] });
+        state(&[spec(SHOCK)], vec![shock(json!({})), nut])
+    };
+    for face in [
+        "damper.face[m1_far]",
+        "damper.face[m2]",
+        "damper.face[housing]",
+    ] {
+        built(&on(face));
+    }
+    let (_, _, why) = refused(&on("damper.seat"));
+    for face in [
+        "[m1].wall",
+        "[m2].wall",
+        ".side[housing]",
+        ".side[spring]",
+        ".side[rod]",
+    ] {
+        assert!(why.contains(face), "{face}: {why}");
+    }
+}

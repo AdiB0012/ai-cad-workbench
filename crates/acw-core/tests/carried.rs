@@ -88,6 +88,31 @@ fn a_part_is_a_component_only_as_it_comes() {
     assert_eq!(carried::all(&state).count(), 0);
 }
 
+/// A shock by itself is as long as its feature says, and the parts it hangs on
+/// find its eyes there.
+#[test]
+fn a_component_by_itself_can_have_a_length() {
+    let of = "rc4wd-king-dual-spring-110";
+    let shock = |length: Value| {
+        let patch = json!({ "component": of, "length": length });
+        let parts = vec![("damper", part("damper", vec![component(&patch)]))];
+        let place = json!({ "part": "damper", "on": { "skeleton": "rear" } });
+        let mut state = state(parts, &[("damper", place)]);
+        let spec = acw_rules::component::builtin_component(of)
+            .unwrap()
+            .unwrap();
+        let spec = serde_json::to_value(spec).unwrap();
+        let change = ChangeSet::default().set_component(of, spec);
+        state.apply(&change).unwrap();
+        let values = state.params().evaluate();
+        assert_eq!(carried::carried(&state, "damper").unwrap().component, of);
+        carried::set_at(&state, &values, "damper").map(|spec| spec.mounting_holes()[1].x_mm)
+    };
+    assert_eq!(shock(json!(null)), Ok(110.0));
+    assert_eq!(shock(json!("95 mm")), Ok(95.0));
+    assert!(shock(json!("60 mm")).unwrap_err().contains("75 to 110 mm"));
+}
+
 /// Where the component lies in the plate, whichever of the two is turned.
 #[test]
 fn where_it_lies_in_another_part_follows_from_both_places() {
