@@ -619,6 +619,12 @@ fn a_front_corner_moves_through_its_whole_travel() {
         assert_eq!(there["stopped"], far["ends"][1]);
     }
 
+    // Whoever pushes the shock together lifts the wheel.
+    let pushed = json!({ "joint": "damper/damper", "position": [80] });
+    let there = corner.moved(&json!([pushed]));
+    assert!((closed(&slices, &there, LOWER_MM) - 80.0).abs() < CLOSED_MM);
+    assert!(there["lifts"]["wheel"].as_f64().unwrap() > 10.0, "{there}");
+
     // A longer wishbone keeps the loop closed, and one that is far too long
     // is named with the joint that opens.
     let length = |mm: f64| {
