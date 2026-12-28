@@ -40,6 +40,7 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
                     .map_or_else(|| json!({ "type": "object" }), shortened);
                 match spec.name {
                     EDIT_SKETCH => entities_as_added(&mut input_schema),
+                    SET_MOVING_JOINT => both_spots_alike(&mut input_schema),
                     SUGGEST_MATERIAL => without_the_pickers_own(&mut input_schema),
                     _ => {}
                 }
@@ -103,6 +104,7 @@ const ALWAYS: [&str; 7] = [
 const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
 
 const EDIT_SKETCH: &str = "edit_sketch";
+const SET_MOVING_JOINT: &str = "set_moving_joint";
 pub(crate) const SUGGEST_MATERIAL: &str = "suggest_material";
 const SUGGEST_JOINTS: &str = "suggest_joints";
 
@@ -191,6 +193,15 @@ const FAR: u64 = 50;
 fn entities_as_added(schema: &mut Value) {
     if let Some(items) = schema.pointer_mut("/properties/upsert/items") {
         *items = json!({ "type": "object", "description": "An entity, as add_sketch takes it." });
+    }
+}
+
+/// A moving joint's `on_at` takes what its `at` beside it does, so the ways to
+/// name a spot are not listed twice.
+fn both_spots_alike(schema: &mut Value) {
+    if let Some(spot) = schema.pointer_mut("/properties/on_at") {
+        let said = "As `at`, on the part of `on`: the joint brings both spots together.";
+        *spot = json!({ "type": "object", "description": said });
     }
 }
 
@@ -775,6 +786,10 @@ mod tests {
             edit["properties"]["upsert"]["items"]["description"],
             "An entity, as add_sketch takes it."
         );
+        // The spot on the other part is named as the one beside it.
+        let joint = tool(Phase::Act, "set_moving_joint").input_schema;
+        assert!(joint["properties"]["at"]["properties"]["skeleton"].is_object());
+        assert!(joint["properties"]["on_at"].get("properties").is_none());
     }
 
     fn listed(tools: &[ToolDef]) -> Vec<&str> {

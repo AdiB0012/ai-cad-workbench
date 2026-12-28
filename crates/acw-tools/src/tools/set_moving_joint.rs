@@ -41,11 +41,10 @@ pub struct MotionAt {
 pub struct SetMovingJointInput {
     /// Such as steer_fl. A joint of this name is replaced.
     pub name: Id,
-    /// revolute turns about an axis, slider goes along one, ball swings about
-    /// a point.
+    // What these mean, their names say: they are those of every CAD program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<MotionKind>,
-    /// The place that moves.
+    /// A place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moves: Option<Id>,
     /// The place it hangs on. Default: the project.
@@ -56,7 +55,7 @@ pub struct SetMovingJointInput {
     /// The same spot on the part of `on`: the two are brought together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_at: Option<MotionAt>,
-    /// Such as [-30, 30]. Default: all the way round.
+    /// Default: all the way round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_deg: Option<[Angle; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

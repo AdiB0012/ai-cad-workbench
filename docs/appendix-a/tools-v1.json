@@ -8741,7 +8741,6 @@
             "$ref": "#/$defs/intent"
           },
           "kind": {
-            "description": "revolute turns about an axis, slider goes along one, ball swings about\na point.",
             "enum": [
               "fixed",
               "revolute",
@@ -8753,7 +8752,7 @@
           },
           "moves": {
             "$ref": "#/$defs/id",
-            "description": "The place that moves."
+            "description": "A place."
           },
           "name": {
             "$ref": "#/$defs/id",
@@ -8789,7 +8788,7 @@
             "type": "object"
           },
           "range_deg": {
-            "description": "Such as [-30, 30]. Default: all the way round.",
+            "description": "Default: all the way round.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
