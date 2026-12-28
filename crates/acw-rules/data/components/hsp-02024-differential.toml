@@ -1,0 +1,26 @@
+# HSP 02024: the metal differential of many 1:10 cars, with a 38 tooth gear
+# (F-400, F-402). See src/component.rs for what each value means.
+#
+# No maker of a car differential was found that publishes its sizes. A seller
+# gives this one as 4.7 x 3.8 x 3.8 cm over everything, so the body is as long
+# as the whole with its outputs, and these and the bearings are unknown.
+
+schema_version = 1
+id = "hsp-02024-differential"
+maker = "HSP"
+model = "Differential 38T (02024)"
+category = "differential"
+note = "The size is a seller's, in whole millimetres, over the case, the gear and both outputs. Measure the case, the outputs and the bearings on yours before you make what holds it."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["shaft", "bearings"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 38.0
+length_mm = 47.0
+cite = ["seller-page"]
+
+[sources.seller-page]
+title = "1:10 RC Car Diff Differential for HSP 02024, listing (worldwidelectro, eBay)"
+url = "https://www.ebay.de/itm/392813360075"
+checked = "2026-12-28"

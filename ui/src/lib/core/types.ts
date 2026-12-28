@@ -2590,10 +2590,13 @@ export type ComponentCategory =
   | 'gear'
   | 'spring'
   | 'shock'
+  | 'ball_joint'
+  | 'differential'
+  | 'drive_shaft'
   | 'other';
 
 /** What a component can have beside its body. Its size may be unknown. */
-export type ComponentFeature = 'flange' | 'boss' | 'shaft' | 'bore' | 'mount';
+export type ComponentFeature = 'flange' | 'boss' | 'shaft' | 'bore' | 'rim' | 'hex' | 'bearings' | 'span' | 'eyes' | 'rod' | 'mount';
 
 /** A group of a component's sizes. */
 export type ComponentSize = 'envelope' | ComponentFeature;
@@ -2656,13 +2659,25 @@ export interface ComponentDraft {
     | (Provenance & {
         diameter_mm: number;
         length_mm: number;
-        side: 'mount' | 'away';
+        side: 'mount' | 'away' | 'both';
         offset_mm?: number;
         flat_mm?: number;
         flat_length_mm?: number;
       })
     | null;
   bore?: (Provenance & { diameter_mm: number }) | null;
+  /** The room inside a wheel's rim, down to its hub. */
+  rim?: (Provenance & { diameter_mm: number }) | null;
+  /** The hex a wheel is turned by: its nut on the axle goes in. */
+  hex?: (Provenance & { across_mm: number; depth_mm?: number }) | null;
+  /** The ball bearing it turns in, one on each side, by its size, such as `6800`. */
+  bearings?: (Provenance & { size: string }) | null;
+  /** From the middle of one end to the middle of the other; `shortest_mm` where it can be pushed together. */
+  span?: (Provenance & { longest_mm: number; shortest_mm?: number }) | null;
+  /** The balls at the ends of a shock or a ball joint, which a screw goes through. */
+  eyes?: (Provenance & { hole_mm: number; width_mm: number; thread: string; tilt_deg?: number }) | null;
+  /** The round bar between the ends; a shock's slides into its housing, and a ball joint's may have a thread. */
+  rod?: (Provenance & { diameter_mm: number; housing_mm?: number; thread?: string; depth_mm?: number }) | null;
   mount?: (Provenance & { holes: ComponentHoles[] }) | null;
   keep_out?: (Provenance & { zones: ComponentZone[] }) | null;
   mass?: (Provenance & { g: number }) | null;
@@ -3187,6 +3202,8 @@ export interface PlanComponent {
   at_mm?: InputValue[];
   /** About X, then Y, then Z. */
   turn_deg?: InputValue[];
+  /** How long a shock is there, eye to eye: as long as it goes without it. */
+  length_mm?: InputValue;
   /** The part it is screwed to. */
   held_by?: string;
 }

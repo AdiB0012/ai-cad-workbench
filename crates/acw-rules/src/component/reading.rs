@@ -900,6 +900,9 @@ pub fn category_name(category: Category) -> &'static str {
         Category::Gear => "gear",
         Category::Spring => "spring",
         Category::Shock => "shock",
+        Category::BallJoint => "ball_joint",
+        Category::Differential => "differential",
+        Category::DriveShaft => "drive_shaft",
         Category::Other => "other",
     }
 }
@@ -1124,6 +1127,7 @@ fn shaft_side(side: ShaftSide) -> &'static str {
     match side {
         ShaftSide::Mount => "mount",
         ShaftSide::Away => "away",
+        ShaftSide::Both => "both",
     }
 }
 

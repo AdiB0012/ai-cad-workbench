@@ -89,7 +89,7 @@ impl Tool for FindReadyParts {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first.",
+        summary: "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
         requirements: &["F-100"],
         errors: &[ErrorCode::InvalidInput],
     };

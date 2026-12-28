@@ -13,7 +13,10 @@
 //! along the length, and Z points away from the mount, into the
 //! component. So a motor's body stands on the plane and its boss and shaft
 //! reach below it, into the mount; a servo's ears rest on the plane, and
-//! `sinks_mm` says how far its body hangs below them.
+//! `sinks_mm` says how far its body hangs below them. A wheel's hub rests on
+//! the plane, and its rim reaches as far below it as the hub lies deep in the
+//! wheel. A component that is held at its ends, as a shock is, lies on the
+//! plane ([`link`]).
 //!
 //! **Where a value comes from.** Every group of values says so for itself.
 //! It cites sources ([`crate::source`]), or the user measured it on the
@@ -36,9 +39,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::Error;
 use crate::source::{Source, check_listed, is_word_list};
+use link::{Eyes, Rod, Span};
 
 pub mod catalog;
 pub mod edit;
+pub mod link;
 pub mod reading;
 pub mod room;
 pub mod solid;
@@ -94,6 +99,18 @@ pub struct Component {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bore: Option<Bore>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rim: Option<Rim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex: Option<Hex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearings: Option<Bearings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eyes: Option<Eyes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rod: Option<Rod>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mount: Option<Mount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_out: Option<KeepOut>,
@@ -124,12 +141,15 @@ pub enum Category {
     Gear,
     Spring,
     Shock,
+    BallJoint,
+    Differential,
+    DriveShaft,
     Other,
 }
 
 impl Category {
     /// Every category, in the order of F-400.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::MotorBrushless,
         Self::MotorBrushed,
         Self::Esc,
@@ -140,6 +160,9 @@ impl Category {
         Self::Gear,
         Self::Spring,
         Self::Shock,
+        Self::BallJoint,
+        Self::Differential,
+        Self::DriveShaft,
         Self::Other,
     ];
 }
@@ -153,6 +176,12 @@ pub enum Feature {
     Boss,
     Shaft,
     Bore,
+    Rim,
+    Hex,
+    Bearings,
+    Span,
+    Eyes,
+    Rod,
     Mount,
 }
 
@@ -165,6 +194,12 @@ pub enum Size {
     Boss,
     Shaft,
     Bore,
+    Rim,
+    Hex,
+    Bearings,
+    Span,
+    Eyes,
+    Rod,
     Mount,
 }
 
@@ -177,6 +212,12 @@ impl Size {
             Self::Boss => "the boss round the shaft",
             Self::Shaft => "the shaft",
             Self::Bore => "the bore",
+            Self::Rim => "the room inside the rim and how deep the hub lies in it",
+            Self::Hex => "the hex",
+            Self::Bearings => "the bearings",
+            Self::Span => "the length between its ends",
+            Self::Eyes => "the eyes",
+            Self::Rod => "the rod",
             Self::Mount => "the mounting holes",
         }
     }
@@ -189,6 +230,12 @@ impl From<Feature> for Size {
             Feature::Boss => Self::Boss,
             Feature::Shaft => Self::Shaft,
             Feature::Bore => Self::Bore,
+            Feature::Rim => Self::Rim,
+            Feature::Hex => Self::Hex,
+            Feature::Bearings => Self::Bearings,
+            Feature::Span => Self::Span,
+            Feature::Eyes => Self::Eyes,
+            Feature::Rod => Self::Rod,
             Feature::Mount => Self::Mount,
         }
     }
@@ -311,6 +358,8 @@ pub enum ShaftSide {
     Mount,
     /// Out of the far end of the body, as a servo's does.
     Away,
+    /// Out of both, one shaft each way, as a differential's outputs do.
+    Both,
 }
 
 /// The shaft that comes out of the component.
@@ -345,6 +394,48 @@ pub struct Shaft {
 #[serde(deny_unknown_fields)]
 pub struct Bore {
     pub diameter_mm: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measured: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cite: Vec<String>,
+}
+
+/// The room inside a wheel's rim, on the side of the mount: it goes from
+/// the end of the body to the hub, which rests on the mounting face. How deep
+/// that is, `envelope.sinks_mm` says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rim {
+    /// How wide the room is where it is narrowest.
+    pub diameter_mm: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measured: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cite: Vec<String>,
+}
+
+/// The six-sided pocket in a wheel's hub, by which the axle turns it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hex {
+    /// From one flat to the opposite one, as wheels are sold: 12 or 17 mm.
+    pub across_mm: f64,
+    /// How deep the pocket goes into the hub. It is not drawn without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measured: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cite: Vec<String>,
+}
+
+/// The bearings a component turns in, one on each side of it, as a
+/// differential's. They are standard parts, which a mount has seats for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bearings {
+    /// As the standard parts name it, such as `6800`.
+    pub size: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub measured: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -510,7 +601,7 @@ pub struct Price {
 }
 
 /// The built-in components, by id, with the text of their files.
-const BUILTIN: [(&str, &str); 7] = [
+const BUILTIN: [(&str, &str); 14] = [
     (
         "hobbywing-quicrun-3652sl-g2",
         include_str!("../data/components/hobbywing-quicrun-3652sl-g2.toml"),
@@ -538,6 +629,34 @@ const BUILTIN: [(&str, &str); 7] = [
     (
         "panasonic-ncr18650bd",
         include_str!("../data/components/panasonic-ncr18650bd.toml"),
+    ),
+    (
+        "rc4wd-king-dual-spring-110",
+        include_str!("../data/components/rc4wd-king-dual-spring-110.toml"),
+    ),
+    (
+        "rc4wd-bilstein-sz-100",
+        include_str!("../data/components/rc4wd-bilstein-sz-100.toml"),
+    ),
+    (
+        "bambu-lab-m3-rod-end",
+        include_str!("../data/components/bambu-lab-m3-rod-end.toml"),
+    ),
+    (
+        "arrma-dboots-hoons-42-100",
+        include_str!("../data/components/arrma-dboots-hoons-42-100.toml"),
+    ),
+    (
+        "arrma-dboots-hoons-53-107",
+        include_str!("../data/components/arrma-dboots-hoons-53-107.toml"),
+    ),
+    (
+        "hsp-02024-differential",
+        include_str!("../data/components/hsp-02024-differential.toml"),
+    ),
+    (
+        "rc4me-dogbone-8x150",
+        include_str!("../data/components/rc4me-dogbone-8x150.toml"),
     ),
 ];
 
@@ -678,6 +797,24 @@ impl Component {
         if let Some(g) = &self.bore {
             all.push((Size::Bore, g.measured, &g.cite));
         }
+        if let Some(g) = &self.rim {
+            all.push((Size::Rim, g.measured, &g.cite));
+        }
+        if let Some(g) = &self.hex {
+            all.push((Size::Hex, g.measured, &g.cite));
+        }
+        if let Some(g) = &self.bearings {
+            all.push((Size::Bearings, g.measured, &g.cite));
+        }
+        if let Some(g) = &self.span {
+            all.push((Size::Span, g.measured, &g.cite));
+        }
+        if let Some(g) = &self.eyes {
+            all.push((Size::Eyes, g.measured, &g.cite));
+        }
+        if let Some(g) = &self.rod {
+            all.push((Size::Rod, g.measured, &g.cite));
+        }
         if let Some(g) = &self.mount {
             all.push((Size::Mount, g.measured, &g.cite));
         }
@@ -685,8 +822,11 @@ impl Component {
     }
 
     /// Every mounting hole, with an id of its own and its place on the
-    /// mounting face.
+    /// mounting face. The hole through an eye is one too.
     pub fn mounting_holes(&self) -> Vec<MountingHole> {
+        if self.lies() {
+            return self.eye_holes();
+        }
         let groups = self.mount.iter().flat_map(|m| &m.holes);
         groups
             .flat_map(|g| g.places().into_iter().map(move |place| (g, place)))
@@ -736,7 +876,9 @@ impl Component {
     ///   ears, and no two holes share a place;
     /// - a size listed as unknown is not in the spec as well;
     /// - every cited source is listed, and every listed one is cited. A
-    ///   source without an address is a file the user has.
+    ///   source without an address is a file the user has;
+    /// - a rim, a hex, the bearings and the two ends of a component go with
+    ///   the rest of it, as [`link`] and the groups themselves say.
     pub fn validate_edited(&self) -> Result<(), Error> {
         self.check().map_err(|message| self.invalid(message))
     }
@@ -767,6 +909,13 @@ impl Component {
         }
         self.check_unknown()?;
         self.check_body()?;
+        self.check_wheel()?;
+        if let Some(bearings) = &self.bearings {
+            crate::standard::builtin()
+                .and_then(|parts| parts.bearing(&bearings.size).map(|_| ()))
+                .map_err(|e| e.to_string())?;
+        }
+        self.check_link()?;
         if let Some(mount) = &self.mount {
             self.check_mount(mount)?;
         }
@@ -814,7 +963,7 @@ impl Component {
                 "{field} lies at an end of the body, so it takes no from_mm and no to_mm"
             ));
         }
-        let [low, high] = self.envelope.span_mm();
+        let [_, _, [low, high]] = self.extent_mm();
         let (from, to) = (zone.from_mm.unwrap_or(low), zone.to_mm.unwrap_or(high));
         if !(low <= from && from < to && to <= high) {
             return Err(format!(
@@ -831,6 +980,12 @@ impl Component {
                 Feature::Boss => self.boss.is_some(),
                 Feature::Shaft => self.shaft.is_some(),
                 Feature::Bore => self.bore.is_some(),
+                Feature::Rim => self.rim.is_some(),
+                Feature::Hex => self.hex.is_some(),
+                Feature::Bearings => self.bearings.is_some(),
+                Feature::Span => self.span.is_some(),
+                Feature::Eyes => self.eyes.is_some(),
+                Feature::Rod => self.rod.is_some(),
                 Feature::Mount => self.mount.is_some(),
             };
             if known {
@@ -917,6 +1072,53 @@ impl Component {
         Ok(())
     }
 
+    /// The room inside a rim lies in the body, and the hub in that room.
+    fn check_wheel(&self) -> Result<(), String> {
+        let body = &self.envelope;
+        let wide = body.across_mm()[0].min(body.across_mm()[1]);
+        if let Some(rim) = &self.rim {
+            size("rim.diameter_mm", rim.diameter_mm)?;
+            if body.shape != Shape::Cylinder || body.sinks_mm.is_none() {
+                return Err(
+                    "a rim goes with a round body and envelope.sinks_mm, which says how deep the \
+                     hub lies in it"
+                        .into(),
+                );
+            }
+            if rim.diameter_mm >= wide {
+                return Err(format!(
+                    "rim.diameter_mm {} must be less than the body is wide, {wide}",
+                    rim.diameter_mm
+                ));
+            }
+        }
+        let Some(hex) = &self.hex else {
+            return Ok(());
+        };
+        size("hex.across_mm", hex.across_mm)?;
+        let corners = hex.corners_mm();
+        let hub = self.rim.as_ref().map_or(wide, |rim| rim.diameter_mm);
+        if corners >= hub {
+            return Err(format!(
+                "hex.across_mm {} is {corners:.1} mm over its corners, more than the hub is wide, \
+                 {hub}",
+                hex.across_mm
+            ));
+        }
+        let Some(depth) = hex.depth_mm else {
+            return Ok(());
+        };
+        size("hex.depth_mm", depth)?;
+        let [_, top] = body.span_mm();
+        if depth >= top {
+            return Err(format!(
+                "hex.depth_mm {depth} must be less than the body reaches past the mounting face, \
+                 {top}"
+            ));
+        }
+        Ok(())
+    }
+
     fn check_mount(&self, mount: &Mount) -> Result<(), String> {
         if mount.holes.is_empty() || mount.holes.len() > MAX_GROUPS {
             return Err(format!("mount needs 1 to {MAX_GROUPS} groups of holes"));
@@ -981,6 +1183,12 @@ impl Component {
                     Size::Boss => "boss",
                     Size::Shaft => "shaft",
                     Size::Bore => "bore",
+                    Size::Rim => "rim",
+                    Size::Hex => "hex",
+                    Size::Bearings => "bearings",
+                    Size::Span => "span",
+                    Size::Eyes => "eyes",
+                    Size::Rod => "rod",
                     Size::Mount => "mount",
                 };
                 (name, measured, cite)
@@ -1013,6 +1221,13 @@ const RIM_MM: f64 = 1e-6;
 /// Whether a rectangle of these sizes round the middle holds the point.
 fn within([x, y]: [f64; 2], [wide, deep]: [f64; 2]) -> bool {
     x.abs() <= wide / 2.0 + RIM_MM && y.abs() <= deep / 2.0 + RIM_MM
+}
+
+impl Hex {
+    /// From one corner to the opposite one.
+    pub fn corners_mm(&self) -> f64 {
+        self.across_mm / (std::f64::consts::PI / 6.0).cos()
+    }
 }
 
 impl Shaft {

@@ -418,10 +418,9 @@
               "$ref": "#/$defs/id"
             },
             "item": {
-              "enum": [
-                "mount.holes",
-                "shaft"
-              ]
+              "description": "The mounting holes, one of them such as m1, or the axis of the shaft.",
+              "type": "string",
+              "pattern": "^(mount\\.holes|shaft|m[1-9][0-9]*)$"
             }
           }
         }
@@ -1857,6 +1856,10 @@
           "$ref": "#/$defs/quantity"
         },
         "offset": {
+          "$ref": "#/$defs/quantity"
+        },
+        "length": {
+          "description": "How far apart its two ends are, for one that can be pushed together, such as a shock. The longest it can be without it.",
           "$ref": "#/$defs/quantity"
         },
         "reverse": {

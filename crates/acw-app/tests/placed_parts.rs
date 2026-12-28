@@ -7,6 +7,8 @@
 //! shapes, before and after what they hang on changes (ACW-121, F-118, AC-19).
 //! And a car with three mistakes that nobody could put together: what the
 //! window shows of them (ACW-159), and what the assistant is told (ACW-232).
+//! And the bought parts of a suspension: placed, held by a printed part and
+//! compared with it (ACW-244).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -19,12 +21,16 @@
 
 mod window;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_core::Evaluation;
+use acw_core::component::{at_length, faces};
 use acw_gateway::testing::{Script, Scripted};
 use acw_gateway::{ChatRequest, Part, Provider};
+use acw_rules::component::Component;
 use serde_json::{Value, json};
 use window::Run;
 
@@ -349,6 +355,160 @@ fn an_edited_plan_is_tried_at_the_real_sizes() {
     let found = tried(80.0);
     assert_eq!(names(&found["collisions"][0]), ["battery", "motor"]);
     assert_eq!(tried(100.0), nothing);
+}
+
+/// ACW-244, "Done when": a shock, a ball joint, a differential, a drive shaft
+/// and a wheel out of the library are placed in a car, a printed plate has the
+/// holes that hold each of them, and one pushed into its plate is found. The
+/// worker names their faces as the core says.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn bought_suspension_parts_are_placed_held_and_compared() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    // Each with its length, what its plate drills for, and the hole there.
+    let bolt = || json!({ "kind": "clearance", "size": "M3" });
+    let bore = |d_mm: f64| json!({ "kind": "plain", "diameter_mm": d_mm });
+    let kinds = [
+        (
+            "shock",
+            "rc4wd-king-dual-spring-110",
+            Some(90.0),
+            vec![("m1", bolt()), ("m2", bolt())],
+        ),
+        // Nobody knows its eyes, so nothing is drilled for them, and both of
+        // its ends are as wide as its body.
+        (
+            "slim_shock",
+            "rc4wd-bilstein-sz-100",
+            Some(80.0),
+            Vec::new(),
+        ),
+        (
+            "ball_joint",
+            "bambu-lab-m3-rod-end",
+            None,
+            vec![("mount.holes", bolt())],
+        ),
+        (
+            "differential",
+            "hsp-02024-differential",
+            None,
+            vec![("shaft", bore(12.0))],
+        ),
+        (
+            "drive_shaft",
+            "rc4me-dogbone-8x150",
+            None,
+            vec![("shaft", bore(6.0))],
+        ),
+        (
+            "wheel",
+            "arrma-dboots-hoons-42-100",
+            None,
+            vec![("shaft", bore(12.0))],
+        ),
+    ];
+    // No page gives the differential's outputs, so the app asks for them, and
+    // the user has measured theirs.
+    let measured = json!({
+        "maker": "HSP", "model": "Differential 38T (02024)", "category": "differential",
+        "unknown": ["bearings"],
+        "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "measured": true },
+        "shaft": { "diameter_mm": 8.0, "length_mm": 9.0, "side": "both", "measured": true },
+    });
+    let args = json!({ "id": "hsp-02024-differential", "draft": measured, "files_url": null });
+    car.run.invoke("components_save", args).unwrap();
+
+    let y = |row: usize| 150.0 * f64::from(u32::try_from(row).unwrap());
+    let stand = |row: usize, part: &str, component: &str, length: Option<f64>, z: f64| {
+        let mut call = json!({ "part": part, "component": component, "on": { "skeleton": "middle" },
+                               "offset_mm": [0, y(row), z], "intent": "It carries a wheel" });
+        if let Some(length) = length {
+            call["length_mm"] = json!(length);
+        }
+        car.edit("place_part", call);
+    };
+    for (row, (part, component, length, holes)) in kinds.iter().enumerate() {
+        stand(row, part, component, *length, 0.0);
+        let plate = format!("{part}_plate");
+        let mut outline = rect([40.0, 0.0], [140.0, 40.0]);
+        if *part == "shock" {
+            // The spring is wider than the eyes, so it hangs in a window.
+            let window = json!({ "id": "window", "rect": { "centre_mm": [45, 0], "length_mm": 80.2,
+                                                           "width_mm": 20 } });
+            outline.as_array_mut().unwrap().push(window);
+        }
+        car.part(&plate, outline, 5.0);
+        car.place(&plate, &plate, [0.0, y(row), -5.0], [0.0; 3]);
+        for (hole, (item, kind)) in holes.iter().enumerate() {
+            let at = json!({ "component": part, "item": item });
+            car.hole(
+                &plate,
+                &format!("hole_{hole}"),
+                "body.end",
+                at,
+                kind.clone(),
+            );
+        }
+    }
+
+    // Every one lies on its plate, and none is in it: an output of the
+    // differential goes through its hole.
+    let compared = car.compared();
+    assert_eq!(compared["findings"], json!([]), "{compared}");
+
+    // The window can pick the faces that the core's calls name.
+    car.run.all_built();
+    let meshes = car.run.slices()["meshes"].clone();
+    let shown = |part: &str| -> BTreeSet<String> {
+        let mesh = meshes
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["part"] == part);
+        let faces = mesh.unwrap()["bodies"][0]["faces"].as_array().unwrap();
+        let names = faces.iter().flat_map(|names| names.as_array().unwrap());
+        names
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let library = car.run.slices()["components"]["components"].clone();
+    for (part, component, length, _) in &kinds {
+        let known = library.as_array().unwrap().iter();
+        let known = known.clone().find(|c| c["id"] == *component).unwrap();
+        let spec: Component = serde_json::from_value(known["spec"].clone()).unwrap();
+        let length = length.map(|mm| format!("{mm} mm"));
+        let spec = at_length(spec, length.as_deref(), &Evaluation::default()).unwrap();
+        let named = faces(&spec.solid().unwrap());
+        let named: BTreeSet<String> = named.iter().map(|f| format!("{part}{f}")).collect();
+        assert_eq!(shown(part), named, "{part}");
+    }
+
+    // 1 mm too low, each is in its plate, and only there.
+    for (row, (part, component, length, _)) in kinds.iter().enumerate() {
+        stand(row, part, component, *length, -1.0);
+        let pushed = car.compared();
+        let found = pushed["findings"].as_array().unwrap();
+        assert_eq!(found.len(), 1, "{part}: {pushed}");
+        assert_eq!(found[0]["kind"], "overlap", "{part}: {pushed}");
+        let mut both = names(&found[0]);
+        both.sort();
+        assert_eq!(both, [(*part).to_owned(), format!("{part}_plate")]);
+        assert!(found[0]["volume_mm3"].as_f64().unwrap() > 1.0, "{pushed}");
+        stand(row, part, component, *length, 0.0);
+    }
+
+    // Each stands on the shopping list once.
+    let bought = car.run.slices()["shopping"]["bought"].clone();
+    let listed: BTreeSet<&str> = (bought.as_array().unwrap().iter())
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    let asked = kinds
+        .each_ref()
+        .map(|(_, id, ..)| format!("component.{id}"));
+    assert_eq!(listed, asked.iter().map(String::as_str).collect());
+    car.run.stop();
 }
 
 /// What cannot be put in: its kind, its place, which bought part it is, and

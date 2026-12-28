@@ -192,12 +192,21 @@ class Item:
     zones: list[list[TopoDS_Shape]] = field(default_factory=list)
     # A component's shape in numbers, and where it stands in the part.
     placed: Placed | None = None
+    # The solids of a component that has several, such as a shock.
+    pieces: list[TopoDS_Shape] = field(default_factory=list)
     # A screw or another standard part, which a zone does not mind.
     fastener: bool = False
 
     @property
     def bought(self) -> bool:
         return self.name is not None
+
+    @property
+    def solids(self) -> list[TopoDS_Shape]:
+        """What the kernel compares. The solids of a shock touch each other,
+        and it takes these one by one: a compound of them it would read as one
+        shape with doubled faces."""
+        return self.pieces or [self.shape]
 
 
 _prepared: OrderedDict[str, list[Item]] = OrderedDict()
@@ -359,16 +368,18 @@ def _item(name: str | None, body: str | None, shape: TopoDS_Shape, called: _Call
 
 def _bought(state: Replay, feature: str, held: Body, fits: dict[str, dict[str, float]]) -> list[Item]:
     """The standard parts, or the component, that `feature` placed: one item
-    for each solid."""
+    for each solid of a standard part, and one for the whole component."""
     called = _Called(held)
     items = []
-    for solid in subshapes(held.shape, TopAbs_SOLID):
-        if feature in state.components:
-            item = _item(feature, None, solid, called)
-            item.drawn_in = _drawn_in(state, feature)
-            item.placed = state.components[feature]
-            items.append(item)
-            continue
+    solids = subshapes(held.shape, TopAbs_SOLID)
+    if feature in state.components:
+        placed = state.components[feature]
+        item = _item(feature, None, held.shape, called)
+        item.drawn_in, item.placed = _drawn_in(state, feature), placed
+        if "pieces" in placed.solid:
+            item.pieces = solids
+        return [item]
+    for solid in solids:
         names = [(name, face) for face in faces_of(solid) for name in called.names(face)]
         match = next((found for name, _ in names if (found := ITEM.match(name))), None)
         item = _item(match[1] if match else feature, None, solid, called)
@@ -501,13 +512,13 @@ def _inside(inner: TopoDS_Shape, outer: TopoDS_Shape, around: Bnd_Box) -> bool:
     return False
 
 
-def _built(op: BRepAlgoAPI_BooleanOperation, one: TopoDS_Shape,
-           other: TopoDS_Shape) -> BRepAlgoAPI_BooleanOperation:
-    """`op` on the two shapes, which it leaves as they are: a shape is
-    compared with many others, and no comparison may tell on the next
-    (NF-09)."""
-    op.SetArguments(_shapes([one]))
-    op.SetTools(_shapes([other]))
+def _built(op: BRepAlgoAPI_BooleanOperation, one: TopoDS_Shape | list[TopoDS_Shape],
+           other: TopoDS_Shape | list[TopoDS_Shape]) -> BRepAlgoAPI_BooleanOperation:
+    """`op` on the two shapes, or on the solids of each, which it leaves as
+    they are: a shape is compared with many others, and no comparison may tell
+    on the next (NF-09)."""
+    op.SetArguments(_shapes(one if isinstance(one, list) else [one]))
+    op.SetTools(_shapes(other if isinstance(other, list) else [other]))
     op.SetNonDestructive(True)
     op.Build()
     if not op.IsDone():
@@ -535,7 +546,7 @@ def _touches(shape: TopoDS_Shape, volume: float) -> bool:
 def _overlap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
              folder: Path | None) -> dict[str, Any] | None:
     """The space the two items share, or None when that is none."""
-    common = _built(BRepAlgoAPI_Common(), one.shape, moved)
+    common = _built(BRepAlgoAPI_Common(), one.solids, [solid.Moved(at) for solid in other.solids])
     shape = common.Shape()
     middle = _solid(shape)
     volume = middle.Mass()
@@ -554,7 +565,8 @@ def _overlap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
     if one.bought != other.bought:
         item, stands = (one, TopLoc_Location()) if one.bought else (other, at)
         what["past_fit_mm3"] = _past_fit(shape, volume, item, stands)
-        if item.placed is not None and what["past_fit_mm3"] > 0.0:
+        # What lies has no one body whose sides a printed part could free.
+        if item.placed is not None and "body" in item.placed.solid and what["past_fit_mm3"] > 0.0:
             what["room"] = {"of": "a" if one.bought else "b",
                             **_room(item.placed, stands, moved if one.bought else one.shape)}
     if folder is not None:
@@ -595,13 +607,14 @@ def _entered(one: Item, other: Item, at: TopLoc_Location,
             continue
         faces = guest.faces if of == "b" else [TopoDS.Face(f.Moved(at)) for f in guest.faces]
         body = guest.shape if of == "b" else guest.shape.Moved(at)
+        solids = guest.solids if of == "b" else [solid.Moved(at) for solid in guest.solids]
         for number, blocks in enumerate(owner.zones):
             shared = []
             for block in blocks:
                 there = block if of == "a" else block.Moved(at)
                 if _apart(there, body):
                     continue
-                common = _built(BRepAlgoAPI_Common(), body, there)
+                common = _built(BRepAlgoAPI_Common(), solids, there)
                 volume = _solid(common.Shape()).Mass()
                 if not _touches(common.Shape(), volume):
                     shared.append((volume, common))

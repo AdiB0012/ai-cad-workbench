@@ -1,0 +1,27 @@
+# ARRMA dBoots Hoons 53/107 2.9: the wider road tyre for the rear axle of the
+# same 1:7 speed cars (F-400, F-402). See src/component.rs for what each
+# value means, and arrma-dboots-hoons-42-100.toml for what is unknown.
+
+schema_version = 1
+id = "arrma-dboots-hoons-53-107"
+maker = "ARRMA"
+model = "dBoots Hoons 53/107 2.9 (ARA550085)"
+category = "wheel"
+note = "Sold in pairs, mounted. Measure how deep the hub lies in the wheel, the room inside the rim and the hole for the axle before you make the upright."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["bore", "rim"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 107.0
+length_mm = 53.0
+cite = ["product-page"]
+
+[hex]
+across_mm = 17.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "ARRMA dBoots Hoons 53/107 2.9 Belted 5-Spoke Pre-Mounted Tires (2), product page (RC Visions)"
+url = "https://rcvisions.com/products/arrma-dboots-hoons-53-107-2-9-belted-5-spoke-pre-mounted-tires-2"
+checked = "2026-12-28"

@@ -339,14 +339,15 @@ export interface ComponentPoints {
   alone: string | null;
   /** Its id in the library. */
   component: InputValue | undefined;
-  item: 'mount.holes' | 'shaft';
+  item: 'mount.holes' | 'shaft' | 'm1' | 'm2';
 }
 
 /**
  * The points that a field of positions offers: those of the components in
  * `part`, then those of the ones in `around` that stand by themselves, as the
  * motor does over the plate that is made for it (F-404). A part without a
- * place has nothing around it. What the library knows a component to lack is
+ * place has nothing around it. The two eyes of a shock hang on two parts, so
+ * each is offered by itself. What the library knows a component to lack is
  * left out; the core has the last word, since it goes by the sizes the
  * project keeps (F-402).
  */
@@ -368,8 +369,10 @@ export function componentPoints(
   });
   return [...own, ...others].flatMap((at) => {
     const spec = library.find((component) => component.id === at.component)?.spec;
-    const has = { 'mount.holes': !spec || !!spec.mount, shaft: !spec || !!(spec.shaft ?? spec.boss ?? spec.bore) };
-    return (['mount.holes', 'shaft'] as const).filter((item) => has[item]).map((item) => ({ word: `${at.feature}/${item}`, ...at, item }));
+    const ends = !!spec?.eyes && spec.category !== 'ball_joint';
+    const turns = !!spec && !!(spec.shaft ?? spec.boss ?? spec.bore ?? spec.hex ?? spec.bearings ?? (spec.category === 'drive_shaft' && spec.span));
+    const has = { 'mount.holes': !spec || !!spec.mount || (!!spec.eyes && !ends), m1: ends, m2: ends, shaft: !spec || turns };
+    return (['mount.holes', 'm1', 'm2', 'shaft'] as const).filter((item) => has[item]).map((item) => ({ word: `${at.feature}/${item}`, ...at, item }));
   });
 }
 

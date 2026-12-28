@@ -1,0 +1,30 @@
+# ARRMA dBoots Hoons 42/100 2.9: a belted road tyre on its wheel, for 1:7
+# speed cars (F-400, F-402). See src/component.rs for what each value means.
+#
+# The page gives the two beads as 83 and 75 mm, but neither how deep the hub
+# lies in the wheel nor how wide the room inside the rim is. Both are listed
+# as unknown, so the wheel is drawn with its hub at its inner edge.
+
+schema_version = 1
+id = "arrma-dboots-hoons-42-100"
+maker = "ARRMA"
+model = "dBoots Hoons 42/100 2.9 (ARA550063)"
+category = "wheel"
+note = "Sold in pairs, mounted. Measure how deep the hub lies in the wheel, the room inside the rim and the hole for the axle before you make the upright."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["bore", "rim"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 100.0
+length_mm = 42.0
+cite = ["product-page"]
+
+[hex]
+across_mm = 17.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "dBoots Hoons 42/100 2.9 Pre-Mounted Belted Tires, White, 17mm Hex, Speed, product page (Horizon Hobby)"
+url = "https://horizonhobby.com/product/dboots-hoons-42-100-2.9-pre-mounted-belted-tires-white-17mm-hex-speed-2/ARA550063.html"
+checked = "2026-12-28"

@@ -260,10 +260,23 @@
       "additionalProperties": false,
       "description": "What the project knows of a component that a call put in.",
       "properties": {
+        "bearings": {
+          "description": "The bearings it turns in, one on each side",
+          "type": "string"
+        },
         "body": {
           "type": "string"
         },
         "boss_d_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "ends": {
+          "description": "How a shock, a ball joint or a drive shaft goes from one end to the\nother",
+          "type": "string"
+        },
+        "hex_mm": {
+          "description": "The hex a wheel is turned by, across its flats",
           "format": "double",
           "type": "number"
         },
@@ -510,6 +523,10 @@
       "additionalProperties": false,
       "description": "One component of the library.",
       "properties": {
+        "bearings": {
+          "description": "The bearings it turns in, one on each side.",
+          "type": "string"
+        },
         "body": {
           "type": "string"
         },
@@ -525,9 +542,21 @@
             "gear",
             "spring",
             "shock",
+            "ball_joint",
+            "differential",
+            "drive_shaft",
             "other"
           ],
           "type": "string"
+        },
+        "ends": {
+          "description": "How a shock, a ball joint or a drive shaft goes from one end to the\nother.",
+          "type": "string"
+        },
+        "hex_mm": {
+          "description": "The hex a wheel is turned by, across its flats.",
+          "format": "double",
+          "type": "number"
         },
         "holes": {
           "description": "The mounting holes. None when the component has none, or nobody\nknows them.",
@@ -2527,7 +2556,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin (ISO 8734), so in its sizes: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in the sizes of a dowel pin (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
       "version": 1
     },
     {
@@ -2892,6 +2921,10 @@
           "intent": {
             "$ref": "#/$defs/intent"
           },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye."
+          },
           "offset_mm": {
             "$ref": "#/$defs/length_mm",
             "description": "Along the plane's outward normal."
@@ -2924,6 +2957,9 @@
       "measure": {
         "additionalProperties": false,
         "properties": {
+          "bearings": {
+            "type": "string"
+          },
           "body": {
             "type": "string"
           },
@@ -2931,12 +2967,19 @@
             "format": "double",
             "type": "number"
           },
+          "ends": {
+            "type": "string"
+          },
           "faces_made": {
             "description": "Names the feature made (Appendix B, 5.1)",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "hex_mm": {
+            "format": "double",
+            "type": "number"
           },
           "holes": {
             "items": {
@@ -2972,7 +3015,7 @@
         "F-402"
       ],
       "risk": "safe",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
       "version": 1
     },
     {
@@ -4005,7 +4048,9 @@
                   "item": {
                     "enum": [
                       "mount.holes",
-                      "shaft"
+                      "shaft",
+                      "m1",
+                      "m2"
                     ],
                     "type": "string"
                   }
@@ -10264,7 +10309,7 @@
         "F-100"
       ],
       "risk": "safe",
-      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first.",
+      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
       "version": 1
     },
     {
@@ -10453,7 +10498,7 @@
         "F-102"
       ],
       "risk": "safe",
-      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these.",
       "version": 1
     },
     {
@@ -12207,6 +12252,10 @@
           },
           "intent": {
             "$ref": "#/$defs/intent"
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye."
           },
           "offset_mm": {
             "description": "From there along the project's X, Y and Z, or the interface's own.",
@@ -15641,7 +15690,7 @@
         "F-805"
       ],
       "risk": "confirm",
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
       "version": 1
     },
     {
@@ -16024,6 +16073,10 @@
                 "held_by": {
                   "$ref": "#/$defs/id",
                   "description": "The part it is screwed to."
+                },
+                "length_mm": {
+                  "$ref": "#/$defs/positive_length_mm",
+                  "description": "Of a shock, eye to eye."
                 },
                 "part": {
                   "$ref": "#/$defs/id",

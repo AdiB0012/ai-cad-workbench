@@ -1,11 +1,11 @@
 <script lang="ts">
   // The places on a plan card while the user edits it (F-204, F-404, F-407):
-  // where each component stands, how it is turned, and the rooms kept for
-  // them. The core tries them after each change ([`PlanTrial`]).
+  // where each component stands, how it is turned, how long a shock is
+  // there, and the rooms kept for them. The core tries them after each change ([`PlanTrial`]).
   import { getContext } from 'svelte';
   import type { PlanInput } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { componentTitle } from '../lib/component-text';
+  import { componentTitle, rangeOf, rangeText } from '../lib/component-text';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { isTyped, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
@@ -33,13 +33,16 @@
 
   const edited = $derived(isTyped(draft) ? withLayout(plan, $state.snapshot(draft)) : null);
 
+  const known = (component: string) => core.components.components.find((c) => c.id === component)?.spec;
+
   function bought(component: string): string {
-    const spec = core.components.components.find((c) => c.id === component)?.spec;
+    const spec = known(component);
     return spec ? componentTitle(spec) : component;
   }
 </script>
 
 {#each plan.components ?? [] as one, i (one.part)}
+  {@const range = rangeOf(known(one.component))}
   <fieldset class="place" data-place={one.part}>
     <legend>{t('plan.bought', { part: partName(one.part), component: bought(one.component) })}</legend>
     {#if rooms.length > 0}
@@ -53,6 +56,20 @@
     {/if}
     <TripleField name={t(draft.components[i]!.space === '' ? 'plan.mountAt' : 'plan.mountFrom')} unit="mm" bind:values={draft.components[i]!.at} />
     <TripleField name={t('layout.turn')} unit="°" bind:values={draft.components[i]!.turn} />
+    {#if range || draft.components[i]!.length !== ''}
+      <label class="room">
+        <span>{t('field.length_mm')}</span>
+        <input
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t('field.length_mm')}
+          title={range ? rangeText(range) : t('layout.quantityTitle', { unit: 'mm' })}
+          bind:value={draft.components[i]!.length}
+        />
+        <span aria-hidden="true">mm</span>
+      </label>
+    {/if}
   </fieldset>
 {/each}
 {#each plan.spaces ?? [] as room, i (room.name)}
@@ -88,7 +105,8 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .room select {
+  .room select,
+  .room input {
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;

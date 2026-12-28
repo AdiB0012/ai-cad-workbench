@@ -1393,7 +1393,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first.",
+      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
       "requirements": [
         "F-100"
       ],
@@ -3206,6 +3206,10 @@
                   "$ref": "#/$defs/id",
                   "description": "The part it is screwed to."
                 },
+                "length_mm": {
+                  "$ref": "#/$defs/positive_length_mm",
+                  "description": "Of a shock, eye to eye."
+                },
                 "part": {
                   "$ref": "#/$defs/id",
                   "description": "Its part and its place, such as motor."
@@ -4861,7 +4865,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
       "requirements": [
         "F-800",
         "F-805"
@@ -8520,6 +8524,10 @@
           "component": {
             "description": "Make the part this bought component alone, to build around: add_hole\nin another part drills for it.",
             "type": "string"
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye."
           }
         }
       },
@@ -8608,6 +8616,18 @@
               "shaft_d_mm": {
                 "format": "double",
                 "type": "number"
+              },
+              "ends": {
+                "description": "How a shock, a ball joint or a drive shaft goes from one end to the other",
+                "type": "string"
+              },
+              "hex_mm": {
+                "description": "The hex a wheel is turned by, across its flats",
+                "type": "number"
+              },
+              "bearings": {
+                "description": "The bearings it turns in, one on each side",
+                "type": "string"
               }
             },
             "required": [
@@ -9501,7 +9521,9 @@
                   "item": {
                     "enum": [
                       "mount.holes",
-                      "shaft"
+                      "shaft",
+                      "m1",
+                      "m2"
                     ],
                     "type": "string"
                   }
@@ -10245,7 +10267,7 @@
       ],
       "feature_type": "alignment_pin",
       "fit_critical": true,
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin (ISO 8734), so in its sizes: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in the sizes of a dowel pin (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
       "requirements": [
         "F-503",
         "F-501",
@@ -11039,7 +11061,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these.",
       "requirements": [
         "F-410",
         "F-102"
@@ -14135,6 +14157,9 @@
                     "gear",
                     "spring",
                     "shock",
+                    "ball_joint",
+                    "differential",
+                    "drive_shaft",
                     "other"
                   ],
                   "type": "string"
@@ -14165,6 +14190,18 @@
                   "type": "array"
                 },
                 "shaft": {
+                  "type": "string"
+                },
+                "ends": {
+                  "description": "How a shock, a ball joint or a drive shaft goes from one end to the other",
+                  "type": "string"
+                },
+                "hex_mm": {
+                  "description": "The hex a wheel is turned by, across its flats",
+                  "type": "number"
+                },
+                "bearings": {
+                  "description": "The bearings it turns in, one on each side",
                   "type": "string"
                 }
               },
@@ -14229,7 +14266,7 @@
         "worker"
       ],
       "feature_type": "component",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
       "requirements": [
         "F-404",
         "F-407",
@@ -14251,6 +14288,10 @@
           },
           "intent": {
             "$ref": "#/$defs/intent"
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye."
           },
           "offset_mm": {
             "$ref": "#/$defs/length_mm",
@@ -14334,6 +14375,18 @@
           },
           "shaft_d_mm": {
             "type": "number"
+          },
+          "ends": {
+            "description": "How a shock, a ball joint or a drive shaft goes from one end to the other",
+            "type": "string"
+          },
+          "hex_mm": {
+            "description": "The hex a wheel is turned by, across its flats",
+            "type": "number"
+          },
+          "bearings": {
+            "description": "The bearings it turns in, one on each side",
+            "type": "string"
           },
           "keeps_free": {
             "items": {

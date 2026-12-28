@@ -29,6 +29,9 @@ pub enum ComponentCategory {
     Gear,
     Spring,
     Shock,
+    BallJoint,
+    Differential,
+    DriveShaft,
     Other,
 }
 
@@ -45,6 +48,9 @@ impl From<Category> for ComponentCategory {
             Category::Gear => Self::Gear,
             Category::Spring => Self::Spring,
             Category::Shock => Self::Shock,
+            Category::BallJoint => Self::BallJoint,
+            Category::Differential => Self::Differential,
+            Category::DriveShaft => Self::DriveShaft,
             Category::Other => Self::Other,
         }
     }
@@ -85,6 +91,16 @@ pub struct FoundComponent {
     pub holes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shaft: Option<String>,
+    /// How a shock, a ball joint or a drive shaft goes from one end to the
+    /// other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
+    /// The hex a wheel is turned by, across its flats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex_mm: Option<f64>,
+    /// The bearings it turns in, one on each side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearings: Option<String>,
     /// The room it needs free around it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keeps_free: Vec<String>,

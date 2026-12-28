@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::registry::{Example, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
-use crate::types::{Angle, Id, Intent, Length, PlaneRef, Point};
+use crate::types::{Angle, Id, Intent, Length, PlaneRef, Point, PositiveLength};
 
 /// A component's id in the library, such as `hitec-hs-422`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -85,6 +85,9 @@ pub struct AddComponentInput {
     /// Along the plane's outward normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<Length>,
+    /// Of a shock, eye to eye.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<PositiveLength>,
     /// Its body goes in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverse: Option<bool>,
@@ -119,6 +122,16 @@ pub struct ComponentMade {
     pub shaft_d_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss_d_mm: Option<f64>,
+    /// How a shock, a ball joint or a drive shaft goes from one end to the
+    /// other
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
+    /// The hex a wheel is turned by, across its flats
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex_mm: Option<f64>,
+    /// The bearings it turns in, one on each side
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearings: Option<String>,
     /// The room it needs free around it, in its own directions: it stands on
     /// its mounting face, along +Z
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -136,6 +149,12 @@ pub struct ComponentMeasure {
     pub shaft_d_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss_d_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hex_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearings: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keeps_free: Vec<String>,
     /// Names the feature made (Appendix B, 5.1)
@@ -153,7 +172,7 @@ impl Tool for AddComponent {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: false,
-        summary: "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+        summary: "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
         requirements: &["F-404", "F-407", "F-402"],
         errors: &FEATURE_ERRORS,
     };

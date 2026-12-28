@@ -17,9 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::link::{Eyes, Rod, Span};
 use super::{
-    Bore, Boss, Category, Component, Electrical, Envelope, Feature, Flange, KeepOut, Mass, Mount,
-    Price, SCHEMA_VERSION, Shaft,
+    Bearings, Bore, Boss, Category, Component, Electrical, Envelope, Feature, Flange, Hex, KeepOut,
+    Mass, Mount, Price, Rim, SCHEMA_VERSION, Shaft,
 };
 use crate::error::Error;
 
@@ -48,6 +49,18 @@ pub struct Draft {
     pub shaft: Option<Shaft>,
     #[serde(default)]
     pub bore: Option<Bore>,
+    #[serde(default)]
+    pub rim: Option<Rim>,
+    #[serde(default)]
+    pub hex: Option<Hex>,
+    #[serde(default)]
+    pub bearings: Option<Bearings>,
+    #[serde(default)]
+    pub span: Option<Span>,
+    #[serde(default)]
+    pub eyes: Option<Eyes>,
+    #[serde(default)]
+    pub rod: Option<Rod>,
     #[serde(default)]
     pub mount: Option<Mount>,
     #[serde(default)]
@@ -97,7 +110,8 @@ macro_rules! groups {
 }
 
 groups!(
-    Envelope, Flange, Boss, Shaft, Bore, Mount, KeepOut, Mass, Electrical
+    Envelope, Flange, Boss, Shaft, Bore, Rim, Hex, Bearings, Span, Eyes, Rod, Mount, KeepOut, Mass,
+    Electrical
 );
 
 /// `group` with the sources of the first of `from` that has the same
@@ -152,6 +166,14 @@ pub fn edited(
         boss: draft.boss.map(|g| sourced(g, from, |c| c.boss.as_ref())),
         shaft: draft.shaft.map(|g| sourced(g, from, |c| c.shaft.as_ref())),
         bore: draft.bore.map(|g| sourced(g, from, |c| c.bore.as_ref())),
+        rim: draft.rim.map(|g| sourced(g, from, |c| c.rim.as_ref())),
+        hex: draft.hex.map(|g| sourced(g, from, |c| c.hex.as_ref())),
+        bearings: draft
+            .bearings
+            .map(|g| sourced(g, from, |c| c.bearings.as_ref())),
+        span: draft.span.map(|g| sourced(g, from, |c| c.span.as_ref())),
+        eyes: draft.eyes.map(|g| sourced(g, from, |c| c.eyes.as_ref())),
+        rod: draft.rod.map(|g| sourced(g, from, |c| c.rod.as_ref())),
         mount: draft.mount.map(|g| sourced(g, from, |c| c.mount.as_ref())),
         keep_out: draft
             .keep_out
@@ -198,6 +220,12 @@ impl Component {
             boss: self.boss.clone(),
             shaft: self.shaft.clone(),
             bore: self.bore.clone(),
+            rim: self.rim.clone(),
+            hex: self.hex.clone(),
+            bearings: self.bearings.clone(),
+            span: self.span.clone(),
+            eyes: self.eyes.clone(),
+            rod: self.rod.clone(),
             mount: self.mount.clone(),
             keep_out: self.keep_out.clone(),
             mass: self.mass.clone(),
