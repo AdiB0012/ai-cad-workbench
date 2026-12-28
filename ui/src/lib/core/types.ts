@@ -2083,8 +2083,10 @@ export interface NoRoom {
   place: string;
   part: string;
   space: string;
-  /** The room it keeps free that has no place there, when the component itself fits. */
+  /** The room it keeps free that has no place there, when the component itself is not too long. */
   zone: ZoneKind | null;
+  /** The component itself sticks out, and not only the room it keeps free. */
+  sticks_out: boolean;
   /** How far it sticks out below and above along X, Y and Z. */
   out_mm: [[number, number], [number, number], [number, number]];
   /** Where it is longer than the space, the worst first. The axis is 0 for X, 1 for Y and 2 for Z. */

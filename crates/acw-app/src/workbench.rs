@@ -79,6 +79,7 @@ use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
 use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
+use acw_tools::layout::Tried;
 use acw_tools::layouts::Offer;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
@@ -3799,8 +3800,8 @@ impl Workbench {
     /// Approves the plan card of the reply `plan`, with the current
     /// selection, and starts its build in Act (F-204). `edited` is the
     /// user's version of the plan, from the card's fields: it must pass
-    /// `submit_plan`'s input rules, as the model's plan did, or nothing
-    /// starts (`plan_invalid`).
+    /// `submit_plan`'s input rules and its components have to go together,
+    /// as the model's plan did, or nothing starts (`plan_invalid`).
     pub fn chat_approve(
         &mut self,
         plan: u64,
@@ -3809,11 +3810,35 @@ impl Workbench {
     ) -> Result<ChatTurn, Failure> {
         let edited = match edited {
             None => None,
-            Some(input) => Some(self.edited_plan(input)?),
+            Some(input) => Some(self.sound_plan(input)?),
         };
         self.chat_start(at, false, |chat, selection| {
             chat.approve(plan, edited, selection)
         })
+    }
+
+    /// What the edit of a plan card comes to before its approval (F-204,
+    /// F-407): which of its components do not go together where the user
+    /// puts them, and by how much. A value that is none, or a component that
+    /// is not in the library, answers `plan_invalid`. Nothing starts and
+    /// nothing changes.
+    fn plan_try(&mut self, input: &Value) -> Result<Tried, Failure> {
+        let plan = self.edited_plan(input)?;
+        let meter = self.meter.clone();
+        let Open { path, .. } = self.open_mut()?;
+        meter
+            .unless(|_| true, || path.try_plan(&plan))
+            .map_err(|err| Failure::new("plan_invalid", err.to_string()))
+    }
+
+    /// The user's edit of a plan that may be built: as with a model's plan,
+    /// its components go together (F-407).
+    fn sound_plan(&mut self, input: &Value) -> Result<PlanInput, Failure> {
+        let tried = self.plan_try(input)?;
+        match tried.sentences().first() {
+            Some(wrong) => Err(Failure::new("plan_invalid", wrong.clone())),
+            None => self.edited_plan(input),
+        }
     }
 
     /// The user's edit of a plan, checked by the registry against

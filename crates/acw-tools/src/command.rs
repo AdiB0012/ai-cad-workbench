@@ -43,6 +43,7 @@ use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Enough, Gate, Geometry, NoWorker, Placed, Shown};
+use crate::layout::Tried;
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
@@ -52,6 +53,7 @@ use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
 use crate::story::{NoStory, Story};
+use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, open_in_slicer};
 use crate::versions::{self, NoVersions, Versions};
 
@@ -327,6 +329,15 @@ impl CommandPath {
         search.is_searching()
     }
 
+    /// What does not go together of the components of `plan` in the committed
+    /// model, where the plan puts them (F-407): what `submit_plan` refuses a
+    /// plan for, for a user who edits one.
+    pub fn try_plan(&mut self, plan: &SubmitPlanInput) -> Result<Tried, ToolError> {
+        let library = self.executor.components();
+        let model = self.transactions.state();
+        crate::layout::tried(plan, &mut self.gate, model, &library)
+    }
+
     /// The search for the best way to print `part` of the committed model,
     /// with every fix it needs (F-505, F-506).
     pub fn optimization(&self, part: &str) -> Optimization {
@@ -557,7 +568,7 @@ impl CommandPath {
     /// call it: it is no tool (see [`crate::verify`]).
     pub fn verify(
         &mut self,
-        plan: &crate::tools::submit_plan::SubmitPlanInput,
+        plan: &SubmitPlanInput,
         depth: crate::verify::Depth,
         parts: Option<&[String]>,
     ) -> crate::verify::Verdict {

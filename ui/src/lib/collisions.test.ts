@@ -63,6 +63,7 @@ const roomless = (change: Partial<NoRoom>): NoRoom => ({
   part: 'battery',
   space: 'battery_bay',
   zone: null,
+  sticks_out: true,
   out_mm: [[9.5, 9.5], [0, 0], [0, 0]],
   too_long: [{ axis: 0, needs_mm: 139, has_mm: 120 }],
   move_mm: null,
@@ -140,10 +141,13 @@ describe('a component and the room it needs (F-404, F-407)', () => {
   });
 
   it('says how far one that only stands wrong has to move, and which of its zones lacks room', () => {
-    const wrong = roomless({ too_long: [], move_mm: [4, 0, 0], zone: 'connector' });
+    const wrong = roomless({ too_long: [], move_mm: [4, 0, 0], zone: 'connector', sticks_out: false });
     expect([roomLabel(wrong), roomStatus(wrong)]).toEqual(['Sticks out of battery_bay', 'warn']);
     expect(roomDetail(wrong)).toBe('Battery with its space for a connector is in once it moves 4.00 mm along +X.');
     expect(clashSummary(view({ no_room: [wrong] })).status).toBe('warn');
+    // With its plug it is too long, and it stands too low as well.
+    const low = roomless({ too_long: [{ axis: 0, needs_mm: 154, has_mm: 150 }], zone: 'connector' });
+    expect([roomLabel(low), roomStatus(low)]).toEqual(['4.00 mm too long', 'fail']);
   });
 });
 

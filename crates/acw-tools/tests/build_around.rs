@@ -43,6 +43,7 @@ impl Geometry for Kernel {
         let part = request["part"].as_str().unwrap().to_string();
         self.rebuilt.lock().unwrap().push(part.clone());
         let mut bodies = json!({});
+        let mut bought = json!({});
         let mut made = Vec::new();
         for feature in request["features"].as_array().unwrap() {
             let id = feature["id"].as_str().unwrap();
@@ -53,6 +54,12 @@ impl Geometry for Kernel {
                         "size": [160.0, 160.0, 3.0] } });
                     vec![format!("{id}.start"), format!("{id}.end")]
                 }
+                "component" => {
+                    bought[id] = json!({ "names": {}, "bbox_mm": {
+                        "min": [-18.0, -18.0, 0.0], "max": [18.0, 18.0, 50.0],
+                        "size": [36.0, 36.0, 50.0] } });
+                    vec![]
+                }
                 "hole" => (feature["points"].as_array().unwrap().iter())
                     .map(|p| format!("{id}[{}].wall", p["id"].as_str().unwrap()))
                     .collect(),
@@ -60,7 +67,10 @@ impl Geometry for Kernel {
             };
             made.push(json!({ "id": id, "faces_made": names }));
         }
-        Ok(json!({ "part": part, "bodies": bodies, "features": made, "references": [] }))
+        Ok(
+            json!({ "part": part, "bodies": bodies, "standard_parts": bought,
+                   "features": made, "references": [] }),
+        )
     }
 
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
@@ -384,6 +394,38 @@ fn a_mount_in_another_part_follows_the_component() {
         acw_tools::edit::to_input(hole)["at"],
         json!({ "component": "motor", "item": "mount.holes" })
     );
+}
+
+/// F-407: a component that stands by itself is moved where it stands. Turned
+/// inside its part it would be a part to make, and nothing would hold it to
+/// its space any more.
+#[test]
+fn a_component_that_stands_by_itself_is_not_moved_inside_its_part() {
+    let mut bench = Bench::new().with_chassis();
+    for (field, input) in [
+        ("set", json!({ "set": { "turn_deg": 90 } })),
+        ("set", json!({ "set": { "offset_mm": 0 } })),
+        ("set", json!({ "set": { "reverse": true } })),
+        ("suppressed", json!({ "suppressed": true })),
+    ] {
+        let mut call = json!({ "part": "motor", "id": "motor", "intent": "Turn it" });
+        (call.as_object_mut().unwrap()).extend(input.as_object().unwrap().clone());
+        let err = bench.refused("set_feature", call);
+        assert_eq!(
+            err.field.as_deref(),
+            Some(field),
+            "{input}: {}",
+            err.message
+        );
+        assert!(err.message.contains("place_part"), "{}", err.message);
+    }
+    // Another motor of the library is still one bought part.
+    bench.done(
+        "set_feature",
+        json!({ "part": "motor", "id": "motor", "set": { "component": OTHER } }),
+    );
+    let there = acw_core::carried::at(bench.state(), "motor").unwrap();
+    assert_eq!(there.component, OTHER);
 }
 
 /// F-106: holes never stand where a component was.
