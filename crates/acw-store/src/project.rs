@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Interface, Layout, Placement, Plates, Prices, ProjectPlan,
-    ReferenceFile, Resolution, Variants, assembly, blueprint, decisions, interface,
+    Blueprint, Decision, Element, Interface, Layout, MovingJoint, Placement, Plates, Prices,
+    ProjectPlan, ReferenceFile, Resolution, Variants, assembly, blueprint, decisions, interface,
     layout as project_layout, plates, prices, project_plan, reference, skeleton, variants,
 };
 use serde::de::DeserializeOwned;
@@ -116,12 +116,15 @@ struct InterfacesFile {
     interfaces: BTreeMap<String, Interface>,
 }
 
-/// `assembly.json`: where each part stands (F-111).
+/// `assembly.json`: where each part stands, and the joints between them
+/// (F-111).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AssemblyFile {
     schema_version: u32,
     placements: BTreeMap<String, Placement>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    joints: BTreeMap<String, MovingJoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clearance_mm: Option<f64>,
 }
@@ -131,6 +134,8 @@ struct AssemblyFile {
 pub struct Assembly {
     /// Where each part stands, by the place's id (F-111).
     pub placements: BTreeMap<String, Placement>,
+    /// What moves between them, by the joint's name (F-111).
+    pub joints: BTreeMap<String, MovingJoint>,
     /// The air the user wants between the placed parts, in mm (F-112).
     pub clearance_mm: Option<f64>,
 }
@@ -509,14 +514,15 @@ impl Project {
         write_atomic(&path, &to_json(&path, &file)?)
     }
 
-    /// What `assembly.json` holds: the placements by id (F-111), and the
-    /// clearance between them (F-112). A project without the file has none.
+    /// What `assembly.json` holds: the placements by id and the joints by name
+    /// (F-111), and the clearance between the parts (F-112). A project without the file has none.
     pub fn read_assembly(&self) -> Result<Assembly, Error> {
         let path = self.root.join(layout::ASSEMBLY);
         let file = read_versioned::<AssemblyFile>(&path, assembly::SCHEMA_VERSION)?;
         Ok(file
             .map(|file| Assembly {
                 placements: file.placements,
+                joints: file.joints,
                 clearance_mm: file.clearance_mm,
             })
             .unwrap_or_default())
@@ -532,6 +538,7 @@ impl Project {
         let file = AssemblyFile {
             schema_version: assembly::SCHEMA_VERSION,
             placements: assembly.placements,
+            joints: assembly.joints,
             clearance_mm: assembly.clearance_mm,
         };
         write_atomic(&path, &to_json(&path, &file)?)

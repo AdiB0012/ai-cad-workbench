@@ -194,7 +194,7 @@ fn a_broken_version_says_why_and_takes_none_with_it() {
             of(|f| f["about"]["name"] = json!("")),
             "a name needs at least one",
         ),
-        (of(|f| f["design"]["joints"] = json!({"a": 1})), "joints"),
+        (of(|f| f["design"]["engines"] = json!({"a": 1})), "engines"),
         (of(|f| f["design"]["scale"] = json!("one")), "invalid type"),
         (
             of(|f| f["design"]["parts"]["nose"] = json!("../../secret")),

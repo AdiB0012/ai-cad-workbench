@@ -1,0 +1,535 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "An upright that steers about its king pin, and a wheel that rolls on it, both driven by the track width",
+            "steps": [
+              "Parameters for the track width and the height of the axle",
+              "The king pin and the front axle as axes of the skeleton",
+              "The upright, 20 x 16 x 40 mm, on the king pin, and the wheel, 64 x 24 mm with a 5 mm hole, on the axle",
+              "Two joints: the upright turns about the king pin by 30 degrees each way, and the wheel rolls on the upright"
+            ],
+            "tools": [
+              "set_parameter",
+              "set_skeleton",
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_hole",
+              "place_part",
+              "set_moving_joint"
+            ],
+            "assertions": [
+              {
+                "id": "upright_long",
+                "kind": "size",
+                "part": "upright",
+                "axis": "X",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "upright_wide",
+                "kind": "size",
+                "part": "upright",
+                "axis": "Y",
+                "min_mm": 15.95,
+                "max_mm": 16.05
+              },
+              {
+                "id": "upright_high",
+                "kind": "size",
+                "part": "upright",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wheel_across",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 63.95,
+                "max_mm": 64.05
+              },
+              {
+                "id": "wheel_wide",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 23.95,
+                "max_mm": 24.05
+              },
+              {
+                "id": "axle_hole",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "upright_x",
+                "kind": "position",
+                "part": "upright",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "upright_y",
+                "kind": "position",
+                "part": "upright",
+                "axis": "Y",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "upright_z",
+                "kind": "position",
+                "part": "upright",
+                "axis": "Z",
+                "min_mm": 31.95,
+                "max_mm": 32.05
+              },
+              {
+                "id": "wheel_x",
+                "kind": "position",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "wheel_y",
+                "kind": "position",
+                "part": "wheel",
+                "axis": "Y",
+                "min_mm": 103.95,
+                "max_mm": 104.05
+              },
+              {
+                "id": "wheel_z",
+                "kind": "position",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 31.95,
+                "max_mm": 32.05
+              },
+              {
+                "id": "checks_upright",
+                "kind": "checks_pass",
+                "part": "upright"
+              },
+              {
+                "id": "checks_wheel",
+                "kind": "checks_pass",
+                "part": "wheel"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First the sizes that both parts hang on, and the two axes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "track_width",
+            "value": "208 mm"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "axle_height",
+            "value": "32 mm"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "king_pin",
+            "axis": {
+              "axis": "Z",
+              "through_mm": [
+                150,
+                {
+                  "expr": "track_width / 2 - 24 mm"
+                },
+                0
+              ]
+            },
+            "intent": "The upright steers about it"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "front_axle",
+            "axis": {
+              "axis": "Y",
+              "through_mm": [
+                150,
+                0,
+                {
+                  "expr": "axle_height"
+                }
+              ]
+            },
+            "intent": "The front wheel rolls about it"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The two parts in their places.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "upright"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "upright",
+            "id": "outline",
+            "intent": "The outline of the upright",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "block",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 20,
+                  "width_mm": 16
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "upright",
+            "id": "base",
+            "intent": "Carries the wheel",
+            "profile": "outline",
+            "distance_mm": 40,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "upright",
+            "on": {
+              "skeleton": "king_pin"
+            },
+            "offset_mm": [
+              0,
+              0,
+              {
+                "expr": "axle_height - 20 mm"
+              }
+            ],
+            "intent": "Its middle is at the height of the axle"
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "wheel"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wheel",
+            "id": "outline",
+            "intent": "The outline of the wheel",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "rim",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 64
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wheel",
+            "id": "disc",
+            "intent": "Rolls on the ground",
+            "profile": "outline",
+            "distance_mm": 24,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "wheel",
+            "id": "bore",
+            "intent": "The axle goes through",
+            "on": {
+              "face": "disc.end"
+            },
+            "kind": "plain",
+            "at": [
+              {
+                "id": "axle",
+                "at_mm": [
+                  0,
+                  0
+                ]
+              }
+            ],
+            "diameter_mm": 5,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "wheel",
+            "on": {
+              "skeleton": "front_axle"
+            },
+            "anchor": {
+              "face": "bore[axle].wall"
+            },
+            "offset_mm": [
+              0,
+              {
+                "expr": "track_width / 2 - 12 mm"
+              },
+              0
+            ],
+            "intent": "Half a track width from the middle of the car"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now what moves.",
+      "calls": [
+        {
+          "tool": "set_moving_joint",
+          "input": {
+            "name": "steer",
+            "kind": "revolute",
+            "moves": "upright",
+            "at": {
+              "skeleton": "king_pin"
+            },
+            "range_deg": [
+              -30,
+              30
+            ],
+            "intent": "The front wheels steer"
+          }
+        },
+        {
+          "tool": "set_moving_joint",
+          "input": {
+            "name": "roll",
+            "kind": "revolute",
+            "moves": "wheel",
+            "on": "upright",
+            "at": {
+              "face": "bore[axle].wall"
+            },
+            "intent": "The wheel rolls on the upright"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The upright turns about the king pin by 30 degrees to each side and takes the wheel along, and the wheel rolls all the way round. In Assemble mode, the Joints section has a slider for each."
+    },
+    {
+      "text": "The track width is a parameter, and the king pin and the axle follow it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A track width of 220 mm, and 35 degrees of lock to each side",
+            "steps": [
+              "Set the track width to 220 mm: the king pin moves, and both parts with it",
+              "Let the upright turn by 35 degrees each way"
+            ],
+            "tools": [
+              "set_parameter",
+              "set_moving_joint"
+            ],
+            "assertions": [
+              {
+                "id": "upright_long",
+                "kind": "size",
+                "part": "upright",
+                "axis": "X",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "upright_wide",
+                "kind": "size",
+                "part": "upright",
+                "axis": "Y",
+                "min_mm": 15.95,
+                "max_mm": 16.05
+              },
+              {
+                "id": "upright_high",
+                "kind": "size",
+                "part": "upright",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wheel_across",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 63.95,
+                "max_mm": 64.05
+              },
+              {
+                "id": "wheel_wide",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 23.95,
+                "max_mm": 24.05
+              },
+              {
+                "id": "axle_hole",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "upright_x",
+                "kind": "position",
+                "part": "upright",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "upright_y",
+                "kind": "position",
+                "part": "upright",
+                "axis": "Y",
+                "min_mm": 85.95,
+                "max_mm": 86.05
+              },
+              {
+                "id": "upright_z",
+                "kind": "position",
+                "part": "upright",
+                "axis": "Z",
+                "min_mm": 31.95,
+                "max_mm": 32.05
+              },
+              {
+                "id": "wheel_x",
+                "kind": "position",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "wheel_y",
+                "kind": "position",
+                "part": "wheel",
+                "axis": "Y",
+                "min_mm": 109.95,
+                "max_mm": 110.05
+              },
+              {
+                "id": "wheel_z",
+                "kind": "position",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 31.95,
+                "max_mm": 32.05
+              },
+              {
+                "id": "checks_upright",
+                "kind": "checks_pass",
+                "part": "upright"
+              },
+              {
+                "id": "checks_wheel",
+                "kind": "checks_pass",
+                "part": "wheel"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The new width and the new lock.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "track_width",
+            "value": "220 mm"
+          }
+        },
+        {
+          "tool": "set_moving_joint",
+          "input": {
+            "name": "steer",
+            "kind": "revolute",
+            "moves": "upright",
+            "at": {
+              "skeleton": "king_pin"
+            },
+            "range_deg": [
+              -35,
+              35
+            ],
+            "intent": "The front wheels steer"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The upright and the wheel stand 6 mm further out, the king pin with them, and the upright turns by 35 degrees to each side."
+    }
+  ]
+}

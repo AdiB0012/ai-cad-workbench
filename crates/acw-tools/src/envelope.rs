@@ -97,6 +97,9 @@ pub struct Outcome {
     /// stands: that needs the part's rebuild, so the command path fills them
     /// in as it does for `measure_from`.
     pub measure_place: Option<String>,
+    /// Set to a moving joint's name when the measurements say where it is, for
+    /// the same reason.
+    pub measure_joint: Option<String>,
     /// The part the call lays on a face: the command path refuses the change
     /// when the part cannot lie there (F-506).
     pub lays: Option<String>,
@@ -161,6 +164,10 @@ pub struct Envelope {
     /// of the result a caller sees.
     #[serde(skip)]
     pub measure_place: Option<String>,
+    /// The moving joint whose measurements the part's rebuild gives; not part
+    /// of the result a caller sees.
+    #[serde(skip)]
+    pub measure_joint: Option<String>,
     /// The part the call lays on a face, see [`Outcome::lays`].
     #[serde(skip)]
     pub lays: Option<String>,
@@ -192,6 +199,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     error: None,
                     measure_from: outcome.measure_from,
                     measure_place: outcome.measure_place,
+                    measure_joint: outcome.measure_joint,
                     lays: outcome.lays,
                     as_kept: outcome.as_kept,
                     quotes_outside_text: outcome.quotes_outside_text,
@@ -209,6 +217,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 rebuilt: Vec::new(),
                 measure_from: None,
                 measure_place: None,
+                measure_joint: None,
                 lays: None,
                 as_kept: false,
             },

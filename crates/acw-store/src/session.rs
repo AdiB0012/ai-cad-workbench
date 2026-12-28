@@ -252,6 +252,9 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     for (id, placement) in file.placements {
         assembly = assembly.set_placement(&id, placement);
     }
+    for (name, joint) in file.joints {
+        assembly = assembly.set_joint(&name, joint);
+    }
     layout_of(layout::ASSEMBLY, &assembly)?;
     let plan = ChangeSet::default().set_plan(project.read_plan()?);
     layout_of(layout::PLAN, &plan)?;
@@ -381,6 +384,10 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         placements: state
             .placements()
             .map(|(id, placement)| (id.to_string(), placement.clone()))
+            .collect(),
+        joints: state
+            .joints()
+            .map(|(name, joint)| (name.to_string(), joint.clone()))
             .collect(),
         clearance_mm: state.clearance_mm(),
     })?;

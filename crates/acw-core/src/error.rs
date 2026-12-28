@@ -100,6 +100,11 @@ pub enum Error {
         name: String,
         reason: String,
     },
+    /// A moving joint is not allowed (F-111).
+    BadJoint {
+        name: String,
+        reason: String,
+    },
     /// The air asked for between the placed parts is no length above zero
     /// (F-112).
     BadClearance,
@@ -222,15 +227,39 @@ pub enum Error {
         fault: Fault,
         message: String,
     },
+    /// A moving joint does not resolve as written: `field` names the input,
+    /// such as `lowest` (F-111). `part` is the part it moves, if there is
+    /// one.
+    Joint {
+        name: String,
+        part: Option<String>,
+        field: String,
+        message: String,
+        /// The same as data, for the window to word (NF-19).
+        why: Option<Box<Why>>,
+    },
+    /// A place, an element, an interface or a face a moving joint names
+    /// cannot be used. The joint then moves nothing (F-106).
+    JointReference {
+        name: String,
+        /// A boxed one, or an error would be larger than it should be.
+        part: Option<Box<str>>,
+        field: &'static str,
+        reference: String,
+        fault: Fault,
+        message: String,
+    },
 }
 
-/// What is wrong with a name a placement uses.
+/// What is wrong with a name a placement or a moving joint uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     /// The skeleton has no such element: `REF_NOT_FOUND`.
     NoElement,
     /// The project has no such interface: `REF_NOT_FOUND`.
     NoInterface,
+    /// No part stands at a place of this name: `REF_NOT_FOUND`.
+    NoPlace,
     /// The part has no such face: `REF_NOT_FOUND`.
     NoFace,
     /// The name stands for several faces: `REF_AMBIGUOUS`.
@@ -238,11 +267,12 @@ pub enum Fault {
 }
 
 impl Fault {
-    /// The input that holds the name.
+    /// The input of a placement that holds the name.
     pub fn field(self) -> &'static str {
         match self {
             Self::NoElement => "on.skeleton",
             Self::NoInterface => "on.interface",
+            Self::NoPlace => "place",
             Self::NoFace | Self::SeveralFaces => "anchor.face",
         }
     }
@@ -293,6 +323,7 @@ impl fmt::Display for Error {
             Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
             Self::BadInterface { name, reason } => write!(f, "interface {name:?}: {reason}"),
+            Self::BadJoint { name, reason } => write!(f, "moving joint {name:?}: {reason}"),
             Self::BadClearance => {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
@@ -372,6 +403,18 @@ impl fmt::Display for Error {
                 f,
                 "placement {id:?} of part {part:?} on {reference:?}: {message}"
             ),
+            Self::Joint {
+                name,
+                field,
+                message,
+                ..
+            } => write!(f, "moving joint {name:?}, {field}: {message}"),
+            Self::JointReference {
+                name,
+                reference,
+                message,
+                ..
+            } => write!(f, "moving joint {name:?} at {reference:?}: {message}"),
             Self::Journal { message } => {
                 write!(
                     f,

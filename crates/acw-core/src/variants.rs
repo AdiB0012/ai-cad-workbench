@@ -268,6 +268,7 @@ mod tests {
             prints,
             skeleton,
             interfaces: _,
+            joints: _,
             placements: _,
             clearance_mm,
             plan,

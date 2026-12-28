@@ -22,7 +22,7 @@ use acw_tools::mass::{Unweighed, Weight};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::assembly::{ElementChange, InterfaceChange, PlaceChange, Stood};
+use crate::assembly::{ElementChange, InterfaceChange, JointChange, PlaceChange, Stood};
 use crate::checks::PartChecksView;
 use crate::imports::{BlueprintView, blueprints};
 use crate::layouts::RuleChange;
@@ -49,6 +49,9 @@ pub struct PreviewView {
     /// Each place the change adds, removes, alters or moves, by name
     /// (F-119).
     pub places: Vec<PlaceChange>,
+    /// Each moving joint the change adds, removes or alters, by name
+    /// (F-111).
+    pub joints: Vec<JointChange>,
     /// Each rule of the project's layout the change lets go of or takes up
     /// again (F-413).
     pub rules: Vec<RuleChange>,
@@ -391,6 +394,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         targets: crate::target::changes(committed, staged),
         skeleton: crate::assembly::element_changes(committed, staged),
         interfaces: crate::assembly::interface_changes(committed, staged),
+        joints: crate::assembly::joint_changes(committed, staged),
         rules: crate::layouts::rule_changes(committed, staged),
         places,
         blueprints: {

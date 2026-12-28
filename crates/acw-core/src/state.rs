@@ -4,7 +4,8 @@
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
-//! an interface, a placement, a file brought in, a blueprint, or nothing when it goes away.
+//! an interface, a placement, a moving joint, a file brought in, a
+//! blueprint, or nothing when it goes away.
 //! The project plan is one item, replaced whole, and so are the user's
 //! decisions, the prices of the shopping list, the build plates, the variants
 //! and the layout the project started from. Applying a change set returns its exact inverse, so undo
@@ -29,6 +30,7 @@ use crate::error::Error;
 use crate::interface::Interface;
 use crate::layout::Layout;
 use crate::memo::Builds;
+use crate::motion::MovingJoint;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
 use crate::plates::Plates;
@@ -104,6 +106,9 @@ pub struct ChangeSet {
     /// The placements of `assembly.json`, by id (F-111).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub placements: BTreeMap<String, Option<Placement>>,
+    /// The moving joints of `assembly.json`, by name (F-111).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub joints: BTreeMap<String, Option<MovingJoint>>,
     /// The air the user wants between the placed parts, in mm, when the
     /// change sets it: `Some(None)` to ask for none (F-112).
     #[serde(
@@ -205,6 +210,7 @@ impl ChangeSet {
             && self.skeleton.is_empty()
             && self.interfaces.is_empty()
             && self.placements.is_empty()
+            && self.joints.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
             && self.scale.is_none()
@@ -305,6 +311,16 @@ impl ChangeSet {
 
     pub fn remove_placement(mut self, id: &str) -> Self {
         self.placements.insert(id.to_string(), None);
+        self
+    }
+
+    pub fn set_joint(mut self, name: &str, joint: MovingJoint) -> Self {
+        self.joints.insert(name.to_string(), Some(joint));
+        self
+    }
+
+    pub fn remove_joint(mut self, name: &str) -> Self {
+        self.joints.insert(name.to_string(), None);
         self
     }
 
@@ -417,6 +433,9 @@ impl ChangeSet {
         for (k, v) in &later.placements {
             self.placements.insert(k.clone(), v.clone());
         }
+        for (k, v) in &later.joints {
+            self.joints.insert(k.clone(), v.clone());
+        }
         if later.clearance_mm.is_some() {
             self.clearance_mm = later.clearance_mm;
         }
@@ -468,6 +487,7 @@ pub struct ProjectState {
     skeleton: BTreeMap<String, Element>,
     interfaces: BTreeMap<String, Interface>,
     placements: BTreeMap<String, Placement>,
+    joints: BTreeMap<String, MovingJoint>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
     /// None for a project as large as the real thing.
@@ -630,6 +650,16 @@ impl ProjectState {
         self.placements.iter().map(|(k, v)| (k.as_str(), v))
     }
 
+    /// A moving joint, by its name (F-111).
+    pub fn joint(&self, name: &str) -> Option<&MovingJoint> {
+        self.joints.get(name)
+    }
+
+    /// Every moving joint, by name.
+    pub fn joints(&self) -> impl Iterator<Item = (&str, &MovingJoint)> {
+        self.joints.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     /// The air the user wants between the placed parts, in mm: nearer than
     /// that is a finding of the collision check (F-112). None asks only that
     /// no two parts overlap.
@@ -726,6 +756,7 @@ impl ProjectState {
             skeleton,
             interfaces,
             placements,
+            joints: _,
             prints: _,
             clearance_mm: _,
             plan: _,
@@ -917,6 +948,23 @@ impl ProjectState {
                 inverse.placements.insert(id.clone(), before);
             }
         }
+        for (name, joint) in &change.joints {
+            let reason = if is_identifier(name) {
+                joint.as_ref().and_then(MovingJoint::problem)
+            } else {
+                Some(NOT_AN_ID)
+            };
+            if let Some(reason) = reason {
+                return Err(Error::BadJoint {
+                    name: name.clone(),
+                    reason: reason.into(),
+                });
+            }
+            let before = self.joints.get(name).cloned();
+            if before.as_ref() != joint.as_ref() {
+                inverse.joints.insert(name.clone(), before);
+            }
+        }
         if let Some(clearance) = change.clearance_mm {
             if clearance.is_some_and(|mm| !(mm.is_finite() && mm > 0.0)) {
                 return Err(Error::BadClearance);
@@ -1088,6 +1136,12 @@ impl ProjectState {
                 None => self.placements.remove(id),
             };
         }
+        for (name, joint) in &change.joints {
+            match joint {
+                Some(joint) => self.joints.insert(name.clone(), joint.clone()),
+                None => self.joints.remove(name),
+            };
+        }
         if let Some(clearance) = change.clearance_mm {
             self.clearance_mm = clearance;
         }
@@ -1156,6 +1210,7 @@ impl ProjectState {
         diff_maps(&self.skeleton, &after.skeleton, &mut change.skeleton);
         diff_maps(&self.interfaces, &after.interfaces, &mut change.interfaces);
         diff_maps(&self.placements, &after.placements, &mut change.placements);
+        diff_maps(&self.joints, &after.joints, &mut change.joints);
         if self.clearance_mm != after.clearance_mm {
             change.clearance_mm = Some(after.clearance_mm);
         }

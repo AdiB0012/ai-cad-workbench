@@ -1,7 +1,7 @@
-//! The project's skeleton, the interfaces between its parts and where the
-//! parts stand, as the window's Assemble mode shows them (F-111, F-117,
-//! F-118, F-119; architecture, "Skeleton and placed parts" and "Interfaces
-//! between parts").
+//! The project's skeleton, the interfaces between its parts, where the parts
+//! stand and how they move, as the window's Assemble mode shows them (F-111,
+//! F-117, F-118, F-119; architecture, "Skeleton and placed parts",
+//! "Interfaces between parts" and "Moving joints").
 //!
 //! The core works every number out. The window gets each element as a point
 //! and a direction, and each place as a pose to draw the part's own mesh
@@ -12,11 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::assembly::Pose;
 use acw_core::interface::{Interface, Taken, taken_by};
+use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Range, moved};
 use acw_core::skeleton::{Frame, FrameKind};
 use acw_core::{Evaluation, ProjectState};
-use acw_tools::Placed;
 use acw_tools::assembly::{element_input, place_input};
 use acw_tools::interfaces::interface_input;
+use acw_tools::motion::joint_input;
+use acw_tools::{Jointed, Placed};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -83,6 +85,33 @@ pub struct PlaceView {
     pub intent: Option<IntentView>,
 }
 
+/// One moving joint between placed parts (F-111).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JointView {
+    pub joint: String,
+    pub kind: Kind,
+    /// The place that moves.
+    pub moves: String,
+    /// The place it hangs on; the project itself when `None`.
+    pub on: Option<String>,
+    /// The joint as `set_moving_joint@1` takes it, without its name: the
+    /// form starts from it.
+    pub input: Map<String, Value>,
+    /// Where it is while every part stands in its place; a fixed joint has
+    /// neither. While the joint waits for a rebuild both are what they were
+    /// before it, if it was somewhere.
+    pub axle: Option<Axle>,
+    pub range: Option<Range>,
+    /// A face says where the joint is, or holds its part, and that part's
+    /// rebuild is still to come.
+    pub waits: bool,
+    /// Why nothing moves by it: `code` is a tool's error code, or
+    /// `rebuild_stopped`.
+    pub error: Option<Failure>,
+    /// Why it is there (F-207).
+    pub intent: Option<IntentView>,
+}
+
 /// A place as the core worked it out last.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stood {
@@ -132,6 +161,79 @@ pub fn stood(
             })
         })
         .collect()
+}
+
+/// The joints slice: each moving joint of `state`, by name, from what the
+/// gate says of them and what they were shown as before. `stopped` is as for
+/// [`stood`].
+pub fn joints(
+    state: &ProjectState,
+    jointed: Vec<(String, Jointed)>,
+    was: &[JointView],
+    stopped: &BTreeMap<String, String>,
+) -> Vec<JointView> {
+    jointed
+        .into_iter()
+        .filter_map(|(name, at)| {
+            let joint = state.joint(&name)?;
+            let (axle, range, waits, error) = match at {
+                Jointed::At { axle, range } => (axle, range, false, None),
+                Jointed::Nowhere(err) => {
+                    let why = Failure::new(err.code.as_str(), err.message.clone());
+                    (None, None, false, Some(why))
+                }
+                Jointed::Waits => {
+                    let part = state.placement(&joint.moves).map(|place| &place.part);
+                    match part.and_then(|part| stopped.get(part)) {
+                        Some(why) => {
+                            let why = Failure::new("rebuild_stopped", why.clone());
+                            (None, None, false, Some(why))
+                        }
+                        None => {
+                            let same = |w: &&JointView| w.joint == name && w.kind == joint.kind;
+                            let before = was.iter().find(same);
+                            let axle = before.and_then(|w| w.axle);
+                            (axle, before.and_then(|w| w.range), true, None)
+                        }
+                    }
+                }
+            };
+            Some(JointView {
+                kind: joint.kind,
+                moves: joint.moves.clone(),
+                on: joint.on.clone(),
+                input: joint_input(joint),
+                axle,
+                range,
+                waits,
+                error,
+                intent: intent_of(state, &format!("joint.{name}")),
+                joint: name,
+            })
+        })
+        .collect()
+}
+
+/// Where the parts stand with the joints moved as `asked`, from what the
+/// window was last sent (F-111). It reads two slices and nothing else, so a
+/// slider moves the parts while a rebuild runs (NF-05).
+pub fn positions(places: &[PlaceView], joints: &[JointView], asked: &[Asked]) -> Moved {
+    let links: Vec<Link> = joints
+        .iter()
+        .map(|joint| Link {
+            name: joint.joint.clone(),
+            kind: joint.kind,
+            moves: joint.moves.clone(),
+            on: joint.on.clone(),
+            axle: joint.axle,
+            range: joint.range,
+        })
+        .collect();
+    let placed = places
+        .iter()
+        .filter_map(|place| Some((place.place.clone(), place.pose?)))
+        .collect();
+    moved(&links, &placed, asked)
 }
 
 /// The skeleton slice: each element of `state`, by name.
@@ -225,6 +327,19 @@ pub struct InterfaceChange {
     pub fields: Vec<FieldChange>,
 }
 
+/// A moving joint a waiting change adds, removes or alters (F-111, F-205).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JointChange {
+    pub joint: String,
+    pub kind: Kind,
+    /// The place that moves by it.
+    pub moves: String,
+    pub change: Change,
+    /// Each value written otherwise than before, as `set_moving_joint@1`
+    /// takes it.
+    pub fields: Vec<FieldChange>,
+}
+
 /// A place a waiting change adds, removes, alters or moves (F-119, F-205).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlaceChange {
@@ -299,6 +414,37 @@ pub fn interface_changes(committed: &ProjectState, staged: &ProjectState) -> Vec
             };
             Some(InterfaceChange {
                 name: name.to_string(),
+                change,
+                fields,
+            })
+        })
+        .collect()
+}
+
+/// The moving joints that differ between the two models, by name.
+pub fn joint_changes(committed: &ProjectState, staged: &ProjectState) -> Vec<JointChange> {
+    let names: BTreeSet<&str> = committed
+        .joints()
+        .chain(staged.joints())
+        .map(|(name, _)| name)
+        .collect();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let (a, b) = (committed.joint(name), staged.joint(name));
+            let (change, fields) = match (a, b) {
+                (Some(a), Some(b)) if a == b => return None,
+                (Some(a), Some(b)) => {
+                    (Change::Changed, differing(&joint_input(a), &joint_input(b)))
+                }
+                (None, _) => (Change::Added, Vec::new()),
+                (_, None) => (Change::Removed, Vec::new()),
+            };
+            let joint = b.or(a)?;
+            Some(JointChange {
+                joint: name.to_string(),
+                kind: joint.kind,
+                moves: joint.moves.clone(),
                 change,
                 fields,
             })
@@ -492,6 +638,49 @@ mod tests {
             .unwrap();
         let shown = interfaces(&gone, &gone.params().evaluate());
         assert!(shown[0].holes.is_empty() && shown[0].error.is_some());
+    }
+
+    /// A joint that comes, goes or gets another range is listed, the last
+    /// field by field as the tool names them (F-205). A new wheelbase moves
+    /// its axis and alters none of its fields.
+    #[test]
+    fn a_changed_joint_lists_its_fields() {
+        let joint = |lowest: &str| -> acw_core::MovingJoint {
+            serde_json::from_value(json!({
+                "kind": "revolute", "moves": "wheel_f", "at": { "skeleton": "axle" },
+                "lowest": lowest, "highest": "20 deg"
+            }))
+            .unwrap()
+        };
+        let mut committed = car();
+        committed
+            .apply(&ChangeSet::default().set_joint("roll", joint("-20 deg")))
+            .unwrap();
+        let after = |change: ChangeSet| {
+            let mut staged = committed.clone();
+            staged.apply(&change).unwrap();
+            joint_changes(&committed, &staged)
+        };
+        let changes = after(ChangeSet::default().set_joint("roll", joint("-10 deg")));
+        assert_eq!(
+            (changes[0].joint.as_str(), changes[0].change),
+            ("roll", Change::Changed)
+        );
+        assert_eq!(
+            changes[0].fields,
+            [FieldChange {
+                field: "range_deg".into(),
+                before: Some(json!([-20.0, 20.0])),
+                after: Some(json!([-10.0, 20.0])),
+            }]
+        );
+        let changes = after(ChangeSet::default().remove_joint("roll"));
+        assert_eq!(
+            (changes[0].moves.as_str(), changes[0].change),
+            ("wheel_f", Change::Removed)
+        );
+        let changes = after(ChangeSet::default().set_parameter("wheelbase", "460 mm"));
+        assert_eq!(changes, []);
     }
 
     /// A place that was broken stands again once a change mends its part or

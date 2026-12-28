@@ -22,6 +22,7 @@ use crate::assembly::{fields_of, record};
 use crate::edit::{apply_set, input_quantity};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::motion::nothing_turns;
 use crate::policy::Context;
 use crate::sketch;
 use crate::tools::apply_interface::{self, ApplyInterfaceInput, Item, SideMeasure};
@@ -112,7 +113,7 @@ fn in_use(model: &ProjectState, name: &str, taken: &[Taken]) -> Result<(), ToolE
         .map(|place| format!("the place {place}"));
     let users: Vec<String> = features.chain(places).collect();
     if users.is_empty() {
-        return Ok(());
+        return nothing_turns(model, name, "name", |joint| joint.is_at_interface(name));
     }
     let mut err = ToolError::new(
         ErrorCode::RefNotFound,
