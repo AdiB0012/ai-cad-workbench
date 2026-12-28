@@ -40,6 +40,7 @@
   const numbers = $derived(new Map(offer?.components.map(({ slot }, at) => [slot, at + 1])));
 
   let choices = $state<HTMLElement>();
+  let left = $state<HTMLElement>();
 
   async function load(): Promise<void> {
     const all = await core.offeredLayouts(locale());
@@ -66,9 +67,11 @@
     adding = true;
     const added = await core.addLayout(t('layouts.pickTitle'), t('layouts.pickFilter'));
     adding = false;
-    if (added === null) return;
-    refused = 'code' in added ? added : null;
-    if ('id' in added) await show(added.id);
+    if (added !== null) refused = 'code' in added ? added : null;
+    if (added !== null && 'id' in added) return show(added.id);
+    // The button was off while the picker was open, and lost the focus.
+    await tick();
+    left?.querySelector<HTMLElement>('[data-action="project.new.add"]')?.focus();
   }
 
   /** The user's way out. A project under way is made to its end. */
@@ -123,7 +126,7 @@
       <ActionButton id="project.new.close"><Icon name="close" /></ActionButton>
     </header>
     <div class="body">
-      <div class="left">
+      <div class="left" bind:this={left}>
         <div class="choices" role="radiogroup" bind:this={choices} aria-labelledby="new-project-title">
           {@render choice(null, t('layouts.empty'), t('layouts.emptyAbout'))}
           {#each offers?.layouts ?? [] as one (one.id)}{@render choice(one.id, one.name, one.about, one.file !== null)}{/each}

@@ -203,6 +203,7 @@ test('a layout from a file of the user is offered, picked and removed again', as
   await page.evaluate(() => window.__acwMockCore?.pickLayout({ code: 'layout_file', detail: 'line 3: unknown field `speed`' }));
   await add.click();
   await expect(dialog(page).getByRole('alert')).toContainText('line 3: unknown field');
+  await expect(add).toBeFocused();
   await expect(dialog(page).getByRole('button', { name: /report/i })).toHaveCount(0);
   await expect(dialog(page).getByRole('radio', { name: /Empty project/ })).toBeChecked();
 
