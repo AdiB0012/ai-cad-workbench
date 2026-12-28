@@ -43,6 +43,8 @@ Floats = NDArray[np.float64]
 
 # How exact a point of an outline is given (mm).
 STEP_MM = 0.01
+# How far within the model its first and last outline are looked for (mm).
+WITHIN = 1e-4
 # The steps of the grid across the smallest detail, and the cuts looked at from
 # one section of the body to the next.
 ACROSS, BETWEEN = 6, 4
@@ -411,8 +413,12 @@ def _laid(triangles: Floats, at: Floats, asked: Asked) -> tuple[_Grid, list[Floa
     """The cuts at each place of `at`, and one grid that holds them all."""
     if len(at) > CUTS:
         raise ValueError("too many sections")
+    # At the very end of a model there is an outline too, right behind its face.
+    first, last = (float(corner[asked.axis]) for corner in extent(triangles))
     pieces = []
     for x in at:
+        if first - STEP_MM <= x <= last + STEP_MM:
+            x = min(max(x, first + WITHIN), last - WITHIN)
         some = cut(triangles, asked.axis, float(x))
         if asked.mirrored:
             some = np.concatenate([some, some * (-1.0, 1.0)])
@@ -444,15 +450,15 @@ def _off(at: Floats, points: Floats, wanted: list[Floats], asked: Asked) -> dict
     outlines are the model's own without its fine parts, before they are
     blended along the axis."""
     closed = asked.above is None
+    # The nearest of places this close together is as good as the line.
+    close = asked.detail / ACROSS / 8
     between = CubicSpline(at[::BETWEEN], points, axis=0)(at)
     usual, most = [], []
     for laid, line in zip(between, wanted, strict=True):
         ours = _curve(laid, 8, closed)
-        # The model's outline comes in steps of the grid, ours in finer ones.
-        theirs = _spots(np.stack(list(pairwise(line))), asked.detail / ACROSS / 2)
+        theirs = _spots(np.stack(list(pairwise(line))), close)
         ways = [cKDTree(theirs).query(ours)[0],
-                cKDTree(_spots(np.stack(list(pairwise(ours))), asked.detail / ACROSS / 2))
-                .query(theirs)[0]]
+                cKDTree(_spots(np.stack(list(pairwise(ours))), close)).query(line)[0]]
         usual.append(np.median(ways[0]))
         most.append(max(float(way.max()) for way in ways))
     where = int(np.argmax(most))

@@ -18,7 +18,7 @@ from OCP.GeomAbs import GeomAbs_BSplineSurface
 from OCP.gp import gp_Pnt
 
 from acw_geometry.export import export_part
-from acw_geometry.freeform import volume_of
+from acw_geometry.freeform import rough_volume_of, volume_of
 from acw_geometry.rebuild import rebuild_part, replay
 
 from test_export import project
@@ -79,6 +79,20 @@ def test_a_smooth_profile_holds_what_its_formula_says(
     assert body["volume_mm3"] == pytest.approx(held, rel=1e-6)
     sides = {f"body.side[{name}]": 1 for name in names}
     assert body["names"] == {"body.start": 1, "body.end": 1, **sides}
+
+
+def test_the_quick_sum_speaks_only_where_it_is_near() -> None:
+    def solid(*more: dict[str, Any]) -> Any:
+        return replay(part(sketch("s", [EGG]), extrude("body", "s", 30.0), *more))[0].bodies[
+            "main"].shape
+
+    whole = solid()
+    assert rough_volume_of(whole) == pytest.approx(volume_of(whole).Mass(), rel=1e-2)
+    # The two sides of a thin wall nearly cancel each other in the sum.
+    thin = solid({"id": "h", "type": "shell", "body": "main", "thickness_mm": 0.3,
+                  "direction": "inward", "open": [{"face": "body.end", "expect": "one"}]})
+    assert rough_volume_of(thin) is None
+    assert 0 < volume_of(thin).Mass() < volume_of(whole).Mass() / 10
 
 
 def test_a_smooth_profile_turns_about_an_axis() -> None:

@@ -107,7 +107,7 @@ def walls(features: Features) -> list[float]:
     names = replay(part(*features))[0].bodies["main"].names.faces
     inner = [n for n in names if n.startswith("hollow.inner[")]
     outer = together([f for n in inner for f in names[n.removeprefix("hollow.inner[")[:-1]]])
-    rims = together([f for n in ("body.start", "body.end") if f"hollow.inner[{n}]" not in names
+    rims = together([f for n in names if n.startswith("body.") and f"hollow.inner[{n}]" not in names
                      for f in names[n]])
     found = []
     for name in inner:
@@ -329,3 +329,58 @@ def test_a_turned_body_gets_an_even_wall() -> None:
     found = [apart(surface.Value(u0 + (u1 - u0) * i / 12, v0 + (v1 - v0) * j / 40), outer)
              for i in range(13) for j in range(41)]
     assert min(found) == pytest.approx(WALL, abs=1e-3)
+
+
+def arched() -> Features:
+    """A smooth body with a flat underside, as a car's body or a cover has."""
+    sections = [(0.0, 16.0, 15.0), (40.0, 26.0, 24.0), (80.0, 34.0, 30.0), (120.0, 30.0, 26.0)]
+    return [*(sketch(f"s{i}", [arc("over", [w, 0], [0, h], [-w, 0]),
+                               line("under", [-w, 0], [w, 0])],
+                     plane="YZ", offset_mm=x) for i, (x, w, h) in enumerate(sections)),
+            loft("body", [f"s{i}" for i in range(len(sections))])]
+
+
+UNDER = "body.side[under]"
+OPENINGS = {
+    "only underneath": [UNDER],
+    "underneath and at the start": [UNDER, "body.start"],
+    "underneath and at the end": ["body.end", UNDER],
+    "all along": [UNDER, "body.start", "body.end"],
+}
+
+
+@pytest.mark.parametrize("direction", ["inward", "outward"])
+@pytest.mark.parametrize("opened", OPENINGS.values(), ids=OPENINGS)
+def test_a_body_opens_underneath(opened: list[str], direction: str) -> None:
+    features = [*arched(), shell("hollow", opened, WALL, direction)]
+    found = walls(features)
+    assert len(found) >= 9
+    assert min(found) > WALL - 0.02 and max(found) < WALL + 0.02
+
+    # What is left of each opened face is flat, keeps its name and lies where
+    # the face lay. Where the opening runs from end to end, that is two strips.
+    names = replay(part(*features))[0].bodies["main"].names.faces
+    strips = names[UNDER]
+    assert len(strips) == (2 if len(opened) == 3 else 1)
+    for strip in strips:
+        plane = BRepAdaptor_Surface(strip)
+        assert plane.GetType() == GeomAbs_Plane
+        assert abs(plane.Plane().Axis().Direction().Z()) == pytest.approx(1)
+        assert plane.Plane().Location().Z() == pytest.approx(0, abs=1e-6)
+
+
+def test_a_body_open_underneath_holds_what_its_walls_do() -> None:
+    # A half pipe of 20 mm radius, open all along: half a ring of 1.6 mm.
+    pipe = [*(sketch(f"s{i}", [arc("over", [20, 0], [0, 20], [-20, 0]),
+                               line("under", [-20, 0], [20, 0])], plane="YZ", offset_mm=x)
+              for i, x in enumerate((0.0, 50.0, 100.0))), loft("body", ["s0", "s1", "s2"])]
+    body = main(rebuild_part(part(*pipe, shell("hollow", OPENINGS["all along"], WALL))))
+    ring_mm2 = math.pi / 2 * (20 ** 2 - (20 - WALL) ** 2)
+    assert body["volume_mm3"] == pytest.approx(ring_mm2 * 100, rel=2e-3)
+
+
+def test_a_side_that_runs_on_smoothly_cannot_be_opened() -> None:
+    # The flat side of a slot goes over into its round ends without a corner.
+    slot = lofted([(z, rounded(40, 30, 6)) for z in (0.0, 40.0, 80.0)])
+    err = stops(part(*slot, shell("hollow", ["body.side[south]", "body.start"], WALL)))
+    assert (err.code, err.feature) == ("KERNEL_FAILED", "hollow")
