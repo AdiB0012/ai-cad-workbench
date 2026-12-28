@@ -3688,6 +3688,8 @@
   "warning.layoutRule.label": "Regel des Aufbaus",
   "warning.layoutRule.text": "Nicht mehr eingehalten: {rule}",
   "warning.layoutRule.any": "Eine Regel des Aufbaus wird nicht mehr eingehalten. Der Projektbereich zeigt, welche.",
+  "warning.jointsOpen.label": "Teile treffen sich nicht",
+  "warning.jointsOpen.text": "Die Teile erreichen sich am Gelenk {joint} nicht mehr, wie auch immer sie stehen. Sie bleiben an ihren Plätzen, bis du eines davon oder ein Gelenk änderst.",
   "warning.keptBroken.label": "Baut sich nicht auf",
   "warning.keptBroken.text": "{part} ließ sich in dieser Version nicht aufbauen und lässt es sich auch jetzt nicht. Es ist, wie es war.",
   "warning.notKept.label": "Version nicht behalten",

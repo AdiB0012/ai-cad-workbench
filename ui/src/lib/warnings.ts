@@ -7,7 +7,7 @@ import type { LayoutView, PartChecks, PartView, ToolWarning } from './core/types
 import { unmeasuredText } from './component-text';
 import { fitsDetail, fitsLabel, waitingDetail } from './fits';
 import { t } from './i18n/index.svelte';
-import { featureName, partName } from './names.svelte';
+import { featureName, partName, readable } from './names.svelte';
 import { plainMessage } from './refusal';
 
 /** One warning as the window shows it. */
@@ -80,6 +80,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('warn', t('warning.keptBroken.label'), t('warning.keptBroken.text', names));
     case 'VERSION_NOT_KEPT':
       return say('warn', t('warning.notKept.label'), t('failure.print_not_kept'));
+    case 'JOINTS_OPEN':
+      return say('warn', t('warning.jointsOpen.label'), t('warning.jointsOpen.text', { joint: readable(reference) }));
     case 'SLICER_NOT_OPENED':
       return say('warn', t('warning.slicer.label'), t('slicer.notOpened'));
     case 'MEASURE_MISSING':

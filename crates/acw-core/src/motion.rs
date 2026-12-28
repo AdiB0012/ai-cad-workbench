@@ -407,8 +407,8 @@ impl MovingJoint {
         if !moved::Graph::of(&joints).holds(&self.moves) {
             let on = self.on.as_deref().unwrap_or_default();
             let message = format!(
-                "nothing holds {} and {on}: every part they hang on is moved by a joint \
-                 itself, and none of these joints is on the project or on a part that stands still",
+                "nothing holds {} and {on}: the joints that carry them lead to no part that \
+                 stands still, and none of them is on the project itself",
                 self.moves
             );
             return Err(self.wrong(name, state, "on", message));
@@ -791,6 +791,18 @@ pub fn carried(state: &ProjectState, place: &str) -> Vec<String> {
     }
     found.remove(place);
     found.into_iter().map(str::to_string).collect()
+}
+
+/// The joints that move together with the joint `name`, since they close a
+/// loop with it. None for one in no loop.
+pub fn in_loop_with(state: &ProjectState, name: &str) -> Vec<String> {
+    let names: Vec<&str> = state.joints().map(|(name, _)| name).collect();
+    let joints: Vec<_> = state.joints().map(|(_, joint)| joint.ends()).collect();
+    let graph = moved::Graph::of(&joints);
+    let own = |group: &&Vec<usize>| group.iter().any(|nth| names[*nth] == name);
+    let group = graph.groups.iter().find(own).into_iter().flatten();
+    let others = group.map(|nth| names[*nth]).filter(|other| *other != name);
+    others.map(str::to_string).collect()
 }
 
 impl Link {

@@ -21,8 +21,7 @@ pub enum MotionKind {
     Ball,
 }
 
-/// One of: a face or axis of the part that moves, a skeleton element, an
-/// interface.
+/// One of: a face or axis of its part, a skeleton element, an interface.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -42,11 +41,11 @@ pub struct MotionAt {
 pub struct SetMovingJointInput {
     /// Such as steer_fl. A joint of this name is replaced.
     pub name: Id,
-    /// fixed goes along with `on`, revolute turns about an axis, slider goes
-    /// along one, ball swings about a point.
+    /// revolute turns about an axis, slider goes along one, ball swings about
+    /// a point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<MotionKind>,
-    /// The place that moves, with all that hangs on it.
+    /// The place that moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moves: Option<Id>,
     /// The place it hangs on. Default: the project.
@@ -54,13 +53,15 @@ pub struct SetMovingJointInput {
     pub on: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<MotionAt>,
-    /// For revolute, such as [-30, 30]. Default: all the way round.
+    /// The same spot on the part of `on`: the two are brought together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_at: Option<MotionAt>,
+    /// Such as [-30, 30]. Default: all the way round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_deg: Option<[Angle; 2]>,
-    /// For slider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_mm: Option<[Length; 2]>,
-    /// For ball: how far to any side.
+    /// How far a ball goes to any side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilt_deg: Option<Angle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,7 +71,8 @@ pub struct SetMovingJointInput {
 impl Validate for SetMovingJointInput {
     fn validate(&self) -> Result<(), Problem> {
         let wrong = |field: &str, message: &str| Err(Problem::new(field, message));
-        if let Some(at) = &self.at {
+        for (field, at) in [("at", &self.at), ("on_at", &self.on_at)] {
+            let Some(at) = at else { continue };
             let given = [
                 at.face.is_some(),
                 at.axis.is_some(),
@@ -78,7 +80,13 @@ impl Validate for SetMovingJointInput {
                 at.interface.is_some(),
             ];
             if given.iter().filter(|given| **given).count() != 1 {
-                return wrong("at", "give one of face, axis, skeleton and interface");
+                return wrong(field, "give one of face, axis, skeleton and interface");
+            }
+            if field == "on_at" && self.on.is_none() && (at.face.is_some() || at.axis.is_some()) {
+                return wrong(
+                    "on",
+                    "on_at names a face or an axis of the part it hangs on",
+                );
             }
         }
         let sizes = [
@@ -91,6 +99,7 @@ impl Validate for SetMovingJointInput {
                 ("moves", self.moves.is_some()),
                 ("on", self.on.is_some()),
                 ("at", self.at.is_some()),
+                ("on_at", self.on_at.is_some()),
             ];
             let given = given.into_iter().chain(sizes).find(|(_, given)| *given);
             return match given {
@@ -127,6 +136,9 @@ impl Validate for SetMovingJointInput {
                 return wrong(field, "say how far it goes");
             }
         }
+        if kind == MotionKind::Fixed && self.on_at.is_some() {
+            return wrong("on_at", "a fixed joint has no on_at");
+        }
         match (kind, &self.at) {
             (MotionKind::Fixed, Some(_)) => wrong("at", "a fixed joint has no at"),
             (MotionKind::Fixed, None) | (_, Some(_)) => Ok(()),
@@ -161,6 +173,19 @@ pub struct MotionMeasure {
     pub range_mm: Option<[f64; 2]>,
     /// The places that go along, beside the one it moves.
     pub carries: Vec<String>,
+    /// The joints it closes a loop with: whoever moves one moves them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_loop_with: Vec<String>,
+    /// How far it goes in that loop, which can be less than its range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_deg: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_mm: Option<[f64; 2]>,
+    /// What stops it at either end of the travel: another joint at its own
+    /// end, or "reach" when the parts reach no further. None where its own
+    /// range ends first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub travel_ends_at: Option<[Option<String>; 2]>,
 }
 
 pub struct SetMovingJoint;
@@ -174,7 +199,7 @@ impl Tool for SetMovingJoint {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. The name alone removes the joint.",
+        summary: "Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. Joints may close a loop. The name alone removes one.",
         requirements: &["F-111", "F-106", "F-119"],
         errors: &PLACING_ERRORS,
     };

@@ -1393,7 +1393,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first.",
+      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
       "requirements": [
         "F-100"
       ],
@@ -4861,7 +4861,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
       "requirements": [
         "F-800",
         "F-805"
@@ -8683,7 +8683,7 @@
         "core",
         "worker"
       ],
-      "summary": "Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. The name alone removes the joint.",
+      "summary": "Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. Joints may close a loop. The name alone removes one.",
       "requirements": [
         "F-111",
         "F-106",
@@ -8694,7 +8694,7 @@
         "properties": {
           "at": {
             "additionalProperties": false,
-            "description": "One of: a face or axis of the part that moves, a skeleton element, an\ninterface.",
+            "description": "One of: a face or axis of its part, a skeleton element, an interface.",
             "properties": {
               "axis": {
                 "enum": [
@@ -8721,7 +8721,7 @@
             "$ref": "#/$defs/intent"
           },
           "kind": {
-            "description": "fixed goes along with `on`, revolute turns about an axis, slider goes\nalong one, ball swings about a point.",
+            "description": "revolute turns about an axis, slider goes along one, ball swings about\na point.",
             "enum": [
               "fixed",
               "revolute",
@@ -8733,7 +8733,7 @@
           },
           "moves": {
             "$ref": "#/$defs/id",
-            "description": "The place that moves, with all that hangs on it."
+            "description": "The place that moves."
           },
           "name": {
             "$ref": "#/$defs/id",
@@ -8743,8 +8743,33 @@
             "$ref": "#/$defs/id",
             "description": "The place it hangs on. Default: the project."
           },
+          "on_at": {
+            "additionalProperties": false,
+            "description": "The same spot on the part of `on`: the two are brought together.",
+            "properties": {
+              "axis": {
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z",
+                  null
+                ],
+                "type": "string"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name"
+              },
+              "interface": {
+                "$ref": "#/$defs/id"
+              },
+              "skeleton": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "type": "object"
+          },
           "range_deg": {
-            "description": "For revolute, such as [-30, 30]. Default: all the way round.",
+            "description": "Such as [-30, 30]. Default: all the way round.",
             "items": {
               "$ref": "#/$defs/angle_deg"
             },
@@ -8753,7 +8778,6 @@
             "type": "array"
           },
           "range_mm": {
-            "description": "For slider.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -8763,7 +8787,7 @@
           },
           "tilt_deg": {
             "$ref": "#/$defs/angle_deg",
-            "description": "For ball: how far to any side."
+            "description": "How far a ball goes to any side."
           }
         },
         "required": [
@@ -8773,6 +8797,7 @@
       },
       "measure": {
         "additionalProperties": false,
+        "description": "What `set_moving_joint@1` reports.",
         "properties": {
           "carries": {
             "description": "The places that go along, beside the one it moves.",
@@ -8784,10 +8809,18 @@
           "direction_unit": {
             "description": "The axis there. It turns counter-clockwise seen from its tip.",
             "items": {
+              "format": "double",
               "type": "number"
             },
             "maxItems": 3,
             "minItems": 3,
+            "type": "array"
+          },
+          "in_loop_with": {
+            "description": "The joints it closes a loop with: whoever moves one moves them all.",
+            "items": {
+              "type": "string"
+            },
             "type": "array"
           },
           "kind": {
@@ -8807,6 +8840,7 @@
           "point_mm": {
             "description": "A point of the axis in the project, or the point a ball swings about,\nwhile every part stands in its place.",
             "items": {
+              "format": "double",
               "type": "number"
             },
             "maxItems": 3,
@@ -8816,6 +8850,7 @@
           "range_deg": {
             "description": "Its lowest and highest position, for a ball its tilt; none for a\nrevolute joint that turns all the way round.",
             "items": {
+              "format": "double",
               "type": "number"
             },
             "maxItems": 2,
@@ -8824,6 +8859,35 @@
           },
           "range_mm": {
             "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "travel_deg": {
+            "description": "How far it goes in that loop, which can be less than its range.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "travel_ends_at": {
+            "description": "What stops it at either end of the travel: another joint at its own\nend, or \"reach\" when the parts reach no further. None where its own\nrange ends first.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "travel_mm": {
+            "items": {
+              "format": "double",
               "type": "number"
             },
             "maxItems": 2,
@@ -10245,7 +10309,7 @@
       ],
       "feature_type": "alignment_pin",
       "fit_critical": true,
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin (ISO 8734), so in its sizes: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in the sizes of a dowel pin (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
       "requirements": [
         "F-503",
         "F-501",
@@ -11039,7 +11103,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these.",
       "requirements": [
         "F-410",
         "F-102"

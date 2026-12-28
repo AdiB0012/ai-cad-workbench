@@ -3688,6 +3688,8 @@
   "warning.layoutRule.label": "Rule of the layout",
   "warning.layoutRule.text": "No longer holds: {rule}",
   "warning.layoutRule.any": "A rule of the layout no longer holds. The project panel shows which.",
+  "warning.jointsOpen.label": "Parts do not meet",
+  "warning.jointsOpen.text": "The parts no longer reach each other at the joint {joint}, however they turn. They stay in their places until you change one of them or a joint.",
   "warning.keptBroken.label": "Does not rebuild",
   "warning.keptBroken.text": "{part} did not rebuild when this version was kept, and does not now. It is as it was.",
   "warning.notKept.label": "Version not kept",

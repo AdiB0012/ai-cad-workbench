@@ -38,6 +38,10 @@ pub fn set_moving_joint(
         range_deg: None,
         range_mm: None,
         carries: Vec::new(),
+        in_loop_with: Vec::new(),
+        travel_deg: None,
+        travel_mm: None,
+        travel_ends_at: None,
     };
     let Some(kind) = input.kind else {
         if model.joint(name).is_none() {
@@ -233,18 +237,17 @@ pub fn joint_line(joint: &MovingJoint) -> String {
     if let Some(on) = &joint.on {
         line.push_str(&format!(" on {on}"));
     }
-    match &joint.at {
-        None => {}
-        Some(At::Axis(at)) => {
-            let axis = json!(at.axis);
-            line.push_str(&format!(
-                " at its axis {}",
-                axis.as_str().unwrap_or_default()
-            ));
-        }
-        Some(At::Face(at)) => line.push_str(&format!(" at {}", at.face)),
-        Some(At::Skeleton(at)) => line.push_str(&format!(" at {}", at.skeleton)),
-        Some(At::Interface(at)) => line.push_str(&format!(" at interface {}", at.interface)),
+    let spot = |at: &At| match at {
+        At::Axis(at) => format!("its axis {}", json!(at.axis).as_str().unwrap_or_default()),
+        At::Face(at) => at.face.clone(),
+        At::Skeleton(at) => at.skeleton.clone(),
+        At::Interface(at) => format!("interface {}", at.interface),
+    };
+    if let Some(at) = &joint.at {
+        line.push_str(&format!(" at {}", spot(at)));
+    }
+    if let Some(on_at) = &joint.on_at {
+        line.push_str(&format!(" to {}", spot(on_at)));
     }
     match (&joint.lowest, &joint.highest) {
         (Some(lowest), Some(highest)) => line.push_str(&format!(", {lowest} to {highest}")),

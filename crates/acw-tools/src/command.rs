@@ -472,6 +472,7 @@ impl CommandPath {
         } else {
             gate.check_places(before, after)?
         };
+        warnings.extend(gate.loops_opened(before, after));
         if let Some(at) = envelope.measure_from.take() {
             match gate.measure(before, after, &at) {
                 Ok(measure) => {
