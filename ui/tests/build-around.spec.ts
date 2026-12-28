@@ -306,3 +306,58 @@ test('a component comes from the library to its place by hand, and a hole in the
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
+
+test('a shock stands at the length its place needs, and each of its eyes gets a hole of its own (ACW-244)', async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() => {
+    window.__acwMockCore?.connectModel(null);
+    window.__acwMockCore?.pickFolder('/projects/gearbox');
+  });
+  await project(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  const edits = () =>
+    page.evaluate(() => window.__acwMockCore!.calls.filter((c) => c.command === 'edit_call').map((c) => c.args as { tool: string; input: Record<string, unknown> }));
+
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  const library = page.getByRole('dialog', { name: 'Component library' });
+  await library.getByRole('button', { name: /King Off-Road/ }).click();
+  await library.getByRole('button', { name: 'Build around it…' }).click();
+  const form = project(page).getByRole('group', { name: 'New place' });
+  await form.getByRole('button', { name: 'Add a plane, axis, point or space…' }).click();
+  const element = project(page).getByRole('group', { name: 'New in the skeleton' });
+  await element.getByLabel('Name').fill('deck');
+  await element.getByLabel('Kind').selectOption('Plane');
+  await element.getByRole('button', { name: 'Apply' }).click();
+
+  // The form says how long it can be, and takes the length of this place.
+  const length = form.getByLabel('Length');
+  await expect(length).toHaveValue('');
+  await expect(form).toContainText('75 to 110 mm');
+  await length.fill('90');
+  await form.getByRole('button', { name: 'Apply' }).click();
+  await expect(form).toHaveCount(0);
+  expect((await edits()).at(-1)).toMatchObject({ tool: 'place_part', input: { component: 'rc4wd-king-dual-spring-110', length_mm: 90 } });
+
+  // The next time it is opened it shows what the place has.
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Place', exact: true }).click();
+  await form.getByLabel('Part', { exact: true }).selectOption('Motor mount');
+  await expect(form.getByLabel('Length')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Apply' }).click();
+  await expect(form).toHaveCount(0);
+
+  await mode(page, 'Design').click();
+  const top = await page.evaluate(() => window.__acwScene?.screenPoint([55, 0, 4]));
+  await canvas(page).click({ position: { x: top![0], y: top![1] } });
+  await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Hole', exact: true }).click();
+  const hole = page.getByRole('dialog', { name: 'Hole', exact: true });
+  const where = hole.getByLabel('Where the holes go');
+  const offered = await where.locator('option').allTextContents();
+  expect(offered.filter((text) => text.includes('Shock'))).toHaveLength(2);
+  await where.selectOption(offered.filter((text) => text.includes('Shock'))[1]!);
+  await hole.getByLabel('Kind').selectOption('Clearance for a screw');
+  await hole.getByLabel('Size, such as M3').fill('M3');
+  await hole.getByRole('button', { name: 'Add' }).click();
+  await expect(hole).toHaveCount(0);
+  expect((await edits()).at(-1)).toMatchObject({ tool: 'add_hole', input: { part: 'motor_mount', at: { component: 'shock', item: 'm2' } } });
+  expect(errors).toEqual([]);
+});

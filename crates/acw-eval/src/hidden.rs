@@ -1313,8 +1313,7 @@ impl<'a> Measurer<'a> {
                 return Err(format!("it points along {}", triple(way)));
             }
         }
-        let [low, high] = spec.envelope.span_mm();
-        let middle = pose.apply([0.0, 0.0, (low + high) / 2.0]);
+        let middle = pose.apply(spec.extent_mm().map(|[low, high]| (low + high) / 2.0));
         if let Some((axis, mm)) = at
             && (middle[axis as usize] - mm).abs() > PITCH_SLACK_MM
         {

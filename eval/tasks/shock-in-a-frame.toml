@@ -1,0 +1,77 @@
+# A shock of the library at a length of its own (ACW-244): the request says how
+# long it is there, the library how far apart its lengths may lie, how wide its
+# eyes and its spring are, and which screw goes through. Each eye is drilled
+# for by itself. Then the shock gets longer, and the far hole has to go along.
+id = "shock-in-a-frame"
+group = "components"
+title = "A frame that holds a shock at one length, then at another"
+covers = ["F-111", "F-112", "F-400", "F-402", "F-404", "F-407"]
+
+[[round]]
+say = "Make a frame that holds my shock at a set length, so that I can try springs on it: the RC4WD King Off-Road shock, 110 mm, from my component library. In the frame it is 90 mm long from the middle of one eye to the middle of the other. The frame is one printed part, and its name is frame: a flat plate 140 mm long along X, 40 mm wide and 5 mm thick. It lies on Z = 0 with its middle at X = 0 and Y = 0. The shock lies on top of it, long along X, its middle over the middle of the plate. Its spring is thicker than its eyes, so the plate has a window under it, 80 mm long and 24 mm wide, in the middle. An M3 screw goes through each eye and on through the plate: drill a clearance hole for each. I will set the shock to another length later."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 1
+
+  # The plate with its window, and nothing else cut away but the two holes.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 2.5
+  mm = [140, 40]
+  area_mm2 = 3662
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "mounted"
+  component = "rc4wd-king-dual-spring-110"
+  up = [0, 0, 1]
+  axis = "X"
+  at_mm = 0
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 90
+
+  # Neither the spring nor the housing touches the plate.
+  [[round.check]]
+  kind = "clear"
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Set the shock to 100 mm now. Its middle stays where it is, the holes go along with its eyes, and the window gets 10 mm longer as well. The plate keeps its size."
+
+  [[round.check]]
+  kind = "mounted"
+  component = "rc4wd-king-dual-spring-110"
+  up = [0, 0, 1]
+  axis = "X"
+  at_mm = 0
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 100
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 2.5
+  mm = [140, 40]
+  area_mm2 = 3422
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "clear"
+
+  [[round.check]]
+  kind = "checks_pass"
