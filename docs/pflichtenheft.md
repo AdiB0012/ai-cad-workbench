@@ -838,6 +838,7 @@ All except the product name should be settled during the R0 spike.
 | Kept version | The whole design of a project at one moment, which the user or the app kept, so that it can be opened again |
 | Keep-out zone | Space around a component that other parts must leave free |
 | Lastenheft, Pflichtenheft | The customer's requirements, and the contractor's answer on what is built and how |
+| Linkage | Placed parts whose moving joints lead back to where they started, such as two wishbones, an upright and the chassis. They move together or not at all |
 | Manufacturing target | The printer, nozzle, plate and material a part is designed for |
 | MCP | Model Context Protocol: a standard way for AI apps to call tools |
 | Moving joint | How a placed part turns, slides or swings on another one, such as a wheel on its upright. Its position 0 is the part's place |

@@ -691,7 +691,7 @@ fn about(axis: usize, degrees: f64) -> Matrix {
 /// two are opposite, every half turn about a line square to them is as
 /// short: it is taken about the one nearest the project's Z, or about X
 /// for a vector along Z.
-fn shortest_turn(from: [f64; 3], to: [f64; 3]) -> Matrix {
+pub(crate) fn shortest_turn(from: [f64; 3], to: [f64; 3]) -> Matrix {
     let cos = dot(from, to);
     if cos < -1.0 + 1e-12 {
         let square = |axis: [f64; 3]| {

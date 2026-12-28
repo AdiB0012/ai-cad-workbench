@@ -5,7 +5,8 @@ import { expectReason, frames, open } from './app';
 // form in Assemble mode, and the parts in the view that turn, slide and take
 // along what hangs on them, without a change to the project. The mocked
 // project `steered` is a corner of a car: the wheel rolls on the upright,
-// which steers on the arm about the king pin, which slides on the chassis.
+// which steers on the arm about the king pin, which slides on the chassis. In
+// `wishbones` two arms of 50 mm hold the upright and close a loop.
 
 const project = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
@@ -30,6 +31,14 @@ async function openSteered(page: Page) {
   await openProject(page, 'steered', '4');
   await page.keyboard.press('Control+2');
   await expect(joints(page).locator('[data-joint]')).toHaveCount(3);
+  return opened;
+}
+
+async function openWishbones(page: Page) {
+  const opened = await open(page);
+  await openProject(page, 'wishbones', '4');
+  await page.keyboard.press('Control+2');
+  await expect(joints(page).locator('[data-joint]')).toHaveCount(5);
   return opened;
 }
 
@@ -58,7 +67,7 @@ test('a wheel on its upright swings by 30 degrees each way about the king pin, a
   await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '30°');
   await expect(joint(page, 'steer').locator('.at')).toHaveText('30°');
   await expectAt(page, 'wheel', [70 - 24 * sin, 70 + 24 * cos, 30]);
-  await expect(canvas(page)).toHaveAttribute('data-moved', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-moved', 'moved');
   await slider(page, 'steer').press('ArrowRight');
   await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '30°');
   await slider(page, 'steer').press('Home');
@@ -275,4 +284,148 @@ test("a change of the assistant's to a joint shows what it does, and the parts a
   await slider(page, 'steer').press('Home');
   await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '-40°');
   expect(errors).toEqual([]);
+});
+
+test('a wheel on two arms goes up and down with everything in the loop, and the panel says what ends it', async ({ page }) => {
+  const { errors, outside } = await openWishbones(page);
+  const stood = await middles(page);
+  const before = await slices(page);
+  const lift = joints(page).locator('[data-lift]');
+  const up = lift.getByRole('slider', { name: 'Lift Wheel' });
+  // The wheel is what the user most likely lifts, and nothing is moved yet.
+  await expect(lift.getByLabel('Lift', { exact: true })).toHaveValue('wheel');
+  await expect(up).toHaveAttribute('aria-valuetext', '0 mm');
+  await expect(lift).toContainText('Up to 25 mm, where upper_in is at its end, 30°.');
+  await expect(lift).toContainText('Down to -17.1 mm, where lower_in is at its end, -20°.');
+  await expect(moved(page)).toHaveCount(0);
+  // The balls only follow, so there is nothing to move them by.
+  await expect(slider(page, 'lower_out')).toHaveCount(0);
+  await expect(joint(page, 'lower_out')).toContainText('goes along, now at 0°');
+
+  await up.press('End');
+  await expect(up).toHaveAttribute('aria-valuetext', '25 mm');
+  const nearer = 50 * (1 - cos);
+  await expectAt(page, 'wheel', [70, 92 - nearer, 50]);
+  await expectAt(page, 'upright', [70, 74 - nearer, 50]);
+  await expect(slider(page, 'lower_in')).toHaveAttribute('aria-valuetext', '30°');
+  await expect(slider(page, 'upper_in')).toHaveAttribute('aria-valuetext', '30°');
+  await expect(joint(page, 'lower_out')).toContainText('goes along, now at 30°');
+  await up.press('Home');
+  await expect(up).toHaveAttribute('aria-valuetext', '-17.1 mm');
+  await expectAt(page, 'chassis', stood.chassis as [number, number, number]);
+
+  // One arm takes the other along. It could turn further by itself, and says what holds it.
+  await slider(page, 'lower_in').press('End');
+  await expect(slider(page, 'lower_in')).toHaveAttribute('aria-valuetext', '30°');
+  await expect(joint(page, 'lower_in').getByRole('status')).toHaveText('It goes no further: upper_in is at its end, 30°.');
+  await expect(up).toHaveAttribute('aria-valuetext', '25 mm');
+  await slider(page, 'lower_in').press('ArrowLeft');
+  await expect(joint(page, 'lower_in').getByRole('status')).toHaveCount(0);
+
+  // Another part of the loop: from the list, or clicked in the view.
+  await lift.getByLabel('Lift', { exact: true }).selectOption('upright');
+  await expect(lift.getByRole('slider', { name: 'Lift Upright' })).toBeEnabled();
+
+  expect(await slices(page)).toEqual(before);
+  await moved(page).getByRole('button', { name: 'Back in place' }).click();
+  await expect(moved(page)).toHaveCount(0);
+  expect(await middles(page)).toEqual(stood);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('arms that do not meet are named with what is missing, and meet again with one spot for both parts', async ({ page }) => {
+  const { errors } = await openWishbones(page);
+  const row = project(page).locator('[data-layout-parameter="upper_arm"]');
+  await row.getByRole('button').click();
+  const length = project(page).locator('.layout').getByRole('group', { name: 'upper_arm', exact: true });
+  await length.getByLabel('Value', { exact: true }).fill('52 mm');
+  await length.getByRole('button', { name: 'Apply' }).click();
+  const missing = joints(page).getByRole('status').filter({ hasText: 'do not meet' });
+  await expect(missing).toHaveText(/^lower_arm, upper_arm, Upright do not meet: at upper_out 2 mm are missing/);
+  await expect(joints(page).locator('[data-lift]')).toHaveCount(0);
+
+  // The arm's own end said where it is. Without that the joint is where the upright has it.
+  await joint(page, 'upper_out').getByRole('button').first().click();
+  const card = form(page, 'upper_out');
+  await expect(card.getByLabel('On that part')).toHaveValue('skeleton.upper_end');
+  await card.getByLabel('On that part').selectOption({ label: 'the same spot' });
+  await card.getByRole('button', { name: 'Apply' }).click();
+  await expect(missing).toHaveCount(0);
+  await expect(joints(page).locator('[data-lift]')).toBeVisible();
+  expect((await slices(page)).joints.find(({ joint: name }) => name === 'upper_out')?.input).toEqual({
+    kind: 'ball',
+    moves: 'upright',
+    on: 'upper_arm',
+    at: { skeleton: 'upper_ball' },
+    tilt_deg: 45,
+  });
+  expect(errors).toEqual([]);
+});
+
+test('parts that their joints bring together are drawn beside their places, and the view says so', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  // The core turns both arms a little, so that they reach an upright that stands 2 mm too far out.
+  await page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    const real = mock.invoke.bind(mock);
+    mock.invoke = (async (command: string, args: { asked: [] }) => {
+      if (command !== 'joint_positions') return real(command as 'joint_positions', args);
+      const answer = await real('joint_positions', args);
+      const upright = (await real('project_snapshot')).slices.places.find(({ place }) => place === 'upright')!.pose!;
+      const [x, y, z] = upright.move_mm;
+      return { ...answer, poses: { upright: { ...upright, move_mm: [x, y - 2, z] }, ...answer.poses } };
+    }) as typeof mock.invoke;
+  });
+  await openProject(page, 'wishbones', '4');
+  const note = page.getByRole('note').filter({ hasText: 'where their joints meet, a little beside their places' });
+  await expect(note).toHaveCount(0);
+  await page.keyboard.press('Control+2');
+  await expect(note).toBeVisible();
+  await expect(canvas(page)).toHaveAttribute('data-moved', 'meet');
+  await expectAt(page, 'upright', [70, 72, 25]);
+  // Nothing is moved, so there is nothing to put back.
+  await expect(moved(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Measure', exact: true }).click();
+  for (const at of [[70, 72, 50], [0, 0, 60]] as const) {
+    const [x, y] = await page.evaluate((p) => window.__acwScene!.screenPoint([...p]), at);
+    await canvas(page).click({ position: { x: x!, y: y! } });
+  }
+  await expect(page.getByRole('region', { name: 'Measurements' })).toContainText('Measured where the parts stand, not where their joints bring them together.');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+
+  await slider(page, 'roll').press('End');
+  await expect(note).toHaveCount(0);
+  await moved(page).getByRole('button', { name: 'Back in place' }).click();
+  await expect(note).toBeVisible();
+  await page.keyboard.press('Control+1');
+  await expect(note).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a shock gets shorter and longer in the view, as far as its stroke goes', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openProject(page, 'damped', '2');
+  await page.keyboard.press('Control+2');
+  const shock = joints(page).locator('[data-shock="shock_fl"]');
+  await expect(shock).toContainText('80 mm to 110 mm');
+  const length = slider(page, 'shock_fl');
+  await expect(length).toHaveAttribute('aria-valuetext', '100 mm');
+  await expect(moved(page)).toHaveCount(0);
+  const reach = () => page.evaluate(() => window.__acwScene!.boxes().filter(({ key }) => key.startsWith('shock_fl')).flatMap(({ min, max }) => [min[0]!, max[0]!].map(Math.round)));
+  expect(await reach()).toEqual([-30, 70]);
+
+  // The far end goes with the rod, and the housing stays where it is.
+  await length.press('Home');
+  await expect(length).toHaveAttribute('aria-valuetext', '80 mm');
+  await expect.poll(reach).toEqual([-30, 50]);
+  await length.press('End');
+  await expect(length).toHaveAttribute('aria-valuetext', '110 mm');
+  await expect.poll(reach).toEqual([-30, 80]);
+  await moved(page).getByRole('button', { name: 'Back in place' }).click();
+  await expect.poll(reach).toEqual([-30, 70]);
+  await expect(length).toHaveAttribute('aria-valuetext', '100 mm');
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
 });

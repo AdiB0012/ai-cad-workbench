@@ -6,7 +6,7 @@
 //! part's rebuild, so the rebuild gate finds that out, and refuses a change
 //! that takes a joint's place, face or element away ([`crate::geometry`]).
 
-use acw_core::motion::{At, Kind, MovingJoint};
+use acw_core::motion::{At, Kind, MovingJoint, Net};
 use acw_core::{ChangeSet, Error, ProjectState, Why};
 use serde_json::{Map, Value, json};
 
@@ -38,6 +38,10 @@ pub fn set_moving_joint(
         range_deg: None,
         range_mm: None,
         carries: Vec::new(),
+        in_loop_with: Vec::new(),
+        travel_deg: None,
+        travel_mm: None,
+        travel_ends_at: None,
     };
     let Some(kind) = input.kind else {
         if model.joint(name).is_none() {
@@ -73,7 +77,7 @@ pub fn set_moving_joint(
         .apply(&change)
         .map_err(|err| ToolError::invalid("name", err.to_string()))?;
     let moves = input.moves.as_ref().map_or("", |moves| moves.as_str());
-    measure.carries = acw_core::motion::carried(&after, moves);
+    measure.carries = Net::of(&after).carried(moves);
     if let Some(intent) = &input.intent {
         change = change.add_intent(&intent_record(name), record(None, intent.as_str(), ctx));
     }
@@ -233,18 +237,17 @@ pub fn joint_line(joint: &MovingJoint) -> String {
     if let Some(on) = &joint.on {
         line.push_str(&format!(" on {on}"));
     }
-    match &joint.at {
-        None => {}
-        Some(At::Axis(at)) => {
-            let axis = json!(at.axis);
-            line.push_str(&format!(
-                " at its axis {}",
-                axis.as_str().unwrap_or_default()
-            ));
-        }
-        Some(At::Face(at)) => line.push_str(&format!(" at {}", at.face)),
-        Some(At::Skeleton(at)) => line.push_str(&format!(" at {}", at.skeleton)),
-        Some(At::Interface(at)) => line.push_str(&format!(" at interface {}", at.interface)),
+    let spot = |at: &At| match at {
+        At::Axis(at) => format!("its axis {}", json!(at.axis).as_str().unwrap_or_default()),
+        At::Face(at) => at.face.clone(),
+        At::Skeleton(at) => at.skeleton.clone(),
+        At::Interface(at) => format!("interface {}", at.interface),
+    };
+    if let Some(at) = &joint.at {
+        line.push_str(&format!(" at {}", spot(at)));
+    }
+    if let Some(on_at) = &joint.on_at {
+        line.push_str(&format!(" to {}", spot(on_at)));
     }
     match (&joint.lowest, &joint.highest) {
         (Some(lowest), Some(highest)) => line.push_str(&format!(", {lowest} to {highest}")),

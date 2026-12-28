@@ -7,12 +7,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use acw_core::motion::{Asked, Link, moved};
+use acw_core::motion::{Asked, Kind, Link, moved};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, Pose, ProjectState, Transactions};
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
-    Jointed, MemoryLog, Placed, Registry, Request, Sinks, ToolError,
+    Jointed, MemoryLog, Registry, Request, Sinks, ToolError, links, poses,
 };
 use serde_json::{Value, json};
 
@@ -192,40 +192,18 @@ fn joined(kernel: &Kernel) -> CommandPath {
 fn stands(path: &mut CommandPath, asked: &[(&str, f64)]) -> (Vec<Link>, Vec<(String, Pose)>) {
     let places = path.places();
     let joints = path.joints(&places);
-    let state = path.transactions().state();
-    let links: Vec<Link> = joints
-        .into_iter()
-        .map(|(name, at)| {
-            let joint = state.joint(&name).unwrap();
-            let Jointed::At { axle, range } = at else {
-                panic!("{name}: {at:?}")
-            };
-            Link {
-                name,
-                kind: joint.kind,
-                moves: joint.moves.clone(),
-                on: joint.on.clone(),
-                axle,
-                range,
-            }
-        })
-        .collect();
-    let placed = places
-        .into_iter()
-        .map(|(place, placed)| match placed {
-            Placed::At(pose) => (place, pose),
-            other => panic!("{place}: {other:?}"),
-        })
-        .collect();
+    let links = links(path.transactions().state(), &places, &joints);
+    assert!(
+        links
+            .iter()
+            .all(|link| link.kind == Kind::Fixed || link.axles.is_some())
+    );
+    let asked = asked.iter();
     let asked: Vec<Asked> = asked
-        .iter()
-        .map(|(joint, to)| Asked {
-            joint: (*joint).into(),
-            position: vec![*to],
-        })
+        .map(|(joint, to)| Asked::joint(joint, &[*to]))
         .collect();
-    let poses = moved(&links, &placed, &asked).poses;
-    (links, poses.into_iter().collect())
+    let there = moved(&links, &poses(&places), &asked).poses;
+    (links, there.into_iter().collect())
 }
 
 #[test]
@@ -308,12 +286,9 @@ fn a_joint_keeps_to_its_axis_when_the_part_is_edited() {
     };
     done(&mut path, "set_feature", edit(-4.0));
     let (links, _) = stands(&mut path, &[]);
-    let axle = links
-        .iter()
-        .find(|l| l.name == "steer_fl")
-        .unwrap()
-        .axle
-        .unwrap();
+    let steer = links.iter().find(|l| l.name == "steer_fl").unwrap();
+    let (axle, on) = steer.axles.unwrap();
+    assert_eq!(axle, on);
     assert_eq!(axle.point, [196.0, 73.0, 60.0]);
 
     let err = refused(
@@ -521,13 +496,31 @@ fn a_wrong_joint_says_which_field_is_wrong() {
             json!({ "on": "wheel_fl" }),
             "INVALID_INPUT",
             "on",
-            "hangs on chassis itself",
+            "stands still",
         ),
         (
-            json!({ "moves": "wheel_fl" }),
+            json!({ "on_at": { "axis": "Z" } }),
             "INVALID_INPUT",
-            "moves",
-            "spin_fl",
+            "on",
+            "hangs on",
+        ),
+        (
+            json!({ "on": "wheel_fl", "on_at": {} }),
+            "INVALID_INPUT",
+            "on_at",
+            "one of",
+        ),
+        (
+            json!({ "on_at": { "skeleton": "knuckle" } }),
+            "INVALID_INPUT",
+            "on_at.skeleton",
+            "about an axis",
+        ),
+        (
+            json!({ "kind": "fixed", "at": null, "on_at": { "skeleton": "knuckle" } }),
+            "INVALID_INPUT",
+            "on_at",
+            "no on_at",
         ),
         (
             json!({ "at": { "skeleton": "rear_axle" } }),
@@ -593,8 +586,9 @@ fn a_wrong_joint_says_which_field_is_wrong() {
     assert!(err.message.contains("no moving joint"), "{}", err.message);
 }
 
-/// The joint that would close a ring is the one refused, whatever its name,
-/// and not one that was there before.
+/// Two parts that hold only each other hang in the air. The joint that would
+/// do that is the one refused, whatever its name, and not one that was there
+/// before.
 #[test]
 fn the_joint_that_closes_a_ring_is_at_fault() {
     let mut path = open(&corner(), &Kernel::default());
@@ -604,7 +598,7 @@ fn the_joint_that_closes_a_ring_is_at_fault() {
                              "on": "wheel_fl" });
         let err = refused(&mut path, "set_moving_joint", closes);
         assert_eq!(err.field.as_deref(), Some("on"), "{err:?}");
-        let says = "wheel_fl hangs on upright_fl itself";
+        let says = "nothing holds upright_fl and wheel_fl";
         assert!(err.message.contains(name), "{}", err.message);
         assert!(err.message.contains(says), "{}", err.message);
     }
@@ -681,7 +675,7 @@ fn a_joint_waits_for_the_rebuild_of_its_part() {
     path.shown(&["upright"]);
     assert!(matches!(
         path.joints(&places)[1].1,
-        Jointed::At { axle: Some(axle), .. } if axle.point == [205.0, 70.0, 60.0]
+        Jointed::At { axles: Some((axle, _)), .. } if axle.point == [205.0, 70.0, 60.0]
     ));
     // A change that has nothing to do with a joint asks for no rebuild.
     kernel.rebuilds.lock().unwrap().clear();

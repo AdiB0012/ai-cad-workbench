@@ -12487,11 +12487,8 @@ mod tests {
         let intent = lift.intent.as_ref().unwrap();
         assert_eq!(intent.text, "The plate comes up for the battery");
 
-        let asked = |far: f64| acw_core::motion::Asked {
-            joint: "lift".into(),
-            position: vec![far],
-        };
-        let up = crate::assembly::positions(&slices.places, &slices.joints, &[asked(40.0)]);
+        let far = [acw_core::motion::Asked::joint("lift", &[40.0])];
+        let up = crate::assembly::positions(&slices.places, &slices.joints, &far);
         assert_eq!(up.positions["lift"], [25.0]);
         assert_eq!(up.poses["plate"].move_mm, [12.0, 0.0, 75.0]);
         assert!(wb.publish().is_none(), "a look changes nothing");
@@ -12598,8 +12595,12 @@ mod tests {
             kind: acw_core::motion::Kind::Revolute,
             moves: moves.into(),
             on: None,
+            carries: Vec::new(),
+            in_loop_with: Vec::new(),
             input: Map::new(),
             axle: None,
+            own_axle: None,
+            pieces: (moves.into(), None),
             range: None,
             waits: false,
             error: Some(error),

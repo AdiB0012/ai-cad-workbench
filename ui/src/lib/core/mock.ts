@@ -107,7 +107,7 @@ import {
   NO_LAYOUT,
   type MockLayout,
 } from './mock-assembly';
-import { mockJointChanges, mockJointPositions, mockJoints, mockSetMovingJoint } from './mock-moving';
+import { mockJointChanges, mockJointPositions, mockJoints, mockLiftTravel, mockSetMovingJoint } from './mock-moving';
 import { mockInterfaceChanges, mockInterfaces, mockSetInterface, mockTakeSide, seatedParts } from './mock-interfaces';
 import { mockCollisions } from './mock-collisions';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
@@ -2181,6 +2181,89 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A front corner on two arms of one length (F-111): they close a loop, so
+  // the wheel is lifted and stays upright. The upper arm says by itself where
+  // its end is: with another length it does not meet the upright.
+  const arm = plain('arm', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 20, width_mm: 50 } }, 4, 'Holds the upright');
+  const wishbones: MockProject = {
+    name: 'wishbones',
+    made_for,
+    asSketched: true,
+    parts: [
+      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 200, width_mm: 40 } }, 60, 'Carries the suspension'),
+      arm,
+      plain('upright', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 20, width_mm: 8 } }, 50, 'Holds the wheel'),
+      plain('wheel', { id: 'c', circle: { centre_mm: [0, 0], d_mm: 60 } }, 24, 'The left front wheel'),
+    ],
+    parameters: [
+      { name: 'upper_arm', expression: '50 mm', value: '50.00 mm', error: null, used_by: NO_USERS },
+      { name: 'droop', expression: '20 deg', value: '20.00 deg', error: null, used_by: NO_USERS },
+    ],
+    layout: {
+      skeleton: {
+        floor: { input: { plane: { plane: 'XY' } }, intent: why('The underside of the car') },
+        front_axle: { input: { axis: { axis: 'Y', through_mm: [70, 0, 25] } }, intent: why('The front wheel turns about it') },
+        lower_hinge: { input: { axis: { axis: 'X', through_mm: [70, 20, 10] } }, intent: null },
+        lower_ball: { input: { point_mm: [70, 70, 10] }, intent: null },
+        upper_hinge: { input: { axis: { axis: 'X', through_mm: [70, 20, 40] } }, intent: null },
+        upper_ball: { input: { point_mm: [70, 70, 40] }, intent: null },
+        upper_end: { input: { point_mm: [70, { expr: '20 mm + upper_arm' }, 40] }, intent: why('The end of the upper arm') },
+      },
+      places: {
+        chassis: { part: 'chassis', input: { on: { skeleton: 'floor' } }, intent: null },
+        lower_arm: { part: 'arm', input: { on: { skeleton: 'floor' }, offset_mm: [70, 45, 8] }, intent: null },
+        upper_arm: { part: 'arm', input: { on: { skeleton: 'floor' }, offset_mm: [70, 45, 38] }, intent: null },
+        upright: { part: 'upright', input: { on: { skeleton: 'floor' }, offset_mm: [70, 74, 0] }, intent: null },
+        wheel: { part: 'wheel', input: { anchor: { axis: 'Z' }, on: { skeleton: 'front_axle' }, offset_mm: [0, 80, 0] }, intent: null },
+      },
+      joints: {
+        lower_in: { input: { kind: 'revolute', moves: 'lower_arm', on: 'chassis', at: { skeleton: 'lower_hinge' }, range_deg: [{ expr: '-droop' }, 40] }, intent: null },
+        lower_out: { input: { kind: 'ball', moves: 'upright', on: 'lower_arm', at: { skeleton: 'lower_ball' }, tilt_deg: 45 }, intent: null },
+        roll: { input: { kind: 'revolute', moves: 'wheel', on: 'upright', at: { skeleton: 'front_axle' } }, intent: null },
+        upper_in: { input: { kind: 'revolute', moves: 'upper_arm', on: 'chassis', at: { skeleton: 'upper_hinge' }, range_deg: [-30, 30] }, intent: null },
+        upper_out: {
+          input: { kind: 'ball', moves: 'upright', on: 'upper_arm', at: { skeleton: 'upper_ball' }, on_at: { skeleton: 'upper_end' }, tilt_deg: 45 },
+          intent: why('Holds the top of the upright'),
+        },
+      },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
+  // A bought shock on a chassis (F-111): its rod goes 20 mm in and 10 mm out.
+  // It is a box here, so its far end stands for the rod and its long sides for the spring.
+  const damped: MockProject = {
+    name: 'damped',
+    made_for,
+    asSketched: true,
+    parts: [
+      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 200, width_mm: 60 } }, 6, 'Carries the suspension'),
+      plain('damper', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 100, width_mm: 16 } }, 16, 'The front shock'),
+    ],
+    parameters: [],
+    layout: {
+      skeleton: { floor: { input: { plane: { plane: 'XY' } }, intent: why('The underside of the car') } },
+      places: {
+        chassis: { part: 'chassis', input: { on: { skeleton: 'floor' } }, intent: null },
+        shock_fl: {
+          part: 'damper',
+          input: { on: { skeleton: 'floor' }, offset_mm: [20, 0, 10] },
+          intent: null,
+          shock: {
+            rod: 'shock_fl/damper',
+            length_mm: 100,
+            shortest_mm: 80,
+            longest_mm: 110,
+            rod_faces: ['.side[right]'],
+            spring_faces: ['.start', '.end', '.side[front]', '.side[back]'],
+          },
+        },
+      },
+      joints: { shock_in: { input: { kind: 'fixed', moves: 'shock_fl', on: 'chassis' }, intent: why('The shock is bolted to the chassis') } },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   // A plate and a mount that share four screw holes (F-118): each has a side of the interface.
   const holes = [[-15, 10], [15, 10], [15, -10], [-15, -10]].map((at_mm, i) => ({ id: 'abcd'[i]!, at_mm }));
   const takes = (side: 'base' | 'attached', face: string, kind: string, why: string): FeatureView =>
@@ -2465,6 +2548,8 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/cloned': { ...tracedCar(gearbox), name: 'cloned', lacks: [MOCK_FILES.motor.file, MOCK_FILES.sideView.file] },
     '/projects/buggy': buggy,
     '/projects/steered': steered,
+    '/projects/wishbones': wishbones,
+    '/projects/damped': damped,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/box': screwedLid,
@@ -4134,6 +4219,7 @@ export function createMockCore(
     },
     project_snapshot: () => Promise.resolve({ revision, slices: structuredClone(shown) } satisfies Snapshot),
     joint_positions: ({ asked }) => Promise.resolve(mockJointPositions(shown.places, shown.joints, asked)),
+    lift_travel: ({ place }) => Promise.resolve(mockLiftTravel(shown.joints, place)),
     project_pick_folder: () => {
       const answer = picked;
       picked = null;

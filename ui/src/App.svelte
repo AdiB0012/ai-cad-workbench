@@ -43,7 +43,7 @@
   import { Actions } from './lib/actions';
   import { landing } from './lib/analyze';
   import { registerAnalyzeActions, registerAnalyzeRows } from './lib/analyze-actions';
-  import { core, type AppInfo } from './lib/core';
+  import { core, type AppInfo, type Asked } from './lib/core';
   import { TREE_SECTIONS, type PanelId, type PanelView } from './lib/core/types';
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
@@ -233,7 +233,8 @@
   // it lasts, the parts follow every change of the model (F-111).
   $effect.pre(() => {
     const away = view.mode !== 'assemble' || coreState.pendingChange !== null;
-    const left = away ? [] : view.moved.filter(({ joint }) => coreState.joints.some((one) => one.joint === joint));
+    const there = (one: Asked) => ('joint' in one ? coreState.joints.some(({ joint }) => joint === one.joint) || coreState.places.some(({ shock }) => shock?.rod === one.joint) : coreState.places.some(({ place }) => place === one.place));
+    const left = away ? [] : view.moved.filter(there);
     if (left.length !== view.moved.length) view.moved = left;
   });
   $effect(() => {

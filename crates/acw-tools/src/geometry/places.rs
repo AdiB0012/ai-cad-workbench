@@ -10,7 +10,7 @@
 //!   broken before does not block the change, so it can be mended step by
 //!   step.
 //! - **So is one that leaves a moving joint** without a place, its element or
-//!   its face, or closes the joints to a loop.
+//!   its face, or with nothing that holds its parts.
 //! - **The places a change moves are listed** (F-119), apart from the parts
 //!   it rebuilds. No rebuild is made for a move, and no part gets a new
 //!   version for it: a placement is in no `rebuild_part` request (AD-14).
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use acw_core::assembly::{Mount, Pose};
-use acw_core::motion::{Axle, MovingJoint, Range, Seat};
+use acw_core::motion::{Axle, MovingJoint, Net, Range, Seat, Side};
 use acw_core::{Evaluation, Placement, ProjectState};
 use serde_json::{Map, Value, json};
 
@@ -43,16 +43,20 @@ pub enum Placed {
     Nowhere(ToolError),
 }
 
+/// The two sides of a moving joint.
+const SIDES: [Side; 2] = [Side::Moves, Side::On];
+
 /// What a moving joint comes to, as far as the kept rebuilds say.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Jointed {
-    /// A fixed joint has neither an axis nor a range.
+    /// Where it is on the part it moves and on the one it hangs on. A fixed
+    /// joint has neither that nor a range.
     At {
-        axle: Option<Axle>,
+        axles: Option<(Axle, Axle)>,
         range: Option<Range>,
     },
-    /// It is at a face, or its part is held by one, and the part's rebuild is
-    /// not kept yet.
+    /// It is at a face, or one of its parts is held by one, and that part's
+    /// rebuild is not kept yet.
     Waits,
     /// What it moves, hangs on or is at is not there: it moves nothing
     /// (F-106).
@@ -147,13 +151,17 @@ impl Gate {
         let (mut old, mut new) = (Layout::of(before), Layout::of(after));
         for (name, joint) in after.joints() {
             let as_before = before.joint(name) == Some(joint);
-            let part = |state: &ProjectState| Some(state.placement(&joint.moves)?.part.clone());
-            let same_face = as_before
-                && joint.face_in(before) == joint.face_in(after)
-                && part(before) == part(after)
-                && part(after).is_none_or(|part| old.shape_of(&part) == new.shape_of(&part));
-            // The part's rebuild is asked for only when its face can be gone.
-            let holds = if same_face {
+            let mut same_face = |side| {
+                let part = |state: &ProjectState| {
+                    let (place, _) = joint.face(side)?;
+                    Some(state.placement(place)?.part.clone())
+                };
+                joint.face_in(before, side) == joint.face_in(after, side)
+                    && part(before) == part(after)
+                    && part(after).is_none_or(|part| old.shape_of(&part) == new.shape_of(&part))
+            };
+            // A part's rebuild is asked for only when its face can be gone.
+            let holds = if as_before && SIDES.into_iter().all(&mut same_face) {
                 let values = Arc::clone(&new.values);
                 joint
                     .resolve(name, after, &values)
@@ -176,9 +184,9 @@ impl Gate {
         Ok(())
     }
 
-    /// The range of a joint, and where it is, with the rebuild of the part it
-    /// moves when it is at a face.
-    fn seat_of(
+    /// The range of a joint, and where it is, with the rebuild of each part
+    /// at whose face it is.
+    pub(super) fn seat_of(
         &mut self,
         layout: &Layout<'_>,
         name: &str,
@@ -186,13 +194,18 @@ impl Gate {
     ) -> Result<(Option<Range>, Option<Seat>), ToolError> {
         let (state, values) = (layout.state, &layout.values);
         let range = joint.resolve(name, state, values).map_err(from_core)?;
-        let part = state.placement(&joint.moves).map(|at| at.part.as_str());
-        let rebuilt = match (joint.face(), part) {
-            (Some(_), Some(part)) => self.rebuilt_part(layout, part)?,
-            _ => None,
-        };
+        let mut rebuilt = [None, None];
+        for (side, rebuilt) in SIDES.into_iter().zip(&mut rebuilt) {
+            let at = joint
+                .face(side)
+                .and_then(|(place, _)| state.placement(place));
+            if let Some(at) = at {
+                *rebuilt = self.rebuilt_part(layout, &at.part)?;
+            }
+        }
+        let rebuilt = rebuilt.each_ref().map(Option::as_deref);
         let seat = joint
-            .seat(name, state, values, rebuilt.as_deref())
+            .seat(name, state, values, rebuilt)
             .map_err(from_core)?;
         Ok((range, seat))
     }
@@ -208,23 +221,37 @@ impl Gate {
         let mut layout = Layout::of(state);
         let mut joints = Vec::new();
         for (name, joint) in state.joints() {
-            let key = joint
-                .face()
-                .and_then(|_| layout.shape_of(&state.placement(&joint.moves)?.part));
-            let stands = placed.iter().find(|(place, _)| *place == joint.moves);
-            let waits = key.is_some_and(|key| !self.kept.contains_key(&key))
-                || matches!(stands, Some((_, Placed::Waits)));
+            let stands = |place: &str| {
+                let found = placed.iter().find(|(other, _)| other == place);
+                found.map(|(_, placed)| placed)
+            };
+            let on = joint.on.as_deref();
+            let ends = [stands(&joint.moves), on.and_then(stands)];
+            let mut waits = ends.contains(&Some(&Placed::Waits));
+            for side in SIDES {
+                let at = joint.face(side).and_then(|(at, _)| state.placement(at));
+                let key = at.and_then(|at| layout.shape_of(&at.part));
+                waits |= key.is_some_and(|key| !self.kept.contains_key(&key));
+            }
             let at = if waits {
                 Jointed::Waits
             } else {
-                match (self.seat_of(&layout, name, joint), stands) {
-                    (Ok((range, seat)), Some((_, Placed::At(pose)))) => Jointed::At {
-                        axle: seat.map(|seat| seat.axle(pose)),
-                        range,
-                    },
-                    (Err(err), _) => Jointed::Nowhere(err),
-                    (Ok(_), Some((_, Placed::Nowhere(err)))) => Jointed::Nowhere(err.clone()),
-                    (Ok(_), _) => Jointed::Waits,
+                let nowhere = ends.iter().find_map(|placed| match placed {
+                    Some(Placed::Nowhere(err)) => Some(err.clone()),
+                    _ => None,
+                });
+                match (self.seat_of(&layout, name, joint), nowhere) {
+                    (Err(err), _) | (Ok(_), Some(err)) => Jointed::Nowhere(err),
+                    (Ok((range, seat)), None) => {
+                        let [moves, on] = ends.map(|placed| match placed {
+                            Some(Placed::At(pose)) => *pose,
+                            _ => Pose::AS_MODELED,
+                        });
+                        Jointed::At {
+                            axles: seat.map(|seat| seat.axles(&moves, &on)),
+                            range,
+                        }
+                    }
                 }
             };
             joints.push((name.to_string(), at));
@@ -243,17 +270,16 @@ impl Gate {
         let joint = state
             .joint(name)
             .ok_or_else(|| format!("there is no moving joint {name:?}"))?;
-        let said = |err: ToolError| err.message.clone();
-        let (_, seat) = self.seat_of(&layout, name, joint).map_err(said)?;
+        let net = Net::of(state);
+        let link = self
+            .link_of(&layout, &net, name, joint)
+            .map_err(|err| err.message.clone())?;
         let mut measure = Map::new();
-        if let (Some(seat), Some(placement)) = (seat, state.placement(&joint.moves)) {
-            let pose = self
-                .pose_of(&layout, &joint.moves, placement)
-                .map_err(said)?;
-            let axle = seat.axle(&pose);
-            measure.insert("point_mm".into(), json!(axle.point));
-            measure.insert("direction_unit".into(), json!(axle.direction));
+        if let Some((_, on)) = link.axles {
+            measure.insert("point_mm".into(), json!(on.point));
+            measure.insert("direction_unit".into(), json!(on.direction));
         }
+        measure.extend(self.measure_travel(&layout, &net, link)?);
         Ok(measure)
     }
 
@@ -350,7 +376,7 @@ impl Gate {
         Ok(mount.pose(&anchor))
     }
 
-    fn rebuilt_part(
+    pub(super) fn rebuilt_part(
         &mut self,
         layout: &Layout<'_>,
         part: &str,

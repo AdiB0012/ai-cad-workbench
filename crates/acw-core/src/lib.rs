@@ -33,6 +33,7 @@
 //! - [`assembly`]: placed parts, and where each one stands (F-111).
 //! - [`motion`]: the joints that move, and where the parts stand once they
 //!   are moved (F-111).
+//! - [`linkage`]: joints that close a loop, solved together (F-111).
 //! - [`interface`]: what two parts share where they meet (F-118).
 //! - [`layout`]: the slots and the rules of the layout a project started
 //!   from (F-413).
@@ -76,6 +77,7 @@ pub mod graph;
 pub mod interface;
 pub mod layout;
 pub mod lifecycle;
+pub mod linkage;
 mod memo;
 pub mod motion;
 pub mod names;

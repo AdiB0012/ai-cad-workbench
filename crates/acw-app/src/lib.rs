@@ -186,6 +186,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::ui_ready,
             commands::project_snapshot,
             commands::joint_positions,
+            commands::lift_travel,
             commands::project_pick_folder,
             commands::project_create,
             commands::layouts_offered,

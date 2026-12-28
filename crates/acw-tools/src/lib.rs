@@ -77,7 +77,7 @@ pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;
 pub use envelope::{Envelope, FeatureAt, Moved, Outcome, Warning};
 pub use error::{ErrorCode, ToolError};
-pub use geometry::{Gate, Geometry, Jointed, NoWorker, Placed, Shown, Unchecked};
+pub use geometry::{Gate, Geometry, Jointed, NoWorker, Placed, Shown, Unchecked, links, poses};
 pub use log::{ActionLog, Event, FileActionLog, MemoryLog};
 pub use policy::{Actor, Context, Phase};
 pub use print_fixes::{FindingSearch, fixable};

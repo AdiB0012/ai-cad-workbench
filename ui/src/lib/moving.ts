@@ -4,7 +4,7 @@
 // `set_moving_joint`. The core works out where a joint is and where the parts
 // stand once it is moved (AD-04).
 import { INTERFACE, onName, quantity, shown, standsOn } from './assembly';
-import type { ElementView, InputValue, InterfaceView, MotionKind, JointView, PlaceView } from './core';
+import type { ElementView, InputValue, InterfaceView, LiftTravel, MotionKind, OpenLoop, JointView, PlaceView, Stopped, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t } from './i18n/index.svelte';
 import { placeName } from './names.svelte';
@@ -23,18 +23,6 @@ export function jointWords({ kind, on }: Pick<JointView, 'kind' | 'on'>, places:
 /** What the part at `place` is called. */
 export function calledAt(place: string, places: PlaceView[]): string {
   return placeName(place, places.find((p) => p.place === place)?.part ?? place);
-}
-
-/** The places that go along when the one at `place` moves, by name. */
-export function carriedBy(place: string, joints: JointView[]): string[] {
-  const found = new Set([place]);
-  // Each round finds at least one more, or is the last.
-  for (let known = 0; known !== found.size; ) {
-    known = found.size;
-    for (const { on, moves } of joints) if (on !== null && found.has(on)) found.add(moves);
-  }
-  found.delete(place);
-  return [...found].sort();
 }
 
 // ---- The sliders ----
@@ -73,8 +61,31 @@ export function stopsOf(lowest: number, highest: number, unit: Knob['unit']): nu
   return [...stops, highest];
 }
 
+/** What a slider moves: a joint, or the rod of a shock. */
+export type Movable = Pick<JointView, 'joint' | 'kind' | 'range' | 'axle'> & {
+  /** Its position while every part stands in its place, where that is not 0. */
+  rest?: number;
+};
+
+/** The shocks that a joint holds, each with its place, as what slides in them: the position is the length from eye to eye. */
+export function shocksOf(places: PlaceView[], joints: JointView[]): { place: string; slides: Movable }[] {
+  const held = places.filter(({ place }) => joints.some(({ moves, on }) => moves === place || on === place));
+  return held.flatMap(({ place, shock, pose }) => {
+    if (!shock) return [];
+    const range = { lowest: shock.shortest_mm, highest: shock.longest_mm, free: false };
+    const axle = pose && { point: pose.move_mm, direction: [pose.rotation[0][0], pose.rotation[1][0], pose.rotation[2][0]] as Vec3 };
+    return [{ place, slides: { joint: shock.rod, kind: 'slider' as const, range, axle, rest: shock.length_mm } }];
+  });
+}
+
+/** What the window calls the joint `name`: a shock's own has its place's name. */
+export function jointName(name: string, places: PlaceView[]): string {
+  const shock = places.find((one) => one.shock?.rod === name);
+  return shock ? calledAt(shock.place, places) : name;
+}
+
 /** The sliders of `joint`: none while the core cannot say how far it goes, and none for one that does not move. */
-export function knobsOf({ kind, range, axle }: JointView): Knob[] {
+export function knobsOf({ kind, range, axle }: Movable): Knob[] {
   if (!range || !axle || kind === 'fixed') return [];
   const unit = kind === 'slider' ? 'mm' : '°';
   const own = stopsOf(range.lowest, range.highest, unit);
@@ -93,8 +104,8 @@ export function stopAt({ stops }: Knob, position: number): number {
 }
 
 /** Where `joint` is in the view: the core's answer, else in its place. */
-export function positionOf(core: CoreState, { joint, kind }: JointView): number[] {
-  return core.jointsMoved.positions[joint] ?? (kind === 'ball' ? [0, 0, 0] : [0]);
+export function positionOf(core: CoreState, { joint, kind, rest }: Movable): number[] {
+  return core.jointsMoved.positions[joint] ?? (kind === 'ball' ? [0, 0, 0] : [rest ?? 0]);
 }
 
 /** A position as the panel writes it, such as "-12.5°". */
@@ -105,7 +116,7 @@ export function positionText(position: number, unit: Knob['unit']): string {
 }
 
 /** How far a joint goes, such as "-30° to 30°"; `null` for one that is fixed or that the core cannot work out. */
-export function rangeWords({ kind, range }: JointView): string | null {
+export function rangeWords({ kind, range }: Movable): string | null {
   if (!range || kind === 'fixed') return null;
   if (range.free) return t('moving.free');
   const unit = kind === 'slider' ? 'mm' : '°';
@@ -113,8 +124,55 @@ export function rangeWords({ kind, range }: JointView): string | null {
   return t('moving.range', { lowest: positionText(range.lowest, unit), highest: positionText(range.highest, unit) });
 }
 
-/** Whether the view shows a part elsewhere than in its place, since a joint is moved. */
-export const isMoved = (core: CoreState): boolean => Object.keys(core.jointsMoved.poses).length > 0;
+// ---- Joints that close a loop ----
+
+/** What the words about a loop speak of. */
+type Joined = Pick<CoreState, 'joints' | 'places'>;
+
+/** What ends the travel, such as "upper_in is at its end, 50°". */
+export function stopWords(stopped: Stopped, { joints, places }: Joined): string {
+  if (stopped === 'reach') return t('moving.stop.reach');
+  const { joint: name, highest } = stopped.joint;
+  const shock = places.find((one) => one.shock?.rod === name)?.shock;
+  if (shock) {
+    const at = positionText(highest ? shock.longest_mm : shock.shortest_mm, 'mm');
+    return t(highest ? 'moving.stop.longest' : 'moving.stop.shortest', { shock: jointName(name, places), at });
+  }
+  const joint = joints.find((one) => one.joint === name);
+  if (!joint?.range) return t('moving.stop.joint', { joint: name });
+  const at = positionText(highest ? joint.range.highest : joint.range.lowest, joint.kind === 'slider' ? 'mm' : '°');
+  return t('moving.stop.jointAt', { joint: name, at });
+}
+
+/** How far a lifted part goes to one end, and what ends it there, such as "Up to 24.5 mm, where upper_in is at 50°". */
+export function travelWords({ lowest, highest, ends }: LiftTravel, joined: Joined): string[] {
+  const words = (key: 'moving.liftUp' | 'moving.liftDown', far: number, end: Stopped | null) => {
+    const to = positionText(far, 'mm');
+    return end ? t(`${key}Where`, { to, why: stopWords(end, joined) }) : t(key, { to });
+  };
+  return [words('moving.liftUp', highest, ends[1]), words('moving.liftDown', lowest, ends[0])];
+}
+
+/** The core counts two parts as meeting that are no further apart than this, in mm or degrees. */
+const MEETS = 0.01;
+
+/** What is wrong with a loop whose parts do not meet. */
+export function openWords({ joint, gap_mm, gap_deg, places: names }: OpenLoop, places: PlaceView[]): string {
+  const said = { parts: names.map((place) => calledAt(place, places)).join(', '), joint: jointName(joint, places) };
+  return gap_mm > MEETS ? t('moving.openBy', { ...said, gap: positionText(gap_mm, 'mm') }) : t('moving.openLeans', { ...said, gap: positionText(gap_deg, '°') });
+}
+
+/** The place the user most likely wants to lift: a wheel, which turns all the way round, else one that nothing hangs on. */
+export function firstLifted(lifted: string[], joints: JointView[]): string | null {
+  const wheel = lifted.find((place) => joints.some(({ moves, range, in_loop_with: loop }) => moves === place && range?.free === true && loop.length === 0));
+  return wheel ?? lifted.find((place) => !joints.some(({ on }) => on === place)) ?? lifted[0] ?? null;
+}
+
+/** Why the view shows a part elsewhere than in its place, if it does: the user `moved` a joint, or the joints of a loop bring parts together that do not `meet` in their places. */
+export function elsewhere({ jointsMoved }: Pick<CoreState, 'jointsMoved'>, { moved }: Pick<View, 'moved'>): 'moved' | 'meet' | null {
+  if (Object.keys(jointsMoved.poses).length === 0) return null;
+  return moved.length > 0 ? 'moved' : 'meet';
+}
 
 /**
  * The joint whose axis the view marks: the one a form is open for, else the
@@ -123,13 +181,17 @@ export const isMoved = (core: CoreState): boolean => Object.keys(core.jointsMove
  */
 export function markedJoint(core: CoreState, view: View): JointView | null {
   const form = view.layoutForm;
-  const name = form?.kind === 'joint' ? form.name : (view.moved.at(-1)?.joint ?? null);
+  const last = view.moved.at(-1);
+  const name = form?.kind === 'joint' ? form.name : last && 'joint' in last ? last.joint : null;
   const joint = core.joints.find((one) => one.joint === name);
   if (!joint || (joint.on !== null && core.jointsMoved.poses[joint.on] !== undefined)) return null;
   return joint;
 }
 
 // ---- The form ----
+
+/** Where one side of a joint is, as the tool takes it. */
+type Spot = { axis?: string; face?: string; skeleton?: string; interface?: string };
 
 /** What `atOf` puts before a name of each kind. */
 const AXIS = 'axis.';
@@ -138,17 +200,16 @@ const SKELETON = 'skeleton.';
 export const FACE = 'face';
 
 /** Where a joint is, as one text: `axis.Z`, `face`, `skeleton.<name>` or `interface.<name>`. */
-function atOf(input: Input): string | null {
-  const at = input.at as { axis?: string; face?: string; skeleton?: string; interface?: string } | undefined;
+function atOf(at: Spot | undefined): string | null {
   if (at?.axis !== undefined) return AXIS + at.axis;
   if (at?.face !== undefined) return FACE;
   if (at?.skeleton !== undefined) return SKELETON + at.skeleton;
   return at?.interface === undefined ? null : INTERFACE + at.interface;
 }
 
-/** What a joint of `kind` can be at, beside the axes and the faces of the part it moves. */
-export function anchorsFor(kind: MotionKind, skeleton: ElementView[], interfaces: InterfaceView[]): { skeleton: string[]; interfaces: string[] } {
-  const kinds: Record<MotionKind, ElementView['kind'][]> = { revolute: ['axis'], slider: ['axis', 'plane'], ball: ['point'], fixed: [] };
+/** What a joint of `kind` can be at, beside the axes and the faces of its part. On the `other` part a line is enough for a ball, as the bolt it sits on. */
+export function anchorsFor(kind: MotionKind, skeleton: ElementView[], interfaces: InterfaceView[], other = false): { skeleton: string[]; interfaces: string[] } {
+  const kinds: Record<MotionKind, ElementView['kind'][]> = { revolute: ['axis'], slider: ['axis', 'plane'], ball: other ? ['point', 'axis'] : ['point'], fixed: [] };
   return {
     skeleton: skeleton.filter((element) => kinds[kind].includes(element.kind)).map(({ name }) => SKELETON + name),
     interfaces: kind === 'fixed' ? [] : interfaces.map(({ name }) => INTERFACE + name),
@@ -176,6 +237,9 @@ export interface JointFields {
   /** As `anchorOf` says it. */
   at: string;
   face: string;
+  /** The same spot on the part it hangs on, or empty when only `at` says it. */
+  onAt: string;
+  onFace: string;
   /** It turns all the way round. */
   free: boolean;
   /** The two ends of a turn, those of a slide, and how far a ball tilts. */
@@ -209,8 +273,10 @@ export function jointFields(joint: JointView | null, moves: string, at: string, 
     moves: joint?.moves ?? moves,
     on: joint?.on ?? '',
     kind: joint?.kind ?? 'revolute',
-    at: atOf(input) ?? at,
-    face: String((input.at as { face?: string } | undefined)?.face ?? ''),
+    at: atOf(input.at as Spot | undefined) ?? at,
+    face: (input.at as Spot | undefined)?.face ?? '',
+    onAt: atOf(input.on_at as Spot | undefined) ?? '',
+    onFace: (input.on_at as Spot | undefined)?.face ?? '',
     // A new one turns like a wheel until the user says how far.
     free: input.range_deg === undefined,
     turn: ends(input.range_deg, ['-30', '30']),
@@ -221,11 +287,11 @@ export function jointFields(joint: JointView | null, moves: string, at: string, 
 }
 
 /** The `set_moving_joint` input for the form, or `null` while a field it needs is empty. */
-export function jointCall({ name, moves, on, kind, at, face, free, turn, slide, tilt, intent }: JointFields): Input | null {
+export function jointCall({ name, moves, on, kind, at, face, onAt, onFace, free, turn, slide, tilt, intent }: JointFields): Input | null {
   const some = (values: string[]) => values.every((v) => v.trim() !== '');
   if (!some([name, moves])) return null;
   const fixed = kind === 'fixed';
-  if (!fixed && at === FACE && face === '') return null;
+  if (!fixed && ((at === FACE && face === '') || (onAt === FACE && onFace === ''))) return null;
   const range: Input | null =
     fixed || (kind === 'revolute' && free)
       ? {}
@@ -235,13 +301,14 @@ export function jointCall({ name, moves, on, kind, at, face, free, turn, slide, 
           ? some(slide) ? { range_mm: slide.map(quantity) } : null
           : some([tilt]) ? { tilt_deg: quantity(tilt) } : null;
   if (!range) return null;
-  const where = at === FACE ? { face } : { [at.slice(0, at.indexOf('.'))]: anchorName(at) };
+  const spot = (where: string, named: string) => (where === FACE ? { face: named } : { [where.slice(0, where.indexOf('.'))]: anchorName(where) });
   return {
     name: name.trim(),
     kind,
     moves,
     ...(on === '' ? {} : { on }),
-    ...(fixed ? {} : { at: where }),
+    ...(fixed ? {} : { at: spot(at, face) }),
+    ...(fixed || onAt === '' ? {} : { on_at: spot(onAt, onFace) }),
     ...range,
     ...(intent.trim() === '' ? {} : { intent: intent.trim() }),
   };

@@ -13,7 +13,7 @@
   import { interfaceWord } from '../lib/interfaces';
   import { t } from '../lib/i18n/index.svelte';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { jointWords } from '../lib/moving';
+  import { calledAt, jointWords, rangeWords, shocksOf } from '../lib/moving';
   import { partName, placeName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -22,6 +22,7 @@
   import InterfaceForm from './InterfaceForm.svelte';
   import JointSliders from './JointSliders.svelte';
   import LayoutParameterForm from './LayoutParameterForm.svelte';
+  import LoopLift from './LoopLift.svelte';
   import MovingJointForm from './MovingJointForm.svelte';
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
@@ -31,6 +32,7 @@
   const menu = getContext<EditMenu>('menu');
 
   const form = $derived(view.layoutForm);
+  const shocks = $derived(shocksOf(core.places, core.joints));
   const parameters = $derived(layoutParameters(core));
   const nowhere = $derived(unplaced(core.parts, core.places));
   /** The section each form opens in. */
@@ -138,6 +140,7 @@
       <div class="rows">
         {#if form?.kind === 'joint' && form.name === null}<MovingJointForm joint={null} />{/if}
         {#if core.joints.length === 0}<p class="empty">{t('moving.none')}</p>{/if}
+        <LoopLift />
         <ul>
           {#each core.joints as joint (joint.joint)}
             <li data-joint={joint.joint}>
@@ -150,6 +153,15 @@
               {#if form?.kind === 'joint' && form.name === joint.joint}
                 {#key JSON.stringify(joint.input)}<MovingJointForm {joint} />{/key}
               {/if}
+            </li>
+          {/each}
+          {#each shocks as { place, slides } (place)}
+            <li data-shock={place}>
+              <div class="line" title={t('moving.shockHint')}>
+                <span class="name">{calledAt(place, core.places)}</span>
+                <span class="value">{rangeWords(slides)}</span>
+              </div>
+              <JointSliders joint={slides} called={calledAt(place, core.places)} />
             </li>
           {/each}
         </ul>
@@ -242,6 +254,13 @@
   }
   :is(li, .line) > :global(.tb[aria-pressed='true']) {
     background: var(--accent-soft);
+  }
+  [data-shock] .line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 28px;
   }
   .name {
     min-width: 0;
