@@ -378,7 +378,7 @@ mod tests {
             (
                 "[[slots]]",
                 "[interfaces.foot]\non = { skeleton = \"nowhere\" }\n\
-                 outline = { d = \"plate_l\" }\n[[slots]]",
+                 outline = { circle = { d = \"plate_l\" } }\n[[slots]]",
                 "has no \"nowhere\"",
             ),
         ] {
