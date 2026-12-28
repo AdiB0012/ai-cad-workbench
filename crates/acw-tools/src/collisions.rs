@@ -16,17 +16,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_checks::spaces::Remedy;
+use acw_core::assembly::{On, OnSkeleton, Placement};
+use acw_core::skeleton::Element;
 use acw_core::{ChangeSet, ProjectState};
 
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::{Collision, Collisions, Gate, Meets, NotCompared, Placed, Side};
+use crate::spaces::NoRoom;
 use crate::tools::check_collisions::{
     CheckCollisionsInput, CollisionFinding, CollisionKind, CollisionSide, CollisionsMeasure,
-    LISTED, PlacesNotCompared,
+    KeptFor, LISTED, NoRoomFinding, PlacesNotCompared, TooLong,
 };
 use crate::tools::set_clearance::{ClearanceMeasure, SetClearanceInput};
 use crate::tools::submit_plan::Assertion;
+use crate::types::BaseAxis;
 use crate::verify::{Check, Depth, Status, round};
 
 /// The check of a build that no assertion of the plan asks for. An
@@ -116,6 +121,17 @@ pub(crate) fn check_collisions(
     let places = input.places.as_ref().map(|_| &asked);
     let found = gate.collisions(model, clearance_mm, places, true);
     let mut measure = told(&found, &not_placed(model));
+    let no_room = crate::spaces::no_room(gate, model);
+    let no_room = no_room
+        .iter()
+        .filter(|one| places.is_none_or(|places| places.contains(&one.place)));
+    let no_room: Vec<&NoRoom> = no_room.collect();
+    measure.no_room_count = u32::try_from(no_room.len()).unwrap_or(u32::MAX);
+    measure.no_room = no_room
+        .into_iter()
+        .take(LISTED)
+        .map(no_room_there)
+        .collect();
     let order = gate.taken_apart(model);
     crate::apart::tell(&mut measure, &found, &order, model, places);
     let mut outcome = Outcome::measured(&measure);
@@ -151,6 +167,8 @@ fn told(found: &Collisions, not_placed: &[&str]) -> CollisionsMeasure {
         finding_count: count(found.findings.len()),
         touching_count: count(touching.len()),
         touching: touching.into_iter().take(LISTED).collect(),
+        no_room: Vec::new(),
+        no_room_count: 0,
         not_compared: found
             .not_compared
             .iter()
@@ -174,6 +192,25 @@ fn told(found: &Collisions, not_placed: &[&str]) -> CollisionsMeasure {
     }
 }
 
+fn no_room_there(found: &NoRoom) -> NoRoomFinding {
+    let misfit = &found.misfit;
+    NoRoomFinding {
+        place: found.place.clone(),
+        part: found.part.clone(),
+        space: found.space.clone(),
+        zone: misfit.zone.map(KeptFor::from),
+        too_long: (misfit.too_long.iter())
+            .map(|one| TooLong {
+                axis: [BaseAxis::X, BaseAxis::Y, BaseAxis::Z][one.axis],
+                needs_mm: one.needs_mm,
+                has_mm: one.has_mm,
+            })
+            .collect(),
+        move_mm: misfit.move_mm,
+        fits_turned: misfit.fits_turned,
+    }
+}
+
 fn finding(collision: &Collision) -> CollisionFinding {
     let side = |side: &Side| CollisionSide {
         place: side.place.clone(),
@@ -181,39 +218,68 @@ fn finding(collision: &Collision) -> CollisionFinding {
         item: side.item.clone(),
         faces: side.faces.clone(),
     };
-    let (a, b) = (side(&collision.a), side(&collision.b));
+    let mut finding = CollisionFinding {
+        kind: CollisionKind::Overlap,
+        a: side(&collision.a),
+        b: side(&collision.b),
+        at_mm: [0.0; 3],
+        volume_mm3: None,
+        size_mm: None,
+        deep_mm: None,
+        gap_mm: None,
+        zone: None,
+        needs_mm: None,
+        has_mm: None,
+        move_mm: None,
+    };
     match &collision.how {
         Meets::Overlap {
             volume_mm3,
             size_mm,
             deep_mm,
             at_mm,
+            remedy,
             ..
-        } => CollisionFinding {
-            kind: CollisionKind::Overlap,
-            a,
-            b,
-            at_mm: *at_mm,
-            volume_mm3: Some(*volume_mm3),
-            size_mm: Some(*size_mm),
-            deep_mm: Some(*deep_mm),
-            gap_mm: None,
-        },
+        } => {
+            finding.at_mm = *at_mm;
+            finding.volume_mm3 = Some(*volume_mm3);
+            finding.size_mm = Some(*size_mm);
+            finding.deep_mm = Some(*deep_mm);
+            match remedy {
+                Some(Remedy::TooLong { needs_mm, has_mm }) => {
+                    finding.needs_mm = Some(*needs_mm);
+                    finding.has_mm = Some(*has_mm);
+                }
+                Some(Remedy::Move { by_mm }) => finding.move_mm = Some(*by_mm),
+                None => {}
+            }
+        }
+        Meets::KeepOut {
+            zone,
+            volume_mm3,
+            size_mm,
+            deep_mm,
+            at_mm,
+            ..
+        } => {
+            finding.kind = CollisionKind::KeepOut;
+            finding.zone = Some(KeptFor::from(*zone));
+            finding.at_mm = *at_mm;
+            finding.volume_mm3 = Some(*volume_mm3);
+            finding.size_mm = Some(*size_mm);
+            finding.deep_mm = Some(*deep_mm);
+        }
         Meets::Close {
             gap_mm,
             from_mm,
             to_mm,
-        } => CollisionFinding {
-            kind: CollisionKind::TooClose,
-            a,
-            b,
-            at_mm: std::array::from_fn(|i| (from_mm[i] + to_mm[i]) / 2.0),
-            volume_mm3: None,
-            size_mm: None,
-            deep_mm: None,
-            gap_mm: Some(*gap_mm),
-        },
+        } => {
+            finding.kind = CollisionKind::TooClose;
+            finding.at_mm = std::array::from_fn(|i| (from_mm[i] + to_mm[i]) / 2.0);
+            finding.gap_mm = Some(*gap_mm);
+        }
     }
+    finding
 }
 
 /// Whether the assertion `a` holds: its part, or every part without one,
@@ -377,6 +443,62 @@ pub(crate) fn of_build(
     Some(judged(OF_BUILD, &new, &not_compared, left_out))
 }
 
+/// Whether `part` stands in the way of something in `after` that it did not
+/// in `before`, or stands worse: of another part, or of a bought part in it. A
+/// part without a place is held against its own bought parts alone, as if it
+/// stood somewhere.
+pub(crate) fn in_the_way(
+    gate: &mut Gate,
+    before: &ProjectState,
+    after: &ProjectState,
+    part: &str,
+) -> bool {
+    let placed = |state: &ProjectState| -> BTreeSet<String> {
+        let at = state.placements().filter(|(_, at)| at.part == part);
+        at.map(|(place, _)| place.to_string()).collect()
+    };
+    let (mut before, mut after) = (before.clone(), after.clone());
+    if placed(&after).is_empty() {
+        let zero = || "0 mm".to_string();
+        let stand = ChangeSet::default()
+            .set_element(
+                ALONE,
+                Element::Point {
+                    at: [zero(), zero(), zero()],
+                },
+            )
+            .set_placement(
+                ALONE,
+                Placement {
+                    part: part.to_string(),
+                    anchor: None,
+                    on: On::Skeleton(OnSkeleton {
+                        skeleton: ALONE.to_string(),
+                    }),
+                    offset: None,
+                    turn: None,
+                    flip: false,
+                },
+            );
+        if before.apply(&stand).is_err() || after.apply(&stand).is_err() {
+            return false;
+        }
+    }
+    let places = placed(&after);
+    let clearance_mm = after.clearance_mm();
+    let now = gate.collisions(&after, clearance_mm, Some(&places), true);
+    if now.findings.is_empty() {
+        return false;
+    }
+    let was = gate.collisions(&before, clearance_mm, Some(&places), true);
+    let known = |now: &Collision| was.findings.iter().any(|was| no_worse(now, was));
+    !now.findings.iter().all(known)
+}
+
+/// The name of the place that a part without one gets for
+/// [`in_the_way`]: no name of the user's, who gives none a number in front.
+const ALONE: &str = "only_for_this_look";
+
 /// A check of how parts go together. Whatever came of it, it says which
 /// parts it `left_out`.
 fn judged(
@@ -406,9 +528,13 @@ pub(crate) fn both(first: Option<String>, second: Option<String>) -> Option<Stri
 }
 
 /// Whether `now` is what `was` before, or less of it.
-fn no_worse(now: &Collision, was: &Collision) -> bool {
+pub(crate) fn no_worse(now: &Collision, was: &Collision) -> bool {
     let sides = |c: &Collision| {
-        [&c.a, &c.b].map(|side| (side.place.clone(), side.item.clone(), side.body.clone()))
+        let mut sides =
+            [&c.a, &c.b].map(|side| (side.place.clone(), side.item.clone(), side.body.clone()));
+        // A zone names its component first, wherever that stands in the list.
+        sides.sort();
+        sides
     };
     sides(now) == sides(was)
         && match (&now.how, &was.how) {
@@ -423,8 +549,22 @@ fn no_worse(now: &Collision, was: &Collision) -> bool {
             (Meets::Close { gap_mm: now, .. }, Meets::Close { gap_mm: was, .. }) => {
                 *now >= was - WORSE_GAP_MM
             }
-            (Meets::Close { .. }, Meets::Overlap { .. }) => true,
-            (Meets::Overlap { .. }, Meets::Close { .. }) => false,
+            (
+                Meets::KeepOut {
+                    number,
+                    volume_mm3: now,
+                    ..
+                },
+                Meets::KeepOut {
+                    number: of,
+                    volume_mm3: was,
+                    ..
+                },
+                // Another zone of the component is another finding.
+            ) => number == of && *now <= was * (1.0 + WORSE_SHARE) + WORSE_MM3,
+            (Meets::Close { .. }, Meets::Overlap { .. } | Meets::KeepOut { .. })
+            | (Meets::KeepOut { .. }, Meets::Overlap { .. }) => true,
+            _ => false,
         }
 }
 
@@ -450,11 +590,35 @@ pub(crate) fn listed<T>(findings: &[&T], sentence: impl Fn(&T) -> String) -> Str
     said.join("; ")
 }
 
-/// A thing by its name: a part by its place, a bought part with where it is.
+/// A thing by its name: a part by its place, a bought part with where it is. A
+/// component that stands by itself has its part's id, and goes by its place.
 pub(crate) fn who(side: &Side) -> String {
     match &side.item {
-        Some(item) => format!("{item} in {}", side.place),
-        None => side.place.clone(),
+        Some(item) if *item != side.part => format!("{item} in {}", side.place),
+        _ => side.place.clone(),
+    }
+}
+
+/// What would make room for the component of an overlap, in words (F-407).
+fn helps(found: &Collision, remedy: Option<&Remedy>) -> String {
+    let who = |side: &Side| side.item.as_ref().map(|_| who(side));
+    let Some(who) = who(&found.a).or_else(|| who(&found.b)) else {
+        return String::new();
+    };
+    match remedy {
+        None => String::new(),
+        Some(Remedy::TooLong { needs_mm, has_mm }) => format!(
+            "; {who} is {} mm long and {} mm are free there: {} mm too long",
+            round(*needs_mm),
+            round(*has_mm),
+            round(needs_mm - has_mm)
+        ),
+        Some(Remedy::Move { by_mm }) => {
+            format!(
+                "; {who} is free {}",
+                crate::spaces::moved(*by_mm, "further along")
+            )
+        }
     }
 }
 
@@ -470,16 +634,29 @@ pub(crate) fn sentence(found: &Collision) -> String {
             size_mm,
             deep_mm,
             at_mm,
+            remedy,
             ..
         } => {
             let [l, w, h] = size_mm.map(round);
             format!(
-                "{a} and {b} overlap by {} mm³, {} mm deep, {l} x {w} x {h} mm, {}",
+                "{a} and {b} overlap by {} mm³, {} mm deep, {l} x {w} x {h} mm, {}{}",
                 round(*volume_mm3),
                 round(*deep_mm),
-                at(*at_mm)
+                at(*at_mm),
+                helps(found, remedy.as_ref())
             )
         }
+        Meets::KeepOut {
+            zone,
+            deep_mm,
+            at_mm,
+            ..
+        } => format!(
+            "{b} is {} mm deep in {} of {a}, {}",
+            round(*deep_mm),
+            zone.words().replace(" its ", " the "),
+            at(*at_mm)
+        ),
         Meets::Close {
             gap_mm, from_mm, ..
         } => {
@@ -489,5 +666,39 @@ pub(crate) fn sentence(found: &Collision) -> String {
                 at(*from_mm)
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F-404: a component can keep two spaces free for the same thing. What
+    /// lies in the second one is new, however much lay in the first before.
+    #[test]
+    fn each_zone_is_compared_with_itself() {
+        let side = |place: &str, item: Option<&str>| Side {
+            place: place.into(),
+            part: place.into(),
+            item: item.map(str::to_string),
+            body: None,
+            faces: vec![],
+        };
+        let lies_in = |number: usize, volume_mm3: f64| Collision {
+            a: side("motor", Some("motor")),
+            b: side("chassis", None),
+            how: Meets::KeepOut {
+                zone: acw_rules::component::ZoneKind::Cables,
+                number,
+                volume_mm3,
+                size_mm: [5.0; 3],
+                deep_mm: 5.0,
+                at_mm: [0.0; 3],
+                shape: None,
+            },
+        };
+        assert!(no_worse(&lies_in(0, 80.0), &lies_in(0, 100.0)));
+        assert!(!no_worse(&lies_in(0, 200.0), &lies_in(0, 100.0)));
+        assert!(!no_worse(&lies_in(1, 80.0), &lies_in(0, 100.0)));
     }
 }

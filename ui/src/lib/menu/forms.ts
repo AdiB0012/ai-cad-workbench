@@ -4,7 +4,7 @@
 // references, and the form asks for the rest. The form invents no numbers.
 // The Design tool bar's forms are the same ones, but they open without a
 // selection and ask for the picks too (F-902; "Design tool bar" there).
-import type { ComponentView, FeatureView, InputValue, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import type { ComponentView, FeatureView, InputValue, MenuTool, PartMesh, PartView, PlaceView, Selected } from '../core/types';
 import { quantityValue } from '../edit/fields';
 import { deciding, fieldKind, fieldsWithin, holds, namesField, pickKind, rulesOf, wayWith, type FieldKind, type Schema } from './schema';
 
@@ -329,27 +329,48 @@ export function choicesOf(kind: 'sketch' | 'sketches' | 'features', form: ToolFo
     .map((f) => f.id);
 }
 
-/** The points of a component in the part that a hole can go to (Appendix B, 5.3). */
+/** The points of a component that a hole can go to (Appendix B, 5.3). */
 export interface ComponentPoints {
   /** The word a field of positions holds for them. */
   word: string;
+  /** The component's feature in the part, or its place where it stands by itself. */
   feature: string;
+  /** The part that stands there by itself, or `null` for a feature of the part. */
+  alone: string | null;
+  /** Its id in the library. */
+  component: InputValue | undefined;
   item: 'mount.holes' | 'shaft';
 }
 
 /**
- * The points of the components in `part` that a field of positions offers.
- * What the library knows a component to lack is left out; the core has the
- * last word, since it goes by the sizes the project keeps (F-402).
+ * The points that a field of positions offers: those of the components in
+ * `part`, then those of the ones in `around` that stand by themselves, as the
+ * motor does over the plate that is made for it (F-404). A part without a
+ * place has nothing around it. What the library knows a component to lack is
+ * left out; the core has the last word, since it goes by the sizes the
+ * project keeps (F-402).
  */
-export function componentPoints(part: PartView | undefined, library: ComponentView[]): ComponentPoints[] {
-  return (part?.features ?? [])
+export function componentPoints(
+  part: PartView | undefined,
+  library: ComponentView[],
+  around: { parts: PartView[]; places: PlaceView[] } = { parts: [], places: [] },
+): ComponentPoints[] {
+  if (!part) return [];
+  const own = part.features
     .filter((f) => f.kind === 'component' && !f.suppressed)
-    .flatMap(({ id, inputs }) => {
-      const spec = library.find((component) => component.id === inputs.component)?.spec;
-      const has = { 'mount.holes': !spec || !!spec.mount, shaft: !spec || !!(spec.shaft ?? spec.boss ?? spec.bore) };
-      return (['mount.holes', 'shaft'] as const).filter((item) => has[item]).map((item) => ({ word: `${id}/${item}`, feature: id, item }));
-    });
+    .map(({ id, inputs }) => ({ feature: id, alone: null as string | null, component: inputs.component }));
+  const stands = around.places.some((p) => p.part === part.id);
+  const others = (stands ? around.places : []).flatMap(({ place, part: id }) => {
+    const other = around.parts.find((p) => p.id === id);
+    // Any feature of the part goes before a place of the same name.
+    if (!other?.bought || id === part.id || part.features.some((f) => f.id === place)) return [];
+    return [{ feature: place, alone: id, component: other.features[0]?.inputs.component }];
+  });
+  return [...own, ...others].flatMap((at) => {
+    const spec = library.find((component) => component.id === at.component)?.spec;
+    const has = { 'mount.holes': !spec || !!spec.mount, shaft: !spec || !!(spec.shaft ?? spec.boss ?? spec.bore) };
+    return (['mount.holes', 'shaft'] as const).filter((item) => has[item]).map((item) => ({ word: `${at.feature}/${item}`, ...at, item }));
+  });
 }
 
 /** The component's points a field of positions holds, or `null` when it holds typed ones. */
@@ -419,12 +440,12 @@ export function startValues(form: ToolForm, part: PartView | undefined, reason: 
  * away what was picked. The form then asks again, and never puts another
  * sketch in its place. A redo brings back what was picked.
  */
-export function stillOffered(form: ToolForm, part: PartView | undefined, typed: Values): Values {
+export function stillOffered(form: ToolForm, part: PartView | undefined, typed: Values, points = componentPoints(part, [])): Values {
   const values = { ...typed };
   for (const { name, kind } of form.asks) {
     if (kind.kind === 'position') {
       const at = pointsAt(values[name]);
-      if (at && !part?.features.some((f) => f.id === at.component && f.kind === 'component' && !f.suppressed)) values[name] = ['', ''];
+      if (at && !points.some(({ feature }) => feature === at.component)) values[name] = ['', ''];
     }
     if (kind.kind !== 'sketch' && kind.kind !== 'sketches' && kind.kind !== 'features') continue;
     const value = values[name];

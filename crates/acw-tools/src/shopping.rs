@@ -33,7 +33,7 @@ use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::geometry::Gate;
 use crate::mass::{Missing, Weight};
-use crate::references::is_reference;
+use crate::references::is_made;
 use crate::target;
 use crate::tools::export_shopping_list::{ExportShoppingListInput, ExportedList};
 use crate::tools::get_shopping_list::{BuyLine, PrintedLine, ShoppingMeasure};
@@ -181,8 +181,9 @@ pub fn of(
     let mut names = display::of_parts(state);
     let mut printed = Vec::new();
     let mut filament: BTreeMap<String, (f64, u32)> = BTreeMap::new();
-    // Nothing of a file to design around is printed (F-704).
-    for part in state.part_ids().filter(|part| !is_reference(state, part)) {
+    // Nothing of a file to design around or of a bought component is printed
+    // (F-704, F-404).
+    for part in state.part_ids().filter(|part| is_made(state, part)) {
         let weight = weigh(part);
         // Nothing is printed of a part that holds bought parts alone.
         if weight == Err(Missing::Empty) && holds.contains(part) {

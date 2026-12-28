@@ -1,0 +1,417 @@
+{
+  "replies": [
+    {
+      "text": "I look the three parts up in your library first.",
+      "calls": [
+        {"tool": "find_components", "input": {"text": "3652SL"}},
+        {"tool": "find_components", "input": {"text": "steering servo"}},
+        {"tool": "find_components", "input": {"text": "short pack"}}
+      ]
+    },
+    {
+      "text": "The motor stands at the back, the battery in the middle and the servo at the front. The battery needs 20 mm in front of it for its cable, and the servo room at its side and over its horn, so nothing is built there.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A chassis plate of 240 x 110 x 4 mm with a wall for the motor, rails for the battery and two posts for the servo",
+            "parameters": [{"name": "motor_x", "value": "-98 mm"}],
+            "components": [
+              {
+                "part": "motor",
+                "component": "hobbywing-quicrun-3652sl-g2",
+                "at_mm": [{"expr": "motor_x"}, 26, 24],
+                "turn_deg": [90, 0, 0],
+                "held_by": "chassis"
+              },
+              {"part": "battery", "component": "user-short-pack", "at_mm": [-15, 0, 4]},
+              {
+                "part": "servo",
+                "component": "user-steering-servo",
+                "at_mm": [85, 0, 32],
+                "held_by": "chassis"
+              }
+            ],
+            "steps": [
+              "The motor, the battery and the servo in their places",
+              "The plate, 240 x 110 x 4 mm",
+              "An upright wall at the motor's face, with the hole for its shaft and its six screws",
+              "Three rails round the battery, open where its cable leaves",
+              "Two posts under the servo's ears, with a heat insert for each screw"
+            ],
+            "tools": [
+              "set_parameter",
+              "set_skeleton",
+              "place_part",
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "call_count": 20,
+            "assertions": [
+              {
+                "id": "chassis_x",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": 239.95,
+                "max_mm": 240.05
+              },
+              {
+                "id": "chassis_y",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "Y",
+                "min_mm": 109.95,
+                "max_mm": 110.05
+              },
+              {
+                "id": "motor_screws",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "servo_inserts",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "servo_inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {"id": "nothing_collides", "kind": "no_collisions"},
+              {
+                "id": "motor_bore",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "motor_bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First the three components, each on a point of the skeleton.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "motor_x", "value": "-98 mm"}},
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "motor_face",
+            "point_mm": [{"expr": "motor_x"}, 26, 24],
+            "intent": "The middle of the face the motor is screwed on by"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "battery_seat",
+            "point_mm": [-15, 0, 4],
+            "intent": "The middle of the battery's underside"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "servo_ears",
+            "point_mm": [85, 0, 32],
+            "intent": "The middle of the servo, at the underside of its ears"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "motor",
+            "component": "hobbywing-quicrun-3652sl-g2",
+            "on": {"skeleton": "motor_face"},
+            "turn_deg": [90, 0, 0],
+            "intent": "It drives the rear axle, with its shaft towards +Y"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "battery",
+            "component": "user-short-pack",
+            "on": {"skeleton": "battery_seat"},
+            "intent": "In the middle, with its cable to the front"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "servo",
+            "component": "user-steering-servo",
+            "on": {"skeleton": "servo_ears"},
+            "intent": "It steers the front wheels, with its shaft up"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now the chassis around them.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "chassis"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "chassis",
+            "id": "outline",
+            "intent": "The outline of the plate",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 240, "width_mm": 110}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "chassis",
+            "id": "plate",
+            "intent": "The plate that carries the car",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {"name": "ground", "plane": {"plane": "XY"}, "intent": "The chassis lies on it"}
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "chassis",
+            "on": {"skeleton": "ground"},
+            "intent": "The plate's underside is at Z = 0"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "chassis",
+            "id": "wall_outline",
+            "intent": "The motor's wall, 44 x 5 mm",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {
+                "id": "wall",
+                "rect": {"centre_mm": [{"expr": "motor_x"}, 28.5], "length_mm": 44, "width_mm": 5}
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "chassis",
+            "id": "wall",
+            "intent": "The upright wall the motor is screwed to",
+            "profile": "wall_outline",
+            "distance_mm": 42,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "chassis",
+            "id": "rails_outline",
+            "intent": "The rails at the battery's long sides, 1 mm from it",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {"id": "left", "rect": {"centre_mm": [-17, 26], "length_mm": 100, "width_mm": 3}},
+              {"id": "right", "rect": {"centre_mm": [-17, -26], "length_mm": 100, "width_mm": 3}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "chassis",
+            "id": "rails",
+            "intent": "They hold the battery at its long sides",
+            "profile": "rails_outline",
+            "distance_mm": 10,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "chassis",
+            "id": "stop_outline",
+            "intent": "The rail behind the battery, 1 mm from it",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {"id": "stop", "rect": {"centre_mm": [-65.5, 0], "length_mm": 3, "width_mm": 49}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "chassis",
+            "id": "stop",
+            "intent": "It holds the battery at the back. The front stays open for its cable",
+            "profile": "stop_outline",
+            "distance_mm": 10,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "chassis",
+            "id": "posts_outline",
+            "intent": "One post under each ear of the servo",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {"id": "rear", "rect": {"centre_mm": [60.25, 0], "length_mm": 8.5, "width_mm": 20}},
+              {"id": "front", "rect": {"centre_mm": [109.75, 0], "length_mm": 8.5, "width_mm": 20}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "chassis",
+            "id": "posts",
+            "intent": "They carry the servo by its ears",
+            "profile": "posts_outline",
+            "distance_mm": 28,
+            "operation": "add"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The holes, where the library says that the motor and the servo have theirs.",
+      "calls": [
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "chassis",
+            "id": "motor_bore",
+            "intent": "The motor's shaft goes through",
+            "on": {"face": "wall.side[wall.south]"},
+            "kind": "plain",
+            "at": {"component": "motor", "item": "shaft"},
+            "diameter_mm": 13,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "chassis",
+            "id": "motor_screws",
+            "intent": "The motor's own screws hold it",
+            "on": {"face": "wall.side[wall.south]"},
+            "kind": "clearance",
+            "at": {"component": "motor", "item": "mount.holes"},
+            "size": "M3"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "chassis",
+            "id": "servo_inserts",
+            "intent": "The screws through the servo's ears",
+            "on": {"face": "posts.end"},
+            "kind": "heat_insert",
+            "at": {"component": "servo", "item": "mount.holes"},
+            "size": "M3"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The chassis is built around your three parts. The motor lies at the back with six screws in its wall, the battery in the middle with its cable to the front, and the servo at the front on two posts. Its front is free where the cable of the battery needs room."
+    },
+    {
+      "text": "The motor stands on a size of its own, and its wall is drawn from it, so I change that one.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The motor 3 mm further to the front, at X = -95, with its wall and its screws",
+            "parameters": [{"name": "motor_x", "value": "-95 mm"}],
+            "components": [
+              {
+                "part": "motor",
+                "component": "hobbywing-quicrun-3652sl-g2",
+                "at_mm": [{"expr": "motor_x"}, 26, 24],
+                "turn_deg": [90, 0, 0],
+                "held_by": "chassis"
+              }
+            ],
+            "steps": ["Move the motor to X = -95. Its wall and its holes go along"],
+            "tools": ["set_parameter"],
+            "call_count": 1,
+            "assertions": [
+              {
+                "id": "chassis_x",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": 239.95,
+                "max_mm": 240.05
+              },
+              {
+                "id": "chassis_y",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "Y",
+                "min_mm": 109.95,
+                "max_mm": 110.05
+              },
+              {
+                "id": "motor_screws",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "servo_inserts",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "servo_inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {"id": "nothing_collides", "kind": "no_collisions"},
+              {
+                "id": "motor_bore",
+                "kind": "hole",
+                "part": "chassis",
+                "feature": "motor_bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One size, and the wall and the holes follow.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "motor_x", "value": "-95 mm"}}]
+    },
+    {
+      "text": "The middle of the motor is at X = -95 now. Its wall and its six screws went along, and nothing else moved."
+    }
+  ]
+}

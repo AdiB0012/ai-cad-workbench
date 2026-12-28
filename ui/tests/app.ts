@@ -21,6 +21,9 @@ export async function open(page: Page) {
   return { outside, errors };
 }
 
+/** Makes the new project in the folder that the picker answers with. The dialog starts on an empty one (F-413). */
+export const makeEmpty = (page: Page): Promise<void> => page.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Choose a folder…' }).click();
+
 /**
  * Scripts the model's next reply, which starts to stream only once the
  * returned function is called: until then a test can look at what shows

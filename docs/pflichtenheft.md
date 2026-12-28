@@ -277,7 +277,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | F-502 | Material database: PLA, PETG, ASA, ABS, PA and PA-CF, TPU, with density, strength, heat limit, shrinkage and minimum wall. User-editable. | Must | R1 |
 | F-503 | Manufacturing features: holes by kind (clearance, heat insert, tapped in plastic, captive nut, bearing seat), pins, snap fits, dovetails, alignment pins. Sizes come from the target's fit table, default or calibrated (F-501). | Must | R1 |
 | F-504 | Printability analysis: overhang map, minimum wall, smallest feature versus nozzle, bridge length, floating islands, trapped volumes, horizontal holes, sharp inside corners. A hole on its side and a bridge that print without support are no finding, whatever their angle. A floating island and a detail under the nozzle are failures, and a sharp inside corner across the main load is a note, which holds no status; the others warn. | Must | R1 |
-| F-505 | Fix suggestions for what a print check finds: chamfer instead of an overhanging fillet, teardrop or flat-topped holes, sacrificial bridges, thicker walls, or another way to lie on the plate. The app tries each one first and offers only those that help and bring no new finding. Applied only after approval, as one undo step. | Should | R1 |
+| F-505 | Fix suggestions for what a print check finds: chamfer instead of an overhanging fillet, teardrop or flat-topped holes, sacrificial bridges, thicker walls, or another way to lie on the plate. The app tries each one first and offers only those that help and bring no new finding. Applied only after approval, as one undo step. One click does it for a whole part: the best way to lie first (F-506), then every change still needed there. The user can leave each out, and sees the print time, filament, support and findings before and after. | Should | R1 |
 | F-506 | Orientation scoring per part: support volume, layer direction against the main load, surface quality, bed contact. The user picks one of the best ways, or a face to lie on the plate, and the checks and the slicer handoff use it. | Should | R1 |
 | F-507 | Smart joints for split parts, placed away from loads and visible faces. The user picks the kind from pictures: screw flange, alignment pins, glue tabs, lap, scarf, fingers, puzzle, bow-tie key, dovetail, sliding joint with a catch, V guide, or tongue and groove. For the cut at hand the app says which kinds fit, how strong each is against the others, whether it comes apart, and whether it needs glue or screws, and it recommends one. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |
 | F-508 | Multi-material: a material per part, such as TPU tyres and a PETG chassis, written into the 3MF. | Should | R2 |
@@ -393,6 +393,7 @@ my-f1-car/
   assembly.json         # placements and joints
   skeleton.json         # shared planes, axes and points
   interfaces.json       # mating interfaces between parts
+  layout.json           # the layout the project started from: places for bought components, rules, sources
   plan.json             # project plan: parts, tasks, order, open questions
   decisions.json        # what the user decided for the whole project
   prices.json           # prices, packs and suppliers the user typed in, and the currency
@@ -429,7 +430,7 @@ my-f1-car/
 | D-10 | Check result | Check type, pass, warn or fail, measured values | Part, version and target |
 | D-11 | Agent session | Turns, tool calls, model, tokens, cost | Versions it created |
 | D-12 | Manufacturing target | Printer profile, nozzle, plate, material, fit table, connection path | Project default; override per part; every check result |
-| D-13 | Skeleton | Named planes, axes and points, driven by parameters | Project; parts and components placed against it |
+| D-13 | Skeleton | Named planes, axes, points and spaces, driven by parameters | Project; parts and components placed against it |
 | D-14 | Interface | Outline, hole pattern, joint kind, fit | The two parts it joins; skeleton |
 | D-15 | Print record | Part version, target, material, date, result, fit feedback, outdated flag | Part; fit table |
 | D-16 | Plan item | Part or task, order, dependencies, whether a task is done, open questions. A part's status is derived (F-900) | Project plan; part |
@@ -437,6 +438,7 @@ my-f1-car/
 | D-18 | Reference file | The file, its name, source, license, and whether it may be passed on | The features and blueprints that use it |
 | D-19 | Build plate | Number, whether it is locked, the pieces on it with place and turn | Parts; print records |
 | D-20 | Kept version | Its name or why the app kept it, time, variant, the whole design | Project; print records made from it |
+| D-21 | Layout | The places for bought components, the rules and the published sources of the arrangement the project started from | Project; skeleton; components |
 
 ### Component spec example
 
@@ -529,7 +531,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 ### Layout
 
 - **Top, header:** the project and the selected part, the tabs Plan and Workspace with the modes, a search field, the panels' buttons, undo and redo, the component library, and the settings.
-- **Left, project tree:** parts, components, features, parameters, the files the user brought in with their blueprints (F-700), and what the user decided for the whole project (F-212). Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
+- **Left, project tree:** the places and rules of the layout the project started from (F-413), parts, components, features, parameters, the files the user brought in with their blueprints (F-700), and what the user decided for the whole project (F-212). Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
   - Each of these is a section with its count that opens and closes. The app remembers which are closed.
   - A part is one line: its name and its status. What it is made for, its mass, its export and its print records show for the selected part only, and so do the features, each with its kind and main size, such as "Hole Ø13".
   - Components are the screws, nuts, inserts, bearings, motors and other bought parts of the whole project, each kind once with how many there are. A click selects them in the model.
@@ -543,6 +545,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 - **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest. The app remembers the sizes.
 - The window opens where the user left it: its place, its size and whether it was maximized. If the screen it was on is gone, it opens where it can be seen. These settings belong to the computer, not to the project. No key reloads the window or opens something of the browser inside it.
+- **A new project** starts empty or from a layout such as the 1:10 RC car (F-413). The user can add layouts of their own from a file. The app shows a layout's picture, the components it has a place for and what else the build needs, before the user picks a folder.
 - **Without an open project, a start page:** the projects opened last, each with its name, its folder, when it was opened and a small picture of its model. One click goes on with one. A project whose folder is gone is marked, and the user can look for it or take it off the list; its folder is never touched. The project's name at the top opens the same list. The list stays on the user's computer.
 - **With an open project, a start page of its own:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901). A project with a plan opens with it, and one without opens in the workspace.
 
@@ -807,7 +810,7 @@ All except the product name should be settled during the R0 spike.
 | App license | Apache 2.0 with the Commons Clause, decided | Anyone may use, change and share the app for free, also at work, and nobody else may sell it. With the clause it is source-available, not open source as the Open Source Initiative defines it. What checking the shipped parts against it found is in the architecture, "The app's license" |
 | Target hardware for local models | 16–24 GB VRAM class | Sets the bar for AC-02 |
 | 2D constraint solver for the sketch editor (F-108) | planegcs from FreeCAD | Comes from FreeCAD under LGPL; no solver is written in-house, and GPL code is never linked (NF-25) |
-| Reference layout for the F1 car (F-413) | Rear-motor pan car with a direct-drive rear axle | Fewest drivetrain parts for a first build; common in RC Formula cars |
+| Layouts that come with the app (F-413) | A plain 1:10 RC car, with the motor across the rear and a direct drive on the rear axle. Decided: the app is generic. The F1 car is the reference project of these documents alone, and its layout is not part of the app or of this repository. Whoever has a layout of their own adds it from a file | The fewest drivetrain parts for a first build. An open app serves any car, and a design of the user's stays with the user |
 | Release cut | R1 is the single-part loop; the tables in sections 4 and 6 give each requirement its release | Keeps every gate reachable. The owner can move items back in the tables |
 | First UI language | English first, German translation files from day one | Most CAD terms and model training data are English |
 | Claude on the user's plan in release builds (F-313) | Only for the owner's own use; the API key stays the default for anyone else | AD-22 covers the owner's own use. Offering it to other people needs Anthropic's terms checked first |

@@ -688,7 +688,7 @@ fn settled(text: String) -> String {
 }
 
 /// A number without needless digits: `4`, `36.5`.
-fn plain(number: f64) -> String {
+pub(crate) fn plain(number: f64) -> String {
     let rounded = (number * 1e4).round() / 1e4;
     format!("{}", rounded + 0.0)
 }
@@ -748,6 +748,14 @@ fn unfit(component: &Component, sizes: &BTreeMap<String, [f64; 2]>) -> Option<St
 enum Known {
     Mm(f64),
     Word(String),
+}
+
+/// The length `name` of a component in mm, when its spec gives it.
+pub(crate) fn component_mm(component: &Component, name: &str) -> Option<f64> {
+    match component_size(component, name)? {
+        Known::Mm(mm) => Some(mm),
+        Known::Word(_) => None,
+    }
 }
 
 /// The size `name` of a component, when its spec gives it.

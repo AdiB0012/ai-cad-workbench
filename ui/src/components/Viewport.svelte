@@ -63,6 +63,7 @@
   import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { movePiece } from '../lib/plate-actions';
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
+  import { boughtPlaced } from '../lib/preview';
   import { askedPrint, partShown, plateOf, plateShown, whyOffPlate } from '../lib/print-prep';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
@@ -624,7 +625,7 @@
   });
   /** The mesh of what its two things share, by handle: `null` when it could not be read. */
   let shared = $state.raw<{ handle: string; mesh: ParsedMesh | null } | null>(null);
-  const sharedHandle = $derived(clash?.kind === 'overlap' ? (clash.shape?.mesh ?? null) : null);
+  const sharedHandle = $derived(clash && clash.kind !== 'close' ? (clash.shape?.mesh ?? null) : null);
   $effect(() => {
     const handle = sharedHandle;
     if (handle === null) return;
@@ -725,9 +726,11 @@
   });
 
   // What the user did with the view counts from the start of whatever may
-  // show a new part: a build, a form of the tool bar, a previewed fix.
+  // show a new part: a build, a form of the tool bar, a previewed fix, an
+  // optimization from its click on.
   const buildOf = $derived(core.chat.plans.find((plan) => plan.state === 'building')?.reply ?? null);
   const previewedFix = $derived(core.fixes?.previewing ?? null);
+  const optimizing = $derived(core.optimize !== null);
   $effect.pre(() => {
     if (buildOf !== null) framing.begin();
   });
@@ -737,7 +740,7 @@
     if (menu.bar !== null) framing.begin();
   });
   $effect.pre(() => {
-    if (previewedFix !== null) framing.begin();
+    if (previewedFix !== null || optimizing) framing.begin();
   });
   $effect.pre(() => {
     // The forms of the right-click menu and of Assemble mode.
@@ -1147,6 +1150,8 @@
       shownFolder = project;
       if (opens) framing.open();
       const held = opens ? [] : heldBy(current);
+      // A component that is put in a place on the skeleton: the user looks at the whole there.
+      const placed = mode === 'assemble' ? core.parts.filter((part) => part.bought && core.places.some((place) => place.place === part.id)).map((part) => part.id) : [];
       current.setPlate(plate);
       // A piece that was dropped is drawn where the core put it from here on.
       if (drag === null) current.setDragged(NONE, null);
@@ -1170,7 +1175,7 @@
         framing.fitted();
       } else if (appears) current.fitPlate();
       fitCompared(current);
-      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held));
+      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole, held, placed));
       stepAside(current);
     });
   });
@@ -1232,6 +1237,8 @@
     const current = scene;
     const now = ghost;
     const mode = view.mode;
+    // As in the model: the user looks at the whole that a component comes to.
+    const coming = mode === 'assemble' && drafted ? boughtPlaced(drafted) : [];
     if (!current) {
       return;
     }
@@ -1247,7 +1254,7 @@
       followShown(current);
       fitCompared(current);
       // The view must not move below a face that is being dragged.
-      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held));
+      if (onModel.drag === null) frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole, held, coming));
       stepAside(current);
     });
   });
@@ -1811,12 +1818,12 @@
     {#if asking && asking.fits.length > 0 && core.selectedRefs.every((s) => s.reference === null)}
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
     {/if}
-    <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
+    <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214), and an optimization is the user's own click. -->
     {#snippet legend()}
       {#if ghosted > 0 && core.compared}
         <p class="legend beside"><span class="dash" aria-hidden="true"></span>{t('versions.legend', { name: versionName(core.compared) })}</p>
       {:else if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
-        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
+        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.optimize ? 'viewport.legendSize' : core.pendingChange ? 'viewport.legendPreview' : onModel.active === null ? 'viewport.legendDraft' : 'viewport.legendSize')}</p>
       {/if}
     {/snippet}
     {#if !menu.bar}{@render legend()}{/if}
@@ -1846,10 +1853,10 @@
       </div>
     {/if}
     {#if clash}
-      <div class="clash" role="group" bind:this={clashCard} aria-label={t('clash.view')} data-kind={clash.kind}>
+      <div class="clash" role="group" bind:this={clashCard} aria-label={t('clash.view')} data-kind={clash.kind === 'overlap' ? 'overlap' : 'close'}>
         <p role="status">
           {clashLine(clash)}
-          {#if clash.kind === 'overlap' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
+          {#if clash.kind !== 'close' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
         </p>
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>

@@ -1,8 +1,8 @@
 // The project's skeleton in the viewport (F-117, docs/architecture.md,
 // "Viewport"): each axis as a dashed line, each plane as a faint sheet with
-// a dashed outline, each point as a small cross, all with their names. The
-// core says where an element is; how far it is drawn follows the parts in
-// view, since an axis and a plane have no end. It lies over the model and
+// a dashed outline, each point as a small cross, each space as a dashed box,
+// all with their names. The core says where an element is; how far it is
+// drawn follows the parts in view, since an axis and a plane have no end. It lies over the model and
 // cannot be picked. It lives apart from the scene so that it can be tested
 // without WebGL.
 import {
@@ -60,7 +60,7 @@ export class SkeletonLayer {
   set(marks: SkeletonMark[], parts: Box3): void {
     this.marks = marks;
     this.around = parts.clone();
-    for (const { frame } of marks) this.around.expandByPoint(new Vector3(...frame.point));
+    for (const { frame } of marks) for (const corner of ends(frame)) this.around.expandByPoint(corner);
     this.draw();
   }
 
@@ -131,6 +131,13 @@ function over<M extends Material>(material: M): M {
   return material;
 }
 
+/** The points `frame` reaches to: the lowest and the highest corner of a space, and the one point of anything else. */
+function ends({ point: [x, y, z], size }: Frame): Vector3[] {
+  if (!size) return [new Vector3(x, y, z)];
+  const [across, along, up] = size;
+  return [new Vector3(x - across / 2, y - along / 2, z), new Vector3(x + across / 2, y + along / 2, z + up)];
+}
+
 /** `box` grown around its middle to at least `least` mm along each axis. */
 function atLeast(box: Box3, least: number): Box3 {
   const size = box.getSize(new Vector3());
@@ -141,6 +148,13 @@ function atLeast(box: Box3, least: number): Box3 {
 /** The line segments of `frame`, as pairs of points, and where its name goes. */
 function outline(frame: Frame, box: Box3, size: number): [Vector3[], Vector3] {
   const point = new Vector3(...frame.point);
+  if (frame.size) {
+    const [low, high] = ends(frame) as [Vector3, Vector3];
+    const corner = (n: number) => new Vector3(n & 1 ? high.x : low.x, n & 2 ? high.y : low.y, n & 4 ? high.z : low.z);
+    // Each of the twelve edges joins two corners that differ along one axis.
+    const edges = [1, 2, 4].flatMap((way) => [0, 1, 2, 3, 4, 5, 6, 7].filter((n) => (n & way) === 0).flatMap((n) => [corner(n), corner(n | way)]));
+    return [edges, corner(6)];
+  }
   if (frame.kind === 'point' || !frame.direction) {
     const arm = size * CROSS;
     const arms = [new Vector3(arm, 0, 0), new Vector3(0, arm, 0), new Vector3(0, 0, arm)];

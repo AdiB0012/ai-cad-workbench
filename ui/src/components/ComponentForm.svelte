@@ -20,6 +20,7 @@
     fieldsOf,
     formOf,
     GROUPS,
+    isBeside,
     numbersOf,
     THREADS,
     ZONE_KINDS,
@@ -405,6 +406,18 @@
                   (v) => onedit((f) => (f.zones[i]!.reach_mm = v)),
                   'components.unit.mm',
                 )}
+                {#if isBeside(row.side)}
+                  {#each ['from_mm', 'to_mm'] as const as key (key)}
+                    {@render input(
+                      `keep_out.${i}.${key}`,
+                      t(`components.zones.${key}`),
+                      row[key],
+                      (v) => onedit((f) => (f.zones[i]![key] = v)),
+                      'components.unit.mm',
+                    )}
+                  {/each}
+                  <p class="note">{t('components.zones.wholeHeight')}</p>
+                {/if}
                 {#if form.zones.length > 1}<ActionButton id={`components.zones.remove.${i}`} variant="text" />{/if}
               </div>
             {/each}

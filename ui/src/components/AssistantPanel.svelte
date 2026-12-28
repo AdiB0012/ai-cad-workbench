@@ -35,6 +35,7 @@
   import { answers as somebodyAnswers } from '../lib/programs';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
+  import { ruleAsked } from '../lib/starting-layout';
   import { turnWait } from '../lib/turn-wait';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -71,6 +72,8 @@
   const questions = $derived(chat.questions);
   /** The build's change waits for the user's decision: no message until then. */
   const locked = $derived(chat.waiting === 'review');
+  /** What to do first while something else is in the preview. */
+  const LOCKED = { fix: 'fix.locked', optimize: 'optimize.locked', version: 'versions.locked' } as const;
   let deciding = $state(false);
   /** A tool call waits for the user's click: no message until then, but Stop ends the turn. */
   const confirming = $derived(chat.waiting === 'confirmation' ? chat.confirming : null);
@@ -372,7 +375,8 @@
   }
 
   /**
-   * What the user allows. Opening a part in the slicer starts a program, in
+   * What the user allows. A rule of the layout to let go of stands there in
+   * its own words (F-413). Opening a part in the slicer starts a program, in
    * a build with a part the user has not accepted yet, so it says that
    * (F-509). The model wrote the part's id and may have named the part:
    * only an id that reads as one is put into the sentence, and in its place
@@ -389,6 +393,8 @@
       const building = chat.plans.at(-1)?.state === 'building';
       return t(building ? 'chat.confirmSlicerBuild' : 'chat.confirmSlicer', { who, part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
     }
+    const rule = ruleAsked(who, tool, input, core.layout?.rules ?? []);
+    if (rule !== null) return rule;
     if (why !== 'risky' && chat.program !== null) return t('chat.confirmProgram', { tool, who });
     return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool, who });
   }
@@ -637,8 +643,8 @@
       </div>
     {/if}
     {#if core.previewed}
-      <!-- F-214, F-114: the card of the fix or the version, over the model, has the buttons. -->
-      <p class="note" role="status">{t(core.previewed === 'fix' ? 'fix.locked' : 'versions.locked')}</p>
+      <!-- F-214, F-505, F-114: the card of the fix or the version over the model has the buttons, and the Optimize tab its own. -->
+      <p class="note" role="status">{t(LOCKED[core.previewed])}</p>
     {/if}
     {#if waiting !== null}
       <!-- NF-05: a message starts at once unless the core is at work on the model; then this says on what. -->

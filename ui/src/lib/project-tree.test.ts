@@ -105,11 +105,11 @@ describe('a picked feature', () => {
 
 describe('the sections', () => {
   it('fold by actions, and open what is out of sight', async () => {
-    // The one with imported files has every section.
+    // The one with imported files has every section but that of a layout.
     const { state, view } = await start('/projects/traced');
     const actions = new Actions();
     registerTreeActions(actions, state, view);
-    for (const section of TREE_SECTIONS) {
+    for (const section of TREE_SECTIONS.filter((one) => one !== 'layout')) {
       actions.run(`tree.section.${section}`);
       expect(view.closed.has(section)).toBe(true);
       actions.run(`tree.section.${section}`);
@@ -122,12 +122,25 @@ describe('the sections', () => {
     expect(view.closed.size).toBe(0);
   });
 
-  it('leave out the imported files where there are none', async () => {
+  it('leave out the imported files where there are none, and the layout in a project that started empty', async () => {
     const { state, view } = await start('/projects/hinges');
     const actions = new Actions();
     registerTreeActions(actions, state, view);
     expect(actions.isEnabled('tree.section.imports')).toBe(false);
+    expect(actions.isEnabled('tree.section.layout')).toBe(false);
     expect(actions.isEnabled('tree.section.parts')).toBe(true);
+  });
+
+  it('have the layout where the project started from one (F-413)', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    const view = new View();
+    await state.start();
+    core.pickFolder('/projects/my-car');
+    await state.pickAndCreate('Choose', { input: { layout: 'rc_car', language: 'en' }, label: 'Start' });
+    const actions = new Actions();
+    registerTreeActions(actions, state, view);
+    expect(actions.isEnabled('tree.section.layout')).toBe(true);
   });
 
   it('open for what is shown in them', () => {
@@ -138,6 +151,6 @@ describe('the sections', () => {
     view.show({ parameter: 'wall' });
     expect(view.closed.has('parameters')).toBe(false);
     view.show({ part: 'mount', print: 1 });
-    expect([...view.closed]).toEqual(['parts', 'components', 'imports', 'decisions']);
+    expect([...view.closed]).toEqual(['layout', 'parts', 'components', 'imports', 'decisions']);
   });
 });

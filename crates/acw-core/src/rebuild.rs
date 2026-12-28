@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::assembly::Pose;
+use crate::carried;
 use crate::component;
 use crate::error::Error;
 use crate::expr::parse;
@@ -40,7 +41,7 @@ use crate::graph::{
     StandardPart, Sweep, Text, TextStyle, Up, Wing,
 };
 use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
-use crate::memo::Memo;
+use crate::memo::{Around, Memo};
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::reference::Format;
@@ -122,6 +123,18 @@ pub struct Pinned {
     /// The interfaces the part takes a side of, by name, each as it lies in
     /// the part or with why that is not known (F-118).
     pub interfaces: BTreeMap<String, Result<Laid, String>>,
+    /// The components that stand in the project by themselves and that the
+    /// part has holes for, by their places, each as it lies in the part or
+    /// with why that is not known (F-404).
+    pub placed: BTreeMap<String, Result<Beside, String>>,
+}
+
+/// A component that stands beside a part, where it lies in it (F-404).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beside {
+    pub spec: component::Spec,
+    /// Its own space in the part's.
+    pub seat: Pose,
 }
 
 /// An interface where it lies in a part (F-118).
@@ -142,6 +155,7 @@ impl Default for Pinned {
             files: BTreeSet::new(),
             scale: 1.0,
             interfaces: BTreeMap::new(),
+            placed: BTreeMap::new(),
         }
     }
 }
@@ -183,6 +197,15 @@ fn pinned(state: &ProjectState, values: &Evaluation, part: &str, graph: &PartGra
             })
         };
         pinned.interfaces.insert(name.to_owned(), laid());
+    }
+    for place in carried::named_in(graph) {
+        let beside = || {
+            Ok(Beside {
+                spec: carried::spec_at(state, place)?,
+                seat: carried::seat_in(state, values, place, part)?,
+            })
+        };
+        pinned.placed.insert(place.to_owned(), beside());
     }
     pinned
 }
@@ -450,10 +473,16 @@ pub fn part_build(
     }
     if own {
         let intents = graph.features.iter().map(|f| f.common().intent.to_owned());
-        let meets = !interface::named_in(&graph).is_empty();
+        let places = carried::named_in(&graph);
+        let around = Around {
+            meets: !places.is_empty() || !interface::named_in(&graph).is_empty(),
+            parts: (places.iter())
+                .filter_map(|place| Some(state.placement(place)?.part.clone()))
+                .collect(),
+        };
         state
             .builds()
-            .keep(id, built.clone(), intents.collect(), meets);
+            .keep(id, built.clone(), intents.collect(), around);
     }
     Ok(Some(built))
 }
@@ -2910,24 +2939,15 @@ impl<'g> Resolver<'g> {
             HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
             HoleAt::CrossPart(CrossPartRef::Component { component, item }) => {
                 let spec = self.mounted(id, component)?;
-                out["points"] = self.component_points(f, spec, item)?;
+                self.at_component(f, spec, item, &mut out)?;
                 out[COMPONENT] = json!(component);
-                if item == component::SHAFT
-                    && f.kind == HoleKind::Plain
-                    && let Some(shaft) = &spec.shaft
-                    && out["diameter_mm"]
-                        .as_f64()
-                        .is_some_and(|d| d <= shaft.diameter_mm)
-                {
-                    return Err(self.error(
-                        id,
-                        "diameter",
-                        format!(
-                            "the shaft of {} is {} mm wide; its hole must be wider",
-                            spec.id, shaft.diameter_mm
-                        ),
-                    ));
-                }
+            }
+            HoleAt::CrossPart(CrossPartRef::Placed(at)) => {
+                let beside = self.beside(id, &at.placed)?;
+                self.at_component(f, &beside.spec, &at.item, &mut out)?;
+                out["seat"] = seat(&beside.seat);
+                // What the worker calls it when it does not lie flat there.
+                out["seat"]["of"] = json!(COMPONENT);
             }
             HoleAt::CrossPart(CrossPartRef::Interface(on)) => {
                 let size = f.size.as_deref().unwrap_or_default();
@@ -3347,7 +3367,7 @@ impl<'g> Resolver<'g> {
                 };
                 self.interface_points(id, on, mine, &mut out)?;
             }
-            HoleAt::CrossPart(CrossPartRef::Component { .. }) => {
+            HoleAt::CrossPart(CrossPartRef::Component { .. } | CrossPartRef::Placed(_)) => {
                 return Err(self.error(id, "at", "a component's points take holes, not pins"));
             }
             HoleAt::CrossPart(CrossPartRef::Skeleton { .. }) => {
@@ -3977,6 +3997,48 @@ impl<'g> Resolver<'g> {
             }
         };
         self.spec(id, "at.component", placed)
+    }
+
+    /// The component that stands in the project at `place`, for the holes `id`
+    /// at its points (F-404).
+    fn beside(&self, id: &str, place: &str) -> Result<&'g Beside, Error> {
+        match self.pinned.placed.get(place) {
+            Some(Ok(beside)) => Ok(beside),
+            Some(Err(why)) => Err(self.error(id, "at.component", why.clone())),
+            None => Err(self.error(
+                id,
+                "at.component",
+                format!("the part is built outside a project, so nothing stands at {place:?}"),
+            )),
+        }
+    }
+
+    /// Hole `f` at `item` of the component `spec`: its points, and that its
+    /// shaft goes through.
+    fn at_component(
+        &self,
+        f: &Hole,
+        spec: &component::Spec,
+        item: &str,
+        out: &mut Value,
+    ) -> Result<(), Error> {
+        out["points"] = self.component_points(f, spec, item)?;
+        let wide = out["diameter_mm"].as_f64();
+        if item == component::SHAFT
+            && f.kind == HoleKind::Plain
+            && let Some(shaft) = &spec.shaft
+            && wide.is_some_and(|d| d <= shaft.diameter_mm)
+        {
+            return Err(self.error(
+                &f.id,
+                "diameter",
+                format!(
+                    "the shaft of {} is {} mm wide; its hole must be wider",
+                    spec.id, shaft.diameter_mm
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// The points of a component's mounting interface that hole `f` is

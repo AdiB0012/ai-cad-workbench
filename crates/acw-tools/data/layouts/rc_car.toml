@@ -1,0 +1,716 @@
+# A 1:10 RC car (F-413): one flat plate, the motor lying across the car just
+# ahead of the rear axle, and its pinion running straight on a spur gear on
+# that axle, with the differential inside that gear.
+#
+# The arrangement is what cars of this kind have in common, as the sources
+# say. The sizes are the limits that racing sets for a car of 1:10, a bought
+# part has its real size, and nothing was measured on a kit or taken from a
+# plan of one. How this file is read, and what it may hold, stands in
+# src/layouts/file.rs.
+#
+# X runs forward from the middle of the wheelbase, Y to the left and Z up from
+# the ground.
+
+schema_version = 1
+id = "rc_car"
+name = { en = "1:10 RC car", de = "RC-Auto 1:10" }
+about = { en = "A flat plate carries everything. The motor lies across the car at the rear, and its pinion drives the rear axle directly. The differential sits inside the large gear. It needs the fewest drivetrain parts, so it suits a first car.", de = "Eine flache Platte trägt alles. Der Motor liegt hinten quer im Auto, und sein Ritzel treibt die Hinterachse direkt an. Das Differenzial sitzt im großen Zahnrad. So braucht der Antrieb die wenigsten Teile und passt gut zu einem ersten Auto." }
+design = "Drawn for AI CAD Workbench from the published sizes below. No kit and no maker's plan was copied."
+one_to = 10
+
+needs = [
+  { en = "Two gears of the same pitch: a pinion for the motor and a spur gear for the rear axle", de = "Zwei Zahnräder gleicher Teilung: ein Ritzel für den Motor und ein Hauptzahnrad für die Hinterachse" },
+  { en = "A rear axle with a differential and two ball bearings, and bearings for the front wheels", de = "Eine Hinterachse mit Differenzial und zwei Kugellagern, und Lager für die Vorderräder" },
+  { en = "Four wheels with tyres, bought or printed", de = "Vier Räder mit Reifen, gekauft oder gedruckt" },
+  { en = "M3 screws with heat-set inserts", de = "M3-Schrauben mit Einschmelzgewinden" },
+  { en = "A chassis plate about 30 cm long, which most printers make in two pieces", de = "Eine Chassisplatte von etwa 30 cm, die die meisten Drucker in zwei Teilen machen" },
+]
+
+# --- Sizes ------------------------------------------------------------------
+
+[[parameters]]
+id = "wheelbase"
+value = "270 mm"
+cite = ["efra-touring"]
+why = { en = "From axle to axle: the longest that EFRA allows a 1:10 track car", de = "Von Achse zu Achse: das Längste, das die EFRA einem Glattbahnauto in 1:10 erlaubt" }
+
+[[parameters]]
+id = "car_width"
+value = "190 mm"
+cite = ["efra-touring"]
+why = { en = "Over the wheels: the widest that EFRA allows a 1:10 track car without its body", de = "Über die Räder: das Breiteste, das die EFRA einem Glattbahnauto in 1:10 ohne Karosserie erlaubt" }
+
+[[parameters]]
+id = "tyre_d"
+value = "63 mm"
+cite = ["tyre-size"]
+why = { en = "The tyres' diameter: a common size for 1:10 track cars", de = "Der Durchmesser der Reifen: eine gängige Größe für Glattbahnautos in 1:10" }
+
+[[parameters]]
+id = "front_tyre_w"
+value = "26 mm"
+cite = ["tyre-size", "efra-touring"]
+why = { en = "The front tyres' width: a common size, within the 24 to 28 mm of EFRA", de = "Die Breite der Vorderreifen: eine gängige Größe, innerhalb der 24 bis 28 mm der EFRA" }
+
+[[parameters]]
+id = "rear_tyre_w"
+value = "26 mm"
+cite = ["tyre-size", "efra-touring"]
+why = { en = "The rear tyres' width: a common size, within the 24 to 28 mm of EFRA", de = "Die Breite der Hinterreifen: eine gängige Größe, innerhalb der 24 bis 28 mm der EFRA" }
+
+[[parameters]]
+id = "front_track"
+value = "car_width - front_tyre_w"
+why = { en = "Between the middles of the front tyres, so the car keeps its width", de = "Zwischen den Mitten der Vorderreifen, damit das Auto seine Breite behält" }
+
+[[parameters]]
+id = "rear_track"
+value = "car_width - rear_tyre_w"
+why = { en = "Between the middles of the rear tyres, so the car keeps its width", de = "Zwischen den Mitten der Hinterreifen, damit das Auto seine Breite behält" }
+
+[[parameters]]
+id = "axle_h"
+value = "tyre_d / 2"
+why = { en = "How high both axles stand above the ground: half a tyre", de = "Wie hoch beide Achsen über dem Boden stehen: ein halber Reifen" }
+
+[[parameters]]
+id = "ride_height"
+value = "5 mm"
+cite = ["efra-touring"]
+why = { en = "From the ground to the underside of the plate: the least that EFRA allows a 1:10 track car", de = "Vom Boden bis zur Unterseite der Platte: das Mindeste, das die EFRA einem Glattbahnauto in 1:10 erlaubt" }
+
+[[parameters]]
+id = "plate_t"
+value = "2.5 mm * 12 / 10"
+cite = ["x12-specs"]
+why = { en = "How thick the plate is: the 2.5 mm of a 1:12 car of this kind, at 1:10", de = "Wie dick die Platte ist: die 2,5 mm eines Autos dieser Art in 1:12, umgerechnet auf 1:10" }
+
+[[parameters]]
+id = "bay_room"
+value = "{fit.loose}"
+why = { en = "Room on each side of what is bought: the loose fit of the printer and the material", de = "Platz auf jeder Seite von allem Gekauften: die lose Passung von Drucker und Material" }
+
+[[parameters]]
+id = "motor_d"
+value = "{motor.diameter}"
+why = { en = "The motor's diameter: {motor.name}, the proposal", de = "Der Durchmesser des Motors: {motor.name}, der Vorschlag" }
+
+[[parameters]]
+id = "motor_l"
+value = "{motor.length}"
+why = { en = "How long the motor is without its shaft: {motor.name}, the proposal", de = "Wie lang der Motor ohne Welle ist: {motor.name}, der Vorschlag" }
+
+[[parameters]]
+id = "drive_module"
+value = "25.4 mm / 48"
+cite = ["gear-pitch"]
+why = { en = "The gears' pitch: 48 teeth per inch, common for cars of 1:10", de = "Die Teilung der Zahnräder: 48 Zähne je Zoll, gängig für Autos in 1:10" }
+
+[[parameters]]
+id = "drive_pinion_teeth"
+value = "18"
+cite = ["khk-gears"]
+why = { en = "The motor's pinion: the fewest teeth that are cut without weakening their roots", de = "Das Ritzel des Motors: die wenigsten Zähne, die ohne Schwächung am Fuß entstehen" }
+
+[[parameters]]
+id = "drive_gear_teeth"
+value = "98"
+cite = ["efra-touring"]
+why = { en = "The spur gear on the rear axle: the largest that hangs no lower than the plate", de = "Das Hauptzahnrad auf der Hinterachse: das größte, das nicht tiefer hängt als die Platte" }
+
+[[parameters]]
+id = "drive_centre"
+value = "(drive_pinion_teeth + drive_gear_teeth) * drive_module / 2 + {play}"
+why = { en = "From the motor's shaft to the rear axle: the distance the two gears need, with their play", de = "Von der Motorwelle zur Hinterachse: der Abstand, den die beiden Zahnräder brauchen, mit ihrem Spiel" }
+
+[[parameters]]
+id = "ground_clearance"
+value = "min(ride_height, axle_h - (drive_gear_teeth + 2) * drive_module / 2)"
+why = { en = "The lowest point of the car above the ground: the plate or the spur gear", de = "Der tiefste Punkt des Autos über dem Boden: die Platte oder das Hauptzahnrad" }
+
+[[parameters]]
+id = "battery_l"
+value = "139 mm"
+cite = ["efra-battery"]
+why = { en = "How long the battery may be: the largest 2S pack that EFRA admits", de = "Wie lang der Akku sein darf: der größte 2S-Akku, den die EFRA zulässt" }
+
+[[parameters]]
+id = "battery_w"
+value = "47 mm"
+cite = ["efra-battery"]
+why = { en = "How wide the battery may be: the largest 2S pack that EFRA admits", de = "Wie breit der Akku sein darf: der größte 2S-Akku, den die EFRA zulässt" }
+
+[[parameters]]
+id = "battery_h"
+value = "25.1 mm"
+cite = ["efra-battery"]
+why = { en = "How high the battery may be: the largest 2S pack that EFRA admits", de = "Wie hoch der Akku sein darf: der größte 2S-Akku, den die EFRA zulässt" }
+
+[[parameters]]
+id = "servo_l"
+value = "{servo.length}"
+why = { en = "How long the steering servo is: {servo.name}, the proposal", de = "Wie lang das Lenkservo ist: {servo.name}, der Vorschlag" }
+
+[[parameters]]
+id = "servo_w"
+value = "{servo.width}"
+why = { en = "How wide the steering servo is: {servo.name}, the proposal", de = "Wie breit das Lenkservo ist: {servo.name}, der Vorschlag" }
+
+[[parameters]]
+id = "servo_h"
+value = "{servo.height}"
+why = { en = "How high the steering servo is: {servo.name}, the proposal", de = "Wie hoch das Lenkservo ist: {servo.name}, der Vorschlag" }
+
+[[parameters]]
+id = "esc_l"
+value = "{esc.length}"
+why = { en = "How long the speed controller is: {esc.name}, the proposal", de = "Wie lang der Regler ist: {esc.name}, der Vorschlag" }
+
+[[parameters]]
+id = "esc_w"
+value = "{esc.width}"
+why = { en = "How wide the speed controller is: {esc.name}, the proposal", de = "Wie breit der Regler ist: {esc.name}, der Vorschlag" }
+
+[[parameters]]
+id = "esc_h"
+value = "{esc.height}"
+why = { en = "How high the speed controller is: {esc.name}, the proposal", de = "Wie hoch der Regler ist: {esc.name}, der Vorschlag" }
+
+[[parameters]]
+id = "receiver_l"
+value = "{receiver.length}"
+why = { en = "How long the receiver is: {receiver.name}, the proposal", de = "Wie lang der Empfänger ist: {receiver.name}, der Vorschlag" }
+
+[[parameters]]
+id = "receiver_w"
+value = "{receiver.width}"
+why = { en = "How wide the receiver is: {receiver.name}, the proposal", de = "Wie breit der Empfänger ist: {receiver.name}, der Vorschlag" }
+
+[[parameters]]
+id = "receiver_h"
+value = "{receiver.height}"
+why = { en = "How high the receiver is: {receiver.name}, the proposal", de = "Wie hoch der Empfänger ist: {receiver.name}, der Vorschlag" }
+
+# --- Skeleton ---------------------------------------------------------------
+
+[skeleton.ground]
+kind = "plane"
+plane = "XY"
+
+[skeleton.middle]
+kind = "plane"
+plane = "XZ"
+
+[skeleton.floor]
+kind = "plane"
+plane = "XY"
+offset = "ride_height"
+
+[skeleton.deck]
+kind = "plane"
+plane = "XY"
+offset = "ride_height + plate_t"
+
+[skeleton.rear_axle]
+kind = "axis"
+axis = "Y"
+through = ["-wheelbase / 2", "0 mm", "axle_h"]
+
+[skeleton.front_axle]
+kind = "axis"
+axis = "Y"
+through = ["wheelbase / 2", "0 mm", "axle_h"]
+
+[skeleton.motor_axis]
+kind = "axis"
+axis = "Y"
+through = ["-wheelbase / 2 + drive_centre", "0 mm", "axle_h"]
+
+[skeleton.battery_bay]
+kind = "space"
+from = ["-battery_l / 2 - bay_room", "-battery_w / 2 - bay_room", "ride_height + plate_t"]
+to = ["battery_l / 2 + bay_room", "battery_w / 2 + bay_room", "ride_height + plate_t + battery_h + bay_room"]
+
+# Halfway between the battery and the front axle.
+[skeleton.servo_bay]
+kind = "space"
+from = ["(battery_l + wheelbase) / 4 - servo_l / 2 - bay_room", "-servo_w / 2 - bay_room", "ride_height + plate_t"]
+to = ["(battery_l + wheelbase) / 4 + servo_l / 2 + bay_room", "servo_w / 2 + bay_room", "ride_height + plate_t + servo_h + bay_room"]
+
+# Beside the rear half of the battery, near the motor. A wall as thick as the
+# plate has room between the two.
+[skeleton.esc_bay]
+kind = "space"
+from = ["-battery_l / 2 - bay_room", "-battery_w / 2 - plate_t - esc_w - 3 * bay_room", "ride_height + plate_t"]
+to = ["-battery_l / 2 + esc_l + bay_room", "-battery_w / 2 - plate_t - bay_room", "ride_height + plate_t + esc_h + bay_room"]
+
+# Beside the front half, on the other side.
+[skeleton.receiver_bay]
+kind = "space"
+from = ["battery_l / 2 - receiver_l - bay_room", "battery_w / 2 + plate_t + bay_room", "ride_height + plate_t"]
+to = ["battery_l / 2 + bay_room", "battery_w / 2 + plate_t + receiver_w + 3 * bay_room", "ride_height + plate_t + receiver_h + bay_room"]
+
+# --- Slots ------------------------------------------------------------------
+
+# Lengthwise in the middle of the car, with the shaft to the left. The spur
+# gear is a quarter of the motor's diameter beside it, so that is how far
+# either may slide along its axis before the gears miss each other.
+[[slots]]
+id = "motor"
+name = { en = "Motor", de = "Motor" }
+kinds = ["motor_brushed", "motor_brushless"]
+proposed = "mabuchi-rs-540sh"
+held_by = "motor_mount"
+on = { skeleton = "motor_axis" }
+anchor = { axis = "Z" }
+flip = true
+offset = ["0 mm", "motor_l / 2", "0 mm"]
+
+# In the spur gear on the rear axle. The library has none to propose.
+[[slots]]
+id = "differential"
+name = { en = "Differential", de = "Differenzial" }
+kinds = ["gear", "other"]
+on = { skeleton = "rear_axle" }
+anchor = { axis = "Z" }
+flip = true
+offset = ["0 mm", "motor_l / 2 + motor_d / 4", "0 mm"]
+
+[[slots]]
+id = "battery"
+name = { en = "Battery", de = "Akku" }
+kinds = ["battery"]
+proposed = "gens-ace-redline-2s-5000"
+held_by = "battery_tray"
+on = { skeleton = "battery_bay" }
+
+[[slots]]
+id = "servo"
+name = { en = "Steering servo", de = "Lenkservo" }
+kinds = ["servo"]
+proposed = "hitec-hs-422"
+held_by = "servo_mount"
+on = { skeleton = "servo_bay" }
+
+[[slots]]
+id = "esc"
+name = { en = "Speed controller", de = "Fahrtregler" }
+kinds = ["esc"]
+proposed = "hobbywing-quicrun-wp-1060"
+held_by = "chassis"
+on = { skeleton = "esc_bay" }
+
+[[slots]]
+id = "receiver"
+name = { en = "Receiver", de = "Empfänger" }
+kinds = ["receiver"]
+proposed = "flysky-fs-ia6b"
+held_by = "chassis"
+on = { skeleton = "receiver_bay" }
+
+# --- Interfaces -------------------------------------------------------------
+# Where the screws go is a start that follows the sizes of what stands there.
+# They come through the plate from below, into inserts in the part above.
+
+# Under the half of the motor that is nearer to its shaft.
+[interfaces.motor_foot]
+on = { skeleton = "deck" }
+at = ["-wheelbase / 2 + drive_centre", "motor_l / 2 - motor_d / 2"]
+holes = [
+  { id = "rear_left", at = ["-motor_d / 2", "motor_d / 4"] },
+  { id = "front_left", at = ["motor_d / 2", "motor_d / 4"] },
+  { id = "rear_right", at = ["-motor_d / 2", "-motor_d / 4"] },
+  { id = "front_right", at = ["motor_d / 2", "-motor_d / 4"] },
+]
+joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
+
+# On the motor's side of the spur gear, in line with the face that holds the
+# motor. The gear carries the differential, and the differential the left wheel,
+# so no bearing may stand between the two.
+[interfaces.axle_left]
+on = { skeleton = "deck" }
+at = ["-wheelbase / 2", "motor_l / 2"]
+holes = [
+  { id = "rear", at = ["-motor_d / 2", "0 mm"] },
+  { id = "front", at = ["motor_d / 2", "0 mm"] },
+]
+joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
+
+# Between the middle of the car and the right wheel.
+[interfaces.axle_right]
+on = { skeleton = "deck" }
+at = ["-wheelbase / 2", "-(rear_track - rear_tyre_w) / 3"]
+holes = [
+  { id = "rear", at = ["-motor_d / 2", "0 mm"] },
+  { id = "front", at = ["motor_d / 2", "0 mm"] },
+]
+joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
+
+[interfaces.battery_floor]
+on = { skeleton = "deck" }
+holes = [
+  { id = "rear_left", at = ["-battery_l / 3", "battery_w / 3"] },
+  { id = "front_left", at = ["battery_l / 3", "battery_w / 3"] },
+  { id = "rear_right", at = ["-battery_l / 3", "-battery_w / 3"] },
+  { id = "front_right", at = ["battery_l / 3", "-battery_w / 3"] },
+]
+joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
+
+[interfaces.servo_foot]
+on = { skeleton = "deck" }
+at = ["(battery_l + wheelbase) / 4", "0 mm"]
+holes = [
+  { id = "rear_left", at = ["-servo_l / 2 - servo_w / 2", "servo_w / 2"] },
+  { id = "front_left", at = ["servo_l / 2 + servo_w / 2", "servo_w / 2"] },
+  { id = "rear_right", at = ["-servo_l / 2 - servo_w / 2", "-servo_w / 2"] },
+  { id = "front_right", at = ["servo_l / 2 + servo_w / 2", "-servo_w / 2"] },
+]
+joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
+
+[interfaces.front_beam]
+on = { skeleton = "deck" }
+at = ["wheelbase / 2", "0 mm"]
+holes = [
+  { id = "rear_left", at = ["-tyre_d / 8", "front_track / 8"] },
+  { id = "front_left", at = ["tyre_d / 8", "front_track / 8"] },
+  { id = "rear_right", at = ["-tyre_d / 8", "-front_track / 8"] },
+  { id = "front_right", at = ["tyre_d / 8", "-front_track / 8"] },
+]
+joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
+
+# --- Rules ------------------------------------------------------------------
+
+[[rules]]
+id = "gears"
+text = { en = "The pinion on the motor meshes directly with the spur gear on the rear axle.", de = "Das Ritzel auf dem Motor greift direkt in das Hauptzahnrad auf der Hinterachse." }
+cite = ["direct-drive", "khk-gears"]
+checks = [
+  { kind = "mesh", pinion_on = "motor_axis", gear_on = "rear_axle", module = "drive_module", pinion_teeth = "drive_pinion_teeth", gear_teeth = "drive_gear_teeth" },
+  { kind = "stands", slot = "motor", slide = "motor_d / 4" },
+]
+
+[[rules]]
+id = "differential"
+text = { en = "The differential sits on the rear axle, in the spur gear.", de = "Das Differenzial sitzt auf der Hinterachse, im Hauptzahnrad." }
+cite = ["x12-specs"]
+checks = [{ kind = "stands", slot = "differential", slide = "motor_d / 4" }]
+
+[[rules]]
+id = "motor"
+text = { en = "The motor lies across the car, ahead of the rear axle and clear of the plate.", de = "Der Motor liegt quer im Auto, vor der Hinterachse und frei über der Platte." }
+cite = ["x12-specs", "direct-drive"]
+checks = [
+  { kind = "apart", from = "rear_axle", to = "motor_axis", along = "X", least = "motor_d / 2" },
+  { kind = "apart", from = "deck", to = "motor_axis", along = "Z", least = "motor_d / 2" },
+]
+
+[[rules]]
+id = "axles"
+text = { en = "The two axles are a wheelbase apart, and both stand half a tyre above the ground.", de = "Die beiden Achsen liegen einen Radstand auseinander und einen halben Reifen über dem Boden." }
+checks = [
+  { kind = "apart", from = "rear_axle", to = "front_axle", along = "X", least = "wheelbase", most = "wheelbase" },
+  { kind = "apart", from = "ground", to = "rear_axle", along = "Z", least = "tyre_d / 2", most = "tyre_d / 2" },
+  { kind = "apart", from = "ground", to = "front_axle", along = "Z", least = "tyre_d / 2", most = "tyre_d / 2" },
+]
+
+[[rules]]
+id = "width"
+text = { en = "The wheels stay within the width of the car, 190 mm at most.", de = "Die Räder bleiben innerhalb der Breite des Autos, höchstens 190 mm." }
+cite = ["efra-touring"]
+checks = [
+  { kind = "size", value = "front_track + front_tyre_w", most = "car_width" },
+  { kind = "size", value = "rear_track + rear_tyre_w", most = "car_width" },
+  { kind = "size", value = "car_width", most = "190 mm" },
+]
+
+[[rules]]
+id = "clearance"
+text = { en = "The plate stays at least 5 mm above the ground, and the spur gear at least 1 mm.", de = "Die Platte bleibt mindestens 5 mm über dem Boden und das Hauptzahnrad mindestens 1 mm." }
+cite = ["efra-touring"]
+checks = [
+  { kind = "apart", from = "ground", to = "floor", along = "Z", least = "5 mm" },
+  { kind = "size", value = "ground_clearance", least = "1 mm" },
+  { kind = "size", value = "axle_h - (drive_gear_teeth + 2) * drive_module / 2", least = "1 mm" },
+]
+
+[[rules]]
+id = "battery"
+text = { en = "The battery lies lengthwise on the centre line, between the motor and the steering servo.", de = "Der Akku liegt längs auf der Mittellinie, zwischen dem Motor und dem Lenkservo." }
+cite = ["battery-position"]
+checks = [
+  { kind = "apart", from = "middle", to = "battery_bay", along = "Y", middles = true, least = "0 mm", most = "0 mm" },
+  { kind = "apart", from = "motor_axis", to = "battery_bay", along = "X", least = "motor_d / 2" },
+  { kind = "apart", from = "battery_bay", to = "servo_bay", along = "X", least = "0 mm" },
+  { kind = "stands", slot = "battery" },
+]
+
+[[rules]]
+id = "servo"
+text = { en = "The steering servo stands on the centre line, behind the front axle.", de = "Das Lenkservo steht auf der Mittellinie, hinter der Vorderachse." }
+checks = [
+  { kind = "apart", from = "middle", to = "servo_bay", along = "Y", middles = true, least = "0 mm", most = "0 mm" },
+  { kind = "apart", from = "servo_bay", to = "front_axle", along = "X", least = "0 mm" },
+  { kind = "stands", slot = "servo" },
+]
+
+[[rules]]
+id = "receiver"
+text = { en = "The receiver lies on the other side of the battery than the speed controller, away from its cables.", de = "Der Empfänger liegt auf der anderen Seite des Akkus als der Regler, weg von dessen Kabeln." }
+checks = [
+  { kind = "apart", from = "esc_bay", to = "receiver_bay", along = "Y", least = "battery_w" },
+]
+
+# --- Plan -------------------------------------------------------------------
+
+[[parts]]
+id = "chassis"
+name = { en = "Chassis plate", de = "Chassisplatte" }
+note = { en = "Lies between the planes floor and deck. It needs a slot under the spur gear, which reaches below the deck. It is longer than most printers are, so it is made in two pieces that are joined.", de = "Liegt zwischen den Ebenen floor und deck. Unter dem Hauptzahnrad braucht sie einen Schlitz, weil es tiefer reicht als das Deck. Sie ist länger als die meisten Drucker und wird deshalb in zwei Teilen gedruckt, die man verbindet." }
+
+[[parts]]
+id = "motor_mount"
+name = { en = "Motor mount", de = "Motorhalter" }
+needs = ["chassis"]
+note = { en = "Holds the motor by the face its shaft comes out of. Its holes are slots, so the mesh can be set.", de = "Hält den Motor an der Seite, aus der die Welle kommt. Seine Löcher sind Langlöcher, damit sich das Spiel der Zahnräder einstellen lässt." }
+
+[[parts]]
+id = "axle_block_left"
+name = { en = "Left axle block", de = "Achsblock links" }
+needs = ["chassis"]
+note = { en = "Holds a bearing of the rear axle on the motor's side of the spur gear, so the differential can carry the left wheel.", de = "Hält ein Lager der Hinterachse auf der Motorseite des Hauptzahnrads, damit das Differenzial das linke Rad tragen kann." }
+
+[[parts]]
+id = "axle_block_right"
+name = { en = "Right axle block", de = "Achsblock rechts" }
+needs = ["chassis"]
+
+[[parts]]
+id = "differential"
+name = { en = "Differential", de = "Differenzial" }
+needs = ["axle_block_left", "axle_block_right"]
+note = { en = "Sits inside the spur gear on the rear axle, so the outer wheel can turn faster in a corner. The right wheel is fixed to the axle, and the left one to the differential, which turns on the axle.", de = "Sitzt im Hauptzahnrad auf der Hinterachse, damit sich das äußere Rad in der Kurve schneller drehen kann. Das rechte Rad sitzt fest auf der Achse und das linke am Differenzial, das sich auf der Achse dreht." }
+
+[[parts]]
+id = "battery_tray"
+name = { en = "Battery tray", de = "Akkuhalter" }
+needs = ["chassis"]
+
+[[parts]]
+id = "servo_mount"
+name = { en = "Servo mount", de = "Servohalter" }
+needs = ["chassis"]
+
+[[parts]]
+id = "front_beam"
+name = { en = "Front axle beam", de = "Vorderachsträger" }
+needs = ["chassis"]
+note = { en = "Carries both steering knuckles and stands on the front axle.", de = "Trägt beide Achsschenkel und steht auf der Vorderachse." }
+
+[[parts]]
+id = "knuckle_left"
+name = { en = "Left steering knuckle", de = "Achsschenkel links" }
+needs = ["front_beam", "servo_mount"]
+
+[[parts]]
+id = "knuckle_right"
+name = { en = "Right steering knuckle", de = "Achsschenkel rechts" }
+needs = ["front_beam", "servo_mount"]
+
+[[tasks]]
+id = "roll_test"
+name = { en = "Roll it by hand, then drive it without a body", de = "Von Hand rollen, dann ohne Karosserie fahren" }
+needs = ["motor_mount", "differential", "battery_tray", "knuckle_left", "knuckle_right"]
+
+[[parts]]
+id = "bumper"
+name = { en = "Front bumper", de = "Stoßstange vorne" }
+needs = ["roll_test"]
+note = { en = "Stands ahead of the front wheels and takes the hit.", de = "Steht vor den Vorderrädern und fängt den Stoß ab." }
+
+[[parts]]
+id = "body_posts"
+name = { en = "Body posts", de = "Karosseriehalter" }
+needs = ["roll_test"]
+
+[[parts]]
+id = "body"
+name = { en = "Body", de = "Karosserie" }
+needs = ["body_posts", "bumper"]
+note = { en = "The motor, the battery and the servo have to fit under it.", de = "Motor, Akku und Servo müssen darunter passen." }
+
+[[questions]]
+id = "motor"
+question = { en = "Which motor and which speed controller drive the car?", de = "Welcher Motor und welcher Regler treiben das Auto an?" }
+proposal = { en = "A brushed motor of the 540 size, {motor.name}, with the speed controller {esc.name}. Both are in the component library and suit a first car. A brushless motor needs a brushless controller.", de = "Ein Bürstenmotor der Größe 540, {motor.name}, mit dem Regler {esc.name}. Beide stehen in der Komponentenbibliothek und passen zu einem ersten Auto. Ein bürstenloser Motor braucht einen bürstenlosen Regler." }
+blocks = ["motor_mount"]
+
+[[questions]]
+id = "gears"
+question = { en = "Which gears drive the rear axle, and are they bought or printed?", de = "Welche Zahnräder treiben die Hinterachse an, und werden sie gekauft oder gedruckt?" }
+proposal = { en = "48 pitch with 18 and 98 teeth, about 5.4 to 1: a bought steel pinion and a printed spur gear. A smaller spur gear makes the car faster and weaker.", de = "Teilung 48 mit 18 und 98 Zähnen, etwa 5,4 zu 1: ein gekauftes Ritzel aus Stahl und ein gedrucktes Hauptzahnrad. Ein kleineres Hauptzahnrad macht das Auto schneller und schwächer." }
+blocks = ["motor_mount"]
+
+[[questions]]
+id = "battery"
+question = { en = "Which battery goes in?", de = "Welcher Akku kommt hinein?" }
+proposal = { en = "A 2S hard case pack such as {battery.name}. The bay takes the largest pack of this kind that racing admits.", de = "Ein 2S-Akku im Hartschalengehäuse wie {battery.name}. Der Platz reicht für den größten dieser Art, der in Rennen zugelassen ist." }
+blocks = ["battery_tray"]
+
+[[questions]]
+id = "servo"
+question = { en = "Which servo steers the car?", de = "Welches Servo lenkt das Auto?" }
+proposal = { en = "One of the standard size, such as {servo.name}.", de = "Eines der Standardgröße, wie {servo.name}." }
+blocks = ["servo_mount"]
+
+[[questions]]
+id = "receiver"
+question = { en = "Which receiver belongs to your transmitter?", de = "Welcher Empfänger gehört zu Ihrem Sender?" }
+proposal = { en = "{receiver.name}, which is in the component library.", de = "{receiver.name}, er steht in der Komponentenbibliothek." }
+
+[[questions]]
+id = "rear_axle"
+question = { en = "What is the rear axle, and which bearings carry it?", de = "Was ist die Hinterachse, und welche Lager tragen sie?" }
+proposal = { en = "A bought axle for cars of this kind, with the two ball bearings made for it.", de = "Eine gekaufte Achse für Autos dieser Art, mit den zwei passenden Kugellagern." }
+blocks = ["axle_block_left", "axle_block_right"]
+
+[[questions]]
+id = "differential"
+question = { en = "Which differential goes into the rear axle?", de = "Welches Differenzial kommt in die Hinterachse?" }
+proposal = { en = "A bought ball differential made for the rear axle. Its balls sit in holes of the spur gear, so choose it before the spur gear is made. Without a differential both rear wheels always turn alike, and one of them slips in every corner.", de = "Ein gekauftes Kugeldifferenzial, das zur Hinterachse passt. Seine Kugeln sitzen in Löchern des Hauptzahnrads, also wählen Sie es, bevor das Hauptzahnrad gemacht wird. Ohne Differenzial drehen sich beide Hinterräder immer gleich, und eines rutscht in jeder Kurve." }
+cite = ["x12-specs", "differentials"]
+blocks = ["differential"]
+
+[[questions]]
+id = "wheels"
+question = { en = "Do you buy the wheels and tyres, or print them?", de = "Kaufen Sie die Räder und Reifen, oder drucken Sie sie?" }
+proposal = { en = "Print the wheels, and the tyres in TPU. The app has a ready-made wheel and tyre to start from.", de = "Die Räder drucken, und die Reifen aus TPU. Die App hat ein fertiges Rad und einen fertigen Reifen als Ausgangspunkt." }
+blocks = ["knuckle_left", "knuckle_right"]
+
+[[questions]]
+id = "plate"
+question = { en = "What is the chassis plate made of?", de = "Woraus ist die Chassisplatte?" }
+proposal = { en = "Printed in pieces that are joined. A plate of glass or carbon fibre is stiffer, and has to be cut to shape.", de = "In Teilen gedruckt, die man verbindet. Eine Platte aus Glas- oder Kohlefaser ist steifer, muss aber zugeschnitten werden." }
+blocks = ["chassis"]
+
+# --- Picture ----------------------------------------------------------------
+# From above, drawn in this order. `twin` draws it on the other side as well.
+
+[[picture]]
+kind = "plate"
+at = ["0 mm", "0 mm"]
+size = ["wheelbase + tyre_d / 2", "battery_w + 2 * (plate_t + esc_w + 3 * bay_room)"]
+
+[[picture]]
+kind = "axle"
+at = ["-wheelbase / 2", "0 mm"]
+size = ["motor_d / 4", "rear_track"]
+
+[[picture]]
+kind = "axle"
+at = ["wheelbase / 2", "0 mm"]
+size = ["motor_d / 4", "front_track"]
+
+[[picture]]
+kind = "tyre"
+at = ["-wheelbase / 2", "rear_track / 2"]
+size = ["tyre_d", "rear_tyre_w"]
+twin = true
+
+[[picture]]
+kind = "tyre"
+at = ["wheelbase / 2", "front_track / 2"]
+size = ["tyre_d", "front_tyre_w"]
+twin = true
+
+[[picture]]
+kind = "gear"
+at = ["-wheelbase / 2", "motor_l / 2 + motor_d / 4"]
+size = ["(drive_gear_teeth + 2) * drive_module", "motor_d / 5"]
+
+[[picture]]
+kind = "gear"
+at = ["-wheelbase / 2 + drive_centre", "motor_l / 2 + motor_d / 4"]
+size = ["(drive_pinion_teeth + 2) * drive_module", "motor_d / 5"]
+
+[[picture]]
+kind = "slot"
+slot = "motor"
+at = ["-wheelbase / 2 + drive_centre", "0 mm"]
+size = ["motor_d", "motor_l"]
+
+[[picture]]
+kind = "slot"
+slot = "differential"
+at = ["-wheelbase / 2", "motor_l / 2 + motor_d / 4"]
+size = ["motor_d", "motor_d / 2"]
+
+[[picture]]
+kind = "slot"
+slot = "battery"
+at = ["0 mm", "0 mm"]
+size = ["battery_l", "battery_w"]
+
+[[picture]]
+kind = "slot"
+slot = "servo"
+at = ["(battery_l + wheelbase) / 4", "0 mm"]
+size = ["servo_l", "servo_w"]
+
+[[picture]]
+kind = "slot"
+slot = "esc"
+at = ["-battery_l / 2 + esc_l / 2", "-battery_w / 2 - plate_t - esc_w / 2 - 2 * bay_room"]
+size = ["esc_l", "esc_w"]
+
+[[picture]]
+kind = "slot"
+slot = "receiver"
+at = ["battery_l / 2 - receiver_l / 2", "battery_w / 2 + plate_t + receiver_w / 2 + 2 * bay_room"]
+size = ["receiver_l", "receiver_w"]
+
+# --- Sources ----------------------------------------------------------------
+
+[sources.efra-touring]
+title = "EFRA Handbook 2026, Appendix 3, electric track cars (EFRA)"
+url = "https://www.efra.ws/wp-content/uploads/2026/06/EFRA%20Handbook%202026%20App3%20v4.pdf"
+checked = "2026-12-27"
+
+[sources.efra-battery]
+title = "Battery homologation procedures 2026 for 2027 events (EFRA)"
+url = "https://www.efra.ws/wp-content/uploads/2026/09/2026%20EFRA%20Battery%20Homologation%20Procedures%20(for%202027%20events).pdf"
+checked = "2026-12-27"
+
+[sources.x12-specs]
+title = "Specifications of a 1:12 pan car: direct drive, motor in the rear pod, ball differential on the rear axle (XRAY)"
+url = "https://teamxray.com/x12/2018/en/specs"
+checked = "2026-12-28"
+
+[sources.tyre-size]
+title = "A 1:10 track tyre of 63 x 26 mm (Miniature Bearings Australia)"
+url = "https://miniaturebearings.com.au/products/blue-63-26-car-1-10-drifthobby-tyre-tyxd06326bl"
+checked = "2026-12-28"
+
+[sources.gear-pitch]
+title = "Gear pitch explained (CompetitionX)"
+url = "https://www.competitionx.com/?p=9089"
+checked = "2026-12-27"
+
+[sources.battery-position]
+title = "RC suspension tuning guide: battery position (CompetitionX)"
+url = "https://www.competitionx.com/rc-tuning-guide/rc-suspension-tuning-guide-battery-position"
+checked = "2026-12-27"
+
+[sources.differentials]
+title = "What a differential does in an RC car (RC Car Action)"
+url = "https://www.rccaraction.com/?p=293664"
+checked = "2026-12-27"
+
+[sources.direct-drive]
+title = "What direct drive means in an RC car (RC Car Action)"
+url = "https://www.rccaraction.com/?p=293648"
+checked = "2026-12-27"
+
+[sources.khk-gears]
+title = "Gear Technical Reference, section 3.5 (KHK Stock Gears)"
+url = "https://khkgears.us/media/izojpong/gear_guide1.pdf"
+checked = "2026-12-27"

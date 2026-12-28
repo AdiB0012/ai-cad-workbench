@@ -4,7 +4,8 @@
   // faces has a Show button, which selects them and frames them in the
   // viewport. A note, such as a sharp corner, shows one too, but leaves the
   // part green. A warning and a failure have a Fix button, which looks for
-  // what helps; the card over the model shows it (F-505). The checks that found nothing of their kind, such as no
+  // what helps; the card over the model shows it (F-505). "Optimize for
+  // printing" beside the part's name does all of it at once. The checks that found nothing of their kind, such as no
   // bridge, share one line. A check that could not run shows an empty badge
   // and why.
   // A part whose holes take their size from a default fit table, or from
@@ -43,8 +44,8 @@
   import { Gradual } from '../lib/gradual.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
-  import { isReference } from '../lib/references';
-  import { showsOrientation } from '../lib/orientation';
+  import { isMade } from '../lib/references';
+  import { betterWay, showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
@@ -63,10 +64,10 @@
 
   /** What says that a part was not checked: it has no shape, or no printer to check it for. */
   const NOT_CHECKED: (string | undefined)[] = ['no_shape', 'no_target'];
-  /** The parts with something to check. One that only holds a file to design around is made nowhere, so it needs neither (F-704). */
+  /** The parts with something to check. One that only holds a file to design around, or a bought component, is made nowhere, so it needs neither (F-704, F-404). */
   const checks = $derived(
     core.checks.filter(
-      ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && isReference(one)),
+      ({ part, error }) => !NOT_CHECKED.includes(error?.code) || !core.parts.some((one) => one.id === part && !isMade(one)),
     ),
   );
   const list = new Gradual(() => checks.length);
@@ -304,6 +305,8 @@
   // waits while a change does, as the core does: a fix needs the staged model.
   const fixId = (part: string, check: CheckName) => `checks.fix.${part}.${check}`;
   const fixes = (part: PartChecks, result: CheckResult) => fixable(result) && !acceptedOf(part, result.check);
+  /** Whether "Optimize for printing" has something to go by: a finding, or a way to lie that prints better. */
+  const improvable = (part: PartChecks) => part.results.some((result) => fixes(part, result)) || betterWay(part.orientation) !== null;
   $effect.pre(() => {
     const removes = core.checks.flatMap((part) =>
       part.results
@@ -422,14 +425,21 @@
     );
     return () => removes.forEach((remove) => remove());
   });
+
+  /** Whether the assembly has rows of its own: in Assemble mode, and elsewhere while something is in the way or a rule of the layout does not hold. */
+  const assembly = $derived(
+    view.mode === 'assemble'
+      ? core.parts.length > 0 || core.layout !== null
+      : core.collisions.findings.length + core.collisions.no_room.length + core.assemblyOrder.findings.length > 0 || (core.layout?.rules.some((rule) => rule.miss !== null) ?? false),
+  );
 </script>
 
 <div class="issues" bind:this={root}>
-  {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length > 0 || core.assemblyOrder.findings.length > 0}
+  {#if assembly}
     <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
   {/if}
   {#if checks.length === 0}
-    <p class="empty">{t('checks.empty')}</p>
+    {#if !assembly}<p class="empty">{t('checks.empty')}</p>{/if}
   {:else}
     <TargetChange bind:this={change} />
     {#if refused}
@@ -445,6 +455,7 @@
             <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
+          {#if improvable(part)}<ActionButton id={`optimize.start.${part.part}`} variant="text" />{/if}
         </div>
         {#if part.error}
           <p class="error">{checksError(part.error)}</p>
@@ -645,7 +656,8 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  .part :global(li .tb:not(.btn)) {
+  .part :global(li .tb:not(.btn)),
+  .head :global(.tb) {
     padding: 4px 8px;
     color: var(--accent);
     font-weight: 500;

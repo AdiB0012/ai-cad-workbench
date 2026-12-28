@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { makeEmpty, open } from './app';
 
 // The first-run guide (spec section 7, "First run"; NF-18, AC-16): from the
 // first start to a motor mount for the slicer on default fits, then the fit
@@ -122,6 +122,7 @@ test('the first start leads from the printer to a motor mount for the slicer and
   await expect(guide(page).getByRole('heading', { name: 'Your first part: a motor mount' })).toBeVisible();
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/first'));
   await button(page, 'New project…').click();
+  await makeEmpty(page);
   await expect(button(page, 'Write the request')).toBeVisible();
   const [over, model] = [await guide(page).boundingBox(), await page.locator('canvas').boundingBox()];
   expect(over!.y + over!.height, 'the guide covers no part of the model').toBeLessThanOrEqual(model!.y + 1);
@@ -270,6 +271,7 @@ test('a request keeps what the user typed, and a finding asks for a fix', async 
   });
   await steps(page).nth(2).click();
   await button(page, 'New project…').click();
+  await makeEmpty(page);
   await box(page).fill('Use metric screws.');
   await button(page, 'Write the request').click();
   await expect(box(page)).toHaveValue(/^Use metric screws\.\n\nMake a motor mount for a 28 mm/);

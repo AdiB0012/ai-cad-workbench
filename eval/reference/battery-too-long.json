@@ -1,0 +1,208 @@
+{
+  "replies": [
+    {
+      "text": "I look the battery up in your library first.",
+      "calls": [{"tool": "find_components", "input": {"text": "Gens Ace Redline"}}]
+    },
+    {
+      "text": "The battery goes into the space between the axles, with the tray around it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A tray around the space for the battery",
+            "spaces": [{"name": "battery_space", "from_mm": [-60, -25, 10], "to_mm": [60, 25, 40]}],
+            "components": [
+              {
+                "part": "battery",
+                "component": "gens-ace-redline-2s-5000",
+                "space": "battery_space",
+                "at_mm": [0, 0, 0]
+              }
+            ],
+            "steps": [
+              "The space between the axles, and the battery in it",
+              "A block of 126 x 56 x 13 mm around and under the space",
+              "The space cut out of it, 10 mm deep"
+            ],
+            "tools": ["set_skeleton", "place_part", "create_part", "add_sketch", "add_extrude"],
+            "call_count": 9,
+            "assertions": [
+              {
+                "id": "tray_x",
+                "kind": "size",
+                "part": "tray",
+                "axis": "X",
+                "min_mm": 125.95,
+                "max_mm": 126.05
+              },
+              {
+                "id": "tray_y",
+                "kind": "size",
+                "part": "tray",
+                "axis": "Y",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "tray_z",
+                "kind": "size",
+                "part": "tray",
+                "axis": "Z",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {"id": "nothing_collides", "kind": "no_collisions"},
+              {"id": "tray_prints", "kind": "checks_pass", "part": "tray"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Your battery does not fit there. The library has it as 139 mm long and the space is 120 mm, so it is 19 mm too long. Turned across or stood up it is longer still than the 50 mm and the 30 mm there. I have built nothing. A battery of up to 120 mm goes in, or the axles have to be 19 mm further apart."
+    },
+    {
+      "text": "I look that one up as well.",
+      "calls": [{"tool": "find_components", "input": {"text": "short pack"}}]
+    },
+    {
+      "text": "It is 96 mm long and needs 20 mm in front of it for its cable: 116 of the 120 mm. So it stands at the back of the space.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A tray of 126 x 56 x 13 mm around the space for the battery, with your short pack in it",
+            "spaces": [{"name": "battery_space", "from_mm": [-60, -25, 10], "to_mm": [60, 25, 40]}],
+            "components": [
+              {
+                "part": "battery",
+                "component": "user-short-pack",
+                "space": "battery_space",
+                "at_mm": [-11, 0, 0]
+              }
+            ],
+            "steps": [
+              "The space between the axles, and the battery in it",
+              "A block of 126 x 56 x 13 mm around and under the space",
+              "The space cut out of it, 10 mm deep"
+            ],
+            "tools": ["set_skeleton", "place_part", "create_part", "add_sketch", "add_extrude"],
+            "call_count": 9,
+            "assertions": [
+              {
+                "id": "tray_x",
+                "kind": "size",
+                "part": "tray",
+                "axis": "X",
+                "min_mm": 125.95,
+                "max_mm": 126.05
+              },
+              {
+                "id": "tray_y",
+                "kind": "size",
+                "part": "tray",
+                "axis": "Y",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "tray_z",
+                "kind": "size",
+                "part": "tray",
+                "axis": "Z",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {"id": "nothing_collides", "kind": "no_collisions"},
+              {"id": "tray_prints", "kind": "checks_pass", "part": "tray"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The space, the battery in it, and the tray around both.",
+      "calls": [
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "battery_space",
+            "space": {"from_mm": [-60, -25, 10], "to_mm": [60, 25, 40]},
+            "intent": "The room between the axles, which cannot get bigger"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "battery",
+            "component": "user-short-pack",
+            "on": {"skeleton": "battery_space"},
+            "offset_mm": [-11, 0, 0],
+            "intent": "At the back of the space, with its cable to the front"
+          }
+        },
+        {"tool": "create_part", "input": {"part": "tray"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "tray",
+            "id": "outline",
+            "intent": "The space with 3 mm around it",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "outside", "rect": {"centre_mm": [0, 0], "length_mm": 126, "width_mm": 56}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "tray",
+            "id": "block",
+            "intent": "The floor and the walls",
+            "profile": "outline",
+            "distance_mm": 13,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "tray",
+            "id": "space_outline",
+            "intent": "The space the battery has",
+            "on": {"face": "block.end"},
+            "entities": [
+              {"id": "space", "rect": {"centre_mm": [0, 0], "length_mm": 120, "width_mm": 50}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "tray",
+            "id": "space",
+            "intent": "The room for the battery and its cable",
+            "profile": "space_outline",
+            "distance_mm": 10,
+            "operation": "cut",
+            "direction": "reverse"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "tray",
+            "on": {"skeleton": "battery_space"},
+            "offset_mm": [0, 0, -3],
+            "intent": "Its floor lies under the space"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tray is built around the space, 126 x 56 x 13 mm, and your short pack fits in it. It lies at the back end, since its cable needs 20 mm at the front."
+    }
+  ]
+}

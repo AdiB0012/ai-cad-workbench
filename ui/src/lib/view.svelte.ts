@@ -36,8 +36,8 @@ export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** The bottom panel's tabs. The print records are Print prep's (F-903). */
 export type BottomTab = 'checks' | 'history' | 'prints' | 'shopping' | 'versions';
-/** The tabs of the panel on the right in Print prep (F-904). */
-export type SideTab = 'assistant' | 'fit';
+/** The tabs of the panel on the right in Print prep (F-904, F-505). */
+export type SideTab = 'assistant' | 'fit' | 'optimize';
 /** The tabs of the panel on the right in Assemble mode (F-111). Design has the assistant alone. */
 export type AssembleTab = 'inspector' | 'assistant';
 /** The tabs of the panel on the right in Analyze mode (F-600). */
@@ -50,7 +50,8 @@ export type AnalyzeTool = (typeof ANALYZE_TOOLS)[number];
  * is a part's checks in the issues panel, one row of them with `check`, or
  * one of its print records; or the list of what the last change of target
  * did, above the checks (F-805), or which placed parts run into each other
- * (F-112). From the search, a feature or a parameter in the project tree.
+ * (F-112), or the rules of the project's layout, in the project panel
+ * (F-413). From the search, a feature or a parameter in the project tree.
  */
 export type Reveal =
   | { part: string; check: ChecksRow | null }
@@ -58,7 +59,8 @@ export type Reveal =
   | { part: string; feature: string }
   | { parameter: string }
   | 'targetChange'
-  | 'collisions';
+  | 'collisions'
+  | 'rules';
 /** A row of a part's checks: a check, how the part lies on the plate (F-506), or its fit table (F-501). */
 export type ChecksRow = CheckName | 'orientation' | 'fits';
 /**
@@ -68,20 +70,23 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * two pieces (F-507), and `confirm` the question before a tool that needs
  * the user's OK (F-120, F-209). `library` is the component library, which
  * takes almost the whole window (F-400), `ready` the gallery of ready-made
- * parts (ACW-150), and `testPiece` the form of a test piece (F-513).
+ * parts (ACW-150), `testPiece` the form of a test piece (F-513), and
+ * `newProject` what a new project starts from (F-413).
  */
-export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'testPiece' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'testPiece' | 'newProject' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of
  * the skeleton, a place of a part, or a parameter the layout hangs on.
  * `null` as a name makes a new one. `face` is the face a new place holds
- * the part by, when the user pointed at one.
+ * the part by, when the user pointed at one. `component` is one of the
+ * library that a new place is for, by itself (F-404), and `then` the form
+ * that comes back once a new element is there.
  */
 export type LayoutForm =
-  | { kind: 'element'; name: string | null }
+  | { kind: 'element'; name: string | null; then?: LayoutForm }
   | { kind: 'interface'; name: string | null }
-  | { kind: 'place'; place: string | null; part: string | null; face: string | null }
+  | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null }
   | { kind: 'parameter'; name: string };
 
 /** A part, or a feature of it, by their ids. */
@@ -132,6 +137,8 @@ export interface PlateForm {
 }
 
 /** The sections of the settings dialog (spec section 7, "Settings"): the open project's, then the app's. */
+/** The sections Assemble mode shows above the project tree, which it folds away. */
+export const ABOVE_THE_TREE: readonly TreeSection[] = ['layout', 'components'];
 export const SETTINGS_SECTIONS = ['project', 'general', 'providers', 'printers', 'materials', 'programs', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
@@ -277,6 +284,8 @@ export class View {
    * the others were tried. The calibration section takes it and clears it.
    */
   calibrate = $state<{ printer: string; material: string; piece?: Piece } | null>(null);
+  /** The part whose optimization was applied last, and the model's revision since then: the tab says so until the next change. */
+  optimized = $state<{ part: string; revision: number } | null>(null);
   /** The material whose price Print prep asks for (F-510). The materials section takes it and clears it. */
   priceOf = $state<string | null>(null);
 
@@ -292,6 +301,11 @@ export class View {
   /** Whether the panel on the right shows the fit report in the assistant's place. Beside the plan stands the assistant alone. */
   get showsFit(): boolean {
     return !this.planOpen && this.mode === 'print' && this.sideTab === 'fit';
+  }
+
+  /** Whether the panel on the right shows how to print a part best in the assistant's place. */
+  get showsOptimize(): boolean {
+    return !this.planOpen && this.mode === 'print' && this.sideTab === 'optimize';
   }
 
   /** Whether the panel on the right shows what is selected in the assistant's place. */
@@ -385,6 +399,10 @@ export class View {
     if (typeof reveal !== 'string' && 'part' in reveal) this.setHidden([reveal.part], false);
     if (typeof reveal !== 'string' && 'print' in reveal) {
       this.showPrints();
+    } else if (reveal === 'rules') {
+      this.planOpen = false;
+      if (this.mode !== 'design') this.mode = 'assemble';
+      this.showTree('layout');
     } else if (typeof reveal !== 'string' && !('check' in reveal)) {
       this.showTree('parameter' in reveal ? 'parameters' : 'features');
     } else {
@@ -414,10 +432,17 @@ export class View {
     }
   }
 
+  /** Opens Print prep with how to print a part best (F-505, F-506). */
+  showOptimize(): void {
+    this.planOpen = false;
+    this.mode = 'print';
+    this.sideTab = 'optimize';
+    this.expand('assistant');
+  }
+
   /** Opens the project panel with the project tree, which every mode but Design folds away, and with `section` of it. */
   showTree(section: TreeSection): void {
-    // Assemble mode lists the bought parts above the tree.
-    if (this.mode !== 'assemble' || section !== 'components') this.treeOpen = true;
+    if (this.mode !== 'assemble' || !ABOVE_THE_TREE.includes(section)) this.treeOpen = true;
     this.expand('project');
     this.fold(section, false);
   }

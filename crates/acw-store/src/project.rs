@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Interface, Placement, Plates, Prices, ProjectPlan, ReferenceFile,
-    Resolution, Variants, assembly, blueprint, decisions, interface, plates, prices, project_plan,
-    reference, skeleton, variants,
+    Blueprint, Decision, Element, Interface, Layout, Placement, Plates, Prices, ProjectPlan,
+    ReferenceFile, Resolution, Variants, assembly, blueprint, decisions, interface,
+    layout as project_layout, plates, prices, project_plan, reference, skeleton, variants,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,15 @@ pub struct Assembly {
 struct PlanFile {
     schema_version: u32,
     plan: ProjectPlan,
+}
+
+/// `layout.json`: the slots and the rules of the layout the project started
+/// from (F-413). It is a field of its own, as the plan is in [`PlanFile`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayoutFile {
+    schema_version: u32,
+    layout: Layout,
 }
 
 /// `decisions.json`: what the user decided for the whole project (F-212,
@@ -546,6 +555,28 @@ impl Project {
         let file = PlanFile {
             schema_version: project_plan::SCHEMA_VERSION,
             plan,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The layout in `layout.json` (F-413). A project without the file has an
+    /// empty one.
+    pub fn read_layout(&self) -> Result<Layout, Error> {
+        let path = self.root.join(layout::LAYOUT);
+        let file = read_versioned::<LayoutFile>(&path, project_layout::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.layout).unwrap_or_default())
+    }
+
+    /// Write `layout.json`, pretty and with sorted keys. A project gets the
+    /// file when it starts from a layout.
+    pub fn write_layout(&self, layout: Layout) -> Result<(), Error> {
+        let path = self.root.join(layout::LAYOUT);
+        if layout.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = LayoutFile {
+            schema_version: project_layout::SCHEMA_VERSION,
+            layout,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

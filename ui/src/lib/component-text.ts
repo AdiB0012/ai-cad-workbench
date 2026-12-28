@@ -154,10 +154,15 @@ export function electricalLines({ electrical }: ComponentDraft): { label: string
 }
 
 export function zoneLines({ keep_out }: ComponentDraft): { label: string; value: string }[] {
-  return (keep_out?.zones ?? []).map(({ zone, side, reach_mm }) => ({
-    label: t('components.zoneFor', { what: t(`components.zone.${zone}`) }),
-    value: `${across(reach_mm)} ${t(`components.side.${side}`)}`,
-  }));
+  return (keep_out?.zones ?? []).map(({ zone, side, reach_mm, from_mm, to_mm }) => {
+    const value = `${across(reach_mm)} ${t(`components.side.${side}`)}`;
+    // The core fills in the end that is left out, so the line names only what the spec says.
+    const ends = [
+      ...(from_mm === undefined ? [] : [t('components.zones.fromHeight', { at: across(from_mm) })]),
+      ...(to_mm === undefined ? [] : [t('components.zones.toHeight', { at: across(to_mm) })]),
+    ];
+    return { label: t('components.zoneFor', { what: t(`components.zone.${zone}`) }), value: [value, ...ends].join(', ') };
+  });
 }
 
 /** What the source `key` is called: the maker's own files in the user's language, any other by its title. */

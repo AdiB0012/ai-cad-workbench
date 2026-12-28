@@ -429,3 +429,22 @@ fn the_second_gear_turns_to_stand_in_the_gaps() {
     // Turning the first by a whole tooth changes nothing.
     assert_eq!(interlock_deg(20, 18.0, 80, 0.0), 2.25);
 }
+
+#[test]
+fn a_pair_reaches_from_full_teeth_to_too_few_that_touch() {
+    let module = module_of(32.0);
+    let (pinion, wheel) = (GearSpec::new(18, module), GearSpec::new(113, module));
+    let [least, most] = reach(&pinion, &wheel).unwrap();
+    assert!((least - 131.0 * module / 2.0).abs() < 1e-6);
+    // Within a tooth's height, and the distance with its play is in it.
+    let play = backlash(module, &[0.2, 0.2]);
+    let set = pair(&pinion, &wheel, play).unwrap();
+    assert!(least < set.centre_mm && set.centre_mm < most);
+    assert!(most < least + 2.0 * module);
+    // Two gears that touch too seldom at any distance have only the one.
+    let small = GearSpec::new(8, module);
+    let [least, most] = reach(&small, &small).unwrap();
+    assert_eq!(least, most);
+    // Teeth of another pitch never mesh.
+    assert!(reach(&pinion, &GearSpec::new(113, 1.0)).is_err());
+}

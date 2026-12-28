@@ -272,6 +272,10 @@ export interface Users {
   interfaces: string[];
   /** Places of parts, by their offset or turn. */
   places: string[];
+  /** Rules of the layout the project started from (F-413). */
+  rules: string[];
+  /** Its places for bought parts, by their offset or turn. */
+  slots: string[];
 }
 
 /** An intent record: why a feature exists, who wrote it and when (D-09). */
@@ -333,6 +337,8 @@ export interface PartView {
   id: string;
   /** What the part is called: the name the user or the assistant gave it, or one made from the id (D-03). */
   name: string;
+  /** It is a component that stands in the project by itself: bought, and never printed, checked or planned (F-404). */
+  bought: boolean;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
   /** The saved model's estimated mass for that target (F-600); `null` until the rebuild is known, and without a target or a body. */
@@ -578,7 +584,7 @@ export interface VersionView {
 }
 
 /** What of the whole project two versions can differ in, beside what the preview lists. */
-export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution';
+export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution' | 'layout';
 
 /** The core's versions slice (F-114). */
 export interface VersionsView {
@@ -657,6 +663,102 @@ export type SelectTarget =
   /** What an entry of the history changed: these features, or the whole part where they show nothing. */
   | { changed: Touched[] };
 
+/** The languages of the texts a layout or a ready-made part brings into the project. */
+export type TextLanguage = 'en' | 'de';
+
+/** A layout a new project can start from (F-413), as `crates/acw-tools/src/layouts.rs` offers it. */
+export interface LayoutOffer {
+  id: string;
+  name: string;
+  about: string;
+  /** The bought components it has a place for. */
+  components: { slot: string; name: string; kinds: ComponentCategory[]; /** The one it proposes, by its name; `null` for none. */ proposed: string | null }[];
+  /** What else the build needs. */
+  needs: string[];
+  /** The layout from above, in mm: X points forward and Y to the left. */
+  picture: LayoutShape[];
+  sources: Published[];
+}
+
+/** What a new project can start from, as `crates/acw-app/src/own_layouts.rs` answers it. */
+export interface OfferedLayouts {
+  /** The app's, then the user's, each of those with the name of its `file`. */
+  layouts: (LayoutOffer & { file: string | null })[];
+  /** The user's files that no project can start from, and why. */
+  unusable: { file: string; why: string }[];
+}
+
+/** One thing of a layout's picture, as the box it takes up from above. */
+export interface LayoutShape {
+  kind: 'plate' | 'axle' | 'tyre' | 'gear' | 'slot';
+  /** The slot it stands for. */
+  slot: string | null;
+  /** Its middle. */
+  at_mm: [number, number];
+  size_mm: [number, number];
+}
+
+/** A page something was published on. */
+export interface Published {
+  title: string;
+  url: string;
+}
+
+/** The layout a new project starts from: what `start_layout@1` takes, and what the step is called in the history. */
+export interface LayoutStart {
+  input: { layout: string; language: TextLanguage };
+  label: string;
+}
+
+/** The layout the open project started from (F-413). */
+export interface LayoutView {
+  name: string;
+  slots: SlotView[];
+  rules: RuleView[];
+  /** Where its proportions were published. */
+  sources: Published[];
+}
+
+/** A place for a bought component. */
+export interface SlotView {
+  id: string;
+  name: string;
+  kinds: ComponentCategory[];
+  /** The component in it, by its id; `null` while it waits for one. */
+  component: string | null;
+  /** The component of the library the layout proposes, by its id. */
+  proposed: string | null;
+  /** Its place as `place_part@1` takes it, without the component. */
+  input: Record<string, InputValue>;
+}
+
+/** A rule of the layout, such as that the wheels stay within the width. */
+export interface RuleView {
+  id: string;
+  text: string;
+  /** What is wrong, while it does not hold. */
+  miss: RuleMiss | null;
+  /** Why the user let go of it. It is checked no more. */
+  left: string | null;
+}
+
+/** Why a rule does not hold. */
+export type RuleMiss =
+  /** A size or a distance is out of its bounds. */
+  | { why: 'out'; is_mm: number; least_mm?: number; most_mm?: number }
+  /** The component stands elsewhere than in its slot. */
+  | { why: 'elsewhere'; slot: string }
+  /** It cannot be worked out: something it names is gone or does not evaluate. */
+  | { why: 'unreadable'; message: string };
+
+/** A rule that a waiting change lets go of or takes up again. */
+export interface RuleChange {
+  rule: string;
+  text: string;
+  /** Why it goes; `null` when it is taken up again. */
+  why: string | null;
+}
+
 /** What the window shows. Each slice has its own store in the UI. */
 export interface Slices {
   project: ProjectInfo | null;
@@ -664,12 +766,14 @@ export interface Slices {
   parameters: ParameterView[];
   /** The bought parts of the whole project, each kind once (F-401, F-407). */
   bought: Bought[];
-  /** The project's named planes, axes and points, by name (F-117). */
+  /** The project's named planes, axes, points and spaces, by name (F-117). */
   skeleton: ElementView[];
   /** What parts share where they meet, by name (F-118). */
   interfaces: InterfaceView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
+  /** The layout the project started from, with its slots and rules (F-413); `null` in one that started empty. */
+  layout: LayoutView | null;
   /** Which placed parts run into each other or come too near (F-112). */
   collisions: CollisionsView;
   /** Whether the placed parts can be put together, and in which order (F-112, F-708). */
@@ -712,6 +816,8 @@ export interface Slices {
   preview: PreviewView | null;
   /** The last failure, or the finding the user wants fixed, and the fixes the core found for it, or `null` (F-214, F-505). */
   fixes: FixesView | null;
+  /** The best way to print a part with every change it needs, while the user looks at it, or `null` (F-505, F-506). */
+  optimize: OptimizeView | null;
   /** Each printer and material's fit table, and the calibration coupon (F-501). */
   fits: FitsView;
   /** What the assistant's replies cost, the budgets and the prices (F-305). */
@@ -913,7 +1019,7 @@ export interface PickedModel {
 }
 
 /** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */
-export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters', 'imports', 'decisions'] as const;
+export const TREE_SECTIONS = ['layout', 'parts', 'components', 'features', 'prints', 'parameters', 'imports', 'decisions'] as const;
 export type TreeSection = (typeof TREE_SECTIONS)[number];
 
 /** The panels the user can resize (spec section 7, "Layout"). */
@@ -1379,7 +1485,10 @@ export type FixAction =
   | { kind: 'thicker'; sizes: FixSize[] }
   /** `holes` get a layer to drill out, `seats` a shoulder in steps; one of the two may be left out. */
   | { kind: 'bridge'; holes?: string[]; seats?: string[] }
-  | { kind: 'turn'; face?: string; up?: string };
+  | { kind: 'turn'; face?: string; up?: string }
+  // What "Optimize for printing" adds: a radius in sharp inside corners across the main load, or a chamfer where one would hang over, and the chamfer at the plate.
+  | { kind: 'round'; corners: number; mm: number; bevel: boolean }
+  | { kind: 'foot'; edges: number; mm: number };
 
 /**
  * A fix the core tried and that rebuilds (F-214). `change` says what becomes
@@ -1405,6 +1514,71 @@ export interface FixesView {
   stopped?: string;
   /** The fix whose preview the viewport shows, by its place in `fixes`. */
   previewing: number | null;
+}
+
+/** A change of an optimization, which the user may leave out. */
+export type OptimizeChange = FixAction & {
+  /** The same in one plain English sentence. */
+  label: string;
+  /** The print check whose finding it is for; left out for the chamfer at the plate, which no check asks for. */
+  check?: CheckName;
+  /** Which of the changes before it, by place, it cannot do without. */
+  needs: number[];
+};
+
+/** What an optimization leaves alone, and why. */
+export type LeftAlone =
+  /** A size that other parts, or their places, go by. */
+  | { kind: 'shared'; feature: string; field: string; mm: number; expression: string; parts: string[]; layout: boolean }
+  /** A change that would change or move other parts. */
+  | { kind: 'moves'; change: FixAction; parts: string[] }
+  /** A change that would put the part in the way of another. */
+  | { kind: 'clashes'; change: FixAction }
+  /** The corners and the edges on the plate of features whose size is a fit. */
+  | { kind: 'fitted'; features: string[] }
+  /** An inside corner between two faces: a screw's washer needs the room, or no rounding fits. */
+  | { kind: 'corner'; faces: [string, string]; washer: boolean }
+  /** The edges on the plate: a chamfer would leave too little of the part there. */
+  | { kind: 'foot' };
+
+/** One way to lay a part down, with every change it needs there. */
+export interface OptimizeChoice {
+  /** How the part scores laid so, as it is, and with every change. */
+  way: OrientationWay;
+  after: OrientationWay;
+  /** Whether the part has to be turned for it. */
+  turned: boolean;
+  /** Whether anything here is needed; else its changes are only good practice. */
+  needed: boolean;
+  changes: OptimizeChange[];
+  left: LeftAlone[];
+  /** What the checks still find with every change. */
+  open: CheckResult[];
+}
+
+/** The optimize slice: the ways to lie the core tried for a part, each with its changes, and what the user picked of them (F-505, F-506). */
+export interface OptimizeView {
+  part: string;
+  searching: boolean;
+  /** How many ways were tried with their changes, and how many are to be; the second is 0 until that is known. */
+  tried: number;
+  to_try: number;
+  /** How many ways to lie were compared by their score. */
+  compared: number;
+  /** How the part lies now; `null` for one that cannot lie as it was laid. */
+  now: OrientationWay | null;
+  /** What the checks find of the part as it is, but what the user accepted; `null` until they said so. */
+  findings: CheckResult[] | null;
+  choices: OptimizeChoice[];
+  /** The place in `choices` of the one the core would take, and of the one that is picked. */
+  best: number;
+  picked: number;
+  /** The changes of the picked one that go with it, by place. */
+  kept: number[];
+  /** Whether what is picked shows as a preview; without a change there is none. */
+  previewing: boolean;
+  /** Why the search ended early, or its result does not show, in the core's words; left out when all was well. */
+  stopped?: string;
 }
 
 /** What a change does to an item (F-205). */
@@ -1679,6 +1853,8 @@ export interface PreviewView {
   interfaces: InterfaceChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
+  /** Each rule of the project's layout the change lets go of or takes up again (F-413). */
+  rules: RuleChange[];
   /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
   blueprints: BlueprintView[] | null;
   /** How the change lays each part of its model on the plate. */
@@ -1797,12 +1973,15 @@ export interface ConnectionView {
 
 export type Vec3 = [number, number, number];
 
-/** A plane, an axis or a point as numbers, in the project's millimetres (F-117). */
+/** A plane, an axis, a point or a space as numbers, in the project's millimetres (F-117, F-407). */
 export interface Frame {
-  kind: 'plane' | 'axis' | 'point';
+  kind: 'plane' | 'axis' | 'point' | 'space';
+  /** Where it is. Of a space, the middle of its floor. */
   point: Vec3;
-  /** The way a plane faces or an axis runs, of length 1. A point has none. */
+  /** The way a plane faces or an axis runs, of length 1. A point and a space have none. */
   direction?: Vec3;
+  /** How long a space is along X, Y and Z. Nothing else has a size. */
+  size?: Vec3;
 }
 
 /** Where a part stands: its point `p` is at `rotation * p + move_mm` in the project (F-111). */
@@ -1885,9 +2064,46 @@ export type Collision = { a: CollisionSide; b: CollisionSide } & (
       at_mm: Vec3;
       /** The display mesh of all pieces, by handle, and where that stands. */
       shape: { mesh: string; pose: Pose } | null;
+      /** What would make room for a component that runs into a body (F-407). */
+      remedy: Remedy | null;
+    }
+  | {
+      /** `b` lies in the room that `a`, a component, keeps free (F-404). */
+      kind: 'keep_out';
+      zone: ZoneKind;
+      /** The zone by its place in the component's spec: two may be for the same thing. */
+      number: number;
+      /** As for an overlap: what lies in the zone. */
+      volume_mm3: number;
+      size_mm: Vec3;
+      deep_mm: number;
+      at_mm: Vec3;
+      shape: { mesh: string; pose: Pose } | null;
     }
   | { kind: 'close'; gap_mm: number; from_mm: Vec3; to_mm: Vec3 }
 );
+
+/** What would make room for a component: it is longer than what is free, or it is free once it goes this far in the project's space. */
+export type Remedy = { kind: 'too_long'; needs_mm: number; has_mm: number } | { kind: 'move'; by_mm: Vec3 };
+
+/** A component that does not fit the space it stands on (F-407). */
+export interface NoRoom {
+  place: string;
+  part: string;
+  space: string;
+  /** The room it keeps free that has no place there, when the component itself is not too long. */
+  zone: ZoneKind | null;
+  /** The component itself sticks out, and not only the room it keeps free. */
+  sticks_out: boolean;
+  /** How far it sticks out below and above along X, Y and Z. */
+  out_mm: [[number, number], [number, number], [number, number]];
+  /** Where it is longer than the space, the worst first. The axis is 0 for X, 1 for Y and 2 for Z. */
+  too_long: { axis: 0 | 1 | 2; needs_mm: number; has_mm: number }[];
+  /** How far to move it, when it is not too long. */
+  move_mm: Vec3 | null;
+  /** One that is too long fits after a quarter turn about Z. */
+  fits_turned: boolean;
+}
 
 /** How the placed parts go together, as far as they were compared (F-112). */
 export interface CollisionsView {
@@ -1895,8 +2111,10 @@ export interface CollisionsView {
   state: 'nothing' | 'checking' | 'checked';
   /** The air the user wants between two parts, or `null` when only overlaps count. */
   clearance_mm: number | null;
-  /** The overlaps, the largest first, then the gaps, the smallest first. */
+  /** The overlaps, the largest first, then what lies in a keep-out zone, then the gaps, the smallest first. */
   findings: Collision[];
+  /** The components that do not fit the space they stand on, by place (F-407). */
+  no_room: NoRoom[];
   /** What touches: that is as it should be. */
   touching: { a: CollisionSide; b: CollisionSide }[];
   not_compared: { places: string[]; message: string }[];
@@ -2348,11 +2566,17 @@ export interface ComponentHoles {
   diameter_mm?: number;
 }
 
+/** What a component keeps free for (F-404). */
+export type ZoneKind = 'cooling' | 'cables' | 'connector' | 'moving';
+
 /** The room next to one side of a component that other parts leave free. */
 export interface ComponentZone {
-  zone: 'cooling' | 'cables' | 'connector' | 'moving';
+  zone: ZoneKind;
   side: 'mount' | 'away' | 'around' | 'east' | 'west' | 'north' | 'south';
   reach_mm: number;
+  /** Beside the body: where it begins and ends, from the mounting face. The body's whole height without them. */
+  from_mm?: number;
+  to_mm?: number;
 }
 
 /** A component's spec without its id and sources: what the user can set (F-402). Every length is in millimetres and counts from the mounting face. */
@@ -2881,6 +3105,10 @@ export interface PlanInput {
   summary?: string;
   /** The key sizes: parameters the user can change later with a slider (F-102). */
   parameters?: PlanParameter[];
+  /** What is bought and built around, each at its place (F-404). */
+  components?: PlanComponent[];
+  /** The rooms the components have to fit in (F-407). */
+  spaces?: PlanSpace[];
   steps: string[];
   /** The tools the steps need, for a build in a small context window (F-307). */
   tools?: string[];
@@ -2894,6 +3122,31 @@ export interface PlanParameter {
   name: string;
   value: string;
 }
+
+/** A component of a plan at its place. Verify checks it as `layout.<part>`. */
+export interface PlanComponent {
+  /** Its part, and its place. */
+  part: string;
+  component: string;
+  /** The space it stands on and has to fit in. */
+  space?: string;
+  /** The middle of its mounting face, in the project or from the middle of its space's floor. */
+  at_mm?: InputValue[];
+  /** About X, then Y, then Z. */
+  turn_deg?: InputValue[];
+  /** The part it is screwed to. */
+  held_by?: string;
+}
+
+/** A room of a plan's skeleton. Verify checks it as `spaces.<name>`. */
+export interface PlanSpace {
+  name: string;
+  from_mm: InputValue[];
+  to_mm: InputValue[];
+}
+
+/** What does not go together of the components of a plan, where it puts them, and what may not, since it could not be compared (F-407). */
+export type PlanTried = { collisions: Collision[]; no_room: NoRoom[] } & Pick<CollisionsView, 'not_compared'>;
 
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
@@ -3500,7 +3753,12 @@ export interface Commands {
   project_snapshot: { args: NoArgs; result: Snapshot };
   /** The system's folder picker; `null` when the user cancels. */
   project_pick_folder: { args: { title: string }; result: string | null };
-  project_create: { args: { folder: string }; result: Applied };
+  project_create: { args: { folder: string; layout?: LayoutStart }; result: Applied };
+  layouts_offered: { args: { language: TextLanguage }; result: OfferedLayouts };
+  /** The system's file picker for a layout of the user's, which the core reads and keeps a copy of (F-413): its id, or `null` when the user cancels. */
+  layout_add: { args: { title: string; filter: string }; result: string | null };
+  /** Removes a file of the user's, by the name `layouts_offered` gives it. */
+  layout_remove: { args: { file: string }; result: null };
   project_open: { args: { folder: string }; result: Applied };
   project_recover: { args: { restore: boolean }; result: Applied };
   project_close: { args: NoArgs; result: Applied };
@@ -3573,6 +3831,8 @@ export interface Commands {
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
+  /** Tries the components of an edited plan where it puts them, before its approval (F-407). Answers `plan_invalid` for one that breaks `submit_plan`'s rules. */
+  plan_try: { args: { edited: PlanInput }; result: PlanTried };
   /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user; as `chat_unsaved` while the conversation cannot be written, unless the user lets it go with `drop_unsaved`. */
   chat_new: { args: { drop_unsaved: boolean }; result: Applied };
   /** Shows the conversation `id` of the list again, to go on with it (D-11); refused as `chat_new` is. */
@@ -3611,6 +3871,16 @@ export interface Commands {
   fix_accept: { args: { label: string }; result: Applied };
   /** Keeps the last good state and clears the fixes slice (F-214). */
   fix_dismiss: { args: NoArgs; result: Applied };
+  /** Looks for the best way to print a part, with every change it needs; once found it shows as a preview by itself (F-505, F-506). */
+  optimize_start: { args: { part: string }; result: Applied };
+  /** Previews the way to lie at `index` of the optimize slice, with the changes picked for it. `no_optimization` when there is none. */
+  optimize_way: { args: { index: number }; result: Applied };
+  /** Takes the change at `index` of the picked way into the preview with what it needs, or leaves it out with what needs it. */
+  optimize_change: { args: { index: number; keep: boolean }; result: Applied };
+  /** Accepts what the optimization previews: it commits as one undo step named `label`. */
+  optimize_accept: { args: { label: string }; result: Applied };
+  /** Ends the optimization: its preview goes, and the model stays as it is. */
+  optimize_dismiss: { args: NoArgs; result: Applied };
   /** Keeps the project's design as a version called `name` (F-114). It is no step of the undo history. */
   version_keep: { args: { name: string }; result: Applied };
   version_rename: { args: { id: string; name: string }; result: Applied };
@@ -3774,6 +4044,11 @@ export type ChangeCommand =
   | 'fix_back'
   | 'fix_accept'
   | 'fix_dismiss'
+  | 'optimize_start'
+  | 'optimize_way'
+  | 'optimize_change'
+  | 'optimize_accept'
+  | 'optimize_dismiss'
   | 'version_keep'
   | 'version_rename'
   | 'version_delete'

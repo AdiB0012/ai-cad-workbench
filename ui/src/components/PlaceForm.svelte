@@ -1,34 +1,71 @@
 <script lang="ts">
   // The form of one place of a part (F-111): what of the part goes on which
   // element of the skeleton or which interface, then an offset and a turn. A
-  // face is picked in the view while the form is open. It sends `place_part`.
+  // face is picked in the view while the form is open. A new place can also
+  // take a component of the library, which then stands there by itself, to
+  // build around (F-404). It sends `place_part`.
   import { getContext, untrack } from 'svelte';
-  import { freePlace, INTERFACE, placeCall, placeFields, unplaced } from '../lib/assembly';
+  import { freeName, freePlace, INTERFACE, placeCall, placeFields, unplaced } from '../lib/assembly';
   import type { PlaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { byCategory, categoryOf, nameOf } from '../lib/component-list';
   import { t } from '../lib/i18n/index.svelte';
-  import { partName, placeName } from '../lib/names.svelte';
+  import { partName, placeName, readable } from '../lib/names.svelte';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import LayoutCard from './LayoutCard.svelte';
   import TripleField from './TripleField.svelte';
 
-  let { place, part, face }: { place: PlaceView | null; part: string | null; face: string | null } = $props();
+  let {
+    place,
+    part,
+    face,
+    component = null,
+  }: {
+    place: PlaceView | null;
+    part: string | null;
+    face: string | null;
+    /** The component of the library that the user chose to build around. */
+    component?: string | null;
+  } = $props();
 
   const core = getContext<CoreState>('core');
+  const view = getContext<View>('view');
+  /** What a new place can take from the library. */
+  const library = $derived(byCategory(core.components.components.filter((c) => c.spec !== null), ''));
+  const nameFor = (id: string): string => {
+    const from = core.components.components.find((c) => c.id === id);
+    return from ? freeName(categoryOf(from), core.parts, core.places) : '';
+  };
   const first = untrack(() => place?.part ?? part ?? unplaced(core.parts, core.places)[0]?.id ?? core.parts[0]?.id ?? '');
   // The card is made for one place with these values: the panel makes
   // another card for another one, and when the values change.
-  const start = untrack(() => placeFields(place, first, place?.place ?? freePlace(first, core.places), face, core.skeleton[0]?.name ?? ''));
+  const start = untrack(() => {
+    const fields = placeFields(place, first, place?.place ?? (first === '' ? '' : freePlace(first, core.places)), face, core.skeleton[0]?.name ?? '');
+    return component === null ? fields : { ...fields, part: '', component, place: nameFor(component) };
+  });
   let fields = $state(untrack(() => ({ ...start, offset: [...start.offset], turn: [...start.turn] })));
   const input = $derived(placeCall(fields));
   const name = $derived(fields.place.trim());
   /** The user typed a name for the place, so another part does not change it. */
   let named = $state(false);
 
-  function ofPart(id: string): void {
-    fields.part = id;
+  /** A component stands as it comes, by its origin or an axis: it has no face that a rebuild made. */
+  const isBought = $derived(fields.component !== '' || core.parts.some((p) => p.id === fields.part && p.bought));
+
+  /** What the list calls a component, so none is taken for a part. */
+  const COMPONENT = 'component:';
+
+  function take(what: string): void {
+    const bought = what.startsWith(COMPONENT);
+    fields.component = bought ? what.slice(COMPONENT.length) : '';
+    fields.part = bought ? '' : what;
     fields.face = '';
-    if (!named) fields.place = freePlace(id, core.places);
+    if (!named) fields.place = bought ? nameFor(fields.component) : freePlace(what, core.places);
+    if (isBought && fields.held === 'face') fields.held = 'origin';
+    // The way to a first element and back keeps what was picked.
+    const form = view.layoutForm;
+    if (form?.kind === 'place') Object.assign(form, { part: fields.part || null, component: fields.component || null });
   }
 
   // While a face holds the part, a click on one of its faces picks that
@@ -47,8 +84,8 @@
   tool="place_part"
   {input}
   was={place && placeCall(start)}
-  taken={!place && core.places.some((p) => p.place === name) ? name : null}
-  label={t(place ? 'edit.setPlace' : 'edit.addPlace', { place: placeName(name, fields.part) })}
+  taken={!place && (core.places.some((p) => p.place === name) || (fields.component !== '' && core.parts.some((p) => p.id === name))) ? name : null}
+  label={t(place ? 'edit.setPlace' : 'edit.addPlace', { place: fields.component === '' ? placeName(name, fields.part) : readable(name) })}
   remove={place && {
     input: { part: place.part, place: place.place },
     label: t('edit.removePlace', { place: placeName(place.place, place.part) }),
@@ -58,8 +95,18 @@
   {#if !place}
     <div class="field">
       <label for="layout-part">{t('layout.part')}</label>
-      <select id="layout-part" value={fields.part} onchange={(event) => ofPart(event.currentTarget.value)}>
+      <select
+        id="layout-part"
+        value={fields.component === '' ? fields.part : COMPONENT + fields.component}
+        onchange={(event) => take(event.currentTarget.value)}
+      >
+        {#if first === ''}<option value="" disabled>{t('layout.pickPart')}</option>{/if}
         {#each core.parts as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
+        {#each library as { category, members } (category)}
+          <optgroup label={t('layout.fromLibrary', { category: t(`components.category.${category}`) })}>
+            {#each members as c (c.id)}<option value={COMPONENT + c.id}>{nameOf(c)}</option>{/each}
+          </optgroup>
+        {/each}
       </select>
     </div>
     <div class="field">
@@ -94,9 +141,9 @@
     <div class="field">
       <label for="layout-held">{t('layout.held')}</label>
       <select id="layout-held" bind:value={fields.held}>
-        <option value="origin">{t('layout.heldOrigin')}</option>
+        <option value="origin">{t(isBought ? 'layout.heldMount' : 'layout.heldOrigin')}</option>
         {#each ['X', 'Y', 'Z'] as axis (axis)}<option value={axis}>{t('layout.heldAxis', { axis })}</option>{/each}
-        <option value="face">{t('layout.heldFace')}</option>
+        {#if !isBought}<option value="face">{t('layout.heldFace')}</option>{/if}
       </select>
       {#if fields.held === 'face'}
         <p class="hint face">

@@ -8,6 +8,7 @@ import { LOCALES, setLocale, t } from './i18n/index.svelte';
 import { registerLayoutActions } from './layout-actions';
 import { registerDesignActions } from './menu/design-bar';
 import { EditMenu } from './menu/edit-menu.svelte';
+import { registerOptimizeActions } from './optimize-actions';
 import { registerPlateActions } from './plate-actions';
 import { registerPrintActions, registerPrintRows } from './print-actions';
 import { registerExportActions } from './project-actions';
@@ -72,6 +73,7 @@ describe('a grey tool', () => {
     registerDesignActions(actions, state, view, menu);
     registerLayoutActions(actions, state, view);
     registerPrintActions(actions, state, view);
+    registerOptimizeActions(actions, state, view);
     registerPlateActions(actions, state, view);
     registerAnalyzeActions(actions, state, view);
     registerPrintRows(actions, state, view);

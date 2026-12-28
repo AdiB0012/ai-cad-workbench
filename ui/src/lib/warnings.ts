@@ -3,7 +3,7 @@
 // warning, such as a loft that bulges. Neither is an error, so neither is
 // red. Where the Checks tab has a row for it, the words are that row's. The
 // core's own words, in English, are the tooltip.
-import type { PartChecks, PartView, ToolWarning } from './core/types';
+import type { LayoutView, PartChecks, PartView, ToolWarning } from './core/types';
 import { unmeasuredText } from './component-text';
 import { fitsDetail, fitsLabel, waitingDetail } from './fits';
 import { t } from './i18n/index.svelte';
@@ -24,9 +24,10 @@ export interface Note {
 export interface Shown {
   checks: PartChecks[];
   parts: PartView[];
+  layout: LayoutView | null;
 }
 
-export function warningNote(warning: ToolWarning, { checks, parts }: Shown): Note {
+export function warningNote(warning: ToolWarning, { checks, parts, layout }: Shown): Note {
   const { code, part = '', feature: id = '', reference = '', message = '' } = warning;
   const row = checks.find((c) => c.part === part);
   const names = { part: partName(part), feature: featureName(part, id), face: reference };
@@ -70,6 +71,11 @@ export function warningNote(warning: ToolWarning, { checks, parts }: Shown): Not
       return say('warn', t('warning.license.label'), t('warning.license.text', names));
     case 'DOES_NOT_FIT':
       return say('warn', t('warning.plate.label'), t('export.doesNotFit'));
+    case 'LAYOUT_RULE': {
+      // The core names the rule by its id, and the project has its sentence.
+      const rule = layout?.rules.find((r) => r.id === reference)?.text;
+      return say('warn', t('warning.layoutRule.label'), rule === undefined ? t('warning.layoutRule.any') : t('warning.layoutRule.text', { rule }));
+    }
     case 'KEPT_BROKEN':
       return say('warn', t('warning.keptBroken.label'), t('warning.keptBroken.text', names));
     case 'VERSION_NOT_KEPT':

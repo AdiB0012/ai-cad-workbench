@@ -283,3 +283,12 @@ class Names:
                 f"expected one face, found {len(faces)} pieces", reference=name,
             )
         return faces
+
+
+def name_of(names: Names, face: TopoDS_Face, counts: dict[str, int]) -> str | None:
+    """The name a finding lists `face` by: the one the fewest faces carry,
+    the first in name order among equals; None when it has none."""
+    listed = names.names_of(face)
+    if not listed:
+        return None
+    return min(listed, key=lambda name: (counts.get(name, 0), name))

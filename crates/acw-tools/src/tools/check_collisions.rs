@@ -2,6 +2,7 @@
 //! nearer than a clearance, and which cannot be put in where they stand
 //! (F-112).
 
+use acw_rules::component::ZoneKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -45,8 +46,32 @@ impl Validate for CheckCollisionsInput {
 #[schemars(inline)]
 pub enum CollisionKind {
     Overlap,
+    /// `b` lies in the room that `a`, a component, keeps free.
+    KeepOut,
     /// Apart, but nearer than the clearance.
     TooClose,
+}
+
+/// What a component keeps room free for (F-402).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum KeptFor {
+    Cooling,
+    Cables,
+    Connector,
+    Moving,
+}
+
+impl From<ZoneKind> for KeptFor {
+    fn from(zone: ZoneKind) -> Self {
+        match zone {
+            ZoneKind::Cooling => Self::Cooling,
+            ZoneKind::Cables => Self::Cables,
+            ZoneKind::Connector => Self::Connector,
+            ZoneKind::Moving => Self::Moving,
+        }
+    }
 }
 
 /// One of the two things that meet.
@@ -84,6 +109,48 @@ pub struct CollisionFinding {
     pub deep_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_mm: Option<f64>,
+    /// What the keep-out zone is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<KeptFor>,
+    /// A component that is too long for what is free there: its length, and
+    /// what there is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_mm: Option<f64>,
+    /// A component that only stands wrong: how far to move it along the
+    /// project's X, Y and Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_mm: Option<[f64; 3]>,
+}
+
+/// A part that does not fit the space it stands in (F-407).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoRoomFinding {
+    pub place: String,
+    pub part: String,
+    pub space: String,
+    /// The thing itself fits, and only the room it keeps free for this does
+    /// not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<KeptFor>,
+    /// Where it is longer than the space, the worst first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_long: Vec<TooLong>,
+    /// How far to move it, when it is not too long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_mm: Option<[f64; 3]>,
+    /// One that is too long fits after a quarter turn about Z.
+    pub fits_turned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TooLong {
+    pub axis: BaseAxis,
+    pub needs_mm: f64,
+    pub has_mm: f64,
 }
 
 /// What cannot be put in.
@@ -146,7 +213,8 @@ pub struct CollisionsMeasure {
     /// overlaps are findings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clearance_mm: Option<f64>,
-    /// The overlaps, the largest first, then the gaps, the smallest first.
+    /// The overlaps, the largest first, then what lies in a keep-out zone,
+    /// then the gaps, the smallest first.
     pub findings: Vec<CollisionFinding>,
     /// The first 20 are listed.
     pub finding_count: u32,
@@ -155,6 +223,10 @@ pub struct CollisionsMeasure {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub touching: Vec<[String; 2]>,
     pub touching_count: u32,
+    /// What does not fit the space it stands in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_room: Vec<NoRoomFinding>,
+    pub no_room_count: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_compared: Vec<PlacesNotCompared>,
     pub not_compared_count: u32,
@@ -186,9 +258,8 @@ impl Tool for CheckCollisions {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Which placed parts overlap, are too close, or cannot be assembled, such as a \
-                  screw no key reaches (F-112).",
-        requirements: &["F-112"],
+        summary: "Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407).",
+        requirements: &["F-112", "F-404", "F-407"],
         errors: &[
             ErrorCode::InvalidInput,
             ErrorCode::LimitExceeded,
@@ -225,6 +296,12 @@ impl Tool for CheckCollisions {
                 "finding_count": 2,
                 "touching": [["chassis", "motor_mount"]],
                 "touching_count": 1,
+                "no_room": [{
+                    "place": "battery", "part": "battery", "space": "battery_bay",
+                    "too_long": [{ "axis": "X", "needs_mm": 139.0, "has_mm": 120.0 }],
+                    "fits_turned": false
+                }],
+                "no_room_count": 1,
                 "not_compared_count": 0,
                 "not_placed": ["nose"],
                 "not_placed_count": 1,

@@ -18,6 +18,7 @@ use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
 use acw_tools::on_model::ModelSize;
 use acw_tools::timeline::Page;
+use acw_tools::tools::add_ready_part::Language;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
@@ -26,6 +27,7 @@ use crate::chat::{AGENT_STREAM, Piece};
 use crate::checker::{Checker, LAST_CHECK_WAIT};
 use crate::clock;
 use crate::history::Unread;
+use crate::own_layouts::Offered;
 use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
@@ -316,7 +318,7 @@ impl Bench {
         let bench = self.clone();
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let opened = match folder {
+            let opened = match &folder {
                 Some(folder) => {
                     acw_store::Library::open(&folder.join(acw_store::library::FILE_NAME))
                         .map_err(Failure::from)
@@ -330,6 +332,10 @@ impl Bench {
                 crate::report!("the library database did not open: {}", failure.detail);
             }
             let _ = bench.change(&app, move |wb, at| {
+                if let Some(folder) = &folder {
+                    // F-413: the user's own layouts are files beside it.
+                    wb.set_layouts_folder(folder);
+                }
                 wb.set_library(opened);
                 // F-305: the same file keeps the cost ledger.
                 wb.refresh_costs(at);
@@ -1558,17 +1564,85 @@ pub async fn calibration_save<R: Runtime>(
     .await
 }
 
-/// Makes a project in an empty or new folder and opens it.
+/// Makes a project in an empty or new folder and opens it: an empty one, or
+/// one that starts from a layout (F-413).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn project_create<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     folder: String,
+    layout: Option<LayoutStart>,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| {
-        wb.create(&PathBuf::from(folder), at)
+        let folder = PathBuf::from(folder);
+        match layout {
+            None => wb.create(&folder, at),
+            Some(start) => wb.create_from(&folder, &start.input, &start.label, at),
+        }
     })
     .await
+}
+
+/// The layout a new project starts from.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutStart {
+    /// What `start_layout@1` takes.
+    pub input: acw_tools::tools::start_layout::StartLayoutInput,
+    /// What the step is called in the undo history.
+    pub label: String,
+}
+
+/// The layouts a new project can start from, each with a picture and what it
+/// needs (F-413). It waits for the workbench, so it runs on a blocking thread
+/// (NF-05).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn layouts_offered(
+    bench: State<'_, Bench>,
+    language: Language,
+) -> Result<Offered, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.read(|wb| wb.layouts_offered(language)))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// The system's file picker for a layout of the user's, over the window
+/// (F-413). The core reads the file and keeps a copy; the window never names
+/// a path (F-810). `title` and `filter` come from the UI, in its language
+/// (NF-19). The answer is the layout's id, and `None` when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn layout_add<R: Runtime>(
+    window: WebviewWindow<R>,
+    bench: State<'_, Bench>,
+    title: String,
+    filter: String,
+) -> Result<Option<String>, Failure> {
+    let bench = bench.inner().clone();
+    let picker = window.dialog().file().set_title(title).set_parent(&window);
+    let picker = picker.add_filter(filter, &["toml"]);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = picker.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let picked = picked
+            .into_path()
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        let text = crate::own_layouts::read(&picked)?;
+        bench.read(|wb| wb.layout_add(&text)).map(Some)
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Removes the user's layout file `file`, named as [`layouts_offered`] names
+/// it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn layout_remove(bench: State<'_, Bench>, file: String) -> Result<(), Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.read(|wb| wb.layout_remove(&file)))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
 /// Opens a project; the open one is saved first.
@@ -2096,6 +2170,25 @@ pub async fn chat_approve<R: Runtime>(
     bench.start_turn(&app, start).await
 }
 
+/// What an edit of a plan card comes to before its approval: which of its
+/// components do not go together where the user puts them (F-407). `edited`
+/// is the plan as `submit_plan` takes it; one that breaks that tool's rules
+/// answers `plan_invalid`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn plan_try<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    edited: Value,
+) -> Result<acw_tools::layout::Tried, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, _| wb.plan_try(&edited))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(tried, _)| tried)
+}
+
 /// Starts a new conversation; the one before stays in the list (D-11).
 /// `drop_unsaved` is the user's word that a conversation whose file cannot
 /// be written may be lost.
@@ -2312,6 +2405,64 @@ pub async fn fix_dismiss<R: Runtime>(
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, |wb, at| wb.fix_dismiss(at)).await
+}
+
+/// Looks for the best way to print a part, with every change it needs; the
+/// optimize slice shows how far it is, and then the best way as a preview
+/// (F-505, F-506).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_start<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    part: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.optimize_start(&part, at)).await
+}
+
+/// Previews the way to lie at `index` of the optimize slice in place of the
+/// one shown before.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_way<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    index: usize,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.optimize_way(index, at)).await
+}
+
+/// Takes the change at `index` of the way shown into the preview, with the
+/// changes it needs, or leaves it out with those that need it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_change<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    index: usize,
+    keep: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.optimize_change(index, keep, at)
+    })
+    .await
+}
+
+/// Accepts what the optimization previews: it commits as one undo step named
+/// `label`, in the UI's language.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    label: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.optimize_accept(&label, at)).await
+}
+
+/// Ends the optimization: its preview goes, and the model stays as it is.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn optimize_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, at| wb.optimize_dismiss(at)).await
 }
 
 /// Keeps the project's design as a version called `name` (F-114).

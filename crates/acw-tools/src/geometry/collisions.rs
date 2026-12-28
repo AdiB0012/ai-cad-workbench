@@ -14,6 +14,9 @@
 //! - **A part is also looked at by itself**, once for all its places: its
 //!   bought parts against its body and against each other, such as a screw
 //!   that is longer than its hole.
+//! - **The room a component keeps free goes along with the question**
+//!   (F-404), with the fits and not with the rebuild: another reach of a zone
+//!   asks its pairs again and gives no part another version (AD-14).
 //!
 //! Nothing here changes the model or holds a commit (AD-17).
 
@@ -21,9 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use acw_checks::collisions::{self, Compared, Counts, How, Met};
+use acw_checks::spaces::{Free, Of, Remedy, remedy};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
 use acw_core::rebuild::as_modeled;
+use acw_rules::component::ZoneKind;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -81,6 +86,23 @@ pub enum Meets {
         deep_mm: f64,
         at_mm: [f64; 3],
         shape: Option<Shape>,
+        /// What would make room for a component that runs into a body, all
+        /// the bodies it runs into taken together (F-407).
+        remedy: Option<Remedy>,
+    },
+    /// The second thing lies in the room that the first, a component, keeps
+    /// free (F-404).
+    KeepOut {
+        zone: ZoneKind,
+        /// The zone by its place in the component's spec: two may be for the
+        /// same thing, such as cables at both ends.
+        number: usize,
+        /// As for an overlap: what lies in the zone.
+        volume_mm3: f64,
+        size_mm: [f64; 3],
+        deep_mm: f64,
+        at_mm: [f64; 3],
+        shape: Option<Shape>,
     },
     Close {
         gap_mm: f64,
@@ -120,8 +142,8 @@ pub struct Collisions {
     /// The air asked for between two parts. None asks only that no two
     /// overlap.
     pub clearance_mm: Option<f64>,
-    /// The overlaps, the largest first, then what comes too near, the
-    /// nearest first.
+    /// The overlaps, the largest first, then what lies in a keep-out zone,
+    /// then what comes too near, the nearest first.
     pub findings: Vec<Collision>,
     pub touching: Vec<Touch>,
     pub not_compared: Vec<NotCompared>,
@@ -164,6 +186,10 @@ pub(super) struct Solid {
     pub(super) rebuilt: Arc<Value>,
     /// The box of each body and of the bought parts of each feature.
     pub(super) boxes: Vec<([f64; 3], [f64; 3])>,
+    /// A box round each component with zones and the room it keeps free.
+    reaches: Vec<([f64; 3], [f64; 3])>,
+    /// What each zone is for, by the feature of its component.
+    zones: BTreeMap<String, Vec<ZoneKind>>,
     /// It holds bought parts.
     bought: bool,
 }
@@ -175,6 +201,8 @@ pub(super) struct Standing {
     /// The digest of its shape.
     pub(super) solid: String,
     boxes: Vec<([f64; 3], [f64; 3])>,
+    /// The same with the room its components keep free.
+    reaches: Vec<([f64; 3], [f64; 3])>,
 }
 
 /// The pairs to compare in one state of the model.
@@ -356,12 +384,17 @@ impl Gate {
             let digest = digests.get(placement.part.as_str());
             let why = match (placed, digest) {
                 (Placed::At(pose), Some(Ok(Some(digest)))) => {
-                    let boxes = &wanted.solids[digest].boxes;
+                    let there = |boxes: &[([f64; 3], [f64; 3])]| {
+                        boxes.iter().map(|b| pose.box_of(b.0, b.1)).collect()
+                    };
+                    let solid = &wanted.solids[digest];
+                    let (boxes, reaches) = (there(&solid.boxes), there(&solid.reaches));
                     wanted.standing.push(Standing {
                         place,
                         pose,
                         solid: digest.clone(),
-                        boxes: boxes.iter().map(|b| pose.box_of(b.0, b.1)).collect(),
+                        boxes,
+                        reaches,
                     });
                     continue;
                 }
@@ -393,7 +426,11 @@ impl Gate {
                 wanted.pairs.push((i, i, asked));
             }
             for (j, other) in wanted.standing.iter().enumerate().skip(i + 1) {
-                if !(counts(one) || counts(other)) || !near(&one.boxes, &other.boxes, reach) {
+                if !(counts(one) || counts(other))
+                    || !(near(&one.boxes, &other.boxes, reach)
+                        || near(&one.reaches, &other.boxes, 0.0)
+                        || near(&one.boxes, &other.reaches, 0.0))
+                {
                     continue;
                 }
                 let at = settled(&other.pose.seen_from(&one.pose));
@@ -440,8 +477,20 @@ impl Gate {
                 return Err(format!("{part} does not rebuild: {}", err.message));
             }
         };
+        let free = kept_free(state, part);
+        let zones = (!free.is_empty()).then(|| {
+            let blocks = free.iter().map(|(feature, zones)| {
+                let blocks: Vec<_> = zones.iter().map(|zone| &zone.blocks).collect();
+                (feature.clone(), json!(blocks))
+            });
+            Value::Object(blocks.collect())
+        });
+        let of_zones = zones
+            .as_ref()
+            .map_or_else(String::new, |zones| format!(" {zones}"));
+        let known_as = format!("{}{of_zones}", request.key());
         if let Some((key, solid)) = self.solids.get(part)
-            && key == request.key()
+            && *key == known_as
             && Arc::ptr_eq(&solid.rebuilt, &rebuilt)
         {
             return Ok(Some(solid.clone()));
@@ -450,6 +499,9 @@ impl Gate {
         let fits = collisions::fits(&request.request).map_err(|err| err.to_string())?;
         if let Some(fields) = call.as_object_mut() {
             fields.insert("fits_mm".into(), Value::Object(fits));
+            if let Some(zones) = zones {
+                fields.insert("keep_out".into(), zones);
+            }
         }
         let boxes_of = |group: &str| -> Vec<([f64; 3], [f64; 3])> {
             rebuilt
@@ -470,15 +522,32 @@ impl Gate {
         let of_bought = boxes_of("standard_parts");
         let bought = !of_bought.is_empty();
         boxes.extend(of_bought);
+        // However the component lies in the part, no zone goes further from it
+        // than it reaches.
+        let reaches = free.iter().filter_map(|(feature, zones)| {
+            let bbox = rebuilt
+                .get("standard_parts")?
+                .get(feature)?
+                .get("bbox_mm")?;
+            let (min, max) = (point(bbox.get("min")?)?, point(bbox.get("max")?)?);
+            let most = zones.iter().map(|zone| zone.reach_mm).reduce(f64::max)?;
+            Some((min.map(|c| c - most), max.map(|c| c + most)))
+        });
+        let reaches = reaches.collect();
+        let zones = free
+            .into_iter()
+            .map(|(feature, zones)| (feature, zones.iter().map(|zone| zone.zone).collect()));
         let solid = Arc::new(Solid {
             part: part.to_string(),
-            digest: request.shape().to_owned(),
+            digest: format!("{}{of_zones}", request.shape()),
             call,
             rebuilt,
             boxes,
+            reaches,
+            zones: zones.collect(),
             bought,
         });
-        let known = (request.key().to_owned(), solid.clone());
+        let known = (known_as, solid.clone());
         self.solids.insert(part.to_string(), known);
         Ok(Some(solid))
     }
@@ -498,8 +567,13 @@ impl Gate {
             not_compared: wanted.not_compared,
             ..Collisions::default()
         };
+        let mut rooms = Rooms::new();
         for (i, j, asked) in &wanted.pairs {
             let (one, other) = (&wanted.standing[*i], &wanted.standing[*j]);
+            let zone = |at: &Standing, item: &Option<String>, zone: usize| {
+                let zones = wanted.solids[&at.solid].zones.get(item.as_deref()?)?;
+                zones.get(zone).copied()
+            };
             let side = |at: &Standing, item: &Item, faces: &[String]| Side {
                 place: at.place.clone(),
                 part: wanted.solids[&at.solid].part.clone(),
@@ -524,7 +598,13 @@ impl Gate {
                 }),
                 Some(Ok(compared)) => {
                     for met in &compared.found {
-                        place_met(met, one, other, &side, &mut out);
+                        place_met(met, one, other, &side, &zone, &mut out);
+                        if let Some((place, item, free)) = room_of(met, one, other) {
+                            rooms
+                                .entry((place, item))
+                                .and_modify(|known| *known = known.and(&free))
+                                .or_insert(free);
+                        }
                     }
                     // The two places are listed once, whatever the kernel
                     // could not do with how many of their screws.
@@ -536,11 +616,13 @@ impl Gate {
                 }
             }
         }
+        say_what_helps(&mut out.findings, &rooms);
         // The worst first, whatever order the places are in.
         out.findings.sort_by(|x, y| {
             let rank = |c: &Collision| match c.how {
                 Meets::Overlap { volume_mm3, .. } => (0, -volume_mm3),
-                Meets::Close { gap_mm, .. } => (1, gap_mm),
+                Meets::KeepOut { volume_mm3, .. } => (1, -volume_mm3),
+                Meets::Close { gap_mm, .. } => (2, gap_mm),
             };
             let ((kind, amount), (other, than)) = (rank(x), rank(y));
             kind.cmp(&other)
@@ -558,8 +640,89 @@ type Item = (Option<String>, Option<String>);
 /// its faces there.
 type NameSide<'a> = &'a dyn Fn(&Standing, &Item, &[String]) -> Side;
 
+/// What a zone is for: where its component stands, the feature that holds it,
+/// and the zone's place in its spec.
+type NameZone<'a> = &'a dyn Fn(&Standing, &Option<String>, usize) -> Option<ZoneKind>;
+
+/// The room that all bodies together leave each component, by its place and
+/// its feature.
+type Rooms = BTreeMap<(String, Option<String>), Free>;
+
+/// Tells each component that runs into a body what would help it (F-407). One
+/// between two walls is too long; each wall by itself would only push it
+/// away. Between two components the room says nothing: it is what bodies
+/// leave, and no move by it takes one out of the other.
+fn say_what_helps(findings: &mut [Collision], rooms: &Rooms) {
+    for found in findings {
+        let Meets::Overlap { remedy: told, .. } = &mut found.how else {
+            continue;
+        };
+        let component = match (&found.a.item, &found.b.item) {
+            (Some(_), None) => &found.a,
+            (None, Some(_)) => &found.b,
+            _ => continue,
+        };
+        let free = rooms.get(&(component.place.clone(), component.item.clone()));
+        *told = free.and_then(remedy);
+    }
+}
+
+/// The room a component has at a body it runs into, in the project's space,
+/// with the place and the item it is.
+fn room_of(met: &Met, one: &Standing, other: &Standing) -> Option<(String, Option<String>, Free)> {
+    let How::Overlap {
+        room: Some(room), ..
+    } = &met.how
+    else {
+        return None;
+    };
+    if met.counts() != Counts::Overlap {
+        return None;
+    }
+    let (at, item) = match room.of {
+        Of::A => (one, &met.a),
+        Of::B => (other, &met.b),
+    };
+    let turned = |way: [f64; 3]| {
+        let foot = one.pose.apply([0.0; 3]);
+        let tip = one.pose.apply(way);
+        std::array::from_fn(|i| tip[i] - foot[i])
+    };
+    let free = Free {
+        axes: room.axes.map(turned),
+        ..Free::clone(room)
+    };
+    Some((at.place.clone(), item.clone(), free))
+}
+
+/// The zones that the components of `part` keep free, by the feature that
+/// holds each. One that cannot be read has none: the rebuild says so.
+fn kept_free(
+    state: &ProjectState,
+    part: &str,
+) -> BTreeMap<String, Vec<acw_rules::component::room::Free>> {
+    let features = state.part(part).and_then(|graph| graph.get("features"));
+    let placed = features.and_then(Value::as_array).into_iter().flatten();
+    placed
+        .filter(|feature| feature["type"] == "component" && feature["suppressed"] != true)
+        .filter_map(|feature| {
+            let id = feature["component"].as_str()?;
+            let spec = acw_core::component::pinned(id, state.component(id)?).ok()?;
+            let zones = spec.keeps_free();
+            (!zones.is_empty()).then(|| Some((feature["id"].as_str()?.to_string(), zones)))?
+        })
+        .collect()
+}
+
 /// Lists what two items come to, in the project's space.
-fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &mut Collisions) {
+fn place_met(
+    met: &Met,
+    one: &Standing,
+    other: &Standing,
+    side: NameSide,
+    zone_of: NameZone,
+    out: &mut Collisions,
+) {
     let counts = met.counts();
     let pose = &one.pose;
     let a = (met.a.clone(), met.a_body.clone());
@@ -584,8 +747,44 @@ fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &
                 deep_mm: *deep_mm,
                 at_mm: pose.apply(*at_mm),
                 shape: mesh.clone().map(|mesh| Shape { mesh, pose: *pose }),
+                remedy: None,
             },
         }),
+        How::KeepOut {
+            of,
+            zone,
+            volume_mm3,
+            at_mm,
+            size_mm,
+            deep_mm,
+            a_faces,
+            b_faces,
+            mesh,
+        } => {
+            let sides = [(one, &a, a_faces), (other, &b, b_faces)];
+            let (owner, guest) = match of {
+                Of::A => (sides[0], sides[1]),
+                Of::B => (sides[1], sides[0]),
+            };
+            // An answer that names a zone the spec does not have says nothing.
+            let number = *zone;
+            let Some(zone) = zone_of(owner.0, &owner.1.0, number) else {
+                return;
+            };
+            out.findings.push(Collision {
+                a: side(owner.0, owner.1, owner.2),
+                b: side(guest.0, guest.1, guest.2),
+                how: Meets::KeepOut {
+                    zone,
+                    number,
+                    volume_mm3: *volume_mm3,
+                    size_mm: *size_mm,
+                    deep_mm: *deep_mm,
+                    at_mm: pose.apply(*at_mm),
+                    shape: mesh.clone().map(|mesh| Shape { mesh, pose: *pose }),
+                },
+            });
+        }
         How::Gap {
             gap_mm,
             from_mm: Some(from),
@@ -662,4 +861,60 @@ fn question_call(
         });
     }
     json!({ "parts": parts, "pairs": pairs })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn side(place: &str, item: Option<&str>) -> Side {
+        Side {
+            place: place.into(),
+            part: place.into(),
+            item: item.map(str::to_string),
+            body: item.is_none().then(|| "main".to_string()),
+            faces: vec![],
+        }
+    }
+
+    fn overlap(a: Side, b: Side) -> Collision {
+        Collision {
+            a,
+            b,
+            how: Meets::Overlap {
+                volume_mm3: 100.0,
+                size_mm: [5.0; 3],
+                deep_mm: 5.0,
+                at_mm: [0.0; 3],
+                shape: None,
+                remedy: None,
+            },
+        }
+    }
+
+    /// F-407: what the wall leaves the motor is no help for the battery that
+    /// the motor also runs into.
+    #[test]
+    fn only_a_component_in_a_body_is_told_what_helps() {
+        let motor = || side("motor", Some("motor"));
+        let free = Free {
+            of: Of::A,
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            size_mm: [40.0, 30.0, 30.0],
+            free_mm: [Some([Some(30.0), Some(15.0)]), None, None],
+        };
+        let rooms = Rooms::from([(("motor".to_string(), Some("motor".to_string())), free)]);
+        let mut found = [
+            overlap(side("battery", Some("battery")), motor()),
+            overlap(motor(), side("wheel", Some("wheel"))),
+            overlap(side("chassis", None), motor()),
+            overlap(motor(), side("chassis", None)),
+        ];
+        say_what_helps(&mut found, &rooms);
+        let told = found.each_ref().map(|one| match &one.how {
+            Meets::Overlap { remedy, .. } => remedy.is_some(),
+            _ => false,
+        });
+        assert_eq!(told, [false, false, true, true]);
+    }
 }

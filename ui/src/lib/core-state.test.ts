@@ -22,6 +22,7 @@ const EMPTY: Slices = {
   skeleton: [],
   interfaces: [],
   places: [],
+  layout: null,
   collisions: NO_COLLISIONS,
   assembly_order: NO_ORDER,
   plates: [],
@@ -40,6 +41,7 @@ const EMPTY: Slices = {
   models: defaultModels(),
   preview: null,
   fixes: null,
+  optimize: null,
   printers: PRINTERS.view(),
   fits: mockFits(PRINTERS.view().printers, new Map()),
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
@@ -343,7 +345,7 @@ describe('core state', () => {
     core.slow('project_pick_folder', 20);
     const state = new CoreState(core);
     await state.start();
-    const picking = state.pickAnd('project_open', 'Choose');
+    const picking = state.pickAndOpen('Choose');
     // The user picks; the core is not busy.
     expect(state.pending).toBe(0);
     expect(await picking).toBe(false);
@@ -351,7 +353,7 @@ describe('core state', () => {
     expect(state.failure).toBeNull();
 
     core.pickFolder('/projects/gearbox');
-    expect(await state.pickAnd('project_open', 'Choose')).toBe(true);
+    expect(await state.pickAndOpen('Choose')).toBe(true);
     expect(core.calls.at(-1)).toEqual({ command: 'project_open', args: { folder: '/projects/gearbox' } });
   });
 

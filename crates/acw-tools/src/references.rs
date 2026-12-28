@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use acw_core::blueprint::Blueprint;
 use acw_core::reference::{Format, ReferenceFile};
-use acw_core::{ChangeSet, ProjectState, graph};
+use acw_core::{ChangeSet, ProjectState, carried, graph};
 use serde_json::Value;
 
 use crate::add::{added, rebuilt};
@@ -227,6 +227,14 @@ pub fn is_reference(model: &ProjectState, part: &str) -> bool {
         .map(is_import)
         .peekable();
     built.peek().is_some() && built.all(|import| import)
+}
+
+/// Whether `part` is one to make: neither a file to design around
+/// ([`is_reference`]) nor a bought component that stands in the project by
+/// itself ([`carried`]). Only such a part is printed, weighed as a print, laid
+/// on a plate or missing from the project's plan.
+pub fn is_made(model: &ProjectState, part: &str) -> bool {
+    !is_reference(model, part) && carried::carried(model, part).is_none()
 }
 
 /// Those of them that may not be passed on (F-709), with their records.

@@ -23,7 +23,7 @@
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
   import { openedPart } from '../lib/project-tree';
-  import { keptFiles, showsReference } from '../lib/references';
+  import { instead, keptFiles, notMadeTitle } from '../lib/references';
   import { openRename } from '../lib/rename';
   import { keepInSight } from '../lib/reveal';
   import type { View } from '../lib/view.svelte';
@@ -151,6 +151,7 @@
     <ul class="parts" bind:this={list}>
       {#each core.parts as part (part.id)}
         {@const hidden = view.hidden.has(part.id)}
+        {@const said = instead(part)}
         <li class:hidden class:opened={part.id === opened} data-part={part.id}>
           <div class="row">
             <span class="eye"><ActionButton id={`part.eye.${part.id}`}><Icon name={hidden ? 'eyeOff' : 'eye'} size={14} /></ActionButton></span>
@@ -167,8 +168,8 @@
                 onkeydown={(event) => onkeydown(event, part.id)}
               >
                 <ActionButton id={`selection.part.${part.id}`} variant="text">{part.name}</ActionButton>
-                {#if showsReference(part)}
-                  <span class="status" data-status="reference" title={t('reference.partTitle')}>{t('reference.part')}</span>
+                {#if said}
+                  <span class="status" data-status="reference" title={t(notMadeTitle(part))}>{t(said)}</span>
                 {:else}
                   <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLines(part.lifecycle, t)}</span>
                 {/if}

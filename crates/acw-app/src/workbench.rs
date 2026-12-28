@@ -38,10 +38,13 @@ use crate::fixes::{Failed, FixesView};
 use crate::history::{SharedTimeline, Unread};
 use crate::imports::ImportsView;
 use crate::keys::{KeyStatus, KeysView};
+use crate::layouts::LayoutView;
 use crate::materials::{Materials, MaterialsView};
 use crate::memory::{DecisionView, Own};
 use crate::models::{ModelKey, ModelsView};
+use crate::optimize::{OptimizeView, Optimizing, Pick, Picked};
 use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
+use crate::own_layouts::{Offered, OwnLayouts};
 use crate::plate::OnPlate;
 use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
@@ -71,22 +74,26 @@ use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::Evaluation;
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ProjectState, display};
+use acw_core::{Author, ChangeSet, ProjectState, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
 use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
+use acw_tools::layout::Tried;
+use acw_tools::layouts::SharedLayouts;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::test_piece::Asked;
+use acw_tools::tools::add_ready_part::Language;
+use acw_tools::tools::start_layout::StartLayoutInput;
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
-    Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
-    Timeline, ToolError, Warning,
+    FixCall, Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown,
+    Sinks, Timeline, ToolError, Warning,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -107,6 +114,9 @@ pub struct Slices {
     pub interfaces: Vec<InterfaceView>,
     /// Where the parts stand, by the place's name (F-111).
     pub places: Vec<PlaceView>,
+    /// The layout the project started from (F-413). `None` when it started
+    /// empty.
+    pub layout: Option<LayoutView>,
     /// How each part with a target lies on that target's plate, in the
     /// model's order (F-506, F-801).
     pub plates: Vec<OnPlate>,
@@ -152,6 +162,9 @@ pub struct Slices {
     /// fixed, and the fixes the core found for it (F-214, F-505). `None`
     /// when there is neither, or the user is done with it.
     pub fixes: Option<FixesView>,
+    /// The best way to print a part with every change it needs, while the
+    /// user looks at it (F-505, F-506). `None` without one.
+    pub optimize: Option<OptimizeView>,
     /// The fit table of each printer and material, default or calibrated,
     /// and the coupon the calibration wizard prints (F-501).
     pub fits: crate::calibration::FitsView,
@@ -251,6 +264,10 @@ pub struct PartView {
     /// The features the user's prints show not to fit as they are drawn
     /// now, so `propose_fit_correction` has something to correct (F-904).
     pub fits_off: Vec<String>,
+    /// Whether it is a bought component that stands in the project by itself
+    /// (F-404): the window shows it as bought, and nobody prints, checks or
+    /// plans it.
+    pub bought: bool,
 }
 
 impl PartView {
@@ -862,6 +879,7 @@ impl Open {
         at: &str,
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
+        layouts: SharedLayouts,
         programs: Programs,
         log: impl FnOnce(FileActionLog) -> SessionLog,
     ) -> Self {
@@ -872,7 +890,7 @@ impl Open {
         Self {
             path: CommandPath::new(
                 Registry::new(),
-                Box::new(LibraryExecutor::new(catalog)),
+                Box::new(LibraryExecutor::new(catalog).with_layouts(layouts)),
                 geometry,
                 opened.transactions,
             )
@@ -959,6 +977,9 @@ pub struct Workbench {
     /// The failure whose fixes the user is offered (F-214). It is about
     /// one revision of the open project's model.
     failed: Option<Failed>,
+    /// The way to print a part best that the user looks at, or that is still
+    /// searched for (F-505, F-506). It is about one revision too.
+    optimizing: Option<Optimizing>,
     /// The kept versions of the open project (F-114).
     kept: Kept,
     /// The rebuilds let go of because their mesh files were gone from the
@@ -1048,6 +1069,8 @@ pub struct Workbench {
     /// What `set_target` pins from: the printers, materials and calibrated
     /// fit tables above, shared with the open project's tools (F-800).
     catalog: SharedCatalog,
+    /// The user's own layouts to start from (F-413).
+    layouts: OwnLayouts,
     /// The slicer and the file manager, shared with the open project's
     /// tools (F-509).
     programs: Programs,
@@ -1189,6 +1212,7 @@ impl Workbench {
             trying: None,
             laid_out: Vec::new(),
             failed: None,
+            optimizing: None,
             kept: Kept::default(),
             remade: BTreeSet::new(),
             checks: Vec::new(),
@@ -1225,6 +1249,7 @@ impl Workbench {
             own: Own::default(),
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
+            layouts: OwnLayouts::default(),
             programs: Programs::default(),
             problems: Problems::default(),
             last_run: None,
@@ -2355,13 +2380,20 @@ impl Workbench {
     }
 
     /// Whether nothing holds the staged workspace: no turn, no change and no
-    /// call of the assistant, and no fix under preview (F-214).
+    /// call of the assistant, and no fix or optimization under preview
+    /// (F-214, F-505).
     fn nothing_waits(&self) -> Result<(), Failure> {
         self.conversation_is_free()?;
         if self.failed.as_ref().and_then(Failed::previewing).is_some() {
             return Err(Failure::new(
                 "fix_waiting",
                 "apply the previewed fix, or go back to the last good state first",
+            ));
+        }
+        if self.optimizing.as_ref().is_some_and(Optimizing::previewing) {
+            return Err(Failure::new(
+                "optimize_waiting",
+                "apply the previewed optimization, or discard it first",
             ));
         }
         self.nothing_compared()
@@ -2465,6 +2497,68 @@ impl Workbench {
         self.open(folder, at)
     }
 
+    /// As [`Workbench::create`], for a project that starts from a layout
+    /// (F-413). That is the first step of its history, called `label`, so an
+    /// undo leaves an empty project.
+    pub fn create_from(
+        &mut self,
+        folder: &Path,
+        layout: &StartLayoutInput,
+        label: &str,
+        at: &str,
+    ) -> Result<(), Failure> {
+        self.create(folder, at)?;
+        let revision = self.open_mut()?.path.transactions().revision();
+        let input = serde_json::to_value(layout).unwrap_or_default();
+        let started = self.edit("start_layout", &input, label, true, revision, at)?;
+        match started.error {
+            None => Ok(()),
+            Some(refusal) => Err(Failure::new("layout", refusal.message.clone())),
+        }
+    }
+
+    /// The layouts a new project can start from, with their texts in
+    /// `language`. Their sizes are those a project that is made now would
+    /// have: for the default target, and with the user's own components.
+    pub fn layouts_offered(&self, language: Language) -> Result<Offered, Failure> {
+        let model = self.new_project();
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        self.layouts.offered(language, &model, catalog.components())
+    }
+
+    /// Where the user's own layouts are kept: in the app-data `folder`.
+    pub fn set_layouts_folder(&mut self, folder: &Path) {
+        self.layouts.set_data_folder(folder);
+    }
+
+    /// Adds the user's layout `text`, or replaces the one with its id, and
+    /// answers its id (F-413).
+    pub fn layout_add(&self, text: &str) -> Result<String, Failure> {
+        let model = self.new_project();
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        self.layouts.add(text, &model, catalog.components())
+    }
+
+    /// Removes the user's layout file `file`.
+    pub fn layout_remove(&self, file: &str) -> Result<(), Failure> {
+        self.layouts.remove(file)
+    }
+
+    /// A project as [`Workbench::create`] makes one now: empty, with the
+    /// default target.
+    fn new_project(&self) -> ProjectState {
+        let mut state = ProjectState::new();
+        let target = self
+            .default_target()
+            .and_then(|target| Some((target.name(), serde_json::to_value(&target).ok()?)));
+        if let Some((name, value)) = target {
+            let change = ChangeSet::default().set_target(&name, value);
+            // An empty project takes any target.
+            let _ = state.apply(&change.set_default_target(Some(&name)));
+        }
+        state
+    }
+
     /// Open a project. The current one is saved first; if the new one does
     /// not open, the current one stays open. While a recovery waits, only
     /// its own project opens (to no effect).
@@ -2500,6 +2594,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.optimizing = None;
         self.kept = Kept::default();
         self.meter.reset();
         // The images attached to the next message stay, as its text does.
@@ -2517,6 +2612,7 @@ impl Workbench {
                 let geometry = (self.geometry)(&root);
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
+                let layouts = self.layouts.shared();
                 let programs = self.programs.clone();
                 let problems = self.problems.clone();
                 let prints = opened.transactions.state().prints();
@@ -2529,7 +2625,7 @@ impl Workbench {
                     *timeline.lock() = Timeline::new(from).in_log(file.path());
                     SessionLog::new(file, timeline, problems)
                 };
-                let open = Open::new(*opened, at, geometry, catalog, programs, log);
+                let open = Open::new(*opened, at, geometry, catalog, layouts, programs, log);
                 let unread = Unread {
                     project: root,
                     open: open.log.file.path().to_path_buf(),
@@ -2748,6 +2844,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.optimizing = None;
         self.kept = Kept::default();
         self.leave_conversations();
         Ok(())
@@ -2911,6 +3008,7 @@ impl Workbench {
             self.failed = path
                 .take_search()
                 .map(|search| Failed::new(search, Some(label.to_string()), based_on));
+            self.optimizing = None;
         }
         // F-212: what this edit adds or words anew is the user's.
         self.own.add(&anew, self.materials.shared_library());
@@ -3015,6 +3113,7 @@ impl Workbench {
             .ok_or_else(|| Failure::new("no_failure", format!("part {part:?} rebuilds")))?;
         let revision = path.transactions().revision();
         self.failed = Some(Failed::new(search, None, revision));
+        self.optimizing = None;
         Ok(())
     }
 
@@ -3045,6 +3144,7 @@ impl Workbench {
             })?;
         let revision = path.transactions().revision();
         self.failed = Some(Failed::finding(search, revision, at));
+        self.optimizing = None;
         Ok(())
     }
 
@@ -3058,6 +3158,16 @@ impl Workbench {
             .and_then(|failed| failed.calls(index))
             .ok_or_else(no_fix)?;
         self.fix_back(at)?;
+        self.stage(&calls, at)?;
+        if let Some(failed) = &mut self.failed {
+            failed.preview(Some(index));
+        }
+        Ok(())
+    }
+
+    /// Runs `calls` in a staged workspace of their own, for a preview. When
+    /// one fails, nothing is staged.
+    fn stage(&mut self, calls: &[FixCall], at: &str) -> Result<(), Failure> {
         let meter = self.meter.clone();
         let Open { path, log, .. } = self.open_mut()?;
         let revision = path.transactions().revision();
@@ -3079,9 +3189,6 @@ impl Workbench {
         if let Some(err) = stopped {
             let _ = path.reject(&Context::user(), at, log);
             return Err(Failure::new("fix_failed", err.to_string()));
-        }
-        if let Some(failed) = &mut self.failed {
-            failed.preview(Some(index));
         }
         Ok(())
     }
@@ -3111,6 +3218,13 @@ impl Workbench {
         if self.failed.as_ref().and_then(Failed::previewing).is_none() {
             return Err(no_fix());
         }
+        self.accept_staged(label, at)?;
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Commits the staged workspace as one undo step named `label`.
+    fn accept_staged(&mut self, label: &str, at: &str) -> Result<(), Failure> {
         let Open {
             session, path, log, ..
         } = self.open_mut()?;
@@ -3120,7 +3234,6 @@ impl Workbench {
         };
         path.accept(&Context::user(), label, at, &mut sinks)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        self.failed = None;
         Ok(())
     }
 
@@ -3129,6 +3242,104 @@ impl Workbench {
     pub fn fix_dismiss(&mut self, at: &str) -> Result<(), Failure> {
         self.fix_back(at)?;
         self.failed = None;
+        Ok(())
+    }
+
+    /// Looks for the best way to print `part`, with every change it needs
+    /// (F-505, F-506). Once found it shows as a preview by itself.
+    pub fn optimize_start(&mut self, part: &str, at: &str) -> Result<(), Failure> {
+        self.nothing_waits()?;
+        let Open { path, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        if !path.transactions().state().part_ids().any(|id| id == part) {
+            return Err(Failure::new(
+                "part_gone",
+                format!("there is no part {part:?}"),
+            ));
+        }
+        let search = path.optimization(part);
+        let revision = path.transactions().revision();
+        self.optimizing = Some(Optimizing::new(search, revision, at));
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Previews the way to lie at `index`, with the changes picked for it.
+    pub fn optimize_way(&mut self, index: usize, at: &str) -> Result<(), Failure> {
+        self.optimize_pick(Pick::Way(index), at)
+    }
+
+    /// Takes the change at `index` into the preview with what it needs, or
+    /// leaves it out with what needs it.
+    pub fn optimize_change(&mut self, index: usize, keep: bool, at: &str) -> Result<(), Failure> {
+        self.optimize_pick(Pick::Change(index, keep), at)
+    }
+
+    /// Stages what `pick` makes of the choice. When it does not work out, what
+    /// showed before shows again.
+    fn optimize_pick(&mut self, pick: Pick, at: &str) -> Result<(), Failure> {
+        let Some(optimizing) = &self.optimizing else {
+            return Err(no_optimization());
+        };
+        let before = optimizing.picked().clone();
+        let after = optimizing.with(pick).ok_or_else(no_optimization)?;
+        let shown = optimizing.previewing();
+        let done = self.optimize_show(after, at);
+        if done.is_err() && shown {
+            // The first trouble is the one to tell of.
+            let _ = self.optimize_show(before, at);
+        }
+        done
+    }
+
+    /// Stages `picked` in place of what is staged now.
+    fn optimize_show(&mut self, picked: Picked, at: &str) -> Result<(), Failure> {
+        self.optimize_hide(at)?;
+        let calls = self.optimizing.as_ref().map(|o| o.calls_of(&picked));
+        let calls = calls.ok_or_else(no_optimization)?;
+        if !calls.is_empty() {
+            self.stage(&calls, at)?;
+        }
+        if let Some(optimizing) = &mut self.optimizing {
+            optimizing.show(picked);
+        }
+        Ok(())
+    }
+
+    /// Takes the preview of the optimization away.
+    fn optimize_hide(&mut self, at: &str) -> Result<(), Failure> {
+        let Some(optimizing) = self.optimizing.as_mut().filter(|o| o.previewing()) else {
+            return Ok(());
+        };
+        optimizing.hide();
+        let Open { path, log, .. } = self.open_mut()?;
+        path.reject(&Context::user(), at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        Ok(())
+    }
+
+    /// The user takes what the optimization previews: it commits as one undo
+    /// step named `label`, in the UI's language (F-205). A refused commit
+    /// leaves the preview waiting.
+    pub fn optimize_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
+        if !self.optimizing.as_ref().is_some_and(Optimizing::previewing) {
+            return Err(no_optimization());
+        }
+        self.accept_staged(label, at)?;
+        self.optimizing = None;
+        Ok(())
+    }
+
+    /// The user is done with the optimization: its preview goes, and the
+    /// model stays as it is.
+    pub fn optimize_dismiss(&mut self, at: &str) -> Result<(), Failure> {
+        self.optimize_hide(at)?;
+        self.optimizing = None;
         Ok(())
     }
 
@@ -3153,11 +3364,12 @@ impl Workbench {
     }
 
     /// Whether the staged workspace holds a change that waits for the user:
-    /// a build's, or a fix's (F-205, F-214), or a kept version held against
-    /// the project (F-114).
+    /// a build's, a fix's or an optimization's (F-205, F-214, F-505), or a
+    /// kept version held against the project (F-114).
     fn reviewing(&self) -> bool {
         self.chat.waiting() == Some(Waiting::Review)
             || self.failed.as_ref().and_then(Failed::previewing).is_some()
+            || self.optimizing.as_ref().is_some_and(Optimizing::previewing)
             || self.kept.comparing().is_some()
     }
 
@@ -3266,6 +3478,7 @@ impl Workbench {
         }
         self.kept.compare(None);
         self.failed = None;
+        self.optimizing = None;
         self.look_for_files();
         Ok(())
     }
@@ -3400,6 +3613,7 @@ impl Workbench {
         // them waits as a preview.
         if !path.transactions().is_staging() {
             self.failed = None;
+            self.optimizing = None;
         }
         if !answers.iter().any(refused) {
             self.no_longer_missing(&brought);
@@ -3616,8 +3830,8 @@ impl Workbench {
     /// Approves the plan card of the reply `plan`, with the current
     /// selection, and starts its build in Act (F-204). `edited` is the
     /// user's version of the plan, from the card's fields: it must pass
-    /// `submit_plan`'s input rules, as the model's plan did, or nothing
-    /// starts (`plan_invalid`).
+    /// `submit_plan`'s input rules and its components have to go together,
+    /// as the model's plan did, or nothing starts (`plan_invalid`).
     pub fn chat_approve(
         &mut self,
         plan: u64,
@@ -3626,11 +3840,35 @@ impl Workbench {
     ) -> Result<ChatTurn, Failure> {
         let edited = match edited {
             None => None,
-            Some(input) => Some(self.edited_plan(input)?),
+            Some(input) => Some(self.sound_plan(input)?),
         };
         self.chat_start(at, false, |chat, selection| {
             chat.approve(plan, edited, selection)
         })
+    }
+
+    /// What the edit of a plan card comes to before its approval (F-204,
+    /// F-407): which of its components do not go together where the user
+    /// puts them, and by how much. A value that is none, or a component that
+    /// is not in the library, answers `plan_invalid`. Nothing starts and
+    /// nothing changes.
+    pub fn plan_try(&mut self, input: &Value) -> Result<Tried, Failure> {
+        let plan = self.edited_plan(input)?;
+        let meter = self.meter.clone();
+        let Open { path, .. } = self.open_mut()?;
+        meter
+            .unless(|_| true, || path.try_plan(&plan))
+            .map_err(|err| Failure::new("plan_invalid", err.to_string()))
+    }
+
+    /// The user's edit of a plan that may be built: as with a model's plan,
+    /// its components go together (F-407).
+    fn sound_plan(&mut self, input: &Value) -> Result<PlanInput, Failure> {
+        let tried = self.plan_try(input)?;
+        match tried.sentences().first() {
+            Some(wrong) => Err(Failure::new("plan_invalid", wrong.clone())),
+            None => self.edited_plan(input),
+        }
     }
 
     /// The user's edit of a plan, checked by the registry against
@@ -4098,6 +4336,7 @@ impl Workbench {
             Ok((id, request)) => {
                 // The turn may change what the fixes are for (F-214).
                 self.failed = None;
+                self.optimizing = None;
                 let control = TurnControl::of(self.halt.clone(), kind.is_none());
                 let bill = Arc::new(Bill {
                     provider: adapter,
@@ -4538,6 +4777,7 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
+                    layout: crate::layouts::view(state, &evaluation),
                     plates: on_plates(state, &self.view),
                     build_plates,
                     analysis: crate::analysis::of(state, &built, &self.stood),
@@ -4564,6 +4804,7 @@ impl Workbench {
                     component_files: ComponentFilesView::default(),
                     preview: self.pending(open),
                     fixes: self.failed.as_ref().map(Failed::view),
+                    optimize: self.optimizing.as_ref().map(Optimizing::view),
                     fits: crate::calibration::FitsView::default(),
                     costs: crate::costs::CostsView::default(),
                     targets: TargetChoices::of(
@@ -4625,6 +4866,7 @@ impl Workbench {
                     features: features.clone(),
                     prints: printed.prints,
                     fits_off: printed.off,
+                    bought: acw_core::carried::carried(state, id).is_some(),
                 }
             })
             .collect()
@@ -4736,6 +4978,10 @@ impl Workbench {
             .failed
             .take()
             .filter(|failed| Some(failed.revision()) == revision);
+        self.optimizing = self
+            .optimizing
+            .take()
+            .filter(|optimizing| Some(optimizing.revision()) == revision);
         self.check_targets_again();
         self.update_view(Build::Nothing);
         self.update_checks(None);
@@ -5301,7 +5547,12 @@ impl Workbench {
     /// Whether a part of the model or of the ghost waits for the rebuild
     /// that makes its meshes, or the search for fixes has more to try.
     pub fn view_waiting(&self) -> bool {
-        self.parts_waiting() || self.failed.as_ref().is_some_and(Failed::is_searching)
+        self.parts_waiting()
+            || self.failed.as_ref().is_some_and(Failed::is_searching)
+            || self
+                .optimizing
+                .as_ref()
+                .is_some_and(Optimizing::is_searching)
     }
 
     /// Whether a part of the model or of the ghost waits for its rebuild.
@@ -5352,6 +5603,20 @@ impl Workbench {
                 && let Some(failed) = &mut self.failed
             {
                 failed.not_opened(err.detail);
+            }
+        } else if let Phase::Open(open) = &mut self.phase
+            && let Some(optimizing) = self.optimizing.as_mut().filter(|o| o.is_searching())
+        {
+            let ended = self
+                .meter
+                .unless(|_| true, || optimizing.step(&mut open.path));
+            let picked = optimizing.picked().clone();
+            // As a finding's first fix, the best way shows by itself.
+            if let Some(at) = ended
+                && let Err(err) = self.optimize_show(picked, &at)
+                && let Some(optimizing) = &mut self.optimizing
+            {
+                optimizing.not_opened(err.detail);
             }
         } else {
             return false;
@@ -5725,10 +5990,11 @@ const TOLD_COLLISIONS: usize = 5;
 
 /// The summary with the placed parts that run into each other or come too
 /// near among its warnings, the worst first, by the names of their places
-/// (F-112). `check_collisions@1` gives the rest, the result of a comparison
-/// that still runs (NF-05), and why two parts could not be compared: without
-/// a word of these, the model would take them for free of each other. So it
-/// would the parts of `model` that have no place while others have one.
+/// (F-112), and with what does not fit the space it stands in (F-407).
+/// `check_collisions@1` gives the rest, the result of a comparison that still
+/// runs (NF-05), and why two parts could not be compared: without a word of
+/// these, the model would take them for free of each other. So it would the
+/// parts of `model` that have no place while others have one.
 fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &ProjectState) -> Value {
     use acw_tools::geometry::Meets;
     let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
@@ -5741,6 +6007,11 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         });
         let (what, amount) = match finding.how {
             Meets::Overlap { volume_mm3, .. } => ("overlap_mm3", volume_mm3),
+            Meets::KeepOut { zone, deep_mm, .. } => {
+                warning["code"] = json!("IN_KEEP_OUT");
+                warning["zone"] = json!(zone);
+                ("deep_mm", deep_mm)
+            }
             Meets::Close { gap_mm, .. } => ("gap_mm", gap_mm),
         };
         warning[what] = json!((amount * 1000.0).round() / 1000.0);
@@ -5750,6 +6021,12 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
         warnings.push(json!({
             "code": "PARTS_COLLIDE", "more_count": findings.len() - TOLD_COLLISIONS,
             "message": "check_collisions lists them"
+        }));
+    }
+    for found in collisions.no_room.iter().take(TOLD_COLLISIONS) {
+        warnings.push(json!({
+            "code": "NO_ROOM", "place": found.place, "space": found.space,
+            "message": acw_tools::spaces::sentence(found)
         }));
     }
     let unknown = &collisions.found.not_compared;
@@ -5835,6 +6112,10 @@ fn with_order(mut summary: Value, view: &AssemblyOrderView, collisions: &Collisi
 
 fn no_fix() -> Failure {
     Failure::new("no_fix", "there is no such fix")
+}
+
+fn no_optimization() -> Failure {
+    Failure::new("no_optimization", "there is nothing of that kind to pick")
 }
 
 fn agent_failure(err: acw_agent::AgentError) -> Failure {
@@ -5984,6 +6265,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         skeleton,
         interfaces,
         places,
+        layout,
         plates,
         build_plates,
         analysis,
@@ -6003,6 +6285,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         models,
         preview,
         fixes,
+        optimize,
         fits,
         materials,
         printers,
@@ -10969,6 +11252,78 @@ mod tests {
         acw_tools::target::pinned(state, state.default_target().unwrap()).unwrap()
     }
 
+    /// F-413: a new project that starts from a layout opens with its
+    /// skeleton, its slots, its rules and its open questions. That is one step,
+    /// and an undo leaves an empty project.
+    #[test]
+    fn a_new_project_starts_from_a_layout() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = Workbench::new();
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(Meshes::default())));
+        let offered = wb.layouts_offered(Language::De).unwrap().layouts;
+        let offered: Vec<_> = offered.iter().map(|one| &one.offer).collect();
+        assert_eq!(offered[0].name, "RC-Auto 1:10");
+        let start = StartLayoutInput {
+            layout: serde_json::from_value(serde_json::json!(offered[0].id)).unwrap(),
+            language: Some(Language::De),
+        };
+        let folder = dir.path().join("car");
+        wb.create_from(&folder, &start, "Vom Layout begonnen", AT)
+            .unwrap();
+        wb.publish();
+        let shown = &wb.shown;
+        let layout = shown.layout.as_ref().unwrap();
+        assert_eq!(layout.name, offered[0].name);
+        let slots: Vec<&str> = layout.slots.iter().map(|slot| slot.id.as_str()).collect();
+        assert_eq!(
+            slots,
+            [
+                "motor",
+                "differential",
+                "battery",
+                "servo",
+                "esc",
+                "receiver"
+            ]
+        );
+        assert!(layout.slots.iter().all(|slot| slot.component.is_none()));
+        assert!(layout.rules.iter().all(|rule| rule.miss.is_none()));
+        assert!(shown.skeleton.iter().all(|element| element.error.is_none()));
+        assert_eq!(shown.skeleton.len(), 11);
+        assert_eq!(shown.plan.questions.len(), 9);
+        assert!(shown.plan.questions[0].question.contains("Motor"));
+        assert!(shown.parts.is_empty());
+        assert_eq!(shown.history.undo, ["Vom Layout begonnen"]);
+        // It is there again when the project opens anew.
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.shown.layout.as_ref().unwrap().slots.len(), 6);
+        // The slot takes the component that is proposed for it.
+        let slot = &wb.shown.layout.as_ref().unwrap().slots[2];
+        let mut input = slot.input.clone();
+        input.insert("component".into(), serde_json::json!(slot.proposed));
+        let revision = shown_revision(&wb);
+        let placed = wb
+            .edit(
+                "place_part",
+                &Value::Object(input),
+                "Akku",
+                true,
+                revision,
+                AT,
+            )
+            .unwrap();
+        assert!(placed.ok, "{:?}", placed.error);
+        wb.publish();
+        let slot = &wb.shown.layout.as_ref().unwrap().slots[2];
+        assert_eq!(slot.component, slot.proposed);
+        // An empty project has none.
+        wb.create(&dir.path().join("empty"), AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.shown.layout, None);
+    }
+
     /// F-800, AD-13: a new project is made for something, and its folder
     /// holds the values.
     #[test]
@@ -11767,6 +12122,7 @@ mod tests {
                 not_compared: (1..=7).map(unknown).collect(),
                 ..Collisions::default()
             },
+            ..CollisionsView::default()
         };
         let summary = with_collisions(json!({ "warnings": [] }), &view, &ProjectState::new());
         let places: Vec<_> = (1..=5)
@@ -11866,7 +12222,7 @@ mod tests {
                 "a": { "place": "plate", "part": "plate", "item": null, "body": null, "faces": ["body.end"] },
                 "b": { "place": "second", "part": "plate", "item": null, "body": null, "faces": ["body.start"] },
                 "kind": "overlap", "volume_mm3": 400.0, "size_mm": [20.0, 20.0, 1.0], "deep_mm": 1.0,
-                "at_mm": [12.0, 0.0, 54.0],
+                "at_mm": [12.0, 0.0, 54.0], "remedy": null,
                 "shape": { "mesh": "0f", "pose": {
                     "rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                     "move_mm": [12.0, 0.0, 50.0] } }

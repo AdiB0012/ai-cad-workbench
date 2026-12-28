@@ -233,6 +233,22 @@ const SCENES: Record<BarTool, () => Scene> = {
     };
     return { before: stack(0), after: stack(12), about: [0, -7] };
   },
+  optimize: () => {
+    // A round top that sags, and a corner where the part breaks: both are mended.
+    const wide = (role: Role, pocket: Point[]): Solid => ({ role, pocket, axis: 0, top: -6, floor: -13, through: true });
+    const root = arc([1, 14.5], 7, 270, 180, 8);
+    return {
+      before: [bed(), ...bracket('b', [0, 0], 1.5, 29), wide('b', circle([0, 18.5], 5)), ...[-2.5, 0, 2.5].map((y) => line('guide', [-6, y, 14], [-6, y, 23]))],
+      after: [
+        bed(),
+        ...bracket('b', [0, 0], 1.5, 29),
+        wide('a', [...arc([0, 18.5], 5, 135, 405, 18), [0, 18.5 + 5 * Math.SQRT2]]),
+        along('a', [[-6, 7.5], ...root], -9, 9),
+        ...tick([15, -12, 26]),
+      ],
+      about: [0, -8],
+    };
+  },
   orient: () => ({
     before: [bed(), along('b', moved(HANGER, 0, 1.5), -5, 5), ...[3, 7, 11].map((x) => line('guide', [x, 5, 1.5], [x, 5, 15.5]))],
     after: [bed(), upright('a', LAID, 1.5, 11.5)],

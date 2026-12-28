@@ -77,10 +77,14 @@ comes out of the part there; a hole that is gone ran into another (F-505). A
 hole counts whole, with its wall, its roof and its floor, and so does a circle
 of a profile with its roof. Any other face stands for itself.
 
-The core asks for these three itself; no tool's input names them.
+`foot` and `corners` find the edges that take a bevel or a rounding when a
+part is optimized for printing (F-505); see `finish.py`.
+
+The core asks for these five itself; no tool's input names them.
 
 `mounting` looks at how the part meets a component it holds, for Verify
-(F-404); see `mounting.py`. No tool's input names it either.
+(F-404); see `mounting.py`. No tool's input names it either. A component that
+stands beside the part comes with its shape and its place there instead.
 
 Standard parts and components are references beside the part's bodies (F-401,
 F-407). A reference
@@ -109,13 +113,13 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.GCPnts import GCPnts_AbscissaPoint, GCPnts_TangentialDeflection
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Sphere
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax3, gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import cuts, mounting, near
+from acw_geometry import cuts, finish, mounting, near
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of
@@ -242,6 +246,8 @@ def check(spec: Any) -> str | None:
         return _check_face(spec)
     if isinstance(spec, dict) and spec.get("what") == MOUNTING:
         return _check_mounting(spec)
+    if isinstance(spec, dict) and spec.get("what") in finish.TAKES:
+        return finish.request(spec)
     if isinstance(spec, dict) and spec.get("what") == BESIDE:
         if set(spec) != {"what", "feature"} or not isinstance(spec["feature"], str):
             return "beside takes the id of one feature"
@@ -340,10 +346,13 @@ def _check_face(spec: dict[str, Any]) -> str | None:
 
 def _check_mounting(spec: dict[str, Any]) -> str | None:
     """Why a `mounting` query is not one, or None."""
-    if set(spec) != {"what", "component", "pins_mm"}:
-        return "mounting takes component and pins_mm"
+    beside = {"what", "solid", "at", "pins_mm"}
+    if set(spec) not in ({"what", "component", "pins_mm"}, beside):
+        return "mounting takes component or solid and at, and pins_mm"
     pins = spec["pins_mm"]
-    if not isinstance(spec["component"], str) or not isinstance(pins, dict) or not all(
+    if set(spec) == beside and not (isinstance(spec["solid"], dict) and _is_pose(spec["at"])):
+        return "a component beside the part has a solid and a place"
+    if not isinstance(spec.get("component", ""), str) or not isinstance(pins, dict) or not all(
             isinstance(d, (int, float)) and not isinstance(d, bool) and math.isfinite(d) and d > 0
             for d in pins.values()):
         return "mounting takes a component feature, and a width above zero for each hole"
@@ -395,11 +404,14 @@ def _sections(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _mounting(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
-    """How the part's bodies meet the component `spec` names."""
+    """How the part's bodies meet the component `spec` names or brings."""
+    bodies = [body.shape for _, body in sorted(state.bodies.items())]
+    if "solid" in spec:
+        stands = gp_Ax3().Transformed(_location(spec["at"]).Transformation())
+        return mounting.measure(bodies, stands, spec["solid"], spec["pins_mm"])
     if spec["component"] not in state.components:
         raise QueryError("INVALID_INPUT", f"no component {spec['component']!r} in this part")
     placed = state.components[spec["component"]]
-    bodies = [body.shape for _, body in sorted(state.bodies.items())]
     return mounting.measure(bodies, placed.axes, placed.solid, spec["pins_mm"])
 
 
@@ -416,10 +428,13 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         return {"beside": _beside(state, spec["feature"])}
     if what == SECTIONS:
         return {"sections": _sections(state, spec)}
-    if what == ORIENTATIONS:
+    if what in (ORIENTATIONS, *finish.TAKES):
         if not state.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to lay down")
         try:
+            if what in finish.TAKES:
+                look = finish.foot if what == finish.FOOT else finish.corners
+                return {what: look(state, params)}
             return orientations(state, Unsupported.of(spec), spec.get("face"))
         except Lost as lost:
             raise QueryError(lost.code, lost.detail, lost.reference) from lost

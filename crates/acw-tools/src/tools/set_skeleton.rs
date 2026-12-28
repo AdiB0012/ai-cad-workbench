@@ -1,5 +1,5 @@
-//! `set_skeleton@1`: create, change or remove a named plane, axis or point
-//! of the project's skeleton (F-117).
+//! `set_skeleton@1`: create, change or remove a named plane, axis, point or
+//! space of the project's skeleton (F-117, F-407).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -20,11 +20,20 @@ pub struct AxisThrough {
     pub through_mm: [Length; 3],
 }
 
+/// A box in the project between its smallest and its largest corner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct SpaceBetween {
+    /// The smallest x, y and z.
+    pub from_mm: [Length; 3],
+    pub to_mm: [Length; 3],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetSkeletonInput {
-    /// The element's name, such as front_axle. An element of this name is
-    /// replaced.
+    /// Such as front_axle. An element of this name is replaced.
     pub name: Id,
     /// Make it a plane: XY looks up (+Z), XZ looks along -Y and YZ along
     /// +X. offset_mm moves it the way it looks.
@@ -36,7 +45,10 @@ pub struct SetSkeletonInput {
     /// Make it a point: x, y and z in the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_mm: Option<[Length; 3]>,
-    /// Why it is there, in one sentence (F-207).
+    /// Make it a space, such as a battery's bay: what stands on it is on the
+    /// middle of its floor and has to fit in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceBetween>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }
@@ -47,11 +59,13 @@ impl Validate for SetSkeletonInput {
             self.plane.is_some(),
             self.axis.is_some(),
             self.point_mm.is_some(),
+            self.space.is_some(),
         ];
         if kinds.iter().filter(|given| **given).count() > 1 {
             return Err(Problem::new(
                 "name",
-                "an element is one of plane, axis and point_mm; leave all three out to remove it",
+                "an element is one of plane, axis, point_mm and space; leave all of them out to \
+                 remove it",
             ));
         }
         Ok(())
@@ -66,6 +80,7 @@ pub enum ElementKind {
     Plane,
     Axis,
     Point,
+    Space,
 }
 
 /// What `set_skeleton@1` reports.
@@ -76,12 +91,16 @@ pub struct ElementMeasure {
     /// What it is now; none once it is removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ElementKind>,
-    /// A point of it in the project, with every expression resolved.
+    /// A point of it in the project, with every expression resolved: the
+    /// middle of a space's floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_mm: Option<[f64; 3]>,
     /// The way a plane looks or an axis runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction_unit: Option<[f64; 3]>,
+    /// How long a space is along X, Y and Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_mm: Option<[f64; 3]>,
     /// The places on it. Those that moved are in the result's `moves`.
     pub places: Vec<String>,
     /// The interfaces on it.
@@ -100,8 +119,8 @@ impl Tool for SetSkeleton {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it.",
-        requirements: &["F-117", "F-119", "F-411"],
+        summary: "Create or change a named plane, axis, point or space of the skeleton, or remove it with no kind given (F-117). Parts stand on it with place_part, and move with it.",
+        requirements: &["F-117", "F-119", "F-407", "F-411"],
         errors: &PLACING_ERRORS,
     };
     type Input = SetSkeletonInput;

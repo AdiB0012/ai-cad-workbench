@@ -18,13 +18,17 @@
   import Inspector from './components/Inspector.svelte';
   import JointPicker from './components/JointPicker.svelte';
   import LastRunNotice from './components/LastRunNotice.svelte';
+  import NewProject from './components/NewProject.svelte';
   import Notice from './components/Notice.svelte';
+  import OptimizePanel from './components/OptimizePanel.svelte';
+  import OptimizeWaits from './components/OptimizeWaits.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
   import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
+  import StartingLayout from './components/StartingLayout.svelte';
   import ReadyGallery from './components/ReadyGallery.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -52,6 +56,8 @@
   import { registerPlanActions, registerPlanRows } from './lib/plan-actions';
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
   import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
+  import { registerOptimizeActions, registerOptimizeRows } from './lib/optimize-actions';
+  import { isLaidOut } from './lib/preview';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -76,7 +82,7 @@
   const actions = new Actions();
   const menu = new EditMenu();
   registerShellActions(actions, view);
-  registerProjectActions(actions, coreState);
+  registerProjectActions(actions, coreState, view);
   registerProgramActions(actions, coreState, view);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
@@ -84,6 +90,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerOptimizeActions(actions, coreState, view);
   registerPlateActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
   registerPlanActions(actions, coreState, view);
@@ -113,6 +120,9 @@
 
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // And "Optimize for printing" of each part (F-505, F-506).
+  $effect.pre(() => registerOptimizeRows(actions, coreState, view));
 
   // And the test pieces of holes and joints (F-513).
   $effect.pre(() => registerTestPieceActions(actions, coreState, view));
@@ -190,7 +200,7 @@
   const inspecting = $derived(view.showsInspector && coreState.project !== null);
   const resulting = $derived(view.showsResults && coreState.project !== null);
   /** The conversation is behind another tab. */
-  const chatBehind = $derived(view.showsFit || inspecting || resulting);
+  const chatBehind = $derived(view.showsFit || view.showsOptimize || inspecting || resulting);
   $effect.pre(() => {
     const { mode } = view;
     if (mode !== 'assemble' && mode !== 'analyze') return;
@@ -203,7 +213,7 @@
   /** The tabs of the panel on the right, in the modes that have more there than the assistant. */
   const SIDE_TABS: Partial<Record<ModeId, { label: MessageKey; tabs: string[] }>> = {
     assemble: { label: 'inspector.tabs', tabs: ['layout.showInspector', 'layout.showAssistant'] },
-    print: { label: 'prep.tabs', tabs: ['prep.showFit', 'prep.showAssistant'] },
+    print: { label: 'prep.tabs', tabs: ['prep.showOptimize', 'prep.showFit', 'prep.showAssistant'] },
     analyze: { label: 'analyze.tabs', tabs: ['analyze.showResults', 'analyze.showAssistant'] },
   };
   const tabbed = $derived(coreState.project === null || planning ? undefined : SIDE_TABS[view.mode]);
@@ -298,20 +308,17 @@
   $effect.pre(() => {
     void plan;
     void coreState.fixes?.previewing;
+    void coreState.optimize?.previewing;
     void pointedAt;
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });
 
-  // A change that only touches the layout shows in Assemble mode alone,
-  // so the window goes there when one arrives (F-111, F-205).
-  const onlyPlaces = $derived(
-    coreState.pendingChange !== null &&
-      coreState.pendingChange.parts.length === 0 &&
-      coreState.pendingChange.meshes.length === 0 &&
-      coreState.pendingChange.places.length + coreState.pendingChange.skeleton.length + coreState.pendingChange.interfaces.length > 0,
-  );
+  // A change that only touches the layout shows in Assemble mode alone, and
+  // one that places several parts would lay them into each other anywhere
+  // else, so the window goes there when one arrives (F-111, F-205).
+  const showsPlaced = $derived(coreState.pendingChange !== null && isLaidOut(coreState.pendingChange));
   $effect.pre(() => {
-    if (onlyPlaces) untrack(() => (view.mode = 'assemble'));
+    if (showsPlaced) untrack(() => (view.mode = 'assemble'));
   });
 
   // Print prep shows one part, so a change that alters or takes away another
@@ -462,6 +469,8 @@
       icon="cube"
       foot={printing ? cardHeight + 16 : 0}
     >
+      <!-- One for both modes: what the user began in it stays when the mode changes. -->
+      {#if view.mode === 'design' || view.mode === 'assemble'}<StartingLayout />{/if}
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
       {#if view.mode === 'analyze'}<AnalyzePanel />{/if}
       <div class:prep={printing}>
@@ -486,6 +495,8 @@
         <div class="fixes version" style:--below={`${belowHeight}px`}><CompareCard version={coreState.compared} /></div>
       {:else if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
+      {:else if coreState.optimize?.previewing && !view.showsOptimize}
+        <div class="fixes"><OptimizeWaits part={coreState.optimize.part} /></div>
       {/if}
     </main>
     <SidePanel
@@ -502,6 +513,7 @@
       <!-- The conversation stays while another tab shows, with what the user typed. -->
       <div class="chat" hidden={chatBehind}><AssistantPanel /></div>
       {#if view.showsFit && printsIn === 'side'}<div class="fit" role="tabpanel"><PartPrints /></div>{/if}
+      {#if view.showsOptimize && coreState.project}<div class="fit" role="tabpanel"><OptimizePanel /></div>{/if}
       {#if inspecting}<div class="fit" role="tabpanel"><Inspector /></div>{/if}
       {#if resulting}<div class="fit" role="tabpanel"><AnalyzeResults /></div>{/if}
     </SidePanel>
@@ -525,6 +537,8 @@
     <JointPicker a={menu.joint.a} b={menu.joint.b} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
+  {:else if view.dialog === 'newProject'}
+    <NewProject />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

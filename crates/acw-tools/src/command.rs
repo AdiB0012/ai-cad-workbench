@@ -43,14 +43,17 @@ use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Enough, Gate, Geometry, NoWorker, Placed, Shown};
+use crate::layout::Tried;
 use crate::log::{ActionLog, Event, redact, was_redacted};
+use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_fixes::{self, FindingSearch};
-use crate::recovery::{Bench, FixCall, Search};
+use crate::recovery::{Bench, FixCall, Search, Surroundings};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
 use crate::story::{NoStory, Story};
+use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, open_in_slicer};
 use crate::versions::{self, NoVersions, Versions};
 
@@ -204,6 +207,39 @@ impl Bench for Trials<'_> {
     }
 }
 
+impl Surroundings for Trials<'_> {
+    fn accepted(&mut self, state: &ProjectState, part: &str) -> Result<Vec<Check>, ToolError> {
+        let checked = self.gate.part_checks(state, part, &Check::ALL, true)?;
+        Ok(checked.accepted.iter().map(|one| one.check).collect())
+    }
+
+    fn nozzle_mm(&mut self, state: &ProjectState, part: &str) -> Result<f64, ToolError> {
+        Gate::target_of(state, part).map(|(_, target)| target.nozzle.diameter_mm)
+    }
+
+    fn others(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+        part: &str,
+    ) -> Result<Vec<String>, ToolError> {
+        let mut found: BTreeSet<String> = after
+            .part_ids()
+            .filter(|&other| other != part && Gate::differs(before, after, other))
+            .map(str::to_string)
+            .collect();
+        let moved = self.gate.check_places(before, after)?;
+        // It keeps the place it was given, though its own face there moves.
+        let others = moved.into_iter().map(|one| one.part);
+        found.extend(others.filter(|other| other != part));
+        Ok(found.into_iter().collect())
+    }
+
+    fn clashes(&mut self, before: &ProjectState, after: &ProjectState, part: &str) -> bool {
+        crate::collisions::in_the_way(self.gate, before, after, part)
+    }
+}
+
 impl CommandPath {
     pub fn new(
         registry: Registry,
@@ -293,6 +329,28 @@ impl CommandPath {
         search.is_searching()
     }
 
+    /// What does not go together of the components of `plan` in the committed
+    /// model, where the plan puts them (F-407): what `submit_plan` refuses a
+    /// plan for, for a user who edits one.
+    pub fn try_plan(&mut self, plan: &SubmitPlanInput) -> Result<Tried, ToolError> {
+        let library = self.executor.components();
+        let model = self.transactions.state();
+        crate::layout::tried(plan, &mut self.gate, model, &library)
+    }
+
+    /// The search for the best way to print `part` of the committed model,
+    /// with every fix it needs (F-505, F-506).
+    pub fn optimization(&self, part: &str) -> Optimization {
+        Optimization::new(Context::user(), self.transactions.state().clone(), part)
+    }
+
+    /// Runs the next step of an optimization, as
+    /// [`CommandPath::search_finding`] does.
+    pub fn optimize(&mut self, search: &mut Optimization) -> bool {
+        search.step(&mut self.trials());
+        search.is_searching()
+    }
+
     /// Where the calls of a fix are tried.
     fn trials(&mut self) -> Trials<'_> {
         Trials {
@@ -353,6 +411,7 @@ impl CommandPath {
     fn gated(
         &mut self,
         staged: bool,
+        actor: Actor,
         change: &ChangeSet,
         tool: &str,
         envelope: &mut Envelope,
@@ -366,7 +425,9 @@ impl CommandPath {
         if after.apply(change).is_err() {
             return Ok(Vec::new());
         }
-        Self::gated_on(
+        // F-413: before the rebuild, which a refused step does not need.
+        let broken = crate::layouts::follows(before, &after, actor)?;
+        let mut warnings = Self::gated_on(
             &self.registry,
             &mut self.gate,
             before,
@@ -377,7 +438,9 @@ impl CommandPath {
         .map_err(|mut err| {
             err.slip = err.slip && Self::wrote(before, &after, &err);
             crate::interfaces::names_another_part(err, &after)
-        })
+        })?;
+        warnings.extend(broken);
+        Ok(warnings)
     }
 
     /// [`CommandPath::gated`] for the step from `before` to `after`, any
@@ -505,7 +568,7 @@ impl CommandPath {
     /// call it: it is no tool (see [`crate::verify`]).
     pub fn verify(
         &mut self,
-        plan: &crate::tools::submit_plan::SubmitPlanInput,
+        plan: &SubmitPlanInput,
         depth: crate::verify::Depth,
         parts: Option<&[String]>,
     ) -> crate::verify::Verdict {
@@ -574,6 +637,12 @@ impl CommandPath {
         let state = self.transactions.state();
         self.gate
             .collisions(state, state.clearance_mm(), None, false)
+    }
+
+    /// What of the committed model does not fit the space it stands in (F-407),
+    /// as far as the gate knows: see [`crate::spaces::no_room`].
+    pub fn no_room(&mut self) -> Vec<crate::spaces::NoRoom> {
+        crate::spaces::no_room(&mut self.gate, self.transactions.state())
     }
 
     /// Compares some more pairs of parts of the committed model, and says
@@ -1078,6 +1147,10 @@ impl CommandPath {
                 Ok(warnings) => envelope.warnings.extend(warnings),
                 Err(err) => return Self::failed(&id, err),
             }
+            match crate::layouts::follows(before, model, ctx.actor) {
+                Ok(broken) => envelope.warnings.extend(broken),
+                Err(err) => return Self::failed(&id, err),
+            }
         }
         envelope
     }
@@ -1127,7 +1200,7 @@ impl CommandPath {
         match Self::change_of(&mut envelope, request.at) {
             Err(err) => (Self::failed(&id, err), Proposed::Nothing),
             Ok(None) => (envelope, Proposed::Nothing),
-            Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
+            Ok(Some(change)) => match self.gated(false, ctx.actor, &change, &id, &mut envelope) {
                 // The user's own typing slip is told at the field and
                 // starts no search (F-107).
                 Err(err) if err.slip => (Self::failed(&id, err), Proposed::Nothing),
@@ -1300,7 +1373,7 @@ impl CommandPath {
             Ok(None) => return envelope,
             Err(err) => return Self::failed(&id, err),
         };
-        let warnings = match self.gated(true, &change, &id, &mut envelope) {
+        let warnings = match self.gated(true, ctx.actor, &change, &id, &mut envelope) {
             Ok(warnings) => warnings,
             Err(err) => {
                 // A slip is mended by another value, never by a change of
@@ -1852,9 +1925,10 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// window and for a turn alike; every other tool goes to the core's executor. `record_print` and `record_plate` ask the gate
 /// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
-/// window does, with the registry's tools. `explain_value` asks the project's
-/// history who set a value, and `open_version`, `start_variant` and
-/// `open_variant` read the project's kept versions.
+/// window does, with the registry's tools, and so does `optimize_part`.
+/// `explain_value` asks the project's history who set a value, `submit_plan`
+/// compares the components it puts in place first, and `open_version`,
+/// `start_variant` and `open_variant` read the project's kept versions.
 struct Routed<'a> {
     registry: &'a Registry,
     core: &'a dyn Executor,
@@ -1907,8 +1981,27 @@ impl Executor for Routed<'_> {
                 };
                 print_fixes::listed(&mut trials, model, input, answer)
             }
+            // The parts of the project around it say what may change (F-505).
+            Call::OptimizePart(input) => {
+                let gate = &mut **self.gate.borrow_mut();
+                let mut trials = Trials {
+                    registry: self.registry,
+                    executor: self.core,
+                    gate,
+                };
+                crate::optimize::optimize(&mut trials, ctx, model, input.part.as_str())
+            }
             Call::CheckCollisions(input) => {
                 crate::collisions::check_collisions(&mut self.gate.borrow_mut(), model, input)
+            }
+            // What a plan is built around has to go together (F-407).
+            Call::SubmitPlan(input) => {
+                let library = self.core.components();
+                let gate = &mut self.gate.borrow_mut();
+                let unknown = crate::layout::go_together(input, gate, model, &library)?;
+                let mut outcome = self.core.run(call, ctx, model)?;
+                outcome.warnings.extend(unknown);
+                Ok(outcome)
             }
             Call::ScoreOrientations(input) => {
                 self.gate.borrow_mut().score_orientations(model, input)

@@ -20,7 +20,7 @@ function shell(): { actions: Actions; view: View } {
   const actions = new Actions();
   const view = new View();
   registerShellActions(actions, view);
-  registerProjectActions(actions, new CoreState(createMockCore()));
+  registerProjectActions(actions, new CoreState(createMockCore()), view);
   return { actions, view };
 }
 

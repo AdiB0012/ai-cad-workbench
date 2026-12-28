@@ -79,6 +79,7 @@ mod test_piece;
 pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
+pub(crate) use checks::rules;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use orientation::PartOrientations;
 pub use places::Placed;
@@ -1420,7 +1421,7 @@ fn has_standard_parts(result: &Value) -> bool {
         .is_some_and(|parts| !parts.is_empty())
 }
 
-fn point(value: &Value) -> Option<[f64; 3]> {
+pub(crate) fn point(value: &Value) -> Option<[f64; 3]> {
     match value.as_array()?.as_slice() {
         [x, y, z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
         _ => None,

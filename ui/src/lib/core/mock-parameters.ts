@@ -3,6 +3,7 @@
 // make, rename and delete one. The rules are the core's
 // (crates/acw-tools/src/parameter.rs), cut to what the mocked projects hold.
 import { type MockLayout, NO_LAYOUT } from './mock-assembly';
+import { type MockStart, renamedRules, rulesUsing } from './mock-layouts';
 import { evaluated, namesIn, valueOf } from './mock-model';
 import type { EditResult, FeatureView, InputValue, ParameterView, PartView, Size, Users } from './types';
 
@@ -12,6 +13,8 @@ interface Sized {
   parameters: ParameterView[];
   /** The skeleton and the places of the parts, whose positions use parameters too (F-117). */
   layout?: MockLayout;
+  /** The layout it started from, whose rules measure parameters (F-413). */
+  start?: MockStart | null;
 }
 
 type Made<M> = { model: M; result: EditResult } | { model: null; result: EditResult };
@@ -88,7 +91,7 @@ export function mockSizes(feature: Pick<FeatureView, 'inputs' | 'settable'>): Si
   return feature.settable ? lines(structuredClone(feature.inputs)).map(sizeOf) : [];
 }
 
-export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [] };
+export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [], rules: [], slots: [] };
 
 /** The names in a parameter's expression. */
 const namesOf = (p: ParameterView) => namesIn({ expr: p.expression });
@@ -98,7 +101,7 @@ const usingFeatures = (parts: PartView[]) =>
   parts.flatMap((p) => p.features.map((f) => ({ at: `${p.id}/${f.id}`, names: namesIn(f.inputs) }))).filter(({ names }) => names.length > 0);
 
 /** What uses parameter `name` itself. */
-function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized, features = usingFeatures(parts)): Users {
+function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT, start }: Sized, features = usingFeatures(parts)): Users {
   const using = (all: Record<string, { input: InputValue }>) =>
     Object.keys(all).filter((id) => namesIn(all[id]!.input).includes(name)).sort();
   return {
@@ -107,6 +110,8 @@ function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized,
     elements: using(layout.skeleton),
     interfaces: using(layout.interfaces ?? {}),
     places: using(layout.places),
+    rules: rulesUsing(start, name),
+    slots: (start?.slots ?? []).filter((slot) => namesIn(slot.input).includes(name)).map((slot) => slot.id),
   };
 }
 
@@ -187,8 +192,12 @@ export function renameParameter<M extends Sized>(args: Record<string, unknown>, 
     interfaces: renamedInputs(model.layout.interfaces ?? {}, name, to),
     places: renamedInputs(model.layout.places, name, to),
   };
+  const start = model.start && {
+    ...renamedRules(model.start, name, to),
+    slots: model.start.slots.map((slot) => ({ ...slot, input: renamed(slot.input, name, to) as Record<string, InputValue> })),
+  };
   const affected = [...new Set(used.features.map((f) => f.split('/')[0]!))];
-  return { model: { ...model, parts, parameters, ...(layout && { layout }) }, result: done({ name: to, was: name, used_by: used.features }, affected) };
+  return { model: { ...model, parts, parameters, ...(layout && { layout }), ...(start && { start }) }, result: done({ name: to, was: name, used_by: used.features }, affected) };
 }
 
 export function deleteParameter<M extends Sized>(args: Record<string, unknown>, model: M, refuse: Refuse): Made<M> {
@@ -196,16 +205,19 @@ export function deleteParameter<M extends Sized>(args: Record<string, unknown>, 
   const name = String(args.name);
   const gone = model.parameters.find((p) => p.name === name);
   if (!gone) return refuse(tool, 'INVALID_INPUT', `there is no parameter "${name}"`, { field: 'name' });
-  const { features, parameters, elements, interfaces, places } = usersOf(name, model);
+  const { features, parameters, elements, interfaces, places, rules, slots } = usersOf(name, model);
   const users = [
     ...features,
     ...parameters.map((p) => `the parameter ${p}`),
     ...elements.map((e) => `the skeleton's ${e}`),
     ...interfaces.map((i) => `the interface ${i}`),
     ...places.map((p) => `the place ${p}`),
+    ...rules.map((r) => `the layout's rule ${r}`),
+    ...slots.map((s) => `the layout's slot ${s}`),
   ];
   if (users.length > 0) {
-    return refuse(tool, 'INVALID_INPUT', `${name} is in use by ${users.join(', ')}; give them a value of their own first`, { field: 'name' });
+    const then = slots.length > 0 ? 'a slot always follows its layout, so the parameter stays' : 'give them a value of their own first';
+    return refuse(tool, 'INVALID_INPUT', `${name} is in use by ${users.join(', ')}; ${then}`, { field: 'name' });
   }
   return { model: { ...model, parameters: model.parameters.filter((p) => p !== gone) }, result: done({ name, value: gone.expression }) };
 }

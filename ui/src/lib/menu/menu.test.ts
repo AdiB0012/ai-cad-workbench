@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import LIBRARY from '../core/mock-components.json';
 import MENU_TOOLS from '../core/mock-tools.json';
-import type { ComponentView, FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import type { ComponentView, FeatureView, MenuTool, PartMesh, PartView, PlaceView, Selected } from '../core/types';
 import { MOCK_MODELED as MODELED } from '../core/mock-lifecycle';
 import { optionName } from './actions';
 import { DESIGN_BUTTONS, DESIGN_TOOLS, type Way } from './design-bar';
@@ -80,6 +80,7 @@ const PART: PartView = {
   name: 'Plate',
   made_for: null,
   lifecycle: MODELED,
+  bought: false,
   aliases: { top: 'base.end' },
   features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']),
   prints: [],
@@ -414,6 +415,7 @@ describe('a tool form', () => {
       made_for: null,
       weight: null,
       lifecycle: MODELED,
+      bought: false,
       aliases: {},
       prints: [],
       fits_off: [],
@@ -647,6 +649,28 @@ describe("the tool bar's forms", () => {
     expect(stillOffered(form, part, { at: 'motor/shaft' }).at).toBe('motor/shaft');
     // A pin takes no component: it has no holes to be at.
     expect(formOn('add_pin', part, [face('base.end')]).asks.find((ask) => ask.name === 'at')?.kind).toEqual({ kind: 'position', component: false });
+  });
+
+  it('drill for a component that stands by itself over the part (F-404)', () => {
+    const alone = (id: string, component: string): PartView => ({ ...PART, id, bought: true, features: [feature(id, 'component', { component })] });
+    const stands = (place: string, part: string) => ({ place, part }) as PlaceView;
+    const parts = [PART, alone('motor', MOTOR), alone('steering', SERVO)];
+    const places = [stands('plate', 'plate'), stands('motor', 'motor'), stands('motor_2', 'motor'), stands('steering', 'steering')];
+    const at = (part: PartView, there = places) => componentPoints(part, library, { parts, places: there }).map((points) => points.word);
+    expect(at(PART)).toEqual(['motor/mount.holes', 'motor/shaft', 'motor_2/mount.holes', 'motor_2/shaft']);
+    // A part that stands nowhere has nothing over it, and a motor is no plate for itself.
+    expect(at(PART, places.slice(1))).toEqual([]);
+    expect(at(parts[1]!, [stands('motor', 'motor')])).toEqual(['motor/mount.holes', 'motor/shaft']);
+    // The part's own feature goes before a place of the same name.
+    const own = plate(feature('motor', 'component', { component: MOTOR }));
+    expect(componentPoints(own, library, { parts, places }).filter((p) => p.feature === 'motor').map((p) => p.alone)).toEqual([null, null]);
+    expect(at(plate(feature('motor', 'extrude', {})), places.slice(0, 2))).toEqual([]);
+
+    const form = formOn('add_hole', PART, [face('base.end')]);
+    expect(send(form, PART, { kind: 'clearance', size: 'M3', at: 'motor_2/mount.holes' })).toMatchObject({ at: { component: 'motor_2', item: 'mount.holes' } });
+    const points = componentPoints(PART, library, { parts, places });
+    expect(stillOffered(form, PART, { at: 'motor/shaft' }, points).at).toBe('motor/shaft');
+    expect(stillOffered(form, PART, { at: 'motor/shaft' }).at).toEqual(['', '']);
   });
 
   it('say when a cut from a sketch on a face would miss the part', () => {

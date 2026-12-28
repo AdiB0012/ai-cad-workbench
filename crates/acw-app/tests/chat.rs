@@ -731,6 +731,64 @@ fn planned(s: &Session) -> Value {
     planned
 }
 
+/// F-204, F-407: the user moves a component on the plan card. The core tries
+/// each edit with the component at its real size and says what does not fit,
+/// by how much, and builds no edit that does not go together.
+#[test]
+fn an_edited_place_is_tried_before_the_plan_is_approved() {
+    let bay =
+        |length: u32| json!([{ "name": "bay", "from_mm": [0, -30, 0], "to_mm": [length, 30, 40] }]);
+    let mut proposed = plan();
+    proposed["components"] =
+        json!([{ "part": "battery", "component": "gens-ace-redline-2s-5000", "space": "bay" }]);
+    proposed["spaces"] = bay(200);
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is the plan."]).calling("submit_plan", proposed.clone()),
+            Script::reply(&["Building."]),
+        ],
+    ));
+    let s = session(Some(model));
+    let planned = planned(&s);
+    let reply = planned["messages"][1]["id"].clone();
+
+    let tried = |edited: &Value| s.invoke("plan_try", json!({ "edited": edited }));
+    let fits = tried(&proposed).unwrap();
+    assert_eq!([&fits["collisions"], &fits["no_room"]], [&json!([]); 2]);
+    // This session has no worker to compare the battery with, and says so.
+    assert_eq!(fits["not_compared"][0]["places"], json!(["battery"]));
+    let mut short = proposed.clone();
+    short["spaces"] = bay(120);
+    let found = tried(&short).unwrap();
+    assert_eq!(found["no_room"][0]["place"], "battery");
+    assert_eq!(found["no_room"][0]["too_long"][0]["needs_mm"], 139.0);
+    assert_eq!(found["no_room"][0]["too_long"][0]["has_mm"], 120.0);
+    // Half a value, a room that is not there, and a component nobody has.
+    for (at, value) in [
+        ("at_mm", json!([{ "expr": "nope / 2" }, 0, 0])),
+        ("space", json!("cellar")),
+        ("component", json!("user-none")),
+    ] {
+        let mut wrong = proposed.clone();
+        wrong["components"][0][at] = value;
+        let err = tried(&wrong).unwrap_err();
+        assert_eq!(err["code"], "plan_invalid", "{at}: {err}");
+    }
+
+    let approve =
+        |edited: &Value| s.invoke("chat_approve", json!({ "plan": reply, "edited": edited }));
+    let err = approve(&short).unwrap_err();
+    assert_eq!(err["code"], "plan_invalid");
+    let why = err["detail"].as_str().unwrap();
+    assert!(why.contains("19 mm too long"), "{why}");
+    let mut moved = proposed.clone();
+    moved["components"][0]["at_mm"] = json!([10, 0, 0]);
+    approve(&moved).unwrap();
+    let started = s.next_chat();
+    assert_eq!(started["plans"][0]["approved"], moved);
+}
+
 /// ACW-37, "Done when": the plan is a card the user approves or edits;
 /// the build is measured by the core, and its change waits for the user's
 /// Accept, which commits it as one undo step (F-204, F-205, AD-18).
