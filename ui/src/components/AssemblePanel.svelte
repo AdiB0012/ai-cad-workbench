@@ -135,7 +135,7 @@
         {#if form?.kind === 'place' && form.place === null}
           {#key form}<PlaceForm place={null} part={form.part} face={form.face} component={form.component ?? null} />{/key}
         {/if}
-        {#if core.parts.length === 0}<p class="empty">{t('layout.noParts')}</p>{/if}
+        {#if core.parts.length === 0 && form?.kind !== 'place'}<p class="empty">{t('layout.noParts')}</p>{/if}
         <ul>
           {#each core.places as place (place.place)}
             {@const element = onName(standsOn(place.input))}

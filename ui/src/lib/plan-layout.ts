@@ -80,7 +80,7 @@ export function isTyped({ components, spaces }: LayoutDraft): boolean {
 }
 
 /** What does not go together where the plan puts it, one line each, the ones without room first. */
-export function misfits({ collisions, no_room }: PlanTried): { key: string; status: 'fail' | 'warn'; label: string; detail: string }[] {
+export function misfits({ collisions, no_room }: Omit<PlanTried, 'not_compared'>): { key: string; status: 'fail' | 'warn'; label: string; detail: string }[] {
   return [
     ...no_room.map((found) => ({ key: `room ${found.place}`, status: roomStatus(found), label: roomLabel(found), detail: roomDetail(found) })),
     ...collisions.map((found, i) => ({ key: `met ${i}`, status: clashStatus(found), label: clashLabel(found), detail: clashDetail(found) })),

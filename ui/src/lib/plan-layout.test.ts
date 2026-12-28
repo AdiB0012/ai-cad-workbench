@@ -57,7 +57,7 @@ describe('the places on a plan card (F-204, F-407)', () => {
 
   it('say what does not fit, by the names the parts will have', () => {
     const side = (place: string) => ({ place, part: place, item: place, body: null, faces: [] });
-    const tried: PlanTried = {
+    const tried: Omit<PlanTried, 'not_compared'> = {
       collisions: [
         { kind: 'overlap', a: side('motor'), b: side('battery'), volume_mm3: 1200, size_mm: [10, 12, 10], deep_mm: 9.5, at_mm: [0, 0, 0], remedy: null, shape: null },
       ],

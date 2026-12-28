@@ -23,11 +23,13 @@ use acw_core::{ChangeSet, Element, ProjectState, carried};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::Context;
 use crate::assembly::fields_of;
 use crate::component;
 use crate::core_executor::from_core;
+use crate::envelope::Warning;
 use crate::error::{ErrorCode, ToolError};
-use crate::geometry::{Collision, Gate};
+use crate::geometry::{Collision, Gate, NotCompared};
 use crate::spaces::NoRoom;
 use crate::tools::submit_plan::{PlanComponent, PlanSpace, SubmitPlanInput};
 use crate::verify::{Check, round};
@@ -40,6 +42,9 @@ const OFF_MM: f64 = 0.01;
 /// a direction differs, a hundredth of a degree.
 const TURNED: f64 = 2e-4;
 
+/// How many of the components that could not be compared a warning names.
+const NAMED: usize = 5;
+
 /// What does not go together where the plan puts it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Tried {
@@ -47,6 +52,9 @@ pub struct Tried {
     pub collisions: Vec<Collision>,
     /// A component that does not fit its space.
     pub no_room: Vec<NoRoom>,
+    /// Components, or pairs of them, that may not go together either: they
+    /// could not be compared.
+    pub not_compared: Vec<NotCompared>,
 }
 
 impl Tried {
@@ -59,16 +67,17 @@ impl Tried {
 }
 
 /// `submit_plan@1`: refuse a plan whose components do not go together where
-/// it puts them.
+/// it puts them. The answer warns of the ones that could not be compared.
 pub(crate) fn go_together(
     plan: &SubmitPlanInput,
     gate: &mut Gate,
     model: &ProjectState,
     library: &[Spec],
-) -> Result<(), ToolError> {
-    let wrong = tried(plan, gate, model, library)?.sentences();
+) -> Result<Option<Warning>, ToolError> {
+    let tried = tried(plan, gate, model, library)?;
+    let wrong = tried.sentences();
     if wrong.is_empty() {
-        return Ok(());
+        return Ok(unknown(&tried.not_compared));
     }
     let mut err = ToolError::new(
         ErrorCode::CheckFailed,
@@ -83,9 +92,24 @@ pub(crate) fn go_together(
     Err(err)
 }
 
+/// The warning about what may still not go together, with the first of them.
+fn unknown(not_compared: &[NotCompared]) -> Option<Warning> {
+    let said = |one: &NotCompared| format!("{} ({})", one.places.join(" with "), one.message);
+    let first: Vec<String> = not_compared.iter().take(NAMED).map(said).collect();
+    let more = match not_compared.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    (!first.is_empty()).then(|| {
+        Warning::new("COLLISIONS_NOT_COMPARED").saying(format!(
+            "these may not go together, since they could not be compared: {}{more}",
+            first.join(", ")
+        ))
+    })
+}
+
 /// What of the components of `plan` does not go together, with all of them at
-/// their real size and beside those `model` has already. A component the
-/// worker could not compare is left out: Verify looks at the build.
+/// their real size and beside those `model` has already.
 pub fn tried(
     plan: &SubmitPlanInput,
     gate: &mut Gate,
@@ -101,13 +125,20 @@ pub fn tried(
         return Ok(Tried::default());
     }
     let by_itself = |place: &str| carried::at(&state, place).is_ok();
-    let mut collisions = gate.collisions(&state, None, Some(&planned), true).findings;
+    let compared = gate.collisions(&state, None, Some(&planned), true);
+    let mut collisions = compared.findings;
     collisions.retain(|found| by_itself(&found.a.place) && by_itself(&found.b.place));
+    let mut not_compared = compared.not_compared;
+    not_compared.retain(|one| {
+        one.places.iter().any(|place| planned.contains(place))
+            && one.places.iter().all(|place| by_itself(place))
+    });
     let mut no_room = crate::spaces::no_room(gate, &state);
     no_room.retain(|found| planned.contains(&found.place));
     Ok(Tried {
         collisions,
         no_room,
+        not_compared,
     })
 }
 
@@ -158,7 +189,12 @@ fn laid(
                 err.field = Some(at("component"));
                 err
             })?;
-        let change = change.set_part(part, carried::graph(part, id, part));
+        let why = crate::add::feature_record(&state, part, part);
+        let mut said = crate::assembly::record(Some(part), "To build around it", &Context::user());
+        said.feature = Some(part.to_string());
+        let change = change
+            .set_part(part, carried::graph(part, id, &why))
+            .add_intent(&why, said);
         state.apply(&change).map_err(from_core)?;
         let (placement, stands_on) = placement(one, &state)?;
         let mut change = ChangeSet::default();

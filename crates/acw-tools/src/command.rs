@@ -1988,8 +1988,11 @@ impl Executor for Routed<'_> {
             // What a plan is built around has to go together (F-407).
             Call::SubmitPlan(input) => {
                 let library = self.core.components();
-                crate::layout::go_together(input, &mut self.gate.borrow_mut(), model, &library)?;
-                self.core.run(call, ctx, model)
+                let gate = &mut self.gate.borrow_mut();
+                let unknown = crate::layout::go_together(input, gate, model, &library)?;
+                let mut outcome = self.core.run(call, ctx, model)?;
+                outcome.warnings.extend(unknown);
+                Ok(outcome)
             }
             Call::ScoreOrientations(input) => {
                 self.gate.borrow_mut().score_orientations(model, input)

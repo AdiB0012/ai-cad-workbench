@@ -189,6 +189,11 @@
     background: var(--card);
     color: var(--text);
   }
+  /* A long name in a list ends in dots, and does not widen the panel. */
+  .form :global(select) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .form :global(input[type='checkbox']) {
     justify-self: start;
     margin: 0;

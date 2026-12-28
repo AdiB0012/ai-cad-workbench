@@ -1762,7 +1762,7 @@
   "layout.placeName": "Name des Platzes",
   "layout.held": "Gehalten an",
   "layout.heldOrigin": "seinem Ursprung",
-  "layout.heldMount": "der Mitte seiner Anlagefläche",
+  "layout.heldMount": "seiner Anlagefläche",
   "layout.heldAxis": "seiner Achse {axis}",
   "layout.heldFace": "einer Fläche",
   "layout.face": "Fläche",

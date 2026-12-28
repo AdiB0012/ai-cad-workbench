@@ -195,16 +195,21 @@ test('the user moves a component on the plan card, and a place that does not fit
   await expect(approve).toBeEnabled();
 
   // The core answers each change with the component at its real size.
-  await page.evaluate((found) => window.__acwMockCore!.planTried(found), { collisions: [], no_room: [{ ...TOO_LONG, place: 'battery', part: 'battery' }] });
+  await page.evaluate((found) => window.__acwMockCore!.planTried(found), { collisions: [], no_room: [{ ...TOO_LONG, place: 'battery', part: 'battery' }], not_compared: [] });
   const room = plan.getByRole('group', { name: 'Room: battery_bay' });
   await room.getByLabel('To X').fill('120');
   await expect(tried).toContainText('Battery needs 139.00 mm along X, and battery_bay has 120.00 mm.');
   await expect(approve).toBeDisabled();
   await expect(approve).toHaveAttribute('title', /./);
-  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [] }));
+  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [] }));
   await room.getByLabel('To X').fill('160');
   await expect(tried).toHaveText('At their real size they go together like this.');
+  // What the worker could not compare is said, and holds nothing up.
+  await page.evaluate(() => window.__acwMockCore!.planTried({ collisions: [], no_room: [], not_compared: [{ places: ['battery'], message: 'the worker died' }] }));
   await plan.getByRole('group', { name: /^Battery:/ }).getByLabel('Turn Z').fill('180');
+  await expect(tried).toContainText('No overlap found, but not every pair could be compared');
+  await expect(tried).toContainText('Not compared Battery: the worker died');
+  await expect(approve).toBeEnabled();
   // A size that is taken out leaves its number where it was used.
   await plan.getByRole('button', { name: 'Take out floor_t' }).click();
   await expect(room.getByLabel('From Z')).toHaveValue('4 mm');
@@ -250,7 +255,7 @@ test('a component comes from the library to its place by hand, and a hole in the
   await element.getByRole('button', { name: 'Apply' }).click();
   await expect(form.getByLabel('Part', { exact: true }).locator('option:checked')).toHaveText(/3652SL/);
   // It has no face that a rebuild made.
-  await expect(form.getByLabel('Held by').locator('option')).toHaveText(['the middle of its mounting face', 'its axis X', 'its axis Y', 'its axis Z']);
+  await expect(form.getByLabel('Held by').locator('option')).toHaveText(['its mounting face', 'its axis X', 'its axis Y', 'its axis Z']);
   await form.getByLabel('Offset X').fill('30');
   await form.getByRole('button', { name: 'Apply' }).click();
   await expect(form).toHaveCount(0);

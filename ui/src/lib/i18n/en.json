@@ -1762,7 +1762,7 @@
   "layout.placeName": "Place name",
   "layout.held": "Held by",
   "layout.heldOrigin": "its origin",
-  "layout.heldMount": "the middle of its mounting face",
+  "layout.heldMount": "its mounting face",
   "layout.heldAxis": "its axis {axis}",
   "layout.heldFace": "a face",
   "layout.face": "Face",

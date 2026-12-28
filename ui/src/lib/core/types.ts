@@ -3041,8 +3041,8 @@ export interface PlanSpace {
   to_mm: InputValue[];
 }
 
-/** What does not go together of the components of a plan, where it puts them (F-407). */
-export type PlanTried = { collisions: Collision[]; no_room: NoRoom[] };
+/** What does not go together of the components of a plan, where it puts them, and what may not, since it could not be compared (F-407). */
+export type PlanTried = { collisions: Collision[]; no_room: NoRoom[] } & Pick<CollisionsView, 'not_compared'>;
 
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {

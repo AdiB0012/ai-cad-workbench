@@ -2903,7 +2903,7 @@ export function createMockCore(
   let unreachable: Unreachable[] = [];
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
-  let planTried: PlanTried = { collisions: [], no_room: [] };
+  let planTried: PlanTried = { collisions: [], no_room: [], not_compared: [] };
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report, calibrated.get(`${printer} ${material}`));

@@ -35,6 +35,8 @@
   let answer = $state.raw<{ asked: string; tried: PlanTried | null; refused: Failure | null } | null>(null);
   const asked = $derived(isTyped(draft) ? JSON.stringify(withLayout(plan, $state.snapshot(draft))) : null);
   const lines = $derived(answer?.tried ? misfits(answer.tried) : []);
+  /** What may not go together either. It does not hold the approval up: Verify looks at the build again. */
+  const unknown = $derived(answer?.tried?.not_compared ?? []);
   /** The answer is about the fields as they are. */
   const current = $derived(answer !== null && answer.asked === asked);
 
@@ -92,7 +94,14 @@
       {/each}
     </ul>
   {:else if answer?.tried}
-    <p>{t('plan.together')}</p>
+    <p>{t(unknown.length > 0 ? 'clash.someNot' : 'plan.together')}</p>
+  {/if}
+  {#if unknown.length > 0}
+    <ul>
+      {#each unknown as { places, message } (places.join())}
+        <li data-status="none"><span class="label">{t('clash.notCompared')}</span> <span class="detail">{t('clash.notComparedWhy', { places: places.map(partName).join(', '), why: message })}</span></li>
+      {/each}
+    </ul>
   {/if}
 </div>
 
@@ -122,7 +131,25 @@
   }
   .room select {
     flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .place :global(input[type='text']),
+  .place select {
+    width: 100%;
     min-width: 0;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 3px 7px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+  }
+  .place :global(.values) {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
   }
   .tried {
     font-size: 12px;
@@ -147,6 +174,9 @@
   }
   .tried li[data-status='fail'] {
     border-left-color: var(--bad);
+  }
+  .tried li[data-status='none'] {
+    border-left-color: var(--divider);
   }
   .refused,
   .label {
