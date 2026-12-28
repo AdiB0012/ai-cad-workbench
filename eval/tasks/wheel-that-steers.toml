@@ -1,0 +1,71 @@
+# Parts that move on each other (F-111): the wheel rolls on the upright, and
+# the upright steers about its king pin with the wheel on it. Then a new track
+# width moves both, and the king pin has to go with them, since a joint is at a
+# name and not at typed coordinates (F-106, F-119).
+id = "wheel-that-steers"
+group = "assembly"
+title = "Let a wheel roll on an upright that steers, then make the track wider"
+covers = ["F-111", "F-106", "F-117", "F-119", "F-107"]
+
+[[round]]
+say = "I need the front left corner of a car: an upright that steers, and a wheel that rolls on it. +X is the front, +Y is left, and the ground is at Z = 0. The upright is a block, 20 mm along X, 16 mm along Y and 40 mm high. The wheel is a disc, 64 mm across and 24 mm wide, with a 5 mm hole through its middle for the axle. The axle runs along Y, 32 mm above the ground and at X = 150. The middle of the wheel is half a track width to the left of the middle of the car, which is Y = 0, and the track width is 208 mm. The middle of the upright is at the height of the axle and 24 mm further in than the middle of the wheel, also at X = 150. The upright turns about a king pin that stands upright through its middle, by 30 degrees to each side, and it takes the wheel along. The wheel rolls on the upright, all the way round. Set both up so that I can move them in the view. The arm that will carry the upright comes later."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "placed"
+  mm = [20, 16, 40]
+  middles_mm = [[150, 80, 32]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [64, 24, 64]
+  middles_mm = [[150, 104, 32]]
+
+  [[round.check]]
+  kind = "moves"
+  mm = [20, 16, 40]
+  way = "turns"
+  axis = "Z"
+  through_mm = [150, 80, 32]
+  range = [-30, 30]
+  with_mm = [[64, 24, 64]]
+
+  [[round.check]]
+  kind = "moves"
+  mm = [64, 24, 64]
+  way = "turns"
+  axis = "Y"
+  through_mm = [150, 104, 32]
+
+[[round]]
+say = "Make the track width 220 mm, and let the upright turn by 35 degrees to each side."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [20, 16, 40]
+  middles_mm = [[150, 86, 32]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [64, 24, 64]
+  middles_mm = [[150, 110, 32]]
+
+  [[round.check]]
+  kind = "moves"
+  mm = [20, 16, 40]
+  way = "turns"
+  axis = "Z"
+  through_mm = [150, 86, 32]
+  range = [-35, 35]
+  with_mm = [[64, 24, 64]]
+
+  [[round.check]]
+  kind = "moves"
+  mm = [64, 24, 64]
+  way = "turns"
+  axis = "Y"
+  through_mm = [150, 110, 32]
