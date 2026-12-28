@@ -85,7 +85,7 @@ pub struct AddComponentInput {
     /// Along the plane's outward normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mm: Option<Length>,
-    /// Of a shock, eye to eye. Default: the longest.
+    /// Of a shock, eye to eye.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_mm: Option<PositiveLength>,
     /// Its body goes in.
@@ -172,7 +172,7 @@ impl Tool for AddComponent {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: false,
-        summary: "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+        summary: "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
         requirements: &["F-404", "F-407", "F-402"],
         errors: &FEATURE_ERRORS,
     };

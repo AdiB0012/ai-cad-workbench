@@ -2923,7 +2923,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "Of a shock, eye to eye. Default: the longest."
+            "description": "Of a shock, eye to eye."
           },
           "offset_mm": {
             "$ref": "#/$defs/length_mm",
@@ -3015,7 +3015,7 @@
         "F-402"
       ],
       "risk": "safe",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
       "version": 1
     },
     {
@@ -12255,7 +12255,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "Of a shock, eye to eye. Default: the longest."
+            "description": "Of a shock, eye to eye."
           },
           "offset_mm": {
             "description": "From there along the project's X, Y and Z, or the interface's own.",

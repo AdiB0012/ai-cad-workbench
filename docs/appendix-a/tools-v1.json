@@ -8527,7 +8527,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "Of a shock, eye to eye. Default: the longest."
+            "description": "Of a shock, eye to eye."
           }
         }
       },
@@ -14329,7 +14329,7 @@
         "worker"
       ],
       "feature_type": "component",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
       "requirements": [
         "F-404",
         "F-407",
@@ -14354,7 +14354,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "Of a shock, eye to eye. Default: the longest."
+            "description": "Of a shock, eye to eye."
           },
           "offset_mm": {
             "$ref": "#/$defs/length_mm",
