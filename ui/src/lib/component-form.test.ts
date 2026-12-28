@@ -194,6 +194,15 @@ describe('the drawing of a component', () => {
     expect(fromAbove(SERVO).shapes.find((s) => s.role === 'shaft')).toEqual({ kind: 'circle', role: 'shaft', x: 10, y: 0, r: 3 });
   });
 
+  it('lays a shock whose eyes nobody knows the same way, without them', () => {
+    const slim = spec('rc4wd-bilstein-sz-100');
+    const above = fromAbove(slim);
+    expect(above.shapes.map((s) => s.role)).toEqual(['shaft', 'body']);
+    expect([above.box.x, above.box.w]).toEqual([expect.closeTo(-4.6), expect.closeTo(109.2)]);
+    expect(fromSide(slim).box).toMatchObject({ y: 0, h: 10 });
+    expect(fromSide(slim).sizes.map((d) => d.mm)).toEqual([10]);
+  });
+
   it('lays a shock on the flat side of its eyes, as long as it goes', () => {
     const above = fromAbove(spec(SHOCK));
     expect(above.box.x).toBeCloseTo(-4.72);

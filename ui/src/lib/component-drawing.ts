@@ -6,7 +6,7 @@ import type { ComponentDraft, ComponentHoles } from './core';
 
 /** What the drawing shows of a component: its body, and each of the other groups that is known. */
 export type Drawn = Pick<ComponentDraft, 'envelope'> &
-  Partial<Pick<ComponentDraft, 'flange' | 'boss' | 'shaft' | 'bore' | 'mount' | 'rim' | 'hex' | 'span' | 'eyes' | 'rod' | 'category'>>;
+  Partial<Pick<ComponentDraft, 'flange' | 'boss' | 'shaft' | 'bore' | 'mount' | 'rim' | 'hex' | 'span' | 'eyes' | 'rod' | 'category' | 'unknown'>>;
 
 /** What a shape of the drawing stands for; the stylesheet colours it. */
 export type Role = 'body' | 'flange' | 'boss' | 'shaft' | 'bore' | 'hole' | 'spring';
@@ -105,6 +105,9 @@ const box = (role: Role, [x0, x1]: readonly [number, number], [y0, y1]: readonly
 /** How far a bar that is wider than its eye stays off the eye's rim, as the rules engine draws it. */
 const RIM_GAP = 0.5;
 
+/** Whether it lies on its mounting face, held by its eyes. One whose eyes nobody knows lies there too, without them. */
+export const lies = ({ eyes, unknown }: Pick<Drawn, 'eyes' | 'unknown'>): boolean => eyes !== undefined || unknown?.includes('eyes') === true;
+
 /**
  * A component held by its eyes, lying along X from the middle of the first
  * one: from above, or from the side with the flat side of the eyes at y = 0.
@@ -113,15 +116,16 @@ const RIM_GAP = 0.5;
  */
 function lying(spec: Drawn, above: boolean): Projection | null {
   const { envelope: body, span, eyes, rod } = spec;
-  if (!span || !eyes) return null;
+  if (!span || !lies(spec)) return null;
   const two = spec.category !== 'ball_joint';
   const beyond = Math.max(body.length_mm - span.longest_mm, 0);
   const past = two ? beyond / 2 : beyond;
-  const wide = (body.shape === 'cylinder' ? body.diameter_mm : above ? body.width_mm : body.height_mm) ?? 0;
-  const middle = above ? 0 : eyes.width_mm / 2;
+  const tall = (body.shape === 'cylinder' ? body.diameter_mm : body.height_mm) ?? 0;
+  const wide = above && body.shape === 'box' ? (body.width_mm ?? 0) : tall;
+  const middle = above ? 0 : (eyes?.width_mm ?? tall) / 2;
   const across = (mm: number) => [middle - mm / 2, middle + mm / 2] as const;
   const clear = past + RIM_GAP;
-  const ends = [clear, span.longest_mm - (two ? clear : 0)] as const;
+  const ends = eyes ? ([clear, span.longest_mm - (two ? clear : 0)] as const) : ([-past, span.longest_mm + (two ? past : 0)] as const);
   const shapes: Outline[] = [];
   const rodWide = rod?.diameter_mm ?? wide;
   if (span.shortest_mm === undefined) {
@@ -129,10 +133,11 @@ function lying(spec: Drawn, above: boolean): Projection | null {
   } else {
     const housing = rod?.housing_mm ?? wide;
     const end = Math.max(span.shortest_mm - clear - RIM_GAP, clear);
-    shapes.push(box('shaft', [end, ends[1]], across(rodWide)), box('body', [clear, end], across(housing)));
+    shapes.push(box('shaft', [end, ends[1]], across(rodWide)), box('body', [ends[0], end], across(housing)));
     if (housing < wide) shapes.push(box('spring', ends, across(wide)));
   }
   for (const x of two ? [0, span.longest_mm] : [0]) {
+    if (!eyes) break;
     if (above) shapes.push({ kind: 'circle', role: 'flange', x, y: 0, r: past }, { kind: 'circle', role: 'hole', x, y: 0, r: eyes.hole_mm / 2 });
     else shapes.push(box('flange', [x - past, x + past], [0, eyes.width_mm]));
   }
@@ -144,7 +149,7 @@ function lying(spec: Drawn, above: boolean): Projection | null {
         ...size('below', -past, span.longest_mm + (two ? past : 0), false, 1),
         ...size('right', ...across(widest), body.shape === 'cylinder' || widest === rodWide),
       ]
-    : size('left', 0, eyes.width_mm);
+    : size('left', 0, eyes?.width_mm ?? tall);
   return { shapes, box: around(shapes), sizes };
 }
 
@@ -157,8 +162,8 @@ function hexagon(across: number): [number, number][] {
 /** The component from above, looking at the mount. */
 export function fromAbove(spec: Drawn): Projection {
   const { envelope: body, flange, boss, shaft, bore, mount, rim, hex, rod } = spec;
-  const lies = lying(spec, true);
-  if (lies) return lies;
+  const flat = lying(spec, true);
+  if (flat) return flat;
   const shapes: Outline[] = [];
   if (flange) shapes.push(middle('flange', flange.length_mm, flange.width_mm));
   shapes.push(
@@ -191,8 +196,8 @@ export function fromAbove(spec: Drawn): Projection {
 /** The component from the side, with the mounting face at y = 0. */
 export function fromSide(spec: Drawn): Projection {
   const { envelope: body, flange, boss, shaft, span, rod } = spec;
-  const lies = lying(spec, false);
-  if (lies) return lies;
+  const flat = lying(spec, false);
+  if (flat) return flat;
   const across = body.shape === 'cylinder' ? (body.diameter_mm ?? 0) : body.length_mm;
   const tall = body.shape === 'cylinder' ? body.length_mm : (body.height_mm ?? 0);
   const low = 0 - (body.sinks_mm ?? 0);
