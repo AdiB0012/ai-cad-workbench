@@ -15,6 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
+use acw_core::motion::{Asked, Moved};
 use acw_gateway::Provider;
 use acw_tools::on_model::ModelSize;
 use acw_tools::timeline::Page;
@@ -1417,6 +1418,15 @@ impl Bench {
             .clone()
     }
 
+    /// Where the parts stand with the joints moved as `asked`, from what the
+    /// window was last sent (F-111). It does not wait for a command under
+    /// way.
+    pub fn joint_positions(&self, asked: &[Asked]) -> Moved {
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let slices = &shown.slices;
+        crate::assembly::positions(&slices.places, &slices.joints, asked)
+    }
+
     /// The open project's folder, as last sent to the window. It does not
     /// wait for a command under way.
     pub fn project_folder(&self) -> Option<PathBuf> {
@@ -1480,6 +1490,14 @@ async fn in_background<R: Runtime>(
 #[tauri::command]
 pub fn project_snapshot(bench: State<'_, Bench>) -> Snapshot {
     bench.snapshot()
+}
+
+/// Where every joint is and where the parts stand once the joints are moved
+/// as `asked`, the last one moved at the end (F-111). It only looks: neither
+/// the project nor the state of the core changes (F-902).
+#[tauri::command(rename_all = "snake_case")]
+pub fn joint_positions(bench: State<'_, Bench>, asked: Vec<Asked>) -> Moved {
+    bench.joint_positions(&asked)
 }
 
 /// The system's folder picker, over the window. `title` comes from the

@@ -149,7 +149,7 @@ impl Tool for SetTarget {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
+        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
         requirements: &["F-800", "F-805"],
         // A part whose holes take their size from the fit table rebuilds
         // for a new target (F-503), so it can fail as any edit can.

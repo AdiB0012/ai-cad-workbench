@@ -2,7 +2,7 @@
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
 import type { Piece } from './calibration';
-import type { CheckName, EditResult, PanelId, PieceId, TreeSection } from './core';
+import type { CheckName, EditResult, JointPosition, PanelId, PieceId, TreeSection } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 
@@ -77,7 +77,8 @@ export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' |
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of
- * the skeleton, a place of a part, or a parameter the layout hangs on.
+ * the skeleton, a place of a part, a moving joint, or a parameter the layout
+ * hangs on.
  * `null` as a name makes a new one. `face` is the face a new place holds
  * the part by, when the user pointed at one. `component` is one of the
  * library that a new place is for, by itself (F-404), and `then` the form
@@ -86,6 +87,7 @@ export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' |
 export type LayoutForm =
   | { kind: 'element'; name: string | null; then?: LayoutForm }
   | { kind: 'interface'; name: string | null }
+  | { kind: 'joint'; name: string | null }
   | { kind: 'place'; place: string | null; part: string | null; face: string | null; component?: string | null }
   | { kind: 'parameter'; name: string };
 
@@ -208,6 +210,12 @@ export class View {
    * belongs to the window: no part of the model moves.
    */
   apart = $state<number | null>(null);
+  /**
+   * The joints the user looks at in another position than the parts stand in,
+   * the one moved last at the end (F-111). It belongs to the window: no
+   * position is part of the model, and none is an undo step.
+   */
+  moved = $state.raw<JointPosition[]>([]);
   /** The place of the body clicked last in the view, as a part may stand at several (F-111). */
   pickedPlace = $state<string | null>(null);
   /** Whether the user turned to a form of Assemble mode after the last selection: the inspector shows what came last. */
@@ -366,6 +374,13 @@ export class View {
   /** Forgets the hidden parts that are not among `ids`, the model's parts now. */
   keepHidden(ids: readonly string[]): void {
     this.setHidden([...this.hidden].filter((id) => !ids.includes(id)), false);
+  }
+
+  /** Looks at `joint` in `position`, with the parts where the joints then put them (F-111). The exploded view and a collision end. */
+  moveJoint(joint: string, position: number[]): void {
+    this.apart = null;
+    this.clash = null;
+    this.moved = [...this.moved.filter((one) => one.joint !== joint), { joint, position }];
   }
 
   /** Opens a form of Assemble mode, in that mode and in the open project panel. */

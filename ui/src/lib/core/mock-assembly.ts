@@ -29,6 +29,8 @@ export interface MockLayout {
   /** What parts share where they meet (F-118). */
   interfaces?: Record<string, { input: Input; intent: IntentView | null }>;
   places: Record<string, { part: string; input: Input; intent: IntentView | null }>;
+  /** What turns, slides or swings between them (F-111): see ./mock-moving. */
+  joints?: Record<string, { input: Input; intent: IntentView | null }>;
   /** The air the user wants between two placed parts (F-112). */
   clearance_mm?: number;
 }
@@ -265,6 +267,12 @@ export function mockPlacePart(args: Input, layout: MockLayout, around: Around, a
     return { code: 'INVALID_INPUT', message: `"${place}" is where ${was.part} stands; give the place another name`, field: 'place', part };
   }
   if (input.on === undefined) {
+    const joints = Object.entries(layout.joints ?? {}).filter(([, joint]) => joint.input.moves === place || joint.input.on === place);
+    if (was && joints.length > 0) {
+      const names = joints.map(([joint]) => joint).join(', ');
+      const [the, it] = joints.length === 1 ? ['the moving joint', 'it'] : ['the moving joints', 'them'];
+      return { code: 'REF_NOT_FOUND', message: `"${place}" is in use by ${the} ${names}: change or remove ${it} with set_moving_joint first`, reference: place, field: 'place', part };
+    }
     if (!was) return { code: 'INVALID_INPUT', message: `${part} has no place "${place}" to leave`, field: 'place', part };
     const { [place]: gone, ...places } = layout.places;
     void gone;

@@ -32,6 +32,9 @@ pub struct DeletedPartMeasure {
     /// stood at none (F-111).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places_removed: Vec<String>,
+    /// The moving joints of these places, which go too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints_removed: Vec<String>,
 }
 
 pub struct DeletePart;
@@ -45,7 +48,7 @@ impl Tool for DeletePart {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Remove a part file, and the part's places in the project.",
+        summary: "Remove a part, with its places and moving joints in the project.",
         requirements: &["F-209"],
         errors: &[
             ErrorCode::InvalidInput,

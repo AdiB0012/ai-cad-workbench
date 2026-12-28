@@ -48,7 +48,7 @@ export function landing(change: PreviewView | null): Landing | null {
   const ids = parts.map(({ part }) => part);
   if (parts.some((part) => part.change !== 'changed')) return { at: 'design', parts: ids };
   const follows = (place: PreviewView['places'][number]) => place.change === 'changed' && place.fields.length === 0 && ids.includes(place.part);
-  if (change.skeleton.length + change.interfaces.length > 0 || change.places.some((place) => !follows(place))) return { at: 'assemble', parts: ids };
+  if (change.skeleton.length + change.interfaces.length + change.joints.length > 0 || change.places.some((place) => !follows(place))) return { at: 'assemble', parts: ids };
   return ids.length > 0 ? { at: 'review', parts: ids } : null;
 }
 

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use acw_core::assembly::Pose;
 use acw_core::decisions::Decision;
 use acw_core::fits::Fits;
+use acw_core::motion::{self, Kind};
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::skeleton::Frame;
 use acw_core::units::Dimension;
@@ -27,7 +28,7 @@ use acw_tools::target::made_for;
 use acw_tools::tools::export::VERSION_DIGITS;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
-use acw_tools::{CommandPath, CoreExecutor, Placed, Registry, Shown};
+use acw_tools::{CommandPath, CoreExecutor, Jointed, Placed, Registry, Shown};
 use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
@@ -37,7 +38,7 @@ use acw_app::lifecycle;
 use crate::report::Finding;
 use crate::task::{
     Asks, Axis, Before, Check, FileFormat, HoleKind, HoleSort, PartName, Phrases, Settled, Wanted,
-    Wordings,
+    Way, Wordings,
 };
 
 /// How far a measured hole's diameter may be from the one it should have:
@@ -112,6 +113,16 @@ pub fn name(check: &Check) -> String {
             mm[2],
             middles_mm.len()
         ),
+        Check::Moves { mm, way, axis, .. } => {
+            let axis = axis.name();
+            format!(
+                "moves {} x {} x {} mm, {} {axis}",
+                mm[0],
+                mm[1],
+                mm[2],
+                way.name()
+            )
+        }
         Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
         Check::Clear { .. } => "clear".into(),
         Check::Assembled {} => "assembled".into(),
@@ -614,6 +625,7 @@ impl<'a> Measurer<'a> {
                 middles_mm,
                 tol_mm,
             } => Some(self.placed(part.as_deref(), *mm, middles_mm, *tol_mm)),
+            Check::Moves { .. } => Some(self.moves(check)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
             Check::Assembled {} => Some(self.assembled()),
             Check::InLine {
@@ -694,6 +706,7 @@ impl<'a> Measurer<'a> {
         let which = match check {
             Check::Parts { .. }
             | Check::Placed { .. }
+            | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
             | Check::InLine { .. }
@@ -820,6 +833,7 @@ impl<'a> Measurer<'a> {
         match check {
             Check::Parts { .. }
             | Check::Placed { .. }
+            | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
             | Check::InLine { .. }
@@ -1152,6 +1166,97 @@ impl<'a> Measurer<'a> {
                 all.join("; ")
             ))
         }
+    }
+
+    /// Whether a joint moves a part as [`Check::Moves`] says.
+    fn moves(&mut self, check: &Check) -> Measured {
+        let Check::Moves {
+            mm,
+            way,
+            axis,
+            through_mm,
+            range,
+            with_mm,
+            tol_mm,
+        } = check
+        else {
+            return Err("this is no check of a joint".into());
+        };
+        let sizes: BTreeMap<String, [f64; 3]> = (self.stands()?.into_iter())
+            .map(|stand| {
+                let (min, max) = stand.pose.box_of(stand.min, stand.max);
+                (stand.place, std::array::from_fn(|i| max[i] - min[i]))
+            })
+            .collect();
+        let placed = self.path.places();
+        let mut others = Vec::new();
+        for (name, joined) in self.path.joints(&placed) {
+            let Some(joint) = self.state.joint(&name) else {
+                continue;
+            };
+            let (axle, goes) = match joined {
+                Jointed::At { axle, range } => (axle, range),
+                Jointed::Waits => return Err(format!("{name} was not worked out")),
+                Jointed::Nowhere(err) => return Err(format!("{name}: {}", err.message)),
+            };
+            let size = sizes.get(&joint.moves).copied().unwrap_or_default();
+            let mut taken: Vec<[f64; 3]> = (motion::carried(&self.state, &joint.moves).iter())
+                .filter_map(|place| sizes.get(place).copied())
+                .collect();
+            let goes_far = goes.map_or("nowhere".to_string(), |goes| {
+                let ends = format!("{} to {}", round(goes.lowest), round(goes.highest));
+                if goes.free { "all round".into() } else { ends }
+            });
+            let shown = format!(
+                "{name} ({:?}) moves {} {}, {goes_far}, with {} other(s)",
+                joint.kind,
+                joint.moves,
+                axle.map_or("along".to_string(), |at| format!(
+                    "about {} at {}",
+                    triple(at.direction),
+                    triple(at.point)
+                )),
+                taken.len()
+            );
+            let kind = match way {
+                Way::Turns => Kind::Revolute,
+                Way::Slides => Kind::Slider,
+                Way::Swings => Kind::Ball,
+            };
+            let on_line = axle.is_some_and(|at| {
+                let off: [f64; 3] = std::array::from_fn(|i| {
+                    let free = *way != Way::Swings && i == *axis as usize;
+                    if free {
+                        0.0
+                    } else {
+                        at.point[i] - through_mm[i]
+                    }
+                });
+                close(off, [0.0; 3], *tol_mm)
+                    && (*way == Way::Swings || at.direction[*axis as usize] >= 1.0 - SAME_WAY)
+            });
+            let far = goes.is_some_and(|goes| match range {
+                None => goes.free,
+                Some([from, to]) => {
+                    !goes.free
+                        && (goes.lowest - from).abs() <= *tol_mm
+                        && (goes.highest - to).abs() <= *tol_mm
+                }
+            });
+            let all = taken.len() == with_mm.len()
+                && with_mm.iter().all(|want| {
+                    let at = taken.iter().position(|size| close(*size, *want, *tol_mm));
+                    at.map(|at| taken.swap_remove(at)).is_some()
+                });
+            if joint.kind == kind && close(size, *mm, *tol_mm) && on_line && far && all {
+                return Ok(shown);
+            }
+            others.push(shown);
+        }
+        Err(match others.as_slice() {
+            [] => "the project has no joint that moves".into(),
+            others => format!("no joint does; there are: {}", others.join("; ")),
+        })
     }
 
     /// Whether every part has a place, and no two of them run into each

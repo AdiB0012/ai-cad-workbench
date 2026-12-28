@@ -840,6 +840,7 @@ All except the product name should be settled during the R0 spike.
 | Lastenheft, Pflichtenheft | The customer's requirements, and the contractor's answer on what is built and how |
 | Manufacturing target | The printer, nozzle, plate and material a part is designed for |
 | MCP | Model Context Protocol: a standard way for AI apps to call tools |
+| Moving joint | How a placed part turns, slides or swings on another one, such as a wheel on its upright. Its position 0 is the part's place |
 | OpenCascade (OCCT) | Open-source geometry kernel behind build123d and FreeCAD |
 | Parametric | Geometry driven by named values, so a change rebuilds the model |
 | Part lifecycle | The status path of every part: planned, modeled, checked, print-ready, printed, fit confirmed |

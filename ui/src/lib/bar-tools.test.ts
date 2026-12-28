@@ -95,7 +95,7 @@ describe('a grey tool', () => {
     // Only Assemble's bar stands above an empty view.
     const none = (await open(null)).grey().filter(([tool]) => (BAR_TOOLS.assemble as readonly BarTool[]).includes(tool));
     expect(none.map(([tool]) => tool)).toEqual(BAR_TOOLS.assemble);
-    for (const [tool, why] of none.filter(([tool]) => tool !== 'joint')) expect(why, tool).toBe('bar.noProject');
+    for (const [tool, why] of none) expect(why, tool).toBe('bar.noProject');
 
     const { state, grey } = await open(null);
     await state.run('project_create', { folder: '/projects/new' });

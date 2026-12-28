@@ -371,6 +371,8 @@ export class ViewportScene {
   /** The parts of an assembly that is apart, each with its way, and how much of it is drawn (F-109). */
   /** The bodies the user drags over the plate, and how far they are from where they stand. */
   private dragged: { keys: ReadonlySet<string>; by: Vec3 } | null = null;
+  /** The bodies a moved joint puts elsewhere than they stand (F-111). */
+  private moved: ReadonlyMap<string, Pose> = new Map();
   private spreads: Spread[] = [];
   private share = 0;
   private readonly trails = new TrailLayer();
@@ -489,6 +491,17 @@ export class ViewportScene {
     this.settle();
   }
 
+  /**
+   * Draws the bodies of `poses`, by their keys, where a moved joint puts them
+   * (F-111), and all others where they stand. Only the picture changes: a body
+   * keeps its pose, so what is measured on it is measured there.
+   */
+  setMoved(poses: ReadonlyMap<string, Pose>): void {
+    if (poses.size === 0 && this.moved.size === 0) return;
+    this.moved = poses;
+    this.settle();
+  }
+
   /** Draws the bodies `keys` moved by `by` from where they stand, or all of them back for `null`: what the user drags over the plate (F-511). */
   setDragged(keys: ReadonlySet<string>, by: Vec3 | null): void {
     if (by === null && this.dragged === null) return;
@@ -507,13 +520,13 @@ export class ViewportScene {
     return this.raycaster.ray.intersectPlane(new Plane(new Vector3(0, 0, 1), -z), new Vector3())?.toArray() ?? null;
   }
 
-  /** Puts each body where it stands, or on its way from there while the parts are apart. */
+  /** Puts each body where it stands, where a moved joint puts it, or on its way from there while the parts are apart. */
   private settle(): void {
     const ways = new Map(this.share > 0 ? this.spreads.flatMap(({ keys, by }) => keys.map((key) => [key, by] as const)) : []);
     for (const [key, drawn] of this.bodies) {
       const by = ways.get(key);
       const held = this.dragged?.keys.has(key) ? new Vector3(...this.dragged.by) : undefined;
-      stand(drawn.group, drawn.pose, by ? new Vector3(...by).multiplyScalar(this.share) : held);
+      stand(drawn.group, this.moved.get(key) ?? drawn.pose, by ? new Vector3(...by).multiplyScalar(this.share) : held);
     }
     this.trails.set(this.spreads, this.share, this.spreads.length > 0 ? this.box().getSize(new Vector3()).length() : 0);
     this.showGrid();

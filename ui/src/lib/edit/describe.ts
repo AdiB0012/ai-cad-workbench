@@ -36,13 +36,16 @@ const LAYOUT: [RegExp, MessageKey][] = [
   [/^point_mm\[/, 'layout.at'],
   [/^offset(?:_mm)?\[/, 'layout.offset'],
   [/^turn(?:_deg)?\[/, 'layout.turn'],
+  [/^range_(?:deg|mm)\[0\]$/, 'moving.lowest'],
+  [/^range_(?:deg|mm)\[1\]$/, 'moving.highest'],
+  [/^tilt_deg$/, 'moving.tiltsBy'],
 ];
 
 /** A field of the layout, such as "At Y"; null for any other. */
 export function layoutPlace(path: string): string | null {
   const field = LAYOUT.find(([names]) => names.test(path))?.[1];
   if (!field) return null;
-  const axis = /\[([012])\]$/.exec(path)?.[1];
+  const axis = /^range_/.test(path) ? undefined : /\[([012])\]$/.exec(path)?.[1];
   return axis === undefined ? t(field) : t('layout.field', { field: t(field), axis: ['X', 'Y', 'Z'][Number(axis)]! });
 }
 

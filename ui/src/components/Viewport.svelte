@@ -58,6 +58,7 @@
   import type { PieceId, PieceView, SelectTarget, Selected, Sheet, SizeChange, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
+  import { isMoved, markedJoint } from '../lib/moving';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
@@ -1264,12 +1265,32 @@
     scene?.setReplaced(besideOthers(view.mode) ? [...replaced, ...aside] : replaced);
   });
 
+  /** The parts where the joints put them that the user moved in the panel, on the bodies of this view (F-111). */
+  const jointed = $derived(view.mode === 'assemble' && drafted === null && view.apart === null ? core.jointsMoved.poses : null);
+  $effect(() => {
+    void drawn;
+    const current = scene;
+    const poses = jointed;
+    if (!current) return;
+    untrack(() => {
+      const places = poses && sceneMode === 'assemble' ? shownStands() : [];
+      current.setMoved(new Map(places.flatMap(({ key, place }) => (place !== null && poses?.[place] ? [[key, poses[place]] as const] : []))));
+      cutting.follow(current, false);
+      // The parts move through the plane, which cuts them elsewhere then.
+      keepPicks();
+    });
+  });
+  /** Whether the view shows a part elsewhere than in its place, since a joint is moved. */
+  const showsMoved = $derived(jointed !== null && isMoved(core));
+  /** The joint whose axis shows, which is another object only when the core says something new of it. */
+  const marksJoint = $derived(markedJoint(core, view));
+
   // F-117: the skeleton shows while the parts stand on it, sized to them.
   $effect(() => {
     void drawn;
     void ghosted;
     // Parts that are apart stand on it no more.
-    scene?.setSkeleton(view.mode === 'assemble' && apart.spreads === null ? skeletonMarks(core, view) : []);
+    scene?.setSkeleton(view.mode === 'assemble' && apart.spreads === null ? skeletonMarks(core, view, marksJoint) : []);
     elements = scene?.elements ?? 0;
   });
 
@@ -1669,6 +1690,7 @@
     data-skeleton={elements}
     data-blueprints={sheeted}
     data-apart={apartNow}
+    data-moved={showsMoved || undefined}
     data-clash={clashing ? Object.values(clashing).join() : undefined}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
@@ -1746,12 +1768,13 @@
           </ul>
           <Measurements {lines} />
           {#if view.apart !== null}<p>{t('layout.apartMeasure')}</p>{/if}
+          {#if showsMoved}<p>{t('moving.measure')}</p>{/if}
           <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || showsMoved || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1850,6 +1873,12 @@
           <span class="share">{t('layout.apartValue', { share: Math.round(view.apart * 100) })}</span>
         </label>
         <ActionButton id="layout.together" variant="text" tone="secondary" />
+      </div>
+    {/if}
+    {#if showsMoved}
+      <div class="apart" role="group" aria-label={t('moving.view')}>
+        <span>{t('moving.view')}</span>
+        <ActionButton id="layout.jointsBack" variant="text" tone="secondary" />
       </div>
     {/if}
     {#if clash}

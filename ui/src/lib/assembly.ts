@@ -2,7 +2,7 @@
 // left panel and the viewport say of the skeleton and of the parts' places,
 // and what a form sends to `set_skeleton` and `place_part`. The core works
 // out every position; nothing here computes geometry.
-import type { ComponentCategory, EditResult, ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
+import type { ComponentCategory, EditResult, ElementView, Frame, InputValue, JointView, ParameterView, PartView, PlaceView } from './core';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
@@ -23,16 +23,17 @@ export function namesIn(value: InputValue | undefined): string[] {
 const wordsOf = (expression: string): string[] => expression.match(/[A-Za-z_]\w*/g) ?? [];
 
 /** What the core's slices say of the layout. */
-type Layout = Pick<CoreState, 'parameters' | 'skeleton' | 'interfaces' | 'places'>;
+type Layout = Pick<CoreState, 'parameters' | 'skeleton' | 'interfaces' | 'places' | 'joints'>;
 
 /**
  * The parameters the layout hangs on, such as the wheelbase: each one an
- * element, an interface or a place names, and each one those are made of. They are what
- * the skeleton's section shows first, since a change of one moves parts.
+ * element, an interface, a place or a joint names, and each one those are
+ * made of. They are what the skeleton's section shows first, since a change
+ * of one moves parts.
  */
-export function layoutParameters({ parameters, skeleton, interfaces, places }: Layout): ParameterView[] {
+export function layoutParameters({ parameters, skeleton, interfaces, places, joints }: Layout): ParameterView[] {
   const used = new Set<string>();
-  const wait = [...skeleton, ...interfaces, ...places].flatMap(({ input }) => namesIn(input));
+  const wait = [...skeleton, ...interfaces, ...places, ...joints].flatMap(({ input }) => namesIn(input));
   for (let name = wait.pop(); name !== undefined; name = wait.pop()) {
     const parameter = parameters.find((p) => p.name === name);
     if (parameter && !used.has(name)) {
@@ -222,20 +223,29 @@ export function placeCall({ part, component, stands, length, place, held, face, 
  * The skeleton as the viewport draws it: each element where it is, the one
  * a form has open in the accent colour, and where a waiting change puts an
  * element, in the accent colour too (F-205). The holes of the interface
- * whose form is open are marked by their names (F-118).
+ * whose form is open are marked by their names (F-118), and so is the axis
+ * of the joint `moving`, or the point a ball swings about (F-111).
  */
-export function skeletonMarks(core: CoreState, view: View): SkeletonMark[] {
+export function skeletonMarks(core: CoreState, view: View, moving: JointView | null = null): SkeletonMark[] {
   const changes = core.pendingChange?.skeleton ?? [];
   const form = view.layoutForm;
   const open = form?.kind === 'element' ? form.name : null;
   const shared = form?.kind === 'interface' ? core.interfaces.find(({ name }) => name === form.name) : undefined;
+  // The joint's name stands where the element's would, on the same line.
+  const named = moving && (moving.input.at as { skeleton?: string } | undefined)?.skeleton;
   return [
     ...core.skeleton.flatMap(({ name, frame }) => {
       const change = changes.find((c) => c.name === name);
-      return frame ? [{ frame, label: change?.after ? null : name, accent: open === name }] : [];
+      return frame ? [{ frame, label: change?.after || name === named ? null : name, accent: open === name }] : [];
     }),
     ...changes.flatMap(({ name, after }) => (after ? [{ frame: after, label: name, accent: true }] : [])),
+    ...(moving?.axle ? [{ frame: axleFrame(moving.kind, moving.axle), label: moving.joint, accent: true }] : []),
     // The holes the open form is about, so the user sees which one a row moves (F-118).
     ...(shared?.holes ?? []).map(({ id, at_mm }) => ({ frame: { kind: 'point' as const, point: at_mm }, label: id, accent: true })),
   ];
+}
+
+/** A joint's axis, or the point of a ball, as an element of the skeleton is drawn. */
+function axleFrame(kind: JointView['kind'], { point, direction }: NonNullable<JointView['axle']>): Frame {
+  return kind === 'ball' ? { kind: 'point', point } : { kind: 'axis', point, direction };
 }

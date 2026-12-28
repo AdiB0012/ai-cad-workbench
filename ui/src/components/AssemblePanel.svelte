@@ -1,8 +1,9 @@
 <script lang="ts">
   // Assemble mode's part of the project panel, above the project tree
   // (F-111, F-117; spec section 7): the skeleton with the parameters it
-  // hangs on, the interfaces, the bought parts, and where each part stands,
-  // in the mockup's order, each with its count. A click on a row opens its form
+  // hangs on, the interfaces, the moving joints with a slider each, the
+  // bought parts, and where each part stands, in the mockup's order, each
+  // with its count. A click on a row opens its form
   // below it; something new has its form at the top of its section. What an
   // undo or a build changes under an open form starts that form again, so
   // Apply never writes the old values back.
@@ -12,13 +13,16 @@
   import { interfaceWord } from '../lib/interfaces';
   import { t } from '../lib/i18n/index.svelte';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
+  import { jointWords } from '../lib/moving';
   import { partName, placeName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import BoughtList from './BoughtList.svelte';
   import ElementForm from './ElementForm.svelte';
   import InterfaceForm from './InterfaceForm.svelte';
+  import JointSliders from './JointSliders.svelte';
   import LayoutParameterForm from './LayoutParameterForm.svelte';
+  import MovingJointForm from './MovingJointForm.svelte';
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
 
@@ -30,17 +34,18 @@
   const parameters = $derived(layoutParameters(core));
   const nowhere = $derived(unplaced(core.parts, core.places));
   /** The section each form opens in. */
-  const SECTION = { element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', place: 'places' } as const;
+  const SECTION = { element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', joint: 'joints', place: 'places' } as const;
   /** The sections the user folded away. A form that opens in one shows it again. */
-  let folded = $state({ skeleton: false, interfaces: false, places: false });
+  let folded = $state({ skeleton: false, interfaces: false, joints: false, places: false });
   const open = $derived({
     skeleton: !folded.skeleton || form?.kind === 'element' || form?.kind === 'parameter',
     interfaces: !folded.interfaces || form?.kind === 'interface',
+    joints: !folded.joints || form?.kind === 'joint',
     places: !folded.places || form?.kind === 'place',
   });
 
   /** Folds a section away, with the form that is open in it, or opens it. */
-  function toggle(section: 'skeleton' | 'interfaces' | 'places'): void {
+  function toggle(section: keyof typeof open): void {
     folded[section] = open[section];
     if (folded[section] && form && SECTION[form.kind] === section) view.layoutForm = null;
   }
@@ -120,6 +125,35 @@
           {/each}
         </ul>
         <span class="add"><ActionButton id="layout.interface" variant="text">{t('layout.addInterfaceText')}</ActionButton></span>
+      </div>
+    </PanelSection>
+    <PanelSection
+      id="layout-joints"
+      title={t('moving.joints')}
+      hint={t('moving.jointsTitle')}
+      count={core.joints.length}
+      open={open.joints}
+      ontoggle={() => toggle('joints')}
+    >
+      <div class="rows">
+        {#if form?.kind === 'joint' && form.name === null}<MovingJointForm joint={null} />{/if}
+        {#if core.joints.length === 0}<p class="empty">{t('moving.none')}</p>{/if}
+        <ul>
+          {#each core.joints as joint (joint.joint)}
+            <li data-joint={joint.joint}>
+              <ActionButton id={`layout.joint.${joint.joint}`} variant="text">
+                <span class="name">{joint.joint}</span>
+                <span class="value">{joint.waits ? t('layout.waits') : jointWords(joint, core.places)}</span>
+              </ActionButton>
+              {#if joint.error}<p class="why">{joint.error.detail}</p>{/if}
+              <JointSliders {joint} />
+              {#if form?.kind === 'joint' && form.name === joint.joint}
+                {#key JSON.stringify(joint.input)}<MovingJointForm {joint} />{/key}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <span class="add"><ActionButton id="layout.joint" variant="text">{t('moving.add')}</ActionButton></span>
       </div>
     </PanelSection>
     <BoughtList />

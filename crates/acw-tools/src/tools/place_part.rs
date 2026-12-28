@@ -143,7 +143,7 @@ pub struct PlacePartInput {
     /// in another part drills for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<ComponentId>,
-    /// Of a shock, eye to eye. Default: the longest.
+    /// Of a shock, eye to eye.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_mm: Option<PositiveLength>,
     /// What the part stands on. Left out, the part leaves this place.

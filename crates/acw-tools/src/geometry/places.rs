@@ -9,6 +9,8 @@
 //!   part is never put at the nearest place (F-106). A place that was
 //!   broken before does not block the change, so it can be mended step by
 //!   step.
+//! - **So is one that leaves a moving joint** without a place, its element or
+//!   its face, or closes the joints to a loop.
 //! - **The places a change moves are listed** (F-119), apart from the parts
 //!   it rebuilds. No rebuild is made for a move, and no part gets a new
 //!   version for it: a placement is in no `rebuild_part` request (AD-14).
@@ -17,8 +19,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use acw_core::assembly::{Mount, Pose};
+use acw_core::motion::{Axle, MovingJoint, Range, Seat};
 use acw_core::{Evaluation, Placement, ProjectState};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{Gate, Request, part_size, point};
 use crate::assembly::stands;
@@ -37,6 +40,22 @@ pub enum Placed {
     Waits,
     /// What it stands on or is held by is not there: it is shown nowhere,
     /// never at the nearest place (F-106).
+    Nowhere(ToolError),
+}
+
+/// What a moving joint comes to, as far as the kept rebuilds say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Jointed {
+    /// A fixed joint has neither an axis nor a range.
+    At {
+        axle: Option<Axle>,
+        range: Option<Range>,
+    },
+    /// It is at a face, or its part is held by one, and the part's rebuild is
+    /// not kept yet.
+    Waits,
+    /// What it moves, hangs on or is at is not there: it moves nothing
+    /// (F-106).
     Nowhere(ToolError),
 }
 
@@ -67,10 +86,15 @@ impl<'s> Layout<'s> {
     /// the key of its rebuild request.
     fn shape(&mut self, placement: &Placement) -> Option<String> {
         placement.face()?;
+        self.shape_of(&placement.part)
+    }
+
+    /// The key of `part`'s rebuild request.
+    fn shape_of(&mut self, part: &str) -> Option<String> {
         let (state, values) = (self.state, &self.values);
         self.keys
-            .entry(placement.part.clone())
-            .or_insert_with(|| match Gate::request(state, &placement.part, values) {
+            .entry(part.to_string())
+            .or_insert_with(|| match Gate::request(state, part, values) {
                 Request::Made(request) => Some(request.key().to_owned()),
                 Request::Absent | Request::Refused(_) => None,
             })
@@ -93,18 +117,144 @@ impl Gate {
         after: &ProjectState,
     ) -> Result<Vec<Moved>, ToolError> {
         interfaces_hold(before, after)?;
-        self.places_after(before, after, false)
+        let moves = self.places_after(before, after, false)?;
+        self.joints_hold(before, after, false)?;
+        Ok(moves)
     }
 
     /// [`Gate::check_places`] for a change that brings a kept version back
-    /// (F-114): a place that was broken when the version was kept comes back
-    /// broken.
+    /// (F-114): a place or a joint that was broken when the version was kept
+    /// comes back broken.
     pub fn check_places_kept(
         &mut self,
         before: &ProjectState,
         after: &ProjectState,
     ) -> Result<Vec<Moved>, ToolError> {
-        self.places_after(before, after, true)
+        let moves = self.places_after(before, after, true)?;
+        self.joints_hold(before, after, true)?;
+        Ok(moves)
+    }
+
+    /// Refuse the change from `before` to `after` if it leaves a joint that
+    /// does not hold, or sets one. One that was broken before does not block
+    /// it.
+    fn joints_hold(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+        kept: bool,
+    ) -> Result<(), ToolError> {
+        let (mut old, mut new) = (Layout::of(before), Layout::of(after));
+        for (name, joint) in after.joints() {
+            let as_before = before.joint(name) == Some(joint);
+            let part = |state: &ProjectState| Some(state.placement(&joint.moves)?.part.clone());
+            let same_face = as_before
+                && joint.face_in(before) == joint.face_in(after)
+                && part(before) == part(after)
+                && part(after).is_none_or(|part| old.shape_of(&part) == new.shape_of(&part));
+            // The part's rebuild is asked for only when its face can be gone.
+            let holds = if same_face {
+                let values = Arc::clone(&new.values);
+                joint
+                    .resolve(name, after, &values)
+                    .map(drop)
+                    .map_err(from_core)
+            } else {
+                self.seat_of(&new, name, joint).map(drop)
+            };
+            let Err(err) = holds else { continue };
+            let bears = lasting(&err)
+                && (kept
+                    || as_before
+                        && self
+                            .seat_of(&old, name, joint)
+                            .is_err_and(|err| lasting(&err)));
+            if !bears {
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+
+    /// The range of a joint, and where it is, with the rebuild of the part it
+    /// moves when it is at a face.
+    fn seat_of(
+        &mut self,
+        layout: &Layout<'_>,
+        name: &str,
+        joint: &MovingJoint,
+    ) -> Result<(Option<Range>, Option<Seat>), ToolError> {
+        let (state, values) = (layout.state, &layout.values);
+        let range = joint.resolve(name, state, values).map_err(from_core)?;
+        let part = state.placement(&joint.moves).map(|at| at.part.as_str());
+        let rebuilt = match (joint.face(), part) {
+            (Some(_), Some(part)) => self.rebuilt_part(layout, part)?,
+            _ => None,
+        };
+        let seat = joint
+            .seat(name, state, values, rebuilt.as_deref())
+            .map_err(from_core)?;
+        Ok((range, seat))
+    }
+
+    /// Every moving joint of `state`, by name, with its parts where `placed`
+    /// says they stand ([`Gate::places`]). It reads only kept results: a joint
+    /// at a face waits for the part's rebuild.
+    pub fn joints(
+        &mut self,
+        state: &ProjectState,
+        placed: &[(String, Placed)],
+    ) -> Vec<(String, Jointed)> {
+        let mut layout = Layout::of(state);
+        let mut joints = Vec::new();
+        for (name, joint) in state.joints() {
+            let key = joint
+                .face()
+                .and_then(|_| layout.shape_of(&state.placement(&joint.moves)?.part));
+            let stands = placed.iter().find(|(place, _)| *place == joint.moves);
+            let waits = key.is_some_and(|key| !self.kept.contains_key(&key))
+                || matches!(stands, Some((_, Placed::Waits)));
+            let at = if waits {
+                Jointed::Waits
+            } else {
+                match (self.seat_of(&layout, name, joint), stands) {
+                    (Ok((range, seat)), Some((_, Placed::At(pose)))) => Jointed::At {
+                        axle: seat.map(|seat| seat.axle(pose)),
+                        range,
+                    },
+                    (Err(err), _) => Jointed::Nowhere(err),
+                    (Ok(_), Some((_, Placed::Nowhere(err)))) => Jointed::Nowhere(err.clone()),
+                    (Ok(_), _) => Jointed::Waits,
+                }
+            };
+            joints.push((name.to_string(), at));
+        }
+        joints
+    }
+
+    /// What `set_moving_joint@1` measures: where the joint is in the project
+    /// while the parts stand in their places. A fixed one is nowhere.
+    pub(crate) fn measure_joint(
+        &mut self,
+        state: &ProjectState,
+        name: &str,
+    ) -> Result<Map<String, Value>, String> {
+        let layout = Layout::of(state);
+        let joint = state
+            .joint(name)
+            .ok_or_else(|| format!("there is no moving joint {name:?}"))?;
+        let said = |err: ToolError| err.message.clone();
+        let (_, seat) = self.seat_of(&layout, name, joint).map_err(said)?;
+        let mut measure = Map::new();
+        if let (Some(seat), Some(placement)) = (seat, state.placement(&joint.moves)) {
+            let pose = self
+                .pose_of(&layout, &joint.moves, placement)
+                .map_err(said)?;
+            let axle = seat.axle(&pose);
+            measure.insert("point_mm".into(), json!(axle.point));
+            measure.insert("direction_unit".into(), json!(axle.direction));
+        }
+        Ok(measure)
     }
 
     fn places_after(
