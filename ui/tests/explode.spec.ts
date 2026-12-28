@@ -62,11 +62,11 @@ async function clickWheel(page: Page, place: string) {
   await clickAt(page, [(min[0]! + max[0]!) / 2, min[1]!, (min[2]! + max[2]!) / 2]);
 }
 
-test('the tool bar has the six buttons of the mockup, and the one to come says why it is grey', async ({ page }) => {
+test('the tool bar has the six buttons of the mockup, and each opens what it is for', async ({ page }) => {
   const { errors, outside } = await openCar(page);
   await expect(bar(page).getByRole('button')).toHaveText(['Place', 'Joint', 'Interface', 'Skeleton', 'Interference', 'Explode']);
-  await expect(tool(page, 'Joint')).toBeDisabled();
-  await expectReason(tool(page, 'Joint'), 'Joints that move, such as an axle in its bearings, cannot be set up yet.');
+  await tool(page, 'Joint').click();
+  await expect(project(page).getByRole('group', { name: 'New joint' })).toBeVisible();
   await tool(page, 'Interface').click();
   await expect(project(page).getByRole('group', { name: 'New interface' })).toContainText('Add a plane first');
   await tool(page, 'Place').click();
@@ -77,7 +77,7 @@ test('the tool bar has the six buttons of the mockup, and the one to come says w
 
   // The left panel in the mockup's order, each section with its count.
   const heads = project(page).locator('.layout').getByRole('heading', { level: 3 });
-  await expect(heads).toHaveText([/Skeleton\s*7/, /Interfaces\s*0/, /Components\s*2/, /Parts\s*13/]);
+  await expect(heads).toHaveText([/Skeleton\s*7/, /Interfaces\s*0/, /Joints\s*0/, /Components\s*2/, /Parts\s*13/]);
   await expect(page.getByRole('contentinfo', { name: 'Status' })).toContainText('13 items placed');
   // What is drawn how, below the model.
   await expect(page.getByRole('list', { name: 'What the colours mean' }).getByRole('listitem')).toHaveText(['Printed part', 'Bought or imported', 'Skeleton']);

@@ -91,7 +91,7 @@ export function mockSizes(feature: Pick<FeatureView, 'inputs' | 'settable'>): Si
   return feature.settable ? lines(structuredClone(feature.inputs)).map(sizeOf) : [];
 }
 
-export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [], rules: [], slots: [] };
+export const NO_USERS: Users = { features: [], parameters: [], elements: [], interfaces: [], places: [], joints: [], rules: [], slots: [] };
 
 /** The names in a parameter's expression. */
 const namesOf = (p: ParameterView) => namesIn({ expr: p.expression });
@@ -110,6 +110,7 @@ function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT, start }:
     elements: using(layout.skeleton),
     interfaces: using(layout.interfaces ?? {}),
     places: using(layout.places),
+    joints: using(layout.joints ?? {}),
     rules: rulesUsing(start, name),
     slots: (start?.slots ?? []).filter((slot) => namesIn(slot.input).includes(name)).map((slot) => slot.id),
   };
@@ -191,6 +192,7 @@ export function renameParameter<M extends Sized>(args: Record<string, unknown>, 
     skeleton: renamedInputs(model.layout.skeleton, name, to),
     interfaces: renamedInputs(model.layout.interfaces ?? {}, name, to),
     places: renamedInputs(model.layout.places, name, to),
+    ...(model.layout.joints && { joints: renamedInputs(model.layout.joints, name, to) }),
   };
   const start = model.start && {
     ...renamedRules(model.start, name, to),
@@ -205,13 +207,14 @@ export function deleteParameter<M extends Sized>(args: Record<string, unknown>, 
   const name = String(args.name);
   const gone = model.parameters.find((p) => p.name === name);
   if (!gone) return refuse(tool, 'INVALID_INPUT', `there is no parameter "${name}"`, { field: 'name' });
-  const { features, parameters, elements, interfaces, places, rules, slots } = usersOf(name, model);
+  const { features, parameters, elements, interfaces, places, joints, rules, slots } = usersOf(name, model);
   const users = [
     ...features,
     ...parameters.map((p) => `the parameter ${p}`),
     ...elements.map((e) => `the skeleton's ${e}`),
     ...interfaces.map((i) => `the interface ${i}`),
     ...places.map((p) => `the place ${p}`),
+    ...joints.map((j) => `the moving joint ${j}`),
     ...rules.map((r) => `the layout's rule ${r}`),
     ...slots.map((s) => `the layout's slot ${s}`),
   ];

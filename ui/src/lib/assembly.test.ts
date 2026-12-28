@@ -13,7 +13,7 @@ import {
   skeletonMarks,
   unplaced,
 } from './assembly';
-import type { ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
+import type { ElementView, InputValue, JointView, ParameterView, PartView, PlaceView } from './core';
 import { NO_USERS } from './core/mock-parameters';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
@@ -45,14 +45,14 @@ describe('the layout parameters (F-119)', () => {
       parameter('wheelbase', '3 * base'),
     ];
     const wheel = place('wheel_fl', 'wheel', { on: { skeleton: 'axle' }, offset_mm: [0, { expr: 'track / 2' }, 0] });
-    expect(layoutParameters({ parameters, skeleton: [AXLE], interfaces: [], places: [wheel] }).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
-    expect(layoutParameters({ parameters, skeleton: [], interfaces: [], places: [] })).toEqual([]);
+    expect(layoutParameters({ parameters, skeleton: [AXLE], interfaces: [], places: [wheel], joints: [] }).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
+    expect(layoutParameters({ parameters, skeleton: [], interfaces: [], places: [], joints: [] })).toEqual([]);
   });
 
   it('end with parameters that name each other', () => {
     const parameters = [parameter('a', 'b'), parameter('b', 'a')];
     const point = element('p', 'point', { point_mm: [{ expr: 'a' }, 0, 0] });
-    expect(layoutParameters({ parameters, skeleton: [point], interfaces: [], places: [] }).map((p) => p.name)).toEqual(['a', 'b']);
+    expect(layoutParameters({ parameters, skeleton: [point], interfaces: [], places: [], joints: [] }).map((p) => p.name)).toEqual(['a', 'b']);
   });
 });
 
@@ -176,5 +176,20 @@ describe('the skeleton in the viewport (F-117)', () => {
       { frame: AXLE.frame, label: null, accent: false },
       { frame: after, label: 'axle', accent: true },
     ]);
+  });
+
+  it('draws the axis of the joint in use, whose name stands where the element has its own (F-111)', () => {
+    const axle = { point: [1, 2, 3], direction: [0, 1, 0] };
+    const joint = (kind: string, at: object) => ({ joint: 'roll', kind, input: { at }, axle }) as unknown as JointView;
+    expect(skeletonMarks(core(null), view(null), joint('revolute', { skeleton: 'axle' }))).toEqual([
+      { frame: AXLE.frame, label: null, accent: false },
+      { frame: { kind: 'axis', ...axle }, label: 'roll', accent: true },
+    ]);
+    expect(skeletonMarks(core(null), view(null), joint('ball', { axis: 'Z' }))).toEqual([
+      { frame: AXLE.frame, label: 'axle', accent: false },
+      { frame: { kind: 'point', point: [1, 2, 3] }, label: 'roll', accent: true },
+    ]);
+    // A joint whose face is gone is nowhere.
+    expect(skeletonMarks(core(null), view(null), { ...joint('revolute', { face: 'pin.side' }), axle: null })).toHaveLength(1);
   });
 });
