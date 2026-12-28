@@ -16,11 +16,13 @@ distances on a grid, where all of that is a matter of adding and taking away:
 - **Without the fine parts.** What the same ball does not fit into is left out,
   and of what is left only the piece on the middle stays.
 - **Flat underneath**, if a height is asked for: only what lies above counts,
-  and what hangs over is filled down to there, unless it is to stay.
+  and what then still hangs over is filled down to there, unless it is to stay.
 - **Along the axis** the fields of neighbouring sections are blended, over the
   length from one section of the body to the next. A side pod that starts at
   once then grows in over that length. A curve through sections farther apart
   than the shape changes would swing.
+- **With room for a wall**, if the body gets one: where its outside would bend
+  more tightly than the wall is thick, the fields are blended over a longer way.
 
 The numbers are the same every time: no choice here depends on the time, on
 chance or on the order of a set (NF-09), and points are rounded to `STEP_MM`.
@@ -56,6 +58,12 @@ APART, POINTS = 0.8, (9, 99)
 # The most cells of a grid along one side, and the most cuts. The core asks for
 # less than either.
 CELLS, CUTS = 700, 400
+# How far fields are blended along the axis, in ways from one section of the body
+# to the next: the first that leaves room for the wall.
+BLENDS = (0.5, 0.75, 1.0, 1.5)
+# How far the inside of a wall may step back beside its outside (mm). It does so
+# where the outside bends more tightly than the wall is thick.
+FOLD_MM = 0.02
 # Two sides are alike about zero where the middle of the model lies this near
 # to it, as a share of its width. A mirror on one side only moves the middle.
 MIDDLE = 0.02
@@ -63,8 +71,8 @@ MIDDLE = 0.02
 
 class NoSection(Exception):
     """There is no outline somewhere along the body. `why` is `nothing` where
-    the model leaves none there, and `hangs` where it stays above the height of
-    the flat underside."""
+    the model leaves none there, `hangs` where it stays above the height of the
+    flat underside, and `tight` where no outline leaves room for the wall."""
 
     def __init__(self, why: str, at_mm: float) -> None:
         super().__init__(why)
@@ -87,6 +95,8 @@ class Asked:
     above: float | None = None
     undercuts: bool = False
     mirrored: bool = True
+    # The wall the body gets on its inside, or None for a solid one.
+    wall: float | None = None
 
 
 def extent(triangles: Floats) -> tuple[Floats, Floats]:
@@ -246,8 +256,6 @@ def _smooth(grid: _Grid, pieces: Floats, asked: Asked) -> Floats | None:
     numbers = np.unique(np.concatenate(rim))
     outside = np.isin(free, numbers[numbers > 0])
     body = np.where(outside, ball - away, np.maximum(ball - away, 1e-6))
-    if flat and not asked.undercuts:
-        body = np.maximum.accumulate(body[:, ::-1], axis=1)[:, ::-1]
     closed = grid.signed(body, reach) - ball
     core = grid.signed(closed, reach) - ball
     # Of what the ball fits into, the piece on the middle, or else the largest.
@@ -263,7 +271,12 @@ def _smooth(grid: _Grid, pieces: Floats, asked: Asked) -> Floats | None:
     if sizes.max() == 0:
         return None
     core = np.where(apart == int(sizes.argmax()), core, np.minimum(core, -1e-6))
-    return np.asarray(grid.signed(core, 2 * ball + 6 * step) + ball)
+    smooth = np.asarray(grid.signed(core, 2 * ball + 6 * step) + ball)
+    if flat and not asked.undercuts:
+        # Last, so that a wing or a floor plate, which is gone by now, casts
+        # nothing down.
+        smooth = np.maximum.accumulate(smooth[:, ::-1], axis=1)[:, ::-1]
+    return smooth
 
 
 def _outline(grid: _Grid, field: Floats, asked: Asked) -> Floats:
@@ -318,11 +331,10 @@ def _curve(points: Floats, steps: int, closed: bool) -> Floats:
                                       np.arange(len(points)), knots)))
 
 
-def _blended(fields: Floats, steps: int) -> Floats:
-    """Each field averaged with its neighbours, about one section of the body
-    to each side. Beyond an end the change goes on as it was before it."""
-    count, width = len(fields), steps / 2
-    reach = 2 * steps
+def _blended(fields: Floats, width: float) -> Floats:
+    """Each field averaged with its neighbours, `width` of them to each side at
+    most weight. Beyond an end the change goes on as it was before it."""
+    count, reach = len(fields), math.ceil(4 * width)
     weights = np.zeros((count, count))
     for i in range(count):
         for j in range(i - reach, i + reach + 1):
@@ -385,20 +397,16 @@ def smooth_sections(triangles: Floats, asked: Asked) -> dict[str, Any]:
         if field is None:
             raise NoSection("nothing", float(x))
         fields.append(field.astype(np.float32))
-    wanted, lines = [], []
-    for blended, into in ((np.stack(fields), wanted), (_blended(np.stack(fields), BETWEEN), lines)):
-        for x, field in zip(at, blended, strict=True):
-            try:
-                into.append(_outline(grid, field.astype(np.float64), asked))
-            except NoSection as none:
-                raise NoSection(none.why, float(x)) from none
-
-    longest = max(float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()) for line in lines)
-    fewest, most = POINTS
-    # An odd number: one lies on the middle of the top.
-    count = min(most, max(fewest, math.ceil(longest / (APART * asked.detail)) // 2 * 2 + 1))
-    points = np.stack([np.round(_points(line, count, asked) / STEP_MM) * STEP_MM
-                       for line in lines[::BETWEEN]])
+    model = np.stack(fields)
+    wanted = _outlines(grid, at, model, asked)
+    for blend in BLENDS:
+        points = _laid_points(_outlines(grid, at[::BETWEEN],
+                                        _blended(model, blend * BETWEEN)[::BETWEEN], asked), asked)
+        folds = None if asked.wall is None else _folds(at[::BETWEEN], points, asked.wall, asked)
+        if folds is None:
+            break
+    else:
+        raise NoSection("tight", folds)
     off = _off(at, points, wanted, asked)
     points[:, :, 0] += middle
     return {
@@ -407,6 +415,49 @@ def smooth_sections(triangles: Floats, asked: Asked) -> dict[str, Any]:
         "middle_mm": middle if asked.mirrored else None,
         "off": off,
     }
+
+
+def _outlines(grid: _Grid, at: Floats, fields: Floats, asked: Asked) -> list[Floats]:
+    lines = []
+    for x, field in zip(at, fields, strict=True):
+        try:
+            lines.append(_outline(grid, field.astype(np.float64), asked))
+        except NoSection as none:
+            raise NoSection(none.why, float(x)) from none
+    return lines
+
+
+def _laid_points(lines: list[Floats], asked: Asked) -> Floats:
+    """The points of each outline, as many for all of them."""
+    longest = max(float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()) for line in lines)
+    fewest, most = POINTS
+    # An odd number: one lies on the middle of the top.
+    count = min(most, max(fewest, math.ceil(longest / (APART * asked.detail)) // 2 * 2 + 1))
+    return np.stack([np.round(_points(line, count, asked) / STEP_MM) * STEP_MM for line in lines])
+
+
+def _folds(at: Floats, points: Floats, wall: float, asked: Asked) -> float | None:
+    """Where along the axis the inside of a wall of `wall` runs into itself
+    most, or None where it does not. The wall is laid on a net of places on the
+    body through `points`: seven between two sections and between two points."""
+    closed = asked.above is None
+    fine = np.interp(np.arange(8 * (len(at) - 1) + 1) / 8, np.arange(len(at)), at)
+    net = np.stack([_curve(line, 8, closed) for line in CubicSpline(at, points, axis=0)(fine)])
+    outside = np.dstack([np.broadcast_to(fine[:, None], net.shape[:2]), net])
+    along, around = np.gradient(outside, axis=0), np.gradient(outside, axis=1)
+    if closed:
+        around[:, 0] = around[:, -1] = (outside[:, 1] - outside[:, -2]) / 2
+    # An outline has the inside on its left, so this looks inward.
+    inward = np.cross(along, around)
+    inward /= np.linalg.norm(inward, axis=2, keepdims=True)
+    inside = outside + wall * inward
+    back = np.zeros(len(fine))
+    for axis in (0, 1):
+        steps, ahead = np.diff(inside, axis=axis), np.diff(outside, axis=axis)
+        turned = np.where(np.sum(steps * ahead, axis=2) < 0, np.linalg.norm(steps, axis=2), 0.0)
+        worst = turned.max(axis=1)
+        back[:len(worst)] = np.maximum(back[:len(worst)], worst)
+    return float(fine[int(np.argmax(back))]) if back.max() > FOLD_MM else None
 
 
 def _laid(triangles: Floats, at: Floats, asked: Asked) -> tuple[_Grid, list[Floats]]:

@@ -7,6 +7,7 @@
 
 pub mod accept_warning;
 pub mod add_alignment_pin;
+pub mod add_body_over;
 pub mod add_boolean;
 pub mod add_chamfer;
 pub mod add_component;
@@ -223,6 +224,7 @@ catalogue! {
     AddPattern => add_pattern::AddPattern,
     AddMirror => add_mirror::AddMirror,
     AddLoft => add_loft::AddLoft,
+    AddBodyOver => add_body_over::AddBodyOver,
     AddSweep => add_sweep::AddSweep,
     AddBoolean => add_boolean::AddBoolean,
     AddText => add_text::AddText,

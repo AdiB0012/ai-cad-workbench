@@ -384,3 +384,16 @@ def test_a_side_that_runs_on_smoothly_cannot_be_opened() -> None:
     slot = lofted([(z, rounded(40, 30, 6)) for z in (0.0, 40.0, 80.0)])
     err = stops(part(*slot, shell("hollow", ["body.side[south]", "body.start"], WALL)))
     assert (err.code, err.feature) == ("KERNEL_FAILED", "hollow")
+
+
+def test_a_side_of_many_points_is_not_left_to_the_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The kernel does not end within minutes on one, and nothing stops it.
+    def never(*_: Any) -> None:
+        raise AssertionError("the kernel was asked")
+
+    monkeypatch.setattr(rebuild, "_kernel_shell", never)
+    monkeypatch.setattr("acw_geometry.freeform.MANY_POLES", 10)
+    # Too thick for the body, so the worker lays none either.
+    err = stops(part(*arched(), shell("hollow", ["body.start"], 20.0)))
+    assert (err.code, err.feature) == ("KERNEL_FAILED", "hollow")
+    assert "a wall of 20 mm does not fit" in str(err)

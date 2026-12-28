@@ -365,6 +365,8 @@ impl Call {
                     })
             }
             "add_ready_part" => self.made("parts", part, feature),
+            // Its sketches and its shell are named after the body.
+            "add_body_over" => self.wrote(part, feature),
             "propose_fit_correction" => self.given("part") == Some(part) && path == FIT_CORRECTION,
             _ if self.given("part") != Some(part) || self.given("id") != Some(feature) => false,
             "set_feature" => {
@@ -400,6 +402,13 @@ impl Call {
             made.get("part").and_then(Value::as_str) == Some(part)
                 && features.is_some_and(|ids| ids.iter().any(|id| id == feature))
         })
+    }
+
+    /// Whether the call wrote a reason for `feature` in `part`.
+    fn wrote(&self, part: &str, feature: &str) -> bool {
+        let is = |id: &Option<String>, name: &str| id.as_deref() == Some(name);
+        self.reason(|_, about| is(&about.part, part) && is(&about.feature, feature))
+            .is_some()
     }
 
     /// The reason the call wrote for what `wanted` picks.

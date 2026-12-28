@@ -800,6 +800,10 @@ feature_type!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ruled: Option<bool>,
         pub operation: Operation,
+        /// The file of the project the profiles were drawn over (F-704). It
+        /// changes no shape: the file's license goes with the body (F-709).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub drawn_over: Option<String>,
     }
 );
 

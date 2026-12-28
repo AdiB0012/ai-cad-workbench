@@ -106,6 +106,16 @@ def test_what_hangs_over_is_filled_down_unless_it_stays() -> None:
     assert max(u for u, _ in kept) == pytest.approx(20.25, abs=0.1)
 
 
+def test_a_wing_casts_nothing_down_to_the_underside() -> None:
+    # A plate 2 mm thick that stands out 40 mm on both sides, 5 mm above the
+    # flat underside: it goes before what hangs over is filled down.
+    plate = box((0, -60, 0), (100, 60, 2))
+    found = smooth_sections(np.concatenate([tube(), plate]), asked(above=-7.0))
+
+    for x, points in zip(found["at_mm"], found["points_mm"], strict=True):
+        assert max(u for u, _ in points) < 20 + x / 20 + 1.5
+
+
 def test_an_open_skin_and_one_that_crosses_another_do_no_harm() -> None:
     # Only the upper half, and beside it a second skin that runs through it.
     half = tube(turn=(-0.2, math.pi + 0.2))
@@ -154,6 +164,29 @@ def test_a_step_grows_in_over_the_way_between_two_sections() -> None:
     assert found["off"]["at_mm"] == pytest.approx(50, abs=8)
 
 
+def test_a_step_grows_in_more_slowly_where_the_wall_needs_room() -> None:
+    model = np.concatenate([tube(), box((50, -40, -10), (100, 40, 10))])
+    solid, thin, thick = (smooth_sections(model, asked(every=5.0, wall=wall))
+                          for wall in (None, 1.0, 2.0))
+
+    # A thin wall has room as it is. A thick one would run into itself there.
+    assert thin == solid
+    steepest = [max(np.diff([max(u for u, _ in points) for points in found["points_mm"]]))
+                for found in (solid, thick)]
+    assert steepest[1] < 0.9 * steepest[0]
+
+
+def test_an_outline_with_no_room_for_the_wall_says_where() -> None:
+    # The tips of an oval of 60 x 12 mm bend about 1.2 mm.
+    flat = skin(lambda x: oval(30, 6 if x < 60 else 6.5), np.linspace(0, 100, 41))
+    assert smooth_sections(flat, asked(detail=2.0, wall=0.8))
+    with pytest.raises(NoSection) as stopped:
+        smooth_sections(flat, asked(detail=2.0, wall=2.0))
+
+    assert stopped.value.why == "tight"
+    assert 5 <= stopped.value.at_mm <= 95
+
+
 def test_the_middle_is_the_models_own() -> None:
     aside = tube() + (0.0, 30.0, 0.0)
     found = smooth_sections(aside, asked())
@@ -198,7 +231,7 @@ def test_without_an_outline_it_says_where_and_why(more: dict[str, Any], why: str
 
 
 def test_a_cut_through_corners_still_closes() -> None:
-    # The rings of the skin lie on the planes.
+    # The rings of the skin lie on the planes, also at its two ends.
     found = smooth_sections(tube(), asked(start=0.0, end=100.0, every=25.0))
 
     assert len(found["points_mm"]) == 5
@@ -271,9 +304,10 @@ def test_no_outline_is_an_answer(project: Path) -> None:
 
 @pytest.mark.parametrize("more", [
     {"axis": "w"}, {"from_mm": 95.0}, {"every_mm": 0.0}, {"detail_mm": math.nan},
-    {"loose": [True]}, {"mirrored": 1}, {"above_mm": "5"}, {"extra": 1},
+    {"loose": [True]}, {"mirrored": 1}, {"above_mm": "5"}, {"wall_mm": 0.0},
+    {"wall_mm": None}, {"extra": 1},
 ])
 def test_a_request_that_is_none_is_refused(more: dict[str, Any]) -> None:
     assert check(spec()) is None
-    assert check(spec(above_mm=3.0)) is None
+    assert check(spec(above_mm=3.0, wall_mm=1.6)) is None
     assert check(spec(**more)) is not None

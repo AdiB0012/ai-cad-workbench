@@ -598,3 +598,104 @@ fn the_sizes_the_settings_show_are_those_of_the_exports() {
     assert_eq!(of(&app, "wheel"), Err("export_sizes"));
     assert_eq!(of(&app, "nothing"), Err("export_sizes"));
 }
+
+/// A cover, drawn for this test: an arch 120 mm long that is widest and
+/// highest in its middle, as a skin without an underside. A fin 1 mm thick
+/// stands on it, and a plate 1 mm thick runs through it from side to side.
+fn cover_stl() -> Vec<u8> {
+    type P = [f32; 3];
+    let place = |i: i32, k: i32| -> P {
+        let x = i as f32 * 3.0;
+        let swell = (std::f32::consts::PI * x / 120.0).sin();
+        let turn = std::f32::consts::PI * k as f32 / 36.0;
+        [
+            x,
+            (20.0 + 12.0 * swell) * turn.cos(),
+            (18.0 + 8.0 * swell) * turn.sin(),
+        ]
+    };
+    let mut triangles: Vec<[P; 3]> = Vec::new();
+    let mut quad = |a: P, b: P, c: P, d: P| triangles.extend([[a, b, c], [a, c, d]]);
+    for i in 0..40 {
+        for k in 0..36 {
+            quad(
+                place(i, k),
+                place(i + 1, k),
+                place(i + 1, k + 1),
+                place(i, k + 1),
+            );
+        }
+    }
+    for ([x0, y0, z0], [x1, y1, z1]) in [
+        ([60.0, -0.5, 20.0], [100.0, 0.5, 45.0]),
+        ([40.0, -60.0, 10.0], [70.0, 60.0, 11.0]),
+    ] {
+        quad([x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]);
+        quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+        quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]);
+        quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]);
+        quad([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]);
+        quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]);
+    }
+    let mut bytes = vec![0; 80];
+    bytes.extend(u32::try_from(triangles.len()).unwrap().to_le_bytes());
+    for triangle in triangles {
+        bytes.extend([0; 12]);
+        bytes.extend(triangle.iter().flatten().flat_map(|c| c.to_le_bytes()));
+        bytes.extend([0; 2]);
+    }
+    bytes
+}
+
+/// F-704, F-101, F-709: a body of our own over a model the user brought in,
+/// with the real worker. It is hollow and open underneath, follows the model
+/// without its fin and its plate, and stays when the model goes.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_hollow_body_is_laid_over_a_model_and_stays_without_it() {
+    let mut app = App::with_worker();
+    let picked = app.pick("cover.stl", &cover_stl()).unwrap();
+    let mut import = motor(&picked, "model");
+    import.1["origin"] = json!("file");
+    assert!(app.edit(&[new_part(), keep(&picked), import]).ok);
+
+    let over = json!({ "part": "mount", "id": "skin", "over": "model", "along": "X",
+        "intent": "The outside of the cover", "flat_at_mm": 1, "wall_mm": 1.6 });
+    let done = app.edit(&[("add_body_over", over)]);
+    assert!(done.ok, "{:?}", done.error);
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    let mm = |key: &str| done.measure[key].as_f64().unwrap();
+    assert_eq!(done.measure["body"], "main");
+    // From end to end in twenty steps, and three walls the finest detail.
+    assert_eq!(done.measure["section_count"], 21);
+    assert_eq!((mm("from_mm"), mm("to_mm")), (0.0, 120.0));
+    assert_eq!(mm("detail_mm"), 4.8);
+    // The arch alone, 64 mm wide and 26 mm high in its middle. The fin stood
+    // 19 mm above it and the plate 28 mm beside it on either side.
+    let size = &done.measure["bbox_mm"]["size"];
+    for (i, mm) in [(0, 120.0), (1, 64.0), (2, 25.0)] {
+        let is = size[i].as_f64().unwrap();
+        assert!((is - mm).abs() < 1.5, "{size}");
+    }
+    assert!(mm("off_mm") < 0.1, "{:?}", done.measure);
+    assert!(mm("most_off_mm") < 1.5, "{:?}", done.measure);
+    // A shell of 1.6 mm over about 10,000 mm², and nothing underneath.
+    assert!((14_000.0..18_000.0).contains(&mm("volume_mm3")));
+
+    // The body keeps its shape without the model, and the file is known for
+    // its license alone: nobody asks for it when it is gone.
+    let gone = app.edit(&[("delete_feature", json!({ "part": "mount", "id": "model" }))]);
+    assert!(gone.ok, "{:?}", gone.error);
+    let volume = |measure: &Value| measure["volume_mm3"].as_f64().unwrap();
+    let was = volume(&Value::Object(done.measure.clone()));
+    assert!((volume(&Value::Object(gone.measure)) - was).abs() < 1e-6);
+    std::fs::remove_file(references::folder(&app.root).join(&picked.file)).unwrap();
+    app.open_again();
+    let slices = app.settle();
+    let file = &slices.imports.files[0];
+    assert_eq!(
+        (file.missing, &file.parts[..]),
+        (false, &["mount".to_string()][..])
+    );
+    assert_eq!(slices.meshes[0].state, MeshState::Ready);
+}

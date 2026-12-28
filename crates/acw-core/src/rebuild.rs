@@ -2696,6 +2696,12 @@ impl<'g> Resolver<'g> {
                 return Err(self.error(id, &field, format!("sketch {profile:?} is listed twice")));
             }
         }
+        // Nothing here quotes a name the rules do not allow (NF-12).
+        let over = f.drawn_over.as_deref().map(Format::of);
+        if over.is_some_and(|format| format.is_none_or(Format::is_image)) {
+            let why = "a file is named by its SHA-256 and step or stl";
+            return Err(self.slip(id, "drawn_over", why));
+        }
         let body = self.solid(id, f.body.as_deref(), f.operation)?;
         Ok(json!({
             "id": id, "type": "loft", "body": body, "profiles": f.profiles,

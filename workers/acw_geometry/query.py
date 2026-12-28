@@ -367,26 +367,28 @@ def _check_sections(spec: dict[str, Any]) -> str | None:
     """Why a `sections` query is not one, or None."""
     lengths = {"from_mm", "to_mm", "every_mm", "detail_mm"}
     yes_no = {"undercuts", "mirrored"}
-    if set(spec) - {"above_mm"} != {"what", "feature", "axis", "loose", *lengths, *yes_no}:
+    more = {"above_mm", "wall_mm"}
+    if set(spec) - more != {"what", "feature", "axis", "loose", *lengths, *yes_no}:
         return ("sections takes feature, axis, from_mm, to_mm, loose, every_mm, detail_mm, "
-                "undercuts, mirrored and maybe above_mm")
+                "undercuts, mirrored and maybe above_mm and wall_mm")
     if not isinstance(spec["feature"], str) or spec["axis"] not in AXES:
         return "sections takes the id of one import and an axis: x, y or z"
-    if not all(_is_number(spec[name]) for name in {*lengths, *(spec.keys() & {"above_mm"})}):
+    if not all(_is_number(spec[name]) for name in {*lengths, *(spec.keys() & more)}):
         return "a length of sections is a finite number in mm"
     loose = spec["loose"]
     if not all(isinstance(flag, bool) for flag in (spec["undercuts"], spec["mirrored"])) or not (
             isinstance(loose, list) and len(loose) == 2
             and all(isinstance(flag, bool) for flag in loose)):
         return "undercuts and mirrored are true or false, and loose is two of them"
-    if spec["from_mm"] >= spec["to_mm"] or spec["every_mm"] <= 0 or spec["detail_mm"] <= 0:
+    above_zero = (spec["every_mm"], spec["detail_mm"], spec.get("wall_mm", 1))
+    if spec["from_mm"] >= spec["to_mm"] or min(above_zero) <= 0:
         return "sections run from a lower to a higher place, and their other lengths are above zero"
     return None
 
 
 def _sections(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
     """The smooth sections of an imported file, or why there are none: `none`
-    is `nothing` or `hangs` (`acw_geometry.sections`)."""
+    is `nothing`, `hangs` or `tight` (`acw_geometry.sections`)."""
     stands = state.imported.get(spec["feature"])
     if stands is None:
         raise QueryError("INVALID_INPUT", f"{spec['feature']!r} is no imported file of the part")
@@ -396,7 +398,7 @@ def _sections(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
         raise QueryError("INVALID_INPUT", str(err)) from err
     asked = Asked(AXES.index(spec["axis"]), spec["from_mm"], spec["to_mm"], tuple(spec["loose"]),
                   spec["every_mm"], spec["detail_mm"], spec.get("above_mm"), spec["undercuts"],
-                  spec["mirrored"])
+                  spec["mirrored"], spec.get("wall_mm"))
     try:
         return smooth_sections(triangles, asked)
     except NoSection as none:

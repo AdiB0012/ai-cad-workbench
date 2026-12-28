@@ -20,6 +20,7 @@ from OCP.BRepLib import BRepLib
 from OCP.BRepTools import BRepTools_Modifier
 from OCP.GeomAbs import (
     GeomAbs_BSplineCurve,
+    GeomAbs_BSplineSurface,
     GeomAbs_SurfaceOfExtrusion,
     GeomAbs_SurfaceOfRevolution,
 )
@@ -40,6 +41,11 @@ AREA_SHARE = 1e-5
 # where that is this much (mm) under every bit of its surface: a wall twice as
 # thick has it.
 ROUGH_MM = 0.2
+
+# The kernel took 5 seconds to offset a side with 2,000 control points, which 9
+# sections of 25 points make, and did not end within three minutes on one with
+# 9,000, from 21 sections.
+MANY_POLES = 3000
 
 # The kernel's own measure for two points in one place, in mm.
 SAME_MM = 1e-7
@@ -63,6 +69,14 @@ def with_spline_sides(shape: TopoDS_Shape, names: Names) -> tuple[TopoDS_Shape, 
         renamed.add(name, [TopoDS.Face(modifier.ModifiedShape(face)) for face in faces])
     renamed.pieces = dict(names.pieces)
     return made, renamed
+
+
+def intricate(shape: TopoDS_Shape) -> bool:
+    """Whether a face of `shape` has more control points than the kernel
+    offsets in a time anybody waits for."""
+    surfaces = (BRepAdaptor_Surface(face, False) for face in faces_of(shape))
+    return any(s.GetType() == GeomAbs_BSplineSurface and s.NbUPoles() * s.NbVPoles() > MANY_POLES
+               for s in surfaces)
 
 
 def volume_of(shape: TopoDS_Shape) -> GProp_GProps:

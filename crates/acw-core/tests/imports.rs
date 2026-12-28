@@ -116,6 +116,47 @@ fn the_worker_gets_the_file_its_finished_scale_and_where_it_stands() {
     );
 }
 
+/// F-709: a loft remembers the file its profiles were drawn over. That says
+/// where the shape comes from and changes none, so the worker does not hear of
+/// it and the part's version stays.
+#[test]
+fn a_loft_keeps_the_file_it_was_drawn_over_and_rebuilds_without_it() {
+    let loft = |more: Value| {
+        let ring = |id: &str, offset: &str| {
+            json!({ "type": "sketch", "id": id, "intent": "i-1",
+                "on": { "plane": "XY", "offset": offset },
+                "entities": [{ "id": "c", "circle": {
+                    "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] })
+        };
+        let mut loft = json!({ "type": "loft", "id": "skin", "intent": "i-1", "body": "skin",
+            "profiles": ["low", "high"], "operation": "new" });
+        for (key, value) in more.as_object().unwrap() {
+            loft[key] = value.clone();
+        }
+        let mut graph = graph(vec![ring("low", "20 mm"), ring("high", "60 mm"), loft]);
+        graph["bodies"] = json!(["main", "skin"]);
+        let mut state = state(1.0, vec![]);
+        state
+            .apply(&ChangeSet::default().set_part("mount", graph))
+            .unwrap();
+        state
+    };
+    let (plain, over) = (loft(json!({})), loft(json!({ "drawn_over": file("stl") })));
+    assert_eq!(feature(&over, "skin"), feature(&plain, "skin"));
+    let version = |state| version(&request(state).unwrap());
+    assert_eq!(version(&over), version(&plain));
+
+    for no_model in [
+        "body.stl".to_owned(),
+        file("png"),
+        format!("../{}", file("stl")),
+    ] {
+        let (field, message) = refused(&loft(json!({ "drawn_over": no_model })));
+        assert_eq!(field, "drawn_over");
+        assert!(!message.contains(&no_model), "{message}");
+    }
+}
+
 #[test]
 fn the_projects_scale_makes_a_real_size_smaller_and_leaves_the_rest_alone() {
     // F-103: a car body in metres in a 1:7 project, and a motor for it.

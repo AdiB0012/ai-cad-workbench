@@ -107,7 +107,7 @@ from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.flat import plane_of
-from acw_geometry.freeform import area_of, rough_volume_of, volume_of, with_spline_sides
+from acw_geometry.freeform import area_of, intricate, rough_volume_of, volume_of, with_spline_sides
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.imported import ORIGINS, UP, Import, Stands, Unreadable
 from acw_geometry.kept import KEPT, keys
@@ -1355,6 +1355,9 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
     The rounding would show on the outside of a part, so only an inward shell
     takes it, and on spline faces, where it is the faster and the surer of the
     two, before the other. Whatever a way gives, its wall is measured.
+
+    On a side through many sections, as a body laid over an imported model has,
+    the kernel does not end within minutes, so it is not asked (ACW-240).
     """
     shape = body.shape
     lid = ShapeSet(opened)
@@ -1371,7 +1374,7 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
         ways.append(kernel(GeomAbs_Arc))
     curved = free_form(shape)
     if curved:
-        ways = [*ways[1:], ways[0]]
+        ways = [laid] if intricate(shape) else [*ways[1:], ways[0]]
     # Why the wall this worker lays does not fit, and what is wrong otherwise.
     tight, wrong = None, None
     for way in ways:
