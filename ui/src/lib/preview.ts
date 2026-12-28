@@ -210,7 +210,8 @@ function jointRows({ joint, kind, moves, change, fields }: JointChange, t: Trans
     if (!field.field.startsWith('range_')) return fieldRow(label, field, t);
     const ends = (value: InputValue) => (Array.isArray(value) ? value.map((end) => fieldText(field.field, end, t)).join(' … ') : null);
     const [before, after] = [ends(field.before), ends(field.after)];
-    const none = kind === 'revolute' ? t('moving.free') : t('preview.removed');
+    // Only a joint that still turns goes all the way round without its range.
+    const none = kind === 'revolute' && field.field === 'range_deg' ? t('moving.free') : t('preview.removed');
     return { label: t('preview.jointRange', { name: joint }), before, after, note: after === null ? none : null };
   });
 }

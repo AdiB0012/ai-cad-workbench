@@ -284,8 +284,9 @@ impl MovingJoint {
             return Err(self.wrong(name, state, "moves", message));
         }
         let mut on = self.on.as_deref();
-        // Longer than there are joints is a loop that this one hangs on.
-        for _ in state.joints() {
+        // Longer than there are joints, with this one when it is new, is a
+        // loop that this one hangs on.
+        for _ in 0..=state.joints().count() {
             let Some(carrier) = on else { break };
             if carrier == self.moves {
                 let on = self.on.as_deref().unwrap_or_default();
@@ -526,7 +527,7 @@ fn middle_of(rebuilt: Option<&Value>, name: &str, axis: &crate::Frame) -> Option
 }
 
 /// A joint with every number of it, as [`moved`] takes it. One that could
-/// not be worked out has no `axle` or no `range`, and moves nothing.
+/// not be worked out has no `axle` or no `range`, and moves nothing itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
     pub name: String,
@@ -585,11 +586,7 @@ pub fn moved(links: &[Link], placed: &BTreeMap<String, Pose>, asked: &[Asked]) -
         // which has no link that moves.
         for _ in links {
             let Some(link) = by_place.get(at) else { break };
-            let Some(step) = link.step(positions.get(&link.name)) else {
-                way = Pose::AS_MODELED;
-                break;
-            };
-            way = step.then(&way);
+            way = link.step(positions.get(&link.name)).then(&way);
             let Some(on) = &link.on else { break };
             at = on;
         }
@@ -661,19 +658,15 @@ impl Link {
     }
 
     /// The way everything on the joint goes from position 0 to `position`,
-    /// while what it hangs on stays. None for a joint that is not worked
-    /// out: what hangs there stays where it stands.
-    fn step(&self, position: Option<&Vec<f64>>) -> Option<Pose> {
-        if self.kind == Kind::Fixed {
-            return Some(Pose::AS_MODELED);
-        }
-        let axle = self.axle?;
-        self.range?;
-        let Some(position) = position else {
-            return Some(Pose::AS_MODELED);
+    /// while what it hangs on stays. A joint that is not worked out has no
+    /// position, so it is at 0 like a fixed one: it moves nothing itself, and
+    /// goes along with what it hangs on.
+    fn step(&self, position: Option<&Vec<f64>>) -> Pose {
+        let (Some(axle), Some(position)) = (self.axle, position) else {
+            return Pose::AS_MODELED;
         };
         let way = axle.direction;
-        Some(match (self.kind, position.as_slice()) {
+        match (self.kind, position.as_slice()) {
             (Kind::Revolute, [angle]) => about_point(&turn(way, *angle), axle.point),
             (Kind::Slider, [far]) => Pose {
                 move_mm: way.map(|c| c * far),
@@ -685,7 +678,7 @@ impl Link {
                 about_point(&rotation, axle.point)
             }
             _ => Pose::AS_MODELED,
-        })
+        }
     }
 }
 
@@ -915,6 +908,29 @@ mod tests {
         assert_eq!((there["steer_fl"].as_slice(), there.len()), (&[0.0][..], 2));
     }
 
+    /// A joint that is broken, or waits for a rebuild, stays at 0. The joints
+    /// on both sides of it go on working.
+    #[test]
+    fn a_joint_that_is_not_worked_out_holds_up_no_other() {
+        let spin = json!({ "kind": "revolute", "moves": "wheel_fl", "on": "upright_fl",
+                           "at": { "skeleton": "front_axle" } });
+        let cap = json!({ "kind": "revolute", "moves": "cap_fl", "on": "wheel_fl",
+                          "at": { "skeleton": "front_axle" } });
+        let joints = [("steer_fl", steer()), ("spin_fl", spin), ("cap", cap)];
+        let (mut links, placed) = linked(&with(&corner(), &joints), [0.0, 0.0, 1.0]);
+        let asked = |names: &[&str]| -> Vec<Asked> {
+            let one = |name: &&str| at(&[(*name, &[20.0])]);
+            names.iter().flat_map(one).collect()
+        };
+        let sound = moved(&links, &placed, &asked(&["steer_fl", "cap"]));
+        let spin = links.iter_mut().find(|l| l.name == "spin_fl").unwrap();
+        (spin.axle, spin.range) = (None, None);
+        let there = moved(&links, &placed, &asked(&["steer_fl", "spin_fl", "cap"]));
+        assert_eq!(there.poses, sound.poses);
+        assert_eq!(there.poses.len(), 3);
+        assert!(!there.positions.contains_key("spin_fl"));
+    }
+
     /// The bore says where the axis is, so it leans with the part and stays
     /// with the bore when the part is edited (F-106).
     #[test]
@@ -1103,6 +1119,11 @@ mod tests {
         for name in ["a", "b"] {
             assert!(why(&ring, name).contains("itself"));
         }
+        // The one that would close the ring is at fault before it is there.
+        let open = with(&state, &ring[..1]);
+        let closes: MovingJoint = read(ring[1].1.clone());
+        let err = closes.links("b", &open).unwrap_err().to_string();
+        assert!(err.contains("wheel_fl hangs on cap_fl itself"), "{err}");
         // One that hangs on a ring it is no part of is not at fault.
         let mut steers = steer();
         steers["on"] = json!("wheel_fl");
