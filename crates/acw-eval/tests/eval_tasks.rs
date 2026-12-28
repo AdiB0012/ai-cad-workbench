@@ -1274,10 +1274,16 @@ fn a_chassis_that_does_not_hold_its_components_fails() {
     );
 
     // The battery the wrong way round: the rail behind it is where its cable
-    // leaves.
+    // leaves. A plan that says so is refused, since the motor is there too, so
+    // only the build turns it.
+    let turned = json!([0, 0, 180]);
     let result = planted.run_rounds(&mut h, TASK, 1, |a| {
-        let turned = json!([0, 0, 180]);
         input(a, "submit_plan", None)["components"][1]["turn_deg"] = turned.clone();
+    });
+    let ended = &result.rounds[0];
+    assert!(!ended.done(), "{ended:#?}");
+    assert!(ended.ended.starts_with("no plan"), "{}", ended.ended);
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
         let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
         let battery = calls
             .into_iter()
