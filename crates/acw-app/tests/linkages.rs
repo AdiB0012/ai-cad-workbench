@@ -475,9 +475,12 @@ fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
         .sqrt()
 }
 
+/// A joint, and its spot on each of the two pieces it holds together.
+type Meets = (&'static str, &'static str, [f64; 3], &'static str, [f64; 3]);
+
 /// The spots that every ball of the corner holds together, on each part by
 /// its own sizes.
-fn balls(lower: f64) -> Vec<(&'static str, &'static str, [f64; 3], &'static str, [f64; 3])> {
+fn balls(lower: f64) -> Vec<Meets> {
     let long = 58f64.hypot(42.0);
     vec![
         (
