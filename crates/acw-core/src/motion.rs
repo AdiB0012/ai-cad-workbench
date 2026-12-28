@@ -705,8 +705,9 @@ pub enum Asked {
     /// millimetres, and for a ball three angles, how far it tilts, to which
     /// side, and how far it spins.
     Joint { joint: String, position: Vec<f64> },
-    /// A place that hangs on a loop, and how far its part's origin goes up
-    /// from where it stands, as the wheel of a car over a bump.
+    /// A place that hangs on a loop, and how far its part's origin goes up,
+    /// as the wheel of a car over a bump. Up is along Z of the project, and
+    /// counts from where the part is with only what the loop hangs on moved.
     Lift { place: String, up_mm: f64 },
 }
 

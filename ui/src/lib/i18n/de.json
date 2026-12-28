@@ -1873,6 +1873,8 @@
   "moving.spin": "Drehen",
   "moving.view": "Gelenke in der Ansicht bewegt",
   "moving.measure": "Gemessen, wo die Teile stehen, nicht wie die Gelenke bewegt sind.",
+  "moving.meet": "Einige Teile sind da gezeigt, wo ihre Gelenke sich treffen, etwas neben ihren Plätzen.",
+  "moving.meetMeasure": "Gemessen, wo die Teile stehen, nicht wo ihre Gelenke sie zusammenbringen.",
   "moving.back": "Zurück an den Platz",
   "moving.backTitle": "Jedes Teil wieder an seinem Platz zeigen",
   "moving.backWhy": "In der Ansicht ist kein Gelenk bewegt.",

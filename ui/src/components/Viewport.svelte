@@ -59,7 +59,7 @@
   import type { PieceId, PieceView, SelectTarget, Selected, Sheet, SizeChange, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
-  import { isMoved, markedJoint } from '../lib/moving';
+  import { elsewhere, markedJoint } from '../lib/moving';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
@@ -1294,8 +1294,8 @@
     );
   }
 
-  /** Whether the view shows a part elsewhere than in its place, since a joint is moved. */
-  const showsMoved = $derived(jointed !== null && isMoved(core, view));
+  /** Why the view shows a part elsewhere than in its place, if it does. */
+  const away = $derived(jointed === null ? null : elsewhere(core, view));
   /** The joint whose axis shows, which is another object only when the core says something new of it. */
   const marksJoint = $derived(markedJoint(core, view));
 
@@ -1704,7 +1704,7 @@
     data-skeleton={elements}
     data-blueprints={sheeted}
     data-apart={apartNow}
-    data-moved={showsMoved || undefined}
+    data-moved={away ?? undefined}
     data-clash={clashing ? Object.values(clashing).join() : undefined}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
@@ -1782,13 +1782,13 @@
           </ul>
           <Measurements {lines} />
           {#if view.apart !== null}<p>{t('layout.apartMeasure')}</p>{/if}
-          {#if showsMoved}<p>{t('moving.measure')}</p>{/if}
+          {#if away !== null}<p>{t(away === 'moved' ? 'moving.measure' : 'moving.meetMeasure')}</p>{/if}
           <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || showsMoved || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1889,7 +1889,9 @@
         <ActionButton id="layout.together" variant="text" tone="secondary" />
       </div>
     {/if}
-    {#if showsMoved}
+    {#if away === 'meet'}
+      <div class="apart" role="note">{t('moving.meet')}</div>
+    {:else if away === 'moved'}
       <div class="apart" role="group" aria-label={t('moving.view')}>
         <span>{t('moving.view')}</span>
         <ActionButton id="layout.jointsBack" variant="text" tone="secondary" />

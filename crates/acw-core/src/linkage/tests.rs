@@ -98,7 +98,7 @@ fn a_crank_goes_all_the_way_round_as_the_formula_says() {
         c: 40.0,
         d: 60.0,
     };
-    let linkage = bars.linkage(0.0);
+    let mut linkage = bars.linkage(0.0);
     let mut stand = linkage.rest().unwrap();
     assert_eq!(stand.ways, vec![Pose::AS_MODELED; 4]);
     let [x0, y0] = bars.elbow(0.0).unwrap();
@@ -126,7 +126,7 @@ fn a_linkage_that_cannot_turn_round_stops_where_two_links_are_in_line() {
         d: 60.0,
     };
     let start = 20.0_f64;
-    let linkage = bars.linkage(start.to_radians());
+    let mut linkage = bars.linkage(start.to_radians());
     let mut stand = linkage.rest().unwrap();
     let stop = linkage.go(&mut stand, &[], Drive::Joint(0), 180.0);
     assert_eq!(stop, Some(Stop::Reach));
@@ -141,7 +141,7 @@ fn a_slider_follows_a_crank_and_stops_at_its_end() {
     // The crank 10 long, the rod 40, and the piston on the crank's axis.
     let pin = |x: f64| at([x, 0.0, 0.0], Z);
     let guide = at([50.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
-    let linkage = Linkage::new(
+    let mut linkage = Linkage::new(
         4,
         vec![
             tie(Kind::Revolute, 1, 0, pin(0.0), None),
@@ -252,7 +252,7 @@ fn wheel_up() -> Drive {
 
 #[test]
 fn a_suspension_moves_as_one_from_end_to_end() {
-    let linkage = corner::linkage();
+    let mut linkage = corner::linkage();
     let rest = linkage.rest().unwrap();
     assert_eq!(rest.ways, vec![Pose::AS_MODELED; 9]);
     let drawn = corner::shock_length(&rest);
@@ -285,7 +285,7 @@ fn a_suspension_moves_as_one_from_end_to_end() {
 
 #[test]
 fn moving_any_joint_of_a_suspension_leads_to_the_same_place() {
-    let linkage = corner::linkage();
+    let mut linkage = corner::linkage();
     let rest = linkage.rest().unwrap();
     let mut stand = rest.clone();
     assert_eq!(linkage.go(&mut stand, &[], wheel_up(), 6.0), None);
@@ -301,7 +301,7 @@ fn moving_any_joint_of_a_suspension_leads_to_the_same_place() {
 
 #[test]
 fn a_loop_with_one_freedom_takes_one_drive() {
-    let linkage = corner::linkage();
+    let mut linkage = corner::linkage();
     let rest = linkage.rest().unwrap();
     let shock = Drive::Joint(corner::SHOCK);
     let arm = Drive::Joint(corner::LOWER_PIVOT);
@@ -315,7 +315,7 @@ fn a_loop_with_one_freedom_takes_one_drive() {
     ties[last].on = 9;
     let across = at(corner::RACK, [0.0, 1.0, 0.0]);
     ties.push(tie(Kind::Slider, 9, 0, across, Some((-8.0, 8.0))));
-    let linkage = Linkage::new(10, ties);
+    let mut linkage = Linkage::new(10, ties);
     let rest = linkage.rest().unwrap();
     let rack = Drive::Joint(last + 1);
     assert!(linkage.is_free(&rest, &[rack], shock));
@@ -334,7 +334,7 @@ fn nothing_moves_in_a_frame() {
     // A triangle of three bars, one of them the piece that stands still.
     let pin = |x: f64, y: f64| at([x, y, 0.0], Z);
     let turns = |moves, on, axle| tie(Kind::Revolute, moves, on, axle, None);
-    let linkage = Linkage::new(
+    let mut linkage = Linkage::new(
         3,
         vec![
             turns(1, 0, pin(0.0, 0.0)),
@@ -354,11 +354,11 @@ fn a_wishbone_on_two_ball_ends_turns_about_the_line_through_them() {
     let ball = |x: f64| at([x, 24.0, 26.0], Z);
     ties[corner::LOWER_PIVOT] = tie(Kind::Ball, 1, 0, ball(-30.0), Some((0.0, 60.0)));
     ties.push(tie(Kind::Ball, 1, 0, ball(30.0), Some((0.0, 60.0))));
-    let linkage = Linkage::new(9, ties);
+    let mut linkage = Linkage::new(9, ties);
     let mut twice = linkage.rest().unwrap();
     assert_eq!(linkage.go(&mut twice, &[], wheel_up(), 7.0), None);
     assert!(worst(&linkage, &twice) < 1e-6);
-    let once = corner::linkage();
+    let mut once = corner::linkage();
     let mut stand = once.rest().unwrap();
     assert_eq!(once.go(&mut stand, &[], wheel_up(), 7.0), None);
     for piece in 1..9 {
@@ -372,7 +372,7 @@ fn parts_that_do_not_meet_where_they_stand_are_brought_together() {
     // stood.
     let mut ties = corner::ties();
     ties[corner::LOWER_JOINT].on_axle.point[1] += 3.0;
-    let linkage = Linkage::new(9, ties);
+    let mut linkage = Linkage::new(9, ties);
     let rest = linkage.rest().unwrap();
     assert!(worst(&linkage, &rest) < 1e-6);
     let hub = rest.ways[corner::UPRIGHT].apply(corner::HUB);
@@ -408,7 +408,7 @@ fn a_ball_tilts_no_further_than_it_may() {
         highest: 3.0,
         free: false,
     });
-    let linkage = Linkage::new(9, ties);
+    let mut linkage = Linkage::new(9, ties);
     let mut stand = linkage.rest().unwrap();
     let stop = linkage.go(&mut stand, &[], wheel_up(), 60.0);
     let tie = corner::UPPER_JOINT;
@@ -424,7 +424,7 @@ fn what_is_not_asked_for_stays_as_it_is() {
     ties[last].on = 9;
     let across = at(corner::RACK, [0.0, 1.0, 0.0]);
     ties.push(tie(Kind::Slider, 9, 0, across, Some((-8.0, 8.0))));
-    let linkage = Linkage::new(10, ties);
+    let mut linkage = Linkage::new(10, ties);
     let rest = linkage.rest().unwrap();
     let rack = Drive::Joint(last + 1);
     let arm = Drive::Joint(corner::LOWER_PIVOT);
@@ -442,4 +442,126 @@ fn what_is_not_asked_for_stays_as_it_is() {
         (vec![rack, shock], vec![])
     );
     assert_eq!(linkage.settled(&rest, &[]).1.len(), 2);
+}
+
+/// How far apart the two sides of the worst joint are, in millimetres or
+/// degrees, on pieces made as `made` has them.
+fn worst_as(made: &Linkage, stand: &Stand) -> f64 {
+    let open = made.widest(&stand.ways);
+    open.gap_mm.max(open.gap_deg)
+}
+
+/// The corner, whose lower wishbone hangs on two balls instead of a hinge, as
+/// one with ball ends does. Its two pivots are further apart in the chassis
+/// than in the wishbone by `off`.
+fn on_two_balls(off: f64) -> Linkage {
+    let mut ties = corner::ties();
+    let hinge = ties[corner::LOWER_PIVOT].clone();
+    let ball = |away: f64, off: f64| {
+        let along = |far: f64| {
+            let way = hinge.axle.direction;
+            at(add(hinge.axle.point, way.map(|c| c * far)), Z)
+        };
+        Tie {
+            on_axle: along(away + off),
+            ..tie(Kind::Ball, hinge.moves, hinge.on, along(away), None)
+        }
+    };
+    ties[corner::LOWER_PIVOT] = ball(-15.0, 0.0);
+    ties.push(ball(15.0, off));
+    Linkage::new(9, ties)
+}
+
+#[test]
+fn joints_that_say_the_same_twice_may_differ_by_what_nobody_can_read() {
+    let hub = |stand: &Stand| stand.ways[corner::UPRIGHT].apply(corner::HUB);
+    let mut exact = on_two_balls(0.0);
+    let mut fits = exact.rest().unwrap();
+    assert_eq!(exact.go(&mut fits, &[], wheel_up(), 12.0), None);
+    // From 0.01 mm on the parts move, so that the two pivots share the gap.
+    for off in [1e-7, 1e-5, 0.001, 0.004, 0.0099, -0.0099, 0.015] {
+        let made = on_two_balls(off);
+        let mut linkage = made.clone();
+        let mut stand = linkage.rest().unwrap();
+        let moved = stand.ways != vec![Pose::AS_MODELED; 9];
+        assert_eq!(moved, off > MEETS, "{off}");
+        for to in [12.0, -8.0, 12.0] {
+            assert_eq!(linkage.go(&mut stand, &[], wheel_up(), to), None, "{off}");
+            assert!((linkage.position(&stand, wheel_up()) - to).abs() < SAME);
+            let gap = worst_as(&made, &stand);
+            assert!(gap <= off.abs().min(MEETS) + SAME, "{off}: {gap}");
+        }
+        let aside = length(sub(hub(&stand), hub(&fits)));
+        assert!(aside < 0.05, "{off}: the hub stands {aside} mm aside");
+    }
+    let open = on_two_balls(0.1).rest().unwrap_err();
+    assert!((open.gap_mm - 0.05).abs() < 1e-3, "{open:?}");
+}
+
+/// A crank that goes round, on a flat linkage.
+const ROUND: FourBar = FourBar {
+    a: 20.0,
+    b: 50.0,
+    c: 40.0,
+    d: 60.0,
+};
+
+#[test]
+fn a_flat_linkage_need_not_be_flat_to_the_last_digit() {
+    for (off, lean) in [(1e-5, 0.0), (0.004, 0.0), (0.0, 1e-5), (0.004, 5e-5)] {
+        let mut ties = ROUND.linkage(0.0).ties;
+        // One pin sits higher in one part than in the other, and the foot of
+        // the rocker leans.
+        ties[3].on_axle.point[2] += off;
+        ties[2].axle.direction = [f64::sin(lean), 0.0, f64::cos(lean)];
+        ties[2].on_axle.direction = ties[2].axle.direction;
+        let made = Linkage::new(4, ties);
+        let mut linkage = made.clone();
+        let mut stand = linkage.rest().unwrap();
+        for to in [90.0, 270.0, 360.0] {
+            let stop = linkage.go(&mut stand, &[], Drive::Joint(0), to);
+            assert_eq!(stop, None, "{off} {lean} {to}");
+            let gap = worst_as(&made, &stand);
+            assert!(gap <= MEETS, "{off} {lean} {to}: {gap}");
+            let [x, y] = ROUND.elbow(to.to_radians()).unwrap();
+            let [x0, y0] = ROUND.elbow(0.0).unwrap();
+            let elbow = stand.ways[3].apply([x0, y0, 0.0]);
+            let aside = length(sub(elbow, [x, y, 0.0]));
+            assert!(aside < 0.02, "{off} {lean} {to}: {aside}");
+        }
+    }
+}
+
+#[test]
+fn axes_that_lean_visibly_hold_a_flat_linkage() {
+    // The foot of the rocker leans by half a degree in both parts it joins,
+    // so the rocker leaves the plane as soon as it turns.
+    let mut ties = ROUND.linkage(0.0).ties;
+    ties[2].axle = at(ties[2].axle.point, [0.01, 0.0, 1.0]);
+    ties[2].on_axle = ties[2].axle;
+    let mut linkage = Linkage::new(4, ties);
+    let mut stand = linkage.rest().unwrap();
+    let stop = linkage.go(&mut stand, &[], Drive::Joint(0), 90.0);
+    assert_eq!(stop, Some(Stop::Reach));
+    assert!(worst_as(&linkage, &stand) <= MEETS);
+    assert!(stand.at[0] < 10.0, "{:?}", stand.at);
+}
+
+#[test]
+fn a_linkage_does_not_go_its_way_to_close_a_gap_nobody_can_read() {
+    // The foot of the rocker is a little further off, so the parts have to
+    // move. A pin that also sits a little higher makes no difference.
+    let far = |high: f64| {
+        let mut ties = ROUND.linkage(1.0).ties;
+        ties[2].on_axle.point[0] += 0.5;
+        ties[3].on_axle.point[2] += high;
+        Linkage::new(4, ties).rest().unwrap()
+    };
+    let flat = far(0.0);
+    for high in [1e-5, 0.001, 0.009] {
+        let stand = far(high);
+        for (one, other) in flat.at.iter().zip(&stand.at) {
+            assert!((one - other).abs() < 0.05, "{high}: {flat:?} {stand:?}");
+        }
+    }
 }

@@ -22,21 +22,54 @@
 use crate::assembly::{Pose, dot, product, shortest_turn, times};
 use crate::motion::{Axle, Kind, Range, about_point, cross, square_to, turn};
 
-/// The two sides of a joint meet when they are this close. It is far below
-/// the 0.01 mm a user can read, since a position is found again from here.
+/// The two sides of a joint meet when they are this close, in millimetres and
+/// in degrees: as much as a user can read (NF-21). Joints that say the same
+/// twice, as the two ball ends of a wishbone do, never agree to the last
+/// digit, and what is left is shared out between them.
+pub const MEETS: f64 = 0.01;
+
+/// Equations that are off by less than this hold. It is far below [`MEETS`],
+/// since a position is found again from here.
 const CLOSED_MM: f64 = 1e-7;
 
-/// Rounds of Newton's method to bring parts together that do not meet where
-/// they stand, before they count as unable to.
-const ROUNDS_TO_MEET: usize = 60;
+/// A drive is where it is wanted when it is off by no more than this share of
+/// what the joints are off.
+const DRIVEN: f64 = 0.01;
 
-/// The same for one small step of the way, which takes three or four.
-const ROUNDS_TO_FOLLOW: usize = 12;
+/// How Newton's method goes about it.
+struct Effort {
+    /// After so many rounds the pieces count as unable to get there.
+    rounds: usize,
+    /// The damping of the equations, as a share of their size.
+    damping: f64,
+    /// The pieces are as near to each other as they get when a step takes
+    /// away no more than this share of what is off, in squares.
+    settled: f64,
+}
+
+/// To bring parts together that do not meet where they stand. Nothing holds
+/// them there, so the damping is enough to keep a linkage from going its way
+/// only to close a gap by a little more.
+const MEET: Effort = Effort {
+    rounds: 60,
+    damping: 1e-4,
+    settled: 0.1,
+};
+
+/// For one small step of the way, which takes three or four rounds.
+const FOLLOW: Effort = Effort {
+    rounds: 12,
+    damping: DAMPING,
+    settled: 1e-6,
+};
 
 /// How far a piece may turn, in radians, or go, as a share of the linkage's
 /// size, in one step. The parts cannot pass the point where the linkage could
 /// fold the other way within so little.
 const STRIDE: f64 = 0.15;
+
+/// The ends of a joint that has none.
+const ANYWHERE: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
 
 /// An end of the travel is found this exactly, in degrees or millimetres.
 const EXACT: f64 = 1e-6;
@@ -110,11 +143,27 @@ pub struct Open {
     pub gap_deg: f64,
 }
 
+impl Open {
+    /// How far the joint is open, as a share of what counts as closed.
+    fn share(&self) -> f64 {
+        self.gap_mm.max(self.gap_deg) / MEETS
+    }
+}
+
 /// One equation: what is still off, and how that changes when the pieces
 /// turn and go. Turns count at the linkage's size, so both are millimetres.
 struct Row {
     off: f64,
     parts: [(usize, [f64; 6]); 2],
+}
+
+impl Row {
+    /// How it changes when the pieces go by `steps`.
+    fn along(&self, steps: &[[f64; 6]]) -> f64 {
+        let parts = self.parts.iter();
+        let parts = parts.flat_map(|(piece, part)| part.iter().zip(&steps[*piece]));
+        parts.map(|(a, b)| a * b).sum()
+    }
 }
 
 /// Pieces that only two balls hold, as a push rod or a shock. They may spin
@@ -138,6 +187,9 @@ pub struct Linkage {
     /// on, and the same on the piece that moves.
     marks: Vec<([f64; 3], [f64; 3])>,
     idle: Vec<Idle>,
+    /// How far the joints were open where [`Linkage::rest`] left the pieces,
+    /// as a share of [`MEETS`].
+    given: f64,
 }
 
 impl Linkage {
@@ -182,16 +234,46 @@ impl Linkage {
             centres,
             size_mm: far.max(1.0),
             marks,
+            given: 0.0,
         }
     }
 
     /// Where the pieces stand with every joint closed, nearest to their
     /// places. When the places fit each other, that is where they are.
-    pub fn rest(&self) -> Result<Stand, Open> {
+    ///
+    /// They fit within [`MEETS`]. What is still off there counts as the shape
+    /// of the pieces from here on, so that the linkage moves as one that fits.
+    pub fn rest(&mut self) -> Result<Stand, Open> {
         let placed = vec![Pose::AS_MODELED; self.centres.len()];
-        let ways = self
-            .close(&placed, &[], ROUNDS_TO_MEET)
-            .map_err(|ways| self.widest(&ways))?;
+        let ways = if self.widest(&placed).share() <= 1.0 {
+            placed
+        } else {
+            let met = self.close(&placed, &[], &MEET);
+            met.map_err(|ways| self.widest(&ways))?
+        };
+        self.given = self.widest(&ways).share();
+        for (tie, marks) in self.ties.iter_mut().zip(&mut self.marks) {
+            let (moves, on) = (&ways[tie.moves], &ways[tie.on]);
+            let seen = |way: [f64; 3]| back(moves, times(&on.rotation, way));
+            let mut apart = sub(on.apply(tie.on_axle.point), moves.apply(tie.axle.point));
+            let way = times(&on.rotation, tie.on_axle.direction);
+            if tie.kind == Kind::Slider {
+                apart = sub(apart, way.map(|c| c * dot(apart, way)));
+            }
+            tie.axle.point = add(tie.axle.point, back(moves, apart));
+            match tie.kind {
+                Kind::Ball => {}
+                Kind::Fixed | Kind::Slider => {
+                    tie.axle.direction = seen(tie.on_axle.direction);
+                    marks.1 = seen(marks.0);
+                }
+                Kind::Revolute => {
+                    let straight = seen(tie.on_axle.direction);
+                    marks.1 = times(&shortest_turn(tie.axle.direction, straight), marks.1);
+                    tie.axle.direction = straight;
+                }
+            }
+        }
         let at = vec![0.0; self.ties.len()];
         Ok(self.stand(ways, &at))
     }
@@ -247,7 +329,7 @@ impl Linkage {
         }
         // What is left of it once all that the others say is taken away.
         let along: Vec<f64> = rows.iter().map(|other| across(other, &row)).collect();
-        let Some(shares) = self.solved(&rows, along) else {
+        let Some(shares) = self.solved(&rows, along, DAMPING) else {
             return 0.0;
         };
         let mut left = vec![[0.0; 6]; self.centres.len()];
@@ -282,7 +364,13 @@ impl Linkage {
             .collect();
         wanted.push((drive, 0.0));
         let last = wanted.len() - 1;
-        let bounds = self.bounds(stand);
+        let mut bounds = self.bounds(stand);
+        for held in held {
+            // It stays, so it does not go past its end either.
+            if let Drive::Joint(tie) = held {
+                bounds[*tie] = ANYWHERE;
+            }
+        }
         let mut now = self.position(stand, drive);
         let mut step = match drive {
             Drive::Joint(tie) if self.ties[tie].kind == Kind::Revolute => STRIDE.to_degrees(),
@@ -305,7 +393,7 @@ impl Linkage {
             }
             wanted[last].1 = next;
             let moved = self
-                .close(&stand.ways, &wanted, ROUNDS_TO_FOLLOW)
+                .close(&stand.ways, &wanted, &FOLLOW)
                 .ok()
                 .filter(|ways| self.is_near(&stand.ways, ways))
                 .map(|ways| self.stand(ways, &stand.at));
@@ -339,7 +427,7 @@ impl Linkage {
                 range.lowest.min(*at) - EXACT,
                 range.highest.max(*at) + EXACT,
             ),
-            _ => (f64::NEG_INFINITY, f64::INFINITY),
+            _ => ANYWHERE,
         })
         .collect()
     }
@@ -418,9 +506,12 @@ impl Linkage {
                 _ => apart,
             };
             let own = times(&ways[tie.moves].rotation, tie.axle.direction);
+            let lean = length(cross(way, own)).atan2(dot(way, own));
             let lean = match tie.kind {
                 Kind::Ball => 0.0,
-                _ => length(cross(way, own)).atan2(dot(way, own)),
+                Kind::Revolute => lean,
+                // Nor does one turn about the axis in the other.
+                Kind::Fixed | Kind::Slider => lean.max(self.angle(i, ways).abs()),
             };
             Open {
                 tie: i,
@@ -428,8 +519,7 @@ impl Linkage {
                 gap_deg: lean.to_degrees(),
             }
         });
-        let weight = |open: &Open| open.gap_mm.max(open.gap_deg.to_radians() * self.size_mm);
-        gaps.reduce(|a, b| if weight(&b) > weight(&a) { b } else { a })
+        gaps.reduce(|a, b| if b.share() > a.share() { b } else { a })
             .unwrap_or(Open {
                 tie: 0,
                 gap_mm: 0.0,
@@ -439,31 +529,48 @@ impl Linkage {
 
     /// The pieces with every joint closed and every drive where it is wanted,
     /// from `ways` on. The error is the nearest they came to it.
+    ///
+    /// Where joints say the same twice and do not quite agree, the steps lead
+    /// to where they are off the least. That counts as closed within
+    /// [`MEETS`], but only with the drives where they are wanted
+    /// ([`DRIVEN`]): one that is off as much as the joints pulls them open.
     fn close(
         &self,
         ways: &[Pose],
         wanted: &[(Drive, f64)],
-        rounds: usize,
+        effort: &Effort,
     ) -> Result<Vec<Pose>, Vec<Pose>> {
         let mut ways = ways.to_vec();
         let mut rows = self.rows(&ways, wanted);
-        for _ in 0..rounds {
+        for _ in 0..effort.rounds {
             if rows.iter().all(|row| row.off.abs() < CLOSED_MM) {
                 return Ok(ways);
             }
-            let Some(steps) = self.steps(&rows) else {
+            let Some(steps) = self.steps(&rows, effort.damping) else {
                 return Err(ways);
             };
+            let worth = squares(&rows);
+            // How much of it the step takes away, as far as the equations say.
+            let gain: f64 = rows.iter().map(|row| -row.off * row.along(&steps)).sum();
+            if gain <= effort.settled * worth {
+                let (joints, drives) = rows.split_at(rows.len() - wanted.len());
+                let driven = most_off(drives) <= DRIVEN * most_off(joints);
+                let closed = self.given + self.widest(&ways).share() <= 1.0;
+                return if driven && closed {
+                    Ok(ways)
+                } else {
+                    Err(ways)
+                };
+            }
             let longest = steps.iter().fold(0.0_f64, |most, step| {
                 most.max(length([step[0], step[1], step[2]]))
                     .max(length([step[3], step[4], step[5]]))
             });
-            let worth = squares(&rows);
             let mut share = (4.0 * STRIDE * self.size_mm / longest).min(1.0);
             loop {
                 let next = self.stepped(&ways, &steps, share);
                 let after = self.rows(&next, wanted);
-                if squares(&after) < worth * (1.0 - 1e-4 * share) {
+                if squares(&after) < worth - 1e-4 * share * gain {
                     (ways, rows) = (next, after);
                     break;
                 }
@@ -501,8 +608,9 @@ impl Linkage {
     }
 
     /// The shortest step of all pieces that takes away what is off.
-    fn steps(&self, rows: &[Row]) -> Option<Vec<[f64; 6]>> {
-        let shares = self.solved(rows, rows.iter().map(|row| -row.off).collect())?;
+    fn steps(&self, rows: &[Row], damping: f64) -> Option<Vec<[f64; 6]>> {
+        let off = rows.iter().map(|row| -row.off).collect();
+        let shares = self.solved(rows, off, damping)?;
         let mut steps = vec![[0.0; 6]; self.centres.len()];
         for (row, share) in rows.iter().zip(shares) {
             for (piece, part) in &row.parts {
@@ -517,7 +625,7 @@ impl Linkage {
 
     /// The shares of `rows` that make up `right`, by the damped normal
     /// equations and Cholesky's method.
-    fn solved(&self, rows: &[Row], mut right: Vec<f64>) -> Option<Vec<f64>> {
+    fn solved(&self, rows: &[Row], mut right: Vec<f64>, damping: f64) -> Option<Vec<f64>> {
         let count = rows.len();
         let mut all = vec![0.0; count * count];
         for i in 0..count {
@@ -527,7 +635,7 @@ impl Linkage {
         }
         let largest = (0..count).fold(0.0_f64, |most, i| most.max(all[i * count + i]));
         for i in 0..count {
-            all[i * count + i] += DAMPING * largest;
+            all[i * count + i] += damping * largest;
         }
         for i in 0..count {
             for j in 0..=i {
@@ -794,6 +902,17 @@ fn across(a: &Row, b: &Row) -> f64 {
         }
     }
     sum
+}
+
+/// What the worst of `rows` is off.
+fn most_off(rows: &[Row]) -> f64 {
+    rows.iter().fold(0.0, |most, row| most.max(row.off.abs()))
+}
+
+/// A direction of the project, as a piece sees it that went by `way`.
+fn back(way: &Pose, direction: [f64; 3]) -> [f64; 3] {
+    let [x, y, z] = way.rotation;
+    std::array::from_fn(|i| dot([x[i], y[i], z[i]], direction))
 }
 
 fn squares(rows: &[Row]) -> f64 {

@@ -237,7 +237,7 @@ pub(super) fn moved(links: &[Link], placed: &BTreeMap<String, Pose>, asked: &[As
             [one] => vec![work.alone(*one, pieces[0])],
             // The parts of a loop that nobody could work out go along with
             // the one it hangs on.
-            _ => (work.looped(&group, &pieces))
+            _ => (work.looped(&group, &pieces, &root))
                 .unwrap_or_else(|| vec![Pose::AS_MODELED; pieces.len() - 1]),
         };
         for (piece, way) in pieces.iter().skip(1).zip(went) {
@@ -309,8 +309,8 @@ impl Work<'_> {
     }
 
     /// The way each piece of a loop goes, but for the first, on which the
-    /// loop hangs.
-    fn looped(&mut self, group: &[usize], pieces: &[usize]) -> Option<Vec<Pose>> {
+    /// loop hangs and which itself went by `root`.
+    fn looped(&mut self, group: &[usize], pieces: &[usize], root: &Pose) -> Option<Vec<Pose>> {
         let links = self.links;
         let here = |piece: usize| pieces.iter().position(|p| *p == piece);
         let ties: Option<Vec<Tie>> = group
@@ -320,7 +320,7 @@ impl Work<'_> {
                 links[*edge].tie(here(moves)?, here(on)?)
             })
             .collect();
-        let linkage = Linkage::new(pieces.len(), ties?);
+        let mut linkage = Linkage::new(pieces.len(), ties?);
         let mut stand = match linkage.rest() {
             Ok(rest) => rest,
             Err(open) => {
@@ -335,11 +335,13 @@ impl Work<'_> {
                 return None;
             }
         };
+        // Up is along Z of the project, however the first piece turned.
+        let up = root.rotation[2];
         let lift = |lift: &Lift| {
             Some(Drive::Point {
                 piece: here(lift.piece).filter(|piece| *piece != 0)?,
                 point: lift.point,
-                way: [0.0, 0.0, 1.0],
+                way: up,
             })
         };
         // Each drive once, where it is asked for last.

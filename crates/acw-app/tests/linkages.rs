@@ -641,7 +641,8 @@ fn a_front_corner_moves_through_its_whole_travel() {
         .invoke("joint_positions", json!({ "asked": [] }))
         .unwrap();
     let open = &there["open"][0];
-    assert!(open["gap_mm"].as_f64().unwrap() > 10.0, "{there}");
+    // Several joints share what is missing.
+    assert!(open["gap_mm"].as_f64().unwrap() > 5.0, "{there}");
     let places = open["places"].as_array().unwrap();
     assert!(places.contains(&json!("lower_arm")), "{there}");
     corner.run.stop();

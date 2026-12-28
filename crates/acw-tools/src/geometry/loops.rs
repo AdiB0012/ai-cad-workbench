@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::assembly::Pose;
+use acw_core::linkage::MEETS;
 use acw_core::motion::shocks::Shock;
 use acw_core::motion::{Asked, HALF, Kind, Link, MovingJoint, Net, OpenLoop, Stopped, moved};
 use acw_core::{Evaluation, ProjectState};
@@ -203,7 +204,7 @@ impl Gate {
 
 /// What is wrong with an open loop.
 fn said(open: &OpenLoop) -> String {
-    let gap = if open.gap_mm >= 0.005 {
+    let gap = if open.gap_mm > MEETS {
         format!("{:.2} mm are missing", open.gap_mm)
     } else {
         format!(

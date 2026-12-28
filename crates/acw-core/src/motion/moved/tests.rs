@@ -386,46 +386,45 @@ fn the_groups_go_from_the_project_outwards() {
     assert_eq!(graph.carried(1), BTreeSet::from(["cap", "wheel"]));
 }
 
-/// Two arms of 40 mm hold a wheel, whose centre is 12 mm out from them.
-#[test]
-fn a_place_on_a_loop_is_lifted_and_says_how_far_it_went() {
+/// Two arms of 40 mm on `on` hold a wheel, whose centre is 12 mm out from
+/// them, at [`WHEEL`].
+fn two_arms(on: &str) -> Vec<Link> {
     let arm = |name: &str, z| {
-        let (inner, outer) = (axle([0.0, 0.0, z], X), axle([0.0, 40.0, z], X));
+        let joint = |end: &str, moves: &str, on: &str, y, ends| {
+            let at = axle([0.0, y, z], X);
+            link(
+                &format!("{name}_{end}"),
+                Kind::Revolute,
+                moves,
+                on,
+                at,
+                ends,
+            )
+        };
         [
-            link(
-                &format!("{name}_in"),
-                Kind::Revolute,
-                name,
-                "",
-                inner,
-                [-50.0, 50.0],
-            ),
-            link(
-                &format!("{name}_out"),
-                Kind::Revolute,
-                "upright",
-                name,
-                outer,
-                [0.0; 2],
-            ),
+            joint("in", name, on, 0.0, [-50.0, 50.0]),
+            joint("out", "upright", name, 40.0, [0.0; 2]),
         ]
     };
     let mut links: Vec<Link> = arm("lower", 10.0)
         .into_iter()
         .chain(arm("upper", 30.0))
         .collect();
-    let spin = axle([0.0, 52.0, 20.0], [0.0, 1.0, 0.0]);
-    links.push(link(
-        "spin",
-        Kind::Revolute,
-        "wheel",
-        "upright",
-        spin,
-        [0.0; 2],
-    ));
+    let spin = axle(WHEEL, [0.0, 1.0, 0.0]);
+    let free = [0.0; 2];
+    links.push(link("spin", Kind::Revolute, "wheel", "upright", spin, free));
+    links
+}
+
+const WHEEL: [f64; 3] = [0.0, 52.0, 20.0];
+
+#[test]
+fn a_place_on_a_loop_is_lifted_and_says_how_far_it_went() {
+    let mut links = two_arms("");
+    let spin = axle(WHEEL, [0.0, 1.0, 0.0]);
     links.push(link("lamp", Kind::Revolute, "lamp", "", spin, [0.0; 2]));
     let mut places = placed(&["lower", "upper", "upright", "wheel", "lamp"]);
-    places.get_mut("wheel").unwrap().move_mm = [0.0, 52.0, 20.0];
+    places.get_mut("wheel").unwrap().move_mm = WHEEL;
     for up in [15.0, -15.0] {
         let asked = [Asked::joint("spin", &[33.0]), Asked::lift("wheel", up)];
         let there = moved(&links, &places, &asked);
@@ -464,6 +463,30 @@ fn a_place_on_a_loop_is_lifted_and_says_how_far_it_went() {
     for asked in [Asked::lift("lamp", 5.0), Asked::lift("wheel", f64::NAN)] {
         assert!(moved(&links, &places, &[asked]).poses.is_empty());
     }
+}
+
+#[test]
+fn up_stays_up_when_the_loop_hangs_on_a_part_that_turned() {
+    let mut links = two_arms("frame");
+    let roll = axle([0.0, -30.0, 5.0], X);
+    links.push(link("roll", Kind::Revolute, "frame", "", roll, [0.0; 2]));
+    let mut places = placed(&["frame", "lower", "upper", "upright", "wheel"]);
+    places.get_mut("wheel").unwrap().move_mm = WHEEL;
+    for rolled in [0.0, 30.0, -70.0, 180.0] {
+        let roll = Asked::joint("roll", &[rolled]);
+        let before = moved(&links, &places, std::slice::from_ref(&roll));
+        let there = moved(&links, &places, &[roll, Asked::lift("wheel", 5.0)]);
+        let height = |there: &Moved| there.poses.get("wheel").map_or(WHEEL, |at| at.move_mm)[2];
+        let up = height(&there) - height(&before);
+        assert!((up - 5.0).abs() < 1e-6, "{rolled}: up by {up}");
+        assert!((there.lifts["wheel"] - 5.0).abs() < 1e-6);
+        assert!(before.lifts["wheel"].abs() < 1e-6);
+    }
+    // With the arms upright the wheel goes to and fro, and not up.
+    let roll = Asked::joint("roll", &[90.0]);
+    let there = moved(&links, &places, &[roll.clone(), Asked::lift("wheel", 5.0)]);
+    assert!(!there.lifts.contains_key("wheel"));
+    assert_eq!(there, moved(&links, &places, &[roll]));
 }
 
 #[test]

@@ -1873,6 +1873,8 @@
   "moving.spin": "Spin",
   "moving.view": "Joints moved in the view",
   "moving.measure": "Measured where the parts stand, not as the joints are moved.",
+  "moving.meet": "Some parts are drawn where their joints meet, a little beside their places.",
+  "moving.meetMeasure": "Measured where the parts stand, not where their joints bring them together.",
   "moving.back": "Back in place",
   "moving.backTitle": "Show every part in its place again",
   "moving.backWhy": "No joint is moved in the view.",

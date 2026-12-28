@@ -153,10 +153,13 @@ export function travelWords({ lowest, highest, ends }: LiftTravel, joined: Joine
   return [words('moving.liftUp', highest, ends[1]), words('moving.liftDown', lowest, ends[0])];
 }
 
+/** The core counts two parts as meeting that are no further apart than this, in mm or degrees. */
+const MEETS = 0.01;
+
 /** What is wrong with a loop whose parts do not meet. */
 export function openWords({ joint, gap_mm, gap_deg, places: names }: OpenLoop, places: PlaceView[]): string {
   const said = { parts: names.map((place) => calledAt(place, places)).join(', '), joint: jointName(joint, places) };
-  return gap_mm >= 0.005 ? t('moving.openBy', { ...said, gap: positionText(gap_mm, 'mm') }) : t('moving.openLeans', { ...said, gap: positionText(gap_deg, '°') });
+  return gap_mm > MEETS ? t('moving.openBy', { ...said, gap: positionText(gap_mm, 'mm') }) : t('moving.openLeans', { ...said, gap: positionText(gap_deg, '°') });
 }
 
 /** The place the user most likely wants to lift: a wheel, which turns all the way round, else one that nothing hangs on. */
@@ -165,8 +168,11 @@ export function firstLifted(lifted: string[], joints: JointView[]): string | nul
   return wheel ?? lifted.find((place) => !joints.some(({ on }) => on === place)) ?? lifted[0] ?? null;
 }
 
-/** Whether the view shows a part elsewhere than in its place, since a joint is moved. */
-export const isMoved = (core: CoreState, view: View): boolean => view.moved.length > 0 && Object.keys(core.jointsMoved.poses).length > 0;
+/** Why the view shows a part elsewhere than in its place, if it does: the user `moved` a joint, or the joints of a loop bring parts together that do not `meet` in their places. */
+export function elsewhere({ jointsMoved }: Pick<CoreState, 'jointsMoved'>, { moved }: Pick<View, 'moved'>): 'moved' | 'meet' | null {
+  if (Object.keys(jointsMoved.poses).length === 0) return null;
+  return moved.length > 0 ? 'moved' : 'meet';
+}
 
 /**
  * The joint whose axis the view marks: the one a form is open for, else the

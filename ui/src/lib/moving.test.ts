@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createMockCore } from './core/mock';
 import { mockJointPositions, mockLiftTravel } from './core/mock-moving';
-import type { ElementView, InterfaceView, JointsMoved, JointView, PlaceView, Pose, Vec3 } from './core';
+import type { Asked, ElementView, InterfaceView, JointsMoved, JointView, PlaceView, Pose, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import {
   anchorOf,
   anchorsFor,
+  elsewhere,
   firstLifted,
   freeJoint,
   jointCall,
@@ -169,6 +170,15 @@ describe('what the panel says of a loop', () => {
     const open = { joint: 'lower_out', gap_mm: 2.5, gap_deg: 0, places: ['arm', 'upright_fl'] };
     expect(openWords(open, places)).toBe('Arm, upright_fl do not meet: at lower_out 2.5 mm are missing, however they are turned. They stay in their places.');
     expect(openWords({ ...open, gap_mm: 0.001, gap_deg: 4 }, places)).toContain('lean 4° from each other');
+    // What still counts as meeting is not what is wrong.
+    expect(openWords({ ...open, gap_mm: 0.009, gap_deg: 0.02 }, places)).toContain('lean 0.02° from each other');
+  });
+
+  it('says why a part is drawn elsewhere: a joint is moved, or the joints bring the parts together', () => {
+    const poses = { arm: { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 2, 0] } } as JointsMoved['poses'];
+    const away = (shown: JointsMoved['poses'], asked: Asked[]) => elsewhere({ jointsMoved: { positions: {}, poses: shown } }, { moved: asked });
+    const asked: Asked[] = [{ joint: 'lower_in', position: [0] }];
+    expect([away({}, []), away({}, asked), away(poses, asked), away(poses, [])]).toEqual([null, null, 'moved', 'meet']);
   });
 
   it('is first about a wheel, then about a part that nothing hangs on', () => {

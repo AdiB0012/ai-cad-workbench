@@ -67,7 +67,7 @@ test('a wheel on its upright swings by 30 degrees each way about the king pin, a
   await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '30°');
   await expect(joint(page, 'steer').locator('.at')).toHaveText('30°');
   await expectAt(page, 'wheel', [70 - 24 * sin, 70 + 24 * cos, 30]);
-  await expect(canvas(page)).toHaveAttribute('data-moved', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-moved', 'moved');
   await slider(page, 'steer').press('ArrowRight');
   await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '30°');
   await slider(page, 'steer').press('Home');
@@ -361,6 +361,47 @@ test('arms that do not meet are named with what is missing, and meet again with 
     tilt_deg: 45,
   });
   expect(errors).toEqual([]);
+});
+
+test('parts that their joints bring together are drawn beside their places, and the view says so', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  // The core turns both arms a little, so that they reach an upright that stands 2 mm too far out.
+  await page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    const real = mock.invoke.bind(mock);
+    mock.invoke = (async (command: string, args: { asked: [] }) => {
+      if (command !== 'joint_positions') return real(command as 'joint_positions', args);
+      const answer = await real('joint_positions', args);
+      const upright = (await real('project_snapshot')).slices.places.find(({ place }) => place === 'upright')!.pose!;
+      const [x, y, z] = upright.move_mm;
+      return { ...answer, poses: { upright: { ...upright, move_mm: [x, y - 2, z] }, ...answer.poses } };
+    }) as typeof mock.invoke;
+  });
+  await openProject(page, 'wishbones', '4');
+  const note = page.getByRole('note').filter({ hasText: 'where their joints meet, a little beside their places' });
+  await expect(note).toHaveCount(0);
+  await page.keyboard.press('Control+2');
+  await expect(note).toBeVisible();
+  await expect(canvas(page)).toHaveAttribute('data-moved', 'meet');
+  await expectAt(page, 'upright', [70, 72, 25]);
+  // Nothing is moved, so there is nothing to put back.
+  await expect(moved(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Measure', exact: true }).click();
+  for (const at of [[70, 72, 50], [0, 0, 60]] as const) {
+    const [x, y] = await page.evaluate((p) => window.__acwScene!.screenPoint([...p]), at);
+    await canvas(page).click({ position: { x: x!, y: y! } });
+  }
+  await expect(page.getByRole('region', { name: 'Measurements' })).toContainText('Measured where the parts stand, not where their joints bring them together.');
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+
+  await slider(page, 'roll').press('End');
+  await expect(note).toHaveCount(0);
+  await moved(page).getByRole('button', { name: 'Back in place' }).click();
+  await expect(note).toBeVisible();
+  await page.keyboard.press('Control+1');
+  await expect(note).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
 });
 
 test('a shock gets shorter and longer in the view, as far as its stroke goes', async ({ page }) => {
