@@ -128,6 +128,8 @@ test('a new project starts with the picked printer, and an open one can be made 
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/bracket'));
   await page.getByRole('button', { name: 'New project…' }).click();
   await makeEmpty(page);
+  // The dialog has a banner of its own until it closes.
+  await expect(page.getByRole('dialog', { name: 'New project' })).toBeHidden();
   await expect(page.getByRole('banner')).toContainText('bracket');
   const line = page.locator('[data-target-line="viewport"]');
   await expect(line).toHaveText('Made for Beta Mini 0.25 nozzle · 0.25 mm nozzle · PLA · Standard plate');
