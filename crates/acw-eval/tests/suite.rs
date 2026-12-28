@@ -25,7 +25,7 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     let counted = suite.tasks.iter().filter(|t| t.group.counts()).count();
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
-    assert_eq!(tasks(Group::Shapes), 4);
+    assert_eq!(tasks(Group::Shapes), 5);
     assert_eq!(tasks(Group::Assembly), 9);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
@@ -39,11 +39,11 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Recovery), 4);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 66);
+    assert_eq!(suite.tasks.len(), 67);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 55);
+    assert_eq!(run(&[]), 56);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 66);
+    assert_eq!(run(&Group::ALL), 67);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -621,7 +621,7 @@ fn every_kind_of_hole_is_in_the_suite() {
 
 /// A file that no task names is a leftover, or a task that lost its name.
 #[test]
-fn every_reference_setup_and_component_belongs_to_a_task() {
+fn every_reference_setup_file_and_component_belongs_to_a_task() {
     let suite = suite();
     let stems = |folder: &str| {
         let mut found: Vec<String> = std::fs::read_dir(suite.root.join(folder))
@@ -641,6 +641,14 @@ fn every_reference_setup_and_component_belongs_to_a_task() {
     setups.sort();
     setups.dedup();
     assert_eq!(stems("setup"), setups);
+    let steps = setups.iter().flat_map(|name| suite.setup(name).unwrap());
+    let brought = steps.filter(|call| suite.brought(call).unwrap().is_some());
+    let named = brought.map(|call| {
+        let file = call.input["file"].as_str().unwrap();
+        file.split('.').next().unwrap().to_string()
+    });
+    let files: std::collections::BTreeSet<String> = named.collect();
+    assert_eq!(stems("files"), Vec::from_iter(files));
     let theirs = suite.tasks.iter().flat_map(|t| t.library.clone());
     let library: std::collections::BTreeSet<String> = theirs.collect();
     assert_eq!(stems("library"), Vec::from_iter(library));

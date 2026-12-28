@@ -878,6 +878,9 @@ impl Check {
     }
 }
 
+/// The step that brings a file into the project.
+const KEEP_REFERENCE: &str = "keep_reference";
+
 /// One tool call of a reference reply or a setup step.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -909,7 +912,8 @@ pub struct Reference {
     pub replies: Vec<ReferenceReply>,
 }
 
-/// The suite's folder: `tasks/`, `reference/`, `setup/` and `library/`.
+/// The suite's folder: `tasks/`, `reference/`, `setup/`, `files/` and
+/// `library/`.
 #[derive(Debug, Clone)]
 pub struct Suite {
     pub root: PathBuf,
@@ -1030,7 +1034,9 @@ impl Suite {
             }
         }
         if let Some(setup) = &task.setup {
-            self.setup(setup)?;
+            for call in &self.setup(setup)? {
+                self.brought(call)?;
+            }
         }
         for name in &task.library {
             self.component(name)?;
@@ -1042,6 +1048,19 @@ impl Suite {
     /// The hand edits of a setup file in `setup/`.
     pub fn setup(&self, name: &str) -> Result<Vec<Call>, Error> {
         read_json(&self.root.join("setup").join(format!("{name}.json")))
+    }
+
+    /// The file of `files/` that the setup step `call` brings into
+    /// the project, as the window has read it by then (F-700). `None` for a
+    /// step that brings none.
+    pub fn brought(&self, call: &Call) -> Result<Option<Vec<u8>>, Error> {
+        if call.tool != KEEP_REFERENCE {
+            return Ok(None);
+        }
+        let file = call.input["file"].as_str().unwrap_or_default();
+        let path = self.root.join("files").join(file);
+        let bytes = std::fs::read(&path).map_err(|e| Error::io(&path, &e))?;
+        Ok(Some(bytes))
     }
 
     /// The component of the user's in a file in `library/`, as they typed it.

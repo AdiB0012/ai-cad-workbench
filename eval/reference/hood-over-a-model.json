@@ -1,0 +1,73 @@
+{
+  "replies": [
+    {
+      "text": "The project has the model as an import, so a body can be laid over it. Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Our own hollow hood over the imported model, with a wall of 2 mm and open underneath",
+            "steps": [
+              "Lay a smooth body over the imported model, from end to end, with a flat underside at Z = 4 mm",
+              "Hollow it to a wall of 2 mm and leave the underside open"
+            ],
+            "tools": ["add_body_over"],
+            "assertions": [
+              {"id": "long", "kind": "size", "part": "hood", "axis": "X", "min_mm": 159, "max_mm": 161},
+              {"id": "wide", "kind": "size", "part": "hood", "axis": "Y", "min_mm": 67, "max_mm": 72},
+              {"id": "high", "kind": "size", "part": "hood", "axis": "Z", "min_mm": 34, "max_mm": 38}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The hood, smooth and hollow, in one step.",
+      "calls": [
+        {
+          "tool": "add_body_over",
+          "input": {
+            "part": "hood",
+            "id": "shell",
+            "intent": "Our own hood after the model that was brought in",
+            "over": "model",
+            "flat_at_mm": 4,
+            "wall_mm": 2,
+            "open": ["under"]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The hood is there. It is 160 mm long, hollow with a wall of 2 mm, and open underneath, where it ends flat at Z = 4 mm. The antenna and the mirrors are left out, since they are thinner than what the hood follows. It is a body of its own, so the imported model can go."
+    },
+    {
+      "text": "The wall gets thicker on its inside, so the outside stays.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The hood's wall is 3 mm thick, the outside stays as it is",
+            "steps": ["Set the thickness of the hood's shell to 3 mm"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {"id": "long", "kind": "size", "part": "hood", "axis": "X", "min_mm": 159, "max_mm": 161},
+              {"id": "wide", "kind": "size", "part": "hood", "axis": "Y", "min_mm": 67, "max_mm": 72},
+              {"id": "high", "kind": "size", "part": "hood", "axis": "Z", "min_mm": 34, "max_mm": 38}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The shell's thickness.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "hood", "id": "shell_hollow", "set": {"thickness_mm": 3}}
+        }
+      ]
+    },
+    {"text": "The wall is 3 mm thick now. The outside is the same as before."}
+  ]
+}

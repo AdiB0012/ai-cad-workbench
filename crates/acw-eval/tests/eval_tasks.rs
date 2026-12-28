@@ -252,6 +252,32 @@ fn an_answer_that_calls_a_part_free_that_was_not_compared_fails() {
     h.shutdown();
 }
 
+/// ACW-240 (F-704): a hood of one's own over the model the user brought in. A
+/// solid one fails on its cuts alone, and one that follows the model down to
+/// the ground on its height too.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_hood_that_is_not_hollow_or_too_high_fails() {
+    const TASK: &str = "hood-over-a-model";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let cuts = ["section X at 30 mm", "section X at 80 mm"];
+    let solid = planted.run(&mut h, TASK, |a| {
+        let hood = input(a, "add_body_over", None).as_object_mut().unwrap();
+        hood.remove("wall_mm");
+        hood.remove("open");
+    });
+    assert_eq!(failed(&solid), cuts);
+    let high = planted.run(&mut h, TASK, |a| {
+        input(a, "add_body_over", None)["flat_at_mm"] = json!(0);
+        input(a, "submit_plan", None)["assertions"][2]["max_mm"] = json!(42);
+    });
+    let missed = failed(&high);
+    assert!(missed.contains(&"box 160 x 70 x 36 mm"), "{missed:?}");
+    h.shutdown();
+}
+
 /// ACW-155 (F-502): the user says what a part has to stand and names no
 /// filament. A model that asks nothing builds the plate for the project's
 /// PLA, which goes soft beside the motor, and the strip too stiff to bend.
@@ -546,7 +572,7 @@ struct Planted {
 impl Planted {
     fn new() -> Self {
         let dir = TempDir::new().unwrap();
-        for folder in ["tasks", "reference", "setup", "library"] {
+        for folder in ["tasks", "reference", "setup", "files", "library"] {
             let to = dir.path().join(folder);
             std::fs::create_dir(&to).unwrap();
             for entry in std::fs::read_dir(root().join(folder)).unwrap() {

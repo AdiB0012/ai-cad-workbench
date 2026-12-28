@@ -1,0 +1,24 @@
+[
+  {"tool": "create_part", "input": {"part": "hood"}},
+  {
+    "tool": "keep_reference",
+    "input": {
+      "file": "e3e507af945716cd915ccf18e47c318be5f4afea3cf705b2aa84e3888f7096c2.stl",
+      "name": "hood.stl",
+      "bytes": 45084,
+      "source": "Drawn for this repository",
+      "license": "Apache-2.0",
+      "may_share": true
+    }
+  },
+  {
+    "tool": "add_import",
+    "input": {
+      "part": "hood",
+      "id": "model",
+      "intent": "The hood to build ours after",
+      "file": "e3e507af945716cd915ccf18e47c318be5f4afea3cf705b2aa84e3888f7096c2.stl",
+      "on": {"plane": "XY"}
+    }
+  }
+]
