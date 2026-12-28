@@ -29,6 +29,7 @@ use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::gears;
 use crate::interfaces;
+use crate::motion;
 use crate::naming;
 use crate::orientation;
 use crate::parameter;
@@ -45,8 +46,8 @@ use crate::versions;
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
 /// `ask_questions`, `submit_plan`, the two tools of the project plan and
 /// the two of the project's memory, the modeling tools of Appendix A, 3.3
-/// that have full definitions, `set_skeleton`, `place_part`, the two of the
-/// interfaces, and the manufacturing tools that add a feature. The measurements of `set_feature` and
+/// that have full definitions, `set_skeleton`, `place_part`,
+/// `set_moving_joint`, the two of the interfaces, and the manufacturing tools that add a feature. The measurements of `set_feature` and
 /// of every tool that adds a feature, but a sketch, come from the rebuild
 /// that checks its change (`Outcome::measure_from`).
 ///
@@ -138,6 +139,8 @@ impl Executor for CoreExecutor {
             Call::PlacePart(input) => {
                 assembly::place_part(input, ctx, model, &builtin_components()?)
             }
+            // What moves between them (F-111).
+            Call::SetMovingJoint(input) => motion::set_moving_joint(input, ctx, model),
             Call::SetClearance(input) => Ok(crate::collisions::set_clearance(input)),
             Call::CreatePart(input) => add::create_part(input, model),
             // Whole parts to start from (F-100, ACW-150).
@@ -285,6 +288,7 @@ fn set_parameter(
         ("elements", layout.elements),
         ("interfaces", layout.interfaces),
         ("places", layout.places),
+        ("joints", layout.joints),
     ] {
         if !names.is_empty() {
             measure[field] = json!(names);
@@ -393,11 +397,16 @@ pub struct LayoutUses {
     pub interfaces: Vec<String>,
     /// The places, by their offset or turn.
     pub places: Vec<String>,
+    /// The moving joints, by how far they go.
+    pub joints: Vec<String>,
 }
 
 impl LayoutUses {
     pub fn is_empty(&self) -> bool {
-        self.elements.is_empty() && self.interfaces.is_empty() && self.places.is_empty()
+        self.elements.is_empty()
+            && self.interfaces.is_empty()
+            && self.places.is_empty()
+            && self.joints.is_empty()
     }
 }
 
@@ -423,10 +432,12 @@ pub fn layout_using(model: &ProjectState, names: &BTreeSet<String>) -> LayoutUse
         .filter(|(_, interface)| uses(interface.quantities()))
         .map(|(name, _)| name.to_string())
         .collect();
+    let joints = motion::joints_that(model, |joint| uses(joint.quantities()));
     LayoutUses {
         elements,
         interfaces,
         places,
+        joints,
     }
 }
 
@@ -615,6 +626,14 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             }));
         }
     }
+    // Whether the face is there that a joint is at, only the gate knows.
+    for (name, joint) in model.joints() {
+        if let Err(err) = joint.resolve(name, model, &evaluation) {
+            warnings.push(json!({
+                "code": "JOINT_ERROR", "joint": name, "message": err.to_string()
+            }));
+        }
+    }
     if model.default_target().is_none() {
         warnings.push(json!({
             "code": "NO_TARGET",
@@ -664,6 +683,20 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         if !interfaces.is_empty() {
             measure["interfaces"] = json!(interfaces);
         }
+        let moves = |place: &str| {
+            let placement = model.placement(place);
+            placement.is_some_and(|at| only.is_none_or(|part| at.part == part))
+        };
+        let joints: BTreeMap<&str, String> = model
+            .joints()
+            .filter(|(_, joint)| {
+                only.is_none() || moves(&joint.moves) || joint.on.as_deref().is_some_and(moves)
+            })
+            .map(|(name, joint)| (name, motion::joint_line(joint)))
+            .collect();
+        if !joints.is_empty() {
+            measure["joints"] = json!(joints);
+        }
     }
     // F-901: what is to be built, also what does not exist yet. An entry
     // whose part is not among `parts` is planned.
@@ -712,17 +745,28 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
             fault: Fault::NoElement | Fault::NoInterface | Fault::NoFace,
             ..
         }
+        | E::JointReference {
+            fault: Fault::NoElement | Fault::NoInterface | Fault::NoFace | Fault::NoPlace,
+            ..
+        }
         | E::Interface { gone: Some(_), .. } => ErrorCode::RefNotFound,
         E::PlacementReference {
+            fault: Fault::SeveralFaces,
+            ..
+        }
+        | E::JointReference {
             fault: Fault::SeveralFaces,
             ..
         } => ErrorCode::RefAmbiguous,
         _ => ErrorCode::InvalidInput,
     };
     let message = err.to_string();
-    // A place takes nothing but typed values, so one that does not resolve
-    // is mended by another value (F-111).
-    let slip = matches!(err, E::Feature { slip: true, .. } | E::Placement { .. });
+    // A place or a joint takes nothing but typed values, so one that does not
+    // resolve is mended by another value (F-111).
+    let slip = matches!(
+        err,
+        E::Feature { slip: true, .. } | E::Placement { .. } | E::Joint { .. }
+    );
     let why = Why::of(&err);
     // F-214: a feature's error names the part, the feature, the field and
     // the reference, so recovery can point at them.
@@ -757,13 +801,41 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
             let field = fault.field().to_string();
             (part, String::new(), field, reference, message)
         }
+        E::Joint {
+            part,
+            field,
+            message,
+            ..
+        } => (
+            part.unwrap_or_default(),
+            String::new(),
+            field,
+            String::new(),
+            message,
+        ),
+        E::JointReference {
+            part,
+            field,
+            reference,
+            message,
+            ..
+        } => (
+            part.unwrap_or_default(),
+            String::new(),
+            field.to_string(),
+            reference,
+            message,
+        ),
         _ => {
             let mut out = ToolError::new(code, message);
             out.why = why;
             return out;
         }
     };
-    let mut out = ToolError::new(code, message).in_part(part);
+    let mut out = ToolError::new(code, message);
+    if !part.is_empty() {
+        out = out.in_part(part);
+    }
     out.slip = slip;
     out.bare = Some(bare);
     out.why = why;

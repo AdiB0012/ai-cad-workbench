@@ -21,6 +21,7 @@ use crate::core_executor::{author, from_core};
 use crate::edit::{input_quantity, to_graph};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::motion::{joints_that, nothing_turns};
 use crate::policy::Context;
 use crate::tools::place_part::{PlaceMeasure, PlacePartInput};
 use crate::tools::set_skeleton::{ElementKind, ElementMeasure, SetSkeletonInput};
@@ -42,6 +43,7 @@ pub fn set_skeleton(
         size_mm: None,
         places: Vec::new(),
         interfaces: Vec::new(),
+        joints: Vec::new(),
     };
     let mut change = ChangeSet::default();
     match element(input)? {
@@ -64,6 +66,7 @@ pub fn set_skeleton(
             measure.direction_unit = frame.direction;
             measure.places = places;
             measure.interfaces = interfaces_on(model, name);
+            measure.joints = joints_that(model, |joint| joint.is_at_element(name));
             change = change.set_element(name, element);
         }
         None => {
@@ -113,6 +116,7 @@ pub fn set_skeleton(
                 err.field = Some("name".into());
                 return Err(err);
             }
+            nothing_turns(model, name, "name", |joint| joint.is_at_element(name))?;
             change = change.remove_element(name);
         }
     }
@@ -190,6 +194,7 @@ pub fn place_part(
                 .in_part(part));
             }
             nothing_follows(model, place, "place")?;
+            nothing_turns(model, place, "place", |joint| joint.names(place))?;
             change = change.remove_placement(place);
         }
     }

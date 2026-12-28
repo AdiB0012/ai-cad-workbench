@@ -362,6 +362,22 @@ impl MovingJoint {
         }))
     }
 
+    /// The positions the joint can take, once all that needs no rebuild is
+    /// known to hold: only whether its face is there is left open.
+    pub fn resolve(
+        &self,
+        name: &str,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Result<Option<Range>, Error> {
+        self.links(name, state)?;
+        let range = self.range(name, state, values)?;
+        if self.face().is_none() {
+            self.seat(name, state, values, None)?;
+        }
+        Ok(range)
+    }
+
     /// Where the joint is; none for a fixed one. `rebuilt` is the
     /// `rebuild_part` result of the moving part, which only a face needs.
     pub fn seat(

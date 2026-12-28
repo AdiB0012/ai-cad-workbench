@@ -82,7 +82,7 @@ pub use checks::PartChecked;
 pub(crate) use checks::rules;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use orientation::PartOrientations;
-pub use places::Placed;
+pub use places::{Jointed, Placed};
 pub use plates::{Blocked, Footprint, PieceNow, PlateNow, PlateToSlice};
 pub(crate) use plates::{lying, too_tall};
 pub use slicing::ToSlice;

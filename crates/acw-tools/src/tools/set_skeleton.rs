@@ -106,6 +106,9 @@ pub struct ElementMeasure {
     /// The interfaces on it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub interfaces: Vec<String>,
+    /// The moving joints at it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<String>,
 }
 
 pub struct SetSkeleton;

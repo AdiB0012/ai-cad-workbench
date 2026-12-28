@@ -83,6 +83,7 @@ pub mod set_export_resolution;
 pub mod set_feature;
 pub mod set_interface;
 pub mod set_layout_rule;
+pub mod set_moving_joint;
 pub mod set_name;
 pub mod set_orientation;
 mod set_parameter;
@@ -232,6 +233,7 @@ catalogue! {
     SetAlias => set_alias::SetAlias,
     SetSkeleton => set_skeleton::SetSkeleton,
     PlacePart => place_part::PlacePart,
+    SetMovingJoint => set_moving_joint::SetMovingJoint,
     SetInterface => set_interface::SetInterface,
     ApplyInterface => apply_interface::ApplyInterface,
     SetClearance => set_clearance::SetClearance,

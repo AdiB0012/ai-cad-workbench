@@ -838,6 +838,11 @@
           "layout": {
             "type": "object",
             "description": "The layout the project started from (F-413): `slots` for bought components, each with where it stands and the `component` in it or the one `proposed`, and the `rules` to keep. `outline` has the slots' names alone. None in a summary of one part, and in a project without a layout."
+          },
+          "joints": {
+            "additionalProperties": true,
+            "description": "What moves between the places (F-111): each moving joint by name, in\none line.",
+            "type": "object"
           }
         }
       },
@@ -5170,7 +5175,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Remove a part file, and the part's places in the project.",
+      "summary": "Remove a part, with its places and moving joints in the project.",
       "requirements": [
         "F-209"
       ],
@@ -5215,6 +5220,13 @@
               "type": "string"
             },
             "description": "The places the part stood at, which go with it; left out when it stood at none (F-111)."
+          },
+          "joints_removed": {
+            "description": "The moving joints of these places, which go too.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         }
       },
@@ -5603,6 +5615,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "joints": {
+            "description": "The moving joints that go as far as it says; left out when none does.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         }
       },
@@ -5834,6 +5853,13 @@
               "type": "string"
             },
             "description": "The slots of the project's layout whose offset or turn uses it."
+          },
+          "joints": {
+            "description": "The moving joints that go as far as it says.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         }
       },
@@ -8315,6 +8341,13 @@
             "maxItems": 3,
             "minItems": 3,
             "type": "array"
+          },
+          "joints": {
+            "description": "The moving joints at it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         }
       },
@@ -8637,6 +8670,219 @@
           ],
           "part": "wheel",
           "place": "wheel_fl"
+        }
+      }
+    },
+    {
+      "name": "set_moving_joint",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. The name alone removes the joint.",
+      "requirements": [
+        "F-111",
+        "F-106",
+        "F-119"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "additionalProperties": false,
+            "description": "One of: a face or axis of the part that moves, a skeleton element, an\ninterface.",
+            "properties": {
+              "axis": {
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z",
+                  null
+                ],
+                "type": "string"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name"
+              },
+              "interface": {
+                "$ref": "#/$defs/id"
+              },
+              "skeleton": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "type": "object"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "kind": {
+            "description": "fixed goes along with `on`, revolute turns about an axis, slider goes\nalong one, ball swings about a point.",
+            "enum": [
+              "fixed",
+              "revolute",
+              "slider",
+              "ball",
+              null
+            ],
+            "type": "string"
+          },
+          "moves": {
+            "$ref": "#/$defs/id",
+            "description": "The place that moves, with all that hangs on it."
+          },
+          "name": {
+            "$ref": "#/$defs/id",
+            "description": "Such as steer_fl. A joint of this name is replaced."
+          },
+          "on": {
+            "$ref": "#/$defs/id",
+            "description": "The place it hangs on. Default: the project."
+          },
+          "range_deg": {
+            "description": "For revolute, such as [-30, 30]. Default: all the way round.",
+            "items": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "range_mm": {
+            "description": "For slider.",
+            "items": {
+              "$ref": "#/$defs/length_mm"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "tilt_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "For ball: how far to any side."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "carries": {
+            "description": "The places that go along, beside the one it moves.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "direction_unit": {
+            "description": "The axis there. It turns counter-clockwise seen from its tip.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "kind": {
+            "description": "What it is now; none once it is removed.",
+            "enum": [
+              "fixed",
+              "revolute",
+              "slider",
+              "ball",
+              null
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_mm": {
+            "description": "A point of the axis in the project, or the point a ball swings about,\nwhile every part stands in its place.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "range_deg": {
+            "description": "Its lowest and highest position, for a ball its tilt; none for a\nrevolute joint that turns all the way round.",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "range_mm": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "carries"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "at": {
+            "face": "king_pin.wall"
+          },
+          "intent": "The front left wheel steers about its king pin",
+          "kind": "revolute",
+          "moves": "upright_fl",
+          "name": "steer_fl",
+          "range_deg": [
+            {
+              "expr": "-steer_max"
+            },
+            {
+              "expr": "steer_max"
+            }
+          ]
+        },
+        "measure": {
+          "carries": [
+            "wheel_fl"
+          ],
+          "direction_unit": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "kind": "revolute",
+          "name": "steer_fl",
+          "point_mm": [
+            215.0,
+            62.0,
+            30.0
+          ],
+          "range_deg": [
+            -30.0,
+            30.0
+          ]
         }
       }
     },

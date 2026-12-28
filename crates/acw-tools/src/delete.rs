@@ -182,6 +182,11 @@ pub fn delete_part(
         crate::assembly::nothing_follows(model, place, "part")?;
         change = change.remove_placement(place);
     }
+    // What moves it, or hangs on it, would do so nowhere.
+    let joints_removed = crate::motion::joints_that(model, |joint| {
+        places_removed.iter().any(|place| joint.names(place))
+    });
+    change = crate::motion::without(change, model, &joints_removed);
     // F-511: nor on a build plate, where a new part with its id would find
     // itself.
     let plates = model.plates();
@@ -218,6 +223,7 @@ pub fn delete_part(
         part: part.to_string(),
         features_removed,
         places_removed,
+        joints_removed,
     });
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = vec![part.to_string()];
