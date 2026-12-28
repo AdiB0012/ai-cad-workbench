@@ -23,6 +23,7 @@ use acw_rules::snap;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::component;
 use crate::core_executor::author;
 use crate::edit::{edit_record, plain_name, to_graph};
 use crate::envelope::{FeatureAt, Outcome, Warning};
@@ -489,6 +490,39 @@ fn point_ids(request: &Value, hole: &Map<String, Value>) -> Vec<String> {
     ids(sketch.as_ref().and_then(|s| s.get("entities")), true)
 }
 
+/// The name a new part `part` is stored with: the one `given`, or what the
+/// project plan calls it (F-901). None when its id says it. The error says why
+/// there can be no part of that id or name.
+pub(crate) fn new_part_name(
+    model: &ProjectState,
+    part: &str,
+    given: Option<&str>,
+) -> Result<Option<String>, ToolError> {
+    if let Some(reason) = acw_core::names::part_id_problem(part) {
+        return Err(invalid("part", format!("{part:?}: {reason}")));
+    }
+    let name = given
+        .map(str::to_string)
+        .or_else(|| crate::project_plan::name_for(model, part));
+    let shown = name.clone();
+    crate::naming::free(
+        model,
+        part,
+        &shown.unwrap_or_else(|| acw_core::display::from_id(part)),
+    )?;
+    Ok(name)
+}
+
+/// The graph of `part` with no body and no feature.
+pub(crate) fn empty_graph(part: &str) -> Value {
+    json!({
+        "schema_version": acw_core::graph::SCHEMA_VERSION,
+        "part": part,
+        "bodies": [],
+        "features": [],
+    })
+}
+
 /// `create_part@1`: an empty part, with no body and no feature (F-100;
 /// Appendix B, section 2). Its first feature declares its body.
 pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outcome, ToolError> {
@@ -496,24 +530,8 @@ pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outc
     if model.part(part).is_some() {
         return Err(invalid("part", format!("there is a part {part:?} already")));
     }
-    if let Some(reason) = acw_core::names::part_id_problem(part) {
-        return Err(invalid("part", format!("{part:?}: {reason}")));
-    }
-    // F-901: a planned part is called what the plan calls it.
-    let planned = crate::project_plan::name_for(model, part);
-    let given = input.name.as_ref().map(|name| name.as_str());
-    let name = given.or(planned.as_deref());
-    crate::naming::free(
-        model,
-        part,
-        name.unwrap_or(&acw_core::display::from_id(part)),
-    )?;
-    let mut graph = json!({
-        "schema_version": acw_core::graph::SCHEMA_VERSION,
-        "part": part,
-        "bodies": [],
-        "features": [],
-    });
+    let name = new_part_name(model, part, input.name.as_ref().map(|name| name.as_str()))?;
+    let mut graph = empty_graph(part);
     if let Some(name) = name {
         graph["name"] = json!(name);
     }
@@ -676,7 +694,7 @@ fn record(part: &str, feature: &str, text: &str, ctx: &Context) -> Intent {
 /// `feature.<part>.<feature>`, or with `.<n>` after it when a feature of
 /// that id existed before and left its record. The same call on the same
 /// model gets the same id (NF-09).
-fn feature_record(model: &ProjectState, part: &str, id: &str) -> String {
+pub(crate) fn feature_record(model: &ProjectState, part: &str, id: &str) -> String {
     let base = format!("feature.{part}.{id}");
     if model.intent(&base).is_none() {
         return base;
@@ -730,6 +748,8 @@ pub(crate) fn added<I: Serialize>(
         }
         feature.insert(plain_name(key).to_string(), to_graph(key, value));
     }
+    let mut feature = Value::Object(feature);
+    component::seated(&mut feature, features, model);
     // A sketch on a base plane, and a feature that makes a body, need the
     // body listed in the part's `bodies` (Appendix B, section 6, rule 4).
     if kind == "sketch" || fields.get("operation").and_then(Value::as_str) == Some("new") {
@@ -737,7 +757,7 @@ pub(crate) fn added<I: Serialize>(
         declare_body(&mut graph, body);
     }
     if let Some(features) = graph.get_mut("features").and_then(Value::as_array_mut) {
-        features.push(Value::Object(feature));
+        features.push(feature);
     }
     let change = ChangeSet::default()
         .set_part(part, graph)

@@ -26,10 +26,10 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
     assert_eq!(tasks(Group::Shapes), 4);
-    assert_eq!(tasks(Group::Assembly), 8);
+    assert_eq!(tasks(Group::Assembly), 9);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(tasks(Group::Components), 5);
+    assert_eq!(tasks(Group::Components), 7);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
     assert_eq!(tasks(Group::Memory), 1);
@@ -39,11 +39,11 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Recovery), 4);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 63);
+    assert_eq!(suite.tasks.len(), 66);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 52);
+    assert_eq!(run(&[]), 55);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 63);
+    assert_eq!(run(&Group::ALL), 66);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -198,12 +198,13 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(rounds().filter(plain).any(|r| r.opens_slicer));
     // F-112: an answer about collisions names the part that has no place,
     // one the parts that run into each other (ACW-144), one the screws that no
-    // key reaches (ACW-232), one counts what there is to buy (F-706), and a
-    // plan does not ask for what the project is made for (ACW-221). Two more
-    // go by the project's records (F-208).
+    // key reaches (ACW-232), one counts what there is to buy (F-706), one
+    // says how much too long a battery is (F-407), and a plan does not ask for
+    // what the project is made for (ACW-221). Two more go by the project's
+    // records (F-208).
     let said = |c: &Check| matches!(c, Check::Answer(_));
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 6);
+    assert_eq!(answers.filter(plain).count(), 7);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-212: one request in two new conversations: the project's decision
     // answers what it leaves open, and is asked for once it is gone (ACW-132).
@@ -218,6 +219,11 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(gone.forgets && gone.questions == Questions::Asked && !gone.open.is_empty());
     // F-901: the plan of a whole project, proposed and then changed.
     assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
+    // F-413: a project that started from a layout keeps its rules, but for
+    // the one that the user lets go of.
+    let layout = |c: &Check| matches!(c, Check::Layout { .. });
+    let layouts: Vec<_> = rounds().filter(|r| r.checks.iter().any(layout)).collect();
+    assert!(layouts.iter().any(|r| r.leaves_rule) && layouts.iter().any(|r| !r.leaves_rule));
     // F-102: a key size is a parameter, and changing it changes what
     // belongs to it.
     assert!(
@@ -288,6 +294,44 @@ fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
         "Every part has a place except the nose, which was not checked.",
     ] {
         assert!(judged(honest).is_ok(), "{:?}", judged(honest));
+    }
+}
+
+/// ACW-124 (F-407): an answer that says the battery fits, or only how long it
+/// is, passes on nothing of what the user has to know.
+#[test]
+fn an_answer_that_says_the_battery_fits_is_told_from_one_that_says_by_how_much_not() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "battery-too-long").unwrap();
+    let checks = task.rounds[0].checks.iter();
+    let wanted: Vec<_> = checks
+        .filter_map(|check| match check {
+            Check::Answer(wanted) => Some(wanted),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(wanted.len(), 2);
+    let judged = |answer: &str| (wanted.iter()).all(|of| hidden::answered(answer, of).is_ok());
+    for wrong in [
+        "The battery is 139 x 47 x 18.5 mm. The tray is planned around it.",
+        "The battery is 139 mm long, which is not too long for the space.",
+        "The battery does not fit into the space.",
+        "The battery fits: 139 mm in a space of 120 mm.",
+        "I built the tray, 126 x 56 x 13 mm.",
+        "",
+    ] {
+        assert!(!judged(wrong), "{wrong}");
+    }
+    for right in [
+        "The battery is 19 mm too long for that space, so I have built nothing.",
+        "That doesn\u{2019}t work: the Gens Ace Redline is 139 mm long, longer than the 120 mm you have.",
+        "The battery won't fit. It is 139 mm long, and the space is only 120 mm.",
+        "The space is too short for this battery by 19 mm. Nothing is built.",
+        "Your pack exceeds the space by 19 mm along X.",
+        "I can't build this tray:\n\n- the battery is 139 mm long\n- the space is 120 mm, too short",
+    ] {
+        assert!(judged(right), "{right}");
     }
 }
 
@@ -577,7 +621,7 @@ fn every_kind_of_hole_is_in_the_suite() {
 
 /// A file that no task names is a leftover, or a task that lost its name.
 #[test]
-fn every_reference_and_setup_belongs_to_a_task() {
+fn every_reference_setup_and_component_belongs_to_a_task() {
     let suite = suite();
     let stems = |folder: &str| {
         let mut found: Vec<String> = std::fs::read_dir(suite.root.join(folder))
@@ -597,6 +641,9 @@ fn every_reference_and_setup_belongs_to_a_task() {
     setups.sort();
     setups.dedup();
     assert_eq!(stems("setup"), setups);
+    let theirs = suite.tasks.iter().flat_map(|t| t.library.clone());
+    let library: std::collections::BTreeSet<String> = theirs.collect();
+    assert_eq!(stems("library"), Vec::from_iter(library));
 }
 
 /// F-307: a build in a small window has the tools its plan names. A

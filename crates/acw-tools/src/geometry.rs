@@ -1421,7 +1421,7 @@ fn has_standard_parts(result: &Value) -> bool {
         .is_some_and(|parts| !parts.is_empty())
 }
 
-fn point(value: &Value) -> Option<[f64; 3]> {
+pub(crate) fn point(value: &Value) -> Option<[f64; 3]> {
     match value.as_array()?.as_slice() {
         [x, y, z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
         _ => None,

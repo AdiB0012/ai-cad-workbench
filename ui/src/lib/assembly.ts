@@ -2,7 +2,7 @@
 // left panel and the viewport say of the skeleton and of the parts' places,
 // and what a form sends to `set_skeleton` and `place_part`. The core works
 // out every position; nothing here computes geometry.
-import type { EditResult, ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
+import type { ComponentCategory, EditResult, ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
@@ -50,8 +50,9 @@ export function unplaced(parts: PartView[], places: PlaceView[]): PartView[] {
 
 /** What an element is, such as `axis Y`. */
 export function elementKind({ kind, input }: ElementView, t: Translate): string {
-  const way = (input[kind] as { plane?: string; axis?: string } | undefined)?.[kind as 'plane' | 'axis'];
-  return kind === 'point' ? t('layout.kind.point') : t(`layout.kind.${kind}`, { way: way ?? '' });
+  if (kind === 'point' || kind === 'space') return t(`layout.kind.${kind}`);
+  const way = (input[kind] as { plane?: string; axis?: string } | undefined)?.[kind];
+  return t(`layout.kind.${kind}`, { way: way ?? '' });
 }
 
 /** The parts a change moves, each with its places unless one has the part's own name: `Chassis, Wheel (wheel_fl, wheel_fr)`. */
@@ -71,6 +72,16 @@ export function freePlace(part: string, places: PlaceView[]): string {
   let n = 2;
   while (taken(`${part}_${n}`)) n += 1;
   return `${part}_${n}`;
+}
+
+/** What a component's part is called before the user names it: by what it is, and with a number where the project has one. */
+export function freeName(category: ComponentCategory, parts: PartView[], places: PlaceView[]): string {
+  const base = category.startsWith('motor') ? 'motor' : category === 'other' ? 'component' : category;
+  const taken = (name: string) => parts.some((p) => p.id === name) || places.some((p) => p.place === name);
+  if (!taken(base)) return base;
+  let n = 2;
+  while (taken(`${base}_${n}`)) n += 1;
+  return `${base}_${n}`;
 }
 
 const NUMBER = /^-?\d+(?:[.,]\d+)?$/;
@@ -98,12 +109,16 @@ export interface ElementFields {
   offset: string;
   axis: string;
   at: string[];
+  /** The smallest corner of a space, and its largest (F-407). */
+  from: string[];
+  to: string[];
   intent: string;
 }
 
 export function elementFields(element: ElementView | null): ElementFields {
   const plane = element?.input.plane as Input | undefined;
   const axis = element?.input.axis as Input | undefined;
+  const space = element?.input.space as Input | undefined;
   return {
     name: element?.name ?? '',
     kind: element?.kind ?? 'axis',
@@ -111,6 +126,8 @@ export function elementFields(element: ElementView | null): ElementFields {
     offset: shown(plane?.offset_mm),
     axis: String(axis?.axis ?? 'Y'),
     at: three(axis?.through_mm ?? element?.input.point_mm),
+    from: three(space?.from_mm),
+    to: three(space?.to_mm),
     intent: '',
   };
 }
@@ -118,15 +135,17 @@ export function elementFields(element: ElementView | null): ElementFields {
 const intentOf = (text: string): { intent?: string } => (text.trim() === '' ? {} : { intent: text.trim() });
 
 /** The `set_skeleton` input for the form, or `null` while a field it needs is empty. */
-export function elementCall({ name, kind, plane, offset, axis, at, intent }: ElementFields): Input | null {
-  const values = kind === 'plane' ? [offset] : at;
+export function elementCall({ name, kind, plane, offset, axis, at, from, to, intent }: ElementFields): Input | null {
+  const values = kind === 'plane' ? [offset] : kind === 'space' ? [...from, ...to] : at;
   if (name.trim() === '' || values.some((v) => v.trim() === '')) return null;
   const what: Input =
     kind === 'plane'
       ? { plane: { plane, ...(quantity(offset) === 0 ? {} : { offset_mm: quantity(offset) }) } }
       : kind === 'axis'
         ? { axis: { axis, through_mm: at.map(quantity) } }
-        : { point_mm: at.map(quantity) };
+        : kind === 'space'
+          ? { space: { from_mm: from.map(quantity), to_mm: to.map(quantity) } }
+          : { point_mm: at.map(quantity) };
   return { name: name.trim(), ...what, ...intentOf(intent) };
 }
 
@@ -145,6 +164,8 @@ export const onName = (on: string): string => on.replace(INTERFACE, '');
 /** What the place form asks. `held` is `origin`, `X`, `Y`, `Z` or `face`, and `on` as `standsOn` says it. */
 export interface PlaceFields {
   part: string;
+  /** The component of the library that comes by itself, as a part named like its place (F-404). Empty for a part of the project. */
+  component: string;
   place: string;
   held: string;
   face: string;
@@ -161,6 +182,7 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
   const own = anchor?.face ?? face ?? '';
   return {
     part,
+    component: '',
     place: name,
     held: own !== '' ? 'face' : (anchor?.axis ?? 'origin'),
     face: own,
@@ -173,13 +195,13 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
 }
 
 /** The `place_part` input for the form, or `null` while a field it needs is empty. */
-export function placeCall({ part, place, held, face, on, flip, offset, turn, intent }: PlaceFields): Input | null {
-  if (part === '' || place.trim() === '' || on === '' || (held === 'face' && face === '')) return null;
+export function placeCall({ part, component, place, held, face, on, flip, offset, turn, intent }: PlaceFields): Input | null {
+  const comes = component !== '';
+  if ((part === '' && !comes) || place.trim() === '' || on === '' || (held === 'face' && face === '')) return null;
   if ([...offset, ...turn].some((v) => v.trim() === '')) return null;
   const some = (values: string[]) => values.some((v) => quantity(v) !== 0);
   return {
-    part,
-    ...(place.trim() === part ? {} : { place: place.trim() }),
+    ...(comes ? { part: place.trim(), component } : { part, ...(place.trim() === part ? {} : { place: place.trim() }) }),
     ...(held === 'origin' ? {} : { anchor: held === 'face' ? { face } : { axis: held } }),
     on: { [on.startsWith(INTERFACE) ? 'interface' : 'skeleton']: onName(on) },
     ...(flip && held !== 'origin' ? { flip } : {}),

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { expectReason, open } from './app';
+import { expectReason, makeEmpty, open } from './app';
 import plateByHand from './plate-by-hand.json' with { type: 'json' };
 
 // A part made by hand (F-107, F-902, AC-23; docs/architecture.md, "Design
@@ -31,6 +31,7 @@ async function openFolder(page: Page, folder: string) {
 async function newProject(page: Page) {
   const opened = await openFolder(page, '/projects/by-hand');
   await panel(page).getByRole('button', { name: 'New project…' }).click();
+  await makeEmpty(page);
   await expect(panel(page)).toContainText('No parts yet.');
   return opened;
 }

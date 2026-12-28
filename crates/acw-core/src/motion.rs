@@ -481,7 +481,7 @@ impl MovingJoint {
                 middle: match frame.kind {
                     FrameKind::Point => Some(frame.point),
                     FrameKind::Axis => middle_of(rebuilt, called, &frame),
-                    FrameKind::Plane => None,
+                    FrameKind::Plane | FrameKind::Space => None,
                 },
                 through: frame.point,
                 line: frame.kind == FrameKind::Axis,

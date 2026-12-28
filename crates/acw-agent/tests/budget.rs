@@ -32,8 +32,8 @@ const FREE: u64 = 6_000;
 /// first number is for what they send there, the second for every tool.
 /// Every tool of Act goes to a model whose request holds twice as much.
 const BUDGETS: [(Phase, u64, u64); 3] = [
-    (Phase::Clarify, 5_300, 6_800),
-    (Phase::Plan, 5_100, 6_620),
+    (Phase::Clarify, 5_300, 7_200),
+    (Phase::Plan, 5_100, 7_020),
     (Phase::Act, 21_900, 21_900),
 ];
 
@@ -58,9 +58,21 @@ fn without(mut tools: Vec<ToolDef>, gone: &[&str]) -> Vec<ToolDef> {
     tools
 }
 
+/// What a phase offers in a window that holds a small build: the plan there
+/// names no components, and no spaces for them (F-407).
+fn for_small_build(tools: Vec<ToolDef>) -> Vec<ToolDef> {
+    let mut tools = without(tools, &FOR_LARGE);
+    // A build has its plan already.
+    if let Some(plan) = tools.iter_mut().find(|tool| tool.name == "submit_plan") {
+        let fields = plan.input_schema["properties"].as_object_mut().unwrap();
+        assert!(fields.remove("components").is_some() && fields.remove("spaces").is_some());
+    }
+    tools
+}
+
 /// What a phase offers in a window of 8,192 tokens.
 fn for_small(tools: Vec<ToolDef>) -> Vec<ToolDef> {
-    without(without(tools, &FOR_LARGE), &[FOR_BUILDS])
+    without(for_small_build(tools), &[FOR_BUILDS])
 }
 
 fn fixed(request: &ChatRequest) -> u64 {
@@ -103,7 +115,7 @@ fn a_small_window_leaves_out_what_the_user_has_in_the_window() {
     let every = offered(Phase::Clarify);
     let here = |name: &str| every.iter().any(|tool| tool.name == name);
     assert!(FOR_LARGE.into_iter().all(here) && here(FOR_BUILDS));
-    let small = without(every.clone(), &FOR_LARGE);
+    let small = for_small_build(every.clone());
     for (tokens, expected) in [
         (Some(8_192), &for_small(every.clone())),
         (Some(10_000), &small),

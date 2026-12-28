@@ -39,6 +39,7 @@ use crate::add::uncalibrated;
 use crate::core_executor::CoreExecutor;
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
+use crate::layouts::SharedLayouts;
 use crate::policy::Context;
 use crate::registry::Executor;
 use crate::tools::Call;
@@ -52,15 +53,27 @@ pub type SharedCatalog = Arc<RwLock<Catalog>>;
 /// The [`CoreExecutor`] with the app's library behind it: `set_target` pins
 /// the user's own materials and calibrations too, not only built-in data,
 /// `suggest_material` ranks them, `apply_calibration` moves a project to the
-/// user's calibrations, and `add_component` takes a component as the user
-/// measured it.
+/// user's calibrations, and `add_component`, `place_part` and `start_layout` take
+/// a component as the user measured it. `start_layout` knows the user's own
+/// layouts too.
 pub struct LibraryExecutor {
     catalog: SharedCatalog,
+    layouts: SharedLayouts,
 }
 
 impl LibraryExecutor {
     pub fn new(catalog: SharedCatalog) -> Self {
-        Self { catalog }
+        Self {
+            catalog,
+            layouts: SharedLayouts::default(),
+        }
+    }
+
+    /// With the user's own `layouts` beside the app's.
+    #[must_use]
+    pub fn with_layouts(mut self, layouts: SharedLayouts) -> Self {
+        self.layouts = layouts;
+        self
     }
 }
 
@@ -84,6 +97,15 @@ impl Executor for LibraryExecutor {
             Call::AddComponent(input) => {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 crate::component::add(input, ctx, model, catalog.components())
+            }
+            Call::PlacePart(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::assembly::place_part(input, ctx, model, catalog.components())
+            }
+            Call::StartLayout(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                let own = self.layouts.read().unwrap_or_else(PoisonError::into_inner);
+                crate::layouts::start(input, ctx, model, catalog.components(), &own)
             }
             Call::ApplyCalibration(input) => {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);

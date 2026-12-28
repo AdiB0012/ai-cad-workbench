@@ -18,6 +18,7 @@
   import Inspector from './components/Inspector.svelte';
   import JointPicker from './components/JointPicker.svelte';
   import LastRunNotice from './components/LastRunNotice.svelte';
+  import NewProject from './components/NewProject.svelte';
   import Notice from './components/Notice.svelte';
   import OptimizePanel from './components/OptimizePanel.svelte';
   import OptimizeWaits from './components/OptimizeWaits.svelte';
@@ -27,6 +28,7 @@
   import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
+  import StartingLayout from './components/StartingLayout.svelte';
   import ReadyGallery from './components/ReadyGallery.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -55,6 +57,7 @@
   import { registerPlateActions, registerPlateRows } from './lib/plate-actions';
   import { pickedPlate, piecesKey, plateNumbered } from './lib/plates';
   import { registerOptimizeActions, registerOptimizeRows } from './lib/optimize-actions';
+  import { isLaidOut } from './lib/preview';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -79,7 +82,7 @@
   const actions = new Actions();
   const menu = new EditMenu();
   registerShellActions(actions, view);
-  registerProjectActions(actions, coreState);
+  registerProjectActions(actions, coreState, view);
   registerProgramActions(actions, coreState, view);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
@@ -310,16 +313,12 @@
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });
 
-  // A change that only touches the layout shows in Assemble mode alone,
-  // so the window goes there when one arrives (F-111, F-205).
-  const onlyPlaces = $derived(
-    coreState.pendingChange !== null &&
-      coreState.pendingChange.parts.length === 0 &&
-      coreState.pendingChange.meshes.length === 0 &&
-      coreState.pendingChange.places.length + coreState.pendingChange.skeleton.length + coreState.pendingChange.interfaces.length > 0,
-  );
+  // A change that only touches the layout shows in Assemble mode alone, and
+  // one that places several parts would lay them into each other anywhere
+  // else, so the window goes there when one arrives (F-111, F-205).
+  const showsPlaced = $derived(coreState.pendingChange !== null && isLaidOut(coreState.pendingChange));
   $effect.pre(() => {
-    if (onlyPlaces) untrack(() => (view.mode = 'assemble'));
+    if (showsPlaced) untrack(() => (view.mode = 'assemble'));
   });
 
   // Print prep shows one part, so a change that alters or takes away another
@@ -470,6 +469,8 @@
       icon="cube"
       foot={printing ? cardHeight + 16 : 0}
     >
+      <!-- One for both modes: what the user began in it stays when the mode changes. -->
+      {#if view.mode === 'design' || view.mode === 'assemble'}<StartingLayout />{/if}
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
       {#if view.mode === 'analyze'}<AnalyzePanel />{/if}
       <div class:prep={printing}>
@@ -536,6 +537,8 @@
     <JointPicker a={menu.joint.a} b={menu.joint.b} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
+  {:else if view.dialog === 'newProject'}
+    <NewProject />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

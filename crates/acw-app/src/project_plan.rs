@@ -101,7 +101,9 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
         } else {
             parts
                 .iter()
-                .filter(|part| plan.part(&part.id).is_none() && !part.is_reference())
+                .filter(|part| {
+                    plan.part(&part.id).is_none() && !part.is_reference() && !part.bought
+                })
                 .map(|part| part.id.clone())
                 .collect()
         },
@@ -197,6 +199,7 @@ mod tests {
             features: Default::default(),
             prints: Vec::new(),
             fits_off: Vec::new(),
+            bought: false,
         }
     }
 

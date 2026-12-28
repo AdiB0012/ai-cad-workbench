@@ -53,8 +53,7 @@ pub struct AddPinInput {
     pub on: FaceRef,
     pub at: PointsAt,
     pub end: PinEnd,
-    /// The pin's diameter. An alignment pin takes a dowel pin size: 2, 2.5, 3,
-    /// 4, 5, 6, 8, 10, 12, 16 or 20 mm.
+    /// The pin's, not the hole's.
     pub diameter_mm: PositiveLength,
     /// How far the pin stands out of its face.
     pub length_mm: PositiveLength,

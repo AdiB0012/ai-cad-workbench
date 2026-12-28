@@ -29,6 +29,8 @@ export function whyNotApart(core: CoreState, view: View): MessageKey | null {
 /** Registers the tool bar's buttons and the tabs of the panel on the right. */
 export function registerLayoutActions(actions: Actions, core: CoreState, view: View): void {
   const ready = () => core.project !== null && core.recovery === null;
+  /** There is something to place: a part, or a component of the library that comes by itself (F-404). */
+  const placeable = () => core.parts.length > 0 || core.components.components.some((c) => c.spec !== null);
   const noProject = (): MessageKey | null => (core.project ? null : 'bar.noProject');
   actions.register({
     id: 'layout.addElement',
@@ -37,14 +39,19 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     enabled: ready,
     why: noProject,
     pressed: () => isOpen(view, { kind: 'element', name: null }),
-    run: () => view.openLayout({ kind: 'element', name: null }),
+    run: () => {
+      // A thing that waits for something to stand on comes back to its form.
+      const now = view.layoutForm;
+      const waits = now?.kind === 'place' && now.place === null && core.skeleton.length === 0;
+      view.openLayout({ kind: 'element', name: null, ...(waits ? { then: { ...now } } : {}) });
+    },
   });
   actions.register({
     id: 'layout.addPlace',
     label: () => 'layout.addPlace',
     title: () => 'layout.addPlaceTitle',
-    enabled: () => ready() && core.parts.length > 0,
-    why: () => noProject() ?? (core.parts.length > 0 ? null : 'prep.whyNoPart'),
+    enabled: () => ready() && placeable(),
+    why: () => noProject() ?? (placeable() ? null : 'prep.whyNoPart'),
     run: () => view.openLayout({ kind: 'place', place: null, part: null, face: null }),
   });
   actions.register({
@@ -69,6 +76,13 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
       view.mode = 'assemble';
       view.show('collisions');
     },
+  });
+  actions.register({
+    id: 'layout.rules',
+    label: () => 'layouts.showRules',
+    enabled: () => core.layout !== null,
+    why: () => noProject() ?? 'layouts.none',
+    run: () => view.show('rules'),
   });
   actions.register({
     id: 'clash.done',

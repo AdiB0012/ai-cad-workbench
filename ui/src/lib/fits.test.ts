@@ -46,7 +46,7 @@ const CORNERS = [
 ];
 
 function part(id: string, features: FeatureView[], made_for: MadeFor | null = PETG): PartView {
-  return { id, name: readable(id), made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
+  return { id, name: readable(id), bought: false, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
 }
 
 const LID = part('lid', [

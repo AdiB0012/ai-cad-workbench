@@ -253,6 +253,7 @@ mod tests {
             ] }],
             "prices": { "currency": "EUR" },
             "variants": two(),
+            "layout": { "id": "rc_car", "name": "RC car" },
         }))
         .unwrap();
         let mut state = ProjectState::new();
@@ -279,6 +280,7 @@ mod tests {
             prices,
             plates,
             variants,
+            layout,
         } = state.design();
         assert_eq!(parameters.len(), 1);
         assert_eq!(parts.len(), 1);
@@ -290,6 +292,7 @@ mod tests {
         assert_eq!(scale, Some(0.5));
         assert!(export_resolution.is_some());
         assert!(plates.is_some());
+        assert_eq!(layout.map(|layout| layout.id), Some("rc_car".into()));
         assert!(prints.is_empty());
         assert_eq!(
             (plan, decisions, prices, variants),

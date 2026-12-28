@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Frame, MadeFor, PartSlicing, Pose, PreviewView, SlicedPart, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
-import { alsoAffected, previewRows } from './preview';
+import { alsoAffected, boughtPlaced, isLaidOut, previewRows } from './preview';
 
 /** Names the message and its values, so a test sees what the list asked for. */
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], blueprints: null, plates: [], checks: [], slicing: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], rules: [], blueprints: null, plates: [], checks: [], slicing: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -434,5 +434,43 @@ describe('what a change does to other parts (F-118, F-119)', () => {
       { label: 'preview.interface(deck_mount): turn_deg', before: null, after: 'preview.deg(90.00)', note: 'preview.new' },
       { label: 'preview.interface(tail)', before: null, after: null, note: 'preview.removed' },
     ]);
+  });
+});
+
+it('a rule of the layout that goes shows why, and one that comes back says so (F-413)', () => {
+  const rules = [
+    { rule: 'battery', text: 'The battery lies on the centre line.', why: 'Two packs' },
+    { rule: 'width', text: 'The wheels stay within the width.', why: null },
+  ];
+  expect(previewRows({ ...EMPTY, rules }, t)).toEqual([
+    { label: 'preview.rule(The battery lies on the centre line.)', before: null, after: null, note: 'preview.ruleLeft(Two packs)', warning: true },
+    { label: 'preview.rule(The wheels stay within the width.)', before: null, after: null, note: 'preview.ruleKept' },
+  ]);
+});
+
+describe('where a change is looked at (F-111, F-205)', () => {
+  const pose: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 0, 0] };
+  const place = (part: string, change: 'added' | 'changed') => ({ place: part, part, change, fields: [], moves: true, before: change === 'added' ? null : pose, after: pose });
+  const part = { part: 'floor', name: 'Floor', change: 'added' as const, fields: [], features: [], before: null, after: null };
+
+  it('knows the bought parts that come to a place of their own (F-404)', () => {
+    const made = (kind: string, id = kind) => ({ id, name: id, kind, change: 'added' as const, moved: false, fields: [] });
+    const motor = { ...part, part: 'motor', features: [made('component')] };
+    const mount = { ...part, features: [made('sketch'), made('extrude'), made('component')] };
+    const change = { ...EMPTY, parts: [motor, mount, { ...motor, part: 'spare' }], places: [place('motor', 'added'), place('floor', 'added')] };
+    expect(boughtPlaced(change)).toEqual(['motor']);
+    expect(boughtPlaced({ ...change, places: [place('motor', 'changed')] })).toEqual([]);
+  });
+
+  it('is where the parts stand when it touches the layout alone, or places several', () => {
+    expect(isLaidOut(EMPTY)).toBe(false);
+    expect(isLaidOut({ ...EMPTY, places: [place('floor', 'changed')] })).toBe(true);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'added'), place('motor', 'added')] })).toBe(true);
+  });
+
+  it('is the part as modeled when one part is new or altered, whatever moves with it', () => {
+    expect(isLaidOut({ ...EMPTY, parts: [part] })).toBe(false);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'added')] })).toBe(false);
+    expect(isLaidOut({ ...EMPTY, parts: [part], places: [place('floor', 'changed'), place('motor', 'changed')] })).toBe(false);
   });
 });

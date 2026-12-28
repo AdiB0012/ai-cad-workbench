@@ -87,7 +87,7 @@
     const result = await core.edit(tool, $state.snapshot(what), name);
     sending = false;
     if (result?.ok) {
-      if (view.layoutForm === form) close();
+      if (view.layoutForm === form) view.layoutForm = (form?.kind === 'element' && form.then) || null;
     } else {
       failed = result === null;
       if (result) answer = { call: JSON.stringify(what), sent: true, result };
@@ -188,6 +188,11 @@
     border-radius: 6px;
     background: var(--card);
     color: var(--text);
+  }
+  /* A long name in a list ends in dots, and does not widen the panel. */
+  .form :global(select) {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .form :global(input[type='checkbox']) {
     justify-self: start;

@@ -245,6 +245,7 @@ impl Placement {
                     kind: FrameKind::Plane,
                     point: [0.0; 3],
                     direction: Some(along(BaseAxis::Z)),
+                    size: None,
                 };
                 (interface.pose, level)
             }
@@ -290,6 +291,7 @@ impl Placement {
                     kind: FrameKind::Point,
                     point: [0.0; 3],
                     direction: None,
+                    size: None,
                 });
             }
             Some(Anchor::Axis(AxisAnchor { axis })) => {
@@ -297,6 +299,7 @@ impl Placement {
                     kind: FrameKind::Axis,
                     point: [0.0; 3],
                     direction: Some(along(*axis)),
+                    size: None,
                 });
             }
             Some(Anchor::Face(FaceAnchor { face })) => face,
@@ -341,6 +344,36 @@ pub(crate) fn named_face<'a>(state: &'a ProjectState, part: &str, face: &'a str)
         .part(part)
         .and_then(|graph| graph.get("aliases")?.get(face)?.as_str())
         .unwrap_or(face)
+}
+
+/// Where the part at the place `id` stands, without its rebuild, and what it
+/// stands on. A face of its own that holds it comes from the rebuild, which
+/// needs `what`, such as `interface "mount"`, first: the message says so.
+pub(crate) fn unbuilt(
+    state: &ProjectState,
+    values: &Evaluation,
+    id: &str,
+    what: &str,
+) -> Result<(Mount, Pose), String> {
+    let held = state
+        .placement(id)
+        .ok_or_else(|| format!("there is no place {id:?}"))?;
+    if let Some(face) = held.face() {
+        return Err(format!(
+            "{} is held at {id:?} by its own face {face:?}, whose place comes after the holes; \
+             hold it by its origin or one of its axes, so that the app knows where {what} lies \
+             in it",
+            held.part
+        ));
+    }
+    let mount = held
+        .mount(id, state, values)
+        .map_err(|err| err.to_string())?;
+    let anchor = held
+        .anchored(id, state, None)
+        .map_err(|err| err.to_string())?;
+    let pose = mount.on_its_base(&anchor);
+    Ok((mount, pose))
 }
 
 /// What a face name comes to in a rebuild.
@@ -520,6 +553,17 @@ impl Pose {
         (lo, hi)
     }
 
+    /// This place without the noise of the arithmetic, so that two things that
+    /// move together stand to each other with the same numbers as before
+    /// (AD-14, NF-09).
+    pub(crate) fn tidy(&self) -> Self {
+        let to = |digits: f64| move |c: f64| (c * digits).round() / digits + 0.0;
+        Self {
+            rotation: self.rotation.map(|row| row.map(to(1e12))),
+            move_mm: self.move_mm.map(to(1e9)),
+        }
+    }
+
     /// Whether the part stands elsewhere, or otherwise turned, in `other`.
     pub fn differs(&self, other: &Self) -> bool {
         !(near(self.move_mm, other.move_mm, SAME)
@@ -560,6 +604,45 @@ impl Mount {
             rotation: rotation.map(|row| row.map(|c| c + 0.0)),
             move_mm: std::array::from_fn(|i| self.on.point[i] + self.offset_mm[i] - held[i] + 0.0),
         }
+    }
+
+    /// Whether a part held here stands as it does at `other`, on the same
+    /// element and by the same anchor, but for what that element leaves free:
+    /// on an axis, how far along and how far round. In a space it may stand
+    /// higher, never lower, and the other way round, with its front where its
+    /// back was. If it does, the answer is how far along the axis it stands
+    /// from there, in mm.
+    pub fn stands_as(&self, other: &Self) -> Option<f64> {
+        let turned = |mount: &Self| {
+            let turns = mount.turn_deg.iter().enumerate();
+            turns.fold(Pose::AS_MODELED.rotation, |all, (axis, degrees)| {
+                product(&about(axis, *degrees), &all)
+            })
+        };
+        let (here, there) = (turned(self), turned(other));
+        let mut moved: [f64; 3] = std::array::from_fn(|i| self.offset_mm[i] - other.offset_mm[i]);
+        let mut past = 0.0;
+        let alike = match (self.on.kind, self.on.direction) {
+            (FrameKind::Axis, Some(way)) => {
+                past = dot(moved, way);
+                moved = std::array::from_fn(|i| moved[i] - past * way[i]);
+                near(times(&here, way), times(&there, way), ALIGNED)
+            }
+            (FrameKind::Space, _) => {
+                moved[2] = moved[2].min(0.0);
+                // From the one to the other: about Z alone, by nothing or by
+                // half a turn.
+                let back = std::array::from_fn(|i| std::array::from_fn(|j| there[j][i]));
+                let between = product(&here, &back);
+                let [x, z] = [along(BaseAxis::X), along(BaseAxis::Z)];
+                let front = times(&between, x);
+                near(times(&between, z), z, ALIGNED)
+                    && (near(front, x, ALIGNED) || near(front, x.map(|c| -c), ALIGNED))
+            }
+            _ => (0..3).all(|row| near(here[row], there[row], ALIGNED)),
+        };
+        let alike = alike && self.flip == other.flip && near(moved, [0.0; 3], ALIGNED);
+        alike.then_some(past.abs())
     }
 }
 
@@ -827,6 +910,7 @@ mod tests {
             kind: FrameKind::Plane,
             point: [40.0, 0.0, 0.0],
             direction: Some([1.0, 0.0, 0.0]),
+            size: None,
         });
         close(pose.apply([40.0, 1.0, 2.0]), [100.0, -1.0, 2.0]);
         close(pose.apply([0.0, 0.0, 0.0]), [140.0, 0.0, 0.0]);

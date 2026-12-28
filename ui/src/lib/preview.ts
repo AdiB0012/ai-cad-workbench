@@ -4,7 +4,7 @@
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
 import { movedParts } from './assembly';
-import type { ElementChange, FieldChange, InputValue, InterfaceChange, Measured, PartSlicing, PlaceChange, PreviewView, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
+import type { ElementChange, FieldChange, InputValue, InterfaceChange, Measured, PartSlicing, PlaceChange, PreviewView, RuleChange, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
 import { featureName, fullName, partName, placeName } from './names.svelte';
@@ -211,6 +211,22 @@ export interface AlsoAffected {
 }
 
 /**
+ * Whether the change has to be looked at where the parts stand: it touches
+ * the layout alone, so no part looks different, or it puts parts at several
+ * new places, and as modeled they would lie one inside the other.
+ */
+export function isLaidOut({ parts, meshes, places, skeleton, interfaces }: PreviewView): boolean {
+  const alone = parts.length === 0 && meshes.length === 0 && places.length + skeleton.length + interfaces.length > 0;
+  return alone || places.filter((p) => p.change === 'added').length > 1;
+}
+
+/** The bought components the change puts in a place in the project, each a part of its own (F-404). */
+export function boughtPlaced({ parts, places }: PreviewView): string[] {
+  const bought = (part: string) => parts.some((p) => p.part === part && p.features.length === 1 && p.features[0]?.kind === 'component');
+  return places.filter((p) => p.change === 'added' && bought(p.part)).map((p) => p.part);
+}
+
+/**
  * The parts the change alters without writing to them: each one that
  * rebuilds, and each one that moves with what it stands on.
  */
@@ -232,9 +248,16 @@ function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
   return p.fields.length === 0 ? [row] : p.fields.map((field) => fieldRow(label, field, t));
 }
 
+/** A rule of the project's layout that the change lets go of, with the reason, or takes up again (F-413). */
+function ruleRow({ text, why }: RuleChange, t: Translate): PreviewRow {
+  const label = t('preview.rule', { rule: text });
+  return { label, before: null, after: null, note: why === null ? t('preview.ruleKept') : t('preview.ruleLeft', { why }), ...(why === null ? {} : { warning: true }) };
+}
+
 /**
- * The rows of the preview: the named parameters first, then what the
- * project and its parts are made for, then the elements of the skeleton, the
+ * The rows of the preview: the named parameters first, then the rules of
+ * the layout that go or come back, then what the project and its parts are
+ * made for, then the elements of the skeleton, the
  * interfaces between parts and the places that change or move, then each
  * part with its size along each axis, its volume, its estimated mass and
  * what it takes to print where they change, its own fields and its features.
@@ -262,6 +285,7 @@ export function previewRows(preview: PreviewView, t: Translate, slicing: readonl
     const note = p.before === null ? t('preview.new') : p.after === null ? t('preview.removed') : null;
     rows.push({ label: p.name, before, after, note });
   }
+  rows.push(...preview.rules.map((change) => ruleRow(change, t)));
   rows.push(...preview.targets.map((change) => targetRow(change, t)));
   rows.push(...preview.skeleton.flatMap((change) => elementRows(change, t)));
   rows.push(...preview.interfaces.flatMap((change) => interfaceRows(change, t)));

@@ -12,7 +12,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { interfaceWord } from '../lib/interfaces';
-  import { featureName, partName, readable } from '../lib/names.svelte';
+  import { featureName, partName, placeName, readable } from '../lib/names.svelte';
   import { fieldName, optionName, pickHint, toolName } from '../lib/menu/actions';
   import type { DesignTool } from '../lib/menu/design-bar';
   import type { EditMenu, Question } from '../lib/menu/edit-menu.svelte';
@@ -83,13 +83,14 @@
   const beside = $derived(form.field === null);
   const name = $derived(toolName(form.tool.name));
   const part = $derived(core.parts.find((p) => p.id === form.target.part));
-  const values = $derived<Values>({ ...startValues(form, part, name), ...stillOffered(form, part, typed) });
+  /** The points of the components a hole can be made for: in the part, or by themselves in the project. */
+  const points = $derived(componentPoints(part, core.components.components, core));
+  const values = $derived<Values>({ ...startValues(form, part, name), ...stillOffered(form, part, typed, points) });
   const fields = $derived(shownFields(form, values));
   const moved = $derived(movedFrom(form, values, part));
   const input = $derived(inputOf(form, values, core.parameters.map((p) => p.name)));
-  /** The library's components that can be read (F-400), and the points of the ones the part holds already. */
+  /** The library's components that can be read (F-400). */
   const library = $derived(core.components.components.flatMap(({ id, spec, unmeasured }) => (spec ? [{ id, spec, unmeasured }] : [])));
-  const points = $derived(componentPoints(part, core.components.components));
   const own = $derived((form.tool.input.properties ?? {}) as Record<string, unknown>);
   /** The form is gone, such as after a change of mode: a late answer closes nothing else. */
   let gone = false;
@@ -160,8 +161,7 @@
   /** What the line under a field of positions says while it holds a component's points: which screws go there. */
   function pointsHint(word: string): string {
     const at = points.find((p) => p.word === word);
-    const id = part?.features.find((f) => f.id === at?.feature)?.inputs.component;
-    const holes = at?.item === 'mount.holes' ? library.find((c) => c.id === id)?.spec.mount?.holes : undefined;
+    const holes = at?.item === 'mount.holes' ? library.find((c) => c.id === at.component)?.spec.mount?.holes : undefined;
     return holes ? holesText(holes) : t('form.atComponentHint');
   }
 
@@ -341,7 +341,7 @@
       <span class="name">{fieldName(field)}</span>
       <div class="pairs">
         {#if kind.kind === 'position' && kind.component && points.length > 0}
-          <!-- A component in the part knows where its holes are (F-404). -->
+          <!-- A component knows where its holes are, in the part or over it (F-404). -->
           <select
             aria-label={t('form.whereAt')}
             aria-describedby={`tool-${field}-hint`}
@@ -349,8 +349,9 @@
             onchange={(event) => set(field, event.currentTarget.value === '' ? ['', ''] : event.currentTarget.value)}
           >
             <option value="">{t('form.atTyped')}</option>
-            {#each points as { word, feature, item } (word)}
-              <option value={word}>{t(item === 'shaft' ? 'form.atShaft' : 'form.atHoles', { feature: featureName(form.target.part, feature) })}</option>
+            {#each points as { word, feature, alone, item } (word)}
+              {@const what = alone === null ? featureName(form.target.part, feature) : placeName(feature, alone)}
+              <option value={word}>{t(item === 'shaft' ? 'form.atShaft' : 'form.atHoles', { feature: what })}</option>
             {/each}
           </select>
         {/if}

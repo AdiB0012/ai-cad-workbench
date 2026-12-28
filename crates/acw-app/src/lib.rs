@@ -33,6 +33,7 @@ pub mod geometry;
 pub mod history;
 pub mod imports;
 pub mod keys;
+pub mod layouts;
 pub mod lifecycle;
 pub mod materials;
 pub mod memory;
@@ -42,6 +43,7 @@ pub mod navigation;
 pub mod optimize;
 pub mod orientation;
 pub mod outside;
+pub mod own_layouts;
 pub mod pictures;
 pub mod plate;
 pub mod pool;
@@ -185,6 +187,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::project_snapshot,
             commands::project_pick_folder,
             commands::project_create,
+            commands::layouts_offered,
+            commands::layout_add,
+            commands::layout_remove,
             commands::project_open,
             commands::project_recover,
             commands::project_close,
@@ -199,6 +204,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::history_read,
             commands::edit_call,
             commands::edit_preview,
+            commands::plan_try,
             commands::test_piece,
             commands::edit_calls,
             commands::edit_calls_preview,

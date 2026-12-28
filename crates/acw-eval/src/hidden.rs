@@ -20,7 +20,7 @@ use acw_core::fits::Fits;
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::skeleton::Frame;
 use acw_core::units::Dimension;
-use acw_core::{ChangeSet, ProjectState, Transactions, display, rebuild};
+use acw_core::{ChangeSet, ProjectState, Transactions, carried, display, rebuild};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
 use acw_tools::target::made_for;
@@ -58,6 +58,10 @@ const SAME_WAY: f64 = 4e-7;
 /// How far a feature's length may be from the one a check names: rounding
 /// in an expression.
 const LENGTH_SLACK_MM: f64 = 1e-6;
+
+/// How far a parameter may be from the value that a task writes to a
+/// hundredth of a millimetre.
+const ROUNDED_MM: f64 = 0.005;
 
 /// How thick a slice of the part stands for a flat cut through it: thin
 /// enough that a sloped or round side is as good as straight across it.
@@ -116,12 +120,15 @@ pub fn name(check: &Check) -> String {
         }
         Check::Together { mm, .. } => format!("together {} x {} x {} mm", mm[0], mm[1], mm[2]),
         Check::Held { parts, .. } => format!("held {} by {}", parts[0], parts[1]),
+        Check::Mounted { component, .. } => format!("mounted {component}"),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
         Check::Answer(wanted) => match wanted.says.first() {
             Some(says) => format!("answer {}: {says}", wanted.about[0]),
             None => format!("answer {}: not {}", wanted.about[0], wanted.never[0]),
         },
         Check::Decisions { says } => format!("decisions {}", says.len()),
+        Check::Layout { leaves, .. } if leaves.is_empty() => "layout".into(),
+        Check::Layout { leaves, .. } => format!("layout but for {}", leaves.join(", ")),
         Check::Parameter {
             value_mm, to_mm, ..
         } => format!("parameter {value_mm} to {to_mm} mm"),
@@ -423,6 +430,45 @@ fn remembered(decisions: &[Decision], says: &[Wordings]) -> Result<String, Strin
     Ok(format!("the project remembers {kept:?}"))
 }
 
+/// Whether the project follows the layout it started from (F-413): each rule
+/// holds or is one of `leaves` that the user let go of, and the parameters
+/// have the values of `values_mm`.
+fn follows_layout(
+    state: &ProjectState,
+    values_mm: &BTreeMap<String, f64>,
+    leaves: &[String],
+) -> Result<String, String> {
+    let layout = state.layout();
+    if layout.is_empty() {
+        return Err("the project has no layout".into());
+    }
+    if let Some((rule, miss)) = layout.misses(state).first() {
+        return Err(format!("the rule {:?} is broken: {miss}", rule.id));
+    }
+    let left: Vec<&str> = layout
+        .rules
+        .iter()
+        .filter(|rule| rule.left.is_some())
+        .map(|rule| rule.id.as_str())
+        .collect();
+    if let Some(rule) = left.iter().find(|id| !leaves.iter().any(|one| one == **id)) {
+        return Err(format!("the project let go of the rule {rule:?}"));
+    }
+    let values = state.params().evaluate();
+    for (name, wanted) in values_mm {
+        let is = values
+            .resolve(name, Dimension::LENGTH)
+            .map_err(|err| format!("{name}: {err}"))?;
+        if (is - wanted).abs() > ROUNDED_MM {
+            return Err(format!("{name} is {is:.3} mm in place of {wanted} mm"));
+        }
+    }
+    Ok(match left.as_slice() {
+        [] => format!("all {} rules hold", layout.rules.len()),
+        left => format!("every rule holds but {}", left.join(", ")),
+    })
+}
+
 /// Whether `question` leaves open what one of `open` says.
 pub fn leaves_open(open: &Phrases, question: &str) -> bool {
     said(open, &words(question)).is_some()
@@ -548,7 +594,7 @@ impl<'a> Measurer<'a> {
             };
         }
         if let Check::Parts { count } = check {
-            let parts = self.parts();
+            let parts = self.made();
             return if parts.len() == *count {
                 Finding::pass(
                     title,
@@ -596,7 +642,17 @@ impl<'a> Measurer<'a> {
                     Err(format!("the placed parts fill {shown}"))
                 }
             })),
-            Check::Held { parts, pull_mm } => Some(self.held(parts, *pull_mm)),
+            Check::Held {
+                parts,
+                pull_mm,
+                air_mm,
+            } => Some(self.held(parts, *pull_mm, *air_mm)),
+            Check::Mounted {
+                component,
+                up,
+                axis,
+                at_mm,
+            } => Some(self.mounted(component, *up, axis.zip(*at_mm))),
             _ => None,
         };
         if let Some(shown) = of_places {
@@ -623,6 +679,12 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
+        if let Check::Layout { values_mm, leaves } = check {
+            return match follows_layout(&self.state, values_mm, leaves) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         if let Check::Decisions { says } = check {
             return match remembered(self.state.decisions(), says) {
                 Ok(detail) => Finding::pass(title, detail),
@@ -637,9 +699,11 @@ impl<'a> Measurer<'a> {
             | Check::InLine { .. }
             | Check::Together { .. }
             | Check::Held { .. }
+            | Check::Mounted { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer(_)
             | Check::Decisions { .. }
+            | Check::Layout { .. }
             | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
@@ -723,16 +787,24 @@ impl<'a> Measurer<'a> {
         self.state.part_ids().map(str::to_string).collect()
     }
 
-    /// The parts a check is about: the only part, a named one, or every
-    /// one for `*`.
+    /// The parts to make: a bought component that stands in the project by
+    /// itself is none (F-404).
+    fn made(&self) -> Vec<String> {
+        let made = |part: &&str| carried::carried(&self.state, part).is_none();
+        let ids = self.state.part_ids().filter(made);
+        ids.map(str::to_string).collect()
+    }
+
+    /// The parts a check is about: the only one to make, a named one, or
+    /// every one for `*`.
     fn resolve(&self, which: &PartName) -> Result<Vec<String>, String> {
-        let parts = self.parts();
+        let (parts, made) = (self.parts(), self.made());
         match which.as_deref() {
-            None if parts.len() == 1 => Ok(parts),
+            None if made.len() == 1 => Ok(made),
             None => Err(format!(
-                "the check is about the only part, and the project has {}: {}",
-                parts.len(),
-                parts.join(", ")
+                "the check is about the only part to make, and the project has {}: {}",
+                made.len(),
+                made.join(", ")
             )),
             Some("*") if !parts.is_empty() => Ok(parts),
             Some("*") => Err("the project has no part".into()),
@@ -753,9 +825,11 @@ impl<'a> Measurer<'a> {
             | Check::InLine { .. }
             | Check::Together { .. }
             | Check::Held { .. }
+            | Check::Mounted { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer(_)
             | Check::Decisions { .. }
+            | Check::Layout { .. }
             | Check::Parameter { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {
@@ -930,13 +1004,17 @@ impl<'a> Measurer<'a> {
 
     /// One assertion, measured by Verify as a plan's would be (AD-18).
     fn verify(&mut self, assertion: Value) -> Measured {
-        let plan: SubmitPlanInput = serde_json::from_value(json!({
-            "steps": ["the hidden check"],
-            "assertions": [assertion],
-        }))
-        .map_err(|e| format!("the check does not make an assertion: {e}"))?;
+        self.verdict(json!({ "assertions": [assertion] }), None)
+    }
+
+    /// What Verify says to the check `id` of `plan`, or to its first one.
+    fn verdict(&mut self, mut plan: Value, id: Option<&str>) -> Measured {
+        plan["steps"] = json!(["the hidden check"]);
+        let plan: SubmitPlanInput = serde_json::from_value(plan)
+            .map_err(|e| format!("the check does not make a plan: {e}"))?;
         let verdict = self.path.verify(&plan, Depth::Full, None);
-        let Some(found) = verdict.checks.first() else {
+        let asked = |check: &&acw_tools::verify::Check| id.is_none_or(|id| check.id == id);
+        let Some(found) = verdict.checks.iter().find(asked) else {
             return Err("Verify measured nothing".into());
         };
         let said = found
@@ -987,7 +1065,23 @@ impl<'a> Measurer<'a> {
     /// box as it is modeled. A place that cannot be worked out is an error.
     fn stands(&mut self) -> Result<Vec<Stand>, String> {
         let mut boxes = BTreeMap::new();
-        for part in self.parts() {
+        // A bought component that stands by itself has the size of its spec.
+        for bought in carried::all(&self.state) {
+            let spec = (self.state.component(bought.component))
+                .ok_or_else(|| format!("{}: the project holds no spec of it", bought.part))
+                .and_then(|spec| acw_core::component::pinned(bought.component, spec))?;
+            let takes = spec.takes();
+            // How far all its blocks reach along X, Y and Z, below and above.
+            let along = |axis: usize, end: usize| {
+                let way = std::array::from_fn(|i| f64::from(i == axis));
+                let ends = takes.iter().map(|(_, block)| block.reach(way)[end]);
+                ends.reduce(if end == 0 { f64::min } else { f64::max })
+                    .unwrap_or_default()
+            };
+            let corners = [0, 1].map(|end| [0, 1, 2].map(|axis| along(axis, end)));
+            boxes.insert(bought.part.to_string(), corners);
+        }
+        for part in self.made() {
             // The rebuild is kept, so the part's places wait for nothing.
             self.path.shown(&[&part]);
             let corners = self
@@ -1070,6 +1164,9 @@ impl<'a> Measurer<'a> {
                 read["not_placed"], read["not_compared"]
             ));
         }
+        if count("no_room_count") > 0 {
+            return Err(format!("a space is too small: {}", read["no_room"]));
+        }
         if count("finding_count") == 0 {
             return Ok("no two parts are in each other's way".into());
         }
@@ -1079,6 +1176,9 @@ impl<'a> Measurer<'a> {
         };
         let found = read["findings"].as_array().into_iter().flatten().map(|f| {
             let how = match (f["volume_mm3"].as_f64(), f["gap_mm"].as_f64()) {
+                (Some(_), _) if f["zone"].is_string() => {
+                    format!("share the room for {}", f["zone"])
+                }
                 (Some(volume), _) => format!("share {} mm³", round(volume)),
                 (_, Some(gap)) => format!("are {} mm apart", round(gap)),
                 _ => "are in each other's way".into(),
@@ -1116,12 +1216,33 @@ impl<'a> Measurer<'a> {
     }
 
     /// Whether the first part, moved by `pull_mm` from each of its places,
-    /// runs into the second. The move is made on a copy of the saved model.
-    fn held(&mut self, parts: &[String; 2], pull_mm: [f64; 3]) -> Measured {
+    /// runs into the second, and not before it has gone `air_mm` that way.
+    fn held(&mut self, parts: &[String; 2], pull_mm: [f64; 3], air_mm: Option<f64>) -> Measured {
+        let long = pull_mm.iter().map(|mm| mm * mm).sum::<f64>().sqrt();
+        if let Some(air) = air_mm {
+            let freely = pull_mm.map(|mm| mm / long * (air - AIR_SLACK_MM).max(0.0));
+            if let Some(mm3) = self.pulled(parts, freely)? {
+                let (pull, mm3) = (triple(freely), round(mm3));
+                return Err(format!("a pull of {pull} is stopped already: {mm3} mm³"));
+            }
+        }
+        let pull = triple(pull_mm);
+        match self.pulled(parts, pull_mm)? {
+            Some(mm3) => Ok(format!("a pull of {pull} is stopped: {} mm³", round(mm3))),
+            None => Err(format!("nothing stops a pull of {pull}")),
+        }
+    }
+
+    /// How much the first part shares with the second once it is moved by
+    /// `pull_mm` from each of its places, if they meet. The move is made on a
+    /// copy of the saved model.
+    fn pulled(&mut self, parts: &[String; 2], pull_mm: [f64; 3]) -> Result<Option<f64>, String> {
         let mut change = ChangeSet::default();
         let mut places = [Vec::new(), Vec::new()];
         for (id, place) in self.state.placements() {
-            let Some(at) = parts.iter().position(|part| *part == place.part) else {
+            let bought = carried::carried(&self.state, &place.part).map(|of| of.component);
+            let is = |name: &String| *name == place.part || bought == Some(name.as_str());
+            let Some(at) = parts.iter().position(is) else {
                 continue;
             };
             places[at].push(id.to_string());
@@ -1150,13 +1271,73 @@ impl<'a> Measurer<'a> {
         let is = |side: &Value, at: usize| places[at].iter().any(|p| side["place"] == p.as_str());
         let shared = read["findings"].as_array().into_iter().flatten().find(|f| {
             let (a, b) = (&f["a"], &f["b"]);
-            f["volume_mm3"].is_number() && (is(a, 0) && is(b, 1) || is(a, 1) && is(b, 0))
+            // What enters the room a component keeps free does not stop it.
+            f["volume_mm3"].is_number()
+                && f["zone"].is_null()
+                && (is(a, 0) && is(b, 1) || is(a, 1) && is(b, 0))
         });
-        let pull = triple(pull_mm);
-        match shared.and_then(|f| f["volume_mm3"].as_f64()) {
-            Some(mm3) => Ok(format!("a pull of {pull} is stopped: {} mm³", round(mm3))),
-            None => Err(format!("nothing stops a pull of {pull}")),
+        Ok(shared.and_then(|f| f["volume_mm3"].as_f64()))
+    }
+
+    /// Whether the component with the id `wanted` stands in the project by
+    /// itself and once, with a hole of a part to make at each of its screws,
+    /// the way round and at the place on an axis that are asked for.
+    fn mounted(&mut self, wanted: &str, up: Option<[f64; 3]>, at: Option<(Axis, f64)>) -> Measured {
+        let places: Vec<String> = self
+            .state
+            .placements()
+            .filter(|(_, held)| {
+                carried::carried(&self.state, &held.part).is_some_and(|of| of.component == wanted)
+            })
+            .map(|(place, _)| place.to_string())
+            .collect();
+        let [place] = places.as_slice() else {
+            let all: Vec<&str> = carried::all(&self.state).map(|of| of.component).collect();
+            return Err(format!(
+                "it stands by itself {} times; by themselves stand [{}]",
+                places.len(),
+                all.join(", ")
+            ));
+        };
+        let spec = carried::spec_at(&self.state, place)?;
+        let pose = carried::stands(&self.state, &self.state.params().evaluate(), place)
+            .map_err(|e| e.to_string())?;
+        let origin = pose.apply([0.0; 3]);
+        let tip = pose.apply([0.0, 0.0, 1.0]);
+        let way: [f64; 3] = std::array::from_fn(|i| tip[i] - origin[i]);
+        if let Some(up) = up {
+            let along: f64 = way.iter().zip(up).map(|(a, b)| a * b).sum();
+            if along < 1.0 - SAME_WAY {
+                return Err(format!("it points along {}", triple(way)));
+            }
         }
+        let [low, high] = spec.envelope.span_mm();
+        let middle = pose.apply([0.0, 0.0, (low + high) / 2.0]);
+        if let Some((axis, mm)) = at
+            && (middle[axis as usize] - mm).abs() > PITCH_SLACK_MM
+        {
+            return Err(format!("the middle of its body is at {}", triple(middle)));
+        }
+        let mut missed = Vec::new();
+        for holder in self.made() {
+            // A plan has an assertion of its own, which nobody reads here.
+            let held = json!({
+                "assertions": [{ "id": "hidden", "kind": "fits_target", "part": holder }],
+                "components": [{ "part": place, "component": wanted, "at_mm": origin,
+                                 "held_by": holder }],
+            });
+            match self.verdict(held, Some(&format!("components.{place}"))) {
+                Ok(_) => {
+                    let middle = triple(middle);
+                    return Ok(format!("{holder} holds it, its body around {middle}"));
+                }
+                Err(why) => missed.push(format!("{holder}: {why}")),
+            }
+        }
+        Err(match missed.is_empty() {
+            true => "no part is made that could hold it".into(),
+            false => missed.join("; "),
+        })
     }
 
     /// Whether `count` holes of the first part each lie on one line with a

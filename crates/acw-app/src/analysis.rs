@@ -22,7 +22,7 @@ use acw_core::{Pose, ProjectState};
 use acw_rules::mass::together;
 pub use acw_tools::mass::Missing;
 use acw_tools::mass::Weight;
-use acw_tools::references::is_reference;
+use acw_tools::references::is_made;
 use acw_tools::shopping::{self, ShoppingList};
 use serde::Serialize;
 
@@ -95,8 +95,9 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
     let mut masses: Vec<(f64, [f64; 3])> = Vec::new();
     let mut standing: Vec<(f64, [f64; 3])> = Vec::new();
     let pieces = pieces(state, &state.params().evaluate());
-    // Nothing of a file to design around is printed (F-704).
-    for part in state.part_ids().filter(|part| !is_reference(state, part)) {
+    // Nothing of a file to design around or of a bought component is printed
+    // (F-704, F-404).
+    for part in state.part_ids().filter(|part| is_made(state, part)) {
         let measured = measured(built, part);
         let weight = measured.and_then(|measured| weighed(&mut weigher, part, measured));
         let places: Vec<Option<Pose>> = stood

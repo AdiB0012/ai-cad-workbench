@@ -258,6 +258,8 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     layout_of(layout::ASSEMBLY, &assembly)?;
     let plan = ChangeSet::default().set_plan(project.read_plan()?);
     layout_of(layout::PLAN, &plan)?;
+    let started = ChangeSet::default().set_layout(project.read_layout()?);
+    layout_of(layout::LAYOUT, &started)?;
     let mut references = ChangeSet::default();
     for (file, record) in project.read_references()? {
         references = references.set_reference(&file, record);
@@ -286,6 +288,7 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         .then(&interfaces)
         .then(&assembly)
         .then(&plan)
+        .then(&started)
         .then(&decisions)
         .then(&prices)
         .then(&plates)
@@ -389,6 +392,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         clearance_mm: state.clearance_mm(),
     })?;
     project.write_plan(state.plan().clone())?;
+    project.write_layout(state.layout().clone())?;
     project.write_decisions(state.decisions().to_vec())?;
     project.write_prices(state.prices().clone())?;
     project.write_plates(state.plates().clone())?;

@@ -655,8 +655,8 @@ fn the_tool_lists_what_collides_with_its_places_and_faces() {
     assert_eq!(
         read(&mut path, json!({})),
         json!({ "findings": [overlap], "finding_count": 1, "touching": touching,
-                "touching_count": 1, "not_compared_count": 0, "not_placed_count": 0,
-                "stuck_count": 0, "not_looked_at_count": 0 })
+                "touching_count": 1, "no_room_count": 0, "not_compared_count": 0,
+                "not_placed_count": 0, "stuck_count": 0, "not_looked_at_count": 0 })
     );
     // The clearance of the call, for the places it names.
     let near = read(

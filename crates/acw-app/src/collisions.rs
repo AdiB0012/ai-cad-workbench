@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use acw_tools::CommandPath;
 use acw_tools::geometry::{Collisions, NotCompared};
+use acw_tools::spaces::NoRoom;
 use serde::Serialize;
 
 use crate::workbench::Failure;
@@ -34,6 +35,8 @@ pub struct CollisionsView {
     pub state: CollisionsState,
     #[serde(flatten)]
     pub found: Collisions,
+    /// What does not fit the space it stands in (F-407).
+    pub no_room: Vec<NoRoom>,
 }
 
 /// The collisions of the committed model, as far as the gate knows. A part
@@ -54,7 +57,11 @@ pub fn view(path: &mut CommandPath, failed: &BTreeMap<String, Failure>) -> Colli
         (false, false) => CollisionsState::Checking,
         (false, true) => CollisionsState::Checked,
     };
-    CollisionsView { state, found }
+    CollisionsView {
+        state,
+        found,
+        no_room: path.no_room(),
+    }
 }
 
 /// Each place of the committed model, with the part that stands there.

@@ -72,7 +72,7 @@ export function mockCollisions(places: PlaceView[], boxes: Map<string, MockBox>,
         if (!files.has(mesh)) files.set(mesh, boxMesh(low, high));
         const pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as [Vec3, Vec3, Vec3], move_mm: [0, 0, 0] as Vec3 };
         const size_mm = [...size].sort((x, y) => y - x) as Vec3;
-        findings.push({ a, b, kind: 'overlap', volume_mm3: rounded(size[0] * size[1] * size[2]), size_mm, deep_mm: size_mm[2], at_mm: middle, shape: { mesh, pose } });
+        findings.push({ a, b, kind: 'overlap', volume_mm3: rounded(size[0] * size[1] * size[2]), size_mm, deep_mm: size_mm[2], at_mm: middle, shape: { mesh, pose }, remedy: null });
       } else if (gap <= TOUCH_MM) {
         touching.push({ a, b });
       } else if (gap < (clearance_mm ?? 0)) {
@@ -83,7 +83,7 @@ export function mockCollisions(places: PlaceView[], boxes: Map<string, MockBox>,
       }
     }
   });
-  const weight = (c: Collision) => (c.kind === 'overlap' ? -c.volume_mm3 : c.gap_mm);
+  const weight = (c: Collision) => (c.kind === 'close' ? c.gap_mm : -c.volume_mm3);
   return {
     ...NO_COLLISIONS,
     state: 'checked',

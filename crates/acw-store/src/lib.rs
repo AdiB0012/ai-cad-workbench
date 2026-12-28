@@ -13,6 +13,7 @@
 //! assembly.json   where each part stands and what moves, once one is placed
 //! blueprints.json the images laid on a plane at true scale, once there is one
 //! plan.json       the project plan, once the project has one
+//! layout.json     the slots and rules of the layout it started from, if any
 //! decisions.json  what the user decided for the whole project, once they did
 //! prices.json     what the things on the shopping list cost, once one has a price
 //! plates.json     which part lies where on which build plate, once some do

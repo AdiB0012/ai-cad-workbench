@@ -107,6 +107,24 @@ pub struct MountHoles {
     pub diameter_mm: Option<f64>,
 }
 
+/// What the project knows of a component that a call put in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentMade {
+    pub name: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<MountHoles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shaft_d_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boss_d_mm: Option<f64>,
+    /// The room it needs free around it, in its own directions: it stands on
+    /// its mounting face, along +Z
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keeps_free: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentMeasure {
@@ -118,6 +136,8 @@ pub struct ComponentMeasure {
     pub shaft_d_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boss_d_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keeps_free: Vec<String>,
     /// Names the feature made (Appendix B, 5.1)
     pub faces_made: Vec<String>,
 }
@@ -133,7 +153,7 @@ impl Tool for AddComponent {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: false,
-        summary: "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet.",
+        summary: "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
         requirements: &["F-404", "F-407", "F-402"],
         errors: &FEATURE_ERRORS,
     };

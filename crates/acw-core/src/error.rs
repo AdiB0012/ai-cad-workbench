@@ -112,6 +112,10 @@ pub enum Error {
     BadPlan {
         reason: String,
     },
+    /// The layout of `layout.json` is not allowed (F-413).
+    BadLayout {
+        reason: String,
+    },
     /// The project's scale is out of range (F-103).
     BadScale,
     /// What `references.lock` would hold of a file is not allowed (F-709).
@@ -323,6 +327,9 @@ impl fmt::Display for Error {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
             Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
+            Self::BadLayout { reason } => {
+                write!(f, "the project's layout cannot be kept: {reason}")
+            }
             Self::BadScale => write!(f, "a project's scale is 1:1000 to 100:1"),
             Self::BadReference { reason } => write!(f, "a reference file: {reason}"),
             Self::BadBlueprint { id, reason } => write!(f, "blueprint {id:?}: {reason}"),

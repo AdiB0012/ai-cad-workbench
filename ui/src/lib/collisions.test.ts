@@ -1,7 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { clashDetail, clashDrawing, clashKey, clashLabel, clashLine, clashSummary, NO_COLLISIONS, sideName, toggleClash, touchLine } from './collisions';
-import type { Collision, CollisionSide, CollisionsView } from './core';
+import {
+  clashDetail,
+  clashDrawing,
+  clashKey,
+  clashLabel,
+  clashLine,
+  clashSummary,
+  NO_COLLISIONS,
+  roomDetail,
+  roomLabel,
+  roomStatus,
+  sideName,
+  toggleClash,
+  touchLine,
+} from './collisions';
+import type { Collision, CollisionSide, CollisionsView, NoRoom, PartView, Remedy } from './core';
 import { setLocale } from './i18n/index.svelte';
+import { learnNames } from './names.svelte';
 import { View } from './view.svelte';
 import type { ParsedMesh } from './viewport/mesh';
 import type { Stand } from './viewport/stands';
@@ -25,9 +40,36 @@ const overlap = (a: CollisionSide, b: CollisionSide, volume_mm3 = 412.62): Colli
   deep_mm: 0.994,
   at_mm: [100, 20, 5],
   shape: { mesh: 'handle', pose: { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [100, 0, 0] } },
+  remedy: null,
 });
 const close = (a: CollisionSide, b: CollisionSide, gap_mm = 0.3): Collision => ({ a, b, kind: 'close', gap_mm, from_mm: [10, 0, 0], to_mm: [10, 0, gap_mm] });
 const view = (change: Partial<CollisionsView>): CollisionsView => ({ ...NO_COLLISIONS, state: 'checked', pair_count: 4, ...change });
+
+const MOTOR = side('motor', 'motor', 'motor');
+const keptOut = (number = 0): Collision => ({
+  a: MOTOR,
+  b: side('chassis', 'chassis', null, ['rib.end']),
+  kind: 'keep_out',
+  zone: 'cables',
+  number,
+  volume_mm3: 60,
+  size_mm: [10, 3, 2],
+  deep_mm: 2,
+  at_mm: [40, 0, 12],
+  shape: { mesh: 'handle', pose: { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [0, 0, 0] } },
+});
+const roomless = (change: Partial<NoRoom>): NoRoom => ({
+  place: 'battery',
+  part: 'battery',
+  space: 'battery_bay',
+  zone: null,
+  sticks_out: true,
+  out_mm: [[9.5, 9.5], [0, 0], [0, 0]],
+  too_long: [{ axis: 0, needs_mm: 139, has_mm: 120 }],
+  move_mm: null,
+  fits_turned: false,
+  ...change,
+});
 
 afterEach(() => setLocale('en'));
 
@@ -61,6 +103,51 @@ describe('what a finding says (F-112)', () => {
     expect(clashKey(overlap(CHASSIS, side('wheel_fl', 'wheel')))).not.toBe(clashKey(found));
     // Two bodies of one part may both be in the way.
     expect(clashKey(overlap(CHASSIS, { ...WHEEL, body: 'cap' }))).not.toBe(clashKey(found));
+  });
+});
+
+describe('a component and the room it needs (F-404, F-407)', () => {
+  const helped = (remedy: Remedy): Collision => ({ ...(overlap(CHASSIS, side('tray', 'tray', 'battery')) as Extract<Collision, { kind: 'overlap' }>), remedy });
+
+  it('says what lies in a zone it keeps free, and what the zone is for', () => {
+    expect(clashLabel(keptOut())).toBe('In the space for cables');
+    expect(clashDetail(keptOut())).toBe('Chassis (rib.end) is in the space that Motor keeps free, 2.00 mm deep');
+    expect(clashLine(keptOut())).toBe('Chassis is in the space that Motor keeps free for cables, 2.00 mm deep.');
+    // Cables may leave it at both ends, and each end is a finding of its own.
+    expect(clashKey(keptOut(1))).not.toBe(clashKey(keptOut()));
+    expect(clashSummary(view({ findings: [keptOut()] }))).toEqual({ status: 'warn', detail: '1 thing in a space to keep free.' });
+  });
+
+  it('calls one that stands by itself by its own name alone', () => {
+    learnNames([{ id: 'motor', name: 'Rear motor', bought: true, features: [] } as unknown as PartView], null);
+    expect(sideName(MOTOR)).toBe('Rear motor');
+    learnNames([], null);
+  });
+
+  it('says what would make room for one that runs into a body', () => {
+    expect(clashDetail(helped({ kind: 'too_long', needs_mm: 139, has_mm: 120 }))).toBe(
+      'Chassis (floor.side[south]) and Battery in Tray, 0.99 mm deep. Battery in Tray needs 139.00 mm there and has 120.00 mm: 19.00 mm too long.',
+    );
+    const move = helped({ kind: 'move', by_mm: [-3, 0, 1.25] });
+    expect(clashLine(move)).toBe('Chassis and Battery in Tray share 413 mm³, 0.99 mm deep. Battery in Tray is free once it moves 3.00 mm along −X, 1.25 mm along +Z.');
+  });
+
+  it('names one that is too long for its space, by how much, and whether a turn helps', () => {
+    const long = roomless({});
+    expect([roomLabel(long), roomStatus(long)]).toEqual(['19.00 mm too long', 'fail']);
+    expect(roomDetail(long)).toBe('Battery needs 139.00 mm along X, and battery_bay has 120.00 mm.');
+    expect(roomDetail(roomless({ fits_turned: true }))).toBe('Battery needs 139.00 mm along X, and battery_bay has 120.00 mm. Turned by 90° about Z it fits.');
+    expect(clashSummary(view({ no_room: [long] }))).toEqual({ status: 'fail', detail: '1 component without enough room.' });
+  });
+
+  it('says how far one that only stands wrong has to move, and which of its zones lacks room', () => {
+    const wrong = roomless({ too_long: [], move_mm: [4, 0, 0], zone: 'connector', sticks_out: false });
+    expect([roomLabel(wrong), roomStatus(wrong)]).toEqual(['Sticks out of battery_bay', 'warn']);
+    expect(roomDetail(wrong)).toBe('Battery with its space for a connector is in once it moves 4.00 mm along +X.');
+    expect(clashSummary(view({ no_room: [wrong] })).status).toBe('warn');
+    // With its plug it is too long, and it stands too low as well.
+    const low = roomless({ too_long: [{ axis: 0, needs_mm: 154, has_mm: 150 }], zone: 'connector' });
+    expect([roomLabel(low), roomStatus(low)]).toEqual(['4.00 mm too long', 'fail']);
   });
 });
 

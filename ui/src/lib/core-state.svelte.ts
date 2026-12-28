@@ -46,6 +46,9 @@ import type {
   PartMesh,
   PrivacyView,
   KeysView,
+  LayoutStart,
+  OfferedLayouts,
+  LayoutView,
   LastRunView,
   Limits,
   ComponentDraft,
@@ -67,6 +70,7 @@ import type {
   PanelView,
   PlaceView,
   PlanInput,
+  PlanTried,
   PreviewView,
   Price,
   ProjectPlan,
@@ -92,6 +96,7 @@ import type {
   TargetChangeView,
   TestPieceChoice,
   TestPieceView,
+  TextLanguage,
   TreeSection,
   VersionsView,
   VersionView,
@@ -135,7 +140,7 @@ export class CoreState {
   parameters = $state.raw<ParameterView[]>([]);
   /** The bought parts of the whole project, each kind once (F-401, F-407): the core's bought slice. */
   bought = $state.raw<Bought[]>([]);
-  /** The project's named planes, axes and points (F-117): the core's skeleton slice. */
+  /** The project's named planes, axes, points and spaces (F-117): the core's skeleton slice. */
   skeleton = $state.raw<ElementView[]>([]);
   /** What parts share where they meet (F-118): the core's interfaces slice. */
   interfaces = $state.raw<InterfaceView[]>([]);
@@ -159,6 +164,8 @@ export class CoreState {
   decisions = $state.raw<DecisionView[]>([]);
   /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103): the core's imports slice. */
   imports = $state.raw<ImportsView>({ one_to: 1, files: [], blueprints: [] });
+  /** The layout the project started from, with its slots and rules (F-413): the core's layout slice. */
+  layout = $state.raw<LayoutView | null>(null);
   history = $state.raw<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
@@ -476,6 +483,7 @@ export class CoreState {
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.interfaces !== undefined) this.interfaces = set.interfaces;
     if (set.places !== undefined) this.places = set.places;
+    if (set.layout !== undefined) this.layout = set.layout;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
     if (set.plates !== undefined) this.plates = set.plates;
@@ -588,13 +596,34 @@ export class CoreState {
   }
 
   /**
-   * Asks for a folder with the system's picker, then opens or makes the
-   * project there. While the picker is open the user is busy, not the core,
-   * so it does not count as pending.
+   * Asks for a folder with the system's picker, then opens the project
+   * there. While the picker is open the user is busy, not the core, so it
+   * does not count as pending.
    */
-  async pickAnd(command: 'project_open' | 'project_create', title: string): Promise<boolean> {
+  async pickAndOpen(title: string): Promise<boolean> {
     const folder = await this.pickFolder(title);
-    return folder === null ? false : this.run(command, { folder });
+    return folder === null ? false : this.run('project_open', { folder });
+  }
+
+  /** Asks for a folder, then makes a project there: from `layout` (F-413), or an empty one. */
+  async pickAndCreate(title: string, layout: LayoutStart | null): Promise<boolean> {
+    const folder = await this.pickFolder(title);
+    return folder === null ? false : this.run('project_create', { folder, ...(layout && { layout }) });
+  }
+
+  /** The layouts a new project can start from, in `language` (F-413), or why the core cannot say. */
+  offeredLayouts(language: TextLanguage): Promise<OfferedLayouts | Failure> {
+    return this.answered(this.core.invoke('layouts_offered', { language }));
+  }
+
+  /** Lets the user pick a layout file of theirs, which the app keeps a copy of (F-413). Its id, `null` when they cancel, or why it cannot be used. */
+  addLayout(title: string, filter: string): Promise<{ id: string } | Failure | null> {
+    return this.answered(this.core.invoke('layout_add', { title, filter }).then((id) => (id === null ? null : { id })));
+  }
+
+  /** Removes the user's layout `file`: `null`, or why it is still there. */
+  removeLayout(file: string): Promise<Failure | null> {
+    return this.answered(this.core.invoke('layout_remove', { file }));
   }
 
   /** The folder the user picks in the system's picker, or `null`. */
@@ -909,6 +938,20 @@ export class CoreState {
         return await this.core.invoke('edit_preview', { tool, input, based_on: this.project?.revision ?? 0 });
       } catch {
         return null;
+      }
+    });
+  }
+
+  /**
+   * What does not go together of the components of an edited plan (F-407),
+   * or why the core cannot try it. Nothing starts and nothing changes.
+   */
+  tryPlan(edited: PlanInput): Promise<{ tried: PlanTried | null; refused: Failure | null }> {
+    return this.send(async () => {
+      try {
+        return { tried: await this.core.invoke('plan_try', { edited }), refused: null };
+      } catch (err) {
+        return { tried: null, refused: isFailure(err) ? err : { code: 'unknown', detail: String(err) } };
       }
     });
   }

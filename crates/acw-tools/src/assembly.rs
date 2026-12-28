@@ -8,12 +8,15 @@
 //! a place without its element or its face, measures the new place, and
 //! lists the places the change moves (F-119; `crate::geometry`).
 
+use acw_core::carried;
+use acw_core::component::Spec;
 use acw_core::skeleton::FrameKind;
 use acw_core::{ChangeSet, Element, Error, Intent, Placement, ProjectState, Why};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
+use crate::component;
 use crate::core_executor::{author, from_core};
 use crate::edit::{input_quantity, to_graph};
 use crate::envelope::Outcome;
@@ -36,20 +39,27 @@ pub fn set_skeleton(
         kind: None,
         point_mm: None,
         direction_unit: None,
+        size_mm: None,
         places: Vec::new(),
         interfaces: Vec::new(),
     };
     let mut change = ChangeSet::default();
     match element(input)? {
         Some(element) => {
+            let values = model.params().evaluate();
             let frame = element
-                .resolve(name, &model.params().evaluate())
+                .resolve(name, &values)
+                .map_err(|err| at_input(err, &element))?;
+            let room = element
+                .room(name, &values)
                 .map_err(|err| at_input(err, &element))?;
             measure.kind = Some(match frame.kind {
                 FrameKind::Plane => ElementKind::Plane,
                 FrameKind::Axis => ElementKind::Axis,
                 FrameKind::Point => ElementKind::Point,
+                FrameKind::Space => ElementKind::Space,
             });
+            measure.size_mm = room.map(|[from, to]| std::array::from_fn(|i| to[i] - from[i]));
             measure.point_mm = Some(frame.point);
             measure.direction_unit = frame.direction;
             measure.places = places;
@@ -61,8 +71,8 @@ pub fn set_skeleton(
                 return Err(ToolError::invalid(
                     "name",
                     format!(
-                        "the skeleton has no {name:?} to remove; to make one, give plane, axis \
-                         or point_mm"
+                        "the skeleton has no {name:?} to remove; to make one, give plane, axis, \
+                         point_mm or space"
                     ),
                 ));
             }
@@ -117,11 +127,13 @@ pub fn set_skeleton(
     Ok(outcome)
 }
 
-/// `place_part@1`: a part comes to a place, moves there, or leaves it.
+/// `place_part@1`: a part comes to a place, moves there, or leaves it. With a
+/// `component` of `library`, the part is that component by itself (F-404).
 pub fn place_part(
     input: &PlacePartInput,
     ctx: &Context,
     model: &ProjectState,
+    library: &[Spec],
 ) -> Result<Outcome, ToolError> {
     let part = input.part.as_str();
     let place = input.place();
@@ -129,7 +141,7 @@ pub fn place_part(
     // A place whose part is gone, as after a merge of the files, can still
     // be taken out.
     let leaves = input.on.is_none() && was.is_some_and(|was| was.part == part);
-    if model.part(part).is_none() && !leaves {
+    if model.part(part).is_none() && !leaves && input.component.is_none() {
         return Err(ToolError::invalid(
             "part",
             format!("there is no part {part:?}"),
@@ -149,10 +161,19 @@ pub fn place_part(
     }
     let mut change = ChangeSet::default();
     let mut measure_place = None;
+    let mut carried = None;
+    if let Some(component) = &input.component {
+        let (with_it, spec) = carry(part, component.as_str(), input, ctx, model, library)?;
+        change = with_it;
+        carried = Some(spec);
+    }
     match placement(input)? {
         Some(placement) => {
+            // The part may be one this call makes.
+            let mut with_it = model.clone();
+            with_it.apply(&change).map_err(from_core)?;
             placement
-                .mount(place, model, &model.params().evaluate())
+                .mount(place, &with_it, &model.params().evaluate())
                 .map_err(at_place)?;
             change = change.set_placement(place, placement);
             measure_place = Some(place.to_string());
@@ -168,6 +189,7 @@ pub fn place_part(
                 )
                 .in_part(part));
             }
+            nothing_follows(model, place, "place")?;
             change = change.remove_placement(place);
         }
     }
@@ -182,11 +204,91 @@ pub fn place_part(
         part: part.to_string(),
         origin_mm: None,
         bbox_mm: None,
+        component: carried.as_ref().map(component::made),
     });
+    if let Some(spec) = &carried {
+        change = component::without_unused(change, model);
+        outcome.quotes_outside_text = component::from_outside(spec, library);
+        outcome.warnings = component::warnings(spec, library, part, part);
+    }
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = vec![part.to_string()];
     outcome.measure_place = measure_place;
     Ok(outcome)
+}
+
+/// The change that makes `part` the component `id` and nothing else, and the
+/// component's sizes as the project will hold them.
+fn carry(
+    part: &str,
+    id: &str,
+    input: &PlacePartInput,
+    ctx: &Context,
+    model: &ProjectState,
+    library: &[Spec],
+) -> Result<(ChangeSet, Spec), ToolError> {
+    let (change, spec) = component::chosen(ChangeSet::default(), model, library, id)?;
+    let Some(graph) = model.part(part) else {
+        let name = crate::add::new_part_name(model, part, None)?;
+        let why = crate::add::feature_record(model, part, part);
+        let said = input.intent.as_ref().map(|intent| intent.as_str());
+        let mut said = record(Some(part), said.unwrap_or("To build around it"), ctx);
+        said.feature = Some(part.to_string());
+        let mut graph = carried::graph(part, id, &why);
+        if let Some(name) = name {
+            graph["name"] = json!(name);
+        }
+        let change = change.set_part(part, graph).add_intent(&why, said);
+        return Ok((change, spec));
+    };
+    match carried::carried(model, part) {
+        Some(now) if now.component == id => Ok((change, spec)),
+        Some(_) => {
+            let mut graph = graph.clone();
+            graph["features"][0]["component"] = json!(id);
+            Ok((change.set_part(part, graph), spec))
+        }
+        None => Err(ToolError::invalid(
+            "component",
+            format!(
+                "{part} is a part to make already; the component needs a part of its own, under \
+                 another id"
+            ),
+        )
+        .in_part(part)),
+    }
+}
+
+/// Refuse to take the component at `place` away while another part has holes
+/// for it: they would stand nowhere (F-106).
+pub(crate) fn nothing_follows(
+    model: &ProjectState,
+    place: &str,
+    field: &str,
+) -> Result<(), ToolError> {
+    let drilled = carried::drilled_for(model, place);
+    let Some((part, feature)) = drilled.first() else {
+        return Ok(());
+    };
+    let holes: Vec<String> = drilled
+        .iter()
+        .map(|(part, feature)| format!("{feature} of {part}"))
+        .collect();
+    let mut err = ToolError::new(
+        ErrorCode::RefNotFound,
+        format!(
+            "{} {} drilled for the component at {place:?}: put another component there, or \
+             delete {} first",
+            holes.join(", "),
+            if holes.len() == 1 { "is" } else { "are" },
+            if holes.len() == 1 { "it" } else { "them" },
+        ),
+    )
+    .in_part(part)
+    .at_feature(feature)
+    .at_reference(place);
+    err.field = Some(field.into());
+    Err(err)
 }
 
 /// The places on an element of the skeleton, in order.
@@ -227,6 +329,8 @@ fn element(input: &SetSkeletonInput) -> Result<Option<Element>, ToolError> {
         ("axis", fields_of(axis))
     } else if let Some(point) = &input.point_mm {
         ("point", fields_of(&json!({ "at_mm": point })))
+    } else if let Some(space) = &input.space {
+        ("space", fields_of(space))
     } else {
         return Ok(None);
     };
@@ -244,6 +348,7 @@ fn placement(input: &PlacePartInput) -> Result<Option<Placement>, ToolError> {
     let mut fields = fields_of(input);
     fields.remove("place");
     fields.remove("intent");
+    fields.remove("component");
     // Zeros say nothing, so the file leaves them out.
     for (field, zero) in [("offset", "0 mm"), ("turn", "0 deg")] {
         if fields
@@ -294,6 +399,13 @@ pub fn element_input(element: &Element) -> Map<String, Value> {
         Element::Point { at } => {
             input.insert("point_mm".into(), input_quantity(&json!(at), "mm"));
         }
+        Element::Space { from, to } => {
+            let corner = |at| input_quantity(&json!(at), "mm");
+            input.insert(
+                "space".into(),
+                json!({ "from_mm": corner(from), "to_mm": corner(to) }),
+            );
+        }
     }
     input
 }
@@ -312,12 +424,13 @@ pub fn place_input(placement: &Placement) -> Map<String, Value> {
 }
 
 /// The core's error on an element, at the input's own field.
-fn at_input(err: Error, element: &Element) -> ToolError {
+pub(crate) fn at_input(err: Error, element: &Element) -> ToolError {
     let field = match &err {
         Error::Skeleton { field, .. } => match element {
             Element::Plane { .. } => "plane.offset_mm".to_string(),
             Element::Axis { .. } => with_unit("axis.", field, "_mm"),
             Element::Point { .. } => format!("point_mm{}", index(field)),
+            Element::Space { .. } => with_unit("space.", field, "_mm"),
         },
         _ => "name".to_string(),
     };
@@ -331,7 +444,7 @@ fn at_input(err: Error, element: &Element) -> ToolError {
 }
 
 /// The core's error on a placement, at the input's own field.
-fn at_place(err: Error) -> ToolError {
+pub(crate) fn at_place(err: Error) -> ToolError {
     let field = match &err {
         Error::Placement { field, .. } if field.starts_with("offset") => {
             with_unit("", field, "_mm")
@@ -377,6 +490,9 @@ pub fn element_line(element: &Element) -> String {
             through.join(", ")
         ),
         Element::Point { at } => format!("point {}", at.join(", ")),
+        Element::Space { from, to } => {
+            format!("space from {} to {}", from.join(", "), to.join(", "))
+        }
     }
 }
 
@@ -442,6 +558,10 @@ mod tests {
             json!({ "plane": { "plane": "YZ", "offset_mm": { "expr": "wheelbase / 2" } } }),
             json!({ "axis": { "axis": "Y", "through_mm": [{ "expr": "wheelbase / 2" }, 0.0, 30.5] } }),
             json!({ "point_mm": [1.0, -2.0, { "expr": "axle_h" }] }),
+            json!({ "space": {
+                "from_mm": [-72.0, 0.0, { "expr": "floor" }],
+                "to_mm": [72.0, 49.0, { "expr": "floor + 25 mm" }],
+            } }),
         ] {
             let mut input = written.clone();
             input["name"] = json!("axle");

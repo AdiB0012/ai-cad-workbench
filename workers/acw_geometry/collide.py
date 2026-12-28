@@ -38,6 +38,21 @@ looks at its mount. And a gap beside a
 bought part that sits in a hole or a slot of the other item is `held`: that
 near is where it belongs. What any of this means is the core's to say.
 
+**The room a component needs** (F-404, F-407). `keep_out` gives, for each
+component of a part, the zones that have to stay free, each as plain blocks in
+the component's own space (AD-04). A body or another component that lies in one
+is found as `keep_out`, with the zone by its place in that list, whose it is
+(`of`, `a` or `b`), and how much lies in it, as for an overlap. A screw, a nut,
+an insert, a bearing and a shaft may be there, and so may another zone. One
+that also overlaps the component itself says no more than that.
+
+An overlap of a component and a printed body also says how much `room` the
+component has there: from the middle of its body along its own axes, both ways,
+as far as the body leaves it free (`free_mm`; None where nothing is in the
+way), with the axes in the first part's space and its size along them. A round
+one says so along its axis alone. So the core can tell a battery that is too
+long from one that only has to move.
+
 How it is found: the display meshes of two items, with room for how far they
 stray from the surfaces, say in milliseconds that two items are apart. Only
 of those that are not does the kernel work out the common solid or the
@@ -61,12 +76,16 @@ from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Common, BRepAlgoAPI_Cut
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVertex
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_Copy,
+    BRepBuilderAPI_MakeVertex,
+    BRepBuilderAPI_Transform,
+)
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape, BRepExtrema_ShapeProximity
 from OCP.BRepGProp import BRepGProp, BRepGProp_Face
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cylinder
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
@@ -86,7 +105,7 @@ from acw_geometry.mesh import tessellate, write
 from acw_geometry.mounting import SLACK_MM
 from acw_geometry.naming import FaceIndex, ShapeSet, faces_of, listed, subshapes
 from acw_geometry.query import QueryError, _is_pose, _location
-from acw_geometry.rebuild import Body, Replay, _shapes, replay
+from acw_geometry.rebuild import Body, Placed, Replay, _shapes, replay
 
 # Two items this near each other touch (mm). The app shows lengths to a
 # hundredth, and a printer sets nothing finer (NF-21).
@@ -130,6 +149,10 @@ HOLE_REACH = 2.0
 LEVELS = 9
 AROUND = 12
 
+# The standard parts that may stand in the room a component keeps free, as a
+# feature's `kind` names them.
+FASTENERS = ("screw", "nut", "heat_insert", "bearing", "shaft")
+
 # How many prepared parts are kept, the one used longest ago going first: a
 # part that moves is compared again with the ones round it.
 PREPARED = 64
@@ -165,6 +188,12 @@ class Item:
     # Its round faces by their roles, the one that says most of its axis
     # first; a body and a component have none.
     round: list[tuple[str, TopoDS_Face]] = field(default_factory=list)
+    # The zones a component keeps free, each as blocks where it stands.
+    zones: list[list[TopoDS_Shape]] = field(default_factory=list)
+    # A component's shape in numbers, and where it stands in the part.
+    placed: Placed | None = None
+    # A screw or another standard part, which a zone does not mind.
+    fastener: bool = False
 
     @property
     def bought(self) -> bool:
@@ -197,6 +226,11 @@ def request(params: Any) -> str | None:
                                                  for role, depth in depths.items())
                 for depths in fits.values()):
             return "fits_mm gives a depth in mm for the round faces of each feature"
+        zones = part.get("keep_out", {})
+        if not isinstance(zones, dict) or not all(
+                isinstance(of, list) and all(isinstance(zone, list) and all(map(_is_block, zone))
+                                             for zone in of) for of in zones.values()):
+            return "keep_out gives the blocks of each zone of a component"
     for pair in params["pairs"]:
         if not isinstance(pair, dict) or pair.get("a") not in params["parts"]:
             return "a pair names its first part"
@@ -212,6 +246,26 @@ def request(params: Any) -> str | None:
 def _length(value: Any) -> bool:
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value) and value >= 0)
+
+
+def _is_block(value: Any) -> bool:
+    """A box by its corners, or a cylinder along z, which may be hollow."""
+    def numbers(name: str, count: int) -> bool:
+        of = value.get(name)
+        return (isinstance(of, list) and len(of) == count
+                and all(_length(abs(n)) if isinstance(n, (int, float)) else False for n in of))
+
+    if not isinstance(value, dict):
+        return False
+    if set(value) == {"min_mm", "max_mm"}:
+        return (numbers("min_mm", 3) and numbers("max_mm", 3)
+                and all(a < b for a, b in zip(value["min_mm"], value["max_mm"], strict=True)))
+    if set(value) - {"inner_d_mm"} != {"at_mm", "d_mm", "from_mm", "to_mm"}:
+        return False
+    low, high = value["from_mm"], value["to_mm"]
+    return (numbers("at_mm", 2) and _length(value["d_mm"])
+            and all(isinstance(end, (int, float)) and _length(abs(end)) for end in (low, high))
+            and low < high and 0 <= value.get("inner_d_mm", 0) < value["d_mm"])
 
 
 def collide(params: dict[str, Any], folder: Path | None) -> dict[str, Any]:
@@ -238,9 +292,9 @@ def collide(params: dict[str, Any], folder: Path | None) -> dict[str, Any]:
 
 def _items(part: dict[str, Any]) -> list[Item]:
     """The items of the part a request carries, prepared for comparing."""
-    fits = part.get("fits_mm", {})
+    fits, zones = part.get("fits_mm", {}), part.get("keep_out", {})
     after = keys(part["features"])
-    key = f"{after[-1] if after else ''} {json.dumps(fits, sort_keys=True)}"
+    key = f"{after[-1] if after else ''} {json.dumps([fits, zones], sort_keys=True)}"
     known = _prepared.get(key)
     if known is not None:
         _prepared.move_to_end(key)
@@ -251,8 +305,16 @@ def _items(part: dict[str, Any]) -> list[Item]:
         raise QueryError(err.code, err.detail, err.reference, err.feature, part["part"]) from err
     items = [_item(None, name, body.shape, _Called(body))
              for name, body in sorted(state.bodies.items())]
+    kinds = {f["id"]: f.get("kind") for f in part["features"] if f["type"] == "standard_part"}
     for feature, held in sorted(state.standard.items()):
-        items += _bought(state, feature, held, fits)
+        bought = _bought(state, feature, held, fits)
+        for item in bought:
+            item.fastener = kinds.get(feature) in FASTENERS
+            if feature in state.components:
+                stands = _stands(state, feature)
+                item.zones = [[_block(block).Moved(stands) for block in zone]
+                              for zone in zones.get(feature, [])]
+        items += bought
     _prepared[key] = items
     while len(_prepared) > PREPARED:
         _prepared.popitem(last=False)
@@ -304,6 +366,7 @@ def _bought(state: Replay, feature: str, held: Body, fits: dict[str, dict[str, f
         if feature in state.components:
             item = _item(feature, None, solid, called)
             item.drawn_in = _drawn_in(state, feature)
+            item.placed = state.components[feature]
             items.append(item)
             continue
         names = [(name, face) for face in faces_of(solid) for name in called.names(face)]
@@ -326,15 +389,28 @@ def _bought(state: Replay, feature: str, held: Body, fits: dict[str, dict[str, f
 
 def _drawn_in(state: Replay, feature: str) -> Callable[[], list[TopoDS_Shape]]:
     """What the component `feature` takes up, `SLACK_MM` thinner to a side."""
-    placed = state.components[feature]
+    placed, at = state.components[feature], _stands(state, feature)
+    return lambda: [piece.Moved(at) for piece in pieces(placed.solid, SLACK_MM).values()]
 
-    def drawn() -> list[TopoDS_Shape]:
-        stands = gp_Trsf()
-        stands.SetDisplacement(gp_Ax3(), placed.axes)
-        at = TopLoc_Location(stands)
-        return [piece.Moved(at) for piece in pieces(placed.solid, SLACK_MM).values()]
 
-    return drawn
+def _stands(state: Replay, feature: str) -> TopLoc_Location:
+    """Where the component `feature` stands in the part."""
+    stands = gp_Trsf()
+    stands.SetDisplacement(gp_Ax3(), state.components[feature].axes)
+    return TopLoc_Location(stands)
+
+
+def _block(block: dict[str, Any]) -> TopoDS_Shape:
+    """A block of a zone, in the component's own space."""
+    if "min_mm" in block:
+        return BRepPrimAPI_MakeBox(gp_Pnt(*block["min_mm"]), gp_Pnt(*block["max_mm"])).Shape()
+    low, high = block["from_mm"], block["to_mm"]
+    axes = gp_Ax2(gp_Pnt(*block["at_mm"], low), gp_Dir(0.0, 0.0, 1.0))
+    whole = BRepPrimAPI_MakeCylinder(axes, block["d_mm"] / 2, high - low).Shape()
+    if not block.get("inner_d_mm"):
+        return whole
+    inner = BRepPrimAPI_MakeCylinder(axes, block["inner_d_mm"] / 2, high - low).Shape()
+    return _built(BRepAlgoAPI_Cut(), whole, inner).Shape()
 
 
 # ---- Two items ---------------------------------------------------------------
@@ -349,11 +425,12 @@ def _compare(couples: list[tuple[Item, Item]], at: TopLoc_Location, clearance: f
         ends = {"a": one.name, "b": other.name, "a_body": one.body, "b_body": other.body}
         try:
             what = _between(one, other, at, clearance, folder)
+            entered = [] if what is not None and what["kind"] == "overlap" else \
+                _entered(one, other, at, folder)
         except (Standard_Failure, QueryError, ValueError) as err:
             failed.append({**ends, "message": str(err) or type(err).__name__})
             continue
-        if what is not None:
-            found.append({**ends, **what})
+        found += [{**ends, **what} for what in ([] if what is None else [what]) + entered]
     return {"found": found, **({"failed": failed} if failed else {})}
 
 
@@ -469,29 +546,141 @@ def _overlap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
         return None
     if _touches(shape, volume):
         return {"kind": "gap", "gap_mm": 0.0}
-    # The first of the largest, by the order the kernel gives them in.
-    parts = [(piece, _solid(piece)) for piece in subshapes(shape, TopAbs_SOLID)]
-    largest, middle = max(parts, key=lambda one: one[1].Mass(), default=(shape, middle))
-    closest = Bnd_OBB()
-    BRepBndLib.AddOBB_s(largest, closest, False, True, False)
-    size = sorted((2 * closest.XHSize(), 2 * closest.YHSize(), 2 * closest.ZHSize()), reverse=True)
-    at_mm = middle.CentreOfMass()
     what: dict[str, Any] = {
-        "kind": "overlap", "volume_mm3": volume,
-        "at_mm": [at_mm.X(), at_mm.Y(), at_mm.Z()],
-        "size_mm": size,
-        "deep_mm": min(_deep(largest) or size[2], size[2]),
+        "kind": "overlap", "volume_mm3": volume, **_largest(shape),
         "a_faces": _sharing(common, one, one.faces),
         "b_faces": _sharing(common, other, [TopoDS.Face(f.Moved(at)) for f in other.faces]),
     }
     if one.bought != other.bought:
         item, stands = (one, TopLoc_Location()) if one.bought else (other, at)
         what["past_fit_mm3"] = _past_fit(shape, volume, item, stands)
+        if item.placed is not None and what["past_fit_mm3"] > 0.0:
+            what["room"] = {"of": "a" if one.bought else "b",
+                            **_room(item.placed, stands, moved if one.bought else one.shape)}
     if folder is not None:
-        # A copy, since the mesher drops the triangles of the faces it is
-        # given, and the common solid may hold some of an item's own.
-        what["mesh"] = write(tessellate(BRepBuilderAPI_Copy(shape, True, False).Shape()), folder)
+        what["mesh"] = _drawn(shape, folder)
     return what
+
+
+def _drawn(shape: TopoDS_Shape, folder: Path) -> str:
+    """The name of the display mesh of `shape` in `folder`."""
+    # A copy, since the mesher drops the triangles of the faces it is given,
+    # and the common solid may hold some of an item's own.
+    return write(tessellate(BRepBuilderAPI_Copy(shape, True, False).Shape()), folder)
+
+
+def _largest(shape: TopoDS_Shape) -> dict[str, Any]:
+    """Where the largest piece of what two things share lies, how large it is
+    and how deep the one is in the other there."""
+    # The first of the largest, by the order the kernel gives them in.
+    parts = [(piece, _solid(piece)) for piece in subshapes(shape, TopAbs_SOLID)]
+    largest, middle = max(parts, key=lambda one: one[1].Mass(), default=(shape, _solid(shape)))
+    closest = Bnd_OBB()
+    BRepBndLib.AddOBB_s(largest, closest, False, True, False)
+    size = sorted((2 * closest.XHSize(), 2 * closest.YHSize(), 2 * closest.ZHSize()), reverse=True)
+    at_mm = middle.CentreOfMass()
+    return {"at_mm": [at_mm.X(), at_mm.Y(), at_mm.Z()], "size_mm": size,
+            "deep_mm": min(_deep(largest) or size[2], size[2])}
+
+
+# ---- The room a component needs ----------------------------------------------
+
+
+def _entered(one: Item, other: Item, at: TopLoc_Location,
+             folder: Path | None) -> list[dict[str, Any]]:
+    """The zones that either of the two keeps free and the other lies in."""
+    found = []
+    for of, owner, guest in (("a", one, other), ("b", other, one)):
+        if guest.fastener:
+            continue
+        faces = guest.faces if of == "b" else [TopoDS.Face(f.Moved(at)) for f in guest.faces]
+        body = guest.shape if of == "b" else guest.shape.Moved(at)
+        for number, blocks in enumerate(owner.zones):
+            shared = []
+            for block in blocks:
+                there = block if of == "a" else block.Moved(at)
+                if _apart(there, body):
+                    continue
+                common = _built(BRepAlgoAPI_Common(), body, there)
+                volume = _solid(common.Shape()).Mass()
+                if not _touches(common.Shape(), volume):
+                    shared.append((volume, common))
+            if not shared:
+                continue
+            # The first of the largest, by the order of the blocks.
+            _, most = max(shared, key=lambda s: s[0])
+            named: dict[str, list[str]] = {"a_faces": [], "b_faces": []}
+            named["b_faces" if of == "a" else "a_faces"] = _sharing(most, guest, faces)
+            found.append({
+                "kind": "keep_out", "zone": number, "of": of,
+                "volume_mm3": sum(volume for volume, _ in shared), **_largest(most.Shape()), **named,
+                **({} if folder is None else
+                   {"mesh": _drawn(_group(common.Shape() for _, common in shared), folder)}),
+            })
+    return found
+
+
+def _apart(one: TopoDS_Shape, other: TopoDS_Shape) -> bool:
+    """Whether the boxes of the two do not meet."""
+    boxes = []
+    for shape in (one, other):
+        box = Bnd_Box()
+        BRepBndLib.Add_s(shape, box, False)
+        boxes.append(box)
+    return boxes[0].IsVoid() or boxes[1].IsVoid() or boxes[0].IsOut(boxes[1])
+
+
+def _room(placed: Placed, stands: TopLoc_Location,
+          body: TopoDS_Shape) -> dict[str, Any]:
+    """How far the printed `body` leaves the component `placed` free from the
+    middle of its body, along its own axes and both ways. What the component
+    is wide otherwise goes along, drawn in by `SLACK_MM`, so a floor it
+    stands on is not in its way."""
+    axes = placed.axes.Transformed(stands.Transformation())
+    into = gp_Trsf()
+    into.SetTransformation(axes)
+    # The body in the component's own space.
+    there = BRepBuilderAPI_Transform(body, into, True).Shape()
+    around = Bnd_Box()
+    BRepBndLib.Add_s(there, around, False)
+    size = placed.solid["body"]
+    low, high, round_mm = size["from_mm"], size["to_mm"], size.get("d_mm")
+    length, width = size.get("size_mm") or [round_mm, round_mm]
+    middle = [0.0, 0.0, (low + high) / 2]
+    half = [length / 2, width / 2, (high - low) / 2]
+    # Past everything of the body.
+    corners = around.CornerMin(), around.CornerMax()
+    far = 1.0 + max(abs(c - m) for corner in corners
+                    for c, m in zip((corner.X(), corner.Y(), corner.Z()), middle, strict=True))
+    free: list[list[float | None] | None] = []
+    for axis in range(3):
+        if round_mm is not None and axis < 2:
+            free.append(None)
+            continue
+        ways: list[float | None] = []
+        for way in (-1.0, 1.0):
+            if round_mm is not None:
+                foot = gp_Pnt(0.0, 0.0, middle[2])
+                swept = BRepPrimAPI_MakeCylinder(
+                    gp_Ax2(foot, gp_Dir(0.0, 0.0, way)), round_mm / 2 - SLACK_MM, far).Shape()
+            else:
+                a = [m - h + SLACK_MM for m, h in zip(middle, half, strict=True)]
+                b = [m + h - SLACK_MM for m, h in zip(middle, half, strict=True)]
+                a[axis], b[axis] = sorted((middle[axis], middle[axis] + way * far))
+                swept = BRepPrimAPI_MakeBox(gp_Pnt(*a), gp_Pnt(*b)).Shape()
+            common = _built(BRepAlgoAPI_Common(), there, swept).Shape()
+            if _solid(common).Mass() <= NOISE_MM3:
+                ways.append(None)
+                continue
+            box = Bnd_Box()
+            BRepBndLib.AddOptimal_s(common, box, False, False)
+            ends = box.CornerMin(), box.CornerMax()
+            reach = [(end.X(), end.Y(), end.Z())[axis] - middle[axis] for end in ends]
+            ways.append(max(min(way * r for r in reach), 0.0))
+        free.append(ways)
+    frame = [axes.XDirection(), axes.YDirection(), axes.Direction()]
+    return {"axes": [[d.X(), d.Y(), d.Z()] for d in frame],
+            "size_mm": [2 * h for h in half], "free_mm": free}
 
 
 def _deep(piece: TopoDS_Shape) -> float:

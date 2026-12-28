@@ -21,7 +21,7 @@
 //! an edit that breaks the part, or a move that puts a feature before one
 //! it uses, is refused (F-104; Appendix B, section 6).
 
-use acw_core::{ChangeSet, Dimension, Intent, ProjectState, expr};
+use acw_core::{ChangeSet, Dimension, Intent, ProjectState, carried, expr};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -75,7 +75,10 @@ pub fn set_feature(
         .ok_or_else(|| invalid("id", format!("part {part:?} has no feature {id:?}")))?;
 
     if let Some(set) = &input.set {
-        let edited = apply_set(part, &features[index], set)?;
+        let mut edited = apply_set(part, &features[index], set)?;
+        if set.contains_key("at") {
+            component::seated(&mut edited, features, model);
+        }
         features[index] = edited;
     }
     if let Some(suppressed) = input.suppressed
@@ -103,6 +106,23 @@ pub fn set_feature(
                 })?
         };
         features.insert(to, feature);
+    }
+
+    // A component that stands by itself moves where it stands. Turned inside
+    // its part, it would be a part to make, and nothing would hold it to its
+    // space (F-407).
+    if carried::carried(model, part).is_some() && carried::of_graph(part, &graph).is_none() {
+        return Err(invalid(
+            if input.set.is_some() {
+                "set"
+            } else {
+                "suppressed"
+            },
+            format!(
+                "{part} is a bought component that stands in the project by itself: move and \
+                 turn it with place_part, by offset_mm and turn_deg; delete_part takes it out"
+            ),
+        ));
     }
 
     // A component named again is taken from the library as it is now.
@@ -415,6 +435,12 @@ pub fn to_input(feature: &Value) -> Value {
             let (name, value) = input_field(key, value);
             out.insert(name, value);
         }
+    }
+    // The add tools name every component alike, in the part or by itself.
+    if let Some(at) = out.get_mut("at").and_then(Value::as_object_mut)
+        && let Some(place) = at.remove("placed")
+    {
+        at.insert("component".into(), place);
     }
     Value::Object(out)
 }

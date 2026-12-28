@@ -4,6 +4,8 @@
   // its steps and limits or removes a check, then approves it, and the
   // assistant builds it. The key sizes become parameters with sliders
   // (F-102); the edit can take one out, and the size is then a plain number.
+  // What is bought and built around stands with its place and the space it
+  // has to fit in (F-404, F-407).
   // A plan beyond the user's limits per request says what its build may use
   // instead (F-209).
   // After the build the core measures each check, so the marks are the
@@ -16,15 +18,31 @@
   // The assistant wrote the plan: it shows as text, never as HTML (F-810).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatCorrection, ChatPlan, PlanAssertion, PlanCheck, PlanInput, PlanParameter } from '../lib/core';
+  import { shown as written } from '../lib/assembly';
+  import { componentTitle } from '../lib/component-text';
+  import { withoutSize } from '../lib/plan-size';
+  import type {
+    ChatCorrection,
+    ChatPlan,
+    InputValue,
+    PlanAssertion,
+    PlanCheck,
+    PlanComponent,
+    PlanInput,
+    PlanParameter,
+    PlanSpace,
+  } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import { featureName, fullName, partName } from '../lib/names.svelte';
+  import { layoutDraft, layoutWithout, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
   import { answers } from '../lib/programs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
+  import PlanLayout from './PlanLayout.svelte';
+  import PlanTrial from './PlanTrial.svelte';
   import PreviewList from './PreviewList.svelte';
 
   let { plan, onstart }: { plan: ChatPlan; onstart?: () => void } = $props();
@@ -43,6 +61,10 @@
   let editing = $state(false);
   /** The user's version of the plan while they edit it. */
   let draft = $state<PlanInput | null>(null);
+  /** Where that version puts the components, and the rooms for them, as typed (F-404, F-407). */
+  let layout = $state<LayoutDraft>({ components: [], spaces: [] });
+  /** What the core found to speak against those places. */
+  let standing = $state<Standing>('sound');
   let busy = $state(false);
 
   const shown = $derived<PlanInput>(editing && draft ? draft : (plan.approved ?? plan.proposed));
@@ -60,6 +82,9 @@
     }
   });
 
+  /** Why an edit cannot be approved, by what speaks against its places. */
+  const WHY_NOT = { sound: null, empty: 'plan.whyEmpty', refused: 'plan.whyRefused', misfit: 'plan.whyNotTogether' } as const;
+
   /** The plan as the user edited it, with blank limits left out. */
   function cleaned(input: PlanInput): PlanInput {
     const plain = $state.snapshot(input) as PlanInput;
@@ -67,8 +92,10 @@
     return {
       ...(summary ? { summary } : {}),
       ...(plain.parameters?.length ? { parameters: plain.parameters } : {}),
+      ...(plain.components?.length ? { components: plain.components } : {}),
+      ...(plain.spaces?.length ? { spaces: plain.spaces } : {}),
       steps: plain.steps.map((step) => step.trim()),
-      // The card does not show them; the build has them at hand (F-307).
+      // The card does not show the tools; the build has them at hand (F-307).
       ...(plain.tools ? { tools: plain.tools } : {}),
       ...(plain.call_count ? { call_count: plain.call_count } : {}),
       assertions: plain.assertions.map((a) => {
@@ -90,7 +117,7 @@
   async function approve(): Promise<void> {
     busy = true;
     try {
-      const version = editing && draft ? cleaned(draft) : null;
+      const version = editing && draft ? cleaned(withLayout(draft, layout)) : null;
       if (await core.approvePlan(plan.reply, version)) {
         editing = false;
         draft = null;
@@ -114,7 +141,8 @@
           chat.turn === null &&
           answers(chat) &&
           core.previewed === null &&
-          (!editing || (draft !== null && keepsRules(draft))),
+          (!editing || (draft !== null && keepsRules(draft) && standing === 'sound')),
+        why: () => (editing ? WHY_NOT[standing] : null),
         run: () => void approve(),
       }),
       actions.register({
@@ -125,6 +153,8 @@
         run: () => {
           // A card that came back after its approval keeps the user's edits (F-307).
           draft = structuredClone($state.snapshot(plan.approved ?? plan.proposed));
+          layout = layoutDraft(draft);
+          standing = 'sound';
           editing = true;
         },
       }),
@@ -161,7 +191,11 @@
           label: () => 'chat.removeSize',
           title: () => 'chat.removeSizeTitle',
           params: () => ({ name: p.name }),
-          run: () => draft?.parameters?.splice(i, 1),
+          run: () => {
+            if (!draft) return;
+            layout = layoutWithout($state.snapshot(layout), p.name, p.value);
+            draft = withoutSize($state.snapshot(draft) as PlanInput, p.name);
+          },
         }),
       ),
       ...Array.from({ length: steps }, (_, i) =>
@@ -304,20 +338,47 @@
   const SIZE = 'parameters.';
   const sizeMark = ({ name }: PlanParameter) => marked(checks.find((c) => c.id === `${SIZE}${name}`));
 
-  /** Verify's own checks of the bought components in the plan's parts (F-404), named with the part and the feature. */
+  /** The core's id for a component of the plan at its place, and for a space of it. */
+  const placedMark = ({ part }: PlanComponent) => marked(checks.find((c) => c.id === `layout.${part}`));
+  const spaceMark = ({ name }: PlanSpace) => marked(checks.find((c) => c.id === `spaces.${name}`));
+
+  const numbers = (values: InputValue[]) => values.map(written).join(' / ');
+
+  /** What the plan builds around: the part's name, and which component of the library it is. */
+  function bought({ part, component }: PlanComponent): string {
+    const spec = core.components.components.find((c) => c.id === component)?.spec;
+    return t('plan.bought', { part: partName(part), component: spec ? componentTitle(spec) : component });
+  }
+
+  /** Where the plan puts it, how it is turned and what holds it. */
+  function stands({ space, at_mm, turn_deg, held_by }: PlanComponent): string {
+    const at = numbers(at_mm ?? [0, 0, 0]);
+    return [
+      !space ? t('plan.at', { at }) : at_mm ? t('plan.inSpaceAt', { space, at }) : t('plan.inSpace', { space }),
+      turn_deg ? t('plan.turned', { turn: numbers(turn_deg) }) : '',
+      held_by ? t('plan.heldBy', { part: partName(held_by) }) : '',
+    ].filter((s) => s !== '').join(', ');
+  }
+
+  /**
+   * Verify's own checks of the bought components (F-404), named with the
+   * part and the feature, or with the place of one that stands by itself.
+   */
   const COMPONENT = 'components.';
   const mounted = $derived(checks.filter((c) => c.id.startsWith(COMPONENT)));
 
   /** Verify's own check of how the parts that the build placed or changed go together with the others (F-112). */
   const together = $derived(checks.find((c) => c.id === 'assembly.collisions'));
+  /** Its own check of whether each component fits the space it stands on (F-407). */
+  const roomy = $derived(checks.find((c) => c.id === 'assembly.spaces'));
   /** And its own check of whether a key and a straight way still reach everything. */
   const order = $derived(checks.find((c) => c.id === 'assembly.order'));
   /** F-112: a check of the assembly that holds still says which parts it left out. */
   const ofAssembly = ({ kind }: PlanAssertion) => kind === 'no_collisions' || kind === 'can_be_assembled';
 
   function mountedName(id: string): string {
-    const [part = '', feature = ''] = id.slice(COMPONENT.length).split('.');
-    return fullName(part, feature);
+    const [part = '', feature] = id.slice(COMPONENT.length).split('.');
+    return feature === undefined ? partName(part) : fullName(part, feature);
   }
 
   function marked(check: PlanCheck | undefined): { mark: Mark; check: PlanCheck | undefined } {
@@ -327,15 +388,35 @@
   const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', warned: '!', pending: '…', unchecked: '–', waiting: '○' };
 </script>
 
-<!-- One thing the app checks, with its mark, and what it found when that does not hold, or `always`. -->
-{#snippet checked(what: string, { mark, check }: { mark: Mark; check: PlanCheck | undefined }, always = false)}
+<!-- One thing the app checks, with its mark, more on it, and what the app found when it does not hold, or `always`. -->
+{#snippet checked(what: string, { mark, check }: { mark: Mark; check: PlanCheck | undefined }, always = false, more = '')}
   <li data-status={mark}>
     <span class="mark" title={t(`plan.mark.${mark}`)}>
       <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
     </span>
     <span class="what">{what}</span>
+    {#if more}<span class="more">{more}</span>{/if}
     {#if check?.detail && (always || (mark !== 'passed' && mark !== 'pending'))}<span class="detail">{check.detail}</span>{/if}
   </li>
+{/snippet}
+
+<!-- What the build is made around, where each stands, and the room kept for them (F-404, F-407). -->
+{#snippet around()}
+  {#if shown.components?.length}
+    <h4>{t('plan.components')}</h4>
+    <ul class="checks" aria-label={t('plan.components')}>
+      {#each shown.components as c (c.part)}{@render checked(bought(c), placedMark(c), false, stands(c))}{/each}
+    </ul>
+  {/if}
+  {#if shown.spaces?.length}
+    <h4>{t('plan.spaces')}</h4>
+    <ul class="checks" aria-label={t('plan.spaces')}>
+      {#each shown.spaces as s (s.name)}
+        {@render checked(s.name, spaceMark(s), false, t('plan.fromTo', { from: numbers(s.from_mm), to: numbers(s.to_mm) }))}
+      {/each}
+    </ul>
+  {/if}
+  {#if approvable && shown.components?.length}<PlanTrial plan={shown} quiet />{/if}
 {/snippet}
 
 <!-- A check that was wrong, beside the one it should have been (F-204, AD-18). -->
@@ -396,6 +477,9 @@
         </ol>
         <div class="row"><ActionButton id="chat.addStep" variant="text" /></div>
       </fieldset>
+      {#if draft.components?.length || draft.spaces?.length}
+        <PlanLayout plan={draft} bind:draft={layout} bind:standing />
+      {/if}
       {#if draft.parameters?.length}
         <fieldset>
           <legend>{t('plan.sizes')}</legend>
@@ -443,6 +527,7 @@
       <ol class="steps" aria-label={t('plan.steps')}>
         {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
       </ol>
+      {@render around()}
       {#if shown.parameters?.length}
         <h4>{t('plan.sizes')}</h4>
         <ul class="checks" aria-label={t('plan.sizes')}>
@@ -455,6 +540,7 @@
         <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
         {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
         {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
+        {#if roomy}{@render checked(t('plan.fitsSpaces'), marked(roomy), true)}{/if}
         {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
       </ul>
       {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
@@ -594,6 +680,7 @@
     grid-template-columns: 16px 1fr;
     column-gap: 4px;
   }
+  .checks .more,
   .checks .detail {
     grid-column: 2;
     font-size: 12px;

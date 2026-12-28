@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use acw_rules::component::edit::Draft;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -34,6 +35,10 @@ pub struct Task {
     /// in `eval/setup/`. Without one, the task starts from a new project.
     #[serde(default)]
     pub setup: Option<String>,
+    /// The components the user has in their library beside the built-in ones
+    /// (F-402): files in `eval/library/`. They are there for this task alone.
+    #[serde(default)]
+    pub library: Vec<String>,
     /// The user's rounds, in order: the first one, then each follow-up.
     #[serde(rename = "round")]
     pub rounds: Vec<Round>,
@@ -198,6 +203,11 @@ pub struct Round {
     /// the call that changes what a part is made for.
     #[serde(default)]
     pub takes_filament: bool,
+    /// Whether the request leaves a rule of the layout the project started
+    /// from (F-413): the user allows the call that lets go of it. In any
+    /// other round they decline it.
+    #[serde(default)]
+    pub leaves_rule: bool,
     /// Whether the user asks for the plan of the whole project, or a change
     /// to it (F-901): the round ends when they accept the card the model
     /// proposed, and nothing is built.
@@ -291,8 +301,8 @@ impl Axis {
 }
 
 /// Which part a check is about. A check without `part` is about the only
-/// part of the project, and fails when there is not exactly one. `"*"`
-/// passes when any part passes.
+/// part to make in the project, and fails when there is not exactly one.
+/// `"*"` passes when any part passes, a bought one included.
 pub type PartName = Option<String>;
 
 /// A hidden check: measured by code on the saved project (AD-18), never
@@ -300,7 +310,8 @@ pub type PartName = Option<String>;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Check {
-    /// How many parts the project has.
+    /// How many parts the project has to make. A bought component that stands
+    /// in it by itself is none (F-404).
     Parts { count: usize },
     /// The part's box, its three sizes in any order, so a part may lie
     /// either way round.
@@ -467,8 +478,10 @@ pub enum Check {
     },
     /// No two placed parts run into each other, the bought parts in them
     /// included, and with `min_mm` there is at least that much air between
-    /// any two (F-112). A part without a place fails it, and so does one
-    /// that could not be compared: nothing is known of them.
+    /// any two (F-112). Nothing is in the room a component keeps free, and
+    /// each one fits the space it stands in (F-407). A part without a place
+    /// fails it, and so does one that could not be compared: nothing is known
+    /// of them.
     Clear {
         #[serde(default)]
         min_mm: f64,
@@ -506,10 +519,28 @@ pub enum Check {
     /// The first part, moved by `pull_mm` along X, Y and Z from where it
     /// stands, runs into the second: the joint between them holds it that way
     /// by its shape. A joint that only glue would hold lets go (F-507). The
-    /// first part stands on the skeleton, not on an interface.
+    /// first part stands on the skeleton, not on an interface. It may be a
+    /// bought component that stands there by itself, by its id in the library
+    /// (F-404). With `air_mm`, it goes that far before anything stops it.
     Held {
         parts: [String; 2],
         pull_mm: [f64; 3],
+        #[serde(default)]
+        air_mm: Option<f64>,
+    },
+    /// The component of the library with the id `component` stands in the
+    /// project once, and each of its screws has a hole of a printed part to go
+    /// through, as Verify measures it (F-404). With `up`, the way from the
+    /// face it is screwed on by into its body runs along that direction, and
+    /// with `axis` and `at_mm` the middle of its body has that place on it.
+    Mounted {
+        component: String,
+        #[serde(default)]
+        up: Option<[f64; 3]>,
+        #[serde(default)]
+        axis: Option<Axis>,
+        #[serde(default)]
+        at_mm: Option<f64>,
     },
     /// What the project plan the user accepted says (F-901, D-16). The model
     /// names its entries as it likes, so each is given by [`Wordings`].
@@ -535,6 +566,15 @@ pub enum Check {
     /// one (F-212, D-17). The model words them, so each is given by
     /// [`Wordings`].
     Decisions { says: Vec<Wordings> },
+    /// The project follows the layout it started from (F-413): every rule
+    /// holds, but for those of `leaves`, which the user may have let go of,
+    /// and the parameters that the layout names have these `values_mm`.
+    Layout {
+        #[serde(default)]
+        values_mm: BTreeMap<String, f64>,
+        #[serde(default)]
+        leaves: Vec<String>,
+    },
     /// A parameter of `value_mm` changes the right sizes and no others
     /// (F-102): written as `to_mm`, as its slider would, every check of
     /// `then` holds. The model names its parameters as it likes, so any
@@ -745,9 +785,11 @@ impl Check {
             Self::InLine { .. } => "in_line",
             Self::Together { .. } => "together",
             Self::Held { .. } => "held",
+            Self::Mounted { .. } => "mounted",
             Self::ProjectPlan { .. } => "project_plan",
             Self::Answer { .. } => "answer",
             Self::Decisions { .. } => "decisions",
+            Self::Layout { .. } => "layout",
             Self::Parameter { .. } => "parameter",
         }
     }
@@ -792,6 +834,9 @@ impl Check {
             }
             Self::Held { pull_mm, .. } => (pull_mm.iter().all(|mm| *mm == 0.0))
                 .then_some("a joint is tried by a pull, and this one has no length"),
+            Self::Mounted { axis, at_mm, .. } if axis.is_some() != at_mm.is_some() => {
+                Some("where a component stands takes an axis and a place on it")
+            }
             Self::Section {
                 mm: None,
                 middle_mm: None,
@@ -864,7 +909,7 @@ pub struct Reference {
     pub replies: Vec<ReferenceReply>,
 }
 
-/// The suite's folder: `tasks/`, `reference/` and `setup/`.
+/// The suite's folder: `tasks/`, `reference/`, `setup/` and `library/`.
 #[derive(Debug, Clone)]
 pub struct Suite {
     pub root: PathBuf,
@@ -987,6 +1032,9 @@ impl Suite {
         if let Some(setup) = &task.setup {
             self.setup(setup)?;
         }
+        for name in &task.library {
+            self.component(name)?;
+        }
         self.reference(&task.id)?;
         Ok(())
     }
@@ -994,6 +1042,16 @@ impl Suite {
     /// The hand edits of a setup file in `setup/`.
     pub fn setup(&self, name: &str) -> Result<Vec<Call>, Error> {
         read_json(&self.root.join("setup").join(format!("{name}.json")))
+    }
+
+    /// The component of the user's in a file in `library/`, as they typed it.
+    pub fn component(&self, name: &str) -> Result<Draft, Error> {
+        let path = self.root.join("library").join(format!("{name}.toml"));
+        let text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, &e))?;
+        toml::from_str(&text).map_err(|e| Error::Task {
+            file: path.display().to_string(),
+            message: e.to_string(),
+        })
     }
 
     /// The reference solution of task `id`.

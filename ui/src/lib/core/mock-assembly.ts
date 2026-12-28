@@ -91,6 +91,7 @@ function three(value: InputValue | undefined, parameters: ParameterView[]): Vec3
 export function frameOf(input: Input, parameters: ParameterView[]): Frame | { field: string } {
   const plane = input.plane as Input | undefined;
   const axis = input.axis as Input | undefined;
+  const space = input.space as Input | undefined;
   if (plane) {
     const direction = NORMALS[String(plane.plane)]!;
     const offset = plane.offset_mm === undefined ? 0 : resolve(plane.offset_mm, parameters);
@@ -100,11 +101,17 @@ export function frameOf(input: Input, parameters: ParameterView[]): Frame | { fi
     const point = three(axis.through_mm, parameters);
     return typeof point === 'number' ? { field: `axis.through_mm[${point}]` } : { kind: 'axis', point, direction: AXES[String(axis.axis)]! };
   }
+  if (space) {
+    const [from, to] = [three(space.from_mm, parameters), three(space.to_mm, parameters)];
+    if (typeof from === 'number') return { field: `space.from_mm[${from}]` };
+    if (typeof to === 'number') return { field: `space.to_mm[${to}]` };
+    return { kind: 'space', point: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, from[2]], size: map((i) => to[i] - from[i]) };
+  }
   const point = three(input.point_mm, parameters);
   return typeof point === 'number' ? { field: `point_mm[${point}]` } : { kind: 'point', point };
 }
 
-const kindOf = (input: Input): Frame['kind'] => (input.plane ? 'plane' : input.axis ? 'axis' : 'point');
+const kindOf = (input: Input): Frame['kind'] => (input.plane ? 'plane' : input.axis ? 'axis' : input.space ? 'space' : 'point');
 export const unread = (field: string) => `${field} does not evaluate`;
 
 /** The middle of an interface with the ways its X and Y run, or why it lies nowhere (F-118). */
@@ -235,6 +242,9 @@ export function mockSetSkeleton(args: Input, layout: MockLayout, parameters: Par
   }
   const frame = frameOf(input, parameters);
   if ('field' in frame) return { code: 'INVALID_INPUT', message: unread(frame.field), field: frame.field };
+  if (frame.size?.some((length) => length <= 0)) {
+    return { code: 'INVALID_INPUT', message: 'a space runs from its smallest corner to its largest', field: 'space.to_mm' };
+  }
   const element = { input, intent: intentOf(args, was?.intent, at) };
   return {
     layout: { ...layout, skeleton: { ...layout.skeleton, [name]: element } },

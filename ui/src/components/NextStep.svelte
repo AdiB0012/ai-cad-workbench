@@ -17,7 +17,7 @@
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
   import { partShown, plateShown } from '../lib/print-prep';
   import { openInSlicerText } from '../lib/project-actions';
-  import { showsReference } from '../lib/references';
+  import { instead } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
@@ -28,7 +28,7 @@
   /** The part the bar speaks of; a file to design around has no next step (F-704). */
   const part = $derived.by(() => {
     const shown = partShown(core, view);
-    return shown && !showsReference(shown) ? shown : null;
+    return shown && instead(shown) === null ? shown : null;
   });
   /** The build plate it lies on, while Print prep shows that. */
   const plate = $derived(plateShown(core, view));

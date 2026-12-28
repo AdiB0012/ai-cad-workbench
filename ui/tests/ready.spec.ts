@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open, steps } from './app';
+import { makeEmpty, open, steps } from './app';
 
 // The ready-made parts to start from (ACW-150; docs/architecture.md,
 // "Ready-made parts"): the gallery, the short form with its ghost, and the
@@ -31,6 +31,7 @@ async function openProject(page: Page, name: string, button = 'Open project…')
     window.__acwMockCore?.pickFolder(folder);
   }, `/projects/${name}`);
   await panel(page).getByRole('button', { name: button }).click();
+  if (button === 'New project…') await makeEmpty(page);
   await expect(panel(page).getByRole('button', { name: 'Ready-made parts' })).toBeEnabled();
   return opened;
 }

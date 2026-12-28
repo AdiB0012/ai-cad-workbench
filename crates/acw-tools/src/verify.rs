@@ -120,8 +120,9 @@ pub enum Status {
 pub struct Check {
     /// The assertion's id in the plan, `parameters.<name>` for a key size, or
     /// `components.<part>.<feature>` for a bought component,
-    /// `assembly.collisions` for placed parts that run into each other and
-    /// `assembly.order` for whether they can be put together.
+    /// `assembly.collisions` for placed parts that run into each other,
+    /// `assembly.spaces` for what does not fit its space, and
+    /// `assembly.order` for whether the parts can be put together.
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
@@ -214,6 +215,11 @@ pub fn verify(
             .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
             .collect();
         checks.extend(crate::mounting::checks(&named, before, state, gate));
+        checks.extend(crate::layout::checks(plan, state));
+        let held_by = crate::layout::held_by(plan);
+        checks.extend(crate::mounting::beside(
+            &named, &held_by, before, state, gate,
+        ));
         let asserted = |kind: AssertionKind| {
             let mut all = plan.assertions.iter();
             all.any(|a| a.kind == kind && a.part.is_none())
@@ -221,6 +227,7 @@ pub fn verify(
         if !asserted(AssertionKind::NoCollisions) {
             checks.extend(crate::collisions::of_build(before, state, gate));
         }
+        checks.extend(crate::spaces::of_build(before, state, gate, depth));
         if !asserted(AssertionKind::CanBeAssembled) {
             checks.extend(crate::apart::of_build(before, state, gate));
         }

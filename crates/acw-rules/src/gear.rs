@@ -729,20 +729,52 @@ pub fn pair(a: &GearSpec, b: &GearSpec, backlash_mm: f64) -> Result<PairSize, Er
     } else {
         high
     };
-    // Teeth touch along the line of action, which is as long as this
-    // between the two base circles. Each gear's flank reaches from its foot
-    // to its tip, so they touch where both do (KHK, section 3.3).
-    let line = centre * working(centre).sin();
-    let (start, end) = one.action();
-    let (other_start, other_end) = other.action();
-    let touching = end.min(line - other_start) - start.max(line - other_end);
-    let base_pitch = PI * a.module_mm * one.pressure.cos();
     Ok(PairSize {
         nominal_mm: to_nm(nominal),
         centre_mm: to_nm(centre),
         backlash_mm: to_nm(play(centre)),
-        contact_ratio: step((touching / base_pitch).max(0.0)),
+        contact_ratio: step(contact_ratio(&one, &other, a.module_mm, centre)),
     })
+}
+
+/// How many pairs of teeth touch at once, on average, when the two stand
+/// `centre` apart.
+///
+/// Teeth touch along the line of action. Each gear's flank reaches from its
+/// foot to its tip, so they touch where both do (KHK, section 3.3).
+fn contact_ratio(one: &Form, other: &Form, module_mm: f64, centre: f64) -> f64 {
+    let nominal = one.pitch + other.pitch;
+    let working = (nominal * one.pressure.cos() / centre).acos();
+    // How long the line is between the two base circles.
+    let line = centre * working.sin();
+    let (start, end) = one.action();
+    let (other_start, other_end) = other.action();
+    let touching = end.min(line - other_start) - start.max(line - other_end);
+    let base_pitch = PI * module_mm * one.pressure.cos();
+    (touching / base_pitch).max(0.0)
+}
+
+/// How far apart the axes of the two may stand, in mm: from where full teeth
+/// touch without play to where so few touch at once that the pair no longer
+/// runs evenly ([`MIN_CONTACT_RATIO`]). A pair that never does, such as two
+/// gears with few teeth, has only the one distance.
+pub fn reach(a: &GearSpec, b: &GearSpec) -> Result<[f64; 2], Error> {
+    fits(a, b)?;
+    let (one, other) = (Form::of(a)?, Form::of(b)?);
+    let nominal = one.pitch + other.pitch;
+    let even = |centre| contact_ratio(&one, &other, a.module_mm, centre) >= MIN_CONTACT_RATIO;
+    let (mut low, mut high) = (nominal, nominal + 2.0 * ADDENDUM * a.module_mm);
+    if even(nominal) {
+        for _ in 0..HALVINGS {
+            let middle = f64::midpoint(low, high);
+            if even(middle) {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+    }
+    Ok([to_nm(nominal), to_nm(low)])
 }
 
 /// The slot a motor mount needs, so that a pinion like `pinion` with any
