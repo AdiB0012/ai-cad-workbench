@@ -60,6 +60,10 @@
 //! not fit, old tool results give way to notes and earlier turns are left
 //! out ([`context`]).
 //!
+//! A larger plan has stages, and the user may let the assistant work through
+//! them alone (F-215): the conversation then goes from one stage to the next
+//! by itself, and the user reviews them together ([`run`], [`mode`]).
+//!
 //! A conversation outlives the app (D-11): it says what its file does not
 //! hold yet, and comes back from that file with its marks on outside text
 //! ([`saved`]).
@@ -75,9 +79,11 @@ pub mod driven;
 pub mod language;
 pub mod look;
 pub mod memory;
+pub mod mode;
 pub mod proposal;
 mod refusal;
 pub mod retry;
+pub mod run;
 pub mod saved;
 mod toolbox;
 
@@ -104,8 +110,10 @@ pub use acw_tools::verify::{Check, Depth, Status, Verdict};
 pub use correction::Correction;
 pub use look::{LOOK, Look, MAX_LOOKS};
 pub use memory::{Decided, Memory, Offer, OfferState};
+pub use mode::Mode;
 pub use proposal::{Proposal, ProposalInput, ProposalState};
 pub use retry::Retry;
+pub use run::{Run, RunLimits, StageOf};
 pub use toolbox::{USE_TOOL, offered};
 
 /// The largest image a message takes: the smallest limit of the R1
@@ -212,6 +220,8 @@ pub enum Limit {
     Time,
     Tokens,
     Cost,
+    /// What the user allows a run of several stages to cost in all (F-215).
+    RunCost,
     /// The provider's budget for the month (F-305).
     Budget,
     /// The model's context window: the next request would not fit, even
@@ -560,6 +570,12 @@ pub struct Entry {
     /// The program from outside that wrote the message where the user's
     /// would stand ([`driven`], F-310).
     pub by: Option<String>,
+    /// The stage of a run the message belongs to ([`run`], F-215). The app
+    /// wrote the one that starts a stage.
+    pub stage: Option<StageOf>,
+    /// The user wants the plan before it built alone, and the app asks the
+    /// model for its stages ([`Conversation::ask_for_stages`]).
+    pub asks_stages: bool,
 }
 
 impl Entry {
@@ -585,6 +601,8 @@ impl Entry {
             thought: false,
             model: None,
             by: None,
+            stage: None,
+            asks_stages: false,
         }
     }
 
@@ -641,6 +659,9 @@ pub enum PlanState {
     SetAside,
     /// Approved: the turn builds it.
     Building,
+    /// Approved as a run: its stages are built one after the other, each with
+    /// a card of its own, and wait for the user together ([`run`]).
+    Running,
     /// Built and measured: the change waits for the user's Accept or
     /// Reject.
     Review,
@@ -721,16 +742,24 @@ pub trait Host {
     /// limit. `None` while it runs.
     fn stopped(&self) -> Option<Cause>;
     /// Draws the parts whose shape the turn changed, for the model to look
-    /// at (F-206). `None` when there is nothing to see.
-    fn look(&mut self) -> Option<Look>;
+    /// at (F-206). `None` when there is nothing to see. A turn that builds one
+    /// stage of a run started at the mark `since`, any other at 0.
+    fn look(&mut self, since: usize) -> Option<Look>;
     /// How far the turn has changed the model, for [`Host::back_to`].
     fn mark(&self) -> usize;
     /// Takes back what the turn changed since `mark`. Answers whether the
     /// model is as it was then.
     fn back_to(&mut self, ctx: &Context, mark: usize) -> bool;
-    /// Whether the model is another one than before the turn. A build that
-    /// changed nothing leaves the user nothing to accept (F-205).
-    fn changed(&self) -> bool;
+    /// Whether the model is another one than before the turn, which started
+    /// at the mark `since`. A build that changed nothing leaves the user
+    /// nothing to accept (F-205).
+    fn changed(&self, since: usize) -> bool;
+    /// The core's summary of the model as it is now, with what is staged: the
+    /// next stage of a run starts with it (F-307, F-215). `None` keeps the
+    /// one there is.
+    fn summary(&mut self) -> Option<Summary> {
+        None
+    }
 }
 
 /// What the app answers for a call that ran.
@@ -914,6 +943,9 @@ pub enum Waiting {
     /// A tool call waits for the user's click: the turn goes on once the
     /// user allows or declines it (F-209, NF-12).
     Confirmation,
+    /// A run of several stages waits ([`run`], F-215): for answers, to go on,
+    /// or for the user's word on what it built.
+    Run,
 }
 
 /// What [`Conversation::finish`] leaves for the app to do.
@@ -999,6 +1031,11 @@ pub enum AgentError {
     ConfirmationWaiting,
     /// No tool call waits for the user's click.
     NoConfirmation,
+    /// The model in use cannot build a plan's stages alone, or no such run
+    /// waits (F-215).
+    NoRun,
+    /// The plan has no stages to build one after the other.
+    NoStages,
     /// The model in use reads no images (F-302).
     NoImageInput,
     /// The model's context window cannot hold the request: the
@@ -1030,6 +1067,8 @@ impl AgentError {
             Self::NoCorrection => "no_correction",
             Self::ConfirmationWaiting => "confirmation_waiting",
             Self::NoConfirmation => "no_confirmation",
+            Self::NoRun => "no_run",
+            Self::NoStages => "no_stages",
             Self::NoImageInput => "no_image_input",
             Self::ContextTooSmall { .. } => "context_too_small",
         }
@@ -1062,6 +1101,8 @@ impl fmt::Display for AgentError {
                 write!(f, "allow or decline the assistant's tool call first")
             }
             Self::NoConfirmation => write!(f, "no tool call of the assistant waits for a click"),
+            Self::NoRun => write!(f, "the assistant cannot build in stages here"),
+            Self::NoStages => write!(f, "the plan has no stages to build one after the other"),
             Self::NoImageInput => write!(
                 f,
                 "the model in use reads no images; pick one that does in the model menu"
@@ -1227,6 +1268,20 @@ pub struct Conversation {
     /// The model the turns run on, as the app names it
     /// ([`Conversation::set_model`]).
     model: String,
+    /// How the user wants the plans built, for the next turn, and for the
+    /// turn under way or the last one ([`mode`]).
+    mode: Mode,
+    turn_mode: Mode,
+    /// The runs of several stages, in their order ([`run`], F-215).
+    runs: Vec<Run>,
+    /// The stage under way, the entry it started at last, and the mark of the
+    /// staged workspace there.
+    stage: Option<StageOf>,
+    stage_from: usize,
+    turn_base: usize,
+    /// The entry of the user's click or message that the turn under way goes
+    /// back to: the turns of a run follow one another without another.
+    chain: u64,
     /// What the token estimates are scaled by: the largest scale the
     /// model's replies reported ([`context::scale`]). A server that reuses
     /// its cache may report only the new tokens, so a smaller one never
@@ -1258,6 +1313,8 @@ struct Unsaved {
     plans: BTreeSet<u64>,
     /// The proposed project plans that changed, by the reply of each.
     proposals: BTreeSet<u64>,
+    /// The runs that changed, by the reply of the plan of each.
+    runs: BTreeSet<u64>,
     /// The offers to remember a decision that changed, by their places.
     offers: BTreeSet<usize>,
 }
@@ -1302,6 +1359,13 @@ impl Conversation {
             summary: None,
             fit: Fit::default(),
             model: String::new(),
+            mode: Mode::default(),
+            turn_mode: Mode::default(),
+            runs: Vec::new(),
+            stage: None,
+            stage_from: 0,
+            turn_base: 0,
+            chain: 0,
             scale: 1.0,
             estimated: 0,
             needed: 0,
@@ -1323,6 +1387,13 @@ impl Conversation {
     fn plan_changed(&mut self, reply: u64) {
         self.unsaved.any = true;
         self.unsaved.plans.insert(reply);
+    }
+
+    /// The run of the plan of the reply `plan` changed since the file was
+    /// written.
+    fn run_changed(&mut self, plan: u64) {
+        self.unsaved.any = true;
+        self.unsaved.runs.insert(plan);
     }
 
     /// The limits the next turn takes; a turn under way keeps its own
@@ -1402,6 +1473,12 @@ impl Conversation {
             && near(cost, self.turn_limits.cost_usd)
         {
             nearing.push(self.reached(Limit::Cost));
+        }
+        if let (Some(_), Some(run)) = (self.stage, self.run())
+            && let Some(cost) = run.cost_usd
+            && near(cost, run.limits.cost_usd)
+        {
+            nearing.push(self.reached(Limit::RunCost));
         }
         if near(self.spent.tokens as f64, self.turn_limits.tokens as f64) {
             nearing.push(self.reached(Limit::Tokens));
@@ -1496,20 +1573,17 @@ impl Conversation {
 
     /// Whether the reply under way belongs to the same turn as the reply
     /// `earlier`: the turn went on after `earlier`'s calls, and no message
-    /// of the user came in between.
+    /// of the user came in between. The turns of a run that followed one
+    /// another count as one (F-215).
     pub fn went_on_from(&self, earlier: u64) -> bool {
         let Some(current) = self.turn else {
             return false;
         };
-        let at = |id: u64| self.entries.iter().position(|e| e.id == id);
-        let (Some(from), Some(to)) = (at(earlier), at(current)) else {
-            return false;
-        };
-        from < to
-            && self.entries[from].role == Role::Assistant
-            && self.entries[from..=to]
+        (self.chain..current).contains(&earlier)
+            && self
+                .entries
                 .iter()
-                .all(|e| e.role == Role::Assistant)
+                .any(|e| e.id == earlier && e.role == Role::Assistant)
     }
 
     /// What the last turn left waiting for the user, once it has ended.
@@ -1657,7 +1731,7 @@ impl Conversation {
             return Err(AgentError::TurnRunning);
         }
         match self.waiting() {
-            Some(Waiting::Review) => return Err(AgentError::ReviewWaiting),
+            Some(Waiting::Review | Waiting::Run) => return Err(AgentError::ReviewWaiting),
             Some(Waiting::Confirmation) => return Err(AgentError::ConfirmationWaiting),
             _ => {}
         }
@@ -1673,7 +1747,11 @@ impl Conversation {
         let phase = match self.waiting {
             Some(Waiting::Answers) => Phase::Plan,
             Some(
-                Waiting::Approval | Waiting::ProjectPlan | Waiting::Review | Waiting::Confirmation,
+                Waiting::Approval
+                | Waiting::ProjectPlan
+                | Waiting::Review
+                | Waiting::Confirmation
+                | Waiting::Run,
             )
             | None => Phase::Clarify,
         };
@@ -1693,7 +1771,7 @@ impl Conversation {
             return Err(AgentError::TurnRunning);
         }
         match self.waiting() {
-            Some(Waiting::Review) => return Err(AgentError::ReviewWaiting),
+            Some(Waiting::Review | Waiting::Run) => return Err(AgentError::ReviewWaiting),
             Some(Waiting::Confirmation) => return Err(AgentError::ConfirmationWaiting),
             _ => {}
         }
@@ -1757,24 +1835,7 @@ impl Conversation {
         }
         let before = self.clone();
         let mut entry = Entry::new(self.take_id(), Role::User);
-        entry.answers = questions
-            .items
-            .into_iter()
-            .zip(answers)
-            .map(|(item, given)| {
-                let given = given.as_deref().map(str::trim).unwrap_or_default();
-                let answer = if given.is_empty() {
-                    item.default.clone()
-                } else {
-                    given.to_string()
-                };
-                Answer {
-                    default: answer == item.default,
-                    question: item.question,
-                    answer,
-                }
-            })
-            .collect();
+        entry.answers = answered(questions.items, answers);
         entry.selection = selection;
         self.start_or_restore(entry, Phase::Plan, before)
     }
@@ -1830,13 +1891,14 @@ impl Conversation {
     /// `check` of the plan card `plan`, or takes the yes back, while the
     /// change waits for them (F-204, AD-18).
     pub fn correct(&mut self, plan: u64, check: &str, yes: bool) -> Result<(), AgentError> {
-        if self.waiting() != Some(Waiting::Review) {
+        // The stages of a run wait together, each with its own card (F-215).
+        if !matches!(self.waiting(), Some(Waiting::Review | Waiting::Run)) {
             return Err(AgentError::NoReview);
         }
         let correction = self
             .plans
-            .last_mut()
-            .filter(|p| p.reply == plan && p.state == PlanState::Review)
+            .iter_mut()
+            .find(|p| p.reply == plan && p.state == PlanState::Review)
             .and_then(|card| card.corrections.iter_mut().find(|c| c.id() == check))
             .ok_or(AgentError::NoCorrection)?;
         correction.accepted = yes;
@@ -1900,7 +1962,7 @@ impl Conversation {
             Waiting::Answers => None,
             Waiting::Approval => Some(self.plans.last()?.reply),
             Waiting::ProjectPlan => Some(self.proposal_waiting()?.reply),
-            Waiting::Review | Waiting::Confirmation => return None,
+            Waiting::Review | Waiting::Confirmation | Waiting::Run => return None,
         };
         Some(Left { waiting, reply })
     }
@@ -1932,7 +1994,7 @@ impl Conversation {
                     return;
                 }
             }
-            Waiting::Answers | Waiting::Review | Waiting::Confirmation => {}
+            Waiting::Answers | Waiting::Review | Waiting::Confirmation | Waiting::Run => {}
         }
         self.waiting = Some(left.waiting);
     }
@@ -1961,6 +2023,22 @@ impl Conversation {
     /// its plan ([`Limits::for_plan`]). `None` when the model's context
     /// window cannot hold the turn's first request.
     fn start_turn(&mut self, entry: Entry, phase: Phase) -> Option<(u64, ChatRequest)> {
+        self.stage = None;
+        self.turn_base = 0;
+        self.chain = entry.id;
+        self.start_turn_of(entry, phase, true)
+    }
+
+    /// As [`Self::start_turn`], for the turns of a run too (F-215). One that
+    /// the user's click did not start, so not `clicked`, keeps the model, the
+    /// price and the budget of the turn before it, whose cost counts in the
+    /// budget now.
+    fn start_turn_of(
+        &mut self,
+        entry: Entry,
+        phase: Phase,
+        clicked: bool,
+    ) -> Option<(u64, ChatRequest)> {
         for plan in &mut self.plans {
             if plan.state == PlanState::Proposed {
                 plan.state = PlanState::SetAside;
@@ -1989,23 +2067,36 @@ impl Conversation {
             // plan no longer fits its limit either.
             self.turn_idle = self.turn_idle.max(room(needed));
         }
+        // The clock runs on through the stages of a run (F-215).
+        if let (Some(_), Some(run)) = (self.stage, self.run()) {
+            self.turn_limits.minutes = run.limits.minutes;
+        }
         self.turn_changes.clear();
-        self.turn_price = self.price;
-        self.turn_budget = self.budget;
+        if clicked {
+            self.turn_price = self.price;
+            self.turn_budget = self.budget;
+            self.turn_abilities = self.abilities;
+            self.turn_tries_again = self.tries_again;
+            self.turn_program = self.program.clone();
+            self.turn_looks = self.looks;
+            self.turn_mode = self.mode;
+        } else if let (Some(budget), Some(cost)) = (self.turn_budget.as_mut(), self.spent.cost_usd)
+        {
+            budget.used_usd += cost;
+        }
         self.spent = Spent {
             tool_calls: 0,
             idle_calls: 0,
             tokens: 0,
-            cost_usd: self.price.map(|_| 0.0),
+            cost_usd: self.turn_price.map(|_| 0.0),
         };
-        self.turn_abilities = self.abilities;
-        self.turn_tries_again = self.tries_again;
-        self.turn_program = self.program.clone();
-        self.turn_looks = self.looks;
         self.pictures.clear();
         self.warnings = 0;
         self.passed = None;
-        self.fit = Fit::default();
+        self.fit = Fit {
+            from: self.view_from(),
+            ..Fit::default()
+        };
         self.next_reply()
     }
 
@@ -2017,6 +2108,7 @@ impl Conversation {
         let id = self.take_id();
         let mut entry = Entry::reply(id, &self.model);
         entry.state = State::Streaming;
+        entry.stage = self.stage;
         self.entry_changed(id);
         self.entries.push(entry);
         self.turn = Some(id);
@@ -2058,7 +2150,21 @@ impl Conversation {
     /// input may be cut off too. A reply that failed is asked for again
     /// where that may help ([`retry`]). A reply that was not the one under
     /// way changes nothing.
+    ///
+    /// When the turn was that of a run's stage, the run goes on with the next
+    /// turn ([`run`], F-215).
     pub fn finish(
+        &mut self,
+        id: u64,
+        text: String,
+        outcome: Outcome,
+        host: &mut impl Host,
+    ) -> Finished {
+        let finished = self.finish_reply(id, text, outcome, host);
+        self.after_stage(id, finished, host)
+    }
+
+    fn finish_reply(
         &mut self,
         id: u64,
         text: String,
@@ -2197,7 +2303,7 @@ impl Conversation {
             None => {
                 self.turn = None;
                 self.outgrown(id, host);
-                Finished::Idle
+                self.after_stage(id, Finished::Idle, host)
             }
         }
     }
@@ -2208,6 +2314,7 @@ impl Conversation {
         self.turn_abilities.context_tokens = Some(window);
         self.fit = Fit {
             cut: self.answered(),
+            from: self.view_from(),
             ..Fit::default()
         };
     }
@@ -2252,13 +2359,9 @@ impl Conversation {
             return Err(AgentError::NoConfirmation);
         };
         self.waiting = None;
-        Ok(self.run_calls(
-            pending.reply,
-            pending.calls,
-            pending.so_far,
-            Some(allow),
-            host,
-        ))
+        let id = pending.reply;
+        let finished = self.run_calls(id, pending.calls, pending.so_far, Some(allow), host);
+        Ok(self.after_stage(id, finished, host))
     }
 
     /// The turn was stopped for `cause` while a call waited for the user's
@@ -2285,6 +2388,7 @@ impl Conversation {
                 }));
         }
         self.halt(pending.reply, cause, host);
+        self.after_stage(pending.reply, Finished::Idle, host);
         true
     }
 
@@ -2684,7 +2788,9 @@ impl Conversation {
         if !self.turn_looks || !self.turn_abilities.images || self.pictures.len() >= MAX_LOOKS {
             return None;
         }
-        let look = host.look().filter(|look| !look.parts.is_empty())?;
+        let look = host
+            .look(self.turn_base)
+            .filter(|look| !look.parts.is_empty())?;
         // A stop that came while the app drew: the build waits as it is.
         if host.stopped().is_some() {
             return None;
@@ -2759,7 +2865,7 @@ impl Conversation {
     /// nothing waits, whatever Verify found. Only a check the model proposes
     /// to correct still needs the user's word, so such a build waits (AD-18).
     fn review(&mut self, id: u64, host: &impl Host) {
-        let changed = host.changed();
+        let changed = host.changed(self.turn_base);
         if let Some(card) = self.building_mut() {
             card.ended = Some(id);
             if let Some(verdict) = &card.verdict {
@@ -2827,6 +2933,7 @@ impl Conversation {
             *spent += cost;
         }
         self.session.add(tokens, cost);
+        self.spend_in_run(tokens, cost);
     }
 
     /// Counts a reply of this conversation that ended just after its turn
@@ -2868,6 +2975,8 @@ impl Conversation {
             Some(Limit::Tokens)
         } else if spent.cost_usd.is_some_and(|cost| cost >= limits.cost_usd) {
             Some(Limit::Cost)
+        } else if self.run_over_cost() {
+            Some(Limit::RunCost)
         } else if let (Some(budget), Some(cost)) = (self.turn_budget, spent.cost_usd)
             && budget.used_usd + cost >= budget.allowed_usd
         {
@@ -2888,6 +2997,7 @@ impl Conversation {
             Limit::Time => (f64::from(limits.minutes), f64::from(limits.minutes)),
             Limit::Tokens => (limits.tokens as f64, spent.tokens as f64),
             Limit::Cost => (limits.cost_usd, spent.cost_usd.unwrap_or(0.0)),
+            Limit::RunCost => self.run_reached(),
             Limit::Budget => {
                 let budget = self.turn_budget.unwrap_or(Budget {
                     allowed_usd: 0.0,
@@ -3038,6 +3148,14 @@ impl Conversation {
             return Vec::new();
         }
         let mut all = offered(self.phase);
+        if self.phase != Phase::Act {
+            if !self.offers_stages() {
+                toolbox::without_stages(&mut all);
+            }
+            if self.stage.is_some() {
+                all.retain(|tool| !NOT_IN_A_STAGE.contains(&tool.name.as_str()));
+            }
+        }
         let Some(window) = window else {
             return all;
         };
@@ -3192,6 +3310,24 @@ impl Conversation {
             .unwrap_or(0)
     }
 
+    /// The first entry the turn's requests may carry. A stage of a run reads
+    /// the request its plan came from, with the questions and answers before
+    /// it, and nothing older (F-215).
+    fn view_from(&self) -> usize {
+        let Some(StageOf { run, .. }) = self.stage else {
+            return 0;
+        };
+        let mut at = self
+            .entries
+            .iter()
+            .position(|e| e.id == run)
+            .map_or(0, |at| self.turn_of(at));
+        while at > 0 && (self.entries[at].asks_stages || !self.entries[at].answers.is_empty()) {
+            at = self.turn_of(at);
+        }
+        at
+    }
+
     /// What each entry's messages take, in estimated tokens, from the
     /// first one the fit keeps on: as they are, and with their tool
     /// results and pictures as notes. The notes the fit puts in front of the turn's
@@ -3207,7 +3343,7 @@ impl Conversation {
         };
         (0..self.entries.len())
             .map(|at| {
-                if at < self.fit.from {
+                if at < self.fit.from || !self.in_view(at) {
                     return Cost::default();
                 }
                 let full = count(at, false);
@@ -3231,6 +3367,16 @@ impl Conversation {
         }
     }
 
+    /// Whether the turn's message `head` says that the user wants the work done
+    /// alone (F-215): they picked Agent, and a plan is still to come.
+    fn asks_for_stages(&self, head: usize) -> bool {
+        self.turn_mode == Mode::Agent
+            && self.phase != Phase::Act
+            && self.turn_abilities.tools
+            && self.offers_stages()
+            && !self.entries[head].asks_stages
+    }
+
     /// The tokens of the turn's message `head`, with the summary and the
     /// note on left-out replies the fit puts in it.
     fn head_tokens(&self, head: usize, costs: &[Cost]) -> u64 {
@@ -3240,6 +3386,9 @@ impl Conversation {
         }
         if !self.fit.dropped.is_empty() {
             tokens += context::text_part_tokens(&dropped_note(self.fit.dropped.len()));
+        }
+        if self.asks_for_stages(head) {
+            tokens += context::text_part_tokens(run::AS_AGENT);
         }
         tokens
     }
@@ -3355,7 +3504,7 @@ impl Conversation {
         let mut messages: Vec<Message> = Vec::new();
         for at in self.fit.from..self.entries.len() {
             let entry = &self.entries[at];
-            if self.fit.dropped.contains(&entry.id) {
+            if self.fit.dropped.contains(&entry.id) || !self.in_view(at) {
                 continue;
             }
             let noted = self.fit.noted.contains(&entry.id);
@@ -3368,12 +3517,15 @@ impl Conversation {
                 if !self.fit.dropped.is_empty() {
                     parts.insert(0, Part::Text(dropped_note(self.fit.dropped.len())));
                 }
+                if self.asks_for_stages(head) {
+                    parts.insert(0, Part::Text(run::AS_AGENT.into()));
+                }
                 if let Some(summary) = &self.fit.summary {
                     parts.insert(0, Part::Text(summary.clone()));
                 }
             }
-            if at == self.fit.from
-                && self.fit.from > 0
+            if self.fit.from > 0
+                && messages.is_empty()
                 && let Some((_, parts)) = added.first_mut()
             {
                 parts.insert(0, Part::Text(HISTORY_NOTE.into()));
@@ -3420,7 +3572,7 @@ impl Conversation {
             }
             Role::User => {
                 let images = self.turn_abilities.images;
-                let mut parts = user_parts(entry, kept, images, &self.plans);
+                let mut parts = user_parts(entry, kept, images, &self.plans, &self.runs);
                 // NF-12: a program knows its own words, and any other model
                 // must not take them for the user's.
                 if let Some(by) = &entry.by
@@ -3433,7 +3585,10 @@ impl Conversation {
                 // writes in. A click has no words of theirs, so the app's
                 // note on it says so in later turns too. A message they
                 // typed does without it then, as without the summary.
-                let clicked = entry.approval.is_some() || !entry.answers.is_empty();
+                let clicked = entry.approval.is_some()
+                    || !entry.answers.is_empty()
+                    || entry.asks_stages
+                    || entry.stage.is_some();
                 if (clicked || at == head)
                     && let Some(language) = self.language_at(at, !clicked)
                 {
@@ -3534,7 +3689,8 @@ impl Conversation {
             return None;
         }
         if entry.answers.is_empty() {
-            return Some(entry.text.clone());
+            // The app wrote the note that starts a stage.
+            return entry.stage.is_none().then(|| entry.text.clone());
         }
         let asked = self.asked_before(at).map_or(Vec::new(), |q| q.items);
         let offered = |answer: &Answer| {
@@ -3583,7 +3739,8 @@ impl Conversation {
     fn images_within_budget(&self) -> BTreeSet<u64> {
         let mut left = IMAGE_BUDGET;
         let mut kept = BTreeSet::new();
-        for entry in self.entries.iter().rev() {
+        let seen = (0..self.entries.len()).filter(|&at| self.in_view(at));
+        for entry in seen.rev().map(|at| &self.entries[at]) {
             for attached in entry.images.iter().rev() {
                 let Some(image) = &attached.image else {
                     continue;
@@ -3628,6 +3785,10 @@ const FOR_LARGE: [&str; 5] = [
     toolbox::SELDOM[2],
 ];
 
+/// What a stage of a run is not for (F-215): the user is away, so nobody
+/// answers an offer or a plan of the whole project.
+const NOT_IN_A_STAGE: [&str; 2] = [PROPOSE_PROJECT_PLAN, PROPOSE_DECISION];
+
 /// What a call does to the model: the tool and its input, without the reason
 /// for it. The model words that anew each time, also for the same change.
 fn change_key(name: &str, input: &Value) -> String {
@@ -3663,6 +3824,26 @@ fn questions_of(input: &Value) -> Option<Vec<Question>> {
                         .collect::<Option<_>>()?,
                 },
             })
+        })
+        .collect()
+}
+
+/// The user's answers to `questions`, one each in their order: one left out or
+/// blank takes the question's default.
+fn answered(questions: Vec<Question>, answers: &[Option<String>]) -> Vec<Answer> {
+    let given = |given: &Option<String>| given.as_deref().map(str::trim).map(str::to_string);
+    questions
+        .into_iter()
+        .zip(answers)
+        .map(|(item, answer)| {
+            let answer = given(answer)
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| item.default.clone());
+            Answer {
+                default: answer == item.default,
+                question: item.question,
+                answer,
+            }
         })
         .collect()
 }
@@ -3710,7 +3891,13 @@ fn reply_parts(entry: &Entry, opaque: bool) -> Vec<Part> {
 /// The parts of the user's message `entry`: the selection, the images
 /// `kept` holds, the answers, the approval, then the text. Without
 /// `images`, the model reads none, and a note says how many stay behind.
-fn user_parts(entry: &Entry, kept: &BTreeSet<u64>, images: bool, plans: &[Plan]) -> Vec<Part> {
+fn user_parts(
+    entry: &Entry,
+    kept: &BTreeSet<u64>,
+    images: bool,
+    plans: &[Plan],
+    runs: &[Run],
+) -> Vec<Part> {
     let mut parts = Vec::new();
     if !entry.selection.is_empty() {
         parts.push(Part::Text(selection_text(&entry.selection)));
@@ -3742,7 +3929,17 @@ fn user_parts(entry: &Entry, kept: &BTreeSet<u64>, images: bool, plans: &[Plan])
         parts.push(Part::Text(answers_text(&entry.answers)));
     }
     if let Some(approval) = &entry.approval {
-        parts.push(Part::Text(approval_text(approval, plans)));
+        let run = runs.iter().find(|run| run.plan == approval.plan);
+        parts.push(Part::Text(match run {
+            Some(run) => {
+                let plan = plans.iter().find(|p| p.reply == approval.plan);
+                run::approval_text(approval.edited, plan.and_then(|p| p.approved.as_ref()), run)
+            }
+            None => approval_text(approval, plans, entry.stage.is_some()),
+        }));
+    }
+    if entry.asks_stages {
+        parts.push(Part::Text(run::ASK_FOR_STAGES.into()));
     }
     if !entry.text.is_empty() {
         parts.push(Part::Text(entry.text.clone()));
@@ -3772,7 +3969,10 @@ fn answers_text(answers: &[Answer]) -> String {
 /// The user's approval as the model reads it: the plan goes in full, since
 /// the build follows it (F-204), and the reply that submitted it may be
 /// left out to fit the model's context window (F-307).
-fn approval_text(approval: &Approval, plans: &[Plan]) -> String {
+/// In a stage of a run the app gives it, under the user's yes to the whole
+/// (F-215).
+fn approval_text(approval: &Approval, plans: &[Plan], in_stage: bool) -> String {
+    let who = if in_stage { "The app" } else { "The user" };
     let plan = plans.iter().find(|p| p.reply == approval.plan);
     let mut text = match (approval.edited, plan.and_then(|p| p.approved.as_ref())) {
         (true, Some(edited)) => format!(
@@ -3781,10 +3981,10 @@ fn approval_text(approval: &Approval, plans: &[Plan]) -> String {
             serde_json::to_string(edited).unwrap_or_default()
         ),
         (_, Some(plan)) => format!(
-            "The user approved your plan as it is. Build it:\n{}",
+            "{who} approved your plan as it is. Build it:\n{}",
             serde_json::to_string(plan).unwrap_or_default()
         ),
-        _ => "The user approved your plan as it is. Build it.".to_string(),
+        _ => format!("{who} approved your plan as it is. Build it."),
     };
     text.push_str(
         "\nCall the tools step by step, with the ids the plan names. When the build is \
@@ -3938,6 +4138,7 @@ fn limit_text(reached: &Reached) -> String {
         Limit::Time => format!("{allowed} minutes"),
         Limit::Tokens => format!("{allowed} tokens"),
         Limit::Cost => format!("{allowed:.2} US dollars"),
+        Limit::RunCost => format!("{allowed:.2} US dollars for all stages"),
         Limit::Budget => format!("{allowed:.2} US dollars, its provider's budget for this month"),
         Limit::Context | Limit::Window => {
             format!("{allowed} tokens, the model's context window")
@@ -4126,7 +4327,7 @@ mod tests {
             None
         }
 
-        fn look(&mut self) -> Option<Look> {
+        fn look(&mut self, _: usize) -> Option<Look> {
             None
         }
 
@@ -4138,7 +4339,7 @@ mod tests {
             true
         }
 
-        fn changed(&self) -> bool {
+        fn changed(&self, _: usize) -> bool {
             true
         }
     }
@@ -5264,7 +5465,7 @@ mod tests {
             (self.ran.len() >= self.after).then_some(self.cause)
         }
 
-        fn look(&mut self) -> Option<Look> {
+        fn look(&mut self, _: usize) -> Option<Look> {
             None
         }
 
@@ -5276,7 +5477,7 @@ mod tests {
             true
         }
 
-        fn changed(&self) -> bool {
+        fn changed(&self, _: usize) -> bool {
             true
         }
     }
@@ -5602,7 +5803,7 @@ mod tests {
             None
         }
 
-        fn look(&mut self) -> Option<Look> {
+        fn look(&mut self, _: usize) -> Option<Look> {
             None
         }
 
@@ -5614,7 +5815,7 @@ mod tests {
             true
         }
 
-        fn changed(&self) -> bool {
+        fn changed(&self, _: usize) -> bool {
             !self.unchanged
         }
 

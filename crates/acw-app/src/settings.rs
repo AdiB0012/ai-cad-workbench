@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use acw_agent::Mode;
 use serde::{Deserialize, Serialize};
 
 use crate::first_run::FirstRun;
@@ -37,7 +38,7 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// no window and no panel sizes, version 12 no filament prices and version
 /// 13 no programs from outside; each reads as version 14 with the defaults
 /// of what it lacked.
-const SCHEMA_VERSION: u32 = 14;
+const SCHEMA_VERSION: u32 = 15;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +58,10 @@ pub struct AppSettings {
     /// says done (F-206). Missing from files before version 10: it does.
     #[serde(default = "yes")]
     pub looks_at_pictures: bool,
+    /// Whether the assistant builds a plan in one piece, or alone in stages,
+    /// or picks by the plan (F-215). Missing from files before version 15.
+    #[serde(default)]
+    pub mode: Mode,
     /// The id of the printer new projects start with (F-500). `None` until
     /// the user picks one, and in files before version 7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +219,7 @@ impl Default for AppSettings {
             models: ModelSettings::default(),
             limits: LimitSettings::default(),
             looks_at_pictures: true,
+            mode: Mode::default(),
             printer: None,
             first_run: None,
             slicer: None,
@@ -246,6 +252,7 @@ impl AppSettings {
             && (v >= 12 || (self.panel.sizes.is_empty() && self.window.is_none()))
             && (v >= 13 || self.printing == PrintingSettings::default())
             && (v >= 14 || !self.outside_programs)
+            && (v >= 15 || self.mode == Mode::default())
     }
 }
 

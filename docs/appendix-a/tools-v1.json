@@ -3596,6 +3596,51 @@
             },
             "maxItems": 100,
             "type": "array"
+          },
+          "stages": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "Only for a long plan: the parts, or the steps of a complex part, to build and check one by one. What several share comes first: sizes, spaces, interfaces.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "builds",
+                "call_count"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "builds": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 300,
+                  "description": "For the user, in one sentence."
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "description": "The parts it makes or changes."
+                },
+                "needs": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "description": "The earlier stages it builds on."
+                },
+                "call_count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              }
+            }
           }
         }
       },

@@ -43,7 +43,7 @@ impl Host for App {
     fn stopped(&self) -> Option<Cause> {
         self.stopped
     }
-    fn look(&mut self) -> Option<Look> {
+    fn look(&mut self, _: usize) -> Option<Look> {
         None
     }
     fn mark(&self) -> usize {
@@ -52,7 +52,7 @@ impl Host for App {
     fn back_to(&mut self, _: &Context, _: usize) -> bool {
         true
     }
-    fn changed(&self) -> bool {
+    fn changed(&self, _: usize) -> bool {
         true
     }
 }

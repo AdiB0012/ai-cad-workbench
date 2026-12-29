@@ -123,7 +123,7 @@ impl Host for App {
         None
     }
 
-    fn look(&mut self) -> Option<Look> {
+    fn look(&mut self, _: usize) -> Option<Look> {
         self.pictures.then(|| Look {
             parts: vec![Pictured {
                 part: "wishbone".into(),
@@ -144,7 +144,7 @@ impl Host for App {
         true
     }
 
-    fn changed(&self) -> bool {
+    fn changed(&self, _: usize) -> bool {
         !self.unchanged
     }
 }

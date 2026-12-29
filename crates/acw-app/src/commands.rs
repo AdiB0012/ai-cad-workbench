@@ -14,7 +14,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
+use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Mode, Outcome, RunLimits};
 use acw_core::motion::{Asked, Moved, Travel};
 use acw_gateway::Provider;
 use acw_tools::on_model::ModelSize;
@@ -32,6 +32,7 @@ use crate::own_layouts::Offered;
 use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
+use crate::run::Chosen;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
 use crate::slicing::{self, Order, Workshop};
@@ -645,15 +646,26 @@ impl Bench {
         app: &AppHandle<R>,
         start: impl FnOnce(&mut Workbench, &str) -> Result<ChatTurn, Failure> + Send + 'static,
     ) -> Result<Applied, Failure> {
+        self.start_step(app, |wb, at| start(wb, at).map(Some)).await
+    }
+
+    /// As [`Bench::start_turn`], for a step of a run (F-215): it may leave
+    /// the user to answer first, and then nothing streams.
+    async fn start_step<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        start: impl FnOnce(&mut Workbench, &str) -> Result<Option<ChatTurn>, Failure> + Send + 'static,
+    ) -> Result<Applied, Failure> {
         self.detect_before_turn(app).await;
         let (bench, app) = (self.clone(), app.clone());
         tauri::async_runtime::spawn_blocking(move || {
             bench.change(&app, |wb, at| {
-                let turn = start(wb, at)?;
                 // The reply's task, and the record a stop or a close looks
                 // for, start while the workbench is held: a command that
                 // follows the message finds them (F-309).
-                bench.stream(&app, turn);
+                if let Some(turn) = start(wb, at)? {
+                    bench.stream(&app, turn);
+                }
                 Ok(())
             })
         })
@@ -2203,6 +2215,77 @@ pub async fn chat_approve<R: Runtime>(
 ) -> Result<Applied, Failure> {
     let start = move |wb: &mut Workbench, at: &str| wb.chat_approve(plan, edited.as_ref(), at);
     bench.start_turn(&app, start).await
+}
+
+/// Asks the assistant for the plan of the reply `plan` once more, with
+/// stages, since the user wants it built alone (F-215).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_ask_stages<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    plan: u64,
+) -> Result<Applied, Failure> {
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_ask_stages(plan, at);
+    bench.start_turn(&app, start).await
+}
+
+/// Approves the plan card of the reply `plan` as a run (F-215): the assistant
+/// builds its stages alone, within `limits`. `edited` is as for
+/// [`chat_approve`].
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_run<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    plan: u64,
+    edited: Option<Value>,
+    limits: RunLimits,
+) -> Result<Applied, Failure> {
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_run(plan, edited.as_ref(), limits, at);
+    bench.start_step(&app, start).await
+}
+
+/// Answers what the stage `stage` of the run asked (F-203, F-215), one answer
+/// for each question; one left out takes its default.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_run_answer<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    stage: usize,
+    answers: Vec<Option<String>>,
+) -> Result<Applied, Failure> {
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_run_answer(stage, &answers, at);
+    bench.start_step(&app, start).await
+}
+
+/// Lets the run that waits go on (F-215).
+#[tauri::command]
+pub async fn chat_run_go_on<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    bench.start_step(&app, Workbench::chat_run_go_on).await
+}
+
+/// Accepts the stages `stages` of the run that waits, each as an undo step
+/// with its own name, and rejects the others (F-205, F-215).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_run_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    stages: Vec<Chosen>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.chat_run_accept(&stages, at)).await
+}
+
+/// Says how the assistant builds plans from now on (F-215): in one piece,
+/// alone in stages, or by the plan.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_mode<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    mode: Mode,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_mode(mode)).await
 }
 
 /// What an edit of a plan card comes to before its approval: which of its

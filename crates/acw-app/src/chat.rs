@@ -7,8 +7,8 @@ use acw_agent::memory::{Offer, OfferState};
 use acw_agent::proposal::{Proposal, ProposalInput, ProposalState};
 use acw_agent::saved::Origin;
 use acw_agent::{
-    Attached, Called, Check, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState,
-    Question, Ran, Reached, State, Verdict, Waiting,
+    Answer, Attached, Called, Check, Confirm, Conversation, Entry, Limit, Limits, Mode, Plan,
+    PlanState, Question, Ran, Reached, StageOf, State, Verdict, Waiting,
 };
 use acw_core::project_plan::ProjectPlan;
 use acw_gateway::{Abilities, Role};
@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::costs::TotalView;
+use crate::run::{self, PickView, RunView, Ties};
 use crate::selection::{Kind, Selected};
 use crate::target::TargetChange;
 use crate::workbench::Failure;
@@ -49,8 +50,17 @@ pub struct ChatView {
     /// The decisions the model offered to remember, oldest first, each under
     /// its reply (F-212). They hold nothing up.
     pub offers: Vec<OfferView>,
+    /// The runs of several stages, oldest first, each under the reply that
+    /// proposed its plan (F-215).
+    pub runs: Vec<RunView>,
+    /// How the user wants plans built: `auto`, `assistant` or `agent`.
+    pub mode: Mode,
+    /// The model in use can build in stages alone. Without, the switch says
+    /// why, and every plan is one build.
+    pub can_run: bool,
     /// What the conversation waits for from the user: `answers`,
-    /// `approval`, `review`, `confirmation` or `project_plan`.
+    /// `approval`, `review`, `confirmation`, `project_plan` or `run`: the
+    /// stages of a run (F-215).
     pub waiting: Option<&'static str>,
     /// The tool call that waits for the user's click, while it waits
     /// (F-209, NF-12).
@@ -88,6 +98,9 @@ impl Default for ChatView {
             plans: Vec::new(),
             proposals: Vec::new(),
             offers: Vec::new(),
+            runs: Vec::new(),
+            mode: Mode::default(),
+            can_run: true,
             waiting: None,
             confirming: None,
             limits: LimitsView::default(),
@@ -162,7 +175,8 @@ impl From<Limits> for LimitsView {
 pub struct ReachedView {
     /// `tool_calls`, `stalled`: so many of them got the build no further,
     /// `repeated`: so many replies had a call refused for the same reason,
-    /// `time`, `tokens`, `cost`, `budget`: the provider's budget for the
+    /// `time`, `tokens`, `cost`, `run_cost`: that of all stages (F-215),
+    /// `budget`: the provider's budget for the
     /// month (F-305), or `context`: the model's window (F-307).
     pub limit: &'static str,
     pub allowed: f64,
@@ -203,8 +217,8 @@ impl From<Abilities> for AbilitiesView {
 pub struct PlanView {
     /// The reply that proposed it.
     pub reply: u64,
-    /// `proposed`, `set_aside`, `building`, `review`, `accepted`,
-    /// `rejected`, `unchanged`: the build left the model as it was, so
+    /// `proposed`, `set_aside`, `building`, `running`: its stages are built
+    /// one after the other (F-215), `review`, `accepted`, `rejected`, `unchanged`: the build left the model as it was, so
     /// nothing waits, `stopped` or `lost`: the project closed before the
     /// user accepted the change.
     pub state: &'static str,
@@ -217,6 +231,9 @@ pub struct PlanView {
     /// the plan waits for approval: the card says so before (F-209).
     /// `None` when the plan fits them.
     pub raises: Option<RaisesView>,
+    /// How the card proposes to build it, while it waits for approval
+    /// (F-215).
+    pub picks: Option<PickView>,
     /// The last Verify of the build: what the core measured, not what the
     /// model said (AD-18). A check whose correction the user said yes to
     /// stands as the correction was measured.
@@ -369,6 +386,11 @@ pub struct MessageView {
     /// The program from outside that wrote the message where the user's
     /// would stand (F-310).
     pub by: Option<String>,
+    /// The stage of a run it belongs to (F-215). The app wrote the message
+    /// that starts one.
+    pub stage: Option<StageOf>,
+    /// The user wanted the plan before it in stages.
+    pub asks_stages: bool,
 }
 
 /// Which try of a reply came after one that failed (F-309).
@@ -467,13 +489,15 @@ pub fn to_agent(selected: &Selected) -> acw_agent::Selected {
 }
 
 /// The slice for `chat`, with the connected model's name and what it can
-/// do. `planned` is the open project's plan, which a proposal adds to.
+/// do. `planned` is the open project's plan, which a proposal adds to, and
+/// `ties` says which stages of the run that waits go together.
 pub fn view(
     chat: &Conversation,
     model: Option<&str>,
     program: Option<&str>,
     abilities: Abilities,
     planned: Option<&ProjectPlan>,
+    ties: &Ties,
 ) -> ChatView {
     ChatView {
         model: model.map(str::to_string),
@@ -485,23 +509,23 @@ pub fn view(
             reply: q.reply,
             items: q.items.iter().map(question).collect(),
         }),
-        plans: chat
-            .plans()
-            .iter()
-            .map(|p| plan(p, chat.limits()))
-            .collect(),
+        plans: chat.plans().iter().map(|p| plan(p, chat)).collect(),
         proposals: chat
             .proposals()
             .iter()
             .map(|p| proposal(p, planned))
             .collect(),
         offers: offers(chat),
+        runs: chat.runs().iter().map(|r| run::view(r, ties)).collect(),
+        mode: chat.mode(),
+        can_run: chat.can_run(),
         waiting: chat.waiting().map(|w| match w {
             Waiting::Answers => "answers",
             Waiting::Approval => "approval",
             Waiting::Review => "review",
             Waiting::Confirmation => "confirmation",
             Waiting::ProjectPlan => "project_plan",
+            Waiting::Run => "run",
         }),
         confirming: chat.confirming().map(|c| ConfirmingView {
             reply: c.reply,
@@ -536,6 +560,7 @@ pub(crate) fn reached(reached: &Reached) -> ReachedView {
             Limit::Time => "time",
             Limit::Tokens => "tokens",
             Limit::Cost => "cost",
+            Limit::RunCost => "run_cost",
             Limit::Budget => "budget",
             Limit::Context => "context",
             Limit::Window => "window",
@@ -559,7 +584,7 @@ fn raises(card: &Plan, limits: Limits) -> Option<RaisesView> {
     (raises.tool_calls.is_some() || raises.tokens.is_some()).then_some(raises)
 }
 
-fn plan(card: &Plan, limits: Limits) -> PlanView {
+fn plan(card: &Plan, chat: &Conversation) -> PlanView {
     // A plan is plain data; it serialises.
     let json = |p| serde_json::to_value(p).unwrap_or_default();
     PlanView {
@@ -568,6 +593,7 @@ fn plan(card: &Plan, limits: Limits) -> PlanView {
             PlanState::Proposed => "proposed",
             PlanState::SetAside => "set_aside",
             PlanState::Building => "building",
+            PlanState::Running => "running",
             PlanState::Review => "review",
             PlanState::Accepted => "accepted",
             PlanState::Rejected => "rejected",
@@ -577,7 +603,8 @@ fn plan(card: &Plan, limits: Limits) -> PlanView {
         },
         proposed: json(&card.proposed),
         approved: card.approved.as_ref().map(json),
-        raises: raises(card, limits),
+        raises: raises(card, chat.limits()),
+        picks: (card.state == PlanState::Proposed).then(|| run::picks(chat, card.current())),
         verdict: card.result(),
         corrections: corrections(card),
         rounds: card.rounds,
@@ -662,7 +689,15 @@ fn offers(chat: &Conversation) -> Vec<OfferView> {
     chat.offers().iter().enumerate().map(view).collect()
 }
 
-fn question(item: &Question) -> QuestionView {
+pub(crate) fn answer(given: &Answer) -> AnswerView {
+    AnswerView {
+        question: given.question.clone(),
+        answer: given.answer.clone(),
+        default: given.default,
+    }
+}
+
+pub(crate) fn question(item: &Question) -> QuestionView {
     QuestionView {
         question: item.question.clone(),
         default: item.default.clone(),
@@ -708,15 +743,7 @@ fn message(entry: &Entry) -> MessageView {
             wait_s: retry.wait_s,
         }),
         calls: entry.calls.iter().map(call).collect(),
-        answers: entry
-            .answers
-            .iter()
-            .map(|a| AnswerView {
-                question: a.question.clone(),
-                answer: a.answer.clone(),
-                default: a.default,
-            })
-            .collect(),
+        answers: entry.answers.iter().map(answer).collect(),
         approval: entry.approval.as_ref().map(|a| ApprovalView {
             plan: a.plan,
             edited: a.edited,
@@ -732,6 +759,8 @@ fn message(entry: &Entry) -> MessageView {
             id.to_string()
         }),
         by: entry.by.clone(),
+        stage: entry.stage,
+        asks_stages: entry.asks_stages,
     }
 }
 

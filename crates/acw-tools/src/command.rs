@@ -581,6 +581,14 @@ impl CommandPath {
         Some(self.gate.shown(self.transactions.view(), build, enough))
     }
 
+    /// The parts of the model before the change number `call` of the open
+    /// workspace, as [`CommandPath::staged_shown`] gives those of now, and
+    /// without a rebuild (F-206).
+    pub fn shown_before(&mut self, call: usize) -> Result<Vec<(String, Shown)>, ToolError> {
+        let before = self.staged_before(call)?;
+        Ok(self.gate.shown(&before, &[], &|| false))
+    }
+
     /// Where the parts of the committed model stand (F-111): see
     /// [`Gate::places`].
     pub fn places(&mut self) -> Vec<(String, Placed)> {
@@ -1578,7 +1586,7 @@ impl CommandPath {
 
     /// The model before the change number `call` of the open workspace, or
     /// with all of them.
-    fn staged_before(&self, call: usize) -> Result<ProjectState, ToolError> {
+    pub fn staged_before(&self, call: usize) -> Result<ProjectState, ToolError> {
         let turn = self.turn.as_ref();
         let savepoint = match turn.and_then(|turn| turn.savepoints.get(call)) {
             Some(savepoint) => *savepoint,

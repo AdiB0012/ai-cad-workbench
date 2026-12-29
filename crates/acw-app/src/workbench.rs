@@ -57,6 +57,7 @@ use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::refusal::Refusal;
 use crate::resolution::ResolutionView;
+use crate::run::{Chosen, Ties};
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
 use crate::shared::Shared;
@@ -68,7 +69,7 @@ use crate::versions::{Kept, VersionsView};
 use crate::window::WindowPlace;
 use acw_agent::{
     AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host,
-    Limits, Outcome, PlanInput, Summary, Verdict, Waiting,
+    Limits, Mode, Outcome, PlanInput, RunLimits, Summary, Verdict, Waiting,
 };
 use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
@@ -1049,6 +1050,8 @@ pub struct Workbench {
     halt: Halt,
     /// The AI turn under way, or waiting for the user's click.
     live: Option<LiveTurn>,
+    /// Which stages of the run that waits for the user go together (F-215).
+    ties: Ties,
     /// The egress guard every request goes through (AD-08).
     net: Option<Arc<Net>>,
     /// Where the app's settings file lives, if the system gives a folder.
@@ -1262,6 +1265,7 @@ impl Workbench {
             price: None,
             halt: Halt::default(),
             live: None,
+            ties: Ties::new(),
             net: None,
             settings_folder: None,
             settings: AppSettings::default(),
@@ -1344,6 +1348,7 @@ impl Workbench {
         self.settings_folder = folder;
         self.chat.set_limits(settings.limits.into());
         self.chat.set_looks(settings.looks_at_pictures);
+        self.chat.set_mode(settings.mode);
         self.programs.choose(settings.slicer.clone());
         self.settings = settings;
         self.settings_unreadable = unreadable.is_some();
@@ -1379,6 +1384,21 @@ impl Workbench {
         self.settings = settings;
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         self.chat.set_looks(looks);
+        saved
+    }
+
+    /// Says how the assistant builds plans from now on, and keeps it in the
+    /// settings file (F-215). As for [`Workbench::set_limits`], it holds even
+    /// when the file cannot be written.
+    pub fn set_mode(&mut self, mode: Mode) -> Result<(), Failure> {
+        let settings = AppSettings {
+            mode,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        self.chat.set_mode(mode);
         saved
     }
 
@@ -2353,6 +2373,9 @@ impl Workbench {
     fn show_conversation(&mut self, mut chat: Conversation) {
         chat.set_limits(self.chat.limits());
         chat.set_looks(self.chat.looks());
+        chat.set_mode(self.chat.mode());
+        // So the switch knows what the model can do before the first message.
+        chat.set_abilities(self.abilities());
         chat.set_price(self.price);
         self.chat = chat;
         self.guest = None;
@@ -2405,7 +2428,7 @@ impl Workbench {
     fn conversation_is_free(&self) -> Result<(), Failure> {
         let busy = match (self.chat.turn(), self.chat.waiting()) {
             (Some(_), _) => AgentError::TurnRunning,
-            (None, Some(Waiting::Review)) => AgentError::ReviewWaiting,
+            (None, Some(Waiting::Review | Waiting::Run)) => AgentError::ReviewWaiting,
             (None, Some(Waiting::Confirmation)) => AgentError::ConfirmationWaiting,
             (None, Some(Waiting::Answers | Waiting::Approval | Waiting::ProjectPlan) | None) => {
                 return Ok(());
@@ -3397,18 +3420,24 @@ impl Workbench {
         let Phase::Open(open) = &self.phase else {
             return Err(no_project());
         };
-        if self.chat.waiting() != Some(Waiting::Review) {
+        if !self.change_waits() {
             return Err(agent_failure(AgentError::NoReview));
         }
         let meshes = self.ghost.iter().map(|v| v.mesh.clone()).collect();
         Ok((open.root().to_path_buf(), meshes))
     }
 
+    /// Whether a change of the assistant waits for the user: that of one
+    /// build, or those of a run's stages (F-215).
+    fn change_waits(&self) -> bool {
+        matches!(self.chat.waiting(), Some(Waiting::Review | Waiting::Run))
+    }
+
     /// Whether the staged workspace holds a change that waits for the user:
     /// a build's, a fix's or an optimization's (F-205, F-214, F-505), or a
     /// kept version held against the project (F-114).
     fn reviewing(&self) -> bool {
-        self.chat.waiting() == Some(Waiting::Review)
+        self.change_waits()
             || self.failed.as_ref().and_then(Failed::previewing).is_some()
             || self.optimizing.as_ref().is_some_and(Optimizing::previewing)
             || self.kept.comparing().is_some()
@@ -3928,6 +3957,118 @@ impl Workbench {
         serde_json::from_value(input.clone()).map_err(|err| invalid(err.to_string()))
     }
 
+    /// Asks the assistant for the plan of the reply `plan` once more, with
+    /// stages, since the user wants it built alone (F-215).
+    pub fn chat_ask_stages(&mut self, plan: u64, at: &str) -> Result<ChatTurn, Failure> {
+        self.chat_start(at, false, |chat, _| chat.ask_for_stages(plan))
+    }
+
+    /// Approves the plan card of the reply `plan` as a run within `limits`
+    /// (F-215): its stages are built one after the other in one staged
+    /// workspace, and wait for the user together. A stage whose part has an
+    /// open question in the project plan waits for the answer (F-901).
+    /// Answers the first reply to stream, or `None` when every stage waits.
+    pub fn chat_run(
+        &mut self,
+        plan: u64,
+        edited: Option<&Value>,
+        limits: RunLimits,
+        at: &str,
+    ) -> Result<Option<ChatTurn>, Failure> {
+        let edited = match edited {
+            None => None,
+            Some(input) => Some(self.sound_plan(input)?),
+        };
+        let planned = self.open_mut()?.path.transactions().state().plan().clone();
+        self.chat_step(at, false, false, |chat, selection, host| {
+            let card = chat.plans().iter().find(|card| card.reply == plan);
+            let input = edited.as_ref().or(card.map(|card| card.current()));
+            let asked = input.map_or(Vec::new(), |input| crate::run::asked(input, &planned));
+            chat.approve_run(plan, edited, limits, &asked, selection, host)
+        })
+    }
+
+    /// Answers what the stage `stage` of the run asked, one answer each; one
+    /// left out takes the question's default. A run that waits goes on with
+    /// it, and one at work takes it in its turn.
+    pub fn chat_run_answer(
+        &mut self,
+        stage: usize,
+        answers: &[Option<String>],
+        at: &str,
+    ) -> Result<Option<ChatTurn>, Failure> {
+        if self.chat.run_waiting().is_some() {
+            return self.chat_step(at, false, true, |chat, _, host| {
+                chat.answer_stage(stage, answers, host)
+            });
+        }
+        self.open_mut()?;
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(no_project());
+        };
+        let mut host = open.turn_host(at, None, &self.meter);
+        self.chat
+            .answer_stage(stage, answers, &mut host)
+            .map_err(agent_failure)?;
+        self.keep_conversation(at);
+        Ok(None)
+    }
+
+    /// Lets the run that waits go on (F-215), on the model that is picked
+    /// now.
+    pub fn chat_run_go_on(&mut self, at: &str) -> Result<Option<ChatTurn>, Failure> {
+        self.chat_step(at, false, true, |chat, _, host| chat.go_on(host).map(Some))
+    }
+
+    /// The user accepts the stages `chosen` of the run that waits, and rejects
+    /// the others (F-205, F-215). Each becomes an undo step of its own, all of
+    /// them or none: a choice the project does not build with is refused, and
+    /// everything waits as before.
+    pub fn chat_run_accept(&mut self, chosen: &[Chosen], at: &str) -> Result<(), Failure> {
+        self.open_mut()?;
+        let run = self
+            .chat
+            .run_waiting()
+            .ok_or_else(|| agent_failure(AgentError::NoReview))?;
+        let mut chosen: Vec<&Chosen> = chosen.iter().collect();
+        chosen.sort_by_key(|one| one.stage);
+        chosen.dedup_by_key(|one| one.stage);
+        let built: Vec<usize> = run.built().collect();
+        if let Some(other) = chosen.iter().find(|one| !built.contains(&one.stage)) {
+            return Err(Failure::new(
+                "refused",
+                format!("stage {} built nothing to accept", other.stage + 1),
+            ));
+        }
+        // A stage that changed nothing has nothing to undo either.
+        let stages: Vec<acw_tools::Stage> = chosen
+            .iter()
+            .map(|one| acw_tools::Stage {
+                label: one.label.clone(),
+                calls: run.stages[one.stage].calls.clone(),
+            })
+            .filter(|stage| !stage.calls.is_empty())
+            .collect();
+        let accepted: Vec<usize> = chosen.iter().map(|one| one.stage).collect();
+        let Open {
+            session, path, log, ..
+        } = self.open_mut()?;
+        if stages.is_empty() {
+            path.reject(&Context::user(), at, log)
+                .map_err(|err| Failure::new("refused", err.to_string()))?;
+        } else {
+            let mut sinks = Sinks {
+                journal: session.journal(),
+                log,
+            };
+            path.accept_stages(&Context::user(), &stages, at, &mut sinks)
+                .map_err(|err| Failure::new("refused", err.to_string()))?;
+        }
+        self.chat.decide_run(&accepted).map_err(agent_failure)?;
+        self.keep_conversation(at);
+        Ok(())
+    }
+
     /// The user accepts the change the assistant's build left in the
     /// staged workspace: it commits as one undo step named `label`, in the
     /// UI's language (F-204, F-205). The conversation hears of it only
@@ -3953,13 +4094,20 @@ impl Workbench {
     /// that no longer stages anything has nothing to drop, so the user can
     /// always leave the review.
     pub fn chat_reject(&mut self, at: &str) -> Result<(), Failure> {
-        self.review_waiting()?;
+        let run = self.chat.run_waiting().is_some();
+        if !run {
+            self.review_waiting()?;
+        }
         let Open { path, log, .. } = self.open_mut()?;
         if path.transactions().is_staging() {
             path.reject(&Context::user(), at, log)
                 .map_err(|err| Failure::new("refused", err.to_string()))?;
         }
-        self.chat.reject().map_err(agent_failure)?;
+        if run {
+            self.chat.decide_run(&[]).map_err(agent_failure)?;
+        } else {
+            self.chat.reject().map_err(agent_failure)?;
+        }
         self.keep_conversation(at);
         Ok(())
     }
@@ -3975,7 +4123,7 @@ impl Workbench {
         yes: bool,
         at: &str,
     ) -> Result<(), Failure> {
-        self.review_waiting()?;
+        self.open_mut()?;
         self.chat.correct(plan, check, yes).map_err(agent_failure)?;
         self.keep_conversation(at);
         Ok(())
@@ -4127,6 +4275,26 @@ impl Workbench {
             Vec<acw_agent::Selected>,
         ) -> Result<(u64, ChatRequest), AgentError>,
     ) -> Result<ChatTurn, Failure> {
+        self.chat_step(at, images, false, |chat, selection, _| {
+            start(chat, selection).map(Some)
+        })?
+        .ok_or_else(|| agent_failure(AgentError::NoRun))
+    }
+
+    /// As [`Workbench::chat_start`], where the step may leave the user to
+    /// answer first: then no reply streams, and the workspace stays open
+    /// (F-215). `goes_on`: the workspace is that of the run that waits.
+    fn chat_step(
+        &mut self,
+        at: &str,
+        images: bool,
+        goes_on: bool,
+        start: impl FnOnce(
+            &mut Conversation,
+            Vec<acw_agent::Selected>,
+            &mut TurnHost<'_>,
+        ) -> Result<Option<(u64, ChatRequest)>, AgentError>,
+    ) -> Result<Option<ChatTurn>, Failure> {
         self.open_mut()?;
         // F-310: what the user says to a program that waits for them goes to
         // that program.
@@ -4136,7 +4304,7 @@ impl Workbench {
             .filter(|guest| self.clients.desk.waits_for_user(guest.client))
             .map(|guest| Arc::clone(&guest.driver));
         if let Some(driver) = guest {
-            let started = self.turn_of(driver, None, at, images, start)?;
+            let started = self.turn_of(driver, None, at, images, goes_on, start)?;
             self.clients.desk.goes_on();
             return Ok(started);
         }
@@ -4145,7 +4313,7 @@ impl Workbench {
             .clone()
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
         let kind = self.settings.models.provider;
-        self.turn_of(provider, Some(kind), at, images, start)
+        self.turn_of(provider, Some(kind), at, images, goes_on, start)
     }
 
     /// The program `client`, which the app shows as `name`, begins the piece
@@ -4208,8 +4376,12 @@ impl Workbench {
             None,
             at,
             false,
-            |chat, selection| chat.begin(&task, selection),
+            false,
+            |chat, selection, _| chat.begin(&task, selection).map(Some),
         );
+        let started = started.and_then(|turn| {
+            turn.ok_or_else(|| Failure::new("invalid_task", "the work did not begin"))
+        });
         match started {
             Ok(turn) => {
                 let number = driver.work();
@@ -4282,7 +4454,7 @@ impl Workbench {
         saved
     }
 
-    /// Starts a turn as [`Workbench::chat_start`] does, on `provider`: the
+    /// Starts a turn as [`Workbench::chat_step`] does, on `provider`: the
     /// model of the adapter `kind`, or a program from outside without one.
     fn turn_of(
         &mut self,
@@ -4290,16 +4462,23 @@ impl Workbench {
         kind: Option<Option<ProviderKind>>,
         at: &str,
         images: bool,
+        goes_on: bool,
         start: impl FnOnce(
             &mut Conversation,
             Vec<acw_agent::Selected>,
-        ) -> Result<(u64, ChatRequest), AgentError>,
-    ) -> Result<ChatTurn, Failure> {
+            &mut TurnHost<'_>,
+        ) -> Result<Option<(u64, ChatRequest)>, AgentError>,
+    ) -> Result<Option<ChatTurn>, Failure> {
         self.open_mut()?;
         // The build's change holds the workspace until the user decides
         // (F-204, F-205), and so do a call that waits for a click (F-209)
-        // and a fix under preview (F-214).
-        self.nothing_waits()?;
+        // and a fix under preview (F-214). A run that waits goes on in its
+        // own (F-215).
+        if !goes_on {
+            self.nothing_waits()?;
+        } else if self.chat.run_waiting().is_none() {
+            return Err(agent_failure(AgentError::NoRun));
+        }
         // A turn that runs stops at the budget as at a limit.
         let budget = match kind {
             Some(_) => self.within_budget(at)?,
@@ -4374,15 +4553,26 @@ impl Workbench {
             None => Actor::McpClient,
         };
         ctx.read_outside_text |= images || kind.is_none();
-        let revision = path.transactions().revision();
-        path.begin(&ctx, revision, at, log)
-            .map_err(|err| Failure::new("refused", err.to_string()))?;
-        match start(&mut self.chat, selection) {
-            Ok((id, request)) => {
+        if !goes_on {
+            let revision = path.transactions().revision();
+            path.begin(&ctx, revision, at, log)
+                .map_err(|err| Failure::new("refused", err.to_string()))?;
+        }
+        let control = TurnControl::of(self.halt.clone(), kind.is_none());
+        let mut host = open.turn_host(at, Some(&control), &self.meter);
+        match start(&mut self.chat, selection, &mut host) {
+            Ok(None) => {
+                self.failed = None;
+                self.optimizing = None;
+                self.live = None;
+                self.ties = self.run_ties();
+                self.keep_conversation(at);
+                Ok(None)
+            }
+            Ok(Some((id, request))) => {
                 // The turn may change what the fixes are for (F-214).
                 self.failed = None;
                 self.optimizing = None;
-                let control = TurnControl::of(self.halt.clone(), kind.is_none());
                 let bill = Arc::new(Bill {
                     provider: adapter,
                     model: provider.model().to_owned(),
@@ -4396,7 +4586,7 @@ impl Workbench {
                     key,
                 });
                 self.keep_conversation(at);
-                Ok(ChatTurn {
+                Ok(Some(ChatTurn {
                     id,
                     request,
                     provider,
@@ -4404,11 +4594,15 @@ impl Workbench {
                     bill,
                     wait: Duration::ZERO,
                     loads,
-                })
+                }))
             }
             Err(err) => {
-                // Nothing was staged; the workspace closes again.
-                let _ = path.reject(&ctx, at, log);
+                // Nothing was staged; the workspace closes again. That of a
+                // run stays as it is.
+                if !goes_on {
+                    let Open { path, log, .. } = &mut **open;
+                    let _ = path.reject(&ctx, at, log);
+                }
                 Err(agent_failure(err))
             }
         }
@@ -4594,7 +4788,7 @@ impl Workbench {
                 self.chat.set_price(self.price);
                 let keep = matches!(
                     self.chat.waiting(),
-                    Some(Waiting::Review | Waiting::Confirmation)
+                    Some(Waiting::Review | Waiting::Confirmation | Waiting::Run)
                 );
                 if let Phase::Open(open) = &mut self.phase
                     && !keep
@@ -4606,9 +4800,18 @@ impl Workbench {
                 if self.chat.waiting() != Some(Waiting::Confirmation) {
                     self.live = None;
                 }
+                self.ties = self.run_ties();
                 None
             }
             Finished::Stale => None,
+        }
+    }
+
+    /// Which stages of the run that waits go together (F-205, F-215).
+    fn run_ties(&self) -> Ties {
+        match (&self.phase, self.chat.run_waiting()) {
+            (Phase::Open(open), Some(run)) => crate::run::ties(run, &open.path),
+            _ => Ties::new(),
         }
     }
 
@@ -4724,6 +4927,7 @@ impl Workbench {
                 Phase::Open(open) => Some(open.path.transactions().state().plan()),
                 Phase::Closed | Phase::Recovering(_) => None,
             },
+            &self.ties,
         );
         if let (Some(asked), Phase::Open(open)) = (&mut slices.chat.confirming, &self.phase)
             && let Ok(call) = open.path.registry().read(&asked.tool, &asked.input)
@@ -5946,13 +6150,13 @@ impl Host for TurnHost<'_> {
         self.control.and_then(TurnControl::stopped)
     }
 
-    fn look(&mut self) -> Option<acw_agent::Look> {
+    fn look(&mut self, since: usize) -> Option<acw_agent::Look> {
         let (path, project) = (&mut *self.path, self.project);
         // What is built again for its pictures is no change of the model.
         self.meter
             .unless(
                 |_| true,
-                || Self::work(self.control, || pictured(path, project)),
+                || Self::work(self.control, || pictured(path, project, since)),
             )
             .flatten()
     }
@@ -5970,19 +6174,44 @@ impl Host for TurnHost<'_> {
         true
     }
 
-    fn changed(&self) -> bool {
+    fn changed(&self, since: usize) -> bool {
         // What the turn changed and changed back is no change either.
-        let transactions = self.path.transactions();
-        transactions.view() != transactions.state()
+        let view = self.path.transactions().view();
+        self.path
+            .staged_before(since)
+            .is_ok_and(|before| before != *view)
+    }
+
+    fn summary(&mut self) -> Option<Summary> {
+        // F-215: the next stage builds on what is staged. The panels know
+        // only the committed model, so their findings are not in it.
+        let path = &mut *self.path;
+        let places = path.staged_places().unwrap_or_default();
+        let mut level = |detail: &str| {
+            let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
+            let state = path.transactions().view();
+            read.ok.then(|| {
+                let stood = crate::assembly::stood(state, places.clone(), &[], &BTreeMap::new());
+                with_places(inside_only(read.measure, state), &stood)
+            })
+        };
+        let (features, outline) = (level("features")?, level("outline")?);
+        Some(Summary {
+            features,
+            outline,
+            made_for: crate::target::of_project_in_app_words(path.transactions().view()),
+            memory: Default::default(),
+        })
     }
 }
 
 /// The pictures of the parts the turn changed, in the model's order (F-206).
 /// A part whose rebuild the gate let go of is built again. One without a
-/// rebuild has no picture, and is named.
-fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
-    let committed = path.shown(&[]);
-    let changed: Vec<String> = altered(&keys(&committed), path.staged_shown(&[])?)
+/// rebuild has no picture, and is named. A stage of a run looks at what it
+/// changed itself, so from the change number `since` on (F-215).
+fn pictured(path: &mut CommandPath, project: &Path, since: usize) -> Option<acw_agent::Look> {
+    let before = path.shown_before(since).ok()?;
+    let changed: Vec<String> = altered(&keys(&before), path.staged_shown(&[])?)
         .into_iter()
         .map(|(part, _)| part)
         .collect();

@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use acw_agent::context::{self, Window};
+use acw_agent::run::RUN_WINDOW;
 use acw_agent::{
     Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, Look,
     MAX_TOKENS, Memory, Outcome, Phase, PlanInput, State, Status, Summary, USE_TOOL, Verdict,
@@ -29,12 +30,15 @@ const FREE: u64 = 6_000;
 /// The estimated tokens the instructions and the tools of each phase may
 /// take. Clarify and Plan have to leave some room in a window of 8,192
 /// tokens, where a small model still answers questions about the model: the
-/// first number is for what they send there, the second for every tool.
-/// Every tool of Act goes to a model whose request holds twice as much.
-const BUDGETS: [(Phase, u64, u64); 3] = [
-    (Phase::Clarify, 5_300, 7_200),
-    (Phase::Plan, 5_100, 7_020),
-    (Phase::Act, 22_700, 22_700),
+/// first number is for what they send there, the second for the window of a
+/// local model that builds, and the third for every tool. The third is for a
+/// window of [`RUN_WINDOW`] or more, where the list of stages is little
+/// (F-215). Every tool of Act goes to a model whose request holds twice as
+/// much.
+const BUDGETS: [(Phase, u64, u64, u64); 3] = [
+    (Phase::Clarify, 5_300, 7_200, 7_400),
+    (Phase::Plan, 5_100, 7_020, 7_240),
+    (Phase::Act, 22_700, 22_700, 22_700),
 ];
 
 /// The tools a small window goes without: a project plan does not fit there
@@ -58,16 +62,29 @@ fn without(mut tools: Vec<ToolDef>, gone: &[&str]) -> Vec<ToolDef> {
     tools
 }
 
+/// `tools` with a plan that does without `fields`.
+fn plan_without(mut tools: Vec<ToolDef>, fields: &[&str]) -> Vec<ToolDef> {
+    // A build has its plan already.
+    if let Some(plan) = tools.iter_mut().find(|tool| tool.name == "submit_plan") {
+        let all = plan.input_schema["properties"].as_object_mut().unwrap();
+        assert!(fields.iter().all(|field| all.remove(*field).is_some()));
+    }
+    tools
+}
+
+/// What a phase offers in the window of a local model: no run of several
+/// stages fits it (F-215).
+fn for_local(tools: Vec<ToolDef>) -> Vec<ToolDef> {
+    plan_without(tools, &["stages"])
+}
+
 /// What a phase offers in a window that holds a small build: the plan there
 /// names no components, and no spaces for them (F-407).
 fn for_small_build(tools: Vec<ToolDef>) -> Vec<ToolDef> {
-    let mut tools = without(tools, &FOR_LARGE);
-    // A build has its plan already.
-    if let Some(plan) = tools.iter_mut().find(|tool| tool.name == "submit_plan") {
-        let fields = plan.input_schema["properties"].as_object_mut().unwrap();
-        assert!(fields.remove("components").is_some() && fields.remove("spaces").is_some());
-    }
-    tools
+    plan_without(
+        for_local(without(tools, &FOR_LARGE)),
+        &["components", "spaces"],
+    )
 }
 
 /// What a phase offers in a window of 8,192 tokens.
@@ -87,10 +104,13 @@ fn window(tokens: u32) -> Window {
 fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     let sizes: Vec<(Phase, u64, u64)> = BUDGETS
         .into_iter()
-        .flat_map(|(phase, small, whole)| {
-            let every = context::fixed_tokens(instructions(phase), &offered(phase));
-            let fewer = context::fixed_tokens(instructions(phase), &for_small(offered(phase)));
-            [(phase, fewer, small), (phase, every, whole)]
+        .flat_map(|(phase, small, local, whole)| {
+            let takes = |tools: Vec<ToolDef>| context::fixed_tokens(instructions(phase), &tools);
+            [
+                (phase, takes(for_small(offered(phase))), small),
+                (phase, takes(for_local(offered(phase))), local),
+                (phase, takes(offered(phase)), whole),
+            ]
         })
         .collect();
     let report: Vec<String> = sizes
@@ -120,7 +140,9 @@ fn a_small_window_leaves_out_what_the_user_has_in_the_window() {
         (Some(8_192), &for_small(every.clone())),
         (Some(10_000), &small),
         (Some(16_384), &small),
-        (Some(LOCAL), &every),
+        (Some(LOCAL), &for_local(every.clone())),
+        (Some(RUN_WINDOW - 1), &for_local(every.clone())),
+        (Some(RUN_WINDOW), &every),
         (Some(200_000), &every),
         (None, &every),
     ] {
@@ -190,7 +212,7 @@ impl Host for Building {
         None
     }
 
-    fn look(&mut self) -> Option<Look> {
+    fn look(&mut self, _: usize) -> Option<Look> {
         None
     }
 
@@ -202,7 +224,7 @@ impl Host for Building {
         true
     }
 
-    fn changed(&self) -> bool {
+    fn changed(&self, _: usize) -> bool {
         true
     }
 }

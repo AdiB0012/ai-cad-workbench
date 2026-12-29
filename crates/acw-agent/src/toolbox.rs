@@ -229,6 +229,16 @@ pub(crate) fn without_layout(tools: &mut [ToolDef]) {
     }
 }
 
+/// The plan without its list of stages (F-215): where the user picked
+/// Assistant, in a window too small for a run, and in a stage itself.
+pub(crate) fn without_stages(tools: &mut [ToolDef]) {
+    let plan = tools.iter_mut().find(|tool| tool.name == SUBMIT_PLAN);
+    let fields = plan.and_then(|plan| plan.input_schema.get_mut("properties"));
+    if let Some(Value::Object(fields)) = fields {
+        fields.remove("stages");
+    }
+}
+
 /// A tool's input schema as the model reads it, shorter than the catalogue's
 /// (F-307). The registry checks every call against the whole schema, and its
 /// refusal names the field and what it takes.

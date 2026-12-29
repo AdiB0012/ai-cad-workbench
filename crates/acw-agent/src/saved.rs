@@ -35,10 +35,11 @@ use acw_tools::verify::{Check, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::run::{Failure, Run, RunLimits, RunState, Stage, StageOf, StageState};
 use crate::{
     Answer, Approval, Attached, Called, Conversation, Correction, Entry, Limit, Offer, OfferState,
-    Phase, Plan, PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Retry,
-    Selected, Spent, State, Tally, Unsaved, Waiting,
+    Phase, Plan, PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Question, Ran,
+    Reached, Retry, Selected, Spent, State, Tally, Unsaved, Waiting,
 };
 
 /// The version of the file's lines.
@@ -104,6 +105,9 @@ struct Step {
     /// The decisions the model offered to remember (F-212).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     offers: Vec<SavedOffer>,
+    /// The runs of several stages (F-215).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    runs: Vec<SavedRun>,
     state: SavedState,
 }
 
@@ -152,6 +156,7 @@ enum SavedWaiting {
     ProjectPlan,
     Review,
     Confirmation,
+    Run,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -221,6 +226,12 @@ struct SavedEntry {
     /// The program from outside that wrote the message (F-310).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     by: Option<String>,
+    /// The stage of a run it belongs to (F-215).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stage: Option<StageOf>,
+    /// The user wanted the plan before it in stages.
+    #[serde(default, skip_serializing_if = "is_false")]
+    asks_stages: bool,
 }
 
 /// An attached image: that there was one, not its pixels.
@@ -343,6 +354,7 @@ enum SavedLimit {
     Time,
     Tokens,
     Cost,
+    RunCost,
     Budget,
     Context,
     Window,
@@ -371,12 +383,170 @@ enum SavedPlanState {
     Proposed,
     SetAside,
     Building,
+    Running,
     Review,
     Accepted,
     Rejected,
     Unchanged,
     Stopped,
     Lost,
+}
+
+/// A run of several stages (F-215). What it built is in the staged workspace,
+/// which no file holds, so a run that had not ended is lost.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedRun {
+    /// The reply that proposed its plan.
+    plan: u64,
+    state: RunState,
+    stages: Vec<SavedStage>,
+    approved: RunLimits,
+    limits: RunLimits,
+    tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verdict: Option<Verdict>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedStage {
+    id: String,
+    builds: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<String>,
+    /// The earlier stages it builds on, by their places.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    needs: Vec<usize>,
+    state: StageState,
+    /// The reply that proposed its own plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    sound: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    questions: Vec<SavedQuestion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<SavedAnswer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<Failure>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedQuestion {
+    question: String,
+    default: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    options: Vec<String>,
+}
+
+impl SavedAnswer {
+    fn all(answers: &[Answer]) -> Vec<Self> {
+        let saved = |a: &Answer| Self {
+            question: a.question.clone(),
+            answer: a.answer.clone(),
+            default: a.default,
+        };
+        answers.iter().map(saved).collect()
+    }
+}
+
+impl From<SavedAnswer> for Answer {
+    fn from(saved: SavedAnswer) -> Self {
+        Self {
+            question: saved.question,
+            answer: saved.answer,
+            default: saved.default,
+        }
+    }
+}
+
+/// A run as the file holds it, its ids counted from `before`.
+fn save_run(run: &Run, before: u64) -> SavedRun {
+    let stage = |stage: &Stage| SavedStage {
+        id: stage.id.clone(),
+        builds: stage.builds.clone(),
+        parts: stage.parts.clone(),
+        needs: stage.needs.clone(),
+        state: stage.state,
+        plan: stage.plan.map(|id| id - before),
+        sound: stage.sound,
+        questions: stage
+            .questions
+            .iter()
+            .map(|q| SavedQuestion {
+                question: q.question.clone(),
+                default: q.default.clone(),
+                options: q.options.clone(),
+            })
+            .collect(),
+        answers: SavedAnswer::all(&stage.answers),
+        failure: stage.failure,
+    };
+    SavedRun {
+        plan: run.plan - before,
+        state: run.state,
+        stages: run.stages.iter().map(stage).collect(),
+        approved: run.approved,
+        limits: run.limits,
+        tokens: run.tokens,
+        cost_usd: run.cost_usd,
+        verdict: run.verdict.clone(),
+    }
+}
+
+/// A run read back. One that had not ended is lost, with what it built.
+fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
+    let stage = |(n, saved): (usize, SavedStage)| -> Result<Stage, Unreadable> {
+        if saved.needs.iter().any(|&at| at >= n) {
+            return Err(Unreadable(format!(
+                "stage {:?} builds on none before it",
+                saved.id
+            )));
+        }
+        Ok(Stage {
+            id: saved.id,
+            builds: saved.builds,
+            parts: saved.parts,
+            needs: saved.needs,
+            state: match saved.state {
+                StageState::Working => StageState::Waiting,
+                state => state,
+            },
+            plan: saved.plan.map(|id| ids.of(id)).transpose()?,
+            calls: 0..0,
+            sound: saved.sound,
+            questions: saved
+                .questions
+                .into_iter()
+                .map(|q| Question {
+                    question: q.question,
+                    default: q.default,
+                    options: q.options,
+                })
+                .collect(),
+            answers: saved.answers.into_iter().map(Answer::from).collect(),
+            failure: saved.failure,
+        })
+    };
+    let stages = saved.stages.into_iter().enumerate().map(stage);
+    Ok(Run {
+        plan: ids.of(saved.plan)?,
+        stages: stages.collect::<Result<_, _>>()?,
+        approved: saved.approved,
+        limits: saved.limits,
+        tokens: saved.tokens,
+        cost_usd: saved.cost_usd,
+        state: match saved.state {
+            RunState::Decided => RunState::Decided,
+            RunState::Working | RunState::Waiting | RunState::Lost => RunState::Lost,
+        },
+        pause: None,
+        verdict: saved.verdict,
+    })
 }
 
 /// A project plan the model proposed. What the user made of it is in the
@@ -451,12 +621,12 @@ macro_rules! pairs {
     };
 }
 
-pairs!(Waiting, SavedWaiting: Answers, Approval, ProjectPlan, Review, Confirmation);
+pairs!(Waiting, SavedWaiting: Answers, Approval, ProjectPlan, Review, Confirmation, Run);
 pairs!(Role, SavedRole: User, Assistant);
-pairs!(Limit, SavedLimit: ToolCalls, Stalled, Repeated, Time, Tokens, Cost, Budget, Context,
+pairs!(Limit, SavedLimit: ToolCalls, Stalled, Repeated, Time, Tokens, Cost, RunCost, Budget, Context,
     Window);
 pairs!(PlanState, SavedPlanState:
-    Proposed, SetAside, Building, Review, Accepted, Rejected, Unchanged, Stopped, Lost);
+    Proposed, SetAside, Building, Running, Review, Accepted, Rejected, Unchanged, Stopped, Lost);
 
 pairs!(ProposalState, SavedProposalState: Proposed, SetAside, Accepted, Declined);
 pairs!(OfferState, SavedOfferState: Offered, Kept, Declined);
@@ -618,15 +788,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
                 outside_text: called.quotes_outside_text,
             })
             .collect(),
-        answers: entry
-            .answers
-            .iter()
-            .map(|a| SavedAnswer {
-                question: a.question.clone(),
-                answer: a.answer.clone(),
-                default: a.default,
-            })
-            .collect(),
+        answers: SavedAnswer::all(&entry.answers),
         approval: entry.approval.as_ref().map(|a| SavedApproval {
             plan: a.plan - before,
             edited: a.edited,
@@ -643,6 +805,11 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
         thought: entry.thought,
         model: entry.model.clone(),
         by: entry.by.clone(),
+        stage: entry.stage.map(|of| StageOf {
+            run: of.run - before,
+            ..of
+        }),
+        asks_stages: entry.asks_stages,
     })
 }
 
@@ -737,15 +904,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
             },
         })
         .collect();
-    entry.answers = saved
-        .answers
-        .into_iter()
-        .map(|a| Answer {
-            question: a.question,
-            answer: a.answer,
-            default: a.default,
-        })
-        .collect();
+    entry.answers = saved.answers.into_iter().map(Answer::from).collect();
     entry.approval = match saved.approval {
         Some(approval) => Some(Approval {
             plan: ids.of(approval.plan)?,
@@ -766,6 +925,14 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
     entry.model = saved.model;
     // It comes from a file, and goes to a model in a note of the app's own.
     entry.by = saved.by.map(|by| crate::driven::shown_name(&by));
+    entry.stage = match saved.stage {
+        Some(of) => Some(StageOf {
+            run: ids.of(of.run)?,
+            ..of
+        }),
+        None => None,
+    };
+    entry.asks_stages = saved.asks_stages;
     Ok(entry)
 }
 
@@ -870,6 +1037,12 @@ impl Conversation {
                     outside: offer.outside,
                 })
                 .collect(),
+            runs: self
+                .runs
+                .iter()
+                .filter(|run| self.unsaved.runs.contains(&run.plan))
+                .map(|run| save_run(run, before))
+                .collect(),
             state: SavedState {
                 next_id: self.next_id - before,
                 phase: self.phase,
@@ -910,6 +1083,7 @@ impl Conversation {
             plans: self.plans.iter().map(|p| p.reply).collect(),
             proposals: self.proposals.iter().map(|p| p.reply).collect(),
             offers: (0..self.offers.len()).collect(),
+            runs: self.runs.iter().map(|run| run.plan).collect(),
         };
     }
 
@@ -931,6 +1105,7 @@ impl Conversation {
         let mut plans = BTreeMap::new();
         let mut proposals = BTreeMap::new();
         let mut offers = BTreeMap::new();
+        let mut runs = BTreeMap::new();
         let mut state = None;
         for (i, line) in text.lines().enumerate() {
             let step = read_step(line, i + 1)?;
@@ -938,6 +1113,7 @@ impl Conversation {
             plans.extend(step.plans.into_iter().map(|p| (p.reply, p)));
             proposals.extend(step.proposals.into_iter().map(|p| (p.reply, p)));
             offers.extend(step.offers.into_iter().map(|o| (o.at, o)));
+            runs.extend(step.runs.into_iter().map(|run| (run.plan, run)));
             state = Some(step.state);
         }
         let state = state.ok_or_else(|| Unreadable("it is empty".into()))?;
@@ -999,6 +1175,14 @@ impl Conversation {
                 state: saved.state.into(),
             });
         }
+        for saved in runs.into_values() {
+            let open = matches!(saved.state, RunState::Working | RunState::Waiting);
+            let run = read_run(saved, &ids)?;
+            if open {
+                chat.run_changed(run.plan);
+            }
+            chat.runs.push(run);
+        }
         chat.phase = state.phase;
         chat.waiting = state.waiting.map(Waiting::from);
         chat.model = state.model;
@@ -1051,19 +1235,25 @@ impl Conversation {
                 }
                 self.waiting = None;
             }
-            Some(Waiting::Review) => self.waiting = None,
+            Some(Waiting::Review | Waiting::Run) => self.waiting = None,
             Some(Waiting::Answers) if self.questions().is_none() => self.waiting = None,
             Some(Waiting::ProjectPlan) if self.proposal_waiting().is_none() => self.waiting = None,
             Some(Waiting::Answers | Waiting::Approval | Waiting::ProjectPlan) | None => {}
         }
         for plan in &mut self.plans {
-            if matches!(plan.state, PlanState::Building | PlanState::Review) {
+            if matches!(
+                plan.state,
+                PlanState::Building | PlanState::Running | PlanState::Review
+            ) {
                 // Only a build that ended left the corrections that hold.
                 if plan.state == PlanState::Building {
                     plan.corrections.clear();
                 }
+                // A run's own card has no last reply: its stages have.
+                if plan.state != PlanState::Running {
+                    plan.ended = plan.ended.or(last_reply);
+                }
                 plan.state = PlanState::Lost;
-                plan.ended = plan.ended.or(last_reply);
                 self.unsaved.any = true;
                 self.unsaved.plans.insert(plan.reply);
             }
