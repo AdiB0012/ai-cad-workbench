@@ -74,6 +74,7 @@ import type {
   OnPlate,
   PanelView,
   PlaceView,
+  SteeringView,
   VehicleView,
   PlanInput,
   PlanTried,
@@ -159,6 +160,8 @@ export class CoreState {
   places = $state.raw<PlaceView[]>([]);
   /** What turns, slides or swings between them (F-111): the core's joints slice. */
   joints = $state.raw<JointView[]>([]);
+  /** The car's steerings (F-412): the core's steering slice. */
+  steering = $state.raw<SteeringView[]>([]);
   /** Where the joints and the parts are while the user looks at a joint in another position: the core's answer to {@link moveJoints}. */
   jointsMoved = $state.raw<JointsMoved>(IN_PLACE);
   /** What the core was asked for when it gave {@link jointsMoved}: a fast drag is a few positions ahead of it. */
@@ -505,6 +508,7 @@ export class CoreState {
     if (set.interfaces !== undefined) this.interfaces = set.interfaces;
     if (set.places !== undefined) this.places = set.places;
     if (set.joints !== undefined) this.joints = set.joints;
+    if (set.steering !== undefined) this.steering = set.steering;
     if (set.layout !== undefined) this.layout = set.layout;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;

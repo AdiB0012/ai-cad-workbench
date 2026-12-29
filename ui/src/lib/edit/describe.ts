@@ -41,6 +41,33 @@ const LAYOUT: [RegExp, MessageKey][] = [
   [/^tilt_deg$/, 'moving.tiltsBy'],
 ];
 
+/** The fields of a steering, named as its form names them (F-412). */
+const STEERING: [RegExp, MessageKey][] = [
+  [/^kingpins\[0\]$/, 'steering.left'],
+  [/^kingpins(?:\[1\])?$/, 'steering.right'],
+  [/^rear$/, 'steering.rear'],
+  [/^balls(?:\[0\])?$/, 'steering.lower'],
+  [/^balls\[1\]$/, 'steering.upper'],
+  [/^lock_deg$/, 'steering.lock'],
+  [/^servo$/, 'steering.servo'],
+  [/^turn_deg$/, 'steering.turn'],
+  [/^rod_mm$/, 'steering.rod'],
+  [/^horn_mm$/, 'steering.horn'],
+  [/^apart_mm$/, 'steering.apart'],
+  [/^ackermann_pct$/, 'steering.ackermann'],
+  [/^camber_deg$/, 'moving.angle.camber'],
+  [/^toe_deg$/, 'moving.angle.toe'],
+  [/^caster_deg$/, 'moving.angle.caster'],
+  [/^kingpin_deg$/, 'moving.angle.kingpin'],
+  [/^at$/, 'steering.at'],
+];
+
+/** A field of `set_steering`, such as "Left king pin"; null for any other. */
+export function steeringPlace(path: string): string | null {
+  const field = STEERING.find(([names]) => names.test(path))?.[1];
+  return field ? t(field) : null;
+}
+
 /** A field of the layout, such as "At Y"; null for any other. */
 export function layoutPlace(path: string): string | null {
   const field = LAYOUT.find(([names]) => names.test(path))?.[1];

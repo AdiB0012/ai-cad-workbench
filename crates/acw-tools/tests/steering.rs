@@ -14,6 +14,7 @@ use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Range, moved};
 use acw_core::transaction::NoJournal;
 use acw_core::{Pose, ProjectState, Transactions, Why};
 use acw_rules::steering::{Car, Drive, Linkage, TopView};
+use acw_tools::steering::steerings;
 use acw_tools::{
     CommandPath, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Registry, Request, Sinks,
     ToolError,
@@ -774,6 +775,58 @@ fn holds_named(bench: &Bench) {
     for point in ["arm_left", "arm_right", "rod_left", "rod_right"] {
         bench.point(&format!("front_{point}"));
     }
+}
+
+/// The steering as the window shows it, with the call that makes it.
+#[test]
+fn the_window_finds_the_call_that_made_a_steering() {
+    let shown = |bench: &Bench| {
+        let values = bench.state().params().evaluate();
+        steerings(bench.state(), &values)
+    };
+    assert!(shown(&sprung()).is_empty());
+    for (patch, back) in [
+        (json!({}), json!({})),
+        (
+            json!({ "horn_mm": 30, "ackermann_pct": 80, "lock_deg": { "expr": "20 deg + 5 deg" } }),
+            json!({}),
+        ),
+        (
+            json!({ "at": "rocker_pin", "rod_mm": null, "apart_mm": 20 }),
+            json!({}),
+        ),
+        (
+            json!({ "balls": ["lower_hinge", "upper_hinge"], "caster_deg": 8, "camber_deg": -1 }),
+            json!({ "toe_deg": 0.0, "kingpin_deg": 0.0 }),
+        ),
+    ] {
+        let mut bench = sprung();
+        let input = patched(rack(), patch);
+        let made = bench.done("set_steering", input.clone());
+        let [steering] = shown(&bench).try_into().unwrap();
+        assert_eq!(steering.name, "steering");
+        assert_eq!(json!(steering.measure), json!(made.measure));
+        let found = steering.input.unwrap();
+        let share = input
+            .get("ackermann_pct")
+            .map_or(100.0, |pct| pct.as_f64().unwrap());
+        let mut wanted = patched(input, back);
+        wanted["ackermann_pct"] = json!(share);
+        let same = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+            (Some(a), Some(b)) => a == b,
+            _ => a == b,
+        };
+        assert_eq!(found.len(), wanted.as_object().unwrap().len(), "{found:?}");
+        for (field, value) in &found {
+            assert!(same(value, &wanted[field]), "{field}: {value}");
+        }
+    }
+    // One whose arms were turned by hand is still shown, but no call makes it.
+    let mut bench = sprung();
+    bench.done("set_steering", rack());
+    bench.parameter("steering_angle", "12 deg");
+    let [steering] = shown(&bench).try_into().unwrap();
+    assert!(steering.input.is_none() && steering.measure.is_some());
 }
 
 /// The neutral car with suspension that a project can start from has all a

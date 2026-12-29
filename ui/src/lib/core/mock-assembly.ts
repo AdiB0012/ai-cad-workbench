@@ -32,6 +32,8 @@ export interface MockLayout {
   places: Record<string, { part: string; input: Input; intent: IntentView | null; shock?: ShockView }>;
   /** What turns, slides or swings between them (F-111): see ./mock-moving. */
   joints?: Record<string, { input: Input; intent: IntentView | null }>;
+  /** The calls that made the car's steerings, by name (F-412): see ./mock-steering. */
+  steerings?: Record<string, Input>;
   /** The air the user wants between two placed parts (F-112). */
   clearance_mm?: number;
 }

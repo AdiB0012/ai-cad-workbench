@@ -31,11 +31,12 @@ use acw_core::linear::difference;
 use acw_core::skeleton::Point3;
 use acw_core::{ChangeSet, Dimension, Element, Evaluation, ProjectState, carried};
 use acw_rules::steering::{self, Car, Drive, Linkage};
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 
 use crate::assembly::{interfaces_on, places_on, record};
 use crate::core_executor::invalid;
-use crate::edit::to_graph;
+use crate::edit::{input_quantity, to_graph};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::motion::nothing_turns;
@@ -144,8 +145,8 @@ pub fn set_steering(
     model: &ProjectState,
 ) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
-    let mut drafts = Drafts::new(name, model)?;
     if input.removes() {
+        let drafts = Drafts::new(name, model);
         if !drafts.known {
             return Err(invalid(
                 "name",
@@ -160,8 +161,22 @@ pub fn set_steering(
         outcome.change = serde_json::to_value(&change).ok();
         return Ok(outcome);
     }
-    let values = model.params().evaluate();
-    let mut site = Site::of(input, model, &values)?;
+    let drafts = drafted(input, model, &model.params().evaluate())?;
+    let (change, after) = drafts.done(input, ctx)?;
+    let mut outcome = Outcome::measured(&measured(name, &after, &after.params().evaluate())?);
+    outcome.change = serde_json::to_value(&change).ok();
+    Ok(outcome)
+}
+
+/// The parameters and the points that `input` asks for.
+fn drafted<'m>(
+    input: &'m SetSteeringInput,
+    model: &'m ProjectState,
+    values: &Evaluation,
+) -> Result<Drafts<'m>, ToolError> {
+    let name = input.name.as_str();
+    let mut drafts = Drafts::new(name, model);
+    let mut site = Site::of(input, model, values)?;
     let source = |field: &str, value: &serde_json::Value| {
         let written = to_graph(field, value);
         written.as_str().unwrap_or_default().to_string()
@@ -264,10 +279,140 @@ pub fn set_steering(
         )?;
     }
     drafts.points(&site, &behind)?;
-    let (change, after) = drafts.done(input, ctx)?;
-    let mut outcome = Outcome::measured(&measured(name, &after)?);
-    outcome.change = serde_json::to_value(&change).ok();
-    Ok(outcome)
+    Ok(drafts)
+}
+
+/// A steering of the project, as the window shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Steering {
+    pub name: String,
+    /// The call that makes it as it is, with the servo's turn in place of the
+    /// servo. None once something of it was changed by hand so that no call
+    /// does.
+    pub input: Option<Map<String, Value>>,
+    /// None while a value of it does not evaluate.
+    pub measure: Option<SteeringMeasure>,
+}
+
+/// The steerings of `model`, by name.
+pub fn steerings(model: &ProjectState, values: &Evaluation) -> Vec<Steering> {
+    let arms = model
+        .params()
+        .names()
+        .filter_map(|name| name.strip_suffix("_arm"));
+    arms.filter(|name| steers(model, name).is_some())
+        .map(|name| Steering {
+            name: name.to_string(),
+            input: asked(name, model, values),
+            measure: measured(name, model, values).ok(),
+        })
+        .collect()
+}
+
+/// The call that makes the steering `name` as it is. The elements of the
+/// skeleton it names are found by what the steering's own points and
+/// parameters say of them: two that say the same make the same steering.
+fn asked(name: &str, model: &ProjectState, values: &Evaluation) -> Option<Map<String, Value>> {
+    let source = |role: &str| model.params().source(&format!("{name}_{role}"));
+    let point = |role: &str| match model.skeleton_element(&format!("{name}_{role}"))? {
+        Element::Point { at } => Some(at),
+        _ => None,
+    };
+    let own = |id: &str| {
+        let role = id.strip_prefix(name).and_then(|id| id.strip_prefix('_'));
+        role.is_some_and(|role| POINTS.iter().any(|(own, _)| *own == role))
+    };
+    // The axes first: a rear axle says more than a king pin that stands there.
+    let mut others: Vec<(&str, &Point3, Option<BaseAxis>)> = model
+        .skeleton()
+        .filter(|(id, _)| !own(id))
+        .filter_map(|(id, element)| match element {
+            Element::Axis { axis, through } => Some((id, through, Some(*axis))),
+            Element::Point { at } => Some((id, at, None)),
+            _ => None,
+        })
+        .collect();
+    others.sort_by_key(|(_, _, axis)| match axis {
+        Some(BaseAxis::X | BaseAxis::Y) => 0,
+        Some(BaseAxis::Z) => 1,
+        None => 2,
+    });
+    // An end of a rod is written as where it starts from, and what is added.
+    let starts = |from: &Point3, end: &Point3| {
+        (0..2).all(|i| {
+            let rest = end[i].strip_prefix(from[i].as_str());
+            rest.is_some_and(|rest| rest.starts_with(' '))
+        })
+    };
+    let pin = |side: &str| {
+        let arm = point(&format!("arm_{side}"))?;
+        let from = others
+            .iter()
+            .filter(|(_, at, axis)| matches!(axis, None | Some(BaseAxis::Z)) && starts(at, arm));
+        from.max_by_key(|(_, at, _)| at[0].len() + at[1].len())
+    };
+    let (left, right) = (pin("left")?, pin("right")?);
+    let (length, with) = steers(model, name)?;
+    let is_rack = length == Length::RackArm;
+    let rod = point("rod_left")?;
+    let (at, _, _) = others.iter().find(|(_, at, axis)| {
+        at[2] == rod[2]
+            && match axis {
+                Some(BaseAxis::X) => is_rack && at[1] == rod[1],
+                Some(BaseAxis::Y) => is_rack && at[0] == rod[0],
+                Some(BaseAxis::Z) => !is_rack && starts(at, rod),
+                None => false,
+            }
+    })?;
+    let Some(Expr::Name(wheelbase)) = with.get(1) else {
+        return None;
+    };
+    let wheelbase = source("wheelbase").unwrap_or(wheelbase);
+    let (rear, _, _) = others.iter().find(|(_, at, _)| {
+        (0..2).any(|i| {
+            let pin = &left.1[i];
+            [difference(pin, &at[i]), difference(&at[i], pin)].contains(&wheelbase.to_string())
+        })
+    })?;
+    let mut input = Map::new();
+    let mut put = |field: &str, value: Value| input.insert(field.into(), value);
+    put("name", json!(name));
+    put("kingpins", json!([left.0, right.0]));
+    put("rear", json!(rear));
+    put("at", json!(at));
+    let share: f64 = source("ackermann")?.parse().ok()?;
+    put("ackermann_pct", json!(rounded(share * 100.0)));
+    // A bought horn turns as far as its rack needs, and the servo can more.
+    let bought = source("servo").is_some();
+    let turn = if bought { "servo" } else { "turn" };
+    let quantities = [
+        ("lock_deg", "lock", true),
+        ("turn_deg", turn, true),
+        ("rod_mm", "rod", is_rack),
+        ("horn_mm", HORN, bought),
+        ("apart_mm", "apart", !is_rack),
+    ];
+    let angles = ANGLES.map(|(role, field)| (field, role, source(role).is_some()));
+    for (field, role, is_asked) in quantities.into_iter().chain(angles) {
+        if is_asked {
+            let unit = &field[field.len() - 3..];
+            let value = input_quantity(&json!(source(role)?), unit.trim_start_matches('_'));
+            put(field, value);
+        }
+    }
+    if let (Some(lower), Some(upper)) = (point("lower_left"), point("upper_left")) {
+        let level = |ball: &Point3| {
+            let mut level = others
+                .iter()
+                .filter(|(_, _, axis)| *axis != Some(BaseAxis::Z));
+            level.find(|(_, at, _)| at[2] == ball[2])
+        };
+        put("balls", json!([level(lower)?.0, level(upper)?.0]));
+    }
+    // It is the call only when it would change nothing.
+    let call: SetSteeringInput = serde_json::from_value(Value::Object(input.clone())).ok()?;
+    let drafts = drafted(&call, model, values).ok()?;
+    drafts.changes_nothing().then_some(input)
 }
 
 /// How far the servo of the call may turn each way, in degrees: what the
@@ -460,13 +605,26 @@ fn steers(model: &ProjectState, name: &str) -> Option<(Length, Vec<Expr>)> {
 }
 
 impl<'m> Drafts<'m> {
-    fn new(name: &'m str, model: &'m ProjectState) -> Result<Self, ToolError> {
-        Ok(Self {
+    fn new(name: &'m str, model: &'m ProjectState) -> Self {
+        Self {
             name,
             model,
             known: steers(model, name).is_some(),
             set: Vec::new(),
             points: Vec::new(),
+        }
+    }
+
+    /// Whether the model has all of it already, and nothing it has no use for.
+    fn changes_nothing(&self) -> bool {
+        let known = |role: &str| format!("{}_{role}", self.name);
+        let roles = PARAMETERS.iter().map(|(role, _)| *role).chain([HORN]);
+        roles.map(known).all(|name| {
+            let set = self.set.iter().find(|(set, _)| *set == name);
+            self.model.params().source(&name) == set.map(|(_, source)| source.as_str())
+        }) && POINTS.iter().map(|(role, _)| known(role)).all(|name| {
+            let set = self.points.iter().find(|(set, _)| *set == name);
+            self.model.skeleton_element(&name) == set.map(|(_, point)| point)
         })
     }
 
@@ -812,9 +970,12 @@ pub fn linkage_of(name: &str, model: &ProjectState, values: &Evaluation) -> Opti
     Linkage::new(car, drive).ok()
 }
 
-fn measured(name: &str, model: &ProjectState) -> Result<SteeringMeasure, ToolError> {
-    let values = model.params().evaluate();
-    let linkage = linkage_of(name, model, &values)
+fn measured(
+    name: &str,
+    model: &ProjectState,
+    values: &Evaluation,
+) -> Result<SteeringMeasure, ToolError> {
+    let linkage = linkage_of(name, model, values)
         .ok_or_else(|| invalid("name", "the steering does not come out"))?;
     let value = |role: &str, dimension: Dimension| {
         let value = values.value(&format!("{name}_{role}"))?;

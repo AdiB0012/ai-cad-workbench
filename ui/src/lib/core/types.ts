@@ -783,6 +783,8 @@ export interface Slices {
   places: PlaceView[];
   /** What turns, slides or swings between them, by name (F-111). */
   joints: JointView[];
+  /** The car's steerings, by name (F-412). */
+  steering: SteeringView[];
   /** The layout the project started from, with its slots and rules (F-413); `null` in one that started empty. */
   layout: LayoutView | null;
   /** Which placed parts run into each other or come too near (F-112). */
@@ -2146,6 +2148,63 @@ export interface WheelAngles {
   /** Only of a wheel that is steered. */
   caster_deg?: number;
   kingpin_deg?: number;
+}
+
+/** A steering of the project: the parameters and points that `set_steering@1` wrote under one name (F-412). */
+export interface SteeringView {
+  name: string;
+  /** The call that makes it as it is now, or `null` when somebody changed it so that none does. */
+  input: Record<string, InputValue> | null;
+  /** `null` while its lengths do not come out, such as after a change of the car. */
+  measure: SteeringMeasure | null;
+}
+
+/** The lengths and turns of a steering, as `set_steering@1` reports them. */
+export interface SteeringMeasure {
+  drive: 'rack' | 'rocker';
+  /** How far the inner wheel turns, and how far the outer one turns with it. */
+  lock_deg: number;
+  outer_deg: number;
+  /** The most the outer wheel is off on the way there. */
+  off_deg: number;
+  arm_mm: number;
+  /** How far the arms lean inward. */
+  arm_deg: number;
+  rod_mm: number;
+  /** Between the two joints of a rack, and how far it slides each way. */
+  rack_mm?: number;
+  travel_mm?: number;
+  /** The servo's horn, or how far from its axis a rocker's holes are. */
+  horn_mm?: number;
+  turn_deg: number;
+  parameters: string[];
+  points: string[];
+  top_view: TopView;
+}
+
+/** A point seen from above: forward of the front axle, and to the left of its middle, in mm. */
+export type Seen = [number, number];
+
+/** A steering at full lock to the left, seen from above. */
+export interface TopView {
+  /** The left wheel, which is the inner one, and the right one. */
+  wheels: [WheelSeen, WheelSeen];
+  /** The pin of a rocker; `null` for a rack. */
+  pin: Seen | null;
+  rear: Seen;
+  /** The point the car turns about, and how far from it the outer king pin runs. */
+  centre: Seen;
+  radius_mm: number;
+}
+
+export interface WheelSeen {
+  kingpin: Seen;
+  turned_deg: number;
+  /** The end of its arm, and the other end of its rod. */
+  arm: Seen;
+  drive: Seen;
+  /** Where its own axis meets the line of the rear axle. */
+  about: Seen;
 }
 
 /** How far a place goes down and up in its loop, and what ends it there. */
@@ -3734,7 +3793,7 @@ export type Why =
   | { kind: 'not_above_zero' | 'not_a_turn' | 'not_a_count'; value: string }
   | { kind: 'not_sides'; least: number; most: number }
   | { kind: 'out_of_range'; least: string; most: string }
-  | { kind: 'radius_too_large'; largest: string }
+  | { kind: 'radius_too_large' | 'lock_too_large'; largest: string }
   | { kind: 'wrong_unit'; needs: 'length' | 'angle' | 'number' }
   | { kind: 'no_parameter' | 'taken' | 'upstream'; name: string }
   | { kind: 'loop'; names: string[] }
@@ -3744,7 +3803,7 @@ export type Why =
   | { kind: 'nothing_there'; along: string; at: string; detail: string }
   | { kind: 'no_underside'; along: string; at: string; level: string }
   | { kind: 'too_tight'; along: string; at: string; wall: string; detail: string }
-  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'fits_no_plate' | 'not_a_profile' };
+  | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
 export interface EditResult {

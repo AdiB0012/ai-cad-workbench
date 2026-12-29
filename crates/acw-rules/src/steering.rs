@@ -165,6 +165,8 @@ pub struct WheelSeen {
     pub arm: Seen,
     /// Where it is hinged on the rack or the rocker.
     pub drive: Seen,
+    /// Where its axis meets the line of the rear axle: it rolls about that.
+    pub about: Seen,
 }
 
 impl Car {
@@ -274,6 +276,7 @@ impl TopView {
                 turned_deg: round(wheel.turned_deg),
                 arm: point(wheel.arm),
                 drive: point(wheel.drive),
+                about: point(wheel.about),
             }),
             pin: self.pin.map(point),
             rear: point(self.rear),
@@ -431,14 +434,15 @@ impl Linkage {
         // -1 for the right half of the car.
         let seen = |p: P, left: f64| [side * p[0] - self.car.behind_mm, left * p[1]];
         let turned = [self.car.lock_deg, self.car.outer_deg(self.car.lock_deg)];
+        let rear = self.car.wheelbase_mm;
+        let meets = |i: usize, left: f64| left * half + rear / turned[i].to_radians().tan();
         let wheel = |i: usize, arm: f64, left: f64, way: f64| WheelSeen {
             kingpin: [0.0, left * half],
             turned_deg: turned[i],
             arm: seen(self.hinge(arm), left),
             drive: seen(self.hole(way * self.travel), left),
+            about: [-rear, meets(i, left)],
         };
-        let rear = self.car.wheelbase_mm;
-        let meets = |i: usize, left: f64| left * half + rear / turned[i].to_radians().tan();
         let centre = (meets(0, 1.0) + meets(1, -1.0)) / 2.0;
         TopView {
             wheels: [wheel(0, inner, 1.0, 1.0), wheel(1, outer, -1.0, -1.0)],
@@ -912,8 +916,18 @@ mod tests {
         for wheel in view.wheels {
             let axis = (centre - wheel.kingpin[1]).atan2(379.0).to_degrees();
             near(90.0 - axis, wheel.turned_deg, 1e-9);
+            near(wheel.about[0], -379.0, 1e-9);
+            near(wheel.about[1], centre, 1e-9);
         }
         assert_eq!(view.pin, None);
+        // Turned alike, each wheel rolls about a point of its own, as far
+        // apart as the king pins, and the car about the middle of the two.
+        let alike = Linkage::new(Car { share: 0.0, ..CAR }, Drive::Rack { rod_mm: 56.0 })
+            .unwrap()
+            .top_view();
+        let [left, right] = alike.wheels.map(|wheel| wheel.about[1]);
+        near(left - right, 208.0, 1e-9);
+        near(alike.centre[1], (left + right) / 2.0, 1e-9);
         // To the left, and the left wheel is the inner one.
         assert!(centre > 104.0 && view.wheels[0].turned_deg > view.wheels[1].turned_deg);
         near(view.radius_mm, (centre + 104.0).hypot(379.0), 1e-9);
