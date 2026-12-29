@@ -17,53 +17,53 @@ const MOST_LEAN_DEG: f64 = 30.0;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetSteeringInput {
-    /// Such as steering. Alone, it removes that steering.
+    /// Such as steering. Alone, it removes it.
     pub name: Id,
-    /// The left and the right one, of the skeleton.
+    /// Left and right, of the skeleton.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kingpins: Option<[Id; 2]>,
-    /// The skeleton's rear axle.
+    /// Of the skeleton.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rear: Option<Id>,
-    /// The skeleton's axis a rack slides along, across the car; or an upright
-    /// one a rocker turns about.
+    /// The axis a rack slides along, across the car, or an upright one for a
+    /// rocker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Id>,
-    /// How far the inner wheel turns.
+    /// The inner wheel's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_deg: Option<Angle>,
-    /// The part that is the servo.
+    /// Its part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub servo: Option<Id>,
-    /// How far it turns each way. Default: 45, or what it can.
+    /// Of the servo, each way. Default: 45, or what it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_deg: Option<f64>,
     /// For a rack: as long as the wishbones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rod_mm: Option<PositiveLength>,
-    /// For a rack, only when the horn is bought.
+    /// Of a rack, if it is bought.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horn_mm: Option<PositiveLength>,
-    /// Between the two holes of a rocker. Default: 0.
+    /// Between the holes of a rocker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apart_mm: Option<Length>,
     /// Default: 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ackermann_pct: Option<f64>,
-    /// Below 0: the top leans in.
+    /// Below 0: in at the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camber_deg: Option<Angle>,
-    /// Above 0: the front points in.
+    /// Above 0: in at the front.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toe_deg: Option<Angle>,
-    /// How far the king pins lean back at the top.
+    /// The king pins, back at the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caster_deg: Option<Angle>,
-    /// How far they lean in there.
+    /// In at the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kingpin_deg: Option<Angle>,
-    /// The skeleton's elements at the height of an upright's lower and upper
-    /// ball joint, such as the hinges. Leaning king pins need them.
+    /// For these two: what is as high as an upright's lower and upper ball
+    /// joint, such as the hinges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub balls: Option<[Id; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,7 +244,7 @@ impl Tool for SetSteering {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: true,
-        summary: "Work out a car's steering from its lock and servo (F-412). Writes what the parts use: <name>_arm and <name>_angle, how long the uprights' arms are and lean in; <name>_rod; <name>_rack or a rocker's <name>_horn; and the points <name>_arm_left, <name>_rod_left and _right.",
+        summary: "Work out a car's steering from the lock and the servo (F-412), for the parts to use: every length as a parameter, and the ends of the rods as points of the skeleton.",
         requirements: &["F-412", "F-102", "F-117"],
         errors: &[ErrorCode::InvalidInput, ErrorCode::RefNotFound],
     };
@@ -265,19 +265,19 @@ impl Tool for SetSteering {
             measure: json!({
                 "drive": "rack",
                 "lock_deg": 30.0,
-                "outer_deg": 23.6715,
-                "off_deg": 0.31,
-                "arm_mm": 38.2,
-                "arm_deg": 15.3452,
+                "outer_deg": 23.6741,
+                "off_deg": 0.4672,
+                "arm_mm": 38.2626,
+                "arm_deg": 15.3446,
                 "rod_mm": 56.0,
-                "rack_mm": 75.9,
-                "travel_mm": 15.6,
-                "horn_mm": 22.1,
+                "rack_mm": 75.9215,
+                "travel_mm": 15.6231,
+                "horn_mm": 22.0944,
                 "turn_deg": 45.0,
                 "parameters": [
                     "steering_ackermann", "steering_angle", "steering_arm", "steering_horn",
-                    "steering_lock", "steering_outer", "steering_rack", "steering_rod",
-                    "steering_travel", "steering_turn"
+                    "steering_kingpins", "steering_lock", "steering_outer", "steering_rack",
+                    "steering_rod", "steering_travel", "steering_turn"
                 ],
                 "points": [
                     "steering_arm_left", "steering_arm_right", "steering_rod_left",

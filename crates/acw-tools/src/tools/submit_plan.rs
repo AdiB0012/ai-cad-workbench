@@ -470,7 +470,7 @@ pub struct SubmitPlanInput {
     /// What is bought and built around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<List<PlanComponent, 0, MAX_BOUGHT>>,
-    /// Rooms of the skeleton, for components.
+    /// Rooms for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<List<PlanSpace, 0, MAX_BOUGHT>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
