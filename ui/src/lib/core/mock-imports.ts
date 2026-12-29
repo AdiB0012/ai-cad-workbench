@@ -9,8 +9,8 @@ export interface Brought {
   one_to: number;
   files: Record<string, Omit<ReferenceFile, 'file' | 'missing' | 'parts'>>;
   blueprints: Record<string, Blueprint>;
-  /** The lofts drawn over a file: each keeps it when the import goes (F-709). */
-  over?: { part: string; loft: string; file: string }[];
+  /** The sketches drawn over a file: they keep it when the import goes (F-709). */
+  over?: { part: string; sketches: string[]; file: string }[];
 }
 
 export const NOTHING_BROUGHT: Brought = { one_to: 1, files: {}, blueprints: {} };
@@ -104,10 +104,10 @@ export function withoutUnused(brought: Brought, parts: PartView[]): Brought {
 
 const importsOf = (part: PartView): FeatureView[] => part.features.filter((f) => f.kind === 'import');
 
-/** The files `part` holds or has a loft drawn over. */
+/** The files `part` holds or has a sketch drawn over. */
 const filesOf = (part: PartView, { over = [] }: Brought): string[] => [
   ...importsOf(part).map((f) => String(f.inputs.file)),
-  ...over.filter((one) => one.part === part.id && part.features.some((f) => f.id === one.loft)).map((one) => one.file),
+  ...over.filter((one) => one.part === part.id && part.features.some((f) => one.sketches.includes(f.id))).map((one) => one.file),
 ];
 
 const AXES: Record<Blueprint['plane'], [Vec3, Vec3, Vec3]> = {

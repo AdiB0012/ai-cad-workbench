@@ -19,8 +19,9 @@ describe('the form of a body over an imported model (F-704)', () => {
   it('starts hollow, and flat where the model stands', () => {
     expect(inputOf({})).toEqual({ part: 'mount', id: 'body', intent: 'The outside of the cover', over: 'model', flat_at_mm: 0, wall_mm: 1.6, open: ['under'] });
     expect(start({}, model({ on: { plane: 'XY', offset_mm: 12.5 }, origin: 'base' })).flat_at_mm).toBe('12.5');
+    expect(start({}, model({ on: { plane: 'XY', offset_mm: 0.1 }, origin: 'base', offset_mm: 50.2 })).flat_at_mm).toBe('50.3');
     // Where its underside lies is the core's to say for any other place, so the user types it.
-    for (const inputs of [{ on: { plane: 'YZ' }, origin: 'base' }, { on: { plane: 'XY' } }, { on: { face: 'plate.end' }, origin: 'base' }, { on: { plane: 'XY', offset_mm: { expr: 'lift' } }, origin: 'base' }] as Record<string, InputValue>[]) {
+    for (const inputs of [{ on: { plane: 'YZ' }, origin: 'base' }, { on: { plane: 'XY' } }, { on: { face: 'plate.end' }, origin: 'base' }, { on: { plane: 'XY', offset_mm: { expr: 'lift' } }, origin: 'base' }, { on: { plane: 'XY' }, origin: 'base', offset_mm: { expr: 'lift' } }, { on: { plane: 'XY' }, origin: 'base', reverse: true }] as Record<string, InputValue>[]) {
       expect(start({}, model(inputs)).flat_at_mm).toBe('');
     }
     // Its sections are called after it, also those of a body whose loft is gone.
@@ -59,6 +60,10 @@ describe('the form of a body over an imported model (F-704)', () => {
     expect(overLines(result)).toEqual(['Runs along X from -120 to 120 mm, through 21 sections.', 'Mostly 0.2 mm from the model, at most 1.9 mm at X -84 mm.']);
     setLocale('de');
     expect(overLines(result)[1]).toBe('Meist 0,2 mm vom Modell entfernt, höchstens 1,9 mm bei X -84 mm.');
+    // A pointed nose loses its tip. More than the way between two sections is said.
+    const short = (left_out_mm: number) => overLines({ ...result, measure: { ...result.measure, every_mm: 12, left_out_mm } });
+    expect(short(12)).toEqual(overLines(result));
+    expect(short(52.5)[1]).toBe('Er ist 52,5 mm kürzer als das Modell. Der Rest ist dünner als das kleinste Detail oder ein Teil für sich.');
     // A long way off, which reads like a mistake, comes with what helps.
     const far = { ...result, measure: { ...result.measure, detail_mm: 8.7, most_off_mm: 58.9 } };
     expect(overLines(far)[2]).toMatch(/^Dort hat das Modell eine dünne Platte/);

@@ -1495,6 +1495,7 @@
   "over.working": "In Arbeit. Ein großes Modell kann eine Minute brauchen.",
   "over.runs": "Verläuft entlang {axis} von {from} bis {to} mm, durch {count} Schnitte.",
   "over.off": "Meist {off} mm vom Modell entfernt, höchstens {most} mm bei {axis} {at} mm.",
+  "over.shorter": "Er ist {left} mm kürzer als das Modell. Der Rest ist dünner als das kleinste Detail oder ein Teil für sich.",
   "over.far": "Dort hat das Modell eine dünne Platte oder eine Form, die plötzlich beginnt. Eine höhere Unterseite, engere Schnitte oder ein feineres Detail können den Körper näher heranbringen.",
   "over.thinner": "Oft hilft eine dünnere Wand oder ein größeres kleinstes Detail, das den Körper stärker glättet.",
   "field.id": "Name",

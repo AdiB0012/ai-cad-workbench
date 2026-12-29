@@ -28,7 +28,7 @@ export interface OverRefusal {
 
 interface Over {
   features: { id: string; kind: string; inputs: Record<string, InputValue> }[];
-  /** The model's file, which the loft keeps for its license (F-709). */
+  /** The model's file, which the sketches keep for its license (F-709). */
   file: string;
   measure: Record<string, unknown>;
 }
@@ -68,6 +68,7 @@ export function mockOver(args: Record<string, unknown>, part: PartView, oneTo: n
     from_mm: from,
     to_mm: to,
     every_mm: (to - from) / 2,
+    left_out_mm: 0,
     detail_mm: args.detail_mm ?? DETAIL_MM,
     off_mm: OFF_MM,
     most_off_mm: 2 * OFF_MM,

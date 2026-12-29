@@ -142,6 +142,9 @@ pub struct BodyOverMeasure {
     pub from_mm: f64,
     pub to_mm: f64,
     pub every_mm: f64,
+    /// How much shorter the body is than asked for, or than the model: where
+    /// nothing as thick as detail_mm hangs together with it
+    pub left_out_mm: f64,
     pub detail_mm: f64,
     /// How far the outside lies from the model without its fine parts, mostly
     pub off_mm: f64,
@@ -208,6 +211,7 @@ impl Tool for AddBodyOver {
                 "from_mm": -120.0,
                 "to_mm": 120.0,
                 "every_mm": 12.0,
+                "left_out_mm": 0.0,
                 "detail_mm": 4.8,
                 "off_mm": 0.21,
                 "most_off_mm": 1.9,

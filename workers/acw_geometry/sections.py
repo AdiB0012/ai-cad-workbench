@@ -31,7 +31,7 @@ chance or on the order of a set (NF-09), and points are rounded to `STEP_MM`.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any
 
@@ -65,8 +65,10 @@ BLENDS = (0.5, 0.75, 1.0, 1.5)
 # where the outside bends more tightly than the wall is thick.
 FOLD_MM = 0.02
 # Two sides are alike about zero where the middle of the model lies this near
-# to it, as a share of its width. A mirror on one side only moves the middle.
+# to it, as a share of its width.
 MIDDLE = 0.02
+# The cuts that say where the middle is.
+LOOKS = 15
 
 
 class NoSection(Exception):
@@ -242,9 +244,9 @@ def _area(line: Floats) -> float:
     return float(np.sum(line[:, 0] * after[:, 1] - line[:, 1] * after[:, 0])) / 2
 
 
-def _smooth(grid: _Grid, pieces: Floats, asked: Asked) -> Floats | None:
-    """The field of one section: how far each place lies inside its smooth
-    outline. None where there is none."""
+def _core(grid: _Grid, pieces: Floats, asked: Asked) -> Floats:
+    """The field of where the middle of the ball has room in one section: what
+    is finer is gone, and the outline lies half a ball farther out."""
     ball, step = asked.detail / 2, grid.step
     reach = ball + 2 * step
     flat = asked.above is not None
@@ -257,7 +259,14 @@ def _smooth(grid: _Grid, pieces: Floats, asked: Asked) -> Floats | None:
     outside = np.isin(free, numbers[numbers > 0])
     body = np.where(outside, ball - away, np.maximum(ball - away, 1e-6))
     closed = grid.signed(body, reach) - ball
-    core = grid.signed(closed, reach) - ball
+    return np.asarray(grid.signed(closed, reach) - ball)
+
+
+def _smooth(grid: _Grid, pieces: Floats, asked: Asked) -> Floats | None:
+    """The field of one section: how far each place lies inside its smooth
+    outline. None where there is none."""
+    ball, step = asked.detail / 2, grid.step
+    core = _core(grid, pieces, asked)
     # Of what the ball fits into, the piece on the middle, or else the largest.
     apart, count = label(core > 0)
     if count == 0:
@@ -272,7 +281,7 @@ def _smooth(grid: _Grid, pieces: Floats, asked: Asked) -> Floats | None:
         return None
     core = np.where(apart == int(sizes.argmax()), core, np.minimum(core, -1e-6))
     smooth = np.asarray(grid.signed(core, 2 * ball + 6 * step) + ball)
-    if flat and not asked.undercuts:
+    if asked.above is not None and not asked.undercuts:
         # Last, so that a wing or a floor plate, which is gone by now, casts
         # nothing down.
         smooth = np.maximum.accumulate(smooth[:, ::-1], axis=1)[:, ::-1]
@@ -361,6 +370,29 @@ def _runs(there: list[bool], loose: tuple[bool, bool]) -> tuple[int, int]:
     return max(runs, key=lambda run: run[1] - run[0], default=(0, -1))
 
 
+def _middle(triangles: Floats, asked: Asked) -> float:
+    """Where the plane lies that has one side of the model like the other: as
+    far from both sides as in most sections, without the fine parts. So neither
+    an aerial nor a mirror on one side moves it."""
+    side = 1 if asked.axis == 0 else 0
+    grid, pieces = _laid(triangles, np.linspace(asked.start, asked.end, LOOKS),
+                         replace(asked, mirrored=False))
+    sides = []
+    for some in pieces:
+        if loops := grid.loops(_core(grid, some, asked)):
+            across = np.concatenate(loops)[:, 0]
+            sides.append((float(across.min()), float(across.max())))
+    low, high = (float(corner[side]) for corner in extent(triangles))
+    middle = (low + high) / 2
+    if sides:
+        found = float(np.median([(a + b) / 2 for a, b in sides]))
+        # The corners of the model are exact, and the grid is not.
+        if abs(found - middle) > grid.step:
+            middle = found
+        low, high = min(a for a, _ in sides), max(b for _, b in sides)
+    return 0.0 if abs(middle) <= MIDDLE * (high - low + asked.detail) else round(middle, 2)
+
+
 def smooth_sections(triangles: Floats, asked: Asked) -> dict[str, Any]:
     """The sections of a body over `triangles`: `at_mm`, where each stands
     along the axis, `points_mm`, the points of each outline in the other two
@@ -368,12 +400,8 @@ def smooth_sections(triangles: Floats, asked: Asked) -> dict[str, Any]:
     lies from the outlines it was asked to follow."""
     axis = asked.axis
     side = 1 if axis == 0 else 0
-    low, high = extent(triangles)
-    middle = 0.0
+    middle = _middle(triangles, asked) if asked.mirrored else 0.0
     if asked.mirrored:
-        middle = round(float(low[side] + high[side]) / 2, 2)
-        if abs(middle) <= MIDDLE * float(high[side] - low[side]):
-            middle = 0.0
         triangles = triangles.copy()
         triangles[:, :, side] -= middle
 

@@ -44,10 +44,10 @@ def tube(low: float = 0.0, high: float = 100.0, **more: Any) -> Floats:
 
 def box(low: tuple[float, float, float], high: tuple[float, float, float]) -> Floats:
     lines = [(low[1], low[2]), (high[1], low[2]), (high[1], high[2]), (low[1], high[2])]
-    sides = skin(lambda _: np.array(lines), np.array([low[0], high[0]]))
+    sides = skin(lambda _: np.array(lines, dtype=float), np.array([low[0], high[0]]))
     caps = [[(x, *lines[i]) for i in some] for x in (low[0], high[0])
             for some in ((0, 1, 2), (0, 2, 3))]
-    return np.concatenate([sides, np.array(caps)])
+    return np.concatenate([sides, np.array(caps, dtype=float)])
 
 
 def asked(**more: Any) -> Asked:
@@ -193,9 +193,21 @@ def test_the_middle_is_the_models_own() -> None:
 
     assert found["middle_mm"] == 30
     assert found["points_mm"][0][0][0] == 30
-    # A mirror on one side does not move it.
-    mirror = box((50, 21, 0), (52, 24, 2))
-    assert smooth_sections(np.concatenate([tube(), mirror]), asked())["middle_mm"] == 0
+
+
+def test_a_part_on_one_side_does_not_move_the_middle() -> None:
+    plain = box((0, 10, 0), (100, 70, 30))
+    # A stalk the ball leaves out, and a mirror it does not.
+    stalk = box((50, 70, 15), (50.5, 85, 15.5))
+    mirror = box((60, 78, 8), (75, 96, 24))
+    whole = smooth_sections(plain, asked())
+
+    assert whole["middle_mm"] == 40
+    assert smooth_sections(np.concatenate([plain, stalk]), asked()) == whole
+    beside = smooth_sections(np.concatenate([plain, stalk, mirror]), asked())
+    assert beside["middle_mm"] == pytest.approx(40, abs=0.1)
+    wide = np.array(beside["points_mm"])[:, :, 0]
+    assert (wide.min(), wide.max()) == pytest.approx((10, 70), abs=0.3)
 
 
 def test_a_model_with_two_different_sides_keeps_them() -> None:

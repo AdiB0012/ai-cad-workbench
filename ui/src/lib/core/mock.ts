@@ -887,7 +887,8 @@ function addBodyOver(args: Record<string, unknown>, model: Model): Proposed {
   const taken = made.features.find((one) => part.features.some((f) => f.id === one.id));
   if (taken) return refusal(tool, 'INVALID_INPUT', `${part.id} has a feature ${taken.id} already`, { part: part.id, feature: id, field: 'id' });
   const added = made.features.map((one) => feature(one.id, one.kind, one.inputs, intent, 'user'));
-  const over = [...(brought.over ?? []), { part: part.id, loft: id, file: made.file }];
+  const sketches = made.features.flatMap((one) => (one.kind === 'sketch' ? [one.id] : []));
+  const over = [...(brought.over ?? []), { part: part.id, sketches, file: made.file }];
   const done = withFeatures(tool, part, [...part.features, ...added], { ...model, brought: { ...brought, over } });
   return done.model ? { ...done, result: { ...done.result, measure: { ...done.result.measure, ...made.measure } } } : done;
 }

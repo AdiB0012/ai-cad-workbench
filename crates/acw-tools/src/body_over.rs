@@ -11,9 +11,10 @@
 //! - **The numbers are the tool's.** The caller names the model and maybe a
 //!   wall. How far apart the sections stand and what is too fine to follow come
 //!   from the model's size (AD-04).
-//! - **The license goes with the body.** The loft keeps the file it was drawn
-//!   over (Appendix B, 4.3, `drawn_over`), so the warning on an export and the
-//!   entry in `references.lock` stay after the import is deleted (F-709).
+//! - **The license goes with the body.** Each section's sketch keeps the file
+//!   it was drawn over (Appendix B, 4.3, `drawn_over`), so the warning on an
+//!   export and the entry in `references.lock` stay after the import is
+//!   deleted, whatever is made of the sketches later (F-709).
 
 use acw_core::{ChangeSet, Dimension, ProjectState, Why};
 use serde_json::{Map, Value, json};
@@ -36,6 +37,8 @@ const LEAST_STEP_MM: f64 = 2.0;
 const MOST_SECTIONS: usize = 40;
 /// The fewest: a smooth loft takes three.
 const FEWEST_SECTIONS: usize = 3;
+/// The shortest body.
+const LEAST_LENGTH_MM: f64 = 1.0;
 /// The smallest detail a body follows without `detail_mm`, and the smallest one
 /// it can, as shares of the model's larger side square to the axis.
 const DETAIL: f64 = 1.0 / 30.0;
@@ -229,16 +232,37 @@ fn asked(
     let every_mm = input
         .every_mm
         .unwrap_or_else(|| (length / STEPS).max(LEAST_STEP_MM));
-    if length < 1.0 {
-        let field = if input.to_mm.is_some() {
-            "to_mm"
+    if length < LEAST_LENGTH_MM {
+        // The end that can still move, and how far.
+        let (field, why) = if input.to_mm.is_some() && from_mm + LEAST_LENGTH_MM <= last {
+            ("to_mm", between(from_mm + LEAST_LENGTH_MM, last))
+        } else if input.from_mm.is_some() && to_mm - LEAST_LENGTH_MM >= first {
+            ("from_mm", between(first, to_mm - LEAST_LENGTH_MM))
         } else {
-            "from_mm"
+            let at = hundredth(first).to_string();
+            let detail = LEAST_LENGTH_MM.to_string();
+            let along = name.into();
+            ("over", Why::NothingThere { along, at, detail })
         };
         return Err(because(
             field,
-            between(first, last),
-            format!("the body has no length; {}", reaches()),
+            why,
+            format!(
+                "a body is {LEAST_LENGTH_MM} mm long at least, and this one has no length; {}",
+                reaches()
+            ),
+        ));
+    }
+    // Lower, the sides would go on straight down where the model has none, and
+    // the body would stand taller than it.
+    if let Some(level) = input.flat_at_mm
+        && (level < low[2] - 0.01 || level > high[2] + 0.01)
+    {
+        let [least, most] = [low[2], high[2]].map(hundredth);
+        return Err(because(
+            "flat_at_mm",
+            between(least, most),
+            format!("the model reaches from {least} to {most} mm along Z"),
         ));
     }
     let count = (length / every_mm).round() as usize + 1;
@@ -402,17 +426,15 @@ fn write(
     let mut profiles = Vec::new();
     for (n, (at_mm, points)) in found.at_mm.iter().zip(&found.points_mm).enumerate() {
         let sketch = format!("{id}_{}", n + 1);
-        building.put(
-            "sketch",
-            &sketch,
-            section(input, asked.axis, *at_mm, points),
-        )?;
+        let mut section = section(input, asked.axis, *at_mm, points);
+        section["drawn_over"] = json!(file);
+        building.put("sketch", &sketch, section)?;
         profiles.push(sketch);
     }
     building.put(
         "loft",
         id,
-        json!({ "profiles": profiles, "operation": "new", "drawn_over": file }),
+        json!({ "profiles": profiles, "operation": "new" }),
     )?;
     if let Some(wall_mm) = &input.wall_mm {
         let default = match input.flat_at_mm {
@@ -448,6 +470,7 @@ fn write(
         "from_mm": first,
         "to_mm": last,
         "every_mm": hundredth((last - first) / (count - 1) as f64),
+        "left_out_mm": hundredth((asked.to_mm - asked.from_mm - (last - first)).max(0.0)),
         "detail_mm": asked.detail_mm,
         "off_mm": found.off_mm,
         "most_off_mm": found.most_off_mm,

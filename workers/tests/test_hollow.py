@@ -18,6 +18,7 @@ from OCP.GeomAbs import GeomAbs_Intersection, GeomAbs_Plane
 from OCP.gp import gp_Pnt
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face
 from test_blends import shell
+from test_curves import ring as closed
 from test_profiles import arc, line, loft
 from test_rebuild import extrude, main, part, sketch, stops
 
@@ -397,3 +398,16 @@ def test_a_side_of_many_points_is_not_left_to_the_kernel(monkeypatch: pytest.Mon
     err = stops(part(*arched(), shell("hollow", ["body.start"], 20.0)))
     assert (err.code, err.feature) == ("KERNEL_FAILED", "hollow")
     assert "a wall of 20 mm does not fit" in str(err)
+
+
+def test_a_side_of_many_points_with_a_knob_still_goes_to_the_kernel(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    # The worker lays no wall in a body that does not run from end to end.
+    monkeypatch.setattr("acw_geometry.freeform.MANY_POLES", 10)
+    knob = [sketch("k", [{"id": "d", "circle": {"centre_mm": [0.0, 40.0], "d_mm": 8.0}}],
+                   plane="YZ", offset_mm=10.0), extrude("knob", "k", 20.0, operation="add")]
+    bowl = lofted([(z, [closed("c", [[d, 0], [0, d], [-d, 0], [0, -d]])])
+                   for z, d in ((0.0, 20.0), (40.0, 24.0), (80.0, 20.0))])
+    whole = main(rebuild_part(part(*bowl, *knob)))["volume_mm3"]
+    hollowed = main(rebuild_part(part(*bowl, *knob, shell("hollow", ["body.end"], WALL))))
+    assert 0 < hollowed["volume_mm3"] < 0.5 * whole

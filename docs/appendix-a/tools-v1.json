@@ -7597,6 +7597,7 @@
           "from_mm",
           "to_mm",
           "every_mm",
+          "left_out_mm",
           "detail_mm",
           "off_mm",
           "most_off_mm",
@@ -7659,6 +7660,10 @@
             "type": "number"
           },
           "every_mm": {
+            "type": "number"
+          },
+          "left_out_mm": {
+            "description": "How much shorter the body is than asked for, or than the model: where nothing as thick as detail_mm hangs together with it.",
             "type": "number"
           },
           "detail_mm": {
@@ -7730,6 +7735,7 @@
             "skin_hollow.inner[skin.start]"
           ],
           "from_mm": -120.0,
+          "left_out_mm": 0.0,
           "most_off_at_mm": -84.0,
           "most_off_mm": 1.9,
           "off_mm": 0.21,

@@ -1357,7 +1357,9 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
     two, before the other. Whatever a way gives, its wall is measured.
 
     On a side through many sections, as a body laid over an imported model has,
-    the kernel does not end within minutes, so it is not asked (ACW-240).
+    the kernel may not end within minutes. So there it is asked only for a body
+    that does not run from one flat end to another, which has no other way
+    (ACW-240).
     """
     shape = body.shape
     lid = ShapeSet(opened)
@@ -1374,14 +1376,18 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
         ways.append(kernel(GeomAbs_Arc))
     curved = free_form(shape)
     if curved:
-        ways = [laid] if intricate(shape) else [*ways[1:], ways[0]]
+        ways = [*ways[1:], ways[0]]
+    slow, tube = curved and intricate(shape), True
     # Why the wall this worker lays does not fit, and what is wrong otherwise.
     tight, wrong = None, None
     for way in ways:
+        if slow and tube and way is not laid:
+            break
         try:
             made = way()
             _check(made.shape, fid)
         except NoTube:
+            tube = False
             continue
         except NoWall as err:
             if way is laid:

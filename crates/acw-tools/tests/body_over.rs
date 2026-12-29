@@ -193,6 +193,7 @@ fn a_body_is_sections_a_loft_and_a_shell_in_one_undo_step() {
     let first = &made_features[0];
     assert_eq!(first["id"], "skin_1");
     assert_eq!(first["on"], json!({ "plane": "YZ", "offset": "-100 mm" }));
+    assert!(made_features[..4].iter().all(|f| f["drawn_over"] == MODEL));
     assert_eq!(
         first["entities"],
         json!([
@@ -207,7 +208,6 @@ fn a_body_is_sections_a_loft_and_a_shell_in_one_undo_step() {
         loft["profiles"],
         json!(["skin_1", "skin_2", "skin_3", "skin_4"])
     );
-    assert_eq!(loft["drawn_over"], MODEL);
     let shell = &made_features[5];
     assert_eq!(shell["id"], "skin_hollow");
     assert_eq!(shell["open"], json!([{ "face": "skin.side[under]" }]));
@@ -217,6 +217,7 @@ fn a_body_is_sections_a_loft_and_a_shell_in_one_undo_step() {
     assert_eq!(made.measure["body"], "main");
     assert_eq!(made.measure["section_count"], 4);
     assert_eq!(made.measure["every_mm"], 100.0);
+    assert_eq!(made.measure["left_out_mm"], 0.0);
     assert_eq!(made.measure["most_off_mm"], 1.5);
     assert_eq!(made.measure["most_off_at_mm"], 40.0);
     assert_eq!(made.measure["volume_mm3"], 1000.0);
@@ -267,6 +268,24 @@ fn what_the_call_leaves_out_comes_from_the_models_size() {
     assert_eq!(section["entities"][0]["spline"]["closed"], true);
 }
 
+/// A pointed nose, or a model in two pieces: the body follows only what hangs
+/// together, and says how much of the model it leaves out.
+#[test]
+fn a_body_shorter_than_the_model_says_so() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel, true);
+    let round = json!([[0.0, 5.0], [60.0, 35.0], [0.0, 65.0], [-60.0, 35.0]]);
+    *kernel.instead.lock().unwrap() = Some(json!({ "sections": {
+        "at_mm": [-47.5, 70.0, 187.5], "points_mm": [round, round, round], "middle_mm": 0.0,
+        "off": { "usual_mm": 0.2, "most_mm": 1.5, "at_mm": 40.0 } } }));
+
+    let made = call(&mut path, "add_body_over", over(json!({})));
+
+    assert!(made.ok, "{:?}", made.error);
+    assert_eq!(made.measure["from_mm"], -47.5);
+    assert_eq!(made.measure["left_out_mm"], 65.0);
+}
+
 #[test]
 fn sections_along_the_other_axes_lie_where_the_model_does() {
     let mut path = project(&Kernel::default(), true);
@@ -294,25 +313,50 @@ fn the_license_stays_when_the_model_goes() {
     );
     assert!(gone.ok, "{:?}", gone.error);
 
-    assert!(path.transactions().state().reference(MODEL).is_some());
-    let export = json!({ "part": "cover", "format": "stl" });
-    let exported = call(&mut path, "export", export);
-    assert!(exported.ok, "{:?}", exported.error);
-    let codes: Vec<&str> = exported.warnings.iter().map(|w| w.code.as_str()).collect();
-    assert!(codes.contains(&"REFERENCE_LICENSE"), "{codes:?}");
+    let warns = |path: &mut CommandPath| {
+        assert!(path.transactions().state().reference(MODEL).is_some());
+        let export = json!({ "part": "cover", "format": "stl" });
+        let exported = call(path, "export", export);
+        assert!(exported.ok, "{:?}", exported.error);
+        let codes: Vec<&str> = exported.warnings.iter().map(|w| w.code.as_str()).collect();
+        assert!(codes.contains(&"REFERENCE_LICENSE"), "{codes:?}");
+    };
+    warns(&mut path);
 
-    // An edit of the body keeps the note, and the body takes it along.
-    let edit = json!({ "part": "cover", "id": "skin", "set": { "ruled": true } });
-    assert!(call(&mut path, "set_feature", edit).ok);
-    let loft = features(&path).into_iter().find(|f| f["id"] == "skin");
-    let kept = loft.map_or(Value::Null, |f| f["drawn_over"].clone());
-    assert_eq!(kept, MODEL);
-    let gone = call(
-        &mut path,
-        "delete_feature",
-        json!({ "part": "cover", "id": "skin" }),
+    // The outlines are what came from the model. So an edit of one keeps the
+    // note, and so does another loft of the same sketches.
+    let mut done = |tool: &str, input: Value| {
+        let made = call(&mut path, tool, input);
+        assert!(made.ok, "{tool}: {:?}", made.error);
+    };
+    let on = json!({ "plane": "YZ", "offset_mm": -99 });
+    done(
+        "set_feature",
+        json!({ "part": "cover", "id": "skin_1", "set": { "on": on } }),
     );
-    assert!(gone.ok, "{:?}", gone.error);
+    let dot = json!({ "id": "dot", "point": { "at_mm": [0, 40] } });
+    done(
+        "edit_sketch",
+        json!({ "part": "cover", "id": "skin_2", "upsert": [dot] }),
+    );
+    done("delete_feature", json!({ "part": "cover", "id": "skin" }));
+    done(
+        "add_loft",
+        json!({ "part": "cover", "id": "again", "intent": "Once more", "operation": "new",
+            "profiles": ["skin_1", "skin_2", "skin_3", "skin_4"] }),
+    );
+    warns(&mut path);
+    let graph = path.transactions().state().part("cover").unwrap();
+    let drawn = graph["features"].as_array().unwrap().iter();
+    let kept: Vec<_> = drawn.filter(|f| f["drawn_over"] == MODEL).collect();
+    assert_eq!(kept.len(), 4);
+
+    // With the last of them it is gone.
+    for id in ["again", "skin_1", "skin_2", "skin_3", "skin_4"] {
+        assert!(path.transactions().state().reference(MODEL).is_some());
+        let gone = json!({ "part": "cover", "id": id });
+        assert!(call(&mut path, "delete_feature", gone).ok, "{id}");
+    }
     assert!(path.transactions().state().reference(MODEL).is_none());
 }
 
@@ -344,6 +388,26 @@ fn what_cannot_be_asked_for_is_refused_at_its_field() {
             "not past its start",
         ),
         (json!({ "from_mm": 200 }), "from_mm", "no length"),
+        (
+            json!({ "from_mm": 50, "to_mm": 50.5 }),
+            "to_mm",
+            "no length",
+        ),
+        (
+            json!({ "from_mm": 199.5, "to_mm": 200 }),
+            "from_mm",
+            "no length",
+        ),
+        (
+            json!({ "flat_at_mm": -300 }),
+            "flat_at_mm",
+            "from 5 to 65 mm along Z",
+        ),
+        (
+            json!({ "flat_at_mm": 66 }),
+            "flat_at_mm",
+            "from 5 to 65 mm along Z",
+        ),
         (json!({ "every_mm": 0 }), "every_mm", "above 0"),
         (json!({ "every_mm": 5 }), "every_mm", "give 7.7 mm or more"),
         (
@@ -385,9 +449,16 @@ fn what_cannot_be_asked_for_is_refused_at_its_field() {
     }
     // The window words the ones about a number itself (NF-19).
     let mut why = |more: Value| json!(error(call(&mut path, "add_body_over", over(more))).why);
-    for more in [json!({ "from_mm": -120 }), json!({ "from_mm": 200 })] {
-        let reach = json!({ "kind": "out_of_range", "least": "-100", "most": "200" });
-        assert_eq!(why(more), reach);
+    for (more, least, most) in [
+        (json!({ "from_mm": -120 }), "-100", "200"),
+        // The end that can still move, and how far.
+        (json!({ "from_mm": 200 }), "-100", "199"),
+        (json!({ "from_mm": 50, "to_mm": 50.5 }), "51", "200"),
+        (json!({ "from_mm": 199.5, "to_mm": 200 }), "-100", "199"),
+        (json!({ "flat_at_mm": -300 }), "5", "65"),
+    ] {
+        let range = json!({ "kind": "out_of_range", "least": least, "most": most });
+        assert_eq!(why(more), range);
     }
     let coarse = json!({ "kind": "out_of_range", "least": "7.7", "most": "300" });
     assert_eq!(why(json!({ "every_mm": 5 })), coarse);

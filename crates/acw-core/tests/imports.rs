@@ -116,33 +116,26 @@ fn the_worker_gets_the_file_its_finished_scale_and_where_it_stands() {
     );
 }
 
-/// F-709: a loft remembers the file its profiles were drawn over. That says
-/// where the shape comes from and changes none, so the worker does not hear of
-/// it and the part's version stays.
+/// F-709: a sketch remembers the file it was drawn over. That says where the
+/// shape comes from and changes none, so the worker does not hear of it and
+/// the part's version stays.
 #[test]
-fn a_loft_keeps_the_file_it_was_drawn_over_and_rebuilds_without_it() {
-    let loft = |more: Value| {
-        let ring = |id: &str, offset: &str| {
-            json!({ "type": "sketch", "id": id, "intent": "i-1",
-                "on": { "plane": "XY", "offset": offset },
-                "entities": [{ "id": "c", "circle": {
-                    "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] })
-        };
-        let mut loft = json!({ "type": "loft", "id": "skin", "intent": "i-1", "body": "skin",
-            "profiles": ["low", "high"], "operation": "new" });
+fn a_sketch_keeps_the_file_it_was_drawn_over_and_rebuilds_without_it() {
+    let sketch = |more: Value| {
+        let mut ring = json!({ "type": "sketch", "id": "ring", "intent": "i-1",
+            "on": { "plane": "XY", "offset": "20 mm" },
+            "entities": [{ "id": "c", "circle": {
+                "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] });
         for (key, value) in more.as_object().unwrap() {
-            loft[key] = value.clone();
+            ring[key] = value.clone();
         }
-        let mut graph = graph(vec![ring("low", "20 mm"), ring("high", "60 mm"), loft]);
-        graph["bodies"] = json!(["main", "skin"]);
-        let mut state = state(1.0, vec![]);
-        state
-            .apply(&ChangeSet::default().set_part("mount", graph))
-            .unwrap();
-        state
+        state(1.0, vec![ring])
     };
-    let (plain, over) = (loft(json!({})), loft(json!({ "drawn_over": file("stl") })));
-    assert_eq!(feature(&over, "skin"), feature(&plain, "skin"));
+    let (plain, over) = (
+        sketch(json!({})),
+        sketch(json!({ "drawn_over": file("stl") })),
+    );
+    assert_eq!(feature(&over, "ring"), feature(&plain, "ring"));
     let version = |state| version(&request(state).unwrap());
     assert_eq!(version(&over), version(&plain));
 
@@ -151,10 +144,19 @@ fn a_loft_keeps_the_file_it_was_drawn_over_and_rebuilds_without_it() {
         file("png"),
         format!("../{}", file("stl")),
     ] {
-        let (field, message) = refused(&loft(json!({ "drawn_over": no_model })));
+        let (field, message) = refused(&sketch(json!({ "drawn_over": no_model })));
         assert_eq!(field, "drawn_over");
         assert!(!message.contains(&no_model), "{message}");
     }
+    // One whose entry is gone, as after a merge by hand: its license is not
+    // known, and no export would say so (Appendix B, rule 17).
+    let unknown = format!("{}.stl", HASH.replace('0', "9"));
+    let (field, message) = refused(&sketch(json!({ "drawn_over": unknown })));
+    assert_eq!(field, "drawn_over");
+    assert!(
+        message.contains("references.lock does not list"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -185,10 +185,10 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 
 | Type | Inputs | Output names |
 | --- | --- | --- |
-| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, splines, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
+| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, splines, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1. Optional `drawn_over` (the file it was drawn over, named as an `import` names it) | none; its entities name the faces made from them |
 | `extrude` | `profile` (a sketch id), `distance` (the total length, or `through` for a cut), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
 | `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<curve>]`; `f.start` and `f.end` when the angle is below 360 deg |
-| `loft` | `profiles` (two or more sketch ids), `ruled`, `operation`; optional `drawn_over` (the file its profiles were drawn over, named as an `import` names it) | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
+| `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
 | `sweep` | `profile`, `path` (a sketch of lines, arcs and splines that stay open, so no circle, no closed spline and no shape), `operation` | `f.side[<curve>]`, `f.start`, `f.end` |
 | `fillet` | `edges` (edge references, each with an `id`), `radius` | `f.face`: all new faces; `f.face[<id>]`: those from the edge reference with that id |
 | `chamfer` | `edges`, `distance`, optional `distance2`. `distance` lies on the edge's first face, `distance2` on its second | as for `fillet` |
@@ -231,7 +231,7 @@ A loft that would run through itself stops with `KERNEL_FAILED`, and the message
 - Where the plane of one profile cuts through its neighbour, sides would pass through a flat end. Move or turn one of the two.
 - A loft that comes back to where it was can meet itself there. Move the profiles apart, or make it as separate lofts.
 
-`drawn_over` says that the profiles were drawn over a file the user brought in (F-704). It changes no shape, and the loft rebuilds without the file. The file's entry in `references.lock` stays as long as the loft does, so its license goes with the body (F-709).
+`drawn_over` says that a sketch was drawn over a file the user brought in (F-704). It changes no shape, and the sketch rebuilds without the file. The file's entry in `references.lock` stays as long as the sketch does, so its license goes with whatever is made of the sketch (F-709).
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
@@ -508,7 +508,7 @@ The JSON Schema checks the structure. The core then checks:
 14. **Holes that print on their side.** A `roof` stands on a circle, or on a hole of the kind `plain`, `clearance` or `captive_nut`. A `bridge` stands on any hole but a `heat_insert` and a `tapped` one, and needs a target.
 15. **Components.** `components.lock` holds the spec that a `component` names, and the spec can be read. It has the mounting holes or the shaft that a hole's `at` asks for, and mounting holes of the hole's thread. Holes for a heat insert, a thread or a nut do not go where the component itself is threaded: its screws pass through the part, so those holes are clearance holes.
 16. **Names.** No two parts have the same name, whether the file gives it or the id does; capitals do not tell two names apart. Two features may share one. The tools refuse a name that is taken or breaks a rule of section 3. A file edited by hand stops nothing: a name that breaks a rule counts as absent, and two parts with one name show their ids behind it.
-17. **Imports.** `references.lock` lists the file that an `import` or the `drawn_over` of a loft names, and it is a STEP or STL file. A `unit` stands only on an STL file. The file itself may be missing, such as after a clone from git: then a part with an `import` of it does not rebuild, and the window asks for the file (F-709). A loft needs only its entry.
+17. **Imports.** `references.lock` lists the file that an `import` or the `drawn_over` of a sketch names, and it is a STEP or STL file. A `unit` stands only on an STL file. The file itself may be missing, such as after a clone from git: then a part with an `import` of it does not rebuild, and the window asks for the file (F-709). A sketch drawn over it needs only the entry.
 
 18. **Gears.** A `gear` has 8 to 200 teeth, exactly one of `module` and `diametral_pitch`, a module from 0.2 to 10 mm and a pressure angle from 14.5 to 25 degrees. Its bore leaves a ring under the teeth, and `across_flat` is less than the shaft's diameter and more than half of it. A printed gear with a bore needs a target.
 

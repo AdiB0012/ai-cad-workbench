@@ -1143,6 +1143,11 @@
         "constraints": {
           "type": "array",
           "maxItems": 0
+        },
+        "drawn_over": {
+          "description": "The file in references/ and references.lock it was drawn over (F-704, F-709).",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}\\.(step|stl)$"
         }
       },
       "unevaluatedProperties": false
@@ -1254,11 +1259,6 @@
         },
         "operation": {
           "$ref": "#/$defs/operation"
-        },
-        "drawn_over": {
-          "description": "The file in references/ and references.lock its profiles were drawn over (F-704, F-709).",
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}\\.(step|stl)$"
         }
       },
       "unevaluatedProperties": false

@@ -10,7 +10,7 @@
 //!   license are text from outside, so no result and no message here holds
 //!   them (NF-12).
 //! - **What nothing uses any more goes.** The change that takes away the
-//!   last import or blueprint of a file, or the last body drawn over it, takes
+//!   last import or blueprint of a file, or the last sketch drawn over it, takes
 //!   its entry in `references.lock` out too, so one undo brings both back.
 
 use std::collections::BTreeSet;
@@ -180,8 +180,9 @@ fn features_of<'m>(model: &'m ProjectState, part: &str) -> impl Iterator<Item = 
     list.and_then(Value::as_array).into_iter().flatten()
 }
 
-/// The file an import names, or the one a loft was drawn over
-/// (`add_body_over@1`): the license of the model goes with the body.
+/// The file an import names, or the one a sketch was drawn over
+/// (`add_body_over@1`): the license of the model goes with what is made of
+/// its outlines.
 fn file_of(feature: &Value) -> Option<&str> {
     let named = if is_import(feature) {
         "file"
@@ -192,7 +193,7 @@ fn file_of(feature: &Value) -> Option<&str> {
 }
 
 /// `change` to `model`, also taking out what is known of each file it
-/// leaves without an import, a blueprint and a body drawn over it.
+/// leaves without an import, a blueprint and a sketch drawn over it.
 pub(crate) fn without_unused(mut change: ChangeSet, model: &ProjectState) -> ChangeSet {
     if model.references().next().is_none() && change.references.is_empty() {
         return change;
@@ -215,14 +216,14 @@ pub(crate) fn without_unused(mut change: ChangeSet, model: &ProjectState) -> Cha
 }
 
 /// Whether a part or a plane shows `file`, so the project cannot do without
-/// it. One that a body was only drawn over is known for its license alone.
+/// it. One that a sketch was only drawn over is known for its license alone.
 pub fn is_shown(model: &ProjectState, file: &str) -> bool {
     let named = |feature: &Value| is_import(feature) && file_of(feature) == Some(file);
     features(model).any(|(_, feature)| named(feature))
         || model.blueprints().any(|(_, b)| b.file == file)
 }
 
-/// The files the imports of `part` name and those its bodies were drawn over,
+/// The files the imports of `part` name and those its sketches were drawn over,
 /// a suppressed feature's too. Each once, by name.
 pub fn imported<'m>(model: &'m ProjectState, part: &str) -> Vec<&'m str> {
     let files: BTreeSet<&str> = features_of(model, part).filter_map(file_of).collect();

@@ -420,7 +420,7 @@ pub(crate) const COUNTS: [&str; 4] = ["count", "sides", "teeth", "diametral_pitc
 /// A feature of the graph as its add tool's input: units into the names,
 /// quantities into numbers or expressions. Fields the add tool does not
 /// take are left out: the type, the intent id, the name, `suppressed`, a
-/// sketch's constraints, a feature's own fit correction, the file a loft was
+/// sketch's constraints, a feature's own fit correction, the file it was
 /// drawn over, and `expect` on an axis along an edge.
 pub fn to_input(feature: &Value) -> Value {
     let mut out = Map::new();
