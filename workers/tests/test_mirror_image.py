@@ -42,7 +42,7 @@ __all__ = ["folder", "no_app_cache"]
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
 REQUESTS = [path for path in sorted(GOLDEN.glob("*/requests/*.json"))
-            if all(f["type"] != "import" for f in json.loads(path.read_text())["features"])]
+            if all(f["type"] != "import" for f in json.loads(path.read_text("utf-8"))["features"])]
 AXIS = {"YZ": 0, "XZ": 1, "XY": 2}
 
 
