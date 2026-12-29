@@ -200,6 +200,7 @@ mod tests {
             prints: Vec::new(),
             fits_off: Vec::new(),
             bought: false,
+            follows: None,
         }
     }
 

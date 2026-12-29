@@ -8,7 +8,7 @@
   // undo or a build changes under an open form starts that form again, so
   // Apply never writes the old values back.
   import { getContext } from 'svelte';
-  import { elementKind, layoutParameters, onName, standsOn, unplaced } from '../lib/assembly';
+  import { elementKind, layoutParameters, mirroredName, standsText, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
   import { interfaceWord } from '../lib/interfaces';
   import { t } from '../lib/i18n/index.svelte';
@@ -195,7 +195,7 @@
         {#if core.parts.length === 0 && form?.kind !== 'place'}<p class="empty">{t('layout.noParts')}</p>{/if}
         <ul>
           {#each core.places as place (place.place)}
-            {@const element = onName(standsOn(place.input))}
+            {@const element = standsText(place, core.places, t)}
             <li data-place={place.place} class:away={view.hidden.has(place.part)}>
               <div class="line" role="presentation" oncontextmenu={(event) => onmenu(event, place.part, place.place)}>
                 <ActionButton id={`layout.place.${place.place}`} variant="text">
@@ -203,7 +203,9 @@
                   <span class="value">
                     {place.waits
                       ? t('layout.waits')
-                      : place.part === place.place
+                      : place.mirrors
+                        ? t('layout.mirrors', { place: mirroredName(place.mirrors.mirrored, core.places) })
+                        : place.part === place.place
                         ? t('layout.placeOn', { element })
                         : t('layout.placeOf', { part: partName(place.part), element })}
                   </span>

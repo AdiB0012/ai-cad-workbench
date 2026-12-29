@@ -507,7 +507,7 @@ fn place_of(
 
 /// The words that tell the two sides apart, in English and German, and the
 /// short ones for the corners of a car.
-const SIDES: [(&str, &str); 7] = [
+const SIDES: [(&str, &str); 8] = [
     ("left", "right"),
     ("l", "r"),
     ("fl", "fr"),
@@ -515,6 +515,7 @@ const SIDES: [(&str, &str); 7] = [
     ("links", "rechts"),
     ("linke", "rechte"),
     ("linker", "rechter"),
+    ("linkes", "rechtes"),
 ];
 
 /// `name` with left and right changed over, as `side_pod_right` for

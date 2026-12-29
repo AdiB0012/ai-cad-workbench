@@ -92,12 +92,18 @@ export function openOver(window: Window, part: string, feature: string): void {
   openTool(window, 'over');
 }
 
+/** Opens the form that makes a mirror image of `of`, or changes the one that `image` is (F-101). */
+export function openMirror(window: Window, of: string, image: string | null): void {
+  window.menu.mirror = { of, image };
+  openTool(window, 'mirrored');
+}
+
 /**
  * Opens the form of the button `id`. The bar is Design's, so another mode
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over'): void {
+export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over' | 'mirrored'): void {
   view.mode = 'design';
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');

@@ -75,7 +75,7 @@ use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::{Evaluation, SCALE};
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display};
+use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display, mirrored};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
@@ -276,6 +276,11 @@ pub struct PartView {
     /// (F-404): the window shows it as bought, and nobody prints, checks or
     /// plans it.
     pub bought: bool,
+    /// The part whose mirror image it is and which it follows (F-101): its
+    /// features are that one's, so they are changed there. `None` for a part
+    /// of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
 }
 
 impl PartView {
@@ -300,7 +305,8 @@ pub struct FeatureView {
     /// names (`distance_mm`): what `set_feature` changes (Appendix A, 2.1).
     pub inputs: Value,
     /// Whether `set_feature` can change the inputs. A feature without an
-    /// add tool can still be suppressed and moved.
+    /// add tool can still be suppressed and moved. That of a part which
+    /// follows another one cannot: it is changed there.
     pub settable: bool,
     /// The inputs that are plain numbers, which `make_parameter` turns into
     /// parameters (F-102). None for a feature that is not settable.
@@ -874,7 +880,13 @@ impl OfModel {
         };
         let features = state.part_ids().map(|id| {
             let gists = gist::of_part(state, id, &evaluation);
-            let features = features_of(state.part(id), state, gists);
+            let mut features = features_of(state.part(id), state, gists);
+            if mirrored::original(state, id).is_some() {
+                for feature in &mut features {
+                    feature.settable = false;
+                    feature.sizes.clear();
+                }
+            }
             sized(features, id, state, &evaluation).into()
         });
         let parameters: Vec<ParameterView> = state
@@ -4925,6 +4937,7 @@ impl Workbench {
                     prints: printed.prints,
                     fits_off: printed.off,
                     bought: acw_core::carried::carried(state, id).is_some(),
+                    follows: mirrored::original(state, id).map(str::to_string),
                 }
             })
             .collect()

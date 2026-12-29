@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use acw_core::assembly::Pose;
+use acw_core::assembly::{OnMirrored, Pose};
 use acw_core::interface::{Interface, Taken, taken_by};
 use acw_core::motion::shocks::{Shock, Stroke, slide};
 use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Net, Range, Travel, moved, travel};
@@ -87,6 +87,11 @@ pub struct PlaceView {
     /// How long the shock is that stands there, when the part is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shock: Option<ShockView>,
+    /// The place of the original whose mirror image it is, when its part
+    /// follows another one and stands there by that: its `input` says of
+    /// nothing it stands on (F-111).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirrors: Option<OnMirrored>,
 }
 
 /// A shock at a place: its rod goes in and out of the housing (F-111).
@@ -389,15 +394,17 @@ pub fn places(state: &ProjectState, stood: &[Stood]) -> Vec<PlaceView> {
     stood
         .iter()
         .filter_map(|s| {
+            let placement = state.placement(&s.place)?;
             Some(PlaceView {
                 place: s.place.clone(),
                 part: s.part.clone(),
-                input: place_input(state.placement(&s.place)?),
+                input: place_input(placement),
                 pose: s.pose,
                 waits: s.waits,
                 error: s.error.clone(),
                 intent: intent_of(state, &format!("place.{}", s.place)),
                 shock: Shock::at(state, &s.place).and_then(|at| ShockView::of(&at, &values)),
+                mirrors: placement.on.mirrored().cloned(),
             })
         })
         .collect()

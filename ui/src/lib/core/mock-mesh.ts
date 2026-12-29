@@ -4,6 +4,7 @@
 import { madeBy } from '../fits';
 import type { KeptComponents } from './mock-components';
 import { importBoxes } from './mock-imports';
+import { mockMirrored } from './mock-mirror';
 import { overBox } from './mock-over';
 import { brokenInput, outlineOf, resolve } from './mock-model';
 import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
@@ -168,7 +169,7 @@ export function partMeshes(
       edges,
     };
   };
-  return parts.map((part) => {
+  return parts.map(mockMirrored).map((part) => {
     const broken = brokenInput(part, parameters);
     if (broken) {
       return { part: part.id, state: 'failed', bodies: [], error: `${broken[0]}: ${broken[2]}` };

@@ -7,7 +7,7 @@ import type { ToolError, Why } from './core/types';
 import { fieldPlace, layoutPlace } from './edit/describe';
 import { failureText } from './fixes';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
-import { fullName, nameOf, partName } from './names.svelte';
+import { fullName, nameOf, partName, readable } from './names.svelte';
 
 /** A number of the core in the user's language, to the micrometre. */
 function number(text: string): string {
@@ -48,6 +48,15 @@ export function whyText(why: Why): string {
       return t('refused.no_underside', { along: why.along, at: number(why.at), level: number(why.level) });
     case 'too_tight':
       return t('refused.too_tight', { along: why.along, at: number(why.at), wall: number(why.wall), detail: number(why.detail) });
+    // A mirrored part, or a place of one (F-101). The first place of a part has the part's name.
+    case 'follows':
+      return t('refused.follows', { original: partName(why.original) });
+    case 'has_image':
+      return t('refused.has_image', { image: partName(why.image) });
+    case 'both_sides':
+      return t('refused.both_sides', { first: partName(why.first), second: partName(why.second) });
+    case 'lies_with':
+      return t('refused.lies_with', { other: readable(why.other) });
     case 'bad_arguments':
       return t('refused.bad_arguments', { function: why.function });
     default:

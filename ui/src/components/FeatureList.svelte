@@ -8,7 +8,9 @@
   // double-click to edit it; the arrow keys move the pick. A double-click
   // on the name, or F2, gives another one (D-03). A right-click, or the
   // keyboard's menu key, opens its menu (F-120). The picked one's
-  // properties stand below the list.
+  // properties stand below the list. A mirrored part has the features of its
+  // original: the section leads there instead, and lets the part go its own
+  // way (F-101).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { FeatureView } from '../lib/core';
@@ -21,6 +23,7 @@
   import { keepInSight } from '../lib/reveal';
   import type { View } from '../lib/view.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
+  import MirroredPart from './MirroredPart.svelte';
   import RenameField from './RenameField.svelte';
   import TreeSection from './TreeSection.svelte';
 
@@ -135,6 +138,8 @@
 <TreeSection section="features" of={view.closed.has('parts') ? part?.name : undefined} count={part?.features.length ?? 0}>
   {#if !part}
     <p class="empty">{t('tree.noPart')}</p>
+  {:else if part.follows}
+    <MirroredPart {part} of={part.follows} />
   {:else if part.features.length === 0}
     <p class="empty">{t('tree.noFeatures')}</p>
   {:else}
@@ -173,7 +178,7 @@
       {/each}
     </ul>
   {/if}
-  <FeatureProperties />
+  {#if !part?.follows}<FeatureProperties />{/if}
 </TreeSection>
 
 <style>

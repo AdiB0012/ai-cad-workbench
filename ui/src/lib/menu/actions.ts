@@ -75,6 +75,9 @@ export interface Entry {
   action: Action;
 }
 
+/** What can be done to a part that follows another one: what it has for itself (F-101). */
+const OF_AN_IMAGE = ['set_orientation'];
+
 /** The entries for the current selection: empty when nothing is selected. */
 export function selectionEntries({ actions, core, view, menu }: MenuContext): Entry[] {
   const selection = core.selectedRefs;
@@ -82,9 +85,12 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
   if (!first || core.recovery) {
     return [];
   }
+  // The features of a mirrored part are its original's, so its menu leads there (F-101).
+  const original = core.parts.find((part) => part.id === first.part)?.follows ?? null;
   const target = targetOf(selection, core.meshes);
   // A face can take a side of an interface only once the project has one (F-118).
-  const forms = formsFor(core.interfaces.length > 0 ? core.tools : core.tools.filter(({ name }) => name !== 'apply_interface'), target);
+  const offeredHere = original === null ? core.tools : core.tools.filter(({ name }) => OF_AN_IMAGE.includes(name));
+  const forms = formsFor(core.interfaces.length > 0 ? offeredHere : offeredHere.filter(({ name }) => name !== 'apply_interface'), target);
   const entries: Entry[] = forms.map((form) => ({
     group: 'tools',
     action: {
@@ -103,7 +109,7 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     },
   }));
   // A joint works on two pieces, so it has a picker of its own (F-507).
-  const joint = offersJoints(core.tools) ? startOf(selection, core.meshes, (piece) => menu.flat?.(piece) ?? true) : null;
+  const joint = original === null && offersJoints(core.tools) ? startOf(selection, core.meshes, (piece) => menu.flat?.(piece) ?? true) : null;
   if (joint) {
     entries.splice(forms.filter((form) => rankOf(form.tool.name) < rankOf('add_joint')).length, 0, {
       group: 'tools',
@@ -122,7 +128,7 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
   // A shape lies on a flat face, or on a base plane of the part. Its form
   // stays open beside the view (F-107).
   const flat = face !== null && target?.body != null && (menu.flat?.({ part: first.part, face }) ?? true);
-  if (selection.length === 1 && (flat || first.kind === 'part') && offered('add_sketch') && offered('add_extrude')) {
+  if (original === null && selection.length === 1 && (flat || first.kind === 'part') && offered('add_sketch') && offered('add_extrude')) {
     const why = () => (menu.sending ? 'design.sending' : lockedBy(core));
     entries.unshift({
       group: 'tools',
@@ -191,7 +197,7 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
             input: { part: first.part },
             label: t('edit.deletePart', { part: partName(first.part) }),
             title: t('confirm.deletePart', { part: partName(first.part) }),
-            text: t('confirm.deletePartText', { count: features }),
+            text: original === null ? t('confirm.deletePartText', { count: features }) : t('confirm.deleteImageText', { of: partName(original) }),
             yes: 'confirm.delete',
           };
           view.dialog = 'confirm';

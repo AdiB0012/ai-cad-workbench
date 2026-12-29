@@ -406,7 +406,8 @@ const CALLED: [&str; 9] = [
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
 #[cfg(test)]
-const PLAIN: [&str; 10] = [
+const PLAIN: [&str; 11] = [
+    "across",
     "component",
     "expr",
     "field",

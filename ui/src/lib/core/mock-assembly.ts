@@ -200,14 +200,35 @@ export function mockSkeleton(layout: MockLayout, parameters: ParameterView[]): E
     });
 }
 
+/** The plane `name` that parts are mirrored across: one of the skeleton, or one through the project's origin. */
+export function across(name: string, { skeleton }: MockLayout, parameters: ParameterView[]): { point: Vec3; normal: Vec3 } | null {
+  if (NORMALS[name]) return { point: [0, 0, 0], normal: NORMALS[name] };
+  const plane = skeleton[name]?.input.plane ? frameOf(skeleton[name].input, parameters) : null;
+  return plane && !('field' in plane) ? { point: plane.point, normal: plane.direction! } : null;
+}
+
+/** Where the mirror image of what stands at a place stands (F-111). */
+function imageOf(on: NonNullable<PlaceView['mirrors']>, part: string, layout: MockLayout, around: Around): Pose | Refused {
+  const other = layout.places[on.mirrored];
+  const plane = across(on.across, layout, around.parameters);
+  if (!other || !plane) return { code: 'REF_NOT_FOUND', message: `there is no ${JSON.stringify(other ? on.across : on.mirrored)} to mirror`, part };
+  const there = poseOf(other.part, other.input, layout, around);
+  if ('code' in there) return there;
+  const flip = (n: Vec3): Matrix => matrix((i, j) => (i === j ? 1 : 0) - 2 * n[i] * n[j]);
+  const off = dot(map((i) => there.move_mm[i] - plane.point[i]), plane.normal);
+  return { rotation: product(product(flip(plane.normal), there.rotation), flip(NORMALS[on.plane]!)), move_mm: map((i) => there.move_mm[i] - 2 * off * plane.normal[i]) };
+}
+
 /** The places slice, by name. A place waits for nothing here: the mocked parts are ready at once. */
 export function mockPlaces(layout: MockLayout, around: Around): PlaceView[] {
   return Object.entries(layout.places)
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([place, { part, input, intent, shock }]) => {
-      const pose = poseOf(part, input, layout, around);
+      const mirrors = (input.on as { mirrored?: string } | undefined)?.mirrored === undefined ? undefined : (input.on as NonNullable<PlaceView['mirrors']>);
+      const pose = mirrors ? imageOf(mirrors, part, layout, around) : poseOf(part, input, layout, around);
       const why = 'code' in pose ? { code: pose.code, detail: pose.message } : null;
-      return { place, part, input: { part, ...input }, pose: 'code' in pose ? null : pose, waits: false, error: why, intent, ...(shock && { shock }) };
+      const { on: _, ...own } = input;
+      return { place, part, input: { part, ...(mirrors ? own : input) }, ...(mirrors && { mirrors }), pose: 'code' in pose ? null : pose, waits: false, error: why, intent, ...(shock && { shock }) };
     });
 }
 

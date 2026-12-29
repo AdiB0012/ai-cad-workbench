@@ -109,6 +109,7 @@ import {
   mockSkeleton,
   NO_LAYOUT,
   type MockLayout,
+  type Refused,
 } from './mock-assembly';
 import { mockJointChanges, mockJointPositions, mockJoints, mockLiftTravel, mockSetMovingJoint } from './mock-moving';
 import { mockInterfaceChanges, mockInterfaces, mockSetInterface, mockTakeSide, seatedParts } from './mock-interfaces';
@@ -129,6 +130,7 @@ import { MockVersions, NO_VARIANTS, type MockVariants } from './mock-versions';
 import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
+import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './mock-mirror';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
 import { MockComponentFiles, type MockFiles, type MockReading } from './mock-component-files';
@@ -281,6 +283,8 @@ interface Model {
   layout?: MockLayout;
   /** The layout the project started from, as layout.json holds it (F-413). */
   start?: MockStart | null;
+  /** Whose mirror image a part is, as its file keeps it (F-101). */
+  links?: MockLinks;
   /** Whether each part is drawn where it was sketched (see {@link partMeshes}). */
   asSketched?: boolean;
   /** How each part was laid on the plate (F-506). */
@@ -308,10 +312,10 @@ interface Model {
 }
 
 /** What tells two designs apart (F-114): all of the model but the prints, the plan, the decisions, the prices and the variants. */
-function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, start = null, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
+function designKey({ parts, parameters, made_for, pins = {}, feedback, layout = NO_LAYOUT, links = {}, start = null, laid = {}, accepted = {}, kept = {}, brought = NOTHING_BROUGHT, resolution = 'fine', plates = [] }: Model): string {
   const written = parts.map(({ id, name, aliases, made_for: own, features }) => [id, name, aliases, own, features.map((f) => [f.id, f.name, f.kind, f.suppressed, f.inputs])]);
   const values = parameters.map(({ name, expression }) => [name, expression]);
-  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, start, laid, accepted, kept, brought, resolution, plates]);
+  return JSON.stringify([written, values, made_for, pins, feedback?.corrections ?? {}, layout, links, start, laid, accepted, kept, brought, resolution, plates]);
 }
 
 /** `now` with the design of `then`. Prints, the plan, decisions and prices stay, as in the core. */
@@ -441,6 +445,7 @@ const EDITS = [
   'create_part',
   'add_ready_part',
   'add_body_over',
+  'mirror_part',
   'set_name',
   'set_project_plan',
   'set_decisions',
@@ -489,9 +494,14 @@ const LAYOUT_TOOLS = ['set_skeleton', 'set_interface', 'place_part', 'set_moving
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
 function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
-  const proposed = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
-  if (!proposed.model) return proposed;
-  const { result } = proposed;
+  // A mirrored part takes no change of its features, and what changes its original changes it too (F-101).
+  const left = mockLeavesAlone(tool, (input ?? {}) as Record<string, unknown>, model.parts);
+  if (left) return outRefusal(tool, left);
+  const made = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
+  if (!made.model) return made;
+  const proposed = { ...made, model: { ...made.model, parts: mockFollowed(made.model.parts, made.model.links) } };
+  const images = proposed.model.parts.filter(({ follows }) => follows !== undefined && made.result.affected.includes(follows)).map(({ id }) => id);
+  const result = { ...made.result, affected: [...new Set([...made.result.affected, ...images])] };
   // A part follows its interface wherever a parameter or the skeleton takes it (F-118).
   const [was, now] = [seated(model), seated(proposed.model)];
   const follows = now === proposed.model.parts ? [] : now.filter((part) => JSON.stringify(part) !== JSON.stringify(was.find((p) => p.id === part.id)));
@@ -666,6 +676,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return addReadyPart(args, model, context);
     case 'add_body_over':
       return addBodyOver(args, model);
+    case 'mirror_part':
+      return mirrorPart(args, model);
     case 'set_name':
       return setName(args, model);
     case 'set_project_plan':
@@ -905,6 +917,29 @@ function addBodyOver(args: Record<string, unknown>, model: Model): Proposed {
   const over = [...(brought.over ?? []), { part: part.id, sketches, file: made.file }];
   const done = withFeatures(tool, part, [...part.features, ...added], { ...model, brought: { ...brought, over } });
   return done.model ? { ...done, result: { ...done.result, measure: { ...done.result.measure, ...made.measure } } } : done;
+}
+
+/** `mirror_part`: a part that follows another one, or one that goes its own way (F-101). */
+function mirrorPart(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'mirror_part';
+  let refused: Proposed | null = null;
+  const make = (): PartView => {
+    const made = createPart({ part: args.part, name: args.name }, model);
+    if (!made.model) refused = made;
+    return made.model?.parts.at(-1) ?? model.parts[0]!;
+  };
+  const done = mockMirror(args, { parts: model.parts, links: model.links ?? {}, layout: model.layout ?? NO_LAYOUT, parameters: model.parameters }, make);
+  if (refused) return refused;
+  if ('code' in done) return outRefusal(tool, done);
+  const { parts, links, layout, measure, warnings } = done;
+  const part = String(args.part);
+  return { model: { ...model, parts, links, layout }, result: { ok: true, measure, warnings, affected: [part], rebuilt: [part], moves: [], error: null } };
+}
+
+/** A refusal that says why as data. */
+function outRefusal(tool: string, { code, message, why, ...where }: Refused & { why?: Why }): Proposed {
+  const refused = refusal(tool, code, message, where);
+  return { ...refused, result: { ...refused.result, error: { ...refused.result.error!, ...(why && { why }) } } };
 }
 
 /** `why` as the core refuses an answer of a ready-made part's form, or a number of a body over a model. */
@@ -1288,6 +1323,11 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   const part = model.parts.find((p) => p.id === args.part);
   if (!part) {
     return refusal('delete_part', 'INVALID_INPUT', `no part ${String(args.part)}`, { field: 'part' });
+  }
+  const image = model.parts.find(({ follows }) => follows === part.id);
+  if (image) {
+    const message = `${image.id} is the mirror image of ${part.id} and would have nothing to follow`;
+    return outRefusal('delete_part', { code: 'INVALID_INPUT', message, field: 'part', part: part.id, reference: image.id, why: { kind: 'has_image', image: image.id } });
   }
   // Its places go with it (F-111), and its pieces on build plates (F-511).
   const plates = (model.plates ?? []).map((p) => ({ ...p, pieces: p.pieces.filter((piece) => piece.part !== part.id) }));
@@ -3051,6 +3091,8 @@ export function createMockCore(
   let feedback = noFeedback();
   /** How each part of the open project was laid on the plate (F-506); undo brings back how it lay. */
   let laid: Record<string, Laid> = {};
+  /** Whose mirror image a part is (F-101); undo brings back which. */
+  let links: MockLinks = {};
   /** The warnings the user accepted on each part of the open project (F-900); undo brings back which. */
   let accepted: Record<string, MockAccepted[]> = {};
   /** The components the open project holds (F-402); undo brings back which. */
@@ -3980,13 +4022,14 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, start, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, links, start, asSketched, laid, accepted, kept, plan, decided, prices, brought, plates, variants, resolution: state.project?.resolution.now };
   }
 
   function showModel(model: Model): void {
     pins = model.pins ?? {};
     feedback = model.feedback ?? noFeedback();
     layout = model.layout ?? NO_LAYOUT;
+    links = model.links ?? {};
     start = model.start ?? null;
     laid = model.laid ?? {};
     accepted = model.accepted ?? {};
@@ -4009,6 +4052,7 @@ export function createMockCore(
     pins = project.pins ?? {};
     feedback = noFeedback();
     layout = structuredClone(project.layout) ?? NO_LAYOUT;
+    links = {};
     start = null;
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
