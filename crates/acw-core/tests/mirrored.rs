@@ -10,6 +10,7 @@ use acw_core::mirrored::{self, Mirrored};
 use acw_core::rebuild::{part_build, part_request, part_version};
 use acw_core::transaction::{NoJournal, Source, Transactions};
 use acw_core::{ChangeSet, Element, Error, Intent, Placement, Pose, ProjectState};
+use acw_rules::component::InImage;
 use acw_rules::fit::default_table;
 use serde_json::{Value, json};
 
@@ -410,9 +411,15 @@ fn a_bought_part_is_turned_only_when_its_holes_ask_for_it() {
         )
     };
     // Three holes, one of them on X or on Y, and three that are alike to no
-    // side.
-    for (first, turned) in [(0.0, false), (90.0, true), (10.0, false)] {
+    // side and meet the image's neither way.
+    for (first, stands) in [
+        (0.0, InImage::AsItIs),
+        (90.0, InImage::HalfTurned),
+        (10.0, InImage::OffItsHoles),
+    ] {
+        let turned = stands == InImage::HalfTurned;
         let spec = motor("a-motor", &three(first));
+        assert_eq!(spec.in_image(), stands, "{first}");
         let placed = json!({ "type": "component", "id": "motor", "intent": "why",
                              "component": "a-motor", "on": { "face": "top" } });
         let screws = json!({ "type": "hole", "id": "screws", "intent": "why",
@@ -437,6 +444,20 @@ fn a_bought_part_is_turned_only_when_its_holes_ask_for_it() {
         );
         assert_ne!(alone, version(&state, "pod_right"));
     }
+}
+
+/// Holes that are alike front to back do not help where the shaft is beside
+/// the middle: turned half round, it would be on the other side.
+#[test]
+fn a_shaft_beside_the_middle_is_not_turned_away() {
+    let on_y = r#"[{ "thread": "M3", "pitch_circle_mm": 25.0, "count": 3, "first_deg": 90.0,
+                     "depth_mm": 5.0 }]"#;
+    let mut spec = json!(motor("a-motor", on_y));
+    spec["shaft"]["offset_mm"] = json!(4.0);
+    let spec: Spec = serde_json::from_value(spec).unwrap();
+    assert_eq!(spec.in_image(), InImage::OffItsHoles);
+    // Without a hole there is nothing to miss.
+    assert_eq!(motor("a-motor", "[]").in_image(), InImage::AsItIs);
 }
 
 // ---- Where it stands -------------------------------------------------------

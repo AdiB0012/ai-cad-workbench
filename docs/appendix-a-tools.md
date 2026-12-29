@@ -807,11 +807,12 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 - **It follows every change.** An edit of the original changes both parts in one undo step (F-105). A tool that would change the features of the image is refused, and the error names the original. Its name, its target, how it lies on the plate, its places, its accepted warnings and its prints are its own.
 - **It stands mirrored.** Each place of the original gets an image of its own across the plane `across`: a plane of the skeleton, or `XY`, `XZ` or `YZ` of the project. An image's place is named as its original's with left and right changed over, such as `pod_fr` for `pod_fl`, or as the part. It moves with the place it mirrors. An original that stands nowhere has an image that stands nowhere.
 - **A part that is on both sides already** is refused with both places, since the image would stand inside it. It leaves one of them first.
-- **Texts read right on both sides.** `texts` gives what a text of the original says on the image, such as R for L. One it does not name says the same on both, and `TEXT_NOT_MIRRORED` warns of it.
+- **Texts read right on both sides.** `texts` gives what a text of the original says on the image, such as R for L. One it does not name says the same on both, and `TEXT_NOT_MIRRORED` warns of it. So does whatever call gives the original such a text later.
+- **A bought component whose holes are not alike** on both sides may miss the mirrored holes (Appendix B, 4.3). `COMPONENT_NOT_MIRRORED` names it, also when it comes later.
 - **Joints stay with the original.** Its moving joints do not move the image, and `JOINTS_NOT_MIRRORED` names them when the image is made.
 - **Called again** with the same `part` and `of`, it changes what the call names and keeps the rest. With `across` it puts the images of all places there again, also of those that were added since.
 - **Without `of`** the part goes its own way: it keeps the features and the places it has, and follows no longer. Holes and pins whose points came from an interface, or from a component beside the original, get them as numbers, and `pinned_down` lists them. One that is suppressed, or a sketch that draws an interface's outline, has no numbers to take. The call is refused until it is changed in the original.
-- **What is not mirrored:** a bought component, a model that was only brought in, and a part that is an image itself. A part with images is deleted after them, or once they go their own way.
+- **What is not mirrored:** a bought component, a model that was only brought in, and a part that is an image itself. One that went its own way has an image once it stands on something of its own. A part with images is deleted after them, or once they go their own way.
 
 ## 3. Catalogue
 

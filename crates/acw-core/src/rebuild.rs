@@ -57,6 +57,7 @@ use crate::why::Why;
 mod gear;
 
 use acw_rules::airfoil::Naca4;
+use acw_rules::component::InImage;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::{self, FitValue};
@@ -3008,7 +3009,7 @@ impl<'g> Resolver<'g> {
         for feature in &self.graph.features[..self.at] {
             if let Feature::Component(placed) = feature
                 && !placed.suppressed
-                && self.set(&placed.id, placed)?.turns_half()
+                && self.set(&placed.id, placed)?.in_image() == InImage::HalfTurned
             {
                 turned.push(placed.id.as_str());
             }

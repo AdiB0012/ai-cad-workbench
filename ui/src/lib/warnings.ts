@@ -84,6 +84,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('warn', t('warning.jointsOpen.label'), t('warning.jointsOpen.text', { joint: readable(reference) }));
     case 'TEXT_NOT_MIRRORED':
       return say('note', t('warning.sameText.label'), t('warning.sameText.text', names));
+    case 'COMPONENT_NOT_MIRRORED':
+      return say('warn', t('warning.offItsHoles.label'), t('warning.offItsHoles.text', names));
     case 'JOINTS_NOT_MIRRORED':
       return say('note', t('warning.jointsAlone.label'), t('warning.jointsAlone.text', names));
     case 'VEHICLE_SIZE':

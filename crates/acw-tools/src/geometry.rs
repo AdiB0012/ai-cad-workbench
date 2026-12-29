@@ -84,6 +84,7 @@ pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
 pub(crate) use checks::rules;
+pub(crate) use collisions::components_in;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use loops::{links, poses};
 pub use orientation::PartOrientations;
@@ -488,6 +489,8 @@ impl Gate {
             // this comes before the look at what the worker would make.
             if own {
                 warnings.extend(fit_feedback::waits_now(before, after, id));
+            } else {
+                warnings.extend(crate::mirrored::same_on_both_now(before, after, id));
             }
             let was = Self::request(before, id, &values_before);
             if let (Request::Made(old), Request::Made(request)) = (&was, &now)

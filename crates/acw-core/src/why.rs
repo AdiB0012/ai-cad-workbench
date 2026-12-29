@@ -91,6 +91,11 @@ pub enum Why {
     HasImage { image: String },
     /// The part stands on both sides already, at two places.
     BothSides { first: String, second: String },
+    /// The part stands at `place`, in the mirror image of the place `other`,
+    /// and an image of an image is none.
+    StillMirrored { place: String, other: String },
+    /// A part stands at `place`, mirrored across the plane.
+    MirroredAcross { place: String },
     /// The feature lies where the interface or the component `other` does,
     /// and no reference says where that is on the other side.
     LiesWith { other: String },

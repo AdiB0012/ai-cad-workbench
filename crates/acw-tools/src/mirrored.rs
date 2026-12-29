@@ -26,6 +26,7 @@ use acw_core::graph::{BasePlane, Orientation};
 use acw_core::mirrored::{self, IMAGE, Mirrored};
 use acw_core::skeleton::axes;
 use acw_core::{ChangeSet, Placement, Pose, ProjectState, Why, carried, display};
+use acw_rules::component::InImage;
 use acw_rules::orientation::Up;
 use serde_json::{Value, json};
 
@@ -34,7 +35,7 @@ use crate::assembly::record;
 use crate::edit::edit_record;
 use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
-use crate::geometry::Gate;
+use crate::geometry::{Gate, components_in};
 use crate::motion::joints_that;
 use crate::orientation;
 use crate::policy::Context;
@@ -153,15 +154,14 @@ pub(crate) fn nothing_mirrors(model: &ProjectState, part: &str) -> Result<(), To
     Err(err)
 }
 
-/// Refuses to take what `gone` names away while a place mirrors it or is
-/// mirrored across it: that part would stand nowhere (F-106).
+/// Refuses to take the place `gone` away while another one mirrors it: that
+/// part would stand nowhere (F-106).
 pub(crate) fn no_place_mirrors(
     model: &ProjectState,
     gone: &str,
     field: &str,
-    uses: impl Fn(&OnMirrored) -> bool,
 ) -> Result<(), ToolError> {
-    let places = places_that(model, uses);
+    let places = places_that(model, |on| on.mirrored == gone);
     let Some((first, placement)) = places.first() else {
         return Ok(());
     };
@@ -183,6 +183,39 @@ pub(crate) fn no_place_mirrors(
     err.field = Some(field.into());
     err.why = Some(Why::HasImage {
         image: first.to_string(),
+    });
+    Err(err)
+}
+
+/// Refuses to take the plane `gone` out of the skeleton while a part stands
+/// mirrored across it (F-106).
+pub(crate) fn nothing_across(
+    model: &ProjectState,
+    gone: &str,
+    field: &str,
+) -> Result<(), ToolError> {
+    let places = places_that(model, |on| on.across == gone);
+    let Some((first, placement)) = places.first() else {
+        return Ok(());
+    };
+    let names: Vec<&str> = places.iter().map(|(id, _)| *id).collect();
+    let (stand, them) = match names.len() {
+        1 => ("stands", "it"),
+        _ => ("stand", "them"),
+    };
+    let mut err = ToolError::new(
+        ErrorCode::RefNotFound,
+        format!(
+            "{} {stand} mirrored across {gone:?}: mirror {them} across another plane with \
+             mirror_part, or put {them} somewhere else with place_part, first",
+            names.join(", "),
+        ),
+    )
+    .in_part(&placement.part)
+    .at_reference(gone);
+    err.field = Some(field.into());
+    err.why = Some(Why::MirroredAcross {
+        place: first.to_string(),
     });
     Err(err)
 }
@@ -281,7 +314,7 @@ pub(crate) fn mirror(
     after
         .apply(&change)
         .map_err(crate::core_executor::from_core)?;
-    let warnings = warnings(&after, part, of, was.is_none(), &link);
+    let warnings = warnings(&after, part, of, was.is_none());
     Ok(outcome(&after, change, part, Vec::new(), warnings))
 }
 
@@ -406,10 +439,31 @@ fn images(
         }
         NotAcross::Wrong(why) => invalid("across", why),
     })?;
-    // An image has no image of its own: the place it mirrors has one.
+    // A part that went its own way may stand where an image did. An image of
+    // that place would mirror a mirrored one.
+    let still = places_that(model, |_| true)
+        .into_iter()
+        .find(|(_, at)| at.part == of);
+    if let Some((place, at)) = still {
+        let other = at.on.name();
+        let mut err = invalid(
+            "of",
+            format!(
+                "{of} still stands in the mirror image of {other}, at {place}: put it on \
+                 something of its own with place_part first, or take it out there"
+            ),
+        )
+        .in_part(of)
+        .at_reference(place);
+        err.why = Some(Why::StillMirrored {
+            place: place.to_string(),
+            other: other.to_string(),
+        });
+        return Err(err);
+    }
     let there: Vec<(&str, Pose)> = model
         .placements()
-        .filter(|(_, at)| at.part == of && at.on.mirrored().is_none())
+        .filter(|(_, at)| at.part == of)
         .map(|(id, _)| Ok((id, gate.pose_at(model, id)?)))
         .collect::<Result<_, ToolError>>()?;
     let off = |at: &Pose| -> f64 { (0..3).map(|i| (at.move_mm[i] - point[i]) * normal[i]).sum() };
@@ -585,17 +639,35 @@ fn laid(source: &Value, plane: BasePlane) -> Option<Orientation> {
     (lies != Orientation::default()).then_some(lies)
 }
 
-/// What the user should know of the image: a text that says the same on both
-/// sides, and the joints that move the original alone.
-fn warnings(
+/// What is the same on both sides of a pair and should not be, as far as the
+/// change from `before` to `after` brings it: a text of the original that the
+/// image `part` says too, and a bought component whose mounting holes the image
+/// has elsewhere. Nothing for a part that follows no other one.
+///
+/// The gate asks this of every change, since the image also gets what the
+/// original gets later.
+pub(crate) fn same_on_both_now(
+    before: &ProjectState,
     after: &ProjectState,
     part: &str,
-    of: &str,
-    new: bool,
-    link: &Mirrored,
 ) -> Vec<Warning> {
-    let texts = after.part(part).into_iter().flat_map(texts_in);
-    let same = texts.filter(|(id, _)| !link.texts.contains_key(*id));
+    let now = same_on_both(after, part);
+    if now.is_empty() {
+        return now;
+    }
+    let was = same_on_both(before, part);
+    now.into_iter().filter(|one| !was.contains(one)).collect()
+}
+
+fn same_on_both(model: &ProjectState, part: &str) -> Vec<Warning> {
+    let Some((graph, link)) = model
+        .part(part)
+        .and_then(|graph| Some((graph, Mirrored::read(graph)?)))
+    else {
+        return Vec::new();
+    };
+    let of = &link.of;
+    let same = texts_in(graph).filter(|(id, _)| !link.texts.contains_key(*id));
     let mut warnings: Vec<Warning> = same
         .map(|(id, text)| {
             Warning::new("TEXT_NOT_MIRRORED")
@@ -603,10 +675,43 @@ fn warnings(
                 .at_feature(id)
                 .saying(format!(
                     "{id} says {text:?} on {of} and on {part}: a text is never mirrored; give what \
-                     it says on {part} in texts"
+                     it says on {part} in the texts of mirror_part"
                 ))
         })
         .collect();
+    let mounted = mounted_in(graph);
+    if mounted.is_empty() {
+        return warnings;
+    }
+    let off = components_in(model, part).into_iter();
+    let off = off.filter(|(id, spec)| {
+        mounted.contains(id.as_str()) && spec.in_image() == InImage::OffItsHoles
+    });
+    warnings.extend(off.map(|(id, _)| {
+        Warning::new("COMPONENT_NOT_MIRRORED")
+            .in_part(part)
+            .at_feature(&id)
+            .saying(format!(
+                "{id} does not fit the holes {part} has for it: the holes are mirrored, a bought \
+                 component is not, and its own are not alike on both sides; let {part} go its own \
+                 way with mirror_part and mount {id} there anew"
+            ))
+    }));
+    warnings
+}
+
+/// The components of a part that holes in it are drilled for.
+fn mounted_in(graph: &Value) -> BTreeSet<&str> {
+    let features = graph["features"].as_array().into_iter().flatten();
+    features
+        .filter(|f| f["suppressed"] != true)
+        .filter_map(|f| f["at"]["component"].as_str())
+        .collect()
+}
+
+/// The joints that move the original alone, when its image is `new`.
+fn warnings(after: &ProjectState, part: &str, of: &str, new: bool) -> Vec<Warning> {
+    let mut warnings = Vec::new();
     let of_it = |place: &str| after.placement(place).is_some_and(|at| at.part == of);
     let joints = joints_that(after, |joint| {
         of_it(&joint.moves) || joint.on.as_deref().is_some_and(of_it)

@@ -379,7 +379,7 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 
 **The image of a whole part.** A `mirror_image` turns the part into its mirror image, where `mirror` adds a mirrored copy of some features. It works on every body, so it has no `body`. Each face is as large as before, to the last digit.
 
-- **What is no mirror image.** Letters are drawn so that they read right after it, from the same side as on the original. Standard parts keep their right-handed threads. A component is bought, so it is moved and not mirrored: it stands where its image would, along the mirrored first axis. One whose mounting holes are alike front to back and not side to side is turned half round, so its holes meet the ones in the part.
+- **What is no mirror image.** Letters are drawn so that they read right after it, from the same side as on the original. Standard parts keep their right-handed threads. A component is bought, so it is moved and not mirrored: it stands where its image would, along the mirrored first axis. One whose mounting holes are alike front to back and not side to side is turned half round, so its holes meet the ones in the part. One whose holes meet them neither way misses them, and the tool layer warns of it (Appendix A, 2.50).
 - **What comes after it** works on the mirrored part. A sketch or an import from before it lies where the part was, so nothing after it uses one.
 
 **Gears.** A `gear` holds the pitch, the teeth and the shaft (F-410). Its outline and its bore come from the rules engine (architecture, "Rules engine").

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use acw_core::rebuild::{part_request, part_version};
 use acw_core::transaction::NoJournal;
-use acw_core::{Pose, ProjectState, Transactions, Why};
+use acw_core::{ChangeSet, Pose, ProjectState, Transactions, Why};
 use acw_tools::spec::Effect;
 use acw_tools::{
     CommandPath, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Placed, Registry, Request,
@@ -100,6 +100,17 @@ struct Car {
 }
 
 impl Car {
+    fn with(state: ProjectState) -> Self {
+        Self {
+            path: CommandPath::new(
+                Registry::new(),
+                Box::new(CoreExecutor),
+                Box::new(Kernel),
+                Transactions::new(state, 1),
+            ),
+        }
+    }
+
     fn hand(&mut self, tool: &str, input: Value) -> Envelope {
         let based_on = self.path.transactions().revision();
         let click = acw_tools::Context::user();
@@ -182,14 +193,7 @@ impl Car {
 /// A project for PETG on a P1S, with a side pod on the left: a slab with a
 /// hole for a heat insert, 60 mm from the middle of the car.
 fn car() -> Car {
-    let mut car = Car {
-        path: CommandPath::new(
-            Registry::new(),
-            Box::new(CoreExecutor),
-            Box::new(Kernel),
-            Transactions::new(ProjectState::new(), 1),
-        ),
-    };
+    let mut car = Car::with(ProjectState::new());
     for (tool, input) in [
         (
             "set_target",
@@ -415,6 +419,14 @@ fn nothing_goes_while_something_follows_it() {
 
     let err = car.refused("set_skeleton", json!({ "name": "middle" }));
     assert_eq!(err.reference.as_deref(), Some("middle"));
+    assert!(
+        err.message
+            .starts_with("pod_right stands mirrored across \"middle\""),
+        "{}",
+        err.message
+    );
+    let place = "pod_right".to_string();
+    assert_eq!(err.why, Some(Why::MirroredAcross { place }));
     // It can move, and the image with it.
     let moved = car.done(
         "set_skeleton",
@@ -611,6 +623,99 @@ fn only_a_part_to_make_has_an_image() {
     assert!(err.message.contains("bought component"), "{}", err.message);
 }
 
+/// A text that the original gets later is on the image in the same step, so
+/// that step says so. One change says it once.
+#[test]
+fn a_later_text_that_says_the_same_on_both_sides_is_told() {
+    let mut car = car();
+    car.done(
+        "mirror_part",
+        json!({ "part": "pod_right", "of": "pod_left" }),
+    );
+    let text = |id: &str, at: f64| {
+        json!({ "part": "pod_left", "id": id, "intent": "Which side",
+            "on": { "face": "slab.end" }, "text": "L", "style": "engraved", "height_mm": 6,
+            "depth_mm": 0.6, "at_mm": [at, 0] })
+    };
+    let made = car.done("add_text", text("mark", -10.0));
+    assert_eq!(Car::codes(&made), ["TEXT_NOT_MIRRORED"]);
+    let told = &made.warnings.iter().find(|w| w.code == "TEXT_NOT_MIRRORED");
+    let told = told.unwrap();
+    assert_eq!(
+        (told.part.as_deref(), told.feature.as_deref()),
+        (Some("pod_right"), Some("mark"))
+    );
+    let made = car.done("add_hole", hole("vent", -10.0, -9.0));
+    assert_eq!(Car::codes(&made), [""; 0]);
+
+    // Once the image has a text of its own, a new one there is no matter.
+    let given = json!({ "part": "pod_right", "of": "pod_left",
+        "texts": [{ "id": "mark", "text": "R" }] });
+    assert_eq!(Car::codes(&car.done("mirror_part", given)), [""; 0]);
+    let made = car.done(
+        "set_feature",
+        json!({ "part": "pod_left", "id": "mark", "set": { "text": "LH" } }),
+    );
+    assert_eq!(Car::codes(&made), [""; 0]);
+    let made = car.done("add_text", text("other", 12.0));
+    assert_eq!(Car::codes(&made), ["TEXT_NOT_MIRRORED"]);
+    let made = car.done(
+        "set_feature",
+        json!({ "part": "pod_left", "id": "other", "set": { "text": "LL" } }),
+    );
+    assert_eq!(Car::codes(&made), ["TEXT_NOT_MIRRORED"]);
+}
+
+/// Holes for a bought part are mirrored, and the part is not. Where its own
+/// are alike on neither side, it does not fit there.
+#[test]
+fn a_bought_part_that_misses_its_mirrored_holes_is_told() {
+    for (first, codes) in [
+        (0.0, vec![]),
+        (90.0, vec![]),
+        (10.0, vec!["COMPONENT_NOT_MIRRORED"]),
+    ] {
+        let builtin = acw_rules::component::builtin_component("hobbywing-quicrun-3652sl-g2");
+        let mut spec = json!(builtin.unwrap().unwrap());
+        spec["id"] = json!("a-motor");
+        spec["mount"]["holes"] = json!([{ "thread": "M3", "pitch_circle_mm": 25.0, "count": 3,
+            "first_deg": first, "depth_mm": 5.0 }]);
+        let was = car();
+        let mut graph = was.state().part("pod_left").unwrap().clone();
+        let features = graph["features"].as_array_mut().unwrap();
+        let why = features[1]["intent"].clone();
+        features.push(json!({ "id": "motor", "type": "component", "intent": why,
+            "component": "a-motor", "on": { "face": "slab.end" } }));
+        let mut state = was.state().clone();
+        let change = ChangeSet::default()
+            .set_component("a-motor", spec)
+            .set_part("pod_left", graph);
+        state.apply(&change).unwrap();
+        let mut car = Car::with(state);
+
+        // It only stands there: no hole is made for it.
+        let input = json!({ "part": "pod_right", "of": "pod_left" });
+        let made = car.done("mirror_part", input);
+        assert_eq!(Car::codes(&made), [""; 0], "{first}");
+        let made = car.done(
+            "add_hole",
+            json!({ "part": "pod_left", "id": "screws", "intent": "Its screws",
+                "on": { "face": "slab.end" }, "kind": "clearance", "size": "M3",
+                "at": { "component": "motor", "item": "mount.holes" } }),
+        );
+        let told = made
+            .warnings
+            .iter()
+            .filter(|w| w.code != "FIT_UNCALIBRATED");
+        let told: Vec<_> = told.map(|w| (w.code.as_str(), w.part.as_deref())).collect();
+        let want: Vec<_> = codes
+            .iter()
+            .map(|code| (*code, Some("pod_right")))
+            .collect();
+        assert_eq!(told, want, "{first}");
+    }
+}
+
 #[test]
 fn a_part_that_goes_its_own_way_keeps_what_it_is() {
     let mut car = mirrored();
@@ -624,6 +729,21 @@ fn a_part_that_goes_its_own_way_keeps_what_it_is() {
     // The same part, so its prints stay good.
     assert_eq!(car.version("pod_right"), was);
     assert_eq!(car.pose("pod_right"), stood);
+
+    // It stands in an image still, so it has none itself until it stands on
+    // something of its own.
+    let again = json!({ "part": "third", "of": "pod_right", "across": "YZ" });
+    let err = car.refused("mirror_part", again.clone());
+    let (place, other) = ("pod_right".to_string(), "pod_left".to_string());
+    assert_eq!(err.why, Some(Why::StillMirrored { place, other }));
+    car.done(
+        "place_part",
+        json!({ "part": "pod_right", "on": { "skeleton": "floor" }, "offset_mm": [30, -60, 0] }),
+    );
+    let made = car.done("mirror_part", again);
+    assert_eq!(made.measure["places"], json!(["third"]));
+    car.undo();
+    car.undo();
 
     // The two go apart from here.
     car.done("add_hole", hole("vent", -10.0, -5.0));

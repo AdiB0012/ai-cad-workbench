@@ -3814,6 +3814,8 @@ export type Why =
   | { kind: 'follows'; original: string }
   | { kind: 'has_image'; image: string }
   | { kind: 'both_sides'; first: string; second: string }
+  | { kind: 'still_mirrored'; place: string; other: string }
+  | { kind: 'mirrored_across'; place: string }
   | { kind: 'lies_with'; other: string }
   | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' };
 

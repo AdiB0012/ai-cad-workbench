@@ -58,6 +58,10 @@ export function whyText(why: Why): string {
       return t('refused.has_image', { image: partName(why.image) });
     case 'both_sides':
       return t('refused.both_sides', { first: partName(why.first), second: partName(why.second) });
+    case 'still_mirrored':
+      return t('refused.still_mirrored', { place: partName(why.place), other: partName(why.other) });
+    case 'mirrored_across':
+      return t('refused.mirrored_across', { place: partName(why.place) });
     case 'lies_with':
       return t('refused.lies_with', { other: readable(why.other) });
     case 'bad_arguments':

@@ -60,6 +60,8 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
       { kind: 'follows', original: 'cover' },
       { kind: 'has_image', image: 'cover' },
       { kind: 'both_sides', first: 'cover', second: 'cover_2' },
+      { kind: 'still_mirrored', place: 'cover_2', other: 'cover' },
+      { kind: 'mirrored_across', place: 'cover_2' },
       { kind: 'lies_with', other: 'cover' },
       { kind: 'not_a_profile' },
       { kind: 'not_readable' },

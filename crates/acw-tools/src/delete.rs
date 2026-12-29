@@ -190,7 +190,7 @@ pub fn delete_part(
     for place in &places_removed {
         crate::assembly::nothing_follows(model, place, "part").map_err(in_use)?;
         // One that went its own way may still stand where this part's image is.
-        no_place_mirrors(model, place, "part", |on| on.mirrored == *place).map_err(in_use)?;
+        no_place_mirrors(model, place, "part").map_err(in_use)?;
         change = change.remove_placement(place);
     }
     // What moves it, or hangs on it, would do so nowhere.
