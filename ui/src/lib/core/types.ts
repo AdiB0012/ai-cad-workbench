@@ -2124,6 +2124,17 @@ export interface JointsMoved {
   /** Why what was moved last did not go all the way. */
   stopped?: Stopped;
   open?: OpenLoop[];
+  /** How each wheel stands, by its place (F-412). */
+  wheels?: Record<string, WheelAngles>;
+}
+
+/** How a wheel stands, with the signs of the trade: camber above zero leans out at its top, toe above zero points in at its front, and the steering axis leans back and in at its top. */
+export interface WheelAngles {
+  camber_deg: number;
+  toe_deg: number;
+  /** Only of a wheel that is steered. */
+  caster_deg?: number;
+  kingpin_deg?: number;
 }
 
 /** How far a place goes down and up in its loop, and what ends it there. */
@@ -2131,6 +2142,8 @@ export interface LiftTravel {
   lowest: number;
   highest: number;
   ends: [Stopped | null, Stopped | null];
+  /** How the wheel on it stands from the lowest to the highest point. */
+  wheel?: { place: string; at: ({ up_mm: number } & WheelAngles)[] };
 }
 
 /** One of two things that meet: a placed part's body, or a bought part in it (F-112). */

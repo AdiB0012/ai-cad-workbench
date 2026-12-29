@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod moved;
 pub mod shocks;
 pub mod ways;
+pub mod wheels;
 
 pub use shocks::Net;
 

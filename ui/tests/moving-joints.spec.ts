@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectReason, frames, open } from './app';
 
 // Joints that move (F-111): the section with a slider for each joint and the
@@ -402,6 +402,52 @@ test('parts that their joints bring together are drawn beside their places, and 
   await expect(note).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('the panel says how the wheel stands, and how that changes over its travel', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  // The arms of the mock never lean the wheel: here it says they do.
+  await page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    const real = mock.invoke.bind(mock);
+    const angles = (up_mm: number) => ({ camber_deg: -up_mm / 10, toe_deg: 0.5, caster_deg: 5, kingpin_deg: 8 + up_mm / 10 });
+    mock.invoke = (async (command: string, args: { asked: { up_mm?: number }[]; place: string }) => {
+      const answer = await real(command as 'project_snapshot', args as never);
+      if (command === 'joint_positions') return { ...answer, wheels: { wheel: angles(args.asked.at(-1)?.up_mm ?? 0) } };
+      if (command !== 'lift_travel') return answer;
+      const { lowest, highest } = answer as unknown as { lowest: number; highest: number };
+      return { ...answer, wheel: { place: 'wheel', at: [lowest, 0, highest].map((up_mm) => ({ up_mm, ...angles(up_mm) })) } };
+    }) as unknown as typeof mock.invoke;
+  });
+  await openProject(page, 'wishbones', '4');
+  await page.keyboard.press('Control+2');
+  const stands = joints(page).getByRole('table', { name: 'How Wheel stands' });
+  const row = (name: string) => stands.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) }).getByRole('cell');
+  await expect(row('Camber')).toHaveText(['0.0°', '+1.7°', '', '-2.5°']);
+  await expect(row('King pin')).toHaveText(['+8.0°', '+6.3°', '', '+10.5°']);
+  await joints(page).getByRole('slider', { name: 'Lift Wheel' }).press('End');
+  await expect(row('Camber')).toHaveText(['-2.5°', '+1.7°', '', '-2.5°']);
+  await expect(row('Toe')).toHaveText(['+0.5°', '+0.5°', '', '+0.5°']);
+  // The panel is narrow: nothing runs out of it, in German either.
+  const over = (table: Locator) => table.evaluate((el) => el.getBoundingClientRect().right - el.parentElement!.getBoundingClientRect().right);
+  expect(await over(stands)).toBeLessThanOrEqual(0.5);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog').getByRole('combobox').fill('Deutsch');
+  await page.keyboard.press('Enter');
+  const german = page.getByRole('table', { name: 'So steht Wheel' });
+  await expect(german.getByRole('rowheader')).toHaveText(['Sturz', 'Spur', 'Nachlauf', 'Spreizung']);
+  expect(await over(german)).toBeLessThanOrEqual(0.5);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a wheel on a king pin alone shows its angles without a travel', async ({ page }) => {
+  const { errors } = await openSteered(page);
+  const stands = joints(page).getByRole('table', { name: 'How Wheel stands' });
+  await expect(stands.getByRole('columnheader')).toHaveText(['Now']);
+  await slider(page, 'steer').press('End');
+  await expect(stands.locator('[data-angle="toe"] td')).toHaveText('-30.0°');
+  expect(errors).toEqual([]);
 });
 
 test('a shock gets shorter and longer in the view, as far as its stroke goes', async ({ page }) => {

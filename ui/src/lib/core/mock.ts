@@ -4267,7 +4267,7 @@ export function createMockCore(
     },
     project_snapshot: () => Promise.resolve({ revision, slices: structuredClone(shown) } satisfies Snapshot),
     joint_positions: ({ asked }) => Promise.resolve(mockJointPositions(shown.places, shown.joints, asked)),
-    lift_travel: ({ place }) => Promise.resolve(mockLiftTravel(shown.joints, place)),
+    lift_travel: ({ asked, place }) => Promise.resolve(mockLiftTravel(shown.places, shown.joints, asked, place)),
     project_pick_folder: () => {
       const answer = picked;
       picked = null;

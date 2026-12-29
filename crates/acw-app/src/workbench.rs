@@ -12726,7 +12726,12 @@ mod tests {
         assert_eq!(intent.text, "The plate comes up for the battery");
 
         let far = [acw_core::motion::Asked::joint("lift", &[40.0])];
-        let up = crate::assembly::positions(&slices.places, &slices.joints, &far);
+        let standing = crate::assembly::Slices {
+            places: &slices.places,
+            joints: &slices.joints,
+            skeleton: &slices.skeleton,
+        };
+        let up = standing.positions(&far).moved;
         assert_eq!(up.positions["lift"], [25.0]);
         assert_eq!(up.poses["plate"].move_mm, [12.0, 0.0, 75.0]);
         assert!(wb.publish().is_none(), "a look changes nothing");
