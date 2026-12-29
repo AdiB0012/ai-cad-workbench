@@ -846,6 +846,27 @@ impl Component {
             .collect()
     }
 
+    /// Whether the component goes into the mirror image of its mount turned
+    /// half round: its mounting holes are alike front to back and not side to
+    /// side, and its shaft is in the middle. A bought part is never mirrored
+    /// itself, and all else of it is alike on both sides of its X axis.
+    pub fn turns_half(&self) -> bool {
+        const ALIKE_MM: f64 = 1e-6;
+        let holes = self.mounting_holes();
+        let alike = |turn: [f64; 2]| {
+            holes.iter().all(|hole| {
+                holes.iter().any(|other| {
+                    other.thread == hole.thread
+                        && other.diameter_mm == hole.diameter_mm
+                        && (other.x_mm - turn[0] * hole.x_mm).abs() < ALIKE_MM
+                        && (other.y_mm - turn[1] * hole.y_mm).abs() < ALIKE_MM
+                })
+            })
+        };
+        let beside = |shaft: &Shaft| shaft.offset_mm.is_some_and(|x| x.abs() > ALIKE_MM);
+        !alike([1.0, -1.0]) && alike([-1.0, 1.0]) && !self.shaft.as_ref().is_some_and(beside)
+    }
+
     /// Check the rules a built-in spec keeps: those of
     /// [`Component::validate_edited`], that every group of values cites a
     /// source or is measured, and that every source has an address.

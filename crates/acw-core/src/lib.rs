@@ -45,6 +45,8 @@
 //! - [`component`]: a bought component in a part, by its spec (F-407).
 //! - [`carried`]: a bought component that stands in the project by itself,
 //!   to build around (F-404).
+//! - [`mirrored`]: a part that is the mirror image of another one and follows
+//!   it.
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
@@ -79,6 +81,7 @@ pub mod layout;
 pub mod lifecycle;
 pub mod linkage;
 mod memo;
+pub mod mirrored;
 pub mod motion;
 pub mod names;
 pub mod params;
@@ -109,6 +112,7 @@ pub use error::Error;
 pub use expr::Expr;
 pub use interface::Interface;
 pub use layout::Layout;
+pub use mirrored::Mirrored;
 pub use motion::MovingJoint;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use plates::{BuildPlate, Piece, PieceId, Plates};

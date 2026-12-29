@@ -509,6 +509,67 @@ fn print_records_are_saved_to_prints_jsonl_and_read_back() {
     assert_eq!(after.print(1), state.print(1));
 }
 
+/// A part that is the mirror image of another one is written as that link
+/// alone, and comes back with the features of the other one, from the files,
+/// from the journal and from a kept version.
+#[test]
+fn a_mirrored_part_is_saved_as_its_link_and_read_back_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join("parts/pod_right.feat.json");
+    let left = |features: serde_json::Value| {
+        json!({ "schema_version": 1, "part": "pod_left", "bodies": ["main"],
+                "features": features })
+    };
+    let link: acw_core::Mirrored =
+        serde_json::from_value(json!({ "of": "pod_left", "plane": "XZ", "intent": "i1" })).unwrap();
+    let both = ChangeSet::default()
+        .set_part("pod_left", left(json!([{ "id": "plate" }])))
+        .set_part(
+            "pod_right",
+            acw_core::mirrored::graph("pod_right", None, &link),
+        );
+    let whole = {
+        let Opened {
+            mut session,
+            mut transactions,
+        } = ready(&root);
+        transactions
+            .edit(Source::Hand, "Edit", both, 0, session.journal())
+            .unwrap();
+        session.autosave(&transactions).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"mirrored\"") && !text.contains("plate"), "{text}");
+        assert_eq!(
+            load_state(&Project::open(&root).unwrap()).unwrap(),
+            *transactions.state()
+        );
+        // An edit of the one that was journalled and not saved.
+        let holed = left(json!([{ "id": "plate" }, { "id": "hole" }]));
+        let change = ChangeSet::default().set_part("pod_left", holed);
+        transactions
+            .edit(Source::Hand, "Edit", change, 1, session.journal())
+            .unwrap();
+        transactions.state().clone()
+    };
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(*opened.transactions.state(), whole);
+    let right = whole.part("pod_right").unwrap();
+    assert_eq!(right["features"][1]["id"], "hole");
+    assert_eq!(right["features"][2]["type"], "mirror_image");
+
+    let about = acw_store::versions::About {
+        at: "2026-12-29T10:00:00Z".into(),
+        name: None,
+        reason: acw_store::versions::Reason::Kept,
+        variant: None,
+        prints: BTreeMap::new(),
+    };
+    let kept = acw_store::versions::keep(&root, about, &whole).unwrap();
+    let design = acw_store::versions::design(&root, &kept.id).unwrap();
+    assert_eq!(whole.with_design(&design).unwrap(), whole);
+}
+
 /// The joints stand beside the placements they link, and a project that never
 /// had one keeps its file as it was (NF-22).
 #[test]

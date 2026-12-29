@@ -43,6 +43,7 @@ use crate::graph::{
 };
 use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
 use crate::memo::{Around, Memo};
+use crate::mirrored;
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::reference::Format;
@@ -318,6 +319,7 @@ pub fn build(
             Feature::SplitJoint(f) => r.split_joint(f)?,
             Feature::Text(f) => r.text(f)?,
             Feature::Gear(f) => r.gear(f)?,
+            Feature::MirrorImage(f) => r.mirror_image(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -444,6 +446,18 @@ pub fn part_build(
         slip: false,
         why: None,
     })?;
+    if let Some(link) = &graph.mirrored
+        && graph.features.is_empty()
+    {
+        return Err(Error::Feature {
+            part: id.to_string(),
+            feature: String::new(),
+            field: "mirrored.of".into(),
+            message: mirrored::missing(state, &link.of),
+            slip: false,
+            why: None,
+        });
+    }
     // Reading the target costs a little, so only a part with a feature
     // that takes the fit table reads it.
     let fits = if graph.features.iter().any(takes_fits) {
@@ -457,7 +471,8 @@ pub fn part_build(
         &graph,
         values,
         &fits,
-        &pinned(state, values, id, &graph),
+        // What lies in the original lies at the mirrored place in its image.
+        &pinned(state, values, mirrored::source(state, id), &graph),
     )?);
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
     // missing record.
@@ -622,6 +637,10 @@ pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
 /// points it is drilled at.
 const COMPONENT: &str = "component";
 
+/// The field of a request's `mirror_image` that lists the components it
+/// turns half round.
+const HALF_TURNED: &str = "half_turned";
+
 /// The text of `feature`'s field `name`.
 fn text<'v>(feature: &'v Value, name: &str) -> Option<&'v str> {
     feature.get(name).and_then(Value::as_str)
@@ -656,19 +675,28 @@ fn used_faces(value: &Value, unused: &mut BTreeSet<String>) {
 }
 
 /// Takes the features in `unused` off the list a pattern or a mirror
-/// copies, and hashes what is left, as if they had never been listed.
+/// copies, or a mirror image turns half round, and hashes what is left, as if
+/// they had never been listed.
 fn leave_out(feature: &mut Value, unused: &BTreeSet<String>) {
-    let Some(listed) = feature.get_mut("features").and_then(Value::as_array_mut) else {
+    let Some(fields) = feature.as_object_mut() else {
         return;
     };
-    let before = listed.len();
-    listed.retain(|id| !id.as_str().is_some_and(|id| unused.contains(id)));
-    if listed.len() == before {
+    let mut fewer = false;
+    for key in ["features", HALF_TURNED] {
+        let Some(listed) = fields.get_mut(key).and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let before = listed.len();
+        listed.retain(|id| !id.as_str().is_some_and(|id| unused.contains(id)));
+        fewer |= listed.len() < before;
+        if key == HALF_TURNED && listed.is_empty() {
+            fields.remove(key);
+        }
+    }
+    if !fewer {
         return;
     }
-    if let Some(fields) = feature.as_object_mut() {
-        fields.remove("hash");
-    }
+    fields.remove("hash");
     let digest = hash(feature);
     feature["hash"] = json!(digest);
 }
@@ -879,6 +907,14 @@ const NOT_AT_THE_SKELETON: &str = "a feature does not go at the skeleton itself;
 fn seat(pose: &Pose) -> Value {
     let axis = |j: usize| pose.rotation.map(|row| row[j]);
     json!({ "origin_mm": pose.move_mm, "x": axis(0), "normal": axis(2) })
+}
+
+fn plane_name(plane: BasePlane) -> &'static str {
+    match plane {
+        BasePlane::Xy => "XY",
+        BasePlane::Xz => "XZ",
+        BasePlane::Yz => "YZ",
+    }
 }
 
 fn ids(points: &[HolePoint]) -> Vec<&str> {
@@ -1220,9 +1256,23 @@ impl<'g> Resolver<'g> {
         Ok([x, y])
     }
 
-    /// An earlier feature by id (rules 2 and 3).
+    /// An earlier feature by id (rules 2 and 3). A sketch or an imported file
+    /// from before the part was mirrored lies where the part was, so nothing
+    /// after it takes one.
     fn earlier(&self, id: &str, field: &str, target: &str) -> Result<&'g Feature, Error> {
         match self.index.get(target) {
+            Some(&(at, Feature::Sketch(_) | Feature::Import(_)))
+                if at < self.at && self.images_after(at).any(|(image, _)| image < self.at) =>
+            {
+                Err(self.slip(
+                    id,
+                    field,
+                    format!(
+                        "{target:?} is from before the part was mirrored; draw a new sketch after \
+                         that"
+                    ),
+                ))
+            }
             Some(&(at, feature)) if at < self.at => Ok(feature),
             Some(_) => Err(self.slip(
                 id,
@@ -1231,6 +1281,16 @@ impl<'g> Resolver<'g> {
             )),
             None => Err(self.slip(id, field, format!("no feature {target:?} in this part"))),
         }
+    }
+
+    /// The features after place `at` that mirror the whole part, with their
+    /// places.
+    fn images_after(&self, at: usize) -> impl Iterator<Item = (usize, &'g graph::MirrorImage)> {
+        let later = self.graph.features.iter().enumerate().skip(at + 1);
+        later.filter_map(|(place, feature)| match feature {
+            Feature::MirrorImage(image) if !image.suppressed => Some((place, image)),
+            _ => None,
+        })
     }
 
     /// Whether the feature `name` starts with makes a face of that name
@@ -1311,6 +1371,11 @@ impl<'g> Resolver<'g> {
             Feature::SplitJoint(f) => return Self::split_faces(f, name),
             Feature::Text(f) => return Self::text_faces(f, name),
             Feature::Gear(f) => return Self::gear_faces(f, name),
+            Feature::MirrorImage(_) => {
+                return Err(
+                    "a mirror image makes no faces; every face of the part keeps its name".into(),
+                );
+            }
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -2927,6 +2992,34 @@ impl<'g> Resolver<'g> {
         }))
     }
 
+    /// The whole part as its mirror image. What was bought is no image: it
+    /// stands where its image would, turned half round when its mounting
+    /// holes are alike front to back and not side to side.
+    fn mirror_image(&mut self, f: &'g graph::MirrorImage) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.body.is_some() {
+            return Err(self.error(
+                id,
+                "body",
+                "the whole part is mirrored, with every body; leave body out",
+            ));
+        }
+        let mut turned = Vec::new();
+        for feature in &self.graph.features[..self.at] {
+            if let Feature::Component(placed) = feature
+                && !placed.suppressed
+                && self.set(&placed.id, placed)?.turns_half()
+            {
+                turned.push(placed.id.as_str());
+            }
+        }
+        let mut out = json!({ "id": id, "type": "mirror_image", "plane": plane_name(f.plane) });
+        if !turned.is_empty() {
+            out[HALF_TURNED] = json!(turned);
+        }
+        Ok(out)
+    }
+
     fn hole(&mut self, f: &'g Hole) -> Result<Value, Error> {
         let id = f.id.as_str();
         // The face first: it says more when its feature is gone.
@@ -3615,12 +3708,21 @@ impl<'g> Resolver<'g> {
             })
             .collect();
         self.faces_on.insert(id, body);
-        Ok(json!({
+        let mut out = json!({
             "id": id, "type": "text", "body": body, "on": on, "style": text_style(f.style),
             "at_mm": at, "angle_deg": angle, "depth_mm": depth, "height_mm": height,
             "width_mm": to_nm(layout.width_mm), "detail_mm": to_nm(layout.detail_mm),
             "letters": letters,
-        }))
+        });
+        // The part is mirrored later on: the letters are drawn turned over, so
+        // that they read right then. Mirrored twice, they do so by themselves.
+        let mut images = self.images_after(self.at);
+        if let Some((_, first)) = images.next()
+            && images.count().is_multiple_of(2)
+        {
+            out["mirrored"] = json!(plane_name(first.plane));
+        }
+        Ok(out)
     }
 
     /// The first text a copy of `features` would hold, itself or in a
@@ -4300,12 +4402,7 @@ impl<'g> Resolver<'g> {
             }
             None => 0.0,
         };
-        let plane = match base.plane {
-            BasePlane::Xy => "XY",
-            BasePlane::Xz => "XZ",
-            BasePlane::Yz => "YZ",
-        };
-        Ok(json!({ "plane": plane, "offset_mm": offset }))
+        Ok(json!({ "plane": plane_name(base.plane), "offset_mm": offset }))
     }
 
     /// The body a feature changes, which an earlier feature made.

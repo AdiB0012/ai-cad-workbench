@@ -354,10 +354,13 @@ impl Project {
         from_json(&path, &read_text(&path)?)
     }
 
-    /// Write a part's feature graph, pretty and with sorted keys.
+    /// Write a part's feature graph, pretty and with sorted keys. One that is
+    /// the mirror image of another part is written as that link alone
+    /// ([`acw_core::mirrored`]).
     pub fn write_part(&self, id: &str, graph: &serde_json::Value) -> Result<(), Error> {
         let path = self.part_path(id)?;
-        write_atomic(&path, &to_json(&path, graph)?)
+        let graph = acw_core::mirrored::as_written(graph);
+        write_atomic(&path, &to_json(&path, &*graph)?)
     }
 
     /// The manufacturing targets in `targets.lock`, by name (F-800). A
