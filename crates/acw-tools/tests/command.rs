@@ -20,8 +20,8 @@ const AT: &str = "2026-12-17T10:00:00Z";
 struct Log(Vec<JournalEntry>);
 
 impl Journal for Log {
-    fn append(&mut self, entry: &JournalEntry) -> Result<(), String> {
-        self.0.push(entry.clone());
+    fn append(&mut self, entries: &[JournalEntry]) -> Result<(), String> {
+        self.0.extend_from_slice(entries);
         Ok(())
     }
 }

@@ -15,7 +15,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apart() {
+fn the_suite_has_the_20_tasks_of_r1_fourteen_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -37,6 +37,7 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Materials), 1);
     assert_eq!(tasks(Group::Optimizing), 1);
     assert_eq!(tasks(Group::Recovery), 4);
+    assert_eq!(tasks(Group::Runs), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
     assert_eq!(suite.tasks.len(), 74);
@@ -225,6 +226,12 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     let layout = |c: &Check| matches!(c, Check::Layout { .. });
     let layouts: Vec<_> = rounds().filter(|r| r.checks.iter().any(layout)).collect();
     assert!(layouts.iter().any(|r| r.leaves_rule) && layouts.iter().any(|r| !r.leaves_rule));
+    // F-215, F-205: a run of several stages, with a question that one of them
+    // waits for and a part the user leaves out. No other group has one.
+    let run = rounds().find_map(|r| r.run.as_ref()).unwrap();
+    assert!(run.waits.is_some() && run.rejects.is_some() && !run.knows.is_empty());
+    let alone = suite.tasks.iter().filter(|t| t.runs());
+    assert!(alone.into_iter().all(|t| t.group == Group::Runs));
     // F-102: a key size is a parameter, and changing it changes what
     // belongs to it.
     assert!(

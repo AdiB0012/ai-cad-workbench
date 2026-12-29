@@ -588,7 +588,7 @@ pub fn taken_by(state: &ProjectState, name: &str) -> Vec<Taken> {
 }
 
 /// The interfaces that the features of `graph` name, each once.
-pub(crate) fn named_in(graph: &crate::graph::PartGraph) -> BTreeSet<&str> {
+pub fn named_in(graph: &crate::graph::PartGraph) -> BTreeSet<&str> {
     use crate::graph::{CrossPartRef, Entity, Feature, HoleAt};
     let mut names = BTreeSet::new();
     for feature in &graph.features {

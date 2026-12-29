@@ -8,7 +8,8 @@
 //!   a staged copy on top of the committed state. A savepoint before each
 //!   tool call lets recovery step back one call instead of the whole turn
 //!   (F-214). Accept commits what the workspace came to as one transaction
-//!   and one undo step; reject drops it.
+//!   and one undo step; reject drops it. A run of the assistant is accepted
+//!   stage by stage, each as an undo step of its own (F-215).
 //! - **Hand edits wait.** While a workspace is open, a hand edit, undo and
 //!   redo are refused: a commit underneath would change what the preview
 //!   showed.
@@ -59,16 +60,17 @@ pub struct JournalEntry {
 }
 
 /// The write-ahead log. The file journal in `.acw/journal/` appends and
-/// syncs each entry before it returns (F-115).
+/// syncs the entries before it returns (F-115). It takes all of them or none:
+/// one Accept can make several steps (F-215).
 pub trait Journal {
-    fn append(&mut self, entry: &JournalEntry) -> Result<(), String>;
+    fn append(&mut self, entries: &[JournalEntry]) -> Result<(), String>;
 }
 
 /// A journal that keeps nothing, for a session without a project folder.
 pub struct NoJournal;
 
 impl Journal for NoJournal {
-    fn append(&mut self, _entry: &JournalEntry) -> Result<(), String> {
+    fn append(&mut self, _entries: &[JournalEntry]) -> Result<(), String> {
         Ok(())
     }
 }
@@ -230,8 +232,17 @@ impl Transactions {
     /// dropped, the ones before it kept. A savepoint from another workspace,
     /// or one past a rollback that dropped its edits, is refused.
     pub fn rollback_to(&mut self, savepoint: Savepoint) -> Result<(), Error> {
-        let committed = &self.state;
+        let state = self.staged_at(savepoint)?;
         let workspace = self.workspace.as_mut().ok_or(Error::NoWorkspace)?;
+        workspace.edits.truncate(savepoint.edits);
+        workspace.state = state;
+        Ok(())
+    }
+
+    /// The workspace as it stood at a savepoint, which the same rules hold
+    /// for as for [`Transactions::rollback_to`].
+    pub fn staged_at(&self, savepoint: Savepoint) -> Result<ProjectState, Error> {
+        let workspace = self.workspace.as_ref().ok_or(Error::NoWorkspace)?;
         let last = match savepoint.edits {
             0 => Some(0),
             n => workspace.edits.get(n - 1).map(|(stamp, _)| *stamp),
@@ -239,14 +250,12 @@ impl Transactions {
         if savepoint.workspace != workspace.id || last != Some(savepoint.last) {
             return Err(Error::UnknownSavepoint);
         }
-        let mut state = committed.clone();
+        let mut state = self.state.clone();
         for (_, edit) in &workspace.edits[..savepoint.edits] {
             // These edits applied before, to the same state.
             state.apply(edit)?;
         }
-        workspace.edits.truncate(savepoint.edits);
-        workspace.state = state;
-        Ok(())
+        Ok(state)
     }
 
     /// Accept the workspace: what its edits came to is committed as one
@@ -266,6 +275,52 @@ impl Transactions {
         let revision = self.commit(source, label, change, journal)?;
         self.workspace = None;
         Ok(Some(revision))
+    }
+
+    /// Accept some of the workspace: each of `steps`, a label and what it
+    /// changes, is committed in order as an undo step of its own, and the
+    /// rest of the workspace is dropped (F-215). All of them reach the
+    /// journal or none, and a refusal leaves the workspace as it was. A step
+    /// that changes nothing commits nothing and answers None.
+    pub fn accept_steps(
+        &mut self,
+        steps: &[(String, ChangeSet)],
+        journal: &mut dyn Journal,
+    ) -> Result<Vec<Option<u64>>, Error> {
+        let workspace = self.workspace.as_ref().ok_or(Error::NoWorkspace)?;
+        self.check_base(workspace.base)?;
+        let source = workspace.source;
+        let mut state = self.state.clone();
+        let mut revision = self.revision;
+        let mut revisions = Vec::new();
+        let mut entries = Vec::new();
+        let mut undo = Vec::new();
+        for (label, change) in steps {
+            let mut after = state.clone();
+            after.apply(change)?;
+            let net = state.diff(&after);
+            if net.is_empty() {
+                revisions.push(None);
+                continue;
+            }
+            let (step, after) = committed(&state, source, label, net)?;
+            state = after;
+            revision += 1;
+            revisions.push(Some(revision));
+            entries.push(entry_of(&step, revision));
+            undo.push(step);
+        }
+        if !entries.is_empty() {
+            journal
+                .append(&entries)
+                .map_err(|message| Error::Journal { message })?;
+            self.state = state;
+            self.revision = revision;
+            self.undo.extend(undo);
+            self.redo.clear();
+        }
+        self.workspace = None;
+        Ok(revisions)
     }
 
     /// Drop the workspace and everything staged in it.
@@ -293,9 +348,7 @@ impl Transactions {
         self.commit(source, label, net, journal).map(Some)
     }
 
-    /// Journal, apply, push the undo step, clear redo. A print record whose
-    /// part the change takes away from the printed version keeps the label,
-    /// as part of the same step (F-905).
+    /// Journal, apply, push the undo step, clear redo.
     fn commit(
         &mut self,
         source: Source,
@@ -303,35 +356,14 @@ impl Transactions {
         change: ChangeSet,
         journal: &mut dyn Journal,
     ) -> Result<u64, Error> {
-        let mut after = self.state.clone();
-        let mut inverse = after.apply(&change)?;
-        let causes = prints::causes(&self.state, &after, label);
-        let change = if causes.is_empty() {
-            change
-        } else {
-            let change = change.then(&causes);
-            after = self.state.clone();
-            inverse = after.apply(&change)?;
-            change
-        };
+        let (step, after) = committed(&self.state, source, label, change)?;
         let revision = self.revision + 1;
         journal
-            .append(&JournalEntry {
-                revision,
-                kind: Kind::Commit,
-                source,
-                label: label.to_string(),
-                change: change.clone(),
-            })
+            .append(&[entry_of(&step, revision)])
             .map_err(|message| Error::Journal { message })?;
         self.state = after;
         self.revision = revision;
-        self.undo.push(Step {
-            source,
-            label: label.to_string(),
-            forward: change,
-            inverse,
-        });
+        self.undo.push(step);
         self.redo.clear();
         Ok(revision)
     }
@@ -396,16 +428,56 @@ impl Transactions {
         after.apply(change)?;
         let revision = self.revision + 1;
         journal
-            .append(&JournalEntry {
+            .append(&[JournalEntry {
                 revision,
                 kind,
                 source,
                 label: label.to_string(),
                 change: change.clone(),
-            })
+            }])
             .map_err(|message| Error::Journal { message })?;
         self.state = after;
         self.revision = revision;
         Ok(revision)
+    }
+}
+
+/// The undo step that committing `change` over `state` makes, and the state
+/// it leads to. A print record whose part the change takes away from the
+/// printed version keeps the label, as part of the same step (F-905).
+fn committed(
+    state: &ProjectState,
+    source: Source,
+    label: &str,
+    change: ChangeSet,
+) -> Result<(Step, ProjectState), Error> {
+    let mut after = state.clone();
+    let mut inverse = after.apply(&change)?;
+    let causes = prints::causes(state, &after, label);
+    let forward = if causes.is_empty() {
+        change
+    } else {
+        let change = change.then(&causes);
+        after = state.clone();
+        inverse = after.apply(&change)?;
+        change
+    };
+    let step = Step {
+        source,
+        label: label.to_string(),
+        forward,
+        inverse,
+    };
+    Ok((step, after))
+}
+
+/// The journal's entry for a commit of `step` that makes `revision`.
+fn entry_of(step: &Step, revision: u64) -> JournalEntry {
+    JournalEntry {
+        revision,
+        kind: Kind::Commit,
+        source: step.source,
+        label: step.label.clone(),
+        change: step.forward.clone(),
     }
 }

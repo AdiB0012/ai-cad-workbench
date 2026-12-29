@@ -86,7 +86,7 @@ impl Host for App {
         self.stopped
     }
 
-    fn look(&mut self) -> Option<Look> {
+    fn look(&mut self, _: usize) -> Option<Look> {
         if self.nothing_to_see {
             return None;
         }
@@ -129,7 +129,7 @@ impl Host for App {
         !self.no_way_back
     }
 
-    fn changed(&self) -> bool {
+    fn changed(&self, _: usize) -> bool {
         true
     }
 }

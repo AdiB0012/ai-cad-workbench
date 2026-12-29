@@ -81,6 +81,9 @@ pub fn still_waits(waiting: Option<Waiting>) -> String {
         Some(Waiting::ProjectPlan) => "accept or decline the project plan you proposed",
         Some(Waiting::Review) => "accept or reject the change you built",
         Some(Waiting::Confirmation) => "allow or decline your last call",
+        // No run has a program from outside in it, but one may have ended
+        // just before the program came.
+        Some(Waiting::Run) => "look at what the app's assistant built",
     };
     format!(
         "The app waits for the user to {what}. Tell them to do so in the window of AI CAD \

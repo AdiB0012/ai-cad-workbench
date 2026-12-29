@@ -78,6 +78,13 @@ pub enum Event {
         label: String,
         revision: Option<u64>,
     },
+    /// The user accepted some stages of a run, each as an undo step of its
+    /// own, and the rest of the workspace was dropped (F-215).
+    AcceptStages {
+        at: String,
+        by: Actor,
+        stages: Vec<AcceptedStage>,
+    },
     /// The workspace was dropped.
     Reject { at: String, by: Actor },
     Undo {
@@ -114,6 +121,17 @@ pub enum Event {
         /// `None` when the model's price was unknown.
         cost_usd: Option<f64>,
     },
+}
+
+/// One stage of [`Event::AcceptStages`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptedStage {
+    pub label: String,
+    /// The stage's calls: the changes the workspace had before it, and with
+    /// it.
+    pub from: usize,
+    pub to: usize,
+    pub revision: Option<u64>,
 }
 
 fn is_zero(tokens: &u64) -> bool {
@@ -293,6 +311,11 @@ pub fn redacted(event: &Event) -> Event {
             redact(result);
         }
         Event::Accept { label, .. } => *label = redact_text(label),
+        Event::AcceptStages { stages, .. } => {
+            for stage in stages {
+                stage.label = redact_text(&stage.label);
+            }
+        }
         _ => {}
     }
     event

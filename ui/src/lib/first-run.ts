@@ -116,6 +116,7 @@ const WAITING: Record<NonNullable<CoreState['chat']['waiting']>, MountStage> = {
   project_plan: 'plan',
   confirmation: 'allow',
   review: 'accept',
+  run: 'accept',
 };
 
 export function mountStage(facts: GuideFacts): MountStage {

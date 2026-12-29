@@ -17188,6 +17188,52 @@
             "maxItems": 100,
             "type": "array"
           },
+          "stages": {
+            "description": "Only for a long plan: the parts, or the steps of a complex part, to\nbuild and check one by one. What several share comes first: sizes,\nspaces, interfaces.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "builds": {
+                  "description": "For the user, in one sentence.",
+                  "maxLength": 300,
+                  "minLength": 3,
+                  "type": "string"
+                },
+                "call_count": {
+                  "format": "uint32",
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "needs": {
+                  "description": "The earlier stages it builds on.",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                "parts": {
+                  "description": "The parts it makes or changes.",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "builds",
+                "call_count"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
           "steps": {
             "items": {
               "minLength": 3,
@@ -17284,6 +17330,7 @@
       "name": "submit_plan",
       "requirements": [
         "F-204",
+        "F-215",
         "F-404",
         "F-407"
       ],

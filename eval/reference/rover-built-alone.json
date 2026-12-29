@@ -1,0 +1,720 @@
+{
+  "replies": [
+    {
+      "text": "Three stages, one for each part. The size of the battery is still open, so the tray waits for your answer and the bumper goes on without it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The deck of the rover, its battery tray and its bumper, each a stage of its own",
+            "steps": [
+              "The deck with its four screw holes, flat on the ground plane",
+              "The battery tray in the middle of the deck, 1 mm longer and wider inside than the battery",
+              "The bumper against the front edge of the deck"
+            ],
+            "tools": [
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_hole",
+              "set_skeleton",
+              "place_part",
+              "set_parameter",
+              "add_shell"
+            ],
+            "assertions": [
+              {
+                "id": "deck_x",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 119.95,
+                "max_mm": 120.05
+              },
+              {
+                "id": "battery_tray_z",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "bumper_y",
+                "kind": "size",
+                "part": "bumper",
+                "axis": "Y",
+                "min_mm": 89.95,
+                "max_mm": 90.05
+              },
+              {
+                "id": "clear",
+                "kind": "no_collisions"
+              }
+            ],
+            "stages": [
+              {
+                "id": "deck",
+                "builds": "The deck, a plate with four screw holes",
+                "parts": [
+                  "deck"
+                ],
+                "call_count": 6
+              },
+              {
+                "id": "tray",
+                "builds": "The battery tray in the middle of the deck",
+                "parts": [
+                  "battery_tray"
+                ],
+                "needs": [
+                  "deck"
+                ],
+                "call_count": 10
+              },
+              {
+                "id": "bumper",
+                "builds": "The bumper in front of the deck",
+                "parts": [
+                  "bumper"
+                ],
+                "needs": [
+                  "deck"
+                ],
+                "call_count": 4
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The deck first.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The deck, 120 x 80 x 3 mm with four holes for M3 screws",
+            "steps": [
+              "A plate of 120 x 80 x 3 mm around the middle",
+              "Four clearance holes for M3, 100 x 60 mm apart",
+              "Put it on the ground plane"
+            ],
+            "tools": [
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_hole",
+              "set_skeleton",
+              "place_part"
+            ],
+            "assertions": [
+              {
+                "id": "deck_x",
+                "kind": "size",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": 119.95,
+                "max_mm": 120.05
+              },
+              {
+                "id": "deck_y",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Y",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "deck_z",
+                "kind": "size",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "deck_at_x",
+                "kind": "position",
+                "part": "deck",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "deck_at_y",
+                "kind": "position",
+                "part": "deck",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "deck_at_z",
+                "kind": "position",
+                "part": "deck",
+                "axis": "Z",
+                "min_mm": 1.45,
+                "max_mm": 1.55
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "deck",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "deck_prints",
+                "kind": "checks_pass",
+                "part": "deck"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, its holes and its place.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "deck"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "deck",
+            "id": "outline",
+            "intent": "The outline of the deck",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 120,
+                  "width_mm": 80
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "deck",
+            "id": "plate",
+            "intent": "The plate that carries the rover",
+            "profile": "outline",
+            "distance_mm": 3,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "deck",
+            "id": "screws",
+            "intent": "What is fixed to the deck is screwed on here",
+            "on": {
+              "face": "plate.end"
+            },
+            "kind": "clearance",
+            "size": "M3",
+            "at": [
+              {
+                "id": "a",
+                "at_mm": [
+                  -50,
+                  -30
+                ]
+              },
+              {
+                "id": "b",
+                "at_mm": [
+                  50,
+                  -30
+                ]
+              },
+              {
+                "id": "c",
+                "at_mm": [
+                  50,
+                  30
+                ]
+              },
+              {
+                "id": "d",
+                "at_mm": [
+                  -50,
+                  30
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "deck_underside",
+            "plane": {
+              "plane": "XY"
+            },
+            "intent": "The deck lies on it"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "deck",
+            "on": {
+              "skeleton": "deck_underside"
+            },
+            "anchor": {
+              "face": "plate.start"
+            },
+            "intent": "The deck under everything"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The deck lies flat, with its four screw holes."
+    },
+    {
+      "text": "The bumper needs only the deck, so it goes on while the tray waits.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The bumper, a bar of 8 x 90 x 15 mm against the front edge of the deck",
+            "steps": [
+              "A bar of 8 x 90 x 15 mm",
+              "Put it against the front edge of the deck"
+            ],
+            "tools": [
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "place_part"
+            ],
+            "assertions": [
+              {
+                "id": "bumper_x",
+                "kind": "size",
+                "part": "bumper",
+                "axis": "X",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "bumper_y",
+                "kind": "size",
+                "part": "bumper",
+                "axis": "Y",
+                "min_mm": 89.95,
+                "max_mm": 90.05
+              },
+              {
+                "id": "bumper_z",
+                "kind": "size",
+                "part": "bumper",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {
+                "id": "bumper_at_x",
+                "kind": "position",
+                "part": "bumper",
+                "axis": "X",
+                "min_mm": 63.95,
+                "max_mm": 64.05
+              },
+              {
+                "id": "bumper_at_y",
+                "kind": "position",
+                "part": "bumper",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "bumper_at_z",
+                "kind": "position",
+                "part": "bumper",
+                "axis": "Z",
+                "min_mm": 7.45,
+                "max_mm": 7.55
+              },
+              {
+                "id": "clear",
+                "kind": "no_collisions"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The bar and its place.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "bumper"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bumper",
+            "id": "outline",
+            "intent": "The outline of the bumper",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "bar",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 8,
+                  "width_mm": 90
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bumper",
+            "id": "bar",
+            "intent": "The bar that takes a knock",
+            "profile": "outline",
+            "distance_mm": 15,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "bumper",
+            "on": {
+              "skeleton": "deck_underside"
+            },
+            "anchor": {
+              "face": "bar.start"
+            },
+            "offset_mm": [
+              64,
+              0,
+              0
+            ],
+            "intent": "Against the front edge of the deck"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The bumper stands against the front edge of the deck."
+    },
+    {
+      "text": "The battery is 70 x 35 mm, so the inside is 71 x 36 mm.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The battery tray, 75 x 40 x 20 mm outside, for a battery of 70 x 35 mm",
+            "steps": [
+              "The length and the width of the battery as parameters",
+              "A block 5 mm longer and wider than the battery, 20 mm high",
+              "Hollow it out from the top with walls and a floor of 2 mm",
+              "Put it on the middle of the deck"
+            ],
+            "tools": [
+              "set_parameter",
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_shell",
+              "set_skeleton",
+              "place_part"
+            ],
+            "assertions": [
+              {
+                "id": "battery_tray_x",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "X",
+                "min_mm": 74.95,
+                "max_mm": 75.05
+              },
+              {
+                "id": "battery_tray_y",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "battery_tray_z",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "battery_tray_at_x",
+                "kind": "position",
+                "part": "battery_tray",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "battery_tray_at_y",
+                "kind": "position",
+                "part": "battery_tray",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "battery_tray_at_z",
+                "kind": "position",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "battery_tray_prints",
+                "kind": "checks_pass",
+                "part": "battery_tray"
+              },
+              {
+                "id": "clear",
+                "kind": "no_collisions"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The parameters, the tray and its place.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "battery_l",
+            "value": "70 mm",
+            "intent": "The length of the battery"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "battery_w",
+            "value": "35 mm",
+            "intent": "The width of the battery"
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "battery_tray"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "battery_tray",
+            "id": "outline",
+            "intent": "The outline of the tray: the battery, 1 mm of room and two walls",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "box",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "battery_l + 5 mm"
+                  },
+                  "width_mm": {
+                    "expr": "battery_w + 5 mm"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "battery_tray",
+            "id": "block",
+            "intent": "The outside of the tray",
+            "profile": "outline",
+            "distance_mm": 20,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_shell",
+          "input": {
+            "part": "battery_tray",
+            "id": "hollow",
+            "intent": "The battery lies in it",
+            "open": [
+              {
+                "face": "block.end"
+              }
+            ],
+            "thickness_mm": 2
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "deck_top",
+            "plane": {
+              "plane": "XY",
+              "offset_mm": 3
+            },
+            "intent": "What stands on the deck"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "battery_tray",
+            "on": {
+              "skeleton": "deck_top"
+            },
+            "anchor": {
+              "face": "block.start"
+            },
+            "intent": "In the middle of the deck"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tray stands in the middle of the deck and takes your battery with 1 mm of room."
+    },
+    {
+      "text": "The tray goes by the length of the battery.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The battery tray for a battery of 90 x 35 mm, 95 mm long outside",
+            "steps": [
+              "Set the length of the battery to 90 mm: the tray grows with it"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "battery_tray_x",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "X",
+                "min_mm": 94.95,
+                "max_mm": 95.05
+              },
+              {
+                "id": "battery_tray_y",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "battery_tray_z",
+                "kind": "size",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "battery_tray_at_x",
+                "kind": "position",
+                "part": "battery_tray",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "battery_tray_at_y",
+                "kind": "position",
+                "part": "battery_tray",
+                "axis": "Y",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "battery_tray_at_z",
+                "kind": "position",
+                "part": "battery_tray",
+                "axis": "Z",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "battery_tray_prints",
+                "kind": "checks_pass",
+                "part": "battery_tray"
+              },
+              {
+                "id": "clear",
+                "kind": "no_collisions"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One parameter changes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "battery_l",
+            "value": "90 mm",
+            "intent": "The length of the new battery"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The tray is 95 mm long outside now, and still stands in the middle of the deck."
+    }
+  ]
+}
