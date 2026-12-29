@@ -9,7 +9,7 @@
 
 schema_version = 1
 id = "rear_upright"
-about = "Holds the driven axle of a wheel that does not steer, in two ball bearings, with room for the cup that takes the drive shaft. A steel pin joins it to the lower wishbone and a bought ball joint to the upper one."
+about = "Holds the driven axle of a rear wheel in two ball bearings, with room for the cup that takes the drive shaft. A steel pin joins it to the lower wishbone, and a bought ball joint to the upper one."
 design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
 
 [[fields]]

@@ -6,8 +6,9 @@
 //!
 //! The whole range is every bound of every field with every bound of the
 //! others, which is too much for each commit. So 16 forms set each field to
-//! its least or its most, picked so that any three fields meet in every
-//! combination ([`COLUMNS`]), and a few more lie between. They run twice:
+//! its least or its most, picked so that any two fields meet in every
+//! combination, and any three of the first eight ([`COLUMNS`]). A few more
+//! lie between. They run twice:
 //! once with every bearing, thread and component in turn and the sizes that
 //! the library gives, once with the smallest and the largest word of each
 //! choice and those sizes typed over. The library holds made-up components

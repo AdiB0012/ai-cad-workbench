@@ -244,7 +244,12 @@
         <label for={`ready-${field.id}`}>{name}</label>
         <div class="value">
           {#if field.options}
-            <select id={`ready-${field.id}`} value={typed[field.id] ?? field.value} onchange={(event) => set(field, event.currentTarget.value)}>
+            <select
+              id={`ready-${field.id}`}
+              value={typed[field.id] ?? field.value}
+              aria-describedby={bad || source ? `ready-${field.id}-note` : undefined}
+              onchange={(event) => set(field, event.currentTarget.value)}
+            >
               {#each field.options as word (word)}<option value={word}>{wordText(field, word)}</option>{/each}
             </select>
           {:else}

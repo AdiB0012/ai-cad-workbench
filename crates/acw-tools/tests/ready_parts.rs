@@ -18,6 +18,7 @@ use acw_rules::component::Component;
 use acw_tools::ready::fill::{Making, fill};
 use acw_tools::ready::recipe::{Ask, Bound};
 use acw_tools::ready::{calls, make, recipe, recipes};
+use acw_tools::tools::add_ready_part::ReadyValue;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, LibraryExecutor, MemoryLog,
     Registry, Request, Sinks, Unchecked,
@@ -318,6 +319,96 @@ fn a_component_gives_the_sizes_the_library_knows() {
     assert_eq!(made.measure["values"]["ears"], "54 mm");
     // The servo itself is in the part, from the library.
     assert!(bench.state().component("hitec-hs-422").is_some());
+}
+
+/// ACW-243: the parts of a suspension take a choice from a component too,
+/// and ask to measure what no maker publishes.
+#[test]
+fn a_component_answers_a_choice_and_the_rest_is_measured() {
+    let mut bench = Bench::new();
+    let form = bench.form("wishbone", json!({}));
+    assert_eq!(field(&form, "stud")["value"], "M3");
+    assert_eq!(field(&form, "stud")["known"], true);
+    // The user has the part in hand, and may know better.
+    let form = bench.form("wishbone", json!({ "stud": "M4" }));
+    assert_eq!(field(&form, "stud")["value"], "M4");
+    assert!(field(&form, "stud").get("known").is_none());
+
+    // Nobody publishes the outputs of this differential, nor the pinion.
+    let housing = |bench: &mut Bench| bench.form("differential_housing", json!({}));
+    let asked = |form: &Value| {
+        let fields = form["fields"].as_array().unwrap();
+        let asked = fields.iter().filter(|field| field["measure_first"] == true);
+        asked.map(|field| field["id"].clone()).collect::<Vec<_>>()
+    };
+    let form = housing(&mut bench);
+    assert_eq!(asked(&form), ["bearing", "case_l", "pinion_d", "in_x"]);
+    let made = bench.does(
+        "add_ready_part",
+        json!({
+            "ready_part": "differential_housing", "part": "gearbox",
+            "values": { "bearing": "6800", "case_l": 30, "pinion_d": 13.5 }
+        }),
+    );
+    assert_eq!(made.measure["measure_first"], json!(["in_x"]));
+    assert_eq!(made.measure["parts"][1]["part"], "gearbox_lid");
+    bench.undo();
+    // Once it is measured, the library answers. A bearing with shields has
+    // the size of the plain one.
+    bench.library(
+        "hsp-02024-differential",
+        json!({
+            "envelope": {
+                "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "cite": ["seller-page"]
+            },
+            "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": "both" },
+            "bearings": { "size": "6800ZZ" }
+        }),
+    );
+    let form = housing(&mut bench);
+    assert_eq!(asked(&form), ["pinion_d", "in_x"]);
+    assert_eq!(field(&form, "bearing")["value"], "6800");
+    assert_eq!(field(&form, "bearing")["known"], true);
+    assert_eq!(field(&form, "case_l")["value_mm"], 30.0);
+    // Half the case, 0.4 mm of air, the head of an M3 screw (5.5 mm) with
+    // its walls, and room for the lug.
+    assert_eq!(field(&form, "hinge_y")["range_mm"][0], 29.3);
+
+    // A size the part is not made for is refused by its name.
+    bench.library(
+        "hsp-02024-differential",
+        json!({ "bearings": { "size": "608" } }),
+    );
+    let input = json!({ "ready_part": "differential_housing" });
+    let (at, why) = refused(&bench.hand("find_ready_parts", input));
+    assert_eq!(at, "values.bearing");
+    assert!(why.contains("608"), "{why}");
+}
+
+/// A push rod is asked about only where there is one.
+#[test]
+fn a_field_shows_only_for_the_answers_it_belongs_to() {
+    let mut bench = Bench::new();
+    let mut ids = |values: Value| {
+        let form = bench.form("wishbone", values);
+        let fields = form["fields"].as_array().unwrap();
+        let ids = fields.iter().map(|field| field["id"].as_str().unwrap());
+        ids.map(String::from).collect::<Vec<_>>()
+    };
+    let plain = ids(json!({}));
+    assert_eq!(
+        plain,
+        [
+            "joint", "tip", "stud", "pin", "thick", "length", "base", "push_rod"
+        ]
+    );
+    let lower = ids(json!({ "tip": "pin", "push_rod": "rear" }));
+    assert_eq!(
+        lower,
+        [
+            "joint", "tip", "pin", "thick", "length", "base", "hub", "push_rod", "rod_y", "rod_x"
+        ]
+    );
 }
 
 /// F-402: a component the project places keeps the sizes the project has, so
@@ -671,24 +762,28 @@ fn the_window_tests_use_the_forms_of_the_core() {
     wheel.does("add_ready_part", ready);
     // A tyre goes on the project's wheel, and asks for more where there is none.
     let mut lines = Vec::new();
-    let mut record = |id: &str, bench: &mut Bench| {
+    let mut record = |id: &str, values: Value, bench: &mut Bench| {
         let recipe = recipe(id).unwrap();
         let making = Making {
             part: id,
             name: "{name}",
             language: Default::default(),
         };
-        let form = fill(recipe, making, &BTreeMap::new(), bench.state(), &library).unwrap();
+        let typed: BTreeMap<String, ReadyValue> = serde_json::from_value(values.clone()).unwrap();
+        let form = fill(recipe, making, &typed, bench.state(), &library).unwrap();
         let calls = calls(recipe, &form, Some("{name}")).unwrap();
         lines.push(format!(
             "  {}",
-            json!({ "form": bench.form(id, json!({})), "calls": calls })
+            json!({ "form": bench.form(id, values), "calls": calls })
         ));
     };
     for recipe in recipes() {
-        record(&recipe.id, &mut empty);
+        record(&recipe.id, json!({}), &mut empty);
     }
-    record("tyre", &mut wheel);
+    record("tyre", json!({}), &mut wheel);
+    // Every field has its words, also one that the first form does not show.
+    let lower = json!({ "tip": "pin", "push_rod": "rear" });
+    record("wishbone", lower, &mut empty);
     let text = format!("[\n{}\n]\n", lines.join(",\n"));
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/core/mock-ready.json");
     if std::env::var_os("ACW_UPDATE_SCHEMAS").is_some() {
