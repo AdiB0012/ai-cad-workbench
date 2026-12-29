@@ -7,7 +7,8 @@ replays it, and measures on the kernel's shapes, never on the mesh (F-109).
 Each measurement is a number in mm, mm² or degrees:
 
 - `bbox`: the box around one reference, or around the whole part. With
-  `bought`, the standard parts and components in the part count too (F-411).
+  `bought`, one box for each body and each standard part and component in the
+  part instead, as a rebuild has them (F-411).
 - `area`: the area of one reference, or of the whole part's faces.
 - `distance`: the shortest distance between two references.
 - `angle`: between two planar faces, the angle between their outward
@@ -465,9 +466,9 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         if "onward_mm" in spec:
             answer["onward"] = _onward(refs[0], frame, spec["onward_mm"])
         return answer
-    whole = _bodies(state)
     if spec.get("bought"):
-        whole += [held.shape for _, held in sorted(state.standard.items())]
+        return _boxes(state, _location(spec.get("at")))
+    whole = _bodies(state)
     if not whole and not refs:
         raise QueryError("INVALID_INPUT", "the part has no body to measure")
     if "at" in spec:
@@ -497,6 +498,13 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
 
 def _bodies(state: Replay) -> list[TopoDS_Shape]:
     return [body.shape for _, body in sorted(state.bodies.items())]
+
+
+def _boxes(state: Replay, at: TopLoc_Location) -> dict[str, Any]:
+    """The box of each solid of the part once it stands at `at`."""
+    return {group: {name: {"bbox_mm": _bbox([held.shape.Moved(at)])}
+                    for name, held in sorted(solids.items())}
+            for group, solids in (("bodies", state.bodies), ("standard_parts", state.standard))}
 
 
 def _location(at: dict[str, Any] | None) -> TopLoc_Location:

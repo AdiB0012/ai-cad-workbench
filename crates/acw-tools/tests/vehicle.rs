@@ -38,27 +38,63 @@ fn size(request: &Value) -> ([f64; 3], f64) {
     }
 }
 
+/// The box round a cylinder about the axis Z of its part, once the part is
+/// turned by the rows of `rotation`.
+fn cylinder(rotation: &Value, d: f64, [from, to]: [f64; 2]) -> Value {
+    let way: [f64; 3] = std::array::from_fn(|i| rotation[i][2].as_f64().unwrap());
+    let half = way.map(|c| (to - from) / 2.0 * c.abs() + d / 2.0 * (1.0 - c * c).max(0.0).sqrt());
+    let middle = way.map(|c| c * (from + to) / 2.0);
+    let corner = |side: f64| -> [f64; 3] { std::array::from_fn(|i| middle[i] + side * half[i]) };
+    json!({ "bbox_mm": { "min": corner(-1.0), "max": corner(1.0) } })
+}
+
+/// The bodies of a part and the components in it. Turned, all of them are
+/// round here.
+fn solids(request: &Value, rotation: Option<&Value>) -> Value {
+    let ([x, y, z], volume) = size(request);
+    let as_modeled = json!([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    let about = |along: [f64; 2]| {
+        json!({ "kind": "axis", "point": [0.0, 0.0, 0.0], "direction": [0.0, 0.0, 1.0],
+                "along_mm": along })
+    };
+    let mut body = match rotation {
+        Some(rotation) => cylinder(rotation, 2.0 * x, [0.0, z]),
+        None => json!({ "bbox_mm": { "min": [-x, -y, 0.0], "max": [x, y, z] } }),
+    };
+    body["volume_mm3"] = json!(volume);
+    body["names"] = json!({ "body.side": 1 });
+    body["frames"] = json!({ "body.side": about([0.0, z]) });
+    let mut found = json!({ "bodies": { "main": body }, "standard_parts": {} });
+    for one in request["features"].as_array().unwrap() {
+        if one["type"] == "component" {
+            let tyre = &one["solid"]["body"];
+            let mm = |name: &str| tyre[name].as_f64().unwrap();
+            let along = [mm("from_mm"), mm("to_mm")];
+            let mut made = cylinder(rotation.unwrap_or(&as_modeled), mm("d_mm"), along);
+            let id = one["id"].as_str().unwrap();
+            made["frames"] = json!({ format!("{id}.outer"): about(along) });
+            found["standard_parts"][id] = made;
+        }
+    }
+    found
+}
+
 impl Geometry for Kernel {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
-        let ([x, y, z], volume) = size(request);
-        let round = json!({ "kind": "axis", "point": [0.0, 0.0, 0.0],
-                            "direction": [0.0, 0.0, 1.0], "along_mm": [0.0, z] });
-        Ok(
-            json!({ "part": request["part"], "references": [], "bodies": { "main": {
-                "volume_mm3": volume, "names": { "body.side": 1 },
-                "frames": { "body.side": round },
-                "bbox_mm": { "min": [-x, -y, 0.0], "max": [x, y, z] }
-            } } }),
-        )
+        let mut built = solids(request, None);
+        built["part"] = request["part"].clone();
+        built["references"] = json!([]);
+        let made = request["features"].as_array().unwrap().iter();
+        built["features"] = made
+            .map(|one| json!({ "id": one["id"], "faces_made": [] }))
+            .collect();
+        Ok(built)
     }
 
-    /// A disc is as wide whichever way it is turned about its axis, which
-    /// goes along Y in these tests.
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
-        let ([r, _, z], _) = size(request);
         assert_eq!(request["measure"]["bought"], true);
         self.asked.lock().unwrap().push(request["part"].clone());
-        Ok(json!({ "bbox_mm": { "min": [-r, -z, -r], "max": [r, z, r] } }))
+        Ok(solids(request, Some(&request["measure"]["at"]["rotation"])))
     }
 }
 
@@ -285,6 +321,73 @@ fn a_part_that_leans_is_measured_where_it_stands() {
     // Moved along, it is turned as before.
     done(&mut path, "place_part", gear(1.0));
     assert_eq!(kernel.asked.lock().unwrap().len(), 1);
+}
+
+/// Steered, leaning or turned about its own axis, a wheel stays a wheel, and
+/// what is lowest is the plate.
+#[test]
+fn a_wheel_that_is_steered_or_leans_is_not_the_lowest_point() {
+    for turn in [[0, 0, 12], [4, 0, 0], [0, 33, 0], [3, 20, 25]] {
+        let (mut path, _) = open(car());
+        let wheel = json!({ "part": "wheel", "place": "front_left", "on": { "skeleton": "front_axle" },
+                            "anchor": { "axis": "Z" }, "turn_deg": turn,
+                            "offset_mm": [0, { "expr": "track / 2 - 13 mm" }, 0] });
+        let turned = done(&mut path, "place_part", wheel);
+        let clearance = known(
+            &path.vehicle(&BTreeSet::new(), false),
+            Measure::GroundClearance,
+        );
+        assert_eq!(clearance, (5.0, None), "{turn:?}");
+        let warned = turned
+            .warnings
+            .iter()
+            .filter_map(|w| w.reference.as_deref());
+        assert!(warned.into_iter().all(|limit| limit != "ride_height"));
+    }
+}
+
+/// A corner of the car: a small bracket with a bought wheel on it. The wheel
+/// counts as one that stands by itself, and the bracket lies in it.
+#[test]
+fn a_wheel_that_was_bought_into_a_part_is_a_wheel() {
+    let bracket = json!({ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } });
+    // The axis Z of the corner points along Y, so its tyre starts there.
+    let corner = |axle: &str, side: f64| {
+        read(
+            json!({ "part": "corner", "on": { "skeleton": axle }, "anchor": { "axis": "Z" },
+                     "offset": ["0 mm", format!("{} mm", side * 82.0 - 21.0), "0 mm"] }),
+        )
+    };
+    let axle =
+        |x: &str| read(json!({ "kind": "axis", "axis": "Y", "through": [x, "0 mm", "50 mm"] }));
+    let change = car()
+        .set_part("corner", block("corner", bracket, "8 mm"))
+        .set_parameter("ride_height", "9 mm")
+        .set_element("front_axle", axle("wheelbase / 2"))
+        .set_element("rear_axle", axle("-wheelbase / 2"))
+        .set_placement("front_left", corner("front_axle", 1.0))
+        .set_placement("front_right", corner("front_axle", -1.0))
+        .set_placement("rear_left", corner("rear_axle", 1.0))
+        .set_placement("rear_right", corner("rear_axle", -1.0));
+    let (mut path, kernel) = open(change);
+    let wheel = json!({ "part": "corner", "id": "tyre", "component": "arrma-dboots-hoons-42-100",
+                        "on": { "plane": "XY" }, "intent": "It rolls" });
+    done(&mut path, "add_component", wheel);
+    let vehicle = path.vehicle(&BTreeSet::new(), false);
+    assert!(vehicle.left_out.is_empty());
+    assert_eq!(known(&vehicle, Measure::Wheelbase), (270.0, None));
+    assert_eq!(known(&vehicle, Measure::FrontTrack), (164.0, None));
+    assert_eq!(known(&vehicle, Measure::RearTrack), (164.0, None));
+    assert_eq!(known(&vehicle, Measure::GroundClearance), (9.0, None));
+    assert_eq!(kernel.asked.lock().unwrap().len(), 0);
+
+    // With a camber of 3 degrees the corner leans, and its tyre is still none
+    // of what hangs low.
+    let leans = json!({ "part": "corner", "place": "front_left", "on": { "skeleton": "front_axle" },
+                        "anchor": { "axis": "Z" }, "turn_deg": [3, 0, 0], "offset_mm": [0, 61, 0] });
+    done(&mut path, "place_part", leans);
+    let vehicle = path.vehicle(&BTreeSet::new(), true);
+    assert_eq!(known(&vehicle, Measure::GroundClearance), (9.0, None));
 }
 
 #[test]

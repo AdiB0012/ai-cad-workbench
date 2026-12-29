@@ -628,6 +628,76 @@ fn what_the_suspension_car_proposes_stands_free() {
     car.run.stop();
 }
 
+/// F-411: each wheel is bought into the corner that carries it. It is a wheel
+/// there too, steered and with a camber, and a screw under a leaning plate is
+/// named as what hangs lowest.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wheel_in_a_corner_rolls_and_a_screw_under_the_plate_hangs_lowest() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    for (name, value) in [("wheelbase", 300), ("track", 200), ("ride_height", 5)] {
+        let value = format!("{value} mm");
+        car.edit("set_parameter", json!({ "name": name, "value": value }));
+    }
+    car.part("corner", rect([0.0, 0.0], [20.0, 20.0]), 8.0);
+    let tyre = json!({ "part": "corner", "id": "tyre", "component": "arrma-dboots-hoons-42-100",
+                       "on": { "plane": "XY" }, "intent": "It rolls" });
+    car.edit("add_component", tyre);
+    // The tyre is 42 mm wide and starts at the corner's origin, whose axis Z
+    // points along Y here.
+    let stand = |place: &str, x: f64, side: f64, camber: f64| {
+        let (sin, cos) = camber.to_radians().sin_cos();
+        let at = [x, side * 100.0 - 21.0 * cos, 50.0 - 21.0 * sin];
+        car.place(place, "corner", at, [camber - 90.0, 0.0, 0.0]);
+    };
+    stand("front_left", 150.0, 1.0, 0.0);
+    stand("front_right", 150.0, -1.0, 0.0);
+    stand("rear_left", -150.0, 1.0, 0.0);
+    stand("rear_right", -150.0, -1.0, 0.0);
+    car.part("chassis", rect([0.0, 0.0], [200.0, 60.0]), 4.0);
+    car.hole(
+        "chassis",
+        "fixing",
+        "body.start",
+        json!([{ "id": "a", "at_mm": [90, 0] }]),
+        json!({ "kind": "clearance", "size": "M3", "depth_mm": "through" }),
+    );
+    let kind = json!({ "kind": "screw", "size": "M3", "length_mm": 8 });
+    car.bought("chassis", "screw", "body.start", "fixing", kind);
+    car.place("chassis", "chassis", [0.0, 0.0, 20.0], [0.0; 3]);
+    let lowest = || {
+        let clearance = car.measured()["ground_clearance"].0;
+        let shown = car.run.slices()["vehicle"]["measures"].clone();
+        let of = shown.as_array().unwrap().iter();
+        let one = of
+            .into_iter()
+            .find(|one| one["measure"] == "ground_clearance");
+        (clearance, one.unwrap()["item"].clone())
+    };
+    let measured = car.measured();
+    assert_eq!(measured["wheelbase"], (300.0, None));
+    assert_eq!(measured["front_track"], (200.0, None));
+    assert_eq!(measured["rear_track"], (200.0, None));
+    // The head of an M3 socket screw is 3 mm high (ISO 4762).
+    assert_eq!(lowest(), (17.0, json!("screw")));
+
+    // Two degrees lower at the front, where the screw is: its head reaches
+    // 90 sin 2° + 3 cos 2° + 2.75 sin 2° = 6.24 mm below the origin.
+    car.place("chassis", "chassis", [0.0, 0.0, 20.0], [0.0, 2.0, 0.0]);
+    let (low, item) = lowest();
+    assert_eq!(item, "screw");
+    assert!((low - (20.0 - 6.24)).abs() < 0.02, "{low}");
+
+    // A camber of 3 degrees turns the wheel about its middle.
+    stand("front_left", 150.0, 1.0, 3.0);
+    let measured = car.measured();
+    assert_eq!(measured["front_track"], (200.0, None));
+    assert!((measured["ground_clearance"].0 - low).abs() < 1e-9);
+    assert_eq!(car.run.slices()["vehicle"]["left_out"], json!([]));
+    car.run.stop();
+}
+
 /// What cannot be put in: its kind, its place, which bought part it is, and
 /// the places in its way.
 fn stuck(order: &Value) -> Vec<Value> {

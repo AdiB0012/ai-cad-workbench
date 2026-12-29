@@ -309,7 +309,7 @@ def test_a_standard_part_has_a_mesh_with_its_names(tmp_path: Path) -> None:
         f"s[a].{role}" for role, count in HEAD.items() for _ in range(count))
 
 
-def test_the_box_of_the_part_with_what_was_bought() -> None:
+def test_the_boxes_of_the_part_and_of_what_was_bought() -> None:
     """The screw's head stands 3 mm out of the plate (F-411)."""
     alone = measured("bbox", features=fastened())["bbox_mm"]
     assert alone["max"][2] == pytest.approx(6)
@@ -317,8 +317,11 @@ def test_the_box_of_the_part_with_what_was_bought() -> None:
     quarter = {"rotation": [[1, 0, 0], [0, 0, -1], [0, 1, 0]], "move_mm": [0, 0, 0]}
     params["measure"] = {"what": "bbox", "bought": True, "at": quarter}
     assert check(params["measure"]) is None
-    box = query(params)["bbox_mm"]
-    assert box["min"][1] == pytest.approx(-9)
+    boxes = query(params)
+    assert set(boxes) == {"bodies", "standard_parts"}
+    (body,), screw = boxes["bodies"].values(), boxes["standard_parts"]["s"]
+    assert body["bbox_mm"]["min"][1] == pytest.approx(-6)
+    assert screw["bbox_mm"]["min"][1] == pytest.approx(-9)
     for wrong in ({"what": "bbox", "bought": 1}, {"what": "area", "bought": True},
                   {"what": "bbox", "bought": True, "refs": [face("plate.end")]}):
         assert check(wrong) == "bought is true, for the bbox of a whole part"

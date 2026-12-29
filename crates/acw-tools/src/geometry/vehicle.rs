@@ -16,8 +16,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::spaces::{Extent, extent};
-use acw_checks::vehicle::{Lowest, Measure, Reach, Round, axles, lowest, off};
+use acw_checks::vehicle::{Axles, Lowest, Measure, Reach, Round, axles, lowest, off};
 use acw_core::assembly::Pose;
+use acw_core::component::{self, Spec};
 use acw_core::rebuild::{Build, as_modeled};
 use acw_core::skeleton::{Frame, FrameKind};
 use acw_core::{Dimension, Evaluation, ProjectState, carried};
@@ -103,9 +104,12 @@ impl Vehicle {
     }
 }
 
+/// The bodies of a part and what was bought in it, each with its box.
+type Boxed = Vec<(Option<String>, Extent)>;
+
 /// The boxes of leaning parts that the worker measured, as [`Turned`] keys
 /// them.
-pub(super) type Boxes = Answers<Extent>;
+pub(super) type Boxes = Answers<Boxed>;
 
 /// A part that leans, with the question for its box there.
 #[derive(Debug, Clone, PartialEq)]
@@ -174,13 +178,16 @@ impl Gate {
         key: &str,
         answer: Result<Value, ToolError>,
     ) -> Result<(), ToolError> {
-        let reach = answer.and_then(|answer| {
-            corners(answer.get("bbox_mm")).ok_or_else(|| {
-                ToolError::new(ErrorCode::WorkerCrashed, "the worker's answer has no box")
-            })
+        let boxes = answer.and_then(|answer| {
+            let boxes = boxes_of(&answer);
+            if boxes.is_empty() {
+                let none = "the worker's answer has no box";
+                return Err(ToolError::new(ErrorCode::WorkerCrashed, none));
+            }
+            Ok(boxes)
         });
         self.boxes
-            .keep(&[key.to_owned()], reach.map(|r| vec![r]), true)
+            .keep(&[key.to_owned()], boxes.map(|b| vec![b]), true)
     }
 
     fn vehicle_so_far(
@@ -230,8 +237,8 @@ impl Gate {
             let is = if stands.waits {
                 Is::Checking
             } else if measure == Measure::GroundClearance {
-                stands.things.retain(|thing| !wheels.holds(&thing.extent));
-                match self.lowest_of(&mut stands, ask) {
+                stands.things.retain(|thing| thing.is_no_wheel(&wheels));
+                match self.lowest_of(&mut stands, &wheels, ask) {
                     Ok(None) => Is::Nothing,
                     Ok(Some(thing)) => {
                         let mm = round(thing.extent[2][0] - ground);
@@ -281,6 +288,7 @@ impl Gate {
     fn lowest_of<'t>(
         &mut self,
         stands: &'t mut Standing,
+        wheels: &Axles,
         ask: bool,
     ) -> Result<Option<&'t Thing>, Turned> {
         loop {
@@ -311,15 +319,17 @@ impl Gate {
             let place = stands.things[at].place.clone();
             match known {
                 None => return Err(turned.clone()),
-                Some(Ok(reach)) => {
-                    let extent = std::array::from_fn(|i| reach[i].map(|c| c + origin[i]));
-                    stands.things.retain(|thing| thing.leans != leans);
-                    stands.things.push(Thing {
-                        place,
-                        item: None,
-                        extent,
+                Some(Ok(boxes)) => {
+                    let measured = boxes.into_iter().map(|(item, reach)| Thing {
+                        place: place.clone(),
+                        item,
+                        extent: std::array::from_fn(|i| reach[i].map(|c| c + origin[i])),
                         leans: None,
                     });
+                    let measured = measured.filter(|thing| thing.is_no_wheel(wheels));
+                    let measured: Vec<Thing> = measured.collect();
+                    stands.things.retain(|thing| thing.leans != leans);
+                    stands.things.extend(measured);
                 }
                 Some(Err(_)) => {
                     stands.things.retain(|thing| thing.leans != leans);
@@ -372,7 +382,10 @@ impl Gate {
             match self.kept(build.key()) {
                 None if !never.contains(part) => found.waits = true,
                 None | Some(Err(_)) => found.left_out.push(place),
-                Some(Ok(rebuilt)) => found.part(place, &pose, build, &rebuilt),
+                Some(Ok(rebuilt)) => {
+                    let wheels = wheels_in(state, part);
+                    found.part(place, &pose, build, &rebuilt, &wheels);
+                }
             }
         }
         self.boxes.make_room(found.turned.len());
@@ -411,9 +424,24 @@ impl Gate {
     }
 }
 
+impl Thing {
+    /// It is none of the `wheels`, and lies in none.
+    fn is_no_wheel(&self, wheels: &Axles) -> bool {
+        !wheels.is_wheel(&self.place, self.item.as_deref()) && !wheels.holds(&self.extent)
+    }
+}
+
 impl Standing {
-    /// The part of `build` stands here.
-    fn part(&mut self, place: String, pose: &Pose, build: &Build, rebuilt: &Value) {
+    /// The part of `build` stands here. `wheels` were bought in it, each by
+    /// the feature that puts it there, with its diameter.
+    fn part(
+        &mut self,
+        place: String,
+        pose: &Pose,
+        build: &Build,
+        rebuilt: &Value,
+        wheels: &BTreeMap<String, f64>,
+    ) {
         let up = pose.rotation[2];
         let square = up.iter().any(|c| c.abs() >= 1.0 - SQUARE);
         let leans = (!square).then(|| {
@@ -435,34 +463,23 @@ impl Standing {
             self.turned.push((turned, origin));
             self.turned.len() - 1
         });
-        let group = |name: &str| rebuilt.get(name).and_then(Value::as_object);
-        let bodies = group("bodies").into_iter().flatten();
-        let bought = group("standard_parts").into_iter().flatten();
-        let boxes = bodies
-            .map(|(_, body)| (None, body))
-            // A file brought in is something to design around (F-700).
-            .chain(
-                bought
-                    .filter(|(_, one)| !is_imported(one))
-                    .map(|(feature, one)| (Some(feature.clone()), one)),
-            );
-        for (item, one) in boxes {
-            if let Some(reach) = corners(one.get("bbox_mm")) {
-                self.things.push(Thing {
-                    place: place.clone(),
-                    item,
-                    extent: there(pose, &reach),
-                    leans,
-                });
-            }
+        for (item, reach) in boxes_of(rebuilt) {
+            self.things.push(Thing {
+                place: place.clone(),
+                item,
+                extent: there(pose, &reach),
+                leans,
+            });
         }
+        self.rounds
+            .extend(bought_wheels(rebuilt, wheels, &place, pose));
         if let Some(round) = round_part(rebuilt) {
             self.rounds.push(round.at(place, pose, false));
         }
     }
 
     /// The component of `spec` stands here by itself.
-    fn component(&mut self, place: String, pose: &Pose, spec: &acw_core::component::Spec) {
+    fn component(&mut self, place: String, pose: &Pose, spec: &Spec) {
         let takes = spec.takes();
         let blocks = takes.iter().map(|(_, block)| block);
         if let Some(extent) = extent(blocks, pose.rotation, pose.move_mm) {
@@ -473,16 +490,78 @@ impl Standing {
                 leans: None,
             });
         }
-        let tyre = takes.iter().find(|(what, _)| *what == Takes::Body);
-        let as_it_is = Pose::AS_MODELED;
-        let tyre = tyre
-            .filter(|_| spec.category == Category::Wheel)
-            .and_then(|(_, block)| extent([block], as_it_is.rotation, as_it_is.move_mm));
-        if let Some(reach) = tyre {
+        if let Some(reach) = tyre(spec) {
             let wheel = Disc { reach, along: 2 };
             self.rounds.push(wheel.at(place, pose, true));
         }
     }
+}
+
+/// How far the tyre of `spec` reaches, about the axis Z. None for a component
+/// that is no wheel.
+fn tyre(spec: &Spec) -> Option<Extent> {
+    if spec.category != Category::Wheel {
+        return None;
+    }
+    let takes = spec.takes();
+    let (_, block) = takes.iter().find(|(what, _)| *what == Takes::Body)?;
+    let as_it_is = Pose::AS_MODELED;
+    extent([block], as_it_is.rotation, as_it_is.move_mm)
+}
+
+/// The wheels that were bought in `part`, by the feature that puts each
+/// there, with their diameters.
+fn wheels_in(state: &ProjectState, part: &str) -> BTreeMap<String, f64> {
+    let features = state.part(part).and_then(|graph| graph.get("features"));
+    let features = features.and_then(Value::as_array).into_iter().flatten();
+    let wheels = features
+        .filter(|one| one["type"] == "component")
+        .filter_map(|one| {
+            let id = one["component"].as_str()?;
+            let spec = component::pinned(id, state.component(id)?).ok()?;
+            let [across, ..] = tyre(&spec)?;
+            Some((one["id"].as_str()?.to_string(), across[1] - across[0]))
+        });
+    wheels.collect()
+}
+
+/// Where the `wheels` bought in a part stand, and their copies. The round
+/// face of each tyre says it, however the wheel lies in the part.
+fn bought_wheels(
+    rebuilt: &Value,
+    wheels: &BTreeMap<String, f64>,
+    place: &str,
+    pose: &Pose,
+) -> Vec<Round> {
+    let entries = rebuilt.get("standard_parts").and_then(Value::as_object);
+    let entries = entries.into_iter().flatten();
+    let frames = entries.flat_map(|(item, one)| {
+        let frames = one.get("frames").and_then(Value::as_object);
+        let frames = frames.into_iter().flatten();
+        frames.map(move |(name, frame)| (item, name, frame))
+    });
+    let rounds = frames.filter_map(|(item, name, frame)| {
+        // `twin[1]/wheel.outer` is a copy of `wheel.outer`.
+        let made = name.rsplit('/').next()?.strip_suffix(".outer")?;
+        let d_mm = *wheels.get(made)?;
+        let [low, high] = <[f64; 2]>::deserialize(frame.get("along_mm")?).ok()?;
+        let frame = Frame::deserialize(frame).ok()?;
+        let way = frame.direction?;
+        let middle = std::array::from_fn(|i| frame.point[i] + way[i] * (low + high) / 2.0);
+        let axis = pose
+            .rotation
+            .map(|row| (0..3).map(|i| row[i] * way[i]).sum());
+        Some(Round {
+            place: place.to_string(),
+            item: Some(item.clone()),
+            middle_mm: pose.apply(middle),
+            axis,
+            d_mm,
+            width_mm: high - low,
+            bought: true,
+        })
+    });
+    rounds.collect()
 }
 
 /// Something round in its part's own space, about the axis `along`.
@@ -497,6 +576,7 @@ impl Disc {
         let across = [(self.along + 1) % 3, (self.along + 2) % 3];
         Round {
             place,
+            item: None,
             middle_mm: pose.apply(self.reach.map(|[low, high]| (low + high) / 2.0)),
             axis: pose.rotation.map(|row| row[self.along]),
             d_mm: size[across[0]].max(size[across[1]]),
@@ -535,6 +615,21 @@ fn round_part(rebuilt: &Value) -> Option<Disc> {
         };
         (as_wide && no_block && frames.iter().any(about_it)).then_some(Disc { reach, along })
     })
+}
+
+/// The boxes of the bodies in `solids` and of what was bought in the part, as
+/// a rebuild and the worker's answer have them.
+fn boxes_of(solids: &Value) -> Boxed {
+    let group = |name: &str| solids.get(name).and_then(Value::as_object);
+    let bodies = group("bodies").into_iter().flatten();
+    let bought = group("standard_parts").into_iter().flatten();
+    // A file brought in is something to design around (F-700).
+    let bought = bought.filter(|(_, one)| !is_imported(one));
+    bodies
+        .map(|(_, body)| (None, body))
+        .chain(bought.map(|(feature, one)| (Some(feature.clone()), one)))
+        .filter_map(|(item, one)| Some((item, corners(one.get("bbox_mm"))?)))
+        .collect()
 }
 
 /// A `bbox_mm` of the worker's as how far it reaches along each axis.

@@ -84,6 +84,9 @@ impl Measure {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round {
     pub place: String,
+    /// What was bought in the part at that place, for a wheel that was put
+    /// into another part. None where the whole part is the wheel.
+    pub item: Option<String>,
     pub middle_mm: [f64; 3],
     /// The way its axis runs, a unit vector.
     pub axis: [f64; 3],
@@ -182,11 +185,10 @@ impl Axles {
         let [rear, .., front] = self.axles.as_slice() else {
             return None;
         };
-        let wheels = rear.wheels.iter().chain(&front.wheels);
         Some(Between {
             mm: (front.at_mm - rear.at_mm).abs(),
             off_mm: OFF_MM,
-            places: wheels.map(|wheel| wheel.place.clone()).collect(),
+            places: places(rear.wheels.iter().chain(&front.wheels)),
         })
     }
 
@@ -221,29 +223,45 @@ impl Axles {
         Some(Between {
             mm,
             off_mm: if bought { OFF_MM } else { PRINTED_OFF_MM },
-            places: vec![left.place.clone(), right.place.clone()],
+            places: places([left, right]),
         })
     }
 
-    /// Whether what reaches over `extent` is one of the wheels, or lies in
-    /// one.
+    /// Whether `item` of what stands at `place` is one of the wheels. `None`
+    /// is what the part there is made of.
+    pub fn is_wheel(&self, place: &str, item: Option<&str>) -> bool {
+        let mut wheels = self.axles.iter().flat_map(|axle| &axle.wheels);
+        wheels.any(|wheel| {
+            wheel.place == place && (wheel.item.is_none() || wheel.item.as_deref() == item)
+        })
+    }
+
+    /// Whether what reaches over `extent` lies in one of the wheels: in the
+    /// box round it as it stands, steered or leaning.
     pub fn holds(&self, extent: &Extent) -> bool {
-        let across = 1 - self.along;
         let mut wheels = self.axles.iter().flat_map(|axle| &axle.wheels);
         wheels.any(|wheel| {
             let more = LIES_IN * wheel.d_mm;
             (0..3).all(|i| {
-                let size = if i == across {
-                    wheel.width_mm
-                } else {
-                    wheel.d_mm
-                };
-                let far = size / 2.0 + more;
+                let along = wheel.axis[i].abs().min(1.0);
+                let round = (1.0 - along * along).sqrt();
+                let far = (wheel.width_mm * along + wheel.d_mm * round) / 2.0 + more;
                 let middle = wheel.middle_mm[i];
                 extent[i][0] >= middle - far && extent[i][1] <= middle + far
             })
         })
     }
+}
+
+/// Where `wheels` stand, each place once.
+fn places<'w>(wheels: impl IntoIterator<Item = &'w Round>) -> Vec<String> {
+    let mut places: Vec<String> = Vec::new();
+    for wheel in wheels {
+        if !places.contains(&wheel.place) {
+            places.push(wheel.place.clone());
+        }
+    }
+    places
 }
 
 /// How low one thing reaches.
@@ -298,6 +316,7 @@ mod tests {
     fn wheel(place: &str, at: [f64; 3], d_mm: f64) -> Round {
         Round {
             place: place.into(),
+            item: None,
             middle_mm: at,
             axis: [0.0, 1.0, 0.0],
             d_mm,
@@ -408,6 +427,50 @@ mod tests {
         assert!(!found.holds(&plate));
         // An axle goes from one wheel to the other.
         assert!(!found.holds(&[[130.0, 140.0], [-90.0, 90.0], [25.0, 35.0]]));
+    }
+
+    /// The box round a wheel that is steered or leans is wider than the
+    /// wheel, and it still lies in itself.
+    #[test]
+    fn a_wheel_that_is_steered_or_leans_holds_what_lies_in_it() {
+        for degrees in [0.0_f64, 5.0, 10.0, 20.0, 29.0] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            for axis in [[sin, cos, 0.0], [0.0, cos, sin / 2.0]] {
+                let mut car = car();
+                car[0].axis = axis;
+                let found = axles(&car, 0.0, None);
+                assert_eq!(found.track(true, None).unwrap().mm, 164.0);
+                let reach = |i: usize| {
+                    let along: f64 = axis[i];
+                    let half = 13.0 * along.abs() + 30.0 * (1.0 - along * along).max(0.0).sqrt();
+                    let middle = car[0].middle_mm[i];
+                    [middle - half, middle + half]
+                };
+                assert!(found.holds(&[reach(0), reach(1), reach(2)]), "{degrees}");
+                // A plate under the whole car does not lie in it.
+                assert!(!found.holds(&[[-150.0, 150.0], [-90.0, 90.0], [5.0, 8.0]]));
+            }
+        }
+    }
+
+    /// Two wheels bought into one axle part: they are its wheels, and the
+    /// rest of the part is none.
+    #[test]
+    fn a_wheel_in_a_part_is_one_thing_of_it() {
+        let mut car = car();
+        for (at, item) in [(0, "left"), (2, "right")] {
+            car[at].place = "axle".into();
+            car[at].item = Some(item.into());
+        }
+        let found = axles(&car, 0.0, None);
+        let base = found.wheelbase().unwrap();
+        assert_eq!(base.places, ["rear_right", "rear_left", "axle"]);
+        assert_eq!(found.track(true, None).unwrap().places, ["axle"]);
+        assert!(found.is_wheel("axle", Some("left")) && found.is_wheel("axle", Some("right")));
+        assert!(!found.is_wheel("axle", None) && !found.is_wheel("axle", Some("screw")));
+        // Where the whole part is the wheel, so is what was put into it.
+        assert!(found.is_wheel("rear_left", None) && found.is_wheel("rear_left", Some("nut")));
+        assert!(!found.is_wheel("chassis", None));
     }
 
     #[test]
