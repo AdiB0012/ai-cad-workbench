@@ -87,6 +87,10 @@ pub struct Field {
     /// as `{motor.boss}`. The form then shows it and does not ask.
     #[serde(default)]
     pub given: Option<String>,
+    /// Nothing in the app knows this size, and it has to be right: the user
+    /// measures the real thing. The form starts with a likely one.
+    #[serde(default)]
+    pub measure: bool,
     /// The least a length can be once what it names is known, such as the
     /// component that has to go in. Its own least holds beside it.
     #[serde(default)]

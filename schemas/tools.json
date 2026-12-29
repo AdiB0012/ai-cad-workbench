@@ -10692,7 +10692,7 @@
                         "type": "boolean"
                       },
                       "measure_first": {
-                        "description": "The component library should know it and does not: ask the user to\nmeasure.",
+                        "description": "The app cannot know it: ask the user to measure.",
                         "type": "boolean"
                       },
                       "options": {
@@ -10782,7 +10782,7 @@
         "F-100"
       ],
       "risk": "safe",
-      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
+      "summary": "Ready-made parts (F-100): motor or servo mount, bearing block, wheel, tyre, wishbone, uprights, rocker, differential housing, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, its fields: ask only for measure_first.",
       "version": 1
     },
     {

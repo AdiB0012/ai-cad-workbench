@@ -288,6 +288,29 @@ fn a_sacrificial_bridge_is_one_layer_thick() {
     assert_eq!(sacrificial_mm(None, 0.6), 0.3);
 }
 
+/// What a hole for a steel pin measures once it is printed: a little less
+/// than a pressed-in pin, and 0.15 mm more than one the part turns on, on
+/// every table and at every size. The fit classes, which are measured with a
+/// printed peg, play no part in it.
+#[test]
+fn a_hole_for_a_steel_pin_makes_up_for_what_a_print_shrinks() {
+    assert_eq!(pin_hole_mm(3.0, PinFit::Pressed, &pla()), 3.32);
+    assert_eq!(pin_hole_mm(3.0, PinFit::Turning, &pla()), 3.57);
+    let other_pegs = FitTable {
+        press_mm: 0.3,
+        sliding_mm: 0.4,
+        loose_mm: 0.5,
+        ..pla()
+    };
+    for table in [pla(), calibrated(), other_pegs] {
+        for pin in [2.5, 3.0, 4.0] {
+            let printed = |fit| pin_hole_mm(pin, fit, &table) - 2.0 * table.hole_shrink_at_mm(pin);
+            assert!((printed(PinFit::Pressed) - (pin - 0.1)).abs() < 0.001);
+            assert!((printed(PinFit::Turning) - (pin + 0.15)).abs() < 0.001);
+        }
+    }
+}
+
 /// F-505: the first step of a seat's shoulder holds on to the seat's wall, at
 /// every bearing and every nozzle of the P1S, and what the last one leaves
 /// hanging over prints.
@@ -317,7 +340,7 @@ fn a_seat_s_shoulder_closes_in_steps_that_print() {
         }
         seats += 1;
     }
-    assert_eq!(seats, 20);
+    assert_eq!(seats, 22);
 }
 
 #[test]

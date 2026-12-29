@@ -14,6 +14,11 @@ export const READY_PARTS = [
   'bearing_block',
   'wheel',
   'tyre',
+  'wishbone',
+  'front_upright',
+  'rear_upright',
+  'rocker',
+  'differential_housing',
   'battery_tray',
   'electronics_box',
   'body_post',
@@ -50,7 +55,7 @@ export interface ReadyField {
   step_mm?: number;
   /** The component library or another part gives it. */
   known?: boolean;
-  /** The library should know it and does not. */
+  /** The user has to measure it: the library should know it and does not, or it is a size of something the app does not have. */
   measure_first?: boolean;
 }
 
@@ -79,6 +84,12 @@ export type Names = 'component' | 'part' | null;
 const NAMES: Record<string, Names> = {
   'motor_mount.motor': 'component',
   'servo_mount.servo': 'component',
+  'wishbone.joint': 'component',
+  'front_upright.joint': 'component',
+  'rear_upright.joint': 'component',
+  'rocker.joint': 'component',
+  'rocker.shock': 'component',
+  'differential_housing.differential': 'component',
   'battery_tray.battery': 'component',
   'electronics_box.holds': 'component',
   'tyre.wheel': 'part',
@@ -88,6 +99,9 @@ const NAMES: Record<string, Names> = {
 export function namesOf(part: string, field: string): Names {
   return NAMES[`${part}.${field}`] ?? null;
 }
+
+/** What the user measures on something no field names, such as the cup of an axle: another component leaves it as it is. */
+const APART: ReadonlySet<string> = new Set(['rear_upright.cup_d', 'rear_upright.cup_y']);
 
 /** What the window calls the field `field` of the ready-made part `part`. */
 export function fieldKey(part: string, field: string): MessageKey {
@@ -100,6 +114,12 @@ const WORDS: Record<string, MessageKey> = {
   ears: 'ready.word.ears',
   slick: 'ready.word.slick',
   grooved: 'ready.word.grooved',
+  ball: 'ready.word.ball',
+  pin: 'ready.word.pin',
+  front: 'ready.word.front',
+  rear: 'ready.word.rear',
+  same: 'ready.word.same',
+  both: 'ready.word.both',
 };
 
 /** The text of the word `word` of a form, or `null` when it shows as it is. */
@@ -137,7 +157,7 @@ export function lengthText(field: ReadyField): string {
  * the fields in `theirs`, which it gives or should give.
  */
 export function withAnswer(typed: Typed, part: string, field: string, text: string, theirs: ReadonlySet<string>): Typed {
-  const kept = namesOf(part, field) === null ? typed : Object.fromEntries(Object.entries(typed).filter(([id]) => !theirs.has(id)));
+  const kept = namesOf(part, field) === null ? typed : Object.fromEntries(Object.entries(typed).filter(([id]) => !theirs.has(id) || APART.has(`${part}.${id}`)));
   return { ...kept, [field]: text };
 }
 

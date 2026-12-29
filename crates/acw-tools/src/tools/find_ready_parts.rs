@@ -55,8 +55,7 @@ pub struct ReadyField {
     /// The component library or another part gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub known: bool,
-    /// The component library should know it and does not: ask the user to
-    /// measure.
+    /// The app cannot know it: ask the user to measure.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub measure_first: bool,
 }
@@ -89,7 +88,7 @@ impl Tool for FindReadyParts {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
+        summary: "Ready-made parts (F-100): motor or servo mount, bearing block, wheel, tyre, wishbone, uprights, rocker, differential housing, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, its fields: ask only for measure_first.",
         requirements: &["F-100"],
         errors: &[ErrorCode::InvalidInput],
     };

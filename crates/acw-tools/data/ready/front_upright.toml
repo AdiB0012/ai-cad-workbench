@@ -1,0 +1,204 @@
+# An upright for a wheel that steers (ACW-243): it turns about two ball joints,
+# holds the axle in two ball bearings and has an arm for the tie rod.
+#
+# The origin is where the axle and the line through both ball joints cross. X
+# runs along the car, Y along the axle out to the wheel and Z up, and the arm
+# points against X, so to the rear when it stands ahead of the steering rack.
+# It prints lying on its inner side, so that every pull runs along the layers.
+
+schema_version = 1
+id = "front_upright"
+about = "Holds the axle of a wheel that steers, in two ball bearings. It turns between two bought ball joints, one above and one below, and an arm takes the tie rod."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "joint"
+ask.component = { of = ["ball_joint"], sizes = { width = [5.0, 16.0], eye = [2.0, 10.0] }, default = "bambu-lab-m3-rod-end" }
+why = { en = "The ball joint at the end of both wishbones and of the tie rod", de = "Das Kugelgelenk am Ende beider Querlenker und der Spurstange" }
+
+[[fields]]
+id = "bearing"
+ask.choice = { any = ["MR105ZZ", "MR115ZZ", "695", "696", "6700ZZ"], default = "MR105ZZ" }
+why = { en = "The two ball bearings the axle turns in", de = "Die beiden Kugellager, in denen sich die Achse dreht" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 2.0, max = 6.0, default = 2.4, step = 0.2 }
+why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
+
+[[fields]]
+id = "joint_h"
+ask.length = { min = "{bearing.seat} / 2 + max(1.2 mm + {joint.thread_insert_depth}, {wall} + 0.8 mm) + {joint.eye} / 2", max = 45.0, default = 20.0, step = 0.5 }
+why = { en = "From the axle up to the ball of the upper joint, and down to the lower one", de = "Von der Achse hoch bis zur Kugel des oberen Gelenks, und hinunter bis zum unteren" }
+
+[[fields]]
+id = "steer_x"
+ask.length = { min = "{bearing.seat} / 2 + {wall} + {joint.width} / 2 + 1.5 mm", max = 50.0, default = 28.0, step = 0.1 }
+why = { en = "How far behind the axle the tie rod pulls", de = "Wie weit hinter der Achse die Spurstange zieht" }
+
+[[fields]]
+id = "steer_z"
+ask.length = { min = -10.0, max = 10.0, default = 3.0, step = 0.05 }
+why = { en = "How far above the axle the ball of the tie rod lies, or below it with a minus", de = "Wie weit über der Achse die Kugel der Spurstange liegt, oder mit einem Minus unter ihr" }
+
+[[fields]]
+id = "depth"
+ask.length = { min = "2 * {bearing.width} + 2.5 mm", max = 30.0, default = 12.0, step = 0.5 }
+why = { en = "How deep it is along the axle", de = "Wie tief er entlang der Achse ist" }
+
+[[sizes]]
+id = "round"
+value = "{bearing.seat} / 2 + {wall}"
+why = { en = "The radius of the block round the bearings", de = "Der Radius des Blocks um die Lager" }
+
+[[sizes]]
+id = "half"
+value = "{joint.thread_insert} / 2 + 1.7 mm"
+why = { en = "Half the width of the posts and the arm: an insert with a wall round it", de = "Die halbe Breite der Pfosten und des Arms: ein Gewindeeinsatz mit einer Wand darum" }
+
+[[sizes]]
+id = "post_h"
+value = "{joint_h} - {joint.eye} / 2"
+why = { en = "How far the posts reach, so that the balls sit on their ends", de = "Wie weit die Pfosten reichen, damit die Kugeln auf ihren Enden sitzen" }
+
+[[sizes]]
+id = "arm_top"
+value = "{steer_z} - {joint.eye} / 2"
+why = { en = "The upper side of the arm, where the ball of the tie rod sits", de = "Die Oberseite des Arms, wo die Kugel der Spurstange sitzt" }
+
+[[sizes]]
+id = "arm_t"
+value = "{joint.thread_insert_depth} + 1.8 mm"
+why = { en = "How thick the arm is at its end: the insert goes in all the way", de = "Wie dick der Arm am Ende ist: Der Gewindeeinsatz geht ganz hinein" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "block_outline"
+intent = { en = "The block round the bearings from the wheel's side", de = "Der Block um die Lager von der Seite des Rades" }
+on = { plane = "XZ", offset_mm = "={half}" }
+entities = [{ id = "round", circle = { centre_mm = [0, 0], d_mm = "=2 * {round}" } }]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "block"
+intent = { en = "The block holds both bearings", de = "Der Block hält beide Lager" }
+profile = "block_outline"
+distance_mm = "={depth}"
+direction = "reverse"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "arms_outline"
+intent = { en = "The posts for the wishbones and the arm for the tie rod from the wheel's side", de = "Die Pfosten für die Querlenker und der Arm für die Spurstange von der Seite des Rades" }
+on = { plane = "XZ", offset_mm = "={half}" }
+entities = [
+  { id = "upper", line = { from_mm = ["={half}", "={post_h}"], to_mm = ["=-{half}", "={post_h}"] } },
+  { id = "front", line = { from_mm = ["={half}", "=-{post_h}"], to_mm = ["={half}", "={post_h}"] } },
+  { id = "lower", line = { from_mm = ["=-{half}", "=-{post_h}"], to_mm = ["={half}", "=-{post_h}"] } },
+  { id = "rear", line = { from_mm = ["=-{half}", "={post_h}"], to_mm = ["=-{half}", "=-{post_h}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "posts"
+intent = { en = "A ball joint is screwed to the end of each post", de = "An das Ende jedes Pfostens wird ein Kugelgelenk geschraubt" }
+profile = "arms_outline"
+distance_mm = "=2 * {half}"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "arm_outline"
+intent = { en = "The arm for the tie rod, wide at the block and flat under the ball", de = "Der Arm für die Spurstange, breit am Block und flach unter der Kugel" }
+on = { plane = "XZ", offset_mm = "={half}" }
+entities = [
+  { id = "top", line = { from_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top}"], to_mm = ["=-{steer_x} - {half}", "={arm_top}"] } },
+  { id = "end", line = { from_mm = ["=-{steer_x} - {half}", "={arm_top}"], to_mm = ["=-{steer_x} - {half}", "={arm_top} - {arm_t}"] } },
+  { id = "bottom", line = { from_mm = ["=-{steer_x} - {half}", "={arm_top} - {arm_t}"], to_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top} - {arm_t}"] } },
+  { id = "under", line = { from_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top} - {arm_t}"], to_mm = [0, "=-0.8 * {round}"] } },
+  { id = "root", line = { from_mm = [0, "=-0.8 * {round}"], to_mm = [0, "=0.8 * {round}"] } },
+  { id = "over", line = { from_mm = [0, "=0.8 * {round}"], to_mm = ["={joint.width} / 2 + 1 mm - {steer_x}", "={arm_top}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "arm"
+intent = { en = "The tie rod pulls and pushes at the end of this arm", de = "Die Spurstange zieht und drückt am Ende dieses Arms" }
+profile = "arm_outline"
+distance_mm = "=2 * {half}"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "outer_seat"
+intent = { en = "The outer bearing is pressed in from the wheel's side, against a shoulder", de = "Das äußere Lager wird von der Seite des Rades gegen eine Schulter eingepresst" }
+on = { face = "block.end" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "inner_seat"
+intent = { en = "The inner bearing is pressed in from the other side, so that the wheel does not wobble", de = "Das innere Lager wird von der anderen Seite eingepresst, damit das Rad nicht taumelt" }
+on = { face = "block.start" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing}"
+bridge = true
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "upper_insert"
+intent = { en = "The screw through the ball of the upper wishbone goes in here", de = "Hier hinein geht die Schraube durch die Kugel des oberen Querlenkers" }
+on = { face = "posts.side[upper]" }
+at = [{ id = "ball", at_mm = [0, 0] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "lower_insert"
+intent = { en = "The screw through the ball of the lower wishbone goes in here", de = "Hier hinein geht die Schraube durch die Kugel des unteren Querlenkers" }
+on = { face = "posts.side[lower]" }
+at = [{ id = "ball", at_mm = [0, 0] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "steer_insert"
+intent = { en = "The screw through the ball of the tie rod goes in here", de = "Hier hinein geht die Schraube durch die Kugel der Spurstange" }
+on = { face = "arm.side[top]" }
+at = [{ id = "ball", at_mm = ["=-{steer_x}", 0] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "block.start" }

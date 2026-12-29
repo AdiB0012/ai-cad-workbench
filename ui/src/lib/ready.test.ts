@@ -61,6 +61,9 @@ describe('the answers', () => {
     const typed = { ears: '55', holes_x: '49', wall: '5' };
     expect(withAnswer(typed, 'servo_mount', 'servo', 'other', theirs)).toEqual({ wall: '5', servo: 'other' });
     expect(withAnswer(typed, 'servo_mount', 'ear_screw', 'M2', theirs)).toEqual({ ...typed, ear_screw: 'M2' });
+    // The cup of an axle has nothing to do with the ball joint.
+    const axle = { cup_d: '13.5', cup_y: '4' };
+    expect(withAnswer(axle, 'rear_upright', 'joint', 'other', new Set(['cup_d', 'cup_y']))).toEqual({ ...axle, joint: 'other' });
   });
 
   it('move on whole steps, whatever a bound is worked out to', () => {

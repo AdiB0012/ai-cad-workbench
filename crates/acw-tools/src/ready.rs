@@ -1,6 +1,7 @@
 //! Ready-made parts to start from (ACW-150): a motor mount, a servo mount,
 //! a bearing block, a wheel, a tyre, a battery tray, an electronics box and
-//! a body post.
+//! a body post, and for a suspension (ACW-243) a wishbone, two uprights, a
+//! rocker and a housing for a differential.
 //!
 //! Each is a file in `data/ready/` with a short form and the calls that make
 //! the part ([`recipe`]). `add_ready_part@1` fills the form in ([`fill`])
@@ -44,7 +45,7 @@ use fill::{Form, Making, Origin, Parameter};
 use recipe::Recipe;
 
 /// The files, in the order the gallery shows them.
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 13] = [
     (
         "motor_mount",
         include_str!("../data/ready/motor_mount.toml"),
@@ -59,6 +60,20 @@ const FILES: [(&str, &str); 8] = [
     ),
     ("wheel", include_str!("../data/ready/wheel.toml")),
     ("tyre", include_str!("../data/ready/tyre.toml")),
+    ("wishbone", include_str!("../data/ready/wishbone.toml")),
+    (
+        "front_upright",
+        include_str!("../data/ready/front_upright.toml"),
+    ),
+    (
+        "rear_upright",
+        include_str!("../data/ready/rear_upright.toml"),
+    ),
+    ("rocker", include_str!("../data/ready/rocker.toml")),
+    (
+        "differential_housing",
+        include_str!("../data/ready/differential_housing.toml"),
+    ),
     (
         "battery_tray",
         include_str!("../data/ready/battery_tray.toml"),

@@ -1,0 +1,306 @@
+# An upright for a wheel that is driven and does not steer (ACW-243): a pin
+# along the car joins it to the lower wishbone, a ball joint to the upper one,
+# and two ball bearings hold the axle, whose cup takes the drive shaft.
+#
+# The origin is where the axle and the line from the pin to the ball joint
+# cross. X runs along the car, Y along the axle out to the wheel and Z up. The
+# pin of the drive shaft turns at the origin too, so that the shaft only tilts
+# when the wheel moves. It prints lying on its inner side.
+
+schema_version = 1
+id = "rear_upright"
+about = "Holds the driven axle of a rear wheel in two ball bearings, with room for the cup that takes the drive shaft. A steel pin joins it to the lower wishbone, and a bought ball joint to the upper one."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "joint"
+ask.component = { of = ["ball_joint"], sizes = { width = [5.0, 16.0], eye = [2.0, 10.0] }, default = "bambu-lab-m3-rod-end" }
+why = { en = "The ball joint at the end of the upper wishbone", de = "Das Kugelgelenk am Ende des oberen Querlenkers" }
+
+[[fields]]
+id = "bearing_in"
+ask.choice = { any = ["MR105ZZ", "MR115ZZ", "695", "696", "6700ZZ", "688ZZ"], default = "6700ZZ" }
+why = { en = "The ball bearing behind the cup of the axle", de = "Das Kugellager hinter der Aufnahme der Achse" }
+
+[[fields]]
+id = "bearing_out"
+ask.choice = { any = ["same", "MR105ZZ"], default = "MR105ZZ" }
+why = { en = "The ball bearing at the wheel, where the axle may be thinner", de = "Das Kugellager am Rad, wo die Achse dünner sein darf" }
+
+[[fields]]
+id = "cup_d"
+measure = true
+ask.length = { min = 6.0, max = 24.0, default = 14.0, step = 0.1 }
+why = { en = "The diameter of the axle's cup, which takes the drive shaft", de = "Der Durchmesser der Aufnahme an der Achse, in der die Antriebswelle steckt" }
+
+[[fields]]
+id = "cup_y"
+measure = true
+ask.length = { min = 2.0, max = 15.0, default = 5.0, step = 0.1 }
+why = { en = "From the pin of the drive shaft out to the inner bearing", de = "Vom Stift der Antriebswelle nach außen bis zum inneren Lager" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 2.0, max = 6.0, default = 2.4, step = 0.2 }
+why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
+
+[[fields]]
+id = "pin"
+ask.choice = { any = ["2.5", "3", "4"], default = "3" }
+why = { en = "The diameter of the steel pin at the lower wishbone, in mm", de = "Der Durchmesser des Stahlstifts am unteren Querlenker, in mm" }
+
+[[fields]]
+id = "joint_h"
+ask.length = { min = "max({cup_d}, {bearing_in.outer}) / 2 + {fit.loose} + max(1.2 mm + {joint.thread_insert_depth}, {wall} + 0.8 mm) + {joint.eye} / 2", max = 45.0, default = 20.0, step = 0.5 }
+why = { en = "From the axle up to the ball of the upper joint, and down to the pin", de = "Von der Achse hoch bis zur Kugel des oberen Gelenks, und hinunter bis zum Stift" }
+
+[[fields]]
+id = "hub"
+ask.length = { min = 12.0, max = 40.0, default = 20.0, step = 0.5 }
+why = { en = "How wide it is between the two ears of the lower wishbone", de = "Wie breit er zwischen den beiden Ohren des unteren Querlenkers ist" }
+
+[[fields]]
+id = "reach"
+when = "{bearing_out} = same"
+ask.length = { min = "{cup_y} + max({cup_d}, {bearing_in.outer}) / 2 + {fit.loose} - {bearing_in.seat} / 2 + {bearing_in.width} + 2.6 mm + {bearing_in.width}", max = 45.0, default = 18.5, step = 0.1 }
+why = { en = "From the ball joint out to the end at the wheel", de = "Vom Kugelgelenk nach außen bis zum Ende am Rad" }
+
+[[fields]]
+id = "reach"
+when = "{bearing_out} != same"
+ask.length = { min = "{cup_y} + max({cup_d}, {bearing_in.outer}) / 2 + {fit.loose} - {bearing_in.seat} / 2 + {bearing_in.width} + max({bearing_in.opening} - {bearing_out.opening}, 0 mm) / 2 + 2.6 mm + {bearing_out.width}", max = 45.0, default = 18.5, step = 0.1 }
+why = { en = "From the ball joint out to the end at the wheel", de = "Vom Kugelgelenk nach außen bis zum Ende am Rad" }
+
+[[sizes]]
+id = "pin_d"
+value = "{pin.turning}"
+why = { en = "The hole that turns on the pin: 0.15 mm wider than it, and as much more as a print shrinks", de = "Das Loch, das sich auf dem Stift dreht: 0,15 mm weiter als er, und so viel mehr, wie ein Druck schrumpft" }
+
+[[sizes]]
+id = "out"
+when = "{bearing_out} = same"
+value = "{bearing_in.seat} / 2"
+why = { en = "The radius of the outer bearing's seat", de = "Der Radius des Sitzes für das äußere Lager" }
+
+[[sizes]]
+id = "out"
+when = "{bearing_out} != same"
+value = "{bearing_out.seat} / 2"
+why = { en = "The radius of the outer bearing's seat", de = "Der Radius des Sitzes für das äußere Lager" }
+
+[[sizes]]
+id = "narrow"
+when = "{bearing_out} = same"
+value = "{bearing_in.opening} / 2 - 0.1 mm"
+why = { en = "The radius at which the cone between the bearings ends", de = "Der Radius, bei dem der Kegel zwischen den Lagern endet" }
+
+[[sizes]]
+id = "narrow"
+when = "{bearing_out} != same"
+value = "min({bearing_in.opening}, {bearing_out.opening}) / 2 - 0.1 mm"
+why = { en = "The radius at which the cone between the bearings ends", de = "Der Radius, bei dem der Kegel zwischen den Lagern endet" }
+
+[[sizes]]
+id = "seat_r"
+value = "{bearing_in.seat} / 2"
+why = { en = "The radius of the inner bearing's seat", de = "Der Radius des Sitzes für das innere Lager" }
+
+[[sizes]]
+id = "room"
+value = "max({cup_d}, {bearing_in.outer}) / 2 + {fit.loose}"
+why = { en = "The radius of the room for the cup, through which the inner bearing goes in", de = "Der Radius des Raums für die Aufnahme, durch den das innere Lager hineinkommt" }
+
+[[sizes]]
+id = "seat_y"
+value = "{cup_y} + {room} - {seat_r}"
+why = { en = "Where the inner bearing begins, behind a cone that prints without support", de = "Wo das innere Lager beginnt, hinter einem Kegel, der sich ohne Stütze drucken lässt" }
+
+[[sizes]]
+id = "half"
+value = "max({joint.thread_insert} / 2 + 1.7 mm, {pin_d} / 2 + 1.8 mm)"
+why = { en = "Half the width of the post and of the lug along the axle: an insert or a pin with a wall round it", de = "Die halbe Breite des Pfostens und der Lasche entlang der Achse: ein Gewindeeinsatz oder ein Stift mit einer Wand darum" }
+
+[[sizes]]
+id = "round_out"
+value = "{out} + {wall}"
+why = { en = "The radius at the wheel, small enough to reach into a rim", de = "Der Radius am Rad, klein genug, um in eine Felge zu reichen" }
+
+[[sizes]]
+id = "round"
+value = "max({room} + {wall}, {round_out} + 0.4 mm)"
+why = { en = "The radius of the block round the cup", de = "Der Radius des Blocks um die Aufnahme" }
+
+[[sizes]]
+id = "step_y"
+value = "{seat_y} + {bearing_in.width} + 1.2 mm"
+why = { en = "Where the shoulder of the inner bearing ends", de = "Wo die Schulter des inneren Lagers endet" }
+
+[[sizes]]
+id = "wide"
+value = "{bearing_in.opening} / 2 + 0.1 mm"
+why = { en = "The radius at which the cone between the bearings begins", de = "Der Radius, bei dem der Kegel zwischen den Lagern beginnt" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "block_outline"
+intent = { en = "The block round the cup from the wheel's side", de = "Der Block um die Aufnahme von der Seite des Rades" }
+on = { plane = "XZ", offset_mm = "={half}" }
+entities = [{ id = "round", circle = { centre_mm = [0, 0], d_mm = "=2 * {round}" } }]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "block"
+intent = { en = "The block holds the inner bearing, with room for the cup", de = "Der Block hält das innere Lager, mit Platz für die Aufnahme" }
+profile = "block_outline"
+distance_mm = "={half} + {step_y}"
+direction = "reverse"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "arms_outline"
+intent = { en = "The post for the ball joint and the lug for the pin from the wheel's side", de = "Der Pfosten für das Kugelgelenk und die Lasche für den Stift von der Seite des Rades" }
+on = { plane = "XZ", offset_mm = "={half}" }
+entities = [
+  { id = "upper", line = { from_mm = ["={half}", "={joint_h} - {joint.eye} / 2"], to_mm = ["=-{half}", "={joint_h} - {joint.eye} / 2"] } },
+  { id = "post_rear", line = { from_mm = ["=-{half}", "={joint_h} - {joint.eye} / 2"], to_mm = ["=-{half}", 0] } },
+  { id = "over_rear", line = { from_mm = ["=-{half}", 0], to_mm = ["=-{hub} / 2", 0] } },
+  { id = "lug_rear", line = { from_mm = ["=-{hub} / 2", 0], to_mm = ["=-{hub} / 2", "=-{joint_h} - {half}"] } },
+  { id = "lower", line = { from_mm = ["=-{hub} / 2", "=-{joint_h} - {half}"], to_mm = ["={hub} / 2", "=-{joint_h} - {half}"] } },
+  { id = "lug_front", line = { from_mm = ["={hub} / 2", "=-{joint_h} - {half}"], to_mm = ["={hub} / 2", 0] } },
+  { id = "over_front", line = { from_mm = ["={hub} / 2", 0], to_mm = ["={half}", 0] } },
+  { id = "post_front", line = { from_mm = ["={half}", 0], to_mm = ["={half}", "={joint_h} - {joint.eye} / 2"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "arms"
+intent = { en = "Both wishbones hold it here", de = "Hier halten ihn beide Querlenker" }
+profile = "arms_outline"
+distance_mm = "=2 * {half}"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "room_profile"
+intent = { en = "Half of the room for the cup, cut through", de = "Der halbe Raum für die Aufnahme im Schnitt" }
+on = { plane = "YZ" }
+entities = [
+  { id = "middle", line = { from_mm = ["=-{half}", 0], to_mm = ["={seat_y}", 0] } },
+  { id = "floor", line = { from_mm = ["={seat_y}", 0], to_mm = ["={seat_y}", "={seat_r}"] } },
+  { id = "cone", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={cup_y}", "={room}"] } },
+  { id = "wall", line = { from_mm = ["={cup_y}", "={room}"], to_mm = ["=-{half}", "={room}"] } },
+  { id = "open", line = { from_mm = ["=-{half}", "={room}"], to_mm = ["=-{half}", 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}"
+id = "room"
+intent = { en = "The cup turns freely in here, and the drive shaft tilts in it", de = "Hier dreht sich die Aufnahme frei, und die Antriebswelle neigt sich darin" }
+profile = "room_profile"
+axis = { axis = "Y" }
+operation = "cut"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "inner_seat"
+intent = { en = "The inner bearing is pressed in through the room for the cup", de = "Das innere Lager wird durch den Raum für die Aufnahme eingepresst" }
+on = { face = "room.side[floor]" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing_in}"
+bridge = true
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "nose_profile"
+intent = { en = "Half of the narrower end at the wheel, cut through, with a cone inside that prints without support", de = "Das halbe schmalere Ende am Rad im Schnitt, mit einem Kegel innen, der sich ohne Stütze drucken lässt" }
+on = { plane = "YZ" }
+entities = [
+  { id = "inner", line = { from_mm = ["={step_y}", "={wide}"], to_mm = ["={step_y}", "={round}"] } },
+  { id = "around", line = { from_mm = ["={step_y}", "={round}"], to_mm = ["={step_y} + {wide} - {narrow}", "={round}"] } },
+  { id = "ledge", line = { from_mm = ["={step_y} + {wide} - {narrow}", "={round}"], to_mm = ["={step_y} + {wide} - {narrow}", "={round_out}"] } },
+  { id = "round", line = { from_mm = ["={step_y} + {wide} - {narrow}", "={round_out}"], to_mm = ["={reach}", "={round_out}"] } },
+  { id = "end", line = { from_mm = ["={reach}", "={round_out}"], to_mm = ["={reach}", 0] } },
+  { id = "middle", line = { from_mm = ["={reach}", 0], to_mm = ["={step_y} + {wide} - {narrow}", 0] } },
+  { id = "tip", line = { from_mm = ["={step_y} + {wide} - {narrow}", 0], to_mm = ["={step_y} + {wide} - {narrow}", "={narrow}"] } },
+  { id = "cone", line = { from_mm = ["={step_y} + {wide} - {narrow}", "={narrow}"], to_mm = ["={step_y}", "={wide}"] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}"
+id = "nose"
+intent = { en = "It holds the outer bearing and reaches into the rim", de = "Es hält das äußere Lager und reicht in die Felge" }
+profile = "nose_profile"
+axis = { axis = "Y" }
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+when = "{bearing_out} != same"
+[steps.input]
+part = "{part}"
+id = "outer_seat"
+intent = { en = "The outer bearing is pressed in from the wheel's side", de = "Das äußere Lager wird von der Seite des Rades eingepresst" }
+on = { face = "nose.side[end]" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing_out}"
+
+[[steps]]
+tool = "add_hole"
+when = "{bearing_out} = same"
+[steps.input]
+part = "{part}"
+id = "outer_seat"
+intent = { en = "The outer bearing is pressed in from the wheel's side", de = "Das äußere Lager wird von der Seite des Rades eingepresst" }
+on = { face = "nose.side[end]" }
+at = [{ id = "axle", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing_in}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "upper_insert"
+intent = { en = "The screw through the ball of the upper wishbone goes in here", de = "Hier hinein geht die Schraube durch die Kugel des oberen Querlenkers" }
+on = { face = "arms.side[upper]" }
+at = [{ id = "ball", at_mm = [0, 0] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "pin_hole"
+intent = { en = "It turns freely on the steel pin in the ears of the lower wishbone", de = "Er dreht sich frei auf dem Stahlstift in den Ohren des unteren Querlenkers" }
+on = { face = "arms.side[lug_front]" }
+at = [{ id = "pin", at_mm = [0, "=-{joint_h}"] }]
+kind = "plain"
+diameter_mm = "={pin_d}"
+depth_mm = "through"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "block.start" }
