@@ -78,6 +78,7 @@ import type {
   Selected,
   Slices,
   Snapshot,
+  TargetChange,
   TargetChoices,
   TargetView,
   TestPieceChoice,
@@ -148,7 +149,7 @@ import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
 import { mockSetPrices, mockShopping, mockTimed, NO_PRICES, noShopping, type MockPrices } from './mock-shopping';
-import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
+import { mockDefaultTarget, mockSetTarget, mockTargetChanges, mockTargets } from './mock-targets';
 import { mockChecks, type Found, type MockAccepted } from './mock-checks';
 import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
 import {
@@ -3447,6 +3448,15 @@ export function createMockCore(
     return (asked ?? []).map((q) => ({ question: q.question, default: q.default, options: q.options ?? [] }));
   }
 
+  /** What `call` would do to targets, after the calls `before` it in its reply, as the core works it out for the Allow card (F-209). */
+  function targetsMoved(call: ChatCall, before: ChatCall[]): TargetChange[] {
+    const run = ({ tool, input }: ChatCall, model: Model) => proposeEdit(tool.split('@')[0]!, input, model, editContext()).model;
+    if (!['set_target', 'apply_calibration'].includes(call.tool.split('@')[0]!)) return [];
+    const now = before.reduce((model, one) => (one.state === 'ok' && EDITS.includes(one.tool) ? (run(one, model) ?? model) : model), staged ?? modelNow());
+    const after = run(call, now);
+    return after ? mockTargetChanges(now, after) : [];
+  }
+
   /**
    * Ends the reply `turn` with what it said and its calls. A reply that
    * ended with calls goes on with the next one, as the core's turn does.
@@ -3475,7 +3485,7 @@ export function createMockCore(
         ...chat,
         turn: null,
         waiting: 'confirmation',
-        confirming: { reply: turn, id: call.id, tool: call.tool, input: structuredClone(call.input), why: confirm.why },
+        confirming: { reply: turn, id: call.id, tool: call.tool, input: structuredClone(call.input), why: confirm.why, targets: targetsMoved(call, calls.slice(0, at)) },
         messages: chat.messages.map((m) =>
           m.id === turn ? { ...m, text: said, state: 'done', calls: calls.slice(0, at) } : m,
         ),

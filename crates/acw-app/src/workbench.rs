@@ -4689,6 +4689,16 @@ impl Workbench {
                 Phase::Closed | Phase::Recovering(_) => None,
             },
         );
+        if let (Some(asked), Phase::Open(open)) = (&mut slices.chat.confirming, &self.phase)
+            && let Ok(call) = open.path.registry().read(&asked.tool, &asked.input)
+        {
+            // In a build, the model as the build has it by now.
+            asked.targets = crate::target::changes_by(
+                &call,
+                open.path.transactions().view(),
+                &self.catalog.read().unwrap_or_else(PoisonError::into_inner),
+            );
+        }
         slices.chats = self.chats.view(&self.chat);
         slices.privacy = crate::privacy::view(
             self.net.as_deref(),
@@ -10059,7 +10069,8 @@ mod tests {
                 "id": "call-0",
                 "tool": "export",
                 "input": { "part": "plate", "format": "step" },
-                "why": "after_outside_text"
+                "why": "after_outside_text",
+                "targets": []
             })
         );
         assert_eq!(
@@ -10102,6 +10113,98 @@ mod tests {
             wb.chat_confirm(true, AT).err().map(|f| f.code),
             Some("no_confirmation")
         );
+    }
+
+    /// ACW-233: a call that moves targets waits with what it would do to
+    /// them, so the card names the old and the new filament (F-209, F-800).
+    /// It is worked out on the model as the build has it by then, and
+    /// changes nothing. A call the tool would refuse says nothing.
+    #[test]
+    fn a_waiting_call_says_what_it_does_to_targets() {
+        use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let steps = vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose];
+        let report = acw_rules::fit::CouponReport {
+            peg: Some(steps.clone()),
+            steel: Some(steps),
+        };
+        wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
+        let turn = wb.chat_send("The plate gets warm.", AT).unwrap();
+        let plan = serde_json::json!({
+            "summary": "Another filament",
+            "steps": ["Make the plate for a filament that stands heat"],
+            "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
+        });
+        let planned = calling("The plan.", &[("submit_plan", plan)]);
+        wb.chat_finish(turn.id, String::new(), planned, AT);
+        let reply = wb.chat.plans()[0].reply;
+        let mut turn = wb.chat_approve(reply, None, AT).unwrap();
+
+        // Part, filament and fit table of each target, before and after.
+        type Moved = (Option<String>, [Option<(String, bool)>; 2]);
+        let said = |wb: &Workbench| -> Vec<Moved> {
+            let of = |made: &Option<crate::target::MadeFor>| {
+                let target = made.as_ref()?.target.as_ref()?;
+                Some((target.material.name.clone(), target.calibrated))
+            };
+            let chat = wb.slices().chat;
+            let asked = chat.confirming.expect("the call waits");
+            let moved = asked.targets.iter();
+            moved
+                .map(|t| (t.part.clone(), [of(&t.before), of(&t.after)]))
+                .collect()
+        };
+        let own = |before: &str, after: &str| -> Vec<Moved> {
+            let target = |name: &str| Some((name.to_string(), false));
+            vec![(Some("plate".into()), [target(before), target(after)])]
+        };
+        let project: Vec<Moved> = vec![(
+            None,
+            [Some(("PLA".into(), false)), Some(("PLA".into(), true))],
+        )];
+        let plate = [Some(("PETG".into(), false)), Some(("PLA".into(), true))];
+        let shared = [project.clone(), vec![(Some("plate".into()), plate)]].concat();
+        for (tool, input, moved) in [
+            (
+                "set_target",
+                serde_json::json!({ "part": "plate", "material": "asa" }),
+                own("PLA", "ASA"),
+            ),
+            (
+                "set_target@1",
+                serde_json::json!({ "part": "plate", "material": "petg" }),
+                own("ASA", "PETG"),
+            ),
+            (
+                "set_target",
+                serde_json::json!({ "material": "none" }),
+                vec![],
+            ),
+            // The project shares the target, so it takes the new values too.
+            (
+                "set_target",
+                serde_json::json!({ "part": "plate", "material": "pla", "refresh": true }),
+                shared,
+            ),
+            ("apply_calibration", serde_json::json!({}), project),
+            (
+                "delete_part",
+                serde_json::json!({ "part": "plate" }),
+                vec![],
+            ),
+        ] {
+            let call = calling("", &[(tool, input.clone())]);
+            assert!(wb.chat_finish(turn.id, String::new(), call, AT).is_none());
+            assert_eq!(said(&wb), moved, "{tool} {input}");
+            assert_eq!(said(&wb), moved, "asking again changes nothing");
+            // The user says no to the new values, so the last call still has them to move.
+            let allow = input.get("refresh").is_none();
+            turn = wb
+                .chat_confirm(allow, AT)
+                .unwrap()
+                .expect("the turn goes on");
+        }
     }
 
     /// The files in the exports folder of the plate's project.
