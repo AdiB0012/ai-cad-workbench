@@ -17,7 +17,12 @@ const moved = (page: Page) => page.getByRole('group', { name: 'Joints moved in t
 const slider = (page: Page, name: string) => project(page).getByRole('slider', { name: `Move ${name}` });
 const play = (page: Page, name: string) => project(page).getByRole('button', { name: `Move ${name} back and forth` });
 const pause = (page: Page, name: string) => project(page).getByRole('button', { name: `Stop moving ${name}` });
-const slices = (page: Page) => page.evaluate(async () => (await window.__acwMockCore!.invoke('project_snapshot')).slices);
+/** What the core tells the window, without the projects opened before: the picture of one is taken when the window has time. */
+const slices = (page: Page) =>
+  page.evaluate(async () => {
+    const { recent: _, ...rest } = (await window.__acwMockCore!.invoke('project_snapshot')).slices;
+    return rest;
+  });
 
 const side = (place: string) => ({ place, part: place, item: null, body: 'main', faces: [] });
 const HIT: OnTheWay = {

@@ -17,7 +17,12 @@ const form = (page: Page, title: string) => joints(page).getByRole('group', { na
 const tool = (page: Page, name: string) => page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name, exact: true });
 const moved = (page: Page) => page.getByRole('group', { name: 'Joints moved in the view' });
 const undo = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Undo' });
-const slices = (page: Page) => page.evaluate(async () => (await window.__acwMockCore!.invoke('project_snapshot')).slices);
+/** What the core tells the window, without the projects opened before: the picture of one is taken when the window has time. */
+const slices = (page: Page) =>
+  page.evaluate(async () => {
+    const { recent: _, ...rest } = (await window.__acwMockCore!.invoke('project_snapshot')).slices;
+    return rest;
+  });
 
 async function openProject(page: Page, name: string, bodies: string) {
   await page.evaluate((folder) => window.__acwMockCore?.pickFolder(folder), `/projects/${name}`);
