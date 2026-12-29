@@ -1,0 +1,59 @@
+[
+  {
+    "tool": "set_parameter",
+    "input": {
+      "name": "wheelbase",
+      "value": "300 mm",
+      "intent": "From the front to the rear axle"
+    }
+  },
+  {
+    "tool": "set_parameter",
+    "input": {
+      "name": "kingpin_y",
+      "value": "80 mm",
+      "intent": "From the middle of the car to a king pin"
+    }
+  },
+  {"tool": "set_parameter", "input": {"name": "axle_h", "value": "30 mm", "intent": "How high the axles are"}},
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "rear_axle",
+      "axis": {"axis": "Y", "through_mm": [0, 0, {"expr": "axle_h"}]},
+      "intent": "The rear wheels roll about it"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "front_axle",
+      "axis": {"axis": "Y", "through_mm": [{"expr": "wheelbase"}, 0, {"expr": "axle_h"}]},
+      "intent": "The front wheels roll about it straight ahead"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "king_pin_left",
+      "axis": {"axis": "Z", "through_mm": [{"expr": "wheelbase"}, {"expr": "kingpin_y"}, {"expr": "axle_h"}]},
+      "intent": "The left front wheel steers about it"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "king_pin_right",
+      "axis": {"axis": "Z", "through_mm": [{"expr": "wheelbase"}, {"expr": "-kingpin_y"}, {"expr": "axle_h"}]},
+      "intent": "The right front wheel steers about it"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "rack_line",
+      "axis": {"axis": "Y", "through_mm": [{"expr": "wheelbase - 32 mm"}, 0, {"expr": "axle_h"}]},
+      "intent": "The rack slides along it, behind the front axle"
+    }
+  }
+]

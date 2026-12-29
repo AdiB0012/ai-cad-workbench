@@ -14,7 +14,8 @@
 //!
 //! A unit may only follow a number: `3 mm`, `2.5in`, `90 deg`. A name that is
 //! not followed by `(` is a parameter. Units: [`crate::units::UNITS`].
-//! Functions: `min`, `max`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `atan2`.
+//! Functions: `min`, `max`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `atan2`, and
+//! the lengths of a steering that no formula gives ([`Func::Steering`]).
 //! Evaluation is plain `f64` arithmetic in a fixed order, so the same inputs
 //! always give the same result (NF-09).
 //!
@@ -23,6 +24,8 @@
 //! never overflow the stack.
 
 use std::collections::BTreeSet;
+
+use acw_rules::steering::{self, Car, Drive, Linkage};
 
 use crate::error::Error;
 use crate::units::{Dimension, Quantity, unit};
@@ -58,10 +61,32 @@ pub enum Func {
     Cos,
     Tan,
     Atan2,
+    /// A length of a steering (F-412), from the distance of the king pins,
+    /// the wheelbase, the share of the Ackermann condition, the lock, how
+    /// far the steering lies behind the king pins, and what drives it. The
+    /// rules engine solves for it (AD-04), and the parameters of the
+    /// steering follow the car that way.
+    Steering(Length),
+}
+
+/// Which length of a steering, and what its last arguments are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Length {
+    /// The arms of a rack: the length of the rods, and for a horn that is
+    /// given also its length and how far its servo turns each way.
+    RackArm,
+    /// How far that rack slides each way.
+    RackTravel,
+    /// The arms of a rocker: how far apart its holes are, and how far it
+    /// turns each way.
+    RockerArm,
+    /// How far from its pin the holes of that rocker are.
+    RockerHorn,
 }
 
 impl Func {
-    /// Every function name. These cannot be parameter names.
+    /// The names of the functions that cannot be parameter names. The ones
+    /// of a steering can: they came later, and a project may use them.
     pub const NAMES: [&'static str; 8] =
         ["min", "max", "abs", "sqrt", "sin", "cos", "tan", "atan2"];
 
@@ -75,6 +100,10 @@ impl Func {
             "cos" => Self::Cos,
             "tan" => Self::Tan,
             "atan2" => Self::Atan2,
+            "rack_arm" => Self::Steering(Length::RackArm),
+            "rack_travel" => Self::Steering(Length::RackTravel),
+            "rocker_arm" => Self::Steering(Length::RockerArm),
+            "rocker_horn" => Self::Steering(Length::RockerHorn),
             _ => return None,
         })
     }
@@ -89,6 +118,10 @@ impl Func {
             Self::Cos => "cos",
             Self::Tan => "tan",
             Self::Atan2 => "atan2",
+            Self::Steering(Length::RackArm) => "rack_arm",
+            Self::Steering(Length::RackTravel) => "rack_travel",
+            Self::Steering(Length::RockerArm) => "rocker_arm",
+            Self::Steering(Length::RockerHorn) => "rocker_horn",
         }
     }
 }
@@ -334,6 +367,89 @@ fn call(func: Func, args: &[Quantity]) -> Result<Quantity, Error> {
             }),
             _ => Err(wrong("takes two values, y and x")),
         },
+        Func::Steering(length) => {
+            let (dimensions, takes) = length.takes(args.len());
+            let units = args.iter().map(|a| a.dimension);
+            if !units.eq(dimensions.iter().copied()) {
+                return Err(wrong(takes));
+            }
+            let values: Vec<f64> = args.iter().map(|a| a.value).collect();
+            length.of(&values).map_or_else(
+                || Err(wrong(takes)),
+                |made| {
+                    made.map(Quantity::length_mm)
+                        .map_err(|why| Error::Steering(Box::new(why)))
+                },
+            )
+        }
+    }
+}
+
+impl Length {
+    /// The dimensions of its values, of which there are `given`, and what
+    /// they are in words.
+    fn takes(self, given: usize) -> (&'static [Dimension], &'static str) {
+        const MM: Dimension = Dimension::LENGTH;
+        const DEG: Dimension = Dimension::ANGLE;
+        const RACK: [Dimension; 8] = [MM, MM, Dimension::NONE, DEG, MM, MM, MM, DEG];
+        const ROCKER: [Dimension; 7] = [MM, MM, Dimension::NONE, DEG, MM, MM, DEG];
+        match self {
+            Self::RackArm | Self::RackTravel => (
+                if given == 6 { &RACK[..6] } else { &RACK },
+                "takes the distance of the king pins, the wheelbase, the share of the Ackermann \
+                 condition, the lock, how far the rack is behind the king pins and the length of \
+                 the rods, and then the length of a horn and the turn of its servo",
+            ),
+            Self::RockerArm | Self::RockerHorn => (
+                &ROCKER,
+                "takes the distance of the king pins, the wheelbase, the share of the Ackermann \
+                 condition, the lock, how far the rocker is behind the king pins, the distance of \
+                 its holes and how far it turns",
+            ),
+        }
+    }
+
+    /// The length in mm, or none for a wrong number of values.
+    fn of(self, values: &[f64]) -> Option<Result<f64, acw_rules::Error>> {
+        let [
+            kingpins_mm,
+            wheelbase_mm,
+            share,
+            lock_deg,
+            behind_mm,
+            drive @ ..,
+        ] = values
+        else {
+            return None;
+        };
+        let car = Car {
+            kingpins_mm: *kingpins_mm,
+            wheelbase_mm: *wheelbase_mm,
+            share: *share,
+            lock_deg: *lock_deg,
+            behind_mm: *behind_mm,
+        };
+        let made = match (self, drive) {
+            (Self::RackArm | Self::RackTravel, [rod]) => {
+                Linkage::new(car, Drive::Rack { rod_mm: *rod })
+            }
+            (Self::RackArm | Self::RackTravel, [rod, horn, turn]) => {
+                steering::driven_rack(car, *rod, *horn, *turn)
+            }
+            (Self::RockerArm | Self::RockerHorn, [apart, turn]) => Linkage::new(
+                car,
+                Drive::Rocker {
+                    apart_mm: *apart,
+                    turn_deg: *turn,
+                },
+            ),
+            _ => return None,
+        };
+        Some(made.map(|made| match self {
+            Self::RackTravel => made.travel,
+            Self::RockerHorn => made.reach_mm,
+            _ => made.arm_mm,
+        }))
     }
 }
 
@@ -594,7 +710,7 @@ impl Parser {
                         ),
                     });
                 }
-                if Func::from_name(&name).is_some() {
+                if Func::NAMES.contains(&name.as_str()) {
                     return Err(Error::Parse {
                         at,
                         message: format!("the function {name:?} needs its arguments in brackets"),
@@ -621,6 +737,7 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::why::Why;
 
     fn eval(source: &str) -> Result<Quantity, Error> {
         let lookup = |name: &str| match name {
@@ -725,6 +842,64 @@ mod tests {
             Err(Error::WrongArguments { .. })
         ));
         assert_eq!(mm("abs(-wall)"), 1.6);
+    }
+
+    /// F-412: a length of a steering is worked out by the rules engine, and
+    /// follows the values it is given.
+    #[test]
+    fn a_steering_is_worked_out_where_it_is_used() {
+        let car = Car {
+            kingpins_mm: 208.0,
+            wheelbase_mm: 379.0,
+            share: 1.0,
+            lock_deg: 30.0,
+            behind_mm: 40.0,
+        };
+        let rack = Linkage::new(car, Drive::Rack { rod_mm: 56.0 }).unwrap();
+        let of_rack = |lock: &str| format!("rack_arm(208 mm, 379 mm, 1, {lock}, 40 mm, 56 mm)");
+        assert_eq!(mm(&of_rack("30 deg")), rack.arm_mm);
+        assert_eq!(mm(&of_rack("tilt")), rack.arm_mm);
+        assert_ne!(mm(&of_rack("tilt - 5 deg")), rack.arm_mm);
+        assert_eq!(mm(&of_rack("tilt").replace("arm", "travel")), rack.travel);
+        let drive = Drive::Rocker {
+            apart_mm: 20.0,
+            turn_deg: 45.0,
+        };
+        let rocker = Linkage::new(car, drive).unwrap();
+        let of = |what| format!("{what}(208 mm, 379 mm, 1, tilt, 40 mm, 20 mm, 45 deg)");
+        assert_eq!(mm(&of("rocker_arm")), rocker.arm_mm);
+        assert_eq!(mm(&of("rocker_horn")), rocker.reach_mm);
+        // A horn that does not reach the lock names the largest one.
+        let horn = |mm| format!("rack_arm(208 mm, 379 mm, 1, tilt, 40 mm, 56 mm, {mm} mm, 60 deg)");
+        assert_eq!(mm(&horn(30)), rack.arm_mm);
+        let err = eval(&horn(12)).unwrap_err();
+        assert!(err.to_string().contains("The largest lock it can reach is"));
+        assert!(matches!(
+            Why::of(&err),
+            Some(Why::LockTooLarge { largest }) if largest.parse::<f64>().is_ok()
+        ));
+        let err = eval(&of_rack("0 deg")).unwrap_err();
+        let smallest = "1".to_string();
+        assert_eq!(Why::of(&err), Some(Why::LockTooSmall { smallest }));
+        let err = eval("rack_arm(208 mm, 379 mm, 1, tilt, 40 mm, 560 mm)").unwrap_err();
+        assert_eq!(Why::of(&err), Some(Why::NoSteering));
+        // Too few values, too many and wrong units are said.
+        for source in [
+            "rack_arm(208 mm)",
+            "rack_arm(208 mm, 379 mm, 1, tilt, 40 mm, 56 mm, 12 mm)",
+            "rack_arm(208 mm, 379 mm, 1 mm, tilt, 40 mm, 56 mm)",
+            "rocker_arm(208 mm, 379 mm, 1, tilt, 40 mm, 20 mm)",
+        ] {
+            let err = eval(source).unwrap_err();
+            assert!(
+                matches!(err, Error::WrongArguments { .. }),
+                "{source}: {err}"
+            );
+        }
+        // An older project may have a parameter of that name.
+        let expr = parse("rack_arm * 2").unwrap();
+        assert!(expr.names().contains("rack_arm"));
+        assert_eq!(crate::params::check_name("rack_arm"), Ok(()));
     }
 
     #[test]

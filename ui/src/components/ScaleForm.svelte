@@ -8,7 +8,7 @@
   // keeps its proportions. Not in a project that is as large as the real
   // thing: there the sizes are often those of the model already, and they
   // would shrink a second time.
-  import { getContext, onMount, untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import type { EditResult, ParameterView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { mm } from '../lib/collisions';
@@ -40,15 +40,6 @@
     unit: string;
   }
   const changes = ({ measure }: EditResult): Changed[] => (Array.isArray(measure.parameters) ? (measure.parameters as Changed[]) : []);
-
-  // The button in the header opens the form wherever the panel stands, and
-  // what the scale changes is a long list: it starts at the top of the panel.
-  let first = $state<HTMLElement>();
-  onMount(() => {
-    const card = first?.closest('.card');
-    const panel = card?.closest('.content');
-    if (card && panel && card.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) card.scrollIntoView();
-  });
 </script>
 
 {#snippet tick(parameter: ParameterView)}
@@ -63,8 +54,9 @@
   </label>
 {/snippet}
 
-<LayoutCard title={t('scale.action')} tool="set_scale" {input} was={{ one_to: now }} label={t('edit.scale', { one_to: text.trim() })}>
-  <div class="field" bind:this={first}>
+<!-- The button in the header opens it wherever the panel stands, and what the scale changes is a long list. -->
+<LayoutCard tall title={t('scale.action')} tool="set_scale" {input} was={{ one_to: now }} label={t('edit.scale', { one_to: text.trim() })}>
+  <div class="field">
     <label for="scale-to">{t('import.scale')}</label>
     <span class="to">1 : <input id="scale-to" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" bind:value={text} /></span>
     {#if one_to === null && text.trim() !== ''}<p class="hint" role="status">{t('reference.scaleWrong')}</p>{/if}

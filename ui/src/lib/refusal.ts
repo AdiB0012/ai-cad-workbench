@@ -4,7 +4,7 @@
 // sentence, which is English, with names in place of ids. The message as the
 // assistant reads it is the tooltip.
 import type { ToolError, Why } from './core/types';
-import { fieldPlace, layoutPlace } from './edit/describe';
+import { fieldPlace, layoutPlace, steeringPlace } from './edit/describe';
 import { failureText } from './fixes';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { fullName, nameOf, partName } from './names.svelte';
@@ -30,7 +30,10 @@ export function whyText(why: Why): string {
     case 'out_of_range':
       return t('refused.out_of_range', { least: number(why.least), most: number(why.most) });
     case 'radius_too_large':
-      return t('refused.radius_too_large', { largest: number(why.largest) });
+    case 'lock_too_large':
+      return t(`refused.${why.kind}`, { largest: number(why.largest) });
+    case 'lock_too_small':
+      return t('refused.lock_too_small', { smallest: number(why.smallest) });
     case 'no_parameter':
     case 'taken':
     case 'upstream':
@@ -84,7 +87,8 @@ const NO_FIELDS = ['part', 'set', 'move_after', 'suppressed'];
 function place({ tool, part, feature, field: named }: ToolError): string {
   // A split joint's `wall_mm` is a distance from the wall; here it is the wall itself.
   const field = tool?.startsWith('add_body_over') && named === 'wall_mm' ? 'thickness_mm' : named;
-  if (!part) return (field && layoutPlace(field)) || '';
+  const placeOf = tool?.startsWith('set_steering') ? steeringPlace : layoutPlace;
+  if (!part) return (field && placeOf(field)) || '';
   const name = feature ? fullName(part, feature) : partName(part);
   return field && !NO_FIELDS.includes(field) ? `${name} · ${fieldPlace(field)}` : name;
 }

@@ -132,6 +132,11 @@ impl Element {
         }
     }
 
+    /// Whether it is a line or a point, which has a place of its own.
+    pub fn is_axis_or_point(&self) -> bool {
+        matches!(self, Self::Axis { .. } | Self::Point { .. })
+    }
+
     /// The room of a space as numbers; None for every other element.
     pub fn room(&self, name: &str, values: &Evaluation) -> Result<Option<Room>, Error> {
         let Self::Space { from, to } = self else {

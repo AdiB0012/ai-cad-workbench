@@ -1,7 +1,8 @@
 # Hitec HS-422: a servo of the standard size (F-400, F-402). See
 # src/component.rs for what each value means.
 #
-# The product page gives the body, the weight and the voltage. The places
+# The product page gives the body, the weight and the voltage, and the
+# specification sheet how far it turns with 900 to 2100 µs. The places
 # of the ears, their holes and the shaft are not in its text, so they are
 # listed as unknown rather than taken from another servo of the size.
 
@@ -28,9 +29,15 @@ cite = ["product-page"]
 [electrical]
 min_voltage_v = 4.8
 max_voltage_v = 6.0
-cite = ["product-page"]
+turn_deg = 60.0
+cite = ["product-page", "spec-sheet"]
 
 [sources.product-page]
 title = "HS-422 Deluxe Standard Servo, product page (Hitec)"
 url = "https://hitecrcd.com/hs-422-deluxe-standard-servo/"
 checked = "2026-12-24"
+
+[sources.spec-sheet]
+title = "HS-422 specification sheet v2.2 (Hitec)"
+url = "https://cdn.sparkfun.com/assets/1/1/f/a/3/HCS_HS-422_Specsheet_v2.2__102623.pdf"
+checked = "2026-12-29"

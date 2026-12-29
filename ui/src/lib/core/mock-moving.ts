@@ -20,7 +20,7 @@ import {
 } from './mock-assembly';
 import { mockSide } from './mock-mesh';
 import { resolve } from './mock-model';
-import type { Asked, InputValue, JointChange, JointsMoved, JointView, LiftTravel, MotionKind, PlaceView, Pose, Stopped, Vec3 } from './types';
+import type { Asked, InputValue, JointChange, JointsMoved, JointView, LiftTravel, MotionKind, PlaceView, Pose, Stopped, Vec3, WheelAngles } from './types';
 
 type Input = Record<string, InputValue>;
 type Axle = NonNullable<JointView['axle']>;
@@ -238,11 +238,38 @@ function hangingOn(joints: JointView[], place: string): string[] {
 }
 
 /** How far down and up the part at `place` goes, as the core's `travel` works it out: the other joints never shorten the way here. */
-export function mockLiftTravel(joints: JointView[], place: string): LiftTravel | null {
+export function mockLiftTravel(places: PlaceView[], joints: JointView[], asked: Asked[], place: string): LiftTravel | null {
   const loop = loopsOf(joints).find((one) => gapOf(one) < 0.01 && hangingOn(joints, one.holds).includes(place));
   if (!loop) return null;
   const { lowest, highest, ends } = swings(loop);
-  return { lowest: swung(loop, lowest)[2], highest: swung(loop, highest)[2], ends };
+  const travel = { lowest: swung(loop, lowest)[2], highest: swung(loop, highest)[2], ends };
+  const at = [travel.lowest, 0, travel.highest].flatMap((up_mm) => {
+    const { wheels = {} } = mockJointPositions(places, joints, [...asked, { place, up_mm }]);
+    return Object.entries(wheels).filter(([wheel]) => hangingOn(joints, loop.holds).includes(wheel)).map(([wheel, angles]) => ({ wheel, up_mm, ...angles }));
+  });
+  if (!at[0]) return travel;
+  return { ...travel, wheel: { place: at[0].wheel, at: at.map(({ wheel: _, ...one }) => one) } };
+}
+
+/** How the wheels stand, after `acw-core/src/motion/wheels.rs`. Every vehicle here drives along +X and has its middle at 0. */
+function wheelsOf(places: PlaceView[], joints: JointView[], poses: Record<string, Pose>): Record<string, WheelAngles> {
+  const degrees = (radians: number) => Math.round((radians * 180) / Math.PI * 1e9) / 1e9 + 0;
+  return Object.fromEntries(joints.flatMap(({ moves, on, axle, range }) => {
+    const stood = places.find(({ place }) => place === on)?.pose;
+    if (on === null || !axle || !range?.free || !stood || !joints.some((one) => one.moves === on && one.kind !== 'fixed')) return [];
+    // No part of a loop leans here, and every other one stands as modeled in its place.
+    const way = (direction: Vec3) => times((poses[on] ?? stood).rotation, direction);
+    const wheel = places.find(({ place }) => place === moves)?.pose;
+    const out = (wheel?.move_mm[1] ?? 0) >= 0 ? 1 : -1;
+    const [x, y, z] = way(axle.direction).map((c) => c * out) as [number, number, number];
+    const held = joints.filter((one) => one.moves === on);
+    const pin = held.find((one) => one.kind === 'revolute')?.axle?.direction;
+    const [a, b] = held.filter((one) => one.kind === 'ball').map((one) => one.axle?.point);
+    const steers = pin ?? (a && b ? map((i) => b[i] - a[i]) : null);
+    const up = steers && map((i) => steers[i] * Math.sign(steers[2]));
+    const angles: WheelAngles = { camber_deg: degrees(-Math.asin(z)), toe_deg: degrees(Math.atan2(x, y * out)) };
+    return [[moves, { ...angles, ...(up && { caster_deg: degrees(-Math.atan2(up[0], up[2])), kingpin_deg: degrees(-Math.atan2(up[1] * out, up[2])) }) }]];
+  }));
 }
 
 /** Where the joints and the parts are with the joints moved as `asked`, as the core's `moved` works it out. */
@@ -329,7 +356,8 @@ export function mockJointPositions(places: PlaceView[], joints: JointView[], eve
     const by = shock && positions[shock.rod] ? positions[shock.rod]![0]! - shock.length_mm : 0;
     if (shock && pose && by !== 0) poses[shock.rod] = then({ rotation: AS_MODELED, move_mm: [by, 0, 0] }, pose);
   }
-  return { positions, poses, ...(loops.length > open.length && { lifts, follows: follows.sort() }), ...(stopped && { stopped }), ...(open.length > 0 && { open }) };
+  const wheels = wheelsOf(places, joints, poses);
+  return { positions, poses, ...(Object.keys(wheels).length > 0 && { wheels }), ...(loops.length > open.length && { lifts, follows: follows.sort() }), ...(stopped && { stopped }), ...(open.length > 0 && { open }) };
 }
 
 /** The preview's joints: each one that differs (F-205). */

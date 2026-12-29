@@ -89,6 +89,7 @@ use acw_tools::parameter::{Size, Users};
 use acw_tools::scale::ToScale;
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
+use acw_tools::steering::{Steering, steerings};
 use acw_tools::test_piece::Asked;
 use acw_tools::tools::add_ready_part::Language;
 use acw_tools::tools::start_layout::StartLayoutInput;
@@ -118,6 +119,9 @@ pub struct Slices {
     pub places: Vec<PlaceView>,
     /// What turns, slides or swings between them, by name (F-111).
     pub joints: Vec<JointView>,
+    /// The steerings, with their lengths and how they stand at full lock
+    /// (F-412).
+    pub steering: Vec<Steering>,
     /// The layout the project started from (F-413). `None` when it started
     /// empty.
     pub layout: Option<LayoutView>,
@@ -4833,6 +4837,7 @@ impl Workbench {
                     interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     joints: self.joints.clone(),
+                    steering: steerings(state, &evaluation),
                     layout: crate::layouts::view(state, &evaluation),
                     plates: on_plates(state, &self.view),
                     build_plates,
@@ -6490,6 +6495,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         interfaces,
         places,
         joints,
+        steering,
         layout,
         plates,
         build_plates,
@@ -12800,7 +12806,13 @@ mod tests {
         assert_eq!(intent.text, "The plate comes up for the battery");
 
         let far = [acw_core::motion::Asked::joint("lift", &[40.0])];
-        let up = crate::assembly::positions(&slices.places, &slices.joints, &far);
+        let standing = crate::assembly::Slices {
+            places: &slices.places,
+            joints: &slices.joints,
+            skeleton: &slices.skeleton,
+            steering: &slices.steering,
+        };
+        let up = standing.positions(&far).moved;
         assert_eq!(up.positions["lift"], [25.0]);
         assert_eq!(up.poses["plate"].move_mm, [12.0, 0.0, 75.0]);
         assert!(wb.publish().is_none(), "a look changes nothing");
@@ -12833,6 +12845,89 @@ mod tests {
         let lift = wb.snapshot().slices.joints[0].clone();
         assert!(!lift.waits && lift.axle.is_none());
         assert_eq!(lift.error.unwrap().code, "rebuild_stopped");
+    }
+
+    /// The window gets each steering with the call that made it, its lengths
+    /// and how it stands at full lock (F-412). It follows a longer wheelbase
+    /// and is there after the project was opened again. A lock the servo
+    /// cannot reach is refused at the parameter too, with the largest one.
+    #[test]
+    fn the_window_shows_a_steering_that_follows_the_car() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        for (name, axis, x, y) in [
+            ("kingpin_left", "Z", "wheelbase / 2", 104),
+            ("kingpin_right", "Z", "wheelbase / 2", -104),
+            ("rear_axle", "Y", "-wheelbase / 2", 0),
+            ("rack_line", "Y", "wheelbase / 2 - 40 mm", 0),
+        ] {
+            let through = json!([{ "expr": x }, y, 50]);
+            let input = json!({ "name": name, "axis": { "axis": axis, "through_mm": through },
+                                "intent": "The car" });
+            if name == "kingpin_left" {
+                let wheelbase = json!({ "name": "wheelbase", "value": "379 mm" });
+                assert!(clicked(&mut wb, "set_parameter", &wheelbase).ok);
+            }
+            let made = clicked(&mut wb, "set_skeleton", &input);
+            assert!(made.ok, "{:?}", made.error);
+        }
+        assert!(wb.snapshot().slices.steering.is_empty());
+        let input = json!({ "name": "steering", "kingpins": ["kingpin_left", "kingpin_right"],
+                            "rear": "rear_axle", "at": "rack_line", "lock_deg": 30, "turn_deg": 45,
+                            "rod_mm": 56, "intent": "Tight turns" });
+        let made = clicked(&mut wb, "set_steering", &input);
+        assert!(made.ok, "{:?}", made.error);
+
+        let shown = wb.snapshot().slices.steering;
+        let [one] = shown.as_slice() else {
+            panic!("{shown:?}")
+        };
+        assert_eq!(one.name, "steering");
+        assert!(one.as_made);
+        let call = one.input.clone();
+        for (field, given) in input.as_object().unwrap() {
+            let found = call.get(field).map(|value| {
+                value
+                    .as_f64()
+                    .map_or_else(|| value.clone(), |number| json!(number))
+            });
+            let given = given.as_f64().map_or_else(|| given.clone(), |n| json!(n));
+            assert!(
+                field == "intent" || found.as_ref() == Some(&given),
+                "{field}: {found:?}"
+            );
+        }
+        let measure = one.measure.as_ref().unwrap();
+        let radius = |steering: &Steering| {
+            let measure = steering.measure.as_ref().unwrap();
+            measure.top_view.as_ref().unwrap().radius_mm
+        };
+        assert!(
+            (measure.outer_deg.unwrap() - 23.674).abs() < 0.001,
+            "{measure:?}"
+        );
+
+        let longer = json!({ "name": "wheelbase", "value": "420 mm" });
+        assert!(clicked(&mut wb, "set_parameter", &longer).ok);
+        let slices = wb.snapshot().slices;
+        assert!(radius(&slices.steering[0]) > radius(one) + 50.0);
+
+        let folder = PathBuf::from(&project(&slices).folder);
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.steering.is_empty());
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.steering, slices.steering);
+
+        let far = json!({ "name": "steering_lock", "value": "59 deg" });
+        let err = clicked(&mut wb, "set_parameter", &far).error.unwrap();
+        let Some(acw_core::Why::LockTooLarge { largest }) = &err.why else {
+            panic!("{err:?}")
+        };
+        let most: f64 = largest.trim_end_matches(" deg").parse().unwrap();
+        assert!((30.0..59.0).contains(&most), "{largest}");
+        assert_eq!(wb.snapshot().slices.steering, slices.steering);
     }
 
     /// A build that only places a part rebuilds nothing. Its preview still
