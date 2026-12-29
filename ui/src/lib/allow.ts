@@ -71,14 +71,17 @@ function targetAsked(who: string, named: string | null, refresh: boolean, target
   if (!change?.after?.target) return { text: `${t(part === null ? 'chat.confirmTarget.project' : 'chat.confirmTarget.part', what)} ${why}`, whole: false };
 
   const [was, now] = [change.before?.target ?? null, change.after.target];
-  const [before, after] = [was ? pieces(was, own) : [], pieces(now, own)];
-  const moved = (line: string[], other: string[]) => line.filter((piece, i) => piece !== other[i]).join(' · ');
+  const [before, after] = [was ? pieces(was, now, own) : [], pieces(now, was, own)];
+  const moved = (line: Piece[], other: Piece[]) => shown(line.filter(({ id, text }, i) => id !== other[i]?.id || text !== other[i]?.text));
   const sizes = { ...what, now: moved(after, before), was: moved(before, after) };
-  const values = sizes.now === '' && change.before?.own === change.after.own;
-  const text = values
-    ? t(part === null ? 'chat.confirmTarget.projectValues' : 'chat.confirmTarget.partValues', { ...what, now: after.join(' · ') })
-    : choicesText(part, change.before, change.after, sizes);
-  return { text: [text, ...(refresh && !values ? [t('chat.confirmTarget.values')] : []), why].join(' '), whole: true };
+  if (sizes.now === '' && change.before?.own === change.after.own) {
+    // The sentence covers all that is made for the same.
+    const text = t(part === null ? 'chat.confirmTarget.projectValues' : 'chat.confirmTarget.partValues', { ...what, now: shown(after) });
+    return { text: `${text} ${why}`, whole: true };
+  }
+  // The project, or another part, that is made for the same takes the new values too.
+  const newest = targets.length > 1 ? 'chat.confirmTarget.valuesAll' : 'chat.confirmTarget.values';
+  return { text: [choicesText(part, change.before, change.after, sizes), ...(refresh ? [t(newest)] : []), why].join(' '), whole: true };
 }
 
 /** The sentence for other choices, or for a part that starts or ends to follow the project. */
@@ -94,19 +97,36 @@ function calibrationAsked(who: string, targets: readonly TargetChange[], own: Re
   const moved = targets.flatMap(({ after }) => (after?.target ? [after.target] : []));
   if (moved.length === 0) return { text: t('chat.confirmCalibrationAny', { who }), whole: false };
   const once = (texts: string[]) => [...new Set(texts)].join(', ');
-  const what = once(moved.map(({ printer, material }) => `${called(printer, own)} · ${called(material, own)}`));
+  const [printers, materials] = [moved.map((target) => target.printer), moved.map((target) => target.material)];
+  const what = once(moved.map(({ printer, material }) => `${called(printer, printers, own)} · ${called(material, materials, own)}`));
   const fits = once(moved.map(({ calibrated }) => t(calibrated ? 'change.fits.calibrated' : 'change.fits.corrected')));
   return { text: t('chat.confirmCalibration', { who, what, fits }), whole: true };
 }
 
-/** A target's choices in the order of its "made for" line. */
-function pieces(target: TargetView, own: ReadonlySet<string>): string[] {
-  return [called(target.printer, own), nozzleLabel(target.nozzle_mm, target.nozzle_material, t), called(target.material, own), called(target.plate, own)];
+/** One choice of a target. Two of them can share a name, such as two copies of a material. */
+interface Piece {
+  id: string;
+  text: string;
 }
 
-/** A printer, plate or material by its name: in quotes unless it is one of the app's own. */
-function called({ id, name }: Named, own: ReadonlySet<string>): string {
-  return own.has(name) ? name : t('chat.confirmName', { name: quotable(name, id) });
+/** A target's choices in the order of its "made for" line, for a sentence that also names those of `other`. */
+function pieces(target: TargetView, other: TargetView | null, own: ReadonlySet<string>): Piece[] {
+  const choice = (kind: 'printer' | 'material' | 'plate') => ({ id: target[kind].id, text: called(target[kind], other ? [other[kind]] : [], own) });
+  const nozzle = nozzleLabel(target.nozzle_mm, target.nozzle_material, t);
+  return [choice('printer'), { id: nozzle, text: nozzle }, choice('material'), choice('plate')];
+}
+
+const shown = (line: Piece[]): string => line.map(({ text }) => text).join(' · ');
+
+/**
+ * A printer, plate or material by its name: in quotes unless it is one of the
+ * app's own. The name gives way to the id where one of `others`, which the
+ * sentence names too, has the same.
+ */
+function called({ id, name }: Named, others: readonly Named[], own: ReadonlySet<string>): string {
+  const shared = others.some((other) => other.name === name && other.id !== id);
+  if (!shared && own.has(name)) return name;
+  return t('chat.confirmName', { name: quotable(shared ? id : name, id) });
 }
 
 /** A part's name for a sentence that puts it in quotes. */

@@ -78,7 +78,7 @@ test('the cards for a part that goes and for a calibration say so', async ({ pag
   await expect(card(page)).toContainText('The assistant wants to move the fits for Bambu Lab P1S · PLA to your calibration.');
   await expect(call(page)).toBeHidden();
   await card(page).getByRole('button', { name: 'Allow', exact: true }).click();
-  await expect(card(page)).toContainText('The assistant wants to delete the part “Spur gear”, with its places in the assembly and on the build plates');
+  await expect(card(page)).toContainText('The assistant wants to delete the part “Spur gear”, with its places and moving joints in the assembly and its places on the build plates');
   await expect(card(page)).toContainText('gone only once you accept the build');
   expect(errors).toEqual([]);
 });

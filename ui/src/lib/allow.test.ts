@@ -78,11 +78,30 @@ describe('what a call of set_target asks for (F-209, F-800)', () => {
     const line = 'Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate';
     // A part that follows the project shares its values.
     expect(say('set_target', { ...part, refresh: true }, [moves(null, made(PLA), made(PLA))]).text).toContain(
-      `the newest values from your library for what the project is made for: ${line}.`,
+      `the newest values from your library for all that is made for the same as the project: ${line}.`,
     );
     expect(say('set_target', { ...part, refresh: true }, [moves('motor_plate', made(PLA, true), made(PLA, true))]).text).toContain(`the same as “Motor plate”: ${line}.`);
     const both = say('set_target', { ...part, material: 'asa', refresh: true }, [moves('motor_plate', made(PLA), made(ASA, true))]).text;
     expect(both).toBe(`The assistant wants to make “Motor plate” for ASA in place of PLA. It also takes the newest values from your library. ${WHY}`);
+  });
+
+  it('says that the new values reach the project and every part made for the same', () => {
+    const newest = 'It also takes the newest values from your library, also for all else in the project that is made for the same.';
+    const shared = [moves(null, made(PLA), made(PLA)), moves('motor_plate', made(PLA), made(PLA, true))];
+    expect(say('set_target', { ...part, material: 'pla', refresh: true }, shared).text).toBe(
+      `The assistant wants to give “Motor plate” a target of its own. It stays the same as the project’s now, but no longer follows the project. ${newest} ${WHY}`,
+    );
+    const another = [moves('lid', made(ASA, true), made(ASA, true)), moves('motor_plate', made(PLA), made(ASA, true))];
+    expect(say('set_target', { ...part, material: 'asa', refresh: true }, another).text).toBe(`The assistant wants to make “Motor plate” for ASA in place of PLA. ${newest} ${WHY}`);
+  });
+
+  it('tells two choices with one name apart by their ids', () => {
+    const copy = (id: string, name = 'PLA (copy)'): TargetView => ({ ...PLA, material: { id, name } });
+    const project = (from: TargetView, to: TargetView) => say('set_target', { material: to.material.id }, [moves(null, made(from), made(to))]).text;
+    expect(project(copy('user-pla'), copy('user-pla-2'))).toContain('for “user-pla-2” in place of “user-pla”, with every part');
+    expect(project(PLA, copy('user-pla', 'PLA'))).toContain('for “user-pla” in place of “pla”, with every part');
+    const printer = (id: string): TargetView => ({ ...PLA, printer: { id, name: 'My printer' } });
+    expect(project(printer('mine'), printer('mine-2'))).toContain('for “mine-2” in place of “mine”, with every part');
   });
 
   it('leaves the call open when the tool would refuse it or it changes nothing', () => {
@@ -114,6 +133,12 @@ describe('what a call of apply_calibration asks for (F-501, F-904)', () => {
     expect(say('apply_calibration', {}, change.slice(0, 1)).text).toContain('möchte die Passungen für Bambu Lab P1S · PLA auf Ihre Kalibrierung umstellen.');
   });
 
+  it('names two materials with one name by their ids', () => {
+    const copy = (id: string) => calibrated({ ...PLA, material: { id, name: 'PLA (copy)' } });
+    const change = [moves(null, made(PLA), copy('user-pla')), moves('a', made(PLA, true), copy('user-pla-2'))];
+    expect(say('apply_calibration', {}, change).text).toContain('for Bambu Lab P1S · “user-pla”, Bambu Lab P1S · “user-pla-2” to your calibration.');
+  });
+
   it('says it of the project where the tool would refuse the call, and leaves the call open', () => {
     const { text, whole } = say('apply_calibration', { targets: ['none'] });
     expect(text).toContain('move the project’s fits to your calibration');
@@ -124,7 +149,7 @@ describe('what a call of apply_calibration asks for (F-501, F-904)', () => {
 describe('what the other calls ask for', () => {
   it('names the part that goes, and when it is gone', () => {
     expect(say('delete_part', { part: 'motor_plate', intent: 'Not needed' })).toEqual({
-      text: 'The assistant wants to delete the part “Motor plate”, with its places in the assembly and on the build plates, so it waits for your OK. The part is gone only once you accept the build.',
+      text: 'The assistant wants to delete the part “Motor plate”, with its places and moving joints in the assembly and its places on the build plates, so it waits for your OK. The part is gone only once you accept the build.',
       whole: true,
     });
     setLocale('de');

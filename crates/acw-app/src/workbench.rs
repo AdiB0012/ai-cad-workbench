@@ -10163,6 +10163,8 @@ mod tests {
             None,
             [Some(("PLA".into(), false)), Some(("PLA".into(), true))],
         )];
+        let plate = [Some(("PETG".into(), false)), Some(("PLA".into(), true))];
+        let shared = [project.clone(), vec![(Some("plate".into()), plate)]].concat();
         for (tool, input, moved) in [
             (
                 "set_target",
@@ -10179,6 +10181,12 @@ mod tests {
                 serde_json::json!({ "material": "none" }),
                 vec![],
             ),
+            // The project shares the target, so it takes the new values too.
+            (
+                "set_target",
+                serde_json::json!({ "part": "plate", "material": "pla", "refresh": true }),
+                shared,
+            ),
             ("apply_calibration", serde_json::json!({}), project),
             (
                 "delete_part",
@@ -10190,8 +10198,10 @@ mod tests {
             assert!(wb.chat_finish(turn.id, String::new(), call, AT).is_none());
             assert_eq!(said(&wb), moved, "{tool} {input}");
             assert_eq!(said(&wb), moved, "asking again changes nothing");
+            // The user says no to the new values, so the last call still has them to move.
+            let allow = input.get("refresh").is_none();
             turn = wb
-                .chat_confirm(true, AT)
+                .chat_confirm(allow, AT)
                 .unwrap()
                 .expect("the turn goes on");
         }
