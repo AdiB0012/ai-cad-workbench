@@ -226,6 +226,18 @@ fn what_does_not_build_without_a_stage_left_out_is_not_kept() {
 }
 
 #[test]
+fn a_size_that_follows_one_left_out_is_not_kept() {
+    // No part uses it yet, so no rebuild would tell.
+    let mut run = Run::begin();
+    run.stage(&[parameter("wall", "3 mm")]);
+    run.stage(&[parameter("floor", "2 mm")]);
+    run.stage(&[parameter("rib", "wall / 2")]);
+    let refused = run.keep(&[1, 2]).unwrap_err();
+    assert!(refused.message.contains("wall"), "{}", refused.message);
+    assert_eq!(run.keep(&[0, 2]).unwrap(), [Some(8), Some(9)]);
+}
+
+#[test]
 fn only_the_user_keeps_a_stage() {
     let mut run = cart();
     let stage = Stage {

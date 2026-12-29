@@ -1621,9 +1621,10 @@ impl CommandPath {
     }
 
     /// Accept some stages of a run and drop the rest of the workspace: each
-    /// stage is an undo step of its own, in their order (F-215). What stays
-    /// has to build without what goes. When it does not, nothing is accepted
-    /// and the workspace stays as it was, for the user to choose again.
+    /// stage is an undo step of its own, in their order (F-215). A stage that
+    /// stays can rest on none that goes, and what stays has to build. When it
+    /// does not, nothing is accepted and the workspace stays as it was, for
+    /// the user to choose again.
     pub fn accept_stages(
         &mut self,
         ctx: &Context,
@@ -1637,13 +1638,37 @@ impl CommandPath {
                 "only the user accepts a preview; the turn waits for them",
             ));
         }
-        let ranges: Vec<Range<usize>> = stages.iter().map(|stage| stage.calls.clone()).collect();
-        let staged = self.stages(&ranges)?;
-        let steps: Vec<(String, ChangeSet)> = stages
-            .iter()
-            .zip(staged)
-            .map(|(stage, staged)| (stage.label.clone(), staged.change))
-            .collect();
+        // The chosen stages, and what lies between them.
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut kept: Vec<Option<&Stage>> = Vec::new();
+        let mut from = 0;
+        for stage in stages {
+            if from < stage.calls.start {
+                ranges.push(from..stage.calls.start);
+                kept.push(None);
+            }
+            ranges.push(stage.calls.clone());
+            kept.push(Some(stage));
+            from = stage.calls.end;
+        }
+        let mut steps: Vec<(String, ChangeSet)> = Vec::new();
+        for (stage, staged) in kept.iter().zip(self.stages(&ranges)?) {
+            let Some(stage) = stage else { continue };
+            // A size that follows one left out breaks no part by itself, so
+            // no rebuild below would see it.
+            let without = staged.rests_on.iter().find(|(at, _)| kept[*at].is_none());
+            if let Some(thing) = without.and_then(|(_, things)| things.first()) {
+                return Err(ToolError::invalid(
+                    "stages",
+                    format!(
+                        "{:?} rests on {:?} of a stage that is left out: accept that stage too, or \
+                     leave both out",
+                        stage.label, thing.name
+                    ),
+                ));
+            }
+            steps.push((stage.label.clone(), staged.change));
+        }
         let before = self.transactions.state();
         let mut after = before.clone();
         for (_, change) in &steps {
