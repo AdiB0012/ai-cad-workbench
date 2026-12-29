@@ -193,7 +193,8 @@ pub struct Run {
     pub cost_usd: Option<f64>,
     pub state: RunState,
     pub pause: Option<Pause>,
-    /// How the checks of the whole plan stood once nothing was left to do.
+    /// How the checks of the whole plan stood once nothing was left to do, no
+    /// answer to wait for either.
     pub verdict: Option<Verdict>,
 }
 
@@ -792,8 +793,10 @@ impl Conversation {
         run.state = RunState::Waiting;
         run.pause = pause;
         let (plan, built) = (run.plan, run.built().next().is_some());
+        // A plan with a piece still to come would fail for that alone.
+        let to_come = run.stages.iter().any(|s| s.state == StageState::Asked);
         self.waiting = Some(Waiting::Run);
-        if pause.is_some() || !built || host.stopped().is_some() {
+        if pause.is_some() || to_come || !built || host.stopped().is_some() {
             return;
         }
         let card = self.plans.iter().find(|p| p.reply == plan);

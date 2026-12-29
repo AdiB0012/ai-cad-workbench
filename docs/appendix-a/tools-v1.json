@@ -3355,6 +3355,7 @@
       "summary": "The plan card. The core measures its assertions (F-204), and refuses components that do not fit (F-407).",
       "requirements": [
         "F-204",
+        "F-215",
         "F-404",
         "F-407"
       ],

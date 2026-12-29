@@ -375,6 +375,7 @@ fn a_question_waits_and_the_rest_goes_on() {
         waits.stages[1].questions[0].question,
         "How long is the frame?"
     );
+    assert_eq!(waits.verdict, None, "a plan with a stage still to come");
 
     assert_eq!(
         run.chat.answer_stage(2, &[None], &mut run.host),
@@ -390,6 +391,7 @@ fn a_question_waits_and_the_rest_goes_on() {
     assert!(text.contains("How long is the frame?\n   300 mm"), "{text}");
     run.builds("frame").builds("bed");
     assert_eq!(run.states(), [Built; 4]);
+    assert!(run.chat.run_waiting().unwrap().verdict.is_some());
 
     // While another stage works, the answer only takes its place in the row.
     let mut run = Script::trailer();
