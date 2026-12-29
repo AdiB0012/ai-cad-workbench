@@ -351,8 +351,10 @@ pub struct ParameterView {
     pub used_by: Users,
     /// How long it is on the real thing, for a length of a project that is
     /// not as large (F-103).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub full_size: Option<String>,
     /// Whether it follows the project's scale, or could.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub to_scale: Option<ToScale>,
 }
 

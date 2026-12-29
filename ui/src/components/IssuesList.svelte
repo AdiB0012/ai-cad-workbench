@@ -430,7 +430,8 @@
   const assembly = $derived(
     view.mode === 'assemble'
       ? core.parts.length > 0 || core.layout !== null
-      : core.collisions.findings.length + core.collisions.no_room.length + core.assemblyOrder.findings.length > 0 || (core.layout?.rules.some((rule) => rule.miss !== null) ?? false),
+      : core.collisions.findings.length + core.collisions.no_room.length + core.assemblyOrder.findings.length > 0 ||
+          core.vehicle.measures.some((one) => one.state === 'known' && one.off_mm !== null) || (core.layout?.rules.some((rule) => rule.miss !== null) ?? false),
   );
 </script>
 

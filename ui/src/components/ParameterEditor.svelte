@@ -6,6 +6,8 @@
   // through the core, only the newest one at a time, and releasing commits
   // it once as one undo step (architecture, "Live edits"). The UI keeps no
   // copy of the value: the change comes back as a patch.
+  // A length can follow the project's scale (F-103). Its field and its
+  // slider then hold the size of the real thing, with both sizes in view.
   // Below it stands what uses the parameter: what the slider moves. A new
   // name follows everywhere, and only a parameter nothing uses can be
   // deleted (F-102). "Why?" tells its reason, what it follows and who set it
@@ -15,6 +17,7 @@
   import type { EditResult, ParameterView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { Coalescer } from '../lib/edit/coalesce';
+  import { canFollow, realSize, scaled, untied } from '../lib/edit/full-size';
   import { nameProblem, typedValue, usersOf } from '../lib/edit/parameters';
   import { expressionAt, literal, sliderRange } from '../lib/edit/slider';
   import { t } from '../lib/i18n/index.svelte';
@@ -51,7 +54,14 @@
   /** Whether the answer to "Why?" shows. */
   let asking = $state(false);
 
-  const number = $derived(parameter.error === null ? literal(parameter.expression) : null);
+  /** The size of the real thing that the field holds, or `null` where it holds the expression itself. */
+  const real = $derived(realSize(parameter));
+  /** What the core gets for the text of the field or the slider. */
+  const written = (text: string): string => (real === null ? text : scaled(text));
+  /** Whether the user can let it follow the scale, or keep it from that. */
+  const ties = $derived(canFollow(parameter, core.imports.one_to));
+
+  const number = $derived(parameter.error === null ? literal(real ?? parameter.expression) : null);
   const range = $derived(number ? sliderRange(number.value, number.unit) : null);
   /** The slider's position while a drag is under way. */
   let dragging = $state<number | null>(null);
@@ -62,13 +72,14 @@
   /** The core's answer to the last edit, if it was made on this parameter. */
   const committed = $derived.by(() => {
     const answer = core.answer;
-    const input = answer?.input as { name?: unknown } | undefined;
+    const input = answer?.input as { name?: unknown; follow?: unknown[] } | undefined;
     const own = ['set_parameter', 'rename_parameter', 'delete_parameter'];
-    return answer && own.includes(answer.tool) && input?.name === parameter.name ? answer.result : null;
+    const tied = answer?.tool === 'set_scale' && input?.follow?.length === 1 && input.follow[0] === parameter.name;
+    return answer && (tied || (own.includes(answer.tool) && input?.name === parameter.name)) ? answer.result : null;
   });
 
   const live = new Coalescer<string>(async (expression) => {
-    const result = await core.preview('set_parameter', { name: parameter.name, value: expression });
+    const result = await core.preview('set_parameter', { name: parameter.name, value: written(expression) });
     // A preview that failed leaves no older answer behind for its value.
     if (dragging !== null) {
       shown = result ? { expression, result } : null;
@@ -86,9 +97,10 @@
     live.push(positionText(value));
   }
 
-  async function commit(expression: string): Promise<EditResult | null> {
+  async function commit(text: string): Promise<EditResult | null> {
     const mine = moves;
     live.drop();
+    const expression = written(text);
     const label = t('edit.setParameter', { name: parameter.name, value: expression });
     const result = await core.edit('set_parameter', { name: parameter.name, value: expression }, label);
     // A newer move, such as a held arrow key, keeps its own drag going.
@@ -97,6 +109,18 @@
       shown = null;
     }
     return result;
+  }
+
+  /** Lets the parameter follow the scale at the size it has, or keeps it there from now on. */
+  async function tie(event: Event & { currentTarget: HTMLInputElement }): Promise<void> {
+    const [box, { name }, { one_to }] = [event.currentTarget, parameter, core.imports];
+    if (real === null) await core.edit('set_scale', { one_to, follow: [name] }, t('edit.follow', { name }));
+    else {
+      const value = untied(real, one_to);
+      await core.edit('set_parameter', { name, value }, t('edit.setParameter', { name, value }));
+    }
+    // The patch says what holds, also when the core refused.
+    box.checked = real !== null;
   }
 
   function onrelease(event: Event): void {
@@ -213,13 +237,19 @@
   {#if problem && renaming !== null}<p class="problem" role="status">{t(problem, { name: renaming })}</p>{/if}
   <div class="field">
     <ExpressionField
-      value={parameter.expression}
-      label={t('parameter.expression', { name: parameter.name })}
+      value={real ?? parameter.expression}
+      label={t(real === null ? 'parameter.expression' : 'parameter.realSize', { name: parameter.name })}
       read={(text) => typedValue(text, parameter.value)}
       {commit}
     />
     <ActionButton id={`parameter.why.${parameter.name}`}><Icon name="why" size={14} /></ActionButton>
   </div>
+  {#if ties || (parameter.to_scale === 'follows' && parameter.full_size)}
+    <div class="scale">
+      {#if ties}<label><input type="checkbox" checked={real !== null} onchange={tie} />{t('scale.follows')}</label>{/if}
+      {#if parameter.to_scale === 'follows' && parameter.full_size}<span class="num">{t('scale.real', { size: parameter.full_size })}</span>{/if}
+    </div>
+  {/if}
   {#if number && range}
     <input
       class="slider"
@@ -295,6 +325,22 @@
     flex: none;
     width: 22px;
     height: 22px;
+  }
+  .scale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .scale label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .scale input {
+    margin: 0;
   }
   .tools :global(.ib) {
     width: 20px;

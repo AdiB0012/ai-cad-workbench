@@ -61,11 +61,9 @@ export function scaleIn(text: string): number | null {
   return value !== null && value >= 0.01 && value <= 1000 ? value : null;
 }
 
-/** What there is to say about a typed scale: what it can be, or that it moves more than this file, or nothing. */
-export function scaleHint(text: string, shared: boolean, imports: ImportsView): string {
-  const one_to = scaleIn(text);
-  if (one_to === null) return text.trim() === '' ? '' : t('reference.scaleWrong');
-  return shared && one_to !== imports.one_to ? t('import.scaleShared') : '';
+/** What there is to say about a typed scale: what it can be, or nothing. */
+export function scaleHint(text: string): string {
+  return scaleIn(text) === null && text.trim() !== '' ? t('reference.scaleWrong') : '';
 }
 
 /** A number as a field shows it, without what a double adds at its end. */

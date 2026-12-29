@@ -152,14 +152,13 @@ test('an STL file asks for its unit, and one of the real thing comes in at the p
   await expect(panel(page).getByRole('button', { name: 'Mark as printed…' })).toHaveCount(0);
 
   // The project keeps its scale, and what is as large as the real thing follows it.
-  const scale = panel(page).getByRole('textbox', { name: 'Scale of the project' });
-  await expect(scale).toHaveValue('7');
-  await scale.fill('none');
-  await scale.press('Enter');
-  await expect(panel(page)).toContainText('A project is 1 : 0.01 to 1 : 1000.');
-  await scale.fill('10');
-  await scale.press('Enter');
-  await expect(panel(page)).not.toContainText('A project is 1 : 0.01');
+  await expect(panel(page)).toContainText('1 : 7');
+  await panel(page).locator('.scale').getByRole('button', { name: 'Change…' }).click();
+  const scale = panel(page).getByRole('group', { name: 'Scale of the project', exact: true });
+  await scale.getByLabel('Scale', { exact: true }).fill('10');
+  await expect(scale).toContainText('Imported files and blueprints at full size follow it too.');
+  await scale.getByRole('button', { name: 'Apply' }).click();
+  await expect(scale).toHaveCount(0);
   const sizes = () => page.evaluate(() => window.__acwScene!.boxes().map(({ min, max }) => max.map((v, i) => Math.round(v - min[i]!)).join(' × ')));
   await expect.poll(sizes).toContain('66 × 30 × 66');
   expect(errors).toEqual([]);

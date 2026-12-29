@@ -187,12 +187,12 @@ import {
   mockKeep,
   mockLay,
   mockReads,
-  mockScale,
   NOTHING_BROUGHT,
   withoutUnused,
   type Brought,
   type BroughtChange,
 } from './mock-imports';
+import { mockScale, mockVehicle, type MockMeasured } from './mock-scale';
 import { decisionOf } from '../decisions';
 import { DECIDED, mockDecided, mockKept, mockOffer, MockOwn, type MockDecision } from './mock-decisions';
 import { samePlan, whole, type Plan } from '../project-plan';
@@ -585,13 +585,24 @@ function setClearance({ clearance_mm }: Record<string, unknown>, model: Model): 
   };
 }
 
-/** `keep_reference`, `set_blueprint` and `set_scale` (F-700, F-709, F-103). A new scale rebuilds what is as large as the real thing. */
+/** `keep_reference` and `set_blueprint` (F-700, F-709). */
 function bring(tool: string, change: BroughtChange, model: Model): Proposed {
   if ('why' in change) return refusal(tool, 'INVALID_INPUT', change.why, { field: change.field });
-  const affected = tool === 'set_scale' ? model.parts.filter((p) => p.features.some((f) => f.inputs.full_size === true)).map((p) => p.id) : [];
   // What brings a file in stands before what uses it.
   const brought = tool === 'set_blueprint' ? withoutUnused(change.brought, model.parts) : change.brought;
-  return { model: { ...model, brought }, result: { ok: true, measure: change.measure, warnings: [], affected, rebuilt: [], moves: [], error: null } };
+  return { model: { ...model, brought }, result: { ok: true, measure: change.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null } };
+}
+
+/** `set_scale` (F-103). It rebuilds what is as large as the real thing, and what uses a size that follows. */
+function setScale(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'set_scale';
+  const change = mockScale(args, model.brought ?? NOTHING_BROUGHT, model);
+  if ('why' in change) return refusal(tool, 'INVALID_INPUT', change.why, { field: change.field });
+  const { brought, parameters, moved, measure } = change;
+  const next = { ...model, brought, parameters };
+  const uses = (f: FeatureView) => f.inputs.full_size === true || namesIn(f.inputs).some((name) => moved.includes(name));
+  const affected = model.parts.filter((p) => p.features.some(uses)).map((p) => p.id);
+  return rebuilds(tool, next) ?? { model: next, result: { ok: true, measure, warnings: [], affected, rebuilt: [], moves: [], error: null } };
 }
 
 /** `set_prices` (F-409). */
@@ -664,7 +675,7 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
     case 'set_blueprint':
       return bring(tool, mockLay(args, model.brought ?? NOTHING_BROUGHT), model);
     case 'set_scale':
-      return bring(tool, mockScale(args, model.brought ?? NOTHING_BROUGHT), model);
+      return setScale(args, model);
     case 'set_prices':
       return setPrices(args, model, context);
     case 'set_export_resolution':
@@ -790,7 +801,7 @@ function gearMesh(args: Record<string, unknown>, model: Model): Proposed {
   const others = model.parameters.filter((p) => !(p.name in made.writes));
   const written = Object.entries(made.writes).map(([name, expression]) => ({ name, expression, value: null, error: null, used_by: NO_USERS }));
   return {
-    model: { ...model, parameters: evaluated([...others, ...written]) },
+    model: { ...model, parameters: evaluated([...others, ...written], model.brought?.one_to) },
     result: { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null },
   };
 }
@@ -1368,7 +1379,7 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
   const written = known
     ? before.map((p) => (p.name === name ? { ...p, expression } : p))
     : [...before, { name, expression, value: null, error: null, used_by: NO_USERS }];
-  const parameters = evaluated(written);
+  const parameters = evaluated(written, model.brought?.one_to);
   const own = parameters.find((p) => p.name === name);
   if (own?.error) {
     return refusal(tool, 'INVALID_INPUT', own.error, { field: 'value' });
@@ -1518,6 +1529,8 @@ export interface MockCore extends Core {
   unreachable(findings: Unreachable[]): void;
   /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
   roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
+  /** What the core measures of the open project's vehicle; a measure left out is as its limit says (F-411). */
+  measured(said: MockMeasured): void;
   /** What an edit of a plan card comes to (F-407). */
   planTried(tried: PlanTried): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
@@ -2799,13 +2812,14 @@ function emptySlices(): Slices {
     layout: null,
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
+    vehicle: { measures: [], left_out: [] },
     plates: [],
     build_plates: { plates: [], parts: [], to_arrange: [] },
     analysis: noAnalysis(),
     shopping: noShopping(),
     plan: NO_PLAN,
     decisions: [],
-    imports: { one_to: 1, files: [], blueprints: [] },
+    imports: { one_to: 1, followed: false, files: [], blueprints: [] },
     history: { undo: [], redo: [], stamp: 0, reading: false },
     versions: { variants: [], versions: [], comparing: null },
     recovery: null,
@@ -3094,6 +3108,8 @@ export function createMockCore(
   /** How many pairs of placed parts still wait to be compared (F-112). */
   let comparing = 0;
   let unreachable: Unreachable[] = [];
+  /** What a test says the vehicle measures (F-411). */
+  let measured: MockMeasured = {};
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
   let planTried: PlanTried = { collisions: [], no_room: [], not_compared: [] };
@@ -3785,6 +3801,7 @@ export function createMockCore(
       waits: looking,
       ...(looking ? {} : { part_count: atPlace.length, screw_count: atPlace.filter(({ part }) => boxes.get(part)?.bought?.some(({ item }) => item.startsWith('screws['))).length, findings: unreachable }),
     };
+    state.vehicle = mockVehicle(state.parameters, state.places, measured);
     // F-107, F-401: what each feature is in one line, and the bought parts.
     state.parts = state.parts.map((part) => ({
       ...part,
@@ -3850,7 +3867,7 @@ export function createMockCore(
     // F-901: where each entry of the plan stands, and what a waiting proposal would make of it.
     state.plan = mockPlanView(plan, state.parts);
     state.decisions = own.view(decided);
-    state.imports = mockImports(brought, state.parts, lacking);
+    state.imports = mockImports(brought, state, lacking);
     state.chat = {
       ...state.chat,
       proposals: state.chat.proposals.map((p) => ({ ...p, plan: p.state === 'proposed' ? mockMerged(plan, proposed.get(p.reply)) : null })),
@@ -4016,7 +4033,7 @@ export function createMockCore(
         resolution: mockResolution(project.resolution ?? 'fine', project.made_for),
       },
       parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT, sizesOf),
-      parameters: structuredClone(project.parameters),
+      parameters: evaluated(structuredClone(project.parameters), project.brought?.one_to),
       bought: [],
       skeleton: [],
       interfaces: [],
@@ -4025,13 +4042,14 @@ export function createMockCore(
       layout: null,
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,
+      vehicle: { measures: [], left_out: [] },
       plates: [],
       build_plates: { plates: [], parts: [], to_arrange: [] },
       analysis: noAnalysis(),
       shopping: noShopping(),
       plan: NO_PLAN,
       decisions: [],
-      imports: { one_to: 1, files: [], blueprints: [] },
+      imports: { one_to: 1, followed: false, files: [], blueprints: [] },
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       versions: { variants: [], versions: [], comparing: null },
       recovery: null,
@@ -4271,7 +4289,7 @@ export function createMockCore(
       const started = mockStarted(ownLayouts.startsFrom(from.input.layout));
       if (!started) return fail('layout', `there is no layout "${from.input.layout}"`);
       // F-413: all of it is one step, which undo takes back to the empty project.
-      const parameters = started.parameters.map((p) => ({ ...p, error: null, used_by: NO_USERS }));
+      const parameters = evaluated(started.parameters.map((p) => ({ ...p, error: null, used_by: NO_USERS })));
       commit({ ...modelNow(), ...started, parameters, plan: whole(started.plan) }, from.label);
       return { revision };
     },
@@ -5760,6 +5778,10 @@ export function createMockCore(
     },
     roomless(found) {
       roomless = found;
+      publish();
+    },
+    measured(said) {
+      measured = said;
       publish();
     },
     saveCouponAs(answer) {

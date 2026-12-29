@@ -25,6 +25,7 @@
     taken = null,
     label,
     remove = null,
+    answered,
     children,
   }: {
     title: string;
@@ -39,6 +40,8 @@
     label: string;
     /** The call that takes out what the form is about, and its name in the history. */
     remove?: { input: object; label: string; text: 'layout.remove' | 'layout.takeOut' } | null;
+    /** What the form says of the answer the change would get, above its own line. */
+    answered?: Snippet<[EditResult]>;
     children: Snippet;
   } = $props();
 
@@ -134,6 +137,7 @@
   <h4>{title}</h4>
   {@render children()}
   {#if taken && !sending}<p class="hint" role="alert">{t('layout.taken', { name: taken })}</p>{/if}
+  {#if shown?.ok && answered}{@render answered(shown)}{/if}
   {#if shown}<EditResultLine result={shown} layout />{/if}
   {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
   <div class="choices">

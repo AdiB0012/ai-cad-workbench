@@ -61,7 +61,7 @@
     const { result } = draft.shown ?? {};
     return made?.sized && result?.ok && Array.isArray(result.measure.size_mm) ? sizeText(result.measure.size_mm.map(Number)) : null;
   });
-  const shared = $derived(core.imports.blueprints.some((b) => b.blueprint.full_size && b.id !== laid?.id) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
+  const shared = $derived(core.imports.followed || core.imports.blueprints.some((b) => b.blueprint.full_size && b.id !== laid?.id) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
 
   function set(change: Partial<BlueprintValues>): void {
     values = { ...values, ...change };
@@ -182,9 +182,9 @@
         </select>
       </ToolField>
       {#if values.full_size}
-        <ToolField name={t('import.scale')} control="blueprint-scale" hint={scaleHint(values.one_to, shared, core.imports)}>
+        <ToolField name={t('import.scale')} control="blueprint-scale" hint={shared ? t('import.scaleShared') : scaleHint(values.one_to)}>
           <span class="lead">1 :</span>
-          {@render number('blueprint-scale', values.one_to, (text) => set({ one_to: text }))}
+          {#if shared}<span class="num">{values.one_to}</span>{:else}{@render number('blueprint-scale', values.one_to, (text) => set({ one_to: text }))}{/if}
         </ToolField>
       {/if}
       <p class="now" role="status">{#if todo}{t(todo)}{:else if size}{t('blueprint.sizeNow', { size })}{/if}</p>

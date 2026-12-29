@@ -54,7 +54,7 @@
     return Array.isArray(box) ? sizeText(box.map(Number)) : null;
   });
   /** Whether another scale moves more than this file: it is the project's. */
-  const shared = $derived(core.imports.blueprints.some((b) => b.blueprint.full_size) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
+  const shared = $derived(core.imports.followed || core.imports.blueprints.some((b) => b.blueprint.full_size) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
 
   // A face picked in the view is where the file goes, and its part the one it goes into.
   let seen = untrack(() => JSON.stringify(core.selectedRefs));
@@ -158,9 +158,9 @@
       </select>
     </ToolField>
     {#if values.full_size}
-      <ToolField name={t('import.scale')} control="import-scale" hint={scaleHint(values.one_to, shared, core.imports)}>
+      <ToolField name={t('import.scale')} control="import-scale" hint={shared ? t('import.scaleShared') : scaleHint(values.one_to)}>
         <span class="lead">1 :</span>
-        {@render text('import-scale', values.one_to, (text) => set({ one_to: text }))}
+        {#if shared}<span class="num">{values.one_to}</span>{:else}{@render text('import-scale', values.one_to, (text) => set({ one_to: text }))}{/if}
       </ToolField>
     {/if}
     <ToolField

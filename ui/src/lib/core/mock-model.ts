@@ -100,9 +100,14 @@ function evaluate(expression: string, lookup: (name: string) => Quantity): Quant
   return value;
 }
 
-/** Each parameter's value, or why it has none. */
-function quantities(parameters: ParameterView[]): Map<string, Quantity | Error> {
-  const values = new Map<string, Quantity | Error>();
+/** A parameter as the mocked core keeps it: with the project's scale, so that whoever works an expression out has it (F-103). */
+type Kept = ParameterView & { one_to?: number };
+
+const scaleOf = (parameters: Kept[]): number => parameters.find((p) => p.one_to !== undefined)?.one_to ?? 1;
+
+/** Each parameter's value, or why it has none. `scale` is one that every project has. */
+function quantities(parameters: ParameterView[], oneTo = scaleOf(parameters)): Map<string, Quantity | Error> {
+  const values = new Map<string, Quantity | Error>([['scale', { n: oneTo, unit: '' }]]);
   const byName = new Map(parameters.map((p) => [p.name, p]));
   function lookup(name: string, seen: string[]): Quantity {
     const known = values.get(name);
@@ -139,15 +144,48 @@ function quantities(parameters: ParameterView[]): Map<string, Quantity | Error> 
   return values;
 }
 
-/** The parameters, each evaluated again from the expressions. */
-export function evaluated(parameters: ParameterView[]): ParameterView[] {
-  const values = quantities(parameters);
-  return parameters.map((p) => {
+const written = ({ n, unit }: Quantity): string => `${n.toFixed(2)}${unit ? ` ${unit}` : ''}`;
+
+/** The names in `expression`, functions and units left out. */
+const uses = (expression: string): string[] => (expression.match(/[A-Za-z_]\w*/g) ?? []).filter((name) => !(name in FUNCTIONS) && name !== 'mm' && name !== 'deg');
+
+/** The parameters that follow the project's scale, through others too (F-103). */
+export function followers(parameters: ParameterView[]): Set<string> {
+  const found = new Set(['scale']);
+  for (let before = 0; before !== found.size; ) {
+    before = found.size;
+    for (const p of parameters) if (uses(p.expression).some((name) => found.has(name))) found.add(p.name);
+  }
+  found.delete('scale');
+  return found;
+}
+
+/** The vehicle's own measures, which the core proposes to tie to the scale. */
+const OWN_MEASURES = ['wheelbase', 'track', 'track_width', 'front_track', 'rear_track', 'track_front', 'track_rear', 'car_width', 'ride_height'];
+
+/** What a hole or a wall hangs on by its name. The core looks at what uses the parameter. */
+const KEEPS_ITS_SIZE = /wall|hole|bolt|screw|shaft|bore/;
+
+/** The parameters, each evaluated again from the expressions, in a project at 1 to `oneTo`. */
+export function evaluated(parameters: ParameterView[], oneTo = scaleOf(parameters)): ParameterView[] {
+  const [values, following] = [quantities(parameters, oneTo), followers(parameters)];
+  return parameters.map((kept: Kept) => {
+    const { full_size: _size, to_scale: _follows, one_to: _was, ...rest } = kept;
+    const p: Kept = oneTo === 1 ? rest : { ...rest, one_to: oneTo };
     const q = values.get(p.name);
     if (!q || q instanceof Error) {
       return { ...p, value: null, error: q?.message ?? 'does not evaluate' };
     }
-    return { ...p, value: `${q.n.toFixed(2)}${q.unit ? ` ${q.unit}` : ''}`, error: null };
+    const long = q.unit === 'mm';
+    const free = long && uses(p.expression).length === 0 && !KEEPS_ITS_SIZE.test(p.name);
+    const to_scale = following.has(p.name) ? 'follows' : !free ? undefined : OWN_MEASURES.includes(p.name) ? 'proposed' : 'can';
+    return {
+      ...p,
+      value: written(q),
+      error: null,
+      ...(long && oneTo !== 1 && { full_size: written({ ...q, n: q.n * oneTo }) }),
+      ...(to_scale && { to_scale }),
+    } as ParameterView;
   });
 }
 

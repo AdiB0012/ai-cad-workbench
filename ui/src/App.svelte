@@ -249,6 +249,7 @@
     const form = view.layoutForm;
     const there =
       form === null ||
+      form.kind === 'scale' ||
       (form.kind === 'parameter'
         ? coreState.parameters.some((p) => p.name === form.name)
         : form.kind === 'element'

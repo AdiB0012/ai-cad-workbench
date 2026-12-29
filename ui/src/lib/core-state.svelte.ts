@@ -73,6 +73,7 @@ import type {
   OnPlate,
   PanelView,
   PlaceView,
+  VehicleView,
   PlanInput,
   PlanTried,
   PreviewView,
@@ -162,6 +163,8 @@ export class CoreState {
   collisions = $state.raw<CollisionsView>(NO_COLLISIONS);
   /** Whether the placed parts can be put together (F-112): the core's assembly_order slice. */
   assemblyOrder = $state.raw<AssemblyOrderView>(NO_ORDER);
+  /** The vehicle's measures beside their limits (F-411): the core's vehicle slice. */
+  vehicle = $state.raw<VehicleView>({ measures: [], left_out: [] });
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state.raw<OnPlate[]>([]);
   /** Several parts on one plate (F-511): the core's build_plates slice. */
@@ -175,7 +178,7 @@ export class CoreState {
   /** What the user decided for the whole project (F-212): the core's decisions slice. */
   decisions = $state.raw<DecisionView[]>([]);
   /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103): the core's imports slice. */
-  imports = $state.raw<ImportsView>({ one_to: 1, files: [], blueprints: [] });
+  imports = $state.raw<ImportsView>({ one_to: 1, followed: false, files: [], blueprints: [] });
   /** The layout the project started from, with its slots and rules (F-413): the core's layout slice. */
   layout = $state.raw<LayoutView | null>(null);
   history = $state.raw<History>({ undo: [], redo: [], stamp: 0, reading: false });
@@ -499,6 +502,7 @@ export class CoreState {
     if (set.layout !== undefined) this.layout = set.layout;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
+    if (set.vehicle !== undefined) this.vehicle = set.vehicle;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.build_plates !== undefined) this.buildPlates = set.build_plates;
     if (set.analysis !== undefined) this.analysis = set.analysis;

@@ -312,6 +312,8 @@ export function inspected(core: CoreState, view: View): Inspected | null {
       const one = core.joints.find((j) => j.joint === form.name);
       return one ? moving(core, one) : null;
     }
+    // The scale is about no one thing.
+    if (form.kind === 'scale') return null;
     if (form.kind === 'parameter') {
       const one = core.parameters.find((p) => p.name === form.name);
       return one ? parameter(one) : null;
