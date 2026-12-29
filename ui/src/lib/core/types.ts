@@ -469,7 +469,14 @@ export interface ParameterView {
   error: string | null;
   /** What its slider moves, and what stands in the way of deleting it. */
   used_by: Users;
+  /** How long it is on the real thing, for a length of a project that is not as large (F-103). */
+  full_size?: string;
+  /** Whether it follows the project's scale. One that does not say so never does by itself. */
+  to_scale?: ToScale;
 }
+
+/** A parameter `follows` the project's scale, or `can`. The vehicle's own measures are `proposed` to (F-103). */
+export type ToScale = 'follows' | 'can' | 'proposed';
 
 export interface History {
   /** What undo would take back, newest first. */
@@ -782,6 +789,8 @@ export interface Slices {
   collisions: CollisionsView;
   /** Whether the placed parts can be put together, and in which order (F-112, F-708). */
   assembly_order: AssemblyOrderView;
+  /** The vehicle's wheelbase, tracks and ground clearance beside their limits (F-411). */
+  vehicle: VehicleView;
   /** What the parts run into while the joints move (F-113). */
   on_the_way: OnTheWayView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
@@ -948,6 +957,8 @@ export interface DecisionInput {
 export interface ImportsView {
   /** How large the project is beside the real thing: 7 for 1:7 (F-103). */
   one_to: number;
+  /** A size of the model follows it, so another one moves more than what was brought in. */
+  followed: boolean;
   files: ReferenceFile[];
   blueprints: BlueprintView[];
 }
@@ -2301,6 +2312,25 @@ export interface AssemblyOrderView {
   waits: boolean;
   open_count: number;
 }
+
+/** What the core measures of a vehicle's placed parts (F-411). */
+export type VehicleMeasure = 'wheelbase' | 'front_track' | 'rear_track' | 'ground_clearance';
+
+/** The vehicle's measures that a parameter gives a limit. */
+export interface VehicleView {
+  measures: VehicleSize[];
+  /** The places that count in none, since their part does not rebuild or stands nowhere. */
+  left_out: string[];
+}
+
+/** One of them, beside the parameter that holds its limit. */
+export type VehicleSize = { measure: VehicleMeasure; parameter: string; limit_mm: number } & MeasuredIs;
+
+export type MeasuredIs =
+  /** `off_mm` is how far it is outside its limit, above zero for too much. `item` is the bought part at the place that reaches lowest. */
+  | { state: 'known'; mm: number; off_mm: number | null; places: string[]; item: string | null }
+  /** `no_wheels`: the wheels it is measured between do not stand there yet. `nothing`: no part has a place. */
+  | { state: 'checking' | 'no_wheels' | 'nothing' };
 
 /** A part on the plate it is made for (F-506, F-801, F-802). */
 export interface OnPlate {

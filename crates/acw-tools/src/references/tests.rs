@@ -3,6 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::policy::Actor;
 use crate::registry::read_input;
+use crate::scale::set_scale;
 use crate::tools::keep_reference::{EXAMPLE_IMAGE, EXAMPLE_MODEL, KeepReference};
 use crate::tools::set_blueprint::SetBlueprint;
 use crate::tools::set_scale::SetScale;
@@ -210,7 +211,7 @@ fn a_file_nothing_uses_any_more_leaves_the_lock_with_the_last_of_it() {
 fn a_blueprint_is_laid_moved_and_taken_away() {
     let model = kept(&with_part(), EXAMPLE_IMAGE, true);
     let scale = read_input::<SetScale>(&json!({ "one_to": 7 })).unwrap();
-    let model = after(&model, set_scale(&scale, &model));
+    let model = after(&model, set_scale(&scale, &model).unwrap());
     let outcome = laid(
         &model,
         json!({ "from_px": [300.004, 420.0], "at_mm": [0.00001, 0] }),
@@ -250,7 +251,7 @@ fn the_scale_names_what_it_applies_to() {
     let model = import(&model, "real", json!({ "full_size": true })).unwrap();
     let model = import(&model, "bought", json!({})).unwrap();
     let scale = read_input::<SetScale>(&json!({ "one_to": 7 })).unwrap();
-    let outcome = set_scale(&scale, &model);
+    let outcome = set_scale(&scale, &model).unwrap();
     assert_eq!(outcome.measure["import_count"], json!(1));
     assert_eq!(outcome.affected, ["mount"]);
     let model = after(&model, outcome);

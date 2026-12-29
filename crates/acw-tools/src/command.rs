@@ -427,6 +427,8 @@ impl CommandPath {
         }
         // F-413: before the rebuild, which a refused step does not need.
         let broken = crate::layouts::follows(before, &after, actor)?;
+        // F-103: nor does one that would make a wall follow the scale.
+        let scaled = crate::scale::keeps(before, &after, actor)?;
         let mut warnings = Self::gated_on(
             &self.registry,
             &mut self.gate,
@@ -440,6 +442,7 @@ impl CommandPath {
             crate::interfaces::names_another_part(err, &after)
         })?;
         warnings.extend(broken);
+        warnings.extend(scaled);
         Ok(warnings)
     }
 
@@ -473,6 +476,8 @@ impl CommandPath {
             gate.check_places(before, after)?
         };
         warnings.extend(gate.loops_opened(before, after));
+        // F-411: a vehicle's measure that is outside its limit now.
+        warnings.extend(gate.vehicle_off(before, after));
         if let Some(at) = envelope.measure_from.take() {
             match gate.measure(before, after, &at) {
                 Ok(measure) => {
@@ -685,6 +690,24 @@ impl CommandPath {
     pub fn look_apart_next(&mut self, left_out: &BTreeSet<String>) -> bool {
         self.gate
             .look_apart_next(self.transactions.state(), left_out)
+    }
+
+    /// The measures of the committed vehicle beside their limits (F-411), as
+    /// far as the gate knows, without the parts `left_out` that never rebuild.
+    /// With `ask` the gate's own worker measures what is open: see
+    /// [`Gate::vehicle`].
+    pub fn vehicle(&mut self, left_out: &BTreeSet<String>, ask: bool) -> crate::geometry::Vehicle {
+        self.gate.vehicle(self.transactions.state(), left_out, ask)
+    }
+
+    /// What the worker is to be asked next for them: see
+    /// [`Gate::vehicle_question`].
+    pub fn vehicle_question(
+        &mut self,
+        left_out: &BTreeSet<String>,
+    ) -> Option<crate::geometry::Question> {
+        self.gate
+            .vehicle_question(self.transactions.state(), left_out)
     }
 
     /// What the worker is to be asked next about it: see
@@ -1186,6 +1209,10 @@ impl CommandPath {
             }
             match crate::layouts::follows(before, model, ctx.actor) {
                 Ok(broken) => envelope.warnings.extend(broken),
+                Err(err) => return Self::failed(&id, err),
+            }
+            match crate::scale::keeps(before, model, ctx.actor) {
+                Ok(scaled) => envelope.warnings.extend(scaled),
                 Err(err) => return Self::failed(&id, err),
             }
         }

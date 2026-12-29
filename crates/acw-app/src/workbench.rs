@@ -73,19 +73,20 @@ use acw_agent::{
 use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
-use acw_core::params::Evaluation;
+use acw_core::params::{Evaluation, SCALE};
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ChangeSet, ProjectState, display};
+use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
-use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
+use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece, Vehicle};
 use acw_tools::layout::Tried;
 use acw_tools::layouts::SharedLayouts;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
+use acw_tools::scale::ToScale;
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::test_piece::Asked;
@@ -195,6 +196,8 @@ pub struct Slices {
     /// Whether the placed parts can be put together, and in which order
     /// (F-112, F-708).
     pub assembly_order: AssemblyOrderView,
+    /// The vehicle's measures beside their limits (F-411).
+    pub vehicle: Vehicle,
     /// What the parts run into while the joints move (F-113).
     pub on_the_way: OnTheWayView,
     /// The files the project brought in, its blueprints and its scale
@@ -349,6 +352,13 @@ pub struct ParameterView {
     /// What uses it itself: what its slider moves, and what stands in the
     /// way of deleting it (F-107).
     pub used_by: Users,
+    /// How long it is on the real thing, for a length of a project that is
+    /// not as large (F-103).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_size: Option<String>,
+    /// Whether it follows the project's scale, or could.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_scale: Option<ToScale>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -846,6 +856,8 @@ struct OfModel {
     /// The features of each part, in the model's order.
     features: Vec<Shared<Vec<FeatureView>>>,
     parameters: Shared<Vec<ParameterView>>,
+    /// Whether a size of the model follows its scale (F-103).
+    followed: bool,
     bought: Shared<Vec<Bought>>,
 }
 
@@ -853,6 +865,13 @@ impl OfModel {
     fn read(state: &ProjectState, revision: u64) -> Self {
         let evaluation = state.params().evaluate();
         let mut users = acw_tools::parameter::all_users(state);
+        let to_scale = acw_tools::scale::to_scale(state);
+        let followed = users.contains_key(SCALE) && state.params().source(SCALE).is_none();
+        let one_to = evaluation.one_to();
+        let full_size = |of: Quantity| {
+            let smaller = one_to != 1.0 && of.dimension == Dimension::LENGTH;
+            smaller.then(|| Quantity::length_mm(of.value * one_to).display())
+        };
         let features = state.part_ids().map(|id| {
             let gists = gist::of_part(state, id, &evaluation);
             let features = features_of(state.part(id), state, gists);
@@ -867,10 +886,13 @@ impl OfModel {
                 expression: state.params().source(name).unwrap_or_default().to_string(),
                 value: evaluation.value(name).map(|q| q.display()),
                 error: evaluation.errors.get(name).map(ToString::to_string),
+                full_size: evaluation.value(name).and_then(full_size),
+                to_scale: to_scale.get(name).copied(),
             })
             .collect();
         Self {
             revision,
+            followed,
             features: features.collect(),
             parameters: parameters.into(),
             bought: gist::bought(state, &evaluation).into(),
@@ -998,6 +1020,8 @@ pub struct Workbench {
     collisions: CollisionsView,
     /// Whether they can be put together, and how (F-112, F-708).
     assembly_order: AssemblyOrderView,
+    /// The vehicle's measures (F-411).
+    vehicle: Vehicle,
     on_the_way: OnTheWayView,
     /// The files of `references.lock` that the project's folder lacks
     /// (F-709).
@@ -1227,6 +1251,7 @@ impl Workbench {
             checks: Vec::new(),
             collisions: CollisionsView::default(),
             assembly_order: AssemblyOrderView::default(),
+            vehicle: Vehicle::default(),
             on_the_way: OnTheWayView::default(),
             missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
@@ -2602,6 +2627,7 @@ impl Workbench {
         self.checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.vehicle = Vehicle::default();
         self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
@@ -2854,6 +2880,7 @@ impl Workbench {
         self.checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.vehicle = Vehicle::default();
         self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
@@ -4316,7 +4343,7 @@ impl Workbench {
         // takes the detail that fits the model's window.
         let (checks, collisions) = (&self.checks, &self.collisions);
         let (stood, joints) = (&self.stood, &self.joints);
-        let (order, ways) = (&self.assembly_order, &self.on_the_way);
+        let (order, ways, vehicle) = (&self.assembly_order, &self.on_the_way, &self.vehicle);
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
             read.ok.then(|| {
@@ -4325,6 +4352,7 @@ impl Workbench {
                 let summary = with_findings(summary, checks, detail == "features");
                 let summary = with_joints(with_places(summary, stood), joints, stood);
                 let summary = with_collisions(summary, collisions, model);
+                let summary = with_vehicle(summary, vehicle);
                 let summary = with_ways(summary, ways, collisions);
                 with_order(summary, order, collisions)
             })
@@ -4842,8 +4870,9 @@ impl Workbench {
                     checks: self.checks.clone(),
                     collisions: self.collisions.clone(),
                     assembly_order: self.assembly_order.clone(),
+                    vehicle: self.vehicle.clone(),
                     on_the_way: self.on_the_way.clone(),
-                    imports: crate::imports::view(state, &self.missing),
+                    imports: crate::imports::view(state, of_model.followed, &self.missing),
                     slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
@@ -5228,12 +5257,15 @@ impl Workbench {
         self.ghost_checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.vehicle = Vehicle::default();
         self.on_the_way = OnTheWayView::default();
         let Phase::Open(open) = &mut self.phase else {
             return;
         };
         self.collisions = crate::collisions::view(&mut open.path, &of_model);
         self.assembly_order = crate::assembly_order::view(&mut open.path, &of_model);
+        let never = crate::assembly_order::left_out(&of_model);
+        self.vehicle = open.path.vehicle(&never, false);
         self.on_the_way = crate::on_the_way::view(&mut open.path, &of_model);
         // A catalog is replaced whole, so one whose writer panicked is still
         // whole.
@@ -5412,9 +5444,11 @@ impl Workbench {
     /// Whether two placed parts of the committed model wait to be compared,
     /// or a part for its checks or the scores of the ways to lay it down, or
     /// a part of a waiting change for its checks, or the look at how the
-    /// parts go together or past each other for the worker.
+    /// parts go together or past each other, or at how low the vehicle
+    /// reaches, for the worker.
     pub fn checks_waiting(&self) -> bool {
         self.pairs_waiting()
+            || self.vehicle.open
             || self.waiting_check().is_some()
             || self.order_waiting()
             || self.ways_waiting()
@@ -5443,11 +5477,12 @@ impl Workbench {
 
     /// The next step of the checks, which come once no part waits for its
     /// meshes: first which parts run into each other, which takes a moment
-    /// for a part that moved, then the print checks, then whether the parts
-    /// can be put together, then what they meet while the joints move, last
-    /// the files a slicer works the print times out from (F-510). A geometry
-    /// with a second worker is asked aside, while the window's commands go on
-    /// (NF-05); any other checks here.
+    /// for a part that moved, then how low a vehicle reaches (F-411), then the
+    /// print checks, then whether the parts can be put together, then what
+    /// they meet while the joints move, last the files a slicer works the
+    /// print times out from (F-510). A geometry with a second worker is asked
+    /// aside, while the window's commands go on (NF-05); any other checks
+    /// here.
     pub fn next_check(&mut self) -> NextCheck {
         if !self.checks_ready() {
             return NextCheck::Nothing;
@@ -5460,6 +5495,18 @@ impl Workbench {
                     return NextCheck::Ask(aside, Box::new(question));
                 }
             } else if self.compare_next() {
+                return NextCheck::Done;
+            }
+        }
+        if self.vehicle.open {
+            let never = crate::assembly_order::left_out(&failed_parts(&self.view));
+            if let Phase::Open(open) = &mut self.phase
+                && let Some(aside) = open.path.aside()
+            {
+                if let Some(question) = open.path.vehicle_question(&never) {
+                    return NextCheck::Ask(aside, Box::new(question));
+                }
+            } else if self.measure_vehicle() {
                 return NextCheck::Done;
             }
         }
@@ -5607,13 +5654,27 @@ impl Workbench {
         true
     }
 
+    /// Measures how low the vehicle reaches with the worker that rebuilds, and
+    /// says whether that was open.
+    fn measure_vehicle(&mut self) -> bool {
+        let never = crate::assembly_order::left_out(&failed_parts(&self.view));
+        let was_open = std::mem::take(&mut self.vehicle.open);
+        if let Phase::Open(open) = &mut self.phase
+            && was_open
+        {
+            open.path.vehicle(&never, true);
+            self.update_checks(None);
+        }
+        was_open
+    }
+
     /// Compare some pairs of placed parts that wait, check the first part
     /// whose checks wait, or score how it could lie on the plate, or look how
     /// the parts go together, or what they meet on the way, as a command of
     /// its own (AD-16), and say whether there was one. The worker that
     /// rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
-        if self.pairs_waiting() && self.compare_next() {
+        if self.pairs_waiting() && self.compare_next() || self.measure_vehicle() {
             return true;
         }
         let Some(run) = self.waiting_check() else {
@@ -6157,6 +6218,18 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
     summary
 }
 
+/// The summary with the measures of the vehicle that are outside their limits
+/// among its warnings (F-411).
+fn with_vehicle(mut summary: Value, vehicle: &Vehicle) -> Value {
+    if let Some(Value::Array(warnings)) = summary.get_mut("warnings") {
+        let off = vehicle.measures.iter().filter(|one| one.is_off());
+        warnings.extend(off.map(|one| {
+            json!({ "code": "VEHICLE_SIZE", "reference": one.parameter, "message": one.to_string() })
+        }));
+    }
+    summary
+}
+
 /// The summary with what the parts meet while the joints move among its
 /// warnings (F-113), as [`with_collisions`] has what they meet where they
 /// stand. While those are still compared, that one word covers this too.
@@ -6448,6 +6521,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         checks,
         collisions,
         assembly_order,
+        vehicle,
         on_the_way,
         imports,
         slicing,
@@ -14517,6 +14591,8 @@ mod tests {
                 expression: "4 mm".into(),
                 value: Some("4.00 mm".into()),
                 error: None,
+                full_size: None,
+                to_scale: Some(ToScale::Can),
                 used_by: Users::default(),
             }]
         );
@@ -14538,6 +14614,34 @@ mod tests {
         assert_eq!(redone.base, undone.revision);
         assert_eq!(wb.snapshot().slices.parameters, shown.slices.parameters);
         assert_eq!(wb.snapshot().slices.history.undo, ["Hand edit"]);
+    }
+
+    /// F-103: the window shows both sizes of a length, says what follows the
+    /// scale and what could, and whether another scale moves the model.
+    #[test]
+    fn a_length_shows_as_large_as_the_real_thing_too() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, _) = edited(&dir);
+        let parameter = |wb: &Workbench, name: &str| {
+            let shown = wb.snapshot().slices.parameters;
+            let one = shown.iter().find(|p| p.name == name).unwrap();
+            (one.full_size.clone(), one.to_scale)
+        };
+        assert_eq!(parameter(&wb, "base_t"), (None, Some(ToScale::Can)));
+        assert!(clicked(&mut wb, "set_scale", &json!({ "one_to": 7 })).ok);
+        assert!(!wb.snapshot().slices.imports.followed);
+        assert!(wb.set_parameter("wheelbase", "3400 mm / scale", AT));
+        assert!(wb.set_parameter("teeth", "20", AT));
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(
+            (slices.imports.one_to, slices.imports.followed),
+            (7.0, true)
+        );
+        let real = Some("3400.00 mm".to_string());
+        assert_eq!(parameter(&wb, "wheelbase"), (real, Some(ToScale::Follows)));
+        assert_eq!(parameter(&wb, "base_t").0.as_deref(), Some("28.00 mm"));
+        assert_eq!(parameter(&wb, "teeth"), (None, None));
     }
 
     /// F-113: what a joint runs a part into shows after the other checks, with

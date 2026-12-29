@@ -77,6 +77,7 @@ mod plates;
 mod slicing;
 pub mod swing;
 mod test_piece;
+mod vehicle;
 
 pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
@@ -91,6 +92,7 @@ pub use plates::{Blocked, Footprint, PieceNow, PlateNow, PlateToSlice};
 pub(crate) use plates::{lying, too_tall};
 pub use slicing::ToSlice;
 pub use test_piece::{Block, TestPiece};
+pub use vehicle::{Is, Measured, Vehicle};
 
 /// What the name of an exported file says of its part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,6 +350,8 @@ pub struct Gate {
     solids: BTreeMap<String, (String, Arc<collisions::Solid>)>,
     /// What stands in the way when the placed parts are taken apart (F-112).
     apart: apart::Dismantling,
+    /// How far parts that lean reach where they stand (F-411).
+    boxes: vehicle::Boxes,
     /// Where the parts go when the joints move, and what they meet there
     /// (F-113).
     passing: passing::Passing,
@@ -439,6 +443,7 @@ impl Gate {
             pairs: collisions::Pairs::default(),
             solids: BTreeMap::new(),
             apart: apart::Dismantling::default(),
+            boxes: vehicle::Boxes::default(),
             passing: passing::Passing::default(),
         }
     }

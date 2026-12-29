@@ -112,7 +112,7 @@ pub(crate) fn facing(plane: BasePlane) -> [f64; 3] {
 
 /// The axes of a base plane's own frame, the first, the second and the way
 /// it faces (Appendix B, 4.2).
-pub(crate) fn axes(plane: BasePlane) -> [[f64; 3]; 3] {
+pub fn axes(plane: BasePlane) -> [[f64; 3]; 3] {
     let (x, y) = match plane {
         BasePlane::Xy => (BaseAxis::X, BaseAxis::Y),
         BasePlane::Xz => (BaseAxis::X, BaseAxis::Z),

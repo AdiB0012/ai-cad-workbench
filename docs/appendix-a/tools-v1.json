@@ -755,6 +755,7 @@
       "summary": "The model as it is now (F-307).",
       "requirements": [
         "F-307",
+        "F-103",
         "F-110",
         "F-117",
         "F-413",
@@ -801,6 +802,10 @@
           "made_for": {
             "type": "string",
             "description": "What the project's parts are made for: printer, nozzle, material and plate (F-800). None while the project has no target."
+          },
+          "scale": {
+            "type": "string",
+            "description": "The project's scale (F-103), such as `1:7`, where `scale` is 7 in an expression. None for a project as large as the real thing."
           },
           "parameters": {
             "type": "object"
@@ -866,6 +871,7 @@
             }
           ],
           "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
+          "scale": "1:7",
           "parameters": {
             "floor_t": "3 mm"
           },
@@ -1244,7 +1250,7 @@
         "core",
         "worker"
       ],
-      "summary": "Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that placed it.",
+      "summary": "Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only by its feature.",
       "requirements": [
         "F-106",
         "F-110"
@@ -4566,20 +4572,28 @@
       "version": 1,
       "group": "project",
       "effect": "propose",
-      "risk": "never_ai",
+      "risk": "safe",
       "executor": [
         "core",
         "worker"
       ],
-      "summary": "The user sets the project's scale beside the real thing, such as 1:7. It applies to imports and blueprints at full size, never to parameters, fits or bought components.",
+      "summary": "Set the project's scale (F-103). Expressions know it as `scale`: a size of the real thing is `3400 mm / scale`. No wall, hole or bought part uses it.",
       "requirements": [
-        "F-103"
+        "F-103",
+        "F-411"
       ],
       "input": {
         "additionalProperties": false,
         "properties": {
+          "follow": {
+            "description": "Parameters with a plain length to follow it from now on.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "type": "array"
+          },
           "one_to": {
-            "description": "7 for a project of 1:7, and 1 for one as large as the real thing.",
+            "description": "7 for 1:7.",
             "maximum": 1000,
             "minimum": 0.01,
             "type": "number"
@@ -4592,22 +4606,72 @@
       },
       "measure": {
         "additionalProperties": false,
+        "description": "What `set_scale@1` reports: what the scale makes larger or smaller. A list without anything in it is left out.",
         "properties": {
           "blueprint_count": {
             "minimum": 0,
             "type": "integer"
+          },
+          "elements": {
+            "description": "The elements of the skeleton that change (F-117). The parts they move are in the result's `moves`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "import_count": {
             "description": "The files and images that are as large as the real thing.",
             "minimum": 0,
             "type": "integer"
           },
+          "interfaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "joints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "one_to": {
+            "type": "number"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/$defs/ScaledParameter"
+            },
+            "type": "array"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stays": {
+            "description": "The vehicle's own measures that stay as they are, since they hold a plain length (F-411). `follow` takes them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "used_by": {
+            "description": "The features that change, as `part/feature`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "was_one_to": {
             "type": "number"
           }
         },
         "required": [
           "one_to",
+          "was_one_to",
           "import_count",
           "blueprint_count"
         ],
@@ -4623,12 +4687,32 @@
       ],
       "example": {
         "input": {
-          "one_to": 7
+          "follow": [
+            "wheelbase"
+          ],
+          "one_to": 8
         },
         "measure": {
           "blueprint_count": 2,
-          "import_count": 0,
-          "one_to": 7.0
+          "elements": [
+            "front_axle",
+            "rear_axle"
+          ],
+          "import_count": 1,
+          "one_to": 8.0,
+          "parameters": [
+            {
+              "name": "wheelbase",
+              "now": 425.25,
+              "unit": "mm",
+              "was": 486.0
+            }
+          ],
+          "stays": [
+            "front_track",
+            "rear_track"
+          ],
+          "was_one_to": 7.0
         }
       }
     },
@@ -5183,7 +5267,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material.",
       "requirements": [
         "F-800",
         "F-805"
@@ -5194,7 +5278,7 @@
         "properties": {
           "part": {
             "$ref": "#/$defs/id",
-            "description": "The part that gets a target of its own. Leave it out to change the project's default, which every part without its own follows."
+            "description": "The part that gets a target of its own. Without it, the project's default changes."
           },
           "printer": {
             "type": "string",
@@ -5351,7 +5435,7 @@
         "core",
         "rules"
       ],
-      "summary": "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+      "summary": "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material.",
       "requirements": [
         "F-501",
         "AD-13"
@@ -8992,7 +9076,7 @@
         "core",
         "worker"
       ],
-      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places.",
       "requirements": [
         "F-111",
         "F-117",
@@ -11394,7 +11478,7 @@
       ],
       "feature_type": "snap_fit",
       "fit_critical": true,
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the material lets them bend; end catch cuts the pockets, larger by the fit.",
       "requirements": [
         "F-503",
         "F-501",
@@ -11945,7 +12029,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots.",
       "requirements": [
         "F-410",
         "F-102"
@@ -12424,7 +12508,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places and sizes the joint, with its clearance. Ask suggest_joints first which kinds fit.",
       "requirements": [
         "F-507",
         "F-503",
@@ -14144,7 +14228,7 @@
         "core",
         "worker"
       ],
-      "summary": "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best.",
+      "summary": "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model. score_orientations says which way is best.",
       "requirements": [
         "F-506"
       ],
@@ -14651,7 +14735,7 @@
         "worker"
       ],
       "feature_type": "standard_part",
-      "summary": "Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>.",
+      "summary": "Screws, nuts, heat inserts, ball bearings and shafts at points, a sketch's points or earlier holes (F-401). They are in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>.",
       "requirements": [
         "F-401"
       ],

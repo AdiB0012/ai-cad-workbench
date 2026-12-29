@@ -27,7 +27,6 @@ use crate::policy::Context;
 use crate::tools::add_import::AddImportInput;
 use crate::tools::keep_reference::{KeepReferenceInput, ReferenceMeasure};
 use crate::tools::set_blueprint::{BlueprintMeasure, Laid, SetBlueprintInput};
-use crate::tools::set_scale::{ScaleMeasure, SetScaleInput};
 use crate::types::BasePlane;
 
 /// A part holds a file that its license does not let the user pass on
@@ -144,23 +143,15 @@ fn rounded(value: f64, per: f64) -> f64 {
     (value * per).round() / per + 0.0
 }
 
-/// `set_scale@1`: the project's scale, and what it applies to.
-pub(crate) fn set_scale(input: &SetScaleInput, model: &ProjectState) -> Outcome {
-    let imports: Vec<(&str, &Value)> = features(model)
+/// The parts that hold an import as large as the real thing, one entry for
+/// each: the project's scale makes these smaller (F-103).
+pub(crate) fn full_size_imports(model: &ProjectState) -> Vec<String> {
+    features(model)
         .filter(|(_, feature)| {
             is_import(feature) && feature.get("full_size") == Some(&Value::Bool(true))
         })
-        .collect();
-    let mut outcome = Outcome::measured(&ScaleMeasure {
-        one_to: input.one_to,
-        import_count: imports.len(),
-        blueprint_count: model.blueprints().filter(|(_, b)| b.full_size).count(),
-    });
-    let change = ChangeSet::default().set_scale(1.0 / input.one_to);
-    outcome.change = serde_json::to_value(change).ok();
-    let parts: BTreeSet<&str> = imports.iter().map(|(part, _)| *part).collect();
-    outcome.affected = parts.into_iter().map(str::to_string).collect();
-    outcome
+        .map(|(part, _)| part.to_string())
+        .collect()
 }
 
 fn is_import(feature: &Value) -> bool {

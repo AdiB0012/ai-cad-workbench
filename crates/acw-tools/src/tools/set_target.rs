@@ -40,8 +40,8 @@ impl From<NozzleMaterial> for acw_print::NozzleMaterial {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetTargetInput {
-    /// The part that gets a target of its own. Leave it out to change the
-    /// project's default, which every part without its own follows.
+    /// The part that gets a target of its own. Without it, the project's
+    /// default changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
     /// The printer profile's id, such as bambu-lab-p1s. A choice left out,
@@ -62,7 +62,7 @@ pub struct SetTargetInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
     /// true: the part drops its own target and follows the project's
-    /// default again. Takes a part and nothing else.
+    /// default again. Takes a part alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_default: Option<bool>,
     /// true: take its printer, material and fit table values from the
@@ -149,7 +149,7 @@ impl Tool for SetTarget {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
+        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material.",
         requirements: &["F-800", "F-805"],
         // A part whose holes take their size from the fit table rebuilds
         // for a new target (F-503), so it can fail as any edit can.

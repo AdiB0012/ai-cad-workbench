@@ -8,13 +8,11 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { asText, scaleIn } from '../lib/menu/imports';
+  import { asText } from '../lib/menu/imports';
   import { nozzleLabel } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
-  import EditResultLine from './EditResultLine.svelte';
   import ExportResolution from './ExportResolution.svelte';
-  import ExpressionField from './ExpressionField.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -23,10 +21,6 @@
   const project = $derived(core.project);
   const made = $derived(project?.made_for ?? null);
   const target = $derived(made?.target ?? null);
-  const refused = $derived.by(() => {
-    const { tool, result } = core.answer ?? {};
-    return tool === 'set_scale' && result && !result.ok ? result : null;
-  });
 
   /** Closes the settings, and then runs `next` on the window behind them. */
   function leave(next: () => void): void {
@@ -42,6 +36,14 @@
         title: () => 'target.choose',
         palette: false,
         run: () => leave(() => actions.run('target.choose')),
+      }),
+      actions.register({
+        id: 'settings.project.scale',
+        label: () => 'projectSettings.change',
+        title: () => 'scale.actionTitle',
+        params: () => ({ one_to: asText(core.imports.one_to) }),
+        palette: false,
+        run: () => leave(() => view.openLayout({ kind: 'scale' })),
       }),
       actions.register({
         id: 'settings.project.decisions',
@@ -65,16 +67,8 @@
       <div><dt>{t('projectSettings.name')}</dt><dd>{project.name}</dd></div>
       <div>
         <dt>{t('reference.scale')}</dt>
-        <dd class="scale">
-          <span>1 :</span>
-          <span class="field">
-            <ExpressionField
-              value={asText(core.imports.one_to)}
-              label={t('reference.scale')}
-              commit={(text) => core.edit('set_scale', { one_to: scaleIn(text) ?? text }, t('edit.scale', { one_to: text }))}
-            />
-          </span>
-        </dd>
+        <dd class="num">{t('scale.to', { one_to: asText(core.imports.one_to) })}</dd>
+        <ActionButton id="settings.project.scale" variant="text" />
       </div>
       <div><dt>{t('projectSettings.units')}</dt><dd>{t('projectSettings.mm')}</dd></div>
       <div>
@@ -87,9 +81,6 @@
         <ActionButton id="settings.project.decisions" variant="text" />
       </div>
     </dl>
-    {#if refused?.error?.code === 'INVALID_INPUT'}
-      <p class="bad" role="status">{t('reference.scaleWrong')}</p>
-    {:else if refused}<EditResultLine result={refused} />{/if}
     <p class="note">{t('projectSettings.scaleAbout')}</p>
   </div>
 
@@ -169,14 +160,6 @@
   dl :global(.tb) {
     flex: none;
     color: var(--accent);
-  }
-  .scale {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .field {
-    width: 80px;
   }
   .dot {
     display: inline-block;

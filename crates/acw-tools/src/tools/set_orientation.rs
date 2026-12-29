@@ -137,7 +137,7 @@ impl Tool for SetOrientation {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best.",
+        summary: "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model. score_orientations says which way is best.",
         requirements: &["F-506"],
         errors: &FEATURE_ERRORS,
     };

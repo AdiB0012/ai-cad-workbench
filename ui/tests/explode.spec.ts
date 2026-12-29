@@ -381,10 +381,14 @@ test('the Checks tab says of the assembly what is checked, and what is not yet',
   const { errors } = await openCar(page);
   await expect(checks(page).getByRole('listitem')).toHaveText([
     /Places\s*Every part has its place: 13 in all\s*Pass/,
+    /Wheelbase\s*430\.00 mm between the wheels, as wheelbase says\s*Pass/,
+    /Front track width\s*200\.00 mm between the wheels, as track_width says\s*Pass/,
+    /Rear track width\s*200\.00 mm between the wheels, as track_width says\s*Pass/,
+    /Ground clearance\s*20\.00 mm to the ground, and ride_height asks for at least 20\.00 mm\s*Pass/,
     /Collisions\s*No two placed parts run into each other\s*Clearance\s*mm\s*Pass/,
     /Touching\s*Without an overlap: .*Chassis and Motor mount.*Pass/,
     /Putting it together\s*A key reaches the screw\. Every part has a straight way in\.\s*Pass/,
-    /Not checked yet\s*Wheelbase and gear mesh\s*Not checked/,
+    /Not checked yet\s*Gear mesh\s*Not checked/,
   ]);
   await mode(page, 'Design').click();
   await expect(checks(page)).toHaveCount(0);

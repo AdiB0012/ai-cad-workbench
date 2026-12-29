@@ -12,13 +12,12 @@
   import { t } from '../lib/i18n/index.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { asText, keepCall, originOf, scaleIn, type Origin } from '../lib/menu/imports';
+  import { asText, keepCall, originOf, type Origin } from '../lib/menu/imports';
   import { partName, readable } from '../lib/names.svelte';
   import { importsOf, originText } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
-  import ExpressionField from './ExpressionField.svelte';
   import Icon from './Icon.svelte';
   import OriginFields from './OriginFields.svelte';
   import TreeSection from './TreeSection.svelte';
@@ -81,19 +80,10 @@
     <div class="rows" bind:this={rows}>
       {#if scaled}
         <div class="scale">
-          <span id="imports-scale">{t('reference.scale')}</span>
-          <span class="to">1 :</span>
-          <span class="field">
-            <ExpressionField
-              value={asText(one_to)}
-              label={t('reference.scale')}
-              commit={(text) => core.edit('set_scale', { one_to: scaleIn(text) ?? text }, t('edit.scale', { one_to: text }))}
-            />
-          </span>
+          <span>{t('reference.scale')}</span>
+          <span class="to num">{t('scale.to', { one_to: asText(one_to) })}</span>
+          <ActionButton id="layout.scale" variant="text">{t('scale.change')}</ActionButton>
         </div>
-        {#if refusalOf('set_scale')?.error?.code === 'INVALID_INPUT'}
-          <p class="bad" role="status">{t('reference.scaleWrong')}</p>
-        {:else}{@render refusal('set_scale')}{/if}
       {/if}
       <ul aria-label={t('imports.title')}>
         {#each files as known (known.file)}
@@ -203,11 +193,6 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  .bad {
-    margin: 0 0 4px;
-    font-size: 12px;
-    color: var(--bad);
-  }
   .note.kept {
     color: var(--text);
   }
@@ -233,8 +218,8 @@
     margin-left: auto;
     white-space: nowrap;
   }
-  .scale .field {
-    width: 64px;
+  .scale :global(.tb) {
+    color: var(--accent);
   }
   form {
     --label: 64px;

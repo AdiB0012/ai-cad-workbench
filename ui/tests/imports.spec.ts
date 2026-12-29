@@ -152,14 +152,13 @@ test('an STL file asks for its unit, and one of the real thing comes in at the p
   await expect(panel(page).getByRole('button', { name: 'Mark as printed…' })).toHaveCount(0);
 
   // The project keeps its scale, and what is as large as the real thing follows it.
-  const scale = panel(page).getByRole('textbox', { name: 'Scale of the project' });
-  await expect(scale).toHaveValue('7');
-  await scale.fill('none');
-  await scale.press('Enter');
-  await expect(panel(page)).toContainText('A project is 1 : 0.01 to 1 : 1000.');
-  await scale.fill('10');
-  await scale.press('Enter');
-  await expect(panel(page)).not.toContainText('A project is 1 : 0.01');
+  await expect(panel(page)).toContainText('1 : 7');
+  await panel(page).locator('.scale').getByRole('button', { name: 'Change…' }).click();
+  const scale = panel(page).getByRole('group', { name: 'Scale of the project', exact: true });
+  await scale.getByLabel('Scale', { exact: true }).fill('10');
+  await expect(scale).toContainText('Imported files and blueprints at full size follow it too.');
+  await scale.getByRole('button', { name: 'Apply' }).click();
+  await expect(scale).toHaveCount(0);
   const sizes = () => page.evaluate(() => window.__acwScene!.boxes().map(({ min, max }) => max.map((v, i) => Math.round(v - min[i]!)).join(' × ')));
   await expect.poll(sizes).toContain('66 × 30 × 66');
   expect(errors).toEqual([]);
@@ -297,6 +296,37 @@ test('a blueprint is hidden, changed, unlocked and removed from the list (F-704)
   await expect(file(page, 'side view.png')).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(row(page)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a blueprint form that is open while the scale changes takes the new one, and never sets the old one again (F-103)', async ({ page }) => {
+  const { errors } = await start(page, '/projects/traced', 3);
+  const chip = page.getByRole('banner').locator('[data-action="layout.scale"]');
+  const scale = panel(page).getByRole('group', { name: 'Scale of the project', exact: true });
+  const setTo = async (to: string) => {
+    await chip.click();
+    await scale.getByLabel('Scale', { exact: true }).fill(to);
+    await scale.getByRole('button', { name: 'Apply' }).click();
+    await expect(chip).toHaveText(`1:${to}`);
+    await page.keyboard.press('Control+1');
+  };
+  await expect(chip).toHaveText('1:7');
+  await setTo('8');
+  await row(page).getByRole('button', { name: 'Change the blueprint “Side view”' }).click();
+  await change(page).getByRole('checkbox', { name: /^Locked/ }).uncheck();
+  await expect(change(page).getByLabel('Scale')).toHaveValue('8');
+  await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
+  await expect(chip).toHaveText('1:7');
+  await expect(change(page).getByLabel('Scale')).toHaveValue('7');
+  await change(page).getByLabel('Opacity').fill('25');
+  await change(page).getByRole('button', { name: 'Apply' }).click();
+  await expect(change(page)).toHaveCount(0);
+  await expect(chip).toHaveText('1:7');
+
+  // As large as the real thing, the button is still where the forms say that it is: a file goes by it.
+  await setTo('1');
+  await panel(page).getByRole('button', { name: 'Remove the blueprint “Side view”' }).click();
+  await expect(chip).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

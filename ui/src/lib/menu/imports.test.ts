@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import byHand from '../../../tests/imported-by-hand.json';
 import { MOCK_FILES, mockSheet } from '../core/mock-imports';
-import type { Blueprint, BlueprintView, FeatureView, ImportsView, PickedFile, ReferenceFile } from '../core/types';
+import type { Blueprint, BlueprintView, FeatureView, ImportsView, PartView, PickedFile, ReferenceFile } from '../core/types';
 import { directionOf } from '../viewport/views';
 import { facingOf, placeOf } from '../viewport/blueprints';
 import {
@@ -12,6 +12,7 @@ import {
   pointIn,
   scaleHint,
   scaleIn,
+  scaleIsShared,
   SHOWN_FROM,
   startBlueprint,
   startImport,
@@ -21,7 +22,7 @@ import {
   type ImportValues,
 } from './imports';
 
-const NOTHING: ImportsView = { one_to: 1, files: [], blueprints: [] };
+const NOTHING: ImportsView = { one_to: 1, followed: false, files: [], blueprints: [] };
 const OURS = { source: 'Drawn for this repository', license: 'Apache-2.0', may_share: true };
 const { motor, wheel, sideView } = MOCK_FILES;
 const picked = (file: PickedFile) => file;
@@ -45,6 +46,20 @@ function lay(typed: Partial<BlueprintValues>, imports = NOTHING) {
 
 const AXLES: Partial<BlueprintValues> = { one: ['200', '220'], other: ['700', '220'], apart: '3600' };
 const blueprintOf = (typed: Partial<BlueprintValues>, imports?: ImportsView) => (lay(typed, imports)?.calls.at(-1)?.input as { blueprint: Blueprint } | undefined)?.blueprint;
+
+describe('the scale of a form', () => {
+  it('is the whole project\'s as soon as something else goes by it (F-103)', () => {
+    const blueprint = { file: image.file, full_size: true } as Blueprint;
+    const laid = { ...NOTHING, blueprints: [{ id: 'side_view', blueprint } as BlueprintView] };
+    const part = (inputs: object) => [{ features: [{ inputs }] } as unknown as PartView];
+    expect(scaleIsShared(NOTHING, part({}))).toBe(false);
+    expect(scaleIsShared(laid, [])).toBe(true);
+    // The form of that blueprint may set it.
+    expect(scaleIsShared(laid, [], 'side_view')).toBe(false);
+    expect(scaleIsShared(laid, part({ full_size: true }), 'side_view')).toBe(true);
+    expect(scaleIsShared({ ...NOTHING, followed: true }, [])).toBe(true);
+  });
+});
 
 describe('the import form (F-700, F-709, F-103)', () => {
   it('makes the calls the core takes, one undo step for all of them', () => {
@@ -79,7 +94,7 @@ describe('the import form (F-700, F-709, F-103)', () => {
 
   it('takes a free name, and what is known of the file', () => {
     const features = [{ id: 'reference_1' }, { id: 'reference_2' }] as FeatureView[];
-    const imports = { ...NOTHING, one_to: 7, files: [known(motor, OURS)] };
+    const imports = { ...NOTHING, one_to: 7, followed: false, files: [known(motor, OURS)] };
     const values = startImport({}, NEW, features, imports, motor.file, REASON);
     expect(values).toMatchObject({ id: 'reference_3', one_to: '7', ...OURS });
     // Nothing of it is said again, unless the user changes it.
@@ -143,7 +158,7 @@ describe('the blueprint form (F-700, F-704, F-103)', () => {
       const values: Partial<BlueprintValues> = { ...AXLES, name: 'side_view', from, one_to: '7', at_mm: ['12', '-4'], offset_mm: '-30', turn_deg: '15', opacity_pct: 35, locked: false };
       const blueprint = blueprintOf(values)!;
       const laid: BlueprintView = { id: 'side_view', blueprint, sheet: mockSheet(blueprint, 7) };
-      const imports: ImportsView = { one_to: 7, files: [known(image)], blueprints: [laid] };
+      const imports: ImportsView = { one_to: 7, followed: false, files: [known(image)], blueprints: [laid] };
       const again = startBlueprint(laid, image.file, imports);
       expect(again).toMatchObject({ ...values, unit: 'mm', full_size: true });
       expect(blueprintCalls(again, image, imports)?.calls, from).toEqual([{ tool: 'set_blueprint', input: { id: 'side_view', blueprint } }]);
@@ -157,14 +172,11 @@ describe('the blueprint form (F-700, F-704, F-103)', () => {
 });
 
 describe('the scale of the project (F-103)', () => {
-  it('is 1 : 0.01 to 1 : 1000, and says when it moves more than the file', () => {
+  it('is 1 : 0.01 to 1 : 1000', () => {
     expect([scaleIn('7'), scaleIn('0,5'), scaleIn('1000')]).toEqual([7, 0.5, 1000]);
     for (const text of ['', '0', '1001', '1:7', '-7']) expect(scaleIn(text), text).toBeNull();
-    const imports = { ...NOTHING, one_to: 7 };
-    expect(scaleHint('7', true, imports)).toBe('');
-    expect(scaleHint('8', false, imports)).toBe('');
-    expect(scaleHint('8', true, imports)).toMatch(/^This is the project's scale/);
-    expect(scaleHint('0', true, imports)).toBe('A project is 1 : 0.01 to 1 : 1000.');
-    expect(scaleHint('', true, imports)).toBe('');
+    expect(scaleHint('8')).toBe('');
+    expect(scaleHint('0')).toBe('A project is 1 : 0.01 to 1 : 1000.');
+    expect(scaleHint('')).toBe('');
   });
 });

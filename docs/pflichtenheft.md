@@ -172,7 +172,7 @@ The app has 119 functional requirements in nine areas. Each table gives every re
 | F-100 | A project is a folder of text files that works with git. | Must | R1 |
 | F-101 | Parametric features per part: sketch, extrude, revolve, loft, sweep, fillet, chamfer, shell, boolean, pattern, mirror, hole. | Must | R1 |
 | F-102 | Named parameters with units and expressions, for example `wheelbase = 3400 mm / scale`. | Must | R1 |
-| F-103 | One project scale factor for reference and body geometry. Components always keep their real size. The scale applies to what the user brought in and marked as large as the real thing, such as a 1:1 side view for the 1:7 car. It never changes a parameter or a fit. | Must | R2 |
+| F-103 | One project scale for reference and body geometry, set in one place and shown in the header. It applies to what is as large as the real thing: imports and blueprints marked so, such as a 1:1 side view for the 1:7 car, and sizes entered at full size, such as `3400 mm / scale`. A new scale lists what it moves first and is one undo step. Walls, holes, fits and components keep their real size at every scale. | Must | R2 |
 | F-104 | The model rebuilds the same way every time from its history. A failure is shown at the feature that broke, and guided recovery takes over (F-214). | Must | R1 |
 | F-105 | Undo and redo for every action. One AI turn is one undo step. | Must | R1 |
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
@@ -252,7 +252,7 @@ Components are first-class objects with a machine-readable mounting interface. T
 | F-408 | Component packs: export and import library entries (spec plus STEP) to share with others. | Could | R3 |
 | F-409 | Price and supplier per component, entered by hand. The app never buys anything. | Should | R3 |
 | F-410 | Gear mesh tool: the centre distance of a gear pair comes from module or pitch and the tooth counts, plus a backlash allowance. The motor mount gets slots, so the mesh can be adjusted and the pinion changed. | Must | R2 |
-| F-411 | Vehicle layout parameters: wheelbase, track width, ride height and ground clearance are named skeleton parameters (F-117) and are checked after every change. | Must | R2 |
+| F-411 | Vehicle layout parameters: wheelbase, track width, ride height and ground clearance are named skeleton parameters (F-117). After every change the app measures the placed parts against them: axle to axle, wheel to wheel, the lowest point to the ground. A value outside its limit is a finding that says by how many mm. | Must | R2 |
 | F-412 | Steering and suspension geometry: tools compute steering lock, Ackermann geometry, linkage lengths and servo travel, and camber, caster and toe from named parameters. Clearance through the full travel comes from the motion check (F-113). | Should | R3 |
 | F-413 | Reference layouts: proven starting layouts stored as data, such as a rear-motor pan car with a direct-drive rear axle. Each lists its components, interfaces and rules. The AI adapts a reference layout instead of inventing a drivetrain. | Should | R2 |
 | F-414 | Starter library: the app ships specs for every bought component of the reference project. Each spec is confirmed by measuring the real part. | Must | R2 |

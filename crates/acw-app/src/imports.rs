@@ -76,6 +76,9 @@ pub struct Model {
 pub struct ImportsView {
     /// How large the project is beside the real thing: 7 for 1:7 (F-103).
     pub one_to: f64,
+    /// Whether a size of the model follows it, so that another one moves more
+    /// than what was brought in.
+    pub followed: bool,
     pub files: Vec<FileView>,
     pub blueprints: Vec<BlueprintView>,
 }
@@ -84,6 +87,7 @@ impl Default for ImportsView {
     fn default() -> Self {
         Self {
             one_to: 1.0,
+            followed: false,
             files: Vec::new(),
             blueprints: Vec::new(),
         }
@@ -117,7 +121,7 @@ pub struct BlueprintView {
 }
 
 /// The slice of `model`, whose folder lacks the files `missing`.
-pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
+pub fn view(model: &ProjectState, followed: bool, missing: &BTreeSet<String>) -> ImportsView {
     // Most projects bring in no file, and then no part is looked through.
     let parts = model
         .part_ids()
@@ -126,7 +130,8 @@ pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
         .map(|part| (part, acw_tools::references::imported(model, part)))
         .collect();
     ImportsView {
-        one_to: tidy_scale(1.0 / model.scale()),
+        one_to: model.one_to(),
+        followed,
         files: model
             .references()
             .map(|(file, known)| FileView {
@@ -159,13 +164,6 @@ pub fn blueprints(model: &ProjectState) -> Vec<BlueprintView> {
             sheet: blueprint.sheet(model.scale()),
         })
         .collect()
-}
-
-/// `one_to` without what a double loses on the way through its inverse:
-/// 1:7 reads back as 7.
-fn tidy_scale(one_to: f64) -> f64 {
-    let whole = (one_to * 1e9).round() / 1e9;
-    if whole > 0.0 { whole } else { one_to }
 }
 
 /// Brings `references/` of the project at `root` in line with the files its
@@ -676,10 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scale_reads_as_it_was_typed() {
-        for one_to in [1.0, 7.0, 10.0, 1.5, 0.5, 24.0, 43.5, 1000.0] {
-            assert_eq!(tidy_scale(1.0 / (1.0 / one_to)), one_to);
-        }
+    fn a_project_starts_as_large_as_the_real_thing() {
         assert_eq!(ImportsView::default().one_to, 1.0);
     }
 }

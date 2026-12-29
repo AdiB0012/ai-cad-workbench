@@ -38,6 +38,7 @@ use crate::project_plan;
 use crate::references;
 use crate::registry::Executor;
 use crate::resolution;
+use crate::scale;
 use crate::steering;
 use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
@@ -123,7 +124,7 @@ impl Executor for CoreExecutor {
             Call::KeepReference(input) => references::keep(input, model),
             Call::AddImport(input) => references::add(input, ctx, model),
             Call::SetBlueprint(input) => references::set_blueprint(input, model),
-            Call::SetScale(input) => Ok(references::set_scale(input, model)),
+            Call::SetScale(input) => scale::set_scale(input, model),
             // How fine the exports are (F-702).
             Call::SetExportResolution(input) => Ok(resolution::set(*input)),
             // Its name, or that it is gone; the other tools of a variant read
@@ -663,6 +664,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
     });
     if let Some(made_for) = made_for {
         measure["made_for"] = json!(made_for);
+    }
+    // F-103: what `scale` is worth in an expression.
+    if model.one_to() != 1.0 {
+        measure["scale"] = json!(acw_core::reference::ratio(model.one_to()));
     }
     if detail != Detail::Outline {
         let skeleton: BTreeMap<&str, String> = model
