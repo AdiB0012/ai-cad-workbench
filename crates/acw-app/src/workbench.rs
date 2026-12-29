@@ -6585,6 +6585,8 @@ mod tests {
         /// they hold each other every way.
         looks: Arc<std::sync::Mutex<u32>>,
         locked: Arc<std::sync::Mutex<bool>>,
+        /// How many ways of two plates it was asked about (F-113).
+        ways: Arc<std::sync::Mutex<usize>>,
         /// The second worker, which writes the files for a slicer, if there
         /// is one (F-510).
         exports: Option<Arc<Exports>>,
@@ -6804,6 +6806,31 @@ mod tests {
                 })
                 .collect();
             Ok(serde_json::json!({ "asks": seen }))
+        }
+
+        /// Two plates that slide up and down meet once they are nearer than
+        /// one is thick.
+        fn motion(&mut self, request: &Value) -> Result<Value, ToolError> {
+            let ways = request["ways"].as_array().unwrap();
+            *self.ways.lock().unwrap() += ways.len();
+            let swept = ways.iter().map(|way| {
+                let part = &request["parts"][way["a"].as_str().unwrap()];
+                let t = part["features"][1]["distance_mm"].as_f64().unwrap();
+                let high = |step: &Value| step["move_mm"][2].as_f64().unwrap().abs() - t;
+                let gaps: Vec<f64> = way["at"].as_array().unwrap().iter().map(high).collect();
+                let met = gaps
+                    .windows(2)
+                    .position(|gap| gap[0] < 0.0 && gap[1] >= 0.0);
+                let met = met.map(|n| {
+                    let step = n as f64 + gaps[n] / (gaps[n] - gaps[n + 1]);
+                    json!({ "a": null, "b": null, "a_body": "main", "b_body": "main",
+                            "step": step, "at_mm": [0.0, 0.0, t], "a_faces": ["body.end"],
+                            "b_faces": ["body.start"] })
+                });
+                let met: Vec<Value> = met.into_iter().collect();
+                json!({ "met": met, "standing": [], "gap": null, "failed": [] })
+            });
+            Ok(json!({ "ways": swept.collect::<Vec<Value>>() }))
         }
 
         /// The plate's floor hangs over the plate's edge: a ledge. Its
@@ -14403,6 +14430,141 @@ mod tests {
         assert_eq!(redone.base, undone.revision);
         assert_eq!(wb.snapshot().slices.parameters, shown.slices.parameters);
         assert_eq!(wb.snapshot().slices.history.undo, ["Hand edit"]);
+    }
+
+    /// F-113: what a joint runs a part into shows after the other checks, with
+    /// how far it is moved then, and the assistant hears of it at the next
+    /// message. An undo asks nobody again.
+    #[test]
+    fn what_a_joint_runs_a_part_into_shows_until_the_joint_is_gone() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        placed(&mut wb);
+        // The second plate hangs 26 mm above the first, which is 4 mm thick.
+        let second = json!({ "part": "plate", "place": "second", "on": { "skeleton": "deck" },
+                             "anchor": { "face": "body.start" }, "offset_mm": [0, 0, 30] });
+        assert!(clicked(&mut wb, "place_part", &second).ok);
+        run_checks(&mut wb);
+        assert_eq!(wb.snapshot().slices.on_the_way, OnTheWayView::default());
+
+        let press = json!({ "name": "press", "kind": "slider", "moves": "second", "on": "plate",
+                            "at": { "axis": "Z" }, "range_mm": [-28, 0] });
+        assert!(clicked(&mut wb, "set_moving_joint", &press).ok);
+        assert_eq!(wb.snapshot().slices.on_the_way.state, WaysState::Checking);
+        let codes = |summary: &Value| -> Vec<Value> {
+            let warnings = summary["warnings"].as_array().unwrap().iter();
+            warnings
+                .filter(|w| w["code"].as_str().unwrap().contains("WAY"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(codes(&summary_sent(&mut wb))[0]["code"], "WAYS_RUNNING");
+        wb.chat_stop_idle(Cause::User, AT);
+        wb.publish();
+        run_checks(&mut wb);
+        let hit = wb.snapshot().slices.on_the_way;
+        assert_eq!(hit.state, WaysState::Checked);
+        let shown = json!(hit);
+        assert_eq!(shown["moving_count"], 1);
+        let [found] = shown["findings"].as_array().unwrap().as_slice() else {
+            panic!("{shown:#}");
+        };
+        assert_eq!(found["kind"], "hit");
+        assert_eq!(
+            (&found["a"]["place"], &found["b"]["place"]),
+            (&json!("plate"), &json!("second"))
+        );
+        assert_eq!(
+            found["asked"],
+            json!([{ "joint": "press", "position": [-26.0] }])
+        );
+        assert_eq!(
+            codes(&summary_sent(&mut wb)),
+            [
+                json!({ "code": "COLLIDE_ON_THE_WAY", "places": ["plate", "second"],
+                         "moved": [{ "joint": "press", "position": [-26.0] }] })
+            ]
+        );
+        wb.chat_stop_idle(Cause::User, AT);
+
+        let asked = *geometry.ways.lock().unwrap();
+        undo(&mut wb);
+        assert_eq!(wb.snapshot().slices.on_the_way, OnTheWayView::default());
+        wb.redo(shown_revision(&wb), AT).unwrap();
+        run_checks(&mut wb);
+        assert_eq!(wb.snapshot().slices.on_the_way, hit);
+        assert_eq!(*geometry.ways.lock().unwrap(), asked);
+    }
+
+    /// What the first message of a turn warns of (F-113): the first five that
+    /// meet on the way, the rest as a count, and what is open.
+    #[test]
+    fn the_summary_warns_of_what_the_parts_meet_on_the_way() {
+        use acw_core::motion::Asked;
+        use acw_tools::geometry::{NotCompared, OnTheWay, OnTheWays, Passes, Side};
+        let side = |place: &str| Side {
+            place: place.into(),
+            part: place.into(),
+            item: None,
+            body: None,
+            faces: vec![],
+        };
+        let meets = |n: usize| OnTheWay {
+            a: side("chassis"),
+            b: side(&format!("wheel_{n}")),
+            how: if n == 1 {
+                Passes::Close {
+                    gap_mm: 0.123_456,
+                    from_mm: [0.0; 3],
+                    to_mm: [0.0; 3],
+                }
+            } else {
+                Passes::Hit { at_mm: [0.0; 3] }
+            },
+            asked: vec![Asked::lift("wheel", 6.0), Asked::joint("steer", &[8.5327])],
+        };
+        let open = |place: &str| NotCompared {
+            places: vec![place.into()],
+            message: "it does not rebuild".into(),
+        };
+        let mut collisions = CollisionsView {
+            state: CollisionsState::Checked,
+            ..CollisionsView::default()
+        };
+        collisions.found.not_compared = vec![open("wing")];
+        let mut view = OnTheWayView {
+            state: WaysState::Checked,
+            found: OnTheWays {
+                findings: (1..=7).map(meets).collect(),
+                // The collisions name the wing already.
+                not_compared: vec![open("wing"), open("nose")],
+                ..OnTheWays::default()
+            },
+        };
+        let warnings = |view: &OnTheWayView, collisions: &CollisionsView| {
+            with_ways(json!({ "warnings": [] }), view, collisions)["warnings"].clone()
+        };
+        let told = warnings(&view, &collisions);
+        assert_eq!(
+            told[0],
+            json!({ "code": "NEAR_ON_THE_WAY", "places": ["chassis", "wheel_1"], "gap_mm": 0.123,
+                    "moved": [{ "place": "wheel", "up_mm": 6.0 },
+                              { "joint": "steer", "position": [8.533] }] })
+        );
+        assert_eq!(told[4]["code"], "COLLIDE_ON_THE_WAY");
+        assert_eq!(told[5]["more_count"], 2);
+        assert_eq!(told[6]["code"], "WAYS_NOT_COMPARED");
+        assert_eq!(told[6]["places"], json!([["nose"]]));
+        assert_eq!(told.as_array().unwrap().len(), 7);
+
+        view = OnTheWayView {
+            state: WaysState::Checking,
+            found: OnTheWays::default(),
+        };
+        assert_eq!(warnings(&view, &collisions)[0]["code"], "WAYS_RUNNING");
+        collisions.state = CollisionsState::Checking;
+        assert_eq!(warnings(&view, &collisions), json!([]));
     }
 
     /// What the first message of a turn warns of (F-112): the first five

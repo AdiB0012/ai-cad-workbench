@@ -7744,7 +7744,7 @@
               "additionalProperties": false,
               "properties": {
                 "default": {
-                  "description": "The answer you propose; the user takes it with one click.",
+                  "description": "The answer you propose, taken with one click.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -8268,14 +8268,14 @@
         "additionalProperties": false,
         "properties": {
           "clearance_mm": {
-            "description": "Default: the project's own.",
+            "description": "Default: the project's.",
             "format": "double",
             "maximum": 100,
             "minimum": 0,
             "type": "number"
           },
           "moving": {
-            "description": "Also what they meet while the joints move.",
+            "description": "Also while the joints move.",
             "type": "boolean"
           },
           "places": {
@@ -8411,7 +8411,7 @@
         "F-407"
       ],
       "risk": "safe",
-      "summary": "Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-113, F-407).",
+      "summary": "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112, F-407).",
       "version": 1
     },
     {
@@ -8524,7 +8524,7 @@
             "type": "array"
           },
           "fixes": {
-            "description": "Also list the fixes that work (F-505).",
+            "description": "Also the fixes that work.",
             "type": "boolean"
           },
           "orientation": {
@@ -10859,7 +10859,7 @@
               },
               {
                 "const": "inputs",
-                "description": "Also what each feature was made with, as set_feature takes it.",
+                "description": "Also the inputs of each feature, as set_feature takes them.",
                 "type": "string"
               },
               {
@@ -10871,7 +10871,7 @@
           },
           "feature": {
             "$ref": "#/$defs/id",
-            "description": "Only the inputs of this feature of `part`."
+            "description": "Only the inputs of this feature."
           },
           "part": {
             "$ref": "#/$defs/id",
@@ -11571,7 +11571,7 @@
           },
           "to_part": {
             "$ref": "#/$defs/id",
-            "description": "The second reference's part, when another. No refs: the gap between\nthe two."
+            "description": "The second's part, when another. No refs: the gap between the two."
           },
           "to_place": {
             "$ref": "#/$defs/id",
@@ -16201,7 +16201,7 @@
                   "$ref": "#/$defs/id"
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nposition: likewise the middle of its box in the project, at `place`.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, its diameter: the app sizes the others.\nclearance: the shortest distance from face `ref` to face `to`, at\nleast min_mm; no max_mm to the wall or floor of a hole the app\nsizes. axis_distance: as measure does, from the middle of the\nhole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: no print\ncheck fails or warns: not where an overhang is meant, such as a\nsnap hook's barb.\nno_collisions: no placed part, or not `part`, overlaps another or is\nnearer than min_mm. moves_freely: so also while the joints move.\ncan_be_assembled: each can be put in, and a key reaches each screw.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nposition: likewise the middle of its box in the project, at `place`.\nhole: every hole of `feature`, or the one at its point or circle\n`point`, is built, of `hole_kind` and `size` where given. Only a\nplain hole takes min_mm and max_mm, its diameter: the app sizes the\nothers.\nclearance: the shortest distance from face `ref` to face `to`, at\nleast min_mm; no max_mm to the wall or floor of a hole the app\nsizes. axis_distance: as measure does, from the middle of the\nhole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: no print\ncheck fails or warns; not where an overhang is meant, as a snap\nhook's barb.\nno_collisions: no placed part, or not `part`, overlaps another or is\nnearer than min_mm. moves_freely: nor while the joints move.\ncan_be_assembled: each can be put in, each screw reached.",
                   "enum": [
                     "size",
                     "hole",
@@ -16231,12 +16231,11 @@
                   "$ref": "#/$defs/id"
                 },
                 "point": {
-                  "$ref": "#/$defs/id",
-                  "description": "hole: the one at this point or circle."
+                  "$ref": "#/$defs/id"
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each curve `e`. A rect or slot `e` has\n`base.side[e.south]`, east, north and west, its length running east,\nand `e.south_east` at a round corner; a polygon `e.s1` and so on; a\nwing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its\n`.end`, or `.start` when symmetric. A hole feature `bolt` has\n`bolt[a].wall` at its point `a` and, unless it goes through, a floor\n`bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
+                  "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each curve `e`. A rect or slot `e` has\n`base.side[e.south]`, east, north and west, its length running east,\nand `e.south_east` at a round corner; a polygon `e.s1` and so on; a\nwing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its\n`.end`, or `.start` when symmetric. A hole feature `bolt` has\n`bolt[a].wall` at its point `a` and, unless through, a floor\n`bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
                 },
                 "size": {
                   "description": "hole: as in add_hole, such as M3 or 608.",
@@ -16261,7 +16260,7 @@
             "type": "array"
           },
           "call_count": {
-            "description": "About how many calls the build takes: one per sketch, feature,\nparameter and place.",
+            "description": "About how many calls: one per sketch, feature, parameter and place.",
             "format": "uint32",
             "maximum": 1000,
             "minimum": 1,
@@ -16475,7 +16474,7 @@
         "F-407"
       ],
       "risk": "safe",
-      "summary": "The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407).",
+      "summary": "The plan card. The core measures its assertions (F-204), and refuses components that do not fit (F-407).",
       "version": 1
     },
     {

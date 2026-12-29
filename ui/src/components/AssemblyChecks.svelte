@@ -4,21 +4,22 @@
   // rules of the layout the project started from hold (F-411, F-413), which
   // parts run into each other or come nearer than the user wants (F-112),
   // which components lack the room they need (F-404, F-407),
-  // what no key, no soldering iron and no straight way reaches (F-112), and
-  // what the app cannot check yet, so that a green row is never taken for
+  // what they run into while the joints move (F-113), what no key, no
+  // soldering iron and no straight way reaches (F-112), and what the app cannot check yet, so that a green row is never taken for
   // more than it says. Show marks a finding in the view. A finding holds
   // no part's status: it is about where the parts stand. In the other modes
   // the rows stand here only while something is in the way.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { orderDetail, orderKey, orderLabel, orderSummary, toggleOrder } from '../lib/assembly-order';
-  import { clashDetail, clashKey, clashLabel, clashStatus, clashSummary, roomDetail, roomLabel, roomStatus, sideName, toggleClash, touchLine } from '../lib/collisions';
+  import { clashDetail, clashKey, clashLabel, clashStatus, clashSummary, mm, roomDetail, roomLabel, roomStatus, sideName, toggleClash, touchLine } from '../lib/collisions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { placesCheck } from '../lib/inspector';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { jumpTo } from '../lib/reveal';
   import { rulesCheck } from '../lib/starting-layout';
+  import { movedWords, toggleWay, wayDetail, wayKey, wayLabel, wayStatus, waySummary } from '../lib/on-the-way';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import ClearanceField from './ClearanceField.svelte';
@@ -43,6 +44,16 @@
   const stuck = $derived(core.assemblyOrder.findings);
   let allStuck = $state(false);
   const listedStuck = $derived(allStuck ? stuck : stuck.slice(0, FIRST));
+  const ways = $derived(waySummary(core.onTheWay));
+  const passes = $derived(core.onTheWay.findings);
+  /** The smallest gap, which is no finding of its own while it is one of the list. */
+  const nearest = $derived(core.onTheWay.nearest && !passes.some((found) => wayKey(found) === wayKey(core.onTheWay.nearest!)) ? core.onTheWay.nearest : null);
+  let allPasses = $state(false);
+  const listedPasses = $derived(allPasses ? passes : passes.slice(0, FIRST));
+  /** What the collisions could not look at either stands with them. */
+  const notMoved = $derived(
+    core.onTheWay.not_compared.filter(({ places }) => !core.collisions.not_compared.some((one) => one.places.join() === places.join())),
+  );
   /** What the collisions could not look at either stands with them. */
   const notLooked = $derived(
     core.assemblyOrder.not_looked_at.filter(({ places }) => !core.collisions.not_compared.some((one) => one.places.join() === places.join())),
@@ -86,7 +97,29 @@
         }),
       );
     }
+    for (const found of [...passes, ...(nearest ? [nearest] : [])]) {
+      const key = wayKey(found);
+      removes.push(
+        actions.register({
+          id: showId(key),
+          label: () => 'checks.showFaces',
+          title: () => 'way.showTitle',
+          params: () => ({ a: sideName(found.a), b: sideName(found.b), moved: movedWords(found.asked, core) }),
+          enabled: () => whyNotShown() === null,
+          why: whyNotShown,
+          pressed: () => view.mode === 'assemble' && view.clash === key,
+          run: () => toggleWay(view, found),
+        }),
+      );
+    }
     removes.push(
+      actions.register({
+        id: 'way.all',
+        label: () => (allPasses ? 'clash.fewer' : 'clash.all'),
+        params: () => ({ count: String(core.onTheWay.findings.length) }),
+        palette: false,
+        run: () => (allPasses = !allPasses),
+      }),
       actions.register({
         id: 'clash.all',
         label: () => (all ? 'clash.fewer' : 'clash.all'),
@@ -182,6 +215,47 @@
         <span class="status">{t('checks.status.pass')}</span>
       </li>
     {/if}
+  {/if}
+  {#if core.onTheWay.state !== 'nothing' && (view.mode === 'assemble' || passes.length > 0)}
+    <li data-check="ways" data-state={core.onTheWay.state} data-status={ways.status}>
+      <span class={['badge', ways.status]} aria-hidden="true"></span>
+      <span class="label">{t('way.title')}</span>
+      <span class="detail" role="status">{ways.detail}</span>
+      {#if view.mode !== 'assemble'}<ActionButton id="layout.interference" variant="text">{t('clash.look')}</ActionButton>{/if}
+      <span class="status">{t(ways.status === 'none' ? 'checks.status.notChecked' : `checks.status.${ways.status}`)}</span>
+    </li>
+  {/if}
+  {#if view.mode === 'assemble'}
+    {#each listedPasses as found (wayKey(found))}
+      {@const status = wayStatus(found)}
+      <li data-check="way" data-status={status} tabindex="-1">
+        <span class={['badge', status]} aria-hidden="true"></span>
+        <span class="label">{wayLabel(found)}</span>
+        <span class="detail">{wayDetail(found, core)}</span>
+        <ActionButton id={showId(wayKey(found))} variant="text" />
+        <span class="status">{t(`checks.status.${status}`)}</span>
+      </li>
+    {/each}
+    {#if passes.length > FIRST}
+      <li><ActionButton id="way.all" variant="text" /></li>
+    {/if}
+    {#if nearest?.kind === 'close'}
+      <li data-check="nearest" data-status="pass" tabindex="-1">
+        <span class="badge pass" aria-hidden="true"></span>
+        <span class="label">{t('way.nearest', { gap: mm(nearest.gap_mm) })}</span>
+        <span class="detail">{wayDetail(nearest, core)}</span>
+        <ActionButton id={showId(wayKey(nearest))} variant="text" />
+        <span class="status">{t('checks.status.pass')}</span>
+      </li>
+    {/if}
+    {#each notMoved as { places, message } (places.join())}
+      <li data-check="not_moved" data-status="not_checked">
+        <span class="badge none" aria-hidden="true"></span>
+        <span class="label">{t('way.notMoved')}</span>
+        <span class="detail">{t('clash.notComparedWhy', { places: places.join(', '), why: message })}</span>
+        <span class="status">{t('checks.status.notChecked')}</span>
+      </li>
+    {/each}
   {/if}
   {#if core.assemblyOrder.state !== 'nothing' && (view.mode === 'assemble' || stuck.length > 0)}
     <li data-check="order" data-state={core.assemblyOrder.state} data-status={order.status}>

@@ -60,6 +60,7 @@
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
   import { elsewhere, markedJoint } from '../lib/moving';
+  import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
@@ -613,16 +614,23 @@
   });
 
   /**
-   * The collision the view shows (F-112), or what cannot be put in. It ends
-   * with the parts apart, in another mode, with a change that waits, and once
+   * The collision the view shows (F-112), what cannot be put in, or what two
+   * parts do on the way. It ends with the parts apart, in another mode, with a change that waits, and once
    * the core looked at the parts again and does not find it any more. While
    * the core is still at it, it comes back when it is found again.
    */
   const clash = $derived(clashShown(core, view));
   const unreached = $derived(orderShown(core, view));
+  /** What two parts do while the joints move (F-113). An edit may move where they meet, and the parts go along. */
+  const onWay = $derived(wayShown(core, view));
+  $effect(() => {
+    const asked = onWay?.asked;
+    if (asked && JSON.stringify(asked) !== JSON.stringify(untrack(() => view.moved))) view.moved = asked;
+  });
   $effect(() => {
     if (view.clash === null) return;
-    const gone = clash === null && unreached === null && core.collisions.state !== 'checking' && core.assemblyOrder.state !== 'checking';
+    const shows = clash !== null || unreached !== null || onWay !== null;
+    const gone = !shows && [core.collisions, core.assemblyOrder, core.onTheWay].every(({ state }) => state !== 'checking');
     if (gone || view.mode !== 'assemble' || drafted !== null || view.apart !== null) view.clash = null;
   });
   /** The mesh of what its two things share, by handle: `null` when it could not be read. */
@@ -647,13 +655,13 @@
   $effect(() => {
     void drawn;
     const current = scene;
-    const [found, stuck] = [clash, unreached];
+    const [found, stuck, way] = [clash, unreached, onWay];
     const mesh = shared?.handle === sharedHandle ? (shared?.mesh ?? null) : null;
     if (!current) return;
     untrack(() => {
       if (view.clash === null) looked = null;
       // The mode's own bodies come once their meshes are there.
-      const drawing = found ? clashDrawing(found, shownStands(), mesh) : stuck && orderDrawing(stuck, shownStands());
+      const drawing = found ? clashDrawing(found, shownStands(), mesh) : stuck ? orderDrawing(stuck, shownStands()) : way && wayDrawing(way, shownStands());
       current.setClash(sceneMode === 'assemble' ? drawing : null);
       clashing = current.clashing;
       if (clashing && clashing.things > 0 && looked !== view.clash) {
@@ -1496,7 +1504,7 @@
   $effect(() => {
     void drawn;
     const selection = pickedRefs;
-    const unmarked = measuring || clash !== null || unreached !== null;
+    const unmarked = measuring || clash !== null || unreached !== null || onWay !== null;
     // In Analyze mode the picked part shows alone, so nothing has to say which it is.
     const pointed: Selected[] = buildPlate && view.pointed ? [{ part: view.pointed.part, kind: 'part', reference: null }] : [];
     const chosen = view.mode === 'analyze' ? selection.filter((s) => s.reference) : pointed.length > 0 ? pointed : selection;
@@ -1891,7 +1899,7 @@
     {/if}
     {#if away === 'meet'}
       <div class="apart" role="note">{t('moving.meet')}</div>
-    {:else if away === 'moved'}
+    {:else if away === 'moved' && !onWay}
       <div class="apart" role="group" aria-label={t('moving.view')}>
         <span>{t('moving.view')}</span>
         <ActionButton id="layout.jointsBack" variant="text" tone="secondary" />
@@ -1908,6 +1916,11 @@
     {:else if unreached}
       <div class="clash" role="group" bind:this={clashCard} aria-label={t('order.view')} data-kind="close">
         <p role="status">{orderLine(unreached)}</p>
+        <ActionButton id="clash.done" variant="text" tone="secondary" />
+      </div>
+    {:else if onWay}
+      <div class="clash" role="group" bind:this={clashCard} aria-label={t('way.view')} data-kind={onWay.kind === 'hit' ? 'overlap' : 'close'}>
+        <p role="status">{wayLine(onWay, core)}</p>
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>
     {/if}

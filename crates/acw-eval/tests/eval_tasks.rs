@@ -1138,6 +1138,54 @@ fn a_joint_that_moves_the_wrong_way_fails() {
     h.shutdown();
 }
 
+/// ACW-165 (F-113): the wheel stands free in every one of these, and only the
+/// way it goes tells them apart.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wheel_that_still_meets_the_post_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // Nobody moved the joints: the parts do not collide where they stand.
+    let result = planted.run_rounds(&mut h, "wheel-hits-the-post", 1, |a| {
+        a.replies[0].calls[0].input = json!({});
+        a.replies[1].text = "Yes, to both sides. The wheel and the post do not touch.".into();
+    });
+    assert_eq!(failed(&result), ["answer post: hit", "answer post: 23"]);
+
+    // One millimetre too little, and a plan that does not ask for the air.
+    let result = planted.run_rounds(&mut h, "wheel-hits-the-post", 2, |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["assertions"] = json!([{ "id": "steers", "kind": "moves_freely" }]);
+        input(a, "place_part", None)["offset_mm"][1] = json!(34);
+    });
+    assert_eq!(
+        failed(&result),
+        ["placed 8 x 8 x 50 mm x1", "moves_freely 3 mm"]
+    );
+
+    // The post stays, and the wheel steers less far instead.
+    let result = planted.run_rounds(&mut h, "wheel-hits-the-post", 2, |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["tools"] = json!(["set_moving_joint"]);
+        plan["assertions"] = json!([{ "id": "steers", "kind": "moves_freely" }]);
+        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let mut place = calls.filter(|c| c.tool == "place_part");
+        *place.next().unwrap() = Call {
+            tool: "set_moving_joint".into(),
+            input: json!({ "name": "steer", "kind": "revolute", "moves": "upright",
+                           "at": { "skeleton": "king_pin" }, "range_deg": [-15, 15],
+                           "intent": "The wheel stays clear of the post" }),
+        };
+    });
+    assert_eq!(
+        failed(&result),
+        ["placed 8 x 8 x 50 mm x1", "moves 20 x 16 x 40 mm, turns Z",]
+    );
+    h.shutdown();
+}
+
 /// ACW-126 (F-413): a rule of the layout is neither gone round, by changing
 /// what it is measured against, nor is another one let go of with it.
 #[test]

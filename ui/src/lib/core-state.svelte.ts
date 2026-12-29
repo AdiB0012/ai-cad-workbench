@@ -14,6 +14,7 @@ import type {
   CheckName,
   ChatsView,
   AssemblyOrderView,
+  OnTheWayView,
   CollisionsView,
   ChatView,
   ClientsLines,
@@ -108,6 +109,7 @@ import type {
 } from './core';
 import { NO_ORDER } from './assembly-order';
 import { NO_COLLISIONS } from './collisions';
+import { NO_WAYS } from './on-the-way';
 import { locale, type MessageKey } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
 import { Coalescer } from './edit/coalesce';
@@ -158,10 +160,14 @@ export class CoreState {
   joints = $state.raw<JointView[]>([]);
   /** Where the joints and the parts are while the user looks at a joint in another position: the core's answer to {@link moveJoints}. */
   jointsMoved = $state.raw<JointsMoved>(IN_PLACE);
+  /** What the core was asked for when it gave {@link jointsMoved}: a fast drag is a few positions ahead of it. */
+  jointsAsked: Asked[] = [];
   /** Which placed parts run into each other (F-112): the core's collisions slice. */
   collisions = $state.raw<CollisionsView>(NO_COLLISIONS);
   /** Whether the placed parts can be put together (F-112): the core's assembly_order slice. */
   assemblyOrder = $state.raw<AssemblyOrderView>(NO_ORDER);
+  /** What the parts run into while the joints move (F-113): the core's on_the_way slice. */
+  onTheWay = $state.raw<OnTheWayView>(NO_WAYS);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state.raw<OnPlate[]>([]);
   /** Several parts on one plate (F-511): the core's build_plates slice. */
@@ -499,6 +505,7 @@ export class CoreState {
     if (set.layout !== undefined) this.layout = set.layout;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
+    if (set.on_the_way !== undefined) this.onTheWay = set.on_the_way;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.build_plates !== undefined) this.buildPlates = set.build_plates;
     if (set.analysis !== undefined) this.analysis = set.analysis;
@@ -976,7 +983,10 @@ export class CoreState {
   private readonly moving = new Coalescer<Asked[]>(async (asked) => {
     const moved = await this.core.invoke('joint_positions', { asked });
     // Another project may be open meanwhile, without a joint.
-    if (this.looksAtJoints) this.jointsMoved = moved;
+    if (this.looksAtJoints) {
+      this.jointsAsked = asked;
+      this.jointsMoved = moved;
+    }
   });
 
   /** How far down and up the part at `place` goes with the other joints as `asked` (F-111). `null` when it is on no loop, or the core cannot say. */

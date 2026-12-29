@@ -58,6 +58,7 @@ import type {
   Patch,
   ModelProvider,
   ModelsView,
+  OnTheWayView,
   Piece,
   PlanCheck,
   PlaceView,
@@ -91,6 +92,7 @@ import type {
 } from './types';
 import { NO_ORDER } from '../assembly-order';
 import { NO_COLLISIONS } from '../collisions';
+import { NO_WAYS } from '../on-the-way';
 import { literal } from '../edit/slider';
 import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
@@ -1493,6 +1495,8 @@ export interface MockCore extends Core {
   comparing(count: number): void;
   /** What cannot be put in where it stands, of the open project (F-112). */
   unreachable(findings: Unreachable[]): void;
+  /** What the parts of the open project run into while its joints move, and the smallest gap (F-113). */
+  onTheWay(found: Partial<Pick<OnTheWayView, 'findings' | 'nearest' | 'not_compared'>>): void;
   /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
   roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
   /** What an edit of a plan card comes to (F-407). */
@@ -2776,6 +2780,7 @@ function emptySlices(): Slices {
     layout: null,
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
+    on_the_way: NO_WAYS,
     plates: [],
     build_plates: { plates: [], parts: [], to_arrange: [] },
     analysis: noAnalysis(),
@@ -3071,6 +3076,7 @@ export function createMockCore(
   /** How many pairs of placed parts still wait to be compared (F-112). */
   let comparing = 0;
   let unreachable: Unreachable[] = [];
+  let onTheWay: Partial<OnTheWayView> = {};
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
   let planTried: PlanTried = { collisions: [], no_room: [], not_compared: [] };
@@ -3753,6 +3759,15 @@ export function createMockCore(
       waits: looking,
       ...(looking ? {} : { part_count: atPlace.length, screw_count: atPlace.filter(({ part }) => boxes.get(part)?.bought?.some(({ item }) => item.startsWith('screws['))).length, findings: unreachable }),
     };
+    // F-113: so does what they meet while the joints move.
+    const moving = state.joints.filter(({ kind, axle }) => kind !== 'fixed' && axle !== null).length;
+    state.on_the_way = {
+      ...NO_WAYS,
+      clearance_mm: layout.clearance_mm ?? null,
+      state: moving === 0 ? 'nothing' : looking ? 'checking' : 'checked',
+      moving_count: moving,
+      ...(moving === 0 || looking ? {} : onTheWay),
+    };
     // F-107, F-401: what each feature is in one line, and the bought parts.
     state.parts = state.parts.map((part) => ({
       ...part,
@@ -3993,6 +4008,7 @@ export function createMockCore(
       layout: null,
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,
+      on_the_way: NO_WAYS,
       plates: [],
       build_plates: { plates: [], parts: [], to_arrange: [] },
       analysis: noAnalysis(),
@@ -5725,6 +5741,10 @@ export function createMockCore(
     },
     planTried(tried) {
       planTried = tried;
+    },
+    onTheWay(found) {
+      onTheWay = found;
+      publish();
     },
     roomless(found) {
       roomless = found;
