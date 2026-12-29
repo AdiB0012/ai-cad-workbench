@@ -144,6 +144,8 @@ test('the chat follows a reply until the user scrolls up, and a new message goes
   await list.evaluate((el) => new Promise((done) => {
     el.addEventListener('scroll', () => requestAnimationFrame(done), { once: true });
     el.scrollTo({ top: 0 });
+    // Something in the list goes before the browser reports the scroll: it is still the user's.
+    el.appendChild(document.createElement('li')).remove();
   }));
   await stream();
   await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
@@ -225,6 +227,45 @@ test('what starts or goes on with a reply brings the chat to its end, and so doe
   await fromPalette('chat.open.chat-2');
   await expect(messages(page).nth(0)).toContainText('Make a motor mount.');
   await expect.poll(fromEnd).toBeLessThan(2);
+});
+
+test('the chat shows the next card after "Allow", also when the browser reports late that the list got shorter (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const list = conversation(page);
+  const waits = (reply: number) => messages(page).nth(reply).getByRole('group', { name: 'A tool waits for your OK' });
+  const exporting = { calls: [call('export', { part: 'motor_mount', format: 'step' })], confirm: { call: 'call-1', why: 'risky' as const } };
+  await page.evaluate(
+    (scripts) => scripts.forEach((script) => window.__acwMockCore?.scriptReply(script)),
+    [PLANNING, { ...exporting, pieces: Array.from({ length: 60 }, (_, n) => `Line ${n}.\n\n`) }],
+  );
+  const stream = await heldReply(page, { ...exporting, pieces: ['Once more.'] });
+  await box(page).fill('Export it twice.');
+  await box(page).press('Enter');
+  await page.getByRole('button', { name: 'Approve and build' }).click();
+  const allow = waits(3).getByRole('button', { name: 'Allow', exact: true });
+  await expect(allow).toBeInViewport({ ratio: 1 });
+
+  // As in the app on Linux: WebKit does not keep a place by an element, and it
+  // lays out between two frames. So the list, shorter without the card, is
+  // moved up, and the next reply grows below it, before the move is reported.
+  const moved = list.evaluate((el) => {
+    const card = el.querySelector('.confirm')!;
+    el.style.setProperty('overflow-anchor', 'none');
+    const before = el.scrollTop;
+    return new Promise<number>((done) => {
+      new MutationObserver((_, watch) => {
+        if (card.isConnected) return;
+        watch.disconnect();
+        done(before - el.scrollTop);
+        (el.lastElementChild as HTMLElement).style.paddingTop = '600px';
+      }).observe(el, { childList: true, subtree: true });
+    });
+  });
+  await allow.click();
+  expect(await moved).toBeGreaterThan(0);
+  await stream();
+  await expect(waits(4).getByRole('button', { name: 'Allow', exact: true })).toBeInViewport({ ratio: 1 });
 });
 
 test('a reply shows the tools it called, and the turn goes on with their results', async ({ page }) => {

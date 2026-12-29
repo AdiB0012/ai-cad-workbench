@@ -57,6 +57,7 @@
   let text = $state('');
   let sending = $state(false);
   let box = $state<HTMLTextAreaElement>();
+  let panel = $state<HTMLElement>();
   let list = $state<HTMLElement>();
   /** Whether the list follows the reply: until the user scrolls up. */
   let following = true;
@@ -283,17 +284,30 @@
     }
   }
 
-  /** Where the list stood when it last scrolled. */
+  /** Where the list stood when it last scrolled, or was moved up as it got shorter. */
   let stood = 0;
+  const atEnd = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement): boolean => scrollHeight - scrollTop - clientHeight < 24;
   function onscroll(): void {
     if (!list) return;
-    const { scrollTop, scrollHeight, clientHeight } = list;
     // Only a way up is the user's: the browser reports the list's own scroll
     // late, and a fast reply has grown past that place by then.
-    if (scrollHeight - scrollTop - clientHeight < 24) following = true;
-    else if (scrollTop < stood) following = false;
-    stood = scrollTop;
+    if (atEnd(list)) following = true;
+    else if (list.scrollTop < stood) following = false;
+    stood = list.scrollTop;
   }
+
+  // A card that goes, or a note above the message box, makes the list shorter
+  // or its room larger, and the browser moves a list at its end up. That way
+  // up is not the user's, but its report comes late too. So it is read here,
+  // before the next reply grows. Text that only grows costs nothing (NF-05).
+  $effect(() => {
+    if (!panel) return;
+    const watch = new MutationObserver((changes) => {
+      if (list && following && changes.some((change) => change.removedNodes.length > 0) && atEnd(list)) stood = list.scrollTop;
+    });
+    watch.observe(panel, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  });
 
   // NF-05: at most once a frame. Reading the list's height lays the whole
   // conversation out, and a fast model sends many pieces in one frame.
@@ -413,7 +427,7 @@
   }
 </script>
 
-<div class="chat">
+<div class="chat" bind:this={panel}>
   <ProgramStrip />
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
     {#each chat.messages as message, i (message.id)}
