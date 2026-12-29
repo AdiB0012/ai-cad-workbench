@@ -174,6 +174,7 @@ export const FIELDS: Record<Exclude<GroupId, 'mount' | 'keep_out'>, readonly For
     { key: 'nominal_voltage_v', label: 'components.electrical.nominal', unit: 'components.unit.v', optional: true },
     { key: 'current_a', label: 'components.electrical.current', unit: 'components.unit.a', optional: true },
     { key: 'capacity_mah', label: 'components.electrical.capacity', unit: 'components.unit.mah', optional: true },
+    { key: 'turn_deg', label: 'components.electrical.turn', unit: 'components.unit.degrees', optional: true },
   ],
 };
 

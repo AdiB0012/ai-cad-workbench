@@ -1,0 +1,177 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The steering for 30 degrees of lock, and its left arm as a flat bar",
+            "steps": [
+              "Work the steering out from the king pins, the rear axle, the rack, the rods and the servo",
+              "Draw the arm with the length that comes out",
+              "Put a 3 mm hole at each end, 6 mm in"
+            ],
+            "tools": ["set_steering", "create_part", "add_sketch", "add_extrude", "add_hole"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "steering_arm",
+                "axis": "X",
+                "min_mm": 41.55,
+                "max_mm": 41.65
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "steering_arm",
+                "axis": "Y",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {
+                "id": "thick",
+                "kind": "size",
+                "part": "steering_arm",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "holes",
+                "kind": "hole",
+                "part": "steering_arm",
+                "feature": "pins",
+                "hole_kind": "plain"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "steering_arm"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The steering first: it gives the arm its length.",
+      "calls": [
+        {
+          "tool": "set_steering",
+          "input": {
+            "name": "steering",
+            "kingpins": ["king_pin_left", "king_pin_right"],
+            "rear": "rear_axle",
+            "at": "rack_line",
+            "lock_deg": 30,
+            "turn_deg": 45,
+            "rod_mm": 50,
+            "intent": "Tight turns without scrub"
+          }
+        },
+        {"tool": "create_part", "input": {"part": "steering_arm"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "steering_arm",
+            "id": "outline",
+            "intent": "The bar, 6 mm past each hole",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "bar",
+                "rect": {
+                  "centre_mm": [{"expr": "steering_arm / 2"}, 0],
+                  "length_mm": {"expr": "steering_arm + 12 mm"},
+                  "width_mm": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "steering_arm",
+            "id": "bar",
+            "intent": "Turns the wheel",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "steering_arm",
+            "id": "pins",
+            "intent": "The king pin and the rod",
+            "on": {"face": "bar.end"},
+            "kind": "plain",
+            "diameter_mm": 3,
+            "depth_mm": "through",
+            "at": [
+              {"id": "king_pin", "at_mm": [0, 0]},
+              {"id": "rod", "at_mm": [{"expr": "steering_arm"}, 0]}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The steering arms have to be 29.6 mm long, from the king pin to the rod, and lean inward by 14.9 degrees, toward the middle of the rear axle. The inner wheel then turns 30 degrees and the outer one 23.8, with the rack sliding 12.2 mm each way. The left arm is built with that length."
+    },
+    {
+      "text": "The lock goes up, and the arm follows it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "35 degrees of lock, with an arm that is longer to suit",
+            "steps": ["Set the steering's lock to 35 degrees; the arm and its hole follow"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "steering_arm",
+                "axis": "X",
+                "min_mm": 43.94,
+                "max_mm": 44.04
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "steering_arm",
+                "axis": "Y",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {
+                "id": "thick",
+                "kind": "size",
+                "part": "steering_arm",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "holes",
+                "kind": "hole",
+                "part": "steering_arm",
+                "feature": "pins",
+                "hole_kind": "plain"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "steering_arm"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The lock.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "steering_lock", "value": "35 deg"}}]
+    },
+    {
+      "text": "The inner wheel turns 35 degrees now. For that the arm is 32 mm long from hole to hole, and the bar 44 mm."
+    }
+  ]
+}

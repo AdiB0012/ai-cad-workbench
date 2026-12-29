@@ -63,6 +63,14 @@ pub enum Error {
         field: &'static str,
         message: String,
     },
+    /// A steering cannot be made (F-412): the message says why, and `field`
+    /// which of the values asked for is wrong, by the name `set_steering`
+    /// gives it. `lock` is what would do where the lock is what is wrong.
+    Steering {
+        field: &'static str,
+        message: String,
+        lock: Option<Lock>,
+    },
     /// The app's letters do not read: a broken build (ACW-99).
     Lettering { message: String },
     /// A text cannot be drawn: the message says why.
@@ -72,6 +80,13 @@ pub enum Error {
     Feedback { message: String },
     /// A part's mass properties cannot be estimated from these values.
     Mass { message: String },
+}
+
+/// The nearest lock of the front wheels that a steering can have, in degrees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lock {
+    AtLeast(String),
+    AtMost(String),
 }
 
 impl fmt::Display for Error {
@@ -110,6 +125,7 @@ impl fmt::Display for Error {
             Self::Lettering { message } => write!(f, "lettering: {message}"),
             Self::Joint { message }
             | Self::Gear { message, .. }
+            | Self::Steering { message, .. }
             | Self::Text { message }
             | Self::Feedback { message } => f.write_str(message),
             Self::NoFitTable { what } => {

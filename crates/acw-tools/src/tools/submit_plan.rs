@@ -146,7 +146,7 @@ pub struct Assertion {
     /// hole: as in add_hole. A pin's hole has none, and no size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_kind: Option<HoleKind>,
-    /// hole: as in add_hole, such as M3 or 608.
+    /// hole: such as M3 or 608.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
 }
@@ -507,7 +507,7 @@ pub struct SubmitPlanInput {
     /// What is bought and built around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<List<PlanComponent, 0, MAX_BOUGHT>>,
-    /// Rooms of the skeleton, for components.
+    /// Rooms for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<List<PlanSpace, 0, MAX_BOUGHT>>,
     /// Only for a long plan: the parts, or the steps of a complex part, to

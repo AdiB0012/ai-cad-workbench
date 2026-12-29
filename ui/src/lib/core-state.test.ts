@@ -24,6 +24,7 @@ const EMPTY: Slices = {
   interfaces: [],
   places: [],
   joints: [],
+  steering: [],
   layout: null,
   collisions: NO_COLLISIONS,
   assembly_order: NO_ORDER,

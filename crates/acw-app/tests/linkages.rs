@@ -453,6 +453,31 @@ impl Corner {
     }
 }
 
+/// How far the upright leans and turns from its place, as its wheel says it
+/// (F-412), held against the pose the window draws it with. +X is the front,
+/// and the corner is the left one.
+fn stands_as_measured(slices: &Value, there: &Value) -> f64 {
+    let along = |there: &Value, to: [f64; 3]| {
+        let from = point(slices, there, "upright", [0.0; 3]);
+        let to = point(slices, there, "upright", to);
+        std::array::from_fn::<f64, 3, _>(|i| to[i] - from[i])
+    };
+    // The way of the upright that points outward in its place.
+    let rest = json!({ "poses": {} });
+    let own: [f64; 3] = std::array::from_fn(|i| {
+        let axis = std::array::from_fn(|j| f64::from(u8::from(i == j)));
+        along(&rest, axis)[1]
+    });
+    let out = along(there, own);
+    let wheel = &there["wheels"]["wheel"];
+    let number = |name: &str| wheel[name].as_f64().unwrap();
+    let camber = -out[2].asin().to_degrees();
+    assert!((number("camber_deg") - camber).abs() < 1e-6, "{wheel}");
+    let toe = out[0].atan2(out[1]).to_degrees();
+    assert!((number("toe_deg") - toe).abs() < 1e-6, "{wheel}");
+    camber
+}
+
 /// Where the point `at` of the piece `piece` is, with the parts where `there`
 /// puts them, or in their places.
 fn point(slices: &Value, there: &Value, piece: &str, at: [f64; 3]) -> [f64; 3] {
@@ -604,10 +629,22 @@ fn a_front_corner_moves_through_its_whole_travel() {
         }
         let [low, high] = ["lowest", "highest"].map(|end| far[end].as_f64().unwrap());
         assert!(low < -15.0 && high > 15.0, "{far}");
+        // The shorter upper arm leans the wheel in at the top of its way, and
+        // the travel says so from end to end.
+        assert_eq!(far["wheel"]["place"], "wheel");
+        let way = far["wheel"]["at"].as_array().unwrap();
+        let cambers = way.iter().map(|at| at["camber_deg"].as_f64().unwrap());
+        let cambers: Vec<f64> = cambers.collect();
+        assert!(way.len() > 12);
+        assert_eq!(way[0]["up_mm"], far["lowest"]);
+        assert_eq!(way[way.len() - 1]["up_mm"], far["highest"]);
+        assert!(cambers[way.len() - 1] < -0.3, "{cambers:?}");
+        assert!(way.iter().all(|at| at["caster_deg"].is_number()));
         for step in 0..=20 {
             let up = low + (high - low) * f64::from(step) / 20.0;
             let there = corner.moved(&json!([steer(turned), wheel(up)]));
             assert!((there["lifts"]["wheel"].as_f64().unwrap() - up).abs() < CLOSED_MM);
+            stands_as_measured(&slices, &there);
             let long = closed(&slices, &there, LOWER_MM);
             assert!(
                 (75.0 - CLOSED_MM..=110.0 + CLOSED_MM).contains(&long),

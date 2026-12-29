@@ -25,6 +25,7 @@
     taken = null,
     label,
     remove = null,
+    tall = false,
     answered,
     children,
   }: {
@@ -40,6 +41,8 @@
     label: string;
     /** The call that takes out what the form is about, and its name in the history. */
     remove?: { input: object; label: string; text: 'layout.remove' | 'layout.takeOut' } | null;
+    /** The form is a long one: it starts at the top of the panel when it does not fit below. */
+    tall?: boolean;
     /** What the form says of the answer the change would get, above its own line. */
     answered?: Snippet<[EditResult]>;
     children: Snippet;
@@ -119,7 +122,11 @@
     return () => removes.forEach((unregister) => unregister());
   });
 
-  onMount(() => card?.querySelector<HTMLElement>('input, select')?.focus());
+  onMount(() => {
+    card?.querySelector<HTMLElement>('input, select')?.focus();
+    const panel = card?.closest('.content');
+    if (tall && card && panel && card.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) card.scrollIntoView();
+  });
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.isComposing) return;

@@ -4,7 +4,7 @@
 // `set_moving_joint`. The core works out where a joint is and where the parts
 // stand once it is moved (AD-04).
 import { INTERFACE, onName, quantity, shown, standsOn } from './assembly';
-import type { ElementView, InputValue, InterfaceView, LiftTravel, MotionKind, OpenLoop, JointView, PlaceView, Stopped, Vec3 } from './core';
+import type { ElementView, InputValue, InterfaceView, LiftTravel, MotionKind, OpenLoop, JointView, PlaceView, Stopped, Vec3, WheelAngles } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t } from './i18n/index.svelte';
 import { placeName } from './names.svelte';
@@ -166,6 +166,52 @@ export function openWords({ joint, gap_mm, gap_deg, places: names }: OpenLoop, p
 export function firstLifted(lifted: string[], joints: JointView[]): string | null {
   const wheel = lifted.find((place) => joints.some(({ moves, range, in_loop_with: loop }) => moves === place && range?.free === true && loop.length === 0));
   return wheel ?? lifted.find((place) => !joints.some(({ on }) => on === place)) ?? lifted[0] ?? null;
+}
+
+// ---- How a wheel stands ----
+
+/** The angles of a wheel, in the order the panel lists them. */
+const ANGLES = ['camber', 'toe', 'caster', 'kingpin'] as const;
+
+/** One angle of a wheel: what it is now, and what it is on the way of the suspension. */
+export interface AngleRow {
+  angle: (typeof ANGLES)[number];
+  now: number;
+  /** From the lowest to the highest point: how far up, and the angle there. Empty for a wheel nothing lifts. */
+  way: { up: number; is: number }[];
+}
+
+/** What the panel says of a wheel that stands as `now` on the way `at`. A wheel that is not steered has no caster and no king pin. */
+export function angleRows(now: WheelAngles, at: ({ up_mm: number } & WheelAngles)[]): AngleRow[] {
+  return ANGLES.flatMap((angle) => {
+    const is = now[`${angle}_deg`];
+    if (is === undefined) return [];
+    return [{ angle, now: is, way: at.flatMap((one) => (one[`${angle}_deg`] === undefined ? [] : [{ up: one.up_mm, is: one[`${angle}_deg`]! }])) }];
+  });
+}
+
+/** An angle never fills the height of its line with less than this, in degrees: a tenth of a degree is no cliff. */
+const LEAST_SPREAD = 1;
+
+/** The line of an angle over the travel in a box of `width` by `height`, and where on it the wheel is at `up`. */
+export function angleLine({ way, now }: AngleRow, up: number, width: number, height: number): { points: string; dot: { x: number; y: number } } | null {
+  const [first, last] = [way[0], way.at(-1)];
+  if (!first || !last || last.up <= first.up) return null;
+  const all = [...way.map(({ is }) => is), now];
+  const [least, most] = [Math.min(...all), Math.max(...all)];
+  const spread = Math.max(most - least, LEAST_SPREAD);
+  const middle = (least + most) / 2;
+  const x = (at: number) => ((Math.min(Math.max(at, first.up), last.up) - first.up) / (last.up - first.up)) * width;
+  const y = (is: number) => height / 2 - ((is - middle) / spread) * height;
+  const near = (n: number) => Math.round(n * 100) / 100;
+  return { points: way.map(({ up: at, is }) => `${near(x(at))},${near(y(is))}`).join(' '), dot: { x: near(x(up)), y: near(y(now)) } };
+}
+
+/** An angle as the panel writes it, to a tenth of a degree and with its sign, such as "+1.5°". */
+export function angleText(degrees: number): string {
+  // Not "-0.0": a hair below 0 is 0.
+  const round = Math.round(degrees * 10) / 10 + 0;
+  return `${new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' }).format(round)}°`;
 }
 
 /** Why the view shows a part elsewhere than in its place, if it does: the user `moved` a joint, or the joints of a loop bring parts together that do not `meet` in their places. */

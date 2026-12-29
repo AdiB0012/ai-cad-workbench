@@ -32,6 +32,9 @@
 //! - [`gear`]: spur gears and gear pairs (F-410), from a pitch and tooth
 //!   counts to the outline of the teeth, the centre distance and the slot a
 //!   motor mount needs.
+//! - [`steering`]: the steering of a car's front wheels (F-412), from the
+//!   wheelbase and the wanted lock to the arms, the rods and how far the
+//!   servo turns.
 //! - [`airfoil`]: a wing profile by its NACA number (F-101), from the four
 //!   digits to the points its outline runs through.
 //! - [`slope`]: the ends of a lug, a glue tab and a dovetail that lean at 45
@@ -84,6 +87,7 @@ pub mod snap;
 pub mod source;
 pub mod split;
 pub mod standard;
+pub mod steering;
 pub mod test_piece;
 pub mod worked;
 

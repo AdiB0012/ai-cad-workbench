@@ -3494,7 +3494,7 @@
                 },
                 "size": {
                   "type": "string",
-                  "description": "hole: as in add_hole, such as M3 or 608.",
+                  "description": "hole: such as M3 or 608.",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$"
                 },
                 "to": {
@@ -3562,7 +3562,7 @@
             "type": "array"
           },
           "spaces": {
-            "description": "Rooms of the skeleton, for components.",
+            "description": "Rooms for components.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -9677,6 +9677,245 @@
             -30.0,
             30.0
           ]
+        }
+      }
+    },
+    {
+      "name": "set_steering",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": false,
+      "summary": "Work out a car's steering from the lock and the servo (F-412), for the parts to use: every length as a parameter, and the ends of the rods as points of the skeleton.",
+      "requirements": [
+        "F-412",
+        "F-102",
+        "F-117"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "ackermann_pct": {
+            "description": "Default: 100.",
+            "format": "double",
+            "type": "number"
+          },
+          "apart_mm": {
+            "$ref": "#/$defs/length_mm",
+            "description": "Between the holes of a rocker."
+          },
+          "at": {
+            "$ref": "#/$defs/id",
+            "description": "The axis a rack slides along, across the car, or an upright one for a\nrocker."
+          },
+          "balls": {
+            "description": "For these two: what is as high as an upright's lower and upper ball\njoint, such as the hinges.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "camber_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "Below 0: in at the top."
+          },
+          "caster_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "The king pins, back at the top."
+          },
+          "horn_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a rack, if it is bought."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "kingpin_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "In at the top."
+          },
+          "kingpins": {
+            "description": "Left and right, of the skeleton.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "lock_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "The inner wheel's."
+          },
+          "name": {
+            "$ref": "#/$defs/id",
+            "description": "Such as steering. Alone, it removes it."
+          },
+          "rear": {
+            "$ref": "#/$defs/id",
+            "description": "Of the skeleton."
+          },
+          "rod_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "For a rack: as long as the wishbones."
+          },
+          "servo": {
+            "$ref": "#/$defs/id",
+            "description": "Its part."
+          },
+          "toe_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "Above 0: in at the front."
+          },
+          "turn_deg": {
+            "description": "Of the servo, each way. Default: 45, or what it can.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_steering@1` reports.",
+        "properties": {
+          "arm_deg": {
+            "description": "How far the arms lean inward from the car's length",
+            "format": "double",
+            "type": "number"
+          },
+          "arm_mm": {
+            "description": "From the king pin to the hinge of the rod",
+            "format": "double",
+            "type": "number"
+          },
+          "drive": {
+            "description": "What moves the rods; none once the steering is removed.",
+            "enum": [
+              "rack",
+              "rocker",
+              null
+            ],
+            "type": "string"
+          },
+          "horn_mm": {
+            "description": "The horn that moves a rack, or how far from its axis a rocker's holes\nare",
+            "format": "double",
+            "type": "number"
+          },
+          "lock_deg": {
+            "format": "double",
+            "type": "number"
+          },
+          "off_deg": {
+            "description": "The most the outer wheel is off on the way there",
+            "format": "double",
+            "type": "number"
+          },
+          "outer_deg": {
+            "description": "How far the outer wheel turns when the inner one is at full lock",
+            "format": "double",
+            "type": "number"
+          },
+          "parameters": {
+            "description": "The parameters it wrote",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "points": {
+            "description": "The points it wrote into the skeleton",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rack_mm": {
+            "description": "Between the two joints of a rack",
+            "format": "double",
+            "type": "number"
+          },
+          "rod_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "top_view": {
+            "description": "At full lock to the left, seen from above"
+          },
+          "travel_mm": {
+            "description": "How far a rack slides each way",
+            "format": "double",
+            "type": "number"
+          },
+          "turn_deg": {
+            "description": "How far the servo turns each way",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "REF_NOT_FOUND"
+      ],
+      "example": {
+        "input": {
+          "at": "steering_line",
+          "kingpins": [
+            "kingpin_left",
+            "kingpin_right"
+          ],
+          "lock_deg": 30,
+          "name": "steering",
+          "rear": "rear_axle",
+          "rod_mm": {
+            "expr": "wishbone_l"
+          },
+          "servo": "servo"
+        },
+        "measure": {
+          "arm_deg": 15.3446,
+          "arm_mm": 38.2626,
+          "drive": "rack",
+          "horn_mm": 22.0944,
+          "lock_deg": 30.0,
+          "off_deg": 0.4672,
+          "outer_deg": 23.6741,
+          "parameters": [
+            "steering_ackermann",
+            "steering_angle",
+            "steering_arm",
+            "steering_horn",
+            "steering_kingpins",
+            "steering_lock",
+            "steering_outer",
+            "steering_rack",
+            "steering_rod",
+            "steering_travel",
+            "steering_turn"
+          ],
+          "points": [
+            "steering_arm_left",
+            "steering_arm_right",
+            "steering_rod_left",
+            "steering_rod_right"
+          ],
+          "rack_mm": 75.9215,
+          "rod_mm": 56.0,
+          "travel_mm": 15.6231,
+          "turn_deg": 45.0
         }
       }
     },

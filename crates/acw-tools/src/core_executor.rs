@@ -39,6 +39,7 @@ use crate::references;
 use crate::registry::Executor;
 use crate::resolution;
 use crate::scale;
+use crate::steering;
 use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
@@ -134,6 +135,7 @@ impl Executor for CoreExecutor {
             Call::SetAlias(input) => alias::set_alias(input, model),
             // The skeleton and the placed parts (F-111, F-117).
             Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
+            Call::SetSteering(input) => steering::set_steering(input, ctx, model),
             // What two parts share where they meet (F-118).
             Call::SetInterface(input) => interfaces::set_interface(input, ctx, model),
             Call::ApplyInterface(input) => interfaces::apply_interface(input, ctx, model),
@@ -261,7 +263,12 @@ fn set_parameter(
     // A change that breaks a parameter that worked is refused, naming it.
     for (other, err) in &evaluation.errors {
         if !before.errors.contains_key(other) {
-            return Err(invalid("value", format!("{other} would fail: {err}")));
+            let mut refused = invalid("value", format!("{other} would fail: {err}"));
+            // A lock that is too large is this value's own fault (F-412).
+            if matches!(err, acw_core::Error::Steering(_)) {
+                refused.why = Why::of(err);
+            }
+            return Err(refused);
         }
     }
     let Some(value) = evaluation.value(name) else {

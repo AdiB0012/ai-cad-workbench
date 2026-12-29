@@ -81,6 +81,7 @@ import type {
   Selected,
   Slices,
   Snapshot,
+  SteeringView,
   TargetChange,
   TargetChoices,
   TargetView,
@@ -132,6 +133,7 @@ import { MockVersions, NO_VARIANTS, type MockVariants } from './mock-versions';
 import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
+import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
 import { MockComponentFiles, type MockFiles, type MockReading } from './mock-component-files';
@@ -349,14 +351,15 @@ function alsoDiffers(now: Model, then: Model): AlsoDiffers[] {
 const VARIANTS = ['start_variant', 'open_variant', 'change_variant'];
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
-function laidOut(model: Model): { skeleton: ElementView[]; interfaces: InterfaceView[]; places: PlaceView[]; joints: JointView[] } {
+function laidOut(model: Model): { skeleton: ElementView[]; interfaces: InterfaceView[]; places: PlaceView[]; joints: JointView[]; steering: SteeringView[] } {
   const { parts, parameters, layout = NO_LAYOUT } = model;
-  if (layout === NO_LAYOUT) return { skeleton: [], interfaces: [], places: [], joints: [] };
+  if (layout === NO_LAYOUT) return { skeleton: [], interfaces: [], places: [], joints: [], steering: [] };
   return {
     skeleton: mockSkeleton(layout, parameters),
     interfaces: mockInterfaces(layout, parts, parameters),
     places: mockPlaces(layout, around(model)),
     joints: mockJoints(layout, around(model)),
+    steering: mockSteerings(layout, parameters),
   };
 }
 
@@ -389,6 +392,8 @@ function whyOf(message: string): Why | undefined {
   const [, locked] = /^plate (\d+) is locked/.exec(message) ?? [];
   if (locked !== undefined) return { kind: 'plate_locked', plate: Number(locked) };
   if (message.endsWith('fits no plate of its printer as it lies')) return { kind: 'fits_no_plate' };
+  const [, lock] = /the largest lock is ([\d.]+)°$/.exec(message) ?? [];
+  if (lock !== undefined) return { kind: 'lock_too_large', largest: lock };
   const [, loop] = /^(\w+) depends on itself$/.exec(message) ?? [];
   return loop === undefined ? undefined : { kind: 'loop', names: [loop, loop] };
 }
@@ -435,6 +440,7 @@ const EDITS = [
   'propose_fit_correction',
   'add_joint',
   'gear_mesh',
+  'set_steering',
   'set_skeleton',
   'set_interface',
   'set_moving_joint',
@@ -690,6 +696,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return addJoint(args, model);
     case 'gear_mesh':
       return gearMesh(args, model);
+    case 'set_steering':
+      return setSteering(args, model);
     case 'set_skeleton':
     case 'set_interface':
     case 'set_moving_joint':
@@ -808,6 +816,19 @@ function gearMesh(args: Record<string, unknown>, model: Model): Proposed {
   const written = Object.entries(made.writes).map(([name, expression]) => ({ name, expression, value: null, error: null, used_by: NO_USERS }));
   return {
     model: { ...model, parameters: evaluated([...others, ...written], model.brought?.one_to) },
+    result: { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null },
+  };
+}
+
+/** `set_steering` (F-412): its lengths as parameters, and the ends of its rods as points of the skeleton. */
+function setSteering(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'set_steering';
+  const made = mockSetSteering(args as Record<string, InputValue>, model.layout ?? NO_LAYOUT, model.parameters, WRITTEN_AT);
+  if ('code' in made) return refusal(tool, made.code, made.message, { field: made.field });
+  const others = model.parameters.filter(({ name }) => !(name in made.writes) && !made.had.includes(name));
+  const written = Object.entries(made.writes).map(([name, expression]) => ({ name, expression, value: null, error: null, used_by: NO_USERS }));
+  return {
+    model: { ...model, layout: made.layout, parameters: evaluated([...others, ...written], model.brought?.one_to) },
     result: { ok: true, measure: made.measure, warnings: [], affected: [], rebuilt: [], moves: [], error: null },
   };
 }
@@ -2822,6 +2843,7 @@ function emptySlices(): Slices {
     interfaces: [],
     places: [],
     joints: [],
+    steering: [],
     layout: null,
     collisions: NO_COLLISIONS,
     assembly_order: NO_ORDER,
@@ -4165,6 +4187,7 @@ export function createMockCore(
       interfaces: [],
       places: [],
       joints: [],
+      steering: [],
       layout: null,
       collisions: NO_COLLISIONS,
       assembly_order: NO_ORDER,
@@ -4396,7 +4419,7 @@ export function createMockCore(
     },
     project_snapshot: () => Promise.resolve({ revision, slices: structuredClone(shown) } satisfies Snapshot),
     joint_positions: ({ asked }) => Promise.resolve(mockJointPositions(shown.places, shown.joints, asked)),
-    lift_travel: ({ place }) => Promise.resolve(mockLiftTravel(shown.joints, place)),
+    lift_travel: ({ asked, place }) => Promise.resolve(mockLiftTravel(shown.places, shown.joints, asked, place)),
     project_pick_folder: () => {
       const answer = picked;
       picked = null;

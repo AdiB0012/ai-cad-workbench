@@ -258,6 +258,8 @@
             ? form.name === null || coreState.interfaces.some((i) => i.name === form.name)
           : form.kind === 'joint'
             ? form.name === null || coreState.joints.some((j) => j.joint === form.name)
+          : form.kind === 'steering'
+            ? form.name === null || coreState.steering.some((s) => s.name === form.name)
           : form.place !== null
             ? coreState.places.some((p) => p.place === form.place)
             : form.part === null || coreState.parts.some((p) => p.id === form.part));

@@ -13,12 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use acw_core::assembly::Pose;
 use acw_core::interface::{Interface, Taken, taken_by};
 use acw_core::motion::shocks::{Shock, Stroke, slide};
+use acw_core::motion::wheels::{WheelAngles, drives, wheel_angles};
 use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Net, Range, Travel, moved, travel};
 use acw_core::skeleton::{Frame, FrameKind};
 use acw_core::{Evaluation, ProjectState};
 use acw_tools::assembly::{element_input, place_input};
 use acw_tools::interfaces::interface_input;
 use acw_tools::motion::joint_input;
+use acw_tools::steering::Steering;
 use acw_tools::{Jointed, Placed};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -276,23 +278,123 @@ pub fn joints(
         .collect()
 }
 
-/// Where the parts stand with the joints moved as `asked`, from what the
-/// window was last sent (F-111). It reads two slices and nothing else, so a
-/// slider moves the parts while a rebuild runs (NF-05).
-pub fn positions(places: &[PlaceView], joints: &[JointView], asked: &[Asked]) -> Moved {
-    moved(&links(places, joints), &poses(places), asked)
+/// Where the parts stand with some joints moved, and how the wheels among
+/// them do (F-412).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct JointsMoved {
+    #[serde(flatten)]
+    pub moved: Moved,
+    /// Each wheel by its place.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub wheels: BTreeMap<String, WheelAngles>,
 }
 
-/// How far the part at `place` goes up and down in its loop, with the joints
-/// moved as `asked`, and what ends it there (F-111). It reads what
-/// [`positions`] does.
-pub fn lift_travel(
-    places: &[PlaceView],
-    joints: &[JointView],
-    asked: &[Asked],
-    place: &str,
-) -> Option<Travel> {
-    travel(&links(places, joints), &poses(places), asked, place)
+/// How far a part goes up and down, and how the wheel on it stands on the
+/// way.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LiftTravel {
+    #[serde(flatten)]
+    pub travel: Travel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wheel: Option<OverTravel>,
+}
+
+/// The angles of one wheel from the lowest to the highest point.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OverTravel {
+    pub place: String,
+    pub at: Vec<WheelAt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WheelAt {
+    pub up_mm: f64,
+    #[serde(flatten)]
+    pub angles: WheelAngles,
+}
+
+/// How many points of its travel a wheel is measured at, beside the one it
+/// stands at: enough for a smooth line.
+const ON_THE_WAY: u32 = 12;
+
+/// What moves and where it stands, as the window was last sent it.
+pub struct Slices<'s> {
+    pub places: &'s [PlaceView],
+    pub joints: &'s [JointView],
+    pub skeleton: &'s [ElementView],
+    pub steering: &'s [Steering],
+}
+
+impl Slices<'_> {
+    /// Where the parts stand with the joints moved as `asked` (F-111). It
+    /// reads these slices and nothing else, so a slider moves the parts while
+    /// a rebuild runs (NF-05).
+    pub fn positions(&self, asked: &[Asked]) -> JointsMoved {
+        let (links, stand) = (links(self.places, self.joints), poses(self.places));
+        let moved = moved(&links, &stand, asked);
+        JointsMoved {
+            wheels: wheel_angles(&links, &stand, &moved, self.forward()),
+            moved,
+        }
+    }
+
+    /// How far the part at `place` goes up and down in its loop, with the
+    /// joints moved as `asked`, what ends it there (F-111), and how its wheel
+    /// stands on the way (F-412).
+    pub fn lift_travel(&self, asked: &[Asked], place: &str) -> Option<LiftTravel> {
+        let (links, stand) = (links(self.places, self.joints), poses(self.places));
+        let travel = travel(&links, &stand, asked, place)?;
+        let own =
+            |asked: &&Asked| !matches!(asked, Asked::Lift { place: other, .. } if other == place);
+        let mut asked: Vec<Asked> = asked.iter().filter(own).cloned().collect();
+        let forward = self.forward();
+        let mut measured = |up_mm: f64| {
+            asked.push(Asked::lift(place, up_mm));
+            let there = moved(&links, &stand, &asked);
+            asked.pop();
+            wheel_angles(&links, &stand, &there, forward)
+        };
+        // The wheel that is lifted, or the one on the upright that is.
+        let of = |wheel: &String| {
+            let on_it = |link: &Link| link.moves == *wheel && link.on.as_deref() == Some(place);
+            wheel == place || links.iter().any(on_it)
+        };
+        let wheel = measured(0.0).into_keys().find(of);
+        let wheel = wheel.map(|wheel| {
+            let step = |i: u32| {
+                let share = f64::from(i) / f64::from(ON_THE_WAY);
+                travel.lowest * (1.0 - share) + travel.highest * share
+            };
+            let mut ups: Vec<f64> = (0..=ON_THE_WAY).map(step).chain([0.0]).collect();
+            ups.sort_by(f64::total_cmp);
+            ups.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            let at = ups.into_iter().filter_map(|up_mm| {
+                let angles = *measured(up_mm).get(&wheel)?;
+                Some(WheelAt { up_mm, angles })
+            });
+            OverTravel {
+                at: at.collect(),
+                place: wheel,
+            }
+        });
+        Some(LiftTravel { travel, wheel })
+    }
+
+    /// Which way the vehicle drives, by the names its layout gives its axles
+    /// (F-413), or by the ones its steering was asked for with.
+    fn forward(&self) -> Option<[f64; 3]> {
+        let at = |name: &str| {
+            let element = self.skeleton.iter().find(|element| element.name == name)?;
+            Some(element.frame.as_ref()?.point)
+        };
+        let named = || drives([at("rear_axle")?, at("front_axle")?]);
+        let steered = |steering: &Steering| {
+            let pin = steering.input.get("kingpins")?.get(0)?;
+            let rear = steering.input.get("rear")?;
+            drives([at(rear.as_str()?)?, at(pin.as_str()?)?])
+        };
+        named().or_else(|| self.steering.iter().find_map(steered))
+    }
 }
 
 /// The joints, and one more for the rod of each shock that they hold.
@@ -630,6 +732,46 @@ mod tests {
             )
             .unwrap();
         state
+    }
+
+    /// The names of the layout say which way the car drives, and else its
+    /// steering does (F-412).
+    #[test]
+    fn a_car_drives_from_its_rear_axle_to_its_steered_wheels() {
+        let point = |x: f64| {
+            let at = [format!("{x} mm"), "0 mm".into(), "0 mm".into()];
+            serde_json::from_value(json!({ "kind": "point", "at": at })).unwrap()
+        };
+        let mut state = ProjectState::new();
+        let change = ChangeSet::default()
+            .set_element("back", point(200.0))
+            .set_element("pin", point(-100.0));
+        state.apply(&change).unwrap();
+        let input = json!({ "kingpins": ["pin", "pin_right"], "rear": "back" });
+        let steering = Steering {
+            name: "steering".into(),
+            input: input.as_object().unwrap().clone(),
+            as_made: true,
+            measure: None,
+        };
+        let forward = |state: &ProjectState, steering: &[Steering]| {
+            let skeleton = skeleton(state, &state.params().evaluate());
+            let slices = Slices {
+                places: &[],
+                joints: &[],
+                skeleton: &skeleton,
+                steering,
+            };
+            slices.forward()
+        };
+        let steered = [steering];
+        assert_eq!(forward(&state, &[]), None);
+        assert_eq!(forward(&state, &steered), Some([-1.0, 0.0, 0.0]));
+        let change = ChangeSet::default()
+            .set_element("rear_axle", point(0.0))
+            .set_element("front_axle", point(300.0));
+        state.apply(&change).unwrap();
+        assert_eq!(forward(&state, &steered), Some([1.0, 0.0, 0.0]));
     }
 
     fn at(x: f64) -> Vec<Stood> {

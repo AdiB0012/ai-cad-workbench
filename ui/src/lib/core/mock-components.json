@@ -248,8 +248,10 @@
         "electrical": {
           "min_voltage_v": 4.8,
           "max_voltage_v": 6.0,
+          "turn_deg": 60.0,
           "cite": [
-            "product-page"
+            "product-page",
+            "spec-sheet"
           ]
         },
         "sources": {
@@ -257,6 +259,11 @@
             "title": "HS-422 Deluxe Standard Servo, product page (Hitec)",
             "url": "https://hitecrcd.com/hs-422-deluxe-standard-servo/",
             "checked": "2026-12-24"
+          },
+          "spec-sheet": {
+            "title": "HS-422 specification sheet v2.2 (Hitec)",
+            "url": "https://cdn.sparkfun.com/assets/1/1/f/a/3/HCS_HS-422_Specsheet_v2.2__102623.pdf",
+            "checked": "2026-12-29"
           }
         }
       },

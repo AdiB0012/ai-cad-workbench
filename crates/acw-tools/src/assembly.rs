@@ -24,6 +24,7 @@ use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::motion::{joints_that, nothing_turns};
 use crate::policy::Context;
+use crate::steering::follow;
 use crate::tools::place_part::{PlaceMeasure, PlacePartInput};
 use crate::tools::set_skeleton::{ElementKind, ElementMeasure, SetSkeletonInput};
 use crate::types;
@@ -68,7 +69,25 @@ pub fn set_skeleton(
             measure.places = places;
             measure.interfaces = interfaces_on(model, name);
             measure.joints = joints_that(model, |joint| joint.is_at_element(name));
-            change = change.set_element(name, element);
+            let moves = model
+                .skeleton_element(name)
+                .is_some_and(|was| *was != element);
+            change = change.set_element(name, element.clone());
+            if moves {
+                // The lengths of a steering are for where it stands (F-412).
+                change = follow(change, name, ctx, model).map_err(|(steering, err)| {
+                    let field = match &element {
+                        Element::Plane { .. } => "plane",
+                        Element::Axis { .. } => "axis",
+                        Element::Point { .. } => "point_mm",
+                        Element::Space { .. } => "space",
+                    };
+                    let message = format!("{steering} would fail there: {}", err.message);
+                    let mut refused = ToolError::invalid(field, message);
+                    refused.why.clone_from(&err.why);
+                    refused
+                })?;
+            }
         }
         None => {
             if model.skeleton_element(name).is_none() {
