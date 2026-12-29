@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 
 use acw_core::names::{FaceName, Tail};
+use acw_core::params::SCALE;
 use acw_core::{Dimension, Evaluation, ProjectState};
 use serde_json::Value;
 
@@ -197,8 +198,11 @@ impl<'s> Numbers<'s> {
         let named =
             acw_core::expr::parse(&number.source).map_or_else(|_| BTreeSet::new(), |e| e.names());
         let params = self.state.params();
+        // Two sizes that follow the scale do not go by each other (F-103).
+        let scale = |name: &&String| *name == SCALE && params.source(SCALE).is_none();
         let used: BTreeSet<String> = named
             .iter()
+            .filter(|name| !scale(name))
             .flat_map(|name| params.dependents(name))
             .collect();
         let parts: BTreeSet<String> = features_using(self.state, &used)
@@ -302,5 +306,49 @@ fn draws_from(value: &Value, id: &str) -> bool {
         }),
         Value::Array(items) => items.iter().any(|item| draws_from(item, id)),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use acw_core::ChangeSet;
+    use serde_json::json;
+
+    use super::*;
+
+    /// F-103: a wheelbase that follows the scale says nothing about a rib
+    /// that does too.
+    #[test]
+    fn a_size_that_follows_the_scale_goes_by_no_other_one_that_does() {
+        let part = |name: &str, distance: &str| {
+            json!({ "schema_version": 1, "part": name, "bodies": ["main"], "aliases": {},
+                    "features": [
+                { "type": "sketch", "id": "outline", "intent": "i", "on": { "plane": "XY" },
+                  "entities": [{ "id": "r", "rect": { "centre": ["0 mm", "0 mm"],
+                      "length": "wheelbase", "width": "10 mm" } }] },
+                { "type": "extrude", "id": "body", "intent": "i", "profile": "outline",
+                  "distance": distance, "operation": "new" }] })
+        };
+        let mut state = ProjectState::new();
+        let change = ChangeSet::default()
+            .set_scale(1.0 / 7.0)
+            .set_parameter("wheelbase", "3402 mm / scale")
+            .set_part("rib", part("rib", "5 mm / scale"))
+            .set_part("tray", part("tray", "wheelbase / 10"));
+        state.apply(&change).unwrap();
+        let others = |source: &str| {
+            let numbers = Numbers {
+                state: &state,
+                part: "rib",
+            };
+            numbers.others(&Number {
+                owner: "body".into(),
+                entity: None,
+                field: "distance",
+                source: source.into(),
+            })
+        };
+        assert_eq!(others("5 mm / scale"), (Vec::new(), false));
+        assert_eq!(others("wheelbase / 100"), (vec!["tray".into()], false));
     }
 }

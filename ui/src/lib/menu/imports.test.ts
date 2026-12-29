@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import byHand from '../../../tests/imported-by-hand.json';
 import { MOCK_FILES, mockSheet } from '../core/mock-imports';
-import type { Blueprint, BlueprintView, FeatureView, ImportsView, PickedFile, ReferenceFile } from '../core/types';
+import type { Blueprint, BlueprintView, FeatureView, ImportsView, PartView, PickedFile, ReferenceFile } from '../core/types';
 import { directionOf } from '../viewport/views';
 import { facingOf, placeOf } from '../viewport/blueprints';
 import {
@@ -12,6 +12,7 @@ import {
   pointIn,
   scaleHint,
   scaleIn,
+  scaleIsShared,
   SHOWN_FROM,
   startBlueprint,
   startImport,
@@ -45,6 +46,20 @@ function lay(typed: Partial<BlueprintValues>, imports = NOTHING) {
 
 const AXLES: Partial<BlueprintValues> = { one: ['200', '220'], other: ['700', '220'], apart: '3600' };
 const blueprintOf = (typed: Partial<BlueprintValues>, imports?: ImportsView) => (lay(typed, imports)?.calls.at(-1)?.input as { blueprint: Blueprint } | undefined)?.blueprint;
+
+describe('the scale of a form', () => {
+  it('is the whole project\'s as soon as something else goes by it (F-103)', () => {
+    const blueprint = { file: image.file, full_size: true } as Blueprint;
+    const laid = { ...NOTHING, blueprints: [{ id: 'side_view', blueprint } as BlueprintView] };
+    const part = (inputs: object) => [{ features: [{ inputs }] } as unknown as PartView];
+    expect(scaleIsShared(NOTHING, part({}))).toBe(false);
+    expect(scaleIsShared(laid, [])).toBe(true);
+    // The form of that blueprint may set it.
+    expect(scaleIsShared(laid, [], 'side_view')).toBe(false);
+    expect(scaleIsShared(laid, part({ full_size: true }), 'side_view')).toBe(true);
+    expect(scaleIsShared({ ...NOTHING, followed: true }, [])).toBe(true);
+  });
+});
 
 describe('the import form (F-700, F-709, F-103)', () => {
   it('makes the calls the core takes, one undo step for all of them', () => {

@@ -12,7 +12,7 @@
   import { readable } from '../lib/names.svelte';
   import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { asText, axesOf, blueprintCalls, pointIn, scaleHint, SHOWN_FROM, startBlueprint, tooNear, UNIT_NAMES, type BlueprintValues, type ShownFrom, type Unit } from '../lib/menu/imports';
+  import { asText, axesOf, blueprintCalls, pointIn, scaleHint, scaleIsShared, SHOWN_FROM, startBlueprint, tooNear, UNIT_NAMES, type BlueprintValues, type ShownFrom, type Unit } from '../lib/menu/imports';
   import { partId } from '../lib/menu/shapes';
   import { sizeText } from '../lib/references';
   import ActionButton from './ActionButton.svelte';
@@ -40,7 +40,12 @@
     const known = core.imports.files.find((file) => file.file === laid?.blueprint.file);
     return picked ?? { file: known?.file ?? '', name: known?.name ?? '', bytes: known?.bytes ?? 0, size_px: known?.size_px ?? ([1, 1] as [number, number]) };
   });
-  let values = $state.raw<BlueprintValues>(untrack(() => startBlueprint(laid, image.file, core.imports)));
+  let held = $state.raw<BlueprintValues>(untrack(() => startBlueprint(laid, image.file, core.imports)));
+  /** The scale typed here, while nothing else goes by it. */
+  let scale = $state<string | null>(null);
+  const shared = $derived(scaleIsShared(core.imports, core.parts, laid?.id));
+  /** The scale is the project's as it is now: it may change while the form is open. */
+  const values = $derived<BlueprintValues>({ ...held, one_to: shared || scale === null ? asText(core.imports.one_to) : scale });
   /** The point the next click on the image sets, or `null` for none. */
   let next = $state<'one' | 'other' | null>(untrack(() => (laid === null ? 'one' : null)));
   let frame = $state<HTMLElement>();
@@ -61,10 +66,9 @@
     const { result } = draft.shown ?? {};
     return made?.sized && result?.ok && Array.isArray(result.measure.size_mm) ? sizeText(result.measure.size_mm.map(Number)) : null;
   });
-  const shared = $derived(core.imports.followed || core.imports.blueprints.some((b) => b.blueprint.full_size && b.id !== laid?.id) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
 
   function set(change: Partial<BlueprintValues>): void {
-    values = { ...values, ...change };
+    held = { ...held, ...change };
   }
 
   const label = { one: 'blueprint.one', other: 'blueprint.other' } as const satisfies Record<string, MessageKey>;
@@ -184,7 +188,7 @@
       {#if values.full_size}
         <ToolField name={t('import.scale')} control="blueprint-scale" hint={shared ? t('import.scaleShared') : scaleHint(values.one_to)}>
           <span class="lead">1 :</span>
-          {#if shared}<span class="num">{values.one_to}</span>{:else}{@render number('blueprint-scale', values.one_to, (text) => set({ one_to: text }))}{/if}
+          {#if shared}<span class="num">{values.one_to}</span>{:else}{@render number('blueprint-scale', values.one_to, (text) => (scale = text))}{/if}
         </ToolField>
       {/if}
       <p class="now" role="status">{#if todo}{t(todo)}{:else if size}{t('blueprint.sizeNow', { size })}{/if}</p>

@@ -4,7 +4,7 @@
 // file, its source and its license are the user's to give. The core works
 // out every place and size; the window only turns a distance typed in
 // centimetres, metres or inches into millimetres.
-import type { BasePlane, Blueprint, BlueprintView, EditCall, FeatureView, ImportsView, InputValue, PickedFile, ReferenceFile } from '../core/types';
+import type { BasePlane, Blueprint, BlueprintView, EditCall, FeatureView, ImportsView, InputValue, PartView, PickedFile, ReferenceFile } from '../core/types';
 import { numberIn } from '../component-form';
 import { quantityValue } from '../edit/fields';
 import { t } from '../i18n/index.svelte';
@@ -64,6 +64,19 @@ export function scaleIn(text: string): number | null {
 /** What there is to say about a typed scale: what it can be, or nothing. */
 export function scaleHint(text: string): string {
   return scaleIn(text) === null && text.trim() !== '' ? t('reference.scaleWrong') : '';
+}
+
+/**
+ * Whether another scale moves something there is, but for the blueprint `but`:
+ * a size that follows it, or a file at full size. Then it is the project's,
+ * and is set in its own form.
+ */
+export function scaleIsShared(imports: ImportsView, parts: readonly PartView[], but: string | null = null): boolean {
+  return (
+    imports.followed ||
+    imports.blueprints.some((b) => b.blueprint.full_size && b.id !== but) ||
+    parts.some((p) => p.features.some((f) => f.inputs.full_size === true))
+  );
 }
 
 /** A number as a field shows it, without what a double adds at its end. */

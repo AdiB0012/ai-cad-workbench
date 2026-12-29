@@ -299,6 +299,37 @@ test('a blueprint is hidden, changed, unlocked and removed from the list (F-704)
   expect(errors).toEqual([]);
 });
 
+test('a blueprint form that is open while the scale changes takes the new one, and never sets the old one again (F-103)', async ({ page }) => {
+  const { errors } = await start(page, '/projects/traced', 3);
+  const chip = page.getByRole('banner').locator('[data-action="layout.scale"]');
+  const scale = panel(page).getByRole('group', { name: 'Scale of the project', exact: true });
+  const setTo = async (to: string) => {
+    await chip.click();
+    await scale.getByLabel('Scale', { exact: true }).fill(to);
+    await scale.getByRole('button', { name: 'Apply' }).click();
+    await expect(chip).toHaveText(`1:${to}`);
+    await page.keyboard.press('Control+1');
+  };
+  await expect(chip).toHaveText('1:7');
+  await setTo('8');
+  await row(page).getByRole('button', { name: 'Change the blueprint “Side view”' }).click();
+  await change(page).getByRole('checkbox', { name: /^Locked/ }).uncheck();
+  await expect(change(page).getByLabel('Scale')).toHaveValue('8');
+  await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
+  await expect(chip).toHaveText('1:7');
+  await expect(change(page).getByLabel('Scale')).toHaveValue('7');
+  await change(page).getByLabel('Opacity').fill('25');
+  await change(page).getByRole('button', { name: 'Apply' }).click();
+  await expect(change(page)).toHaveCount(0);
+  await expect(chip).toHaveText('1:7');
+
+  // As large as the real thing, the button is still where the forms say that it is: a file goes by it.
+  await setTo('1');
+  await panel(page).getByRole('button', { name: 'Remove the blueprint “Side view”' }).click();
+  await expect(chip).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('a file that must not be passed on is said so before the export (F-709)', async ({ page }) => {
   const { errors } = await start(page, '/projects/traced', 3);
   const note = panel(page).getByText('Uses “motor.step”, which you may not pass on.', { exact: false });

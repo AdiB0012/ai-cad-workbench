@@ -6,7 +6,7 @@
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, partNames } from '../lib/names.svelte';
-  import { asText } from '../lib/menu/imports';
+  import { asText, scaleIsShared } from '../lib/menu/imports';
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -52,7 +52,7 @@
     {#if core.project && !core.project.saved}
       <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
     {/if}
-    {#if core.project && (core.imports.one_to !== 1 || core.imports.followed)}
+    {#if core.project && (core.imports.one_to !== 1 || scaleIsShared(core.imports, core.parts))}
       <span class="scale num"><ActionButton id="layout.scale" variant="text">{t('scale.chip', { one_to: asText(core.imports.one_to) })}</ActionButton></span>
     {/if}
     {#if core.versions.variants.length > 0}

@@ -18,12 +18,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_checks::vehicle::Measure;
 use acw_core::params::SCALE;
 use acw_core::{ChangeSet, Dimension, ProjectState, expr};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::core_executor::{features_using, invalid, layout_using};
+use crate::core_executor::{THROUGH, features_using, invalid, layout_using};
 use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::parameter::unit_of;
@@ -33,38 +34,48 @@ use crate::tools::set_scale::{ScaleMeasure, ScaledParameter, SetScaleInput};
 
 /// The sizes that stay what they are at every scale, by the type and the
 /// field of their feature, with what they are in words.
-const KEPT: [(&str, &str, &str); 16] = [
+pub const KEPT: [(&str, &str, &str); 22] = [
     ("shell", "thickness", "the wall"),
     ("hole", "diameter", "the hole's diameter"),
+    ("hole", "depth", "the hole's depth"),
     ("pin", "diameter", "the pin's diameter"),
     ("pin", "length", "the pin's length"),
     ("alignment_pin", "diameter", "the pin's diameter"),
     ("alignment_pin", "length", "the pin's length"),
     ("dovetail", "depth", "the dovetail's depth"),
     ("dovetail", "width", "the dovetail's width"),
+    ("snap_fit", "length", "the arm's length"),
     ("snap_fit", "width", "the arm's width"),
     ("snap_fit", "undercut", "the hook"),
     ("split_joint", "width", "the joint's width"),
     ("split_joint", "depth", "the joint's depth"),
     ("split_joint", "wall", "the joint's wall"),
+    ("split_joint", "tip", "the joint's tip"),
     ("gear", "module", "the gear's pitch"),
     ("gear", "diametral_pitch", "the gear's pitch"),
+    ("gear", "width", "the gear's width"),
+    ("gear", "backlash", "the gear's play"),
     ("gear", "bore.diameter", "the gear's bore"),
+    ("gear", "bore.across_flat", "the gear's bore"),
 ];
 
-/// The parameters that are the vehicle's own measures (F-411). With them the
-/// skeleton keeps its proportions, so they are proposed to follow the scale.
-const VEHICLE: [&str; 9] = [
-    "wheelbase",
-    "track",
-    "track_width",
-    "front_track",
-    "rear_track",
-    "track_front",
-    "track_rear",
-    "car_width",
-    "ride_height",
+/// The widths of what an extrusion cuts out of a body, by the shape in its
+/// sketch. Such a cut may be the hole of an axle, which keeps its size, or a
+/// wheel arch, which goes with the body. Nobody can tell the two apart, so
+/// one that follows the scale is said and not refused.
+const DRAWN: [(&str, &str); 4] = [
+    ("circle", "d"),
+    ("slot", "width"),
+    ("polygon", "across_flats"),
+    ("polygon", "across_corners"),
 ];
+
+/// Whether the parameter `name` is one of the vehicle's own measures (F-411).
+/// With them the skeleton keeps its proportions, so they are proposed to
+/// follow the scale.
+fn is_vehicles(name: &str) -> bool {
+    name == "car_width" || Measure::ALL.iter().any(|m| m.limits().contains(&name))
+}
 
 /// A size that stays the same at every scale, with the names its expression
 /// uses.
@@ -74,32 +85,60 @@ struct Kept {
     feature: String,
     what: &'static str,
     uses: BTreeSet<String>,
+    /// It is one of [`DRAWN`], which may follow.
+    drawn: bool,
 }
 
-/// The kept sizes of `model` that an expression works out from others.
+/// The names that the expression `size` uses; none for a plain number.
+fn names_in(size: Option<&Value>) -> BTreeSet<String> {
+    size.and_then(Value::as_str)
+        .filter(|source| *source != THROUGH)
+        .and_then(|source| expr::parse(source).ok())
+        .map(|source| source.names())
+        .unwrap_or_default()
+}
+
+/// The kept sizes of `model` that an expression works out from others, and
+/// those drawn for a cut.
 fn kept(model: &ProjectState) -> Vec<Kept> {
     let mut found = Vec::new();
     for part in model.part_ids() {
         let features = model.part(part).and_then(|graph| graph.get("features"));
-        for feature in features.and_then(Value::as_array).into_iter().flatten() {
+        let features: &[Value] = features
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice);
+        let cut: BTreeSet<&str> = features
+            .iter()
+            .filter(|one| one["type"] == "extrude" && one["operation"] == "cut")
+            .filter_map(|one| one["profile"].as_str())
+            .collect();
+        for feature in features {
             let text = |key: &str| feature.get(key).and_then(Value::as_str);
-            for (kind, field, what) in KEPT {
-                if text("type") != Some(kind) {
-                    continue;
-                }
-                let size = field.split('.').try_fold(feature, |at, key| at.get(key));
-                let uses: BTreeSet<String> = size
-                    .and_then(Value::as_str)
-                    .and_then(|source| expr::parse(source).ok())
-                    .map(|source| source.names())
-                    .unwrap_or_default();
+            let mut keep = |what: &'static str, size: Option<&Value>, drawn: bool| {
+                let uses = names_in(size);
                 if !uses.is_empty() {
                     found.push(Kept {
                         part: part.to_string(),
                         feature: text("id").unwrap_or_default().to_string(),
                         what,
                         uses,
+                        drawn,
                     });
+                }
+            };
+            for (kind, field, what) in KEPT {
+                if text("type") == Some(kind) {
+                    let size = field.split('.').try_fold(feature, |at, key| at.get(key));
+                    keep(what, size, false);
+                }
+            }
+            if text("id").is_some_and(|id| cut.contains(id)) {
+                let entities = feature.get("entities").and_then(Value::as_array);
+                for entity in entities.into_iter().flatten() {
+                    for (shape, field) in DRAWN {
+                        let size = entity.get(shape).and_then(|shape| shape.get(field));
+                        keep("the width of what is cut out", size, true);
+                    }
                 }
             }
         }
@@ -130,7 +169,7 @@ pub enum ToScale {
     Follows,
     /// It could: a length somebody typed, that no wall and no hole hangs on.
     Can,
-    /// It could, and is one of the vehicle's own measures ([`VEHICLE`]).
+    /// It could, and is one of the vehicle's own measures ([`is_vehicles`]).
     Proposed,
 }
 
@@ -147,7 +186,7 @@ pub fn to_scale(model: &ProjectState) -> BTreeMap<String, ToScale> {
             ToScale::Follows
         } else {
             ties(model, name, &kept).ok()?;
-            if VEHICLE.contains(&name) {
+            if is_vehicles(name) {
                 ToScale::Proposed
             } else {
                 ToScale::Can
@@ -179,7 +218,8 @@ fn ties(model: &ProjectState, name: &str, kept: &[Kept]) -> Result<String, Strin
         .filter(|value| value.dimension == Dimension::LENGTH)
         .ok_or_else(|| format!("{name} is no length, so it has no scale"))?;
     let hangs_on = params.dependents(name);
-    if let Some(kept) = kept.iter().find(|one| !one.uses.is_disjoint(&hangs_on)) {
+    let mut kept = kept.iter().filter(|one| !one.drawn);
+    if let Some(kept) = kept.find(|one| !one.uses.is_disjoint(&hangs_on)) {
         return Err(format!(
             "{} of {}/{} hangs on {name} and has its real size at every scale; give it a size of \
              its own first",
@@ -268,7 +308,8 @@ pub(crate) fn set_scale(input: &SetScaleInput, model: &ProjectState) -> Result<O
 
 /// Whether the step of `actor` from `before` to `after` leaves every wall and
 /// every hole at its real size (F-103). One that was tied to the scale before
-/// does not count.
+/// does not count. One that was drawn for a cut is only warned about
+/// ([`DRAWN`]).
 pub(crate) fn keeps(
     before: &ProjectState,
     after: &ProjectState,
@@ -293,7 +334,8 @@ pub(crate) fn keeps(
             through.join(" and ")
         )
     };
-    if !actor.is_model() {
+    let refused = |one: &&Kept| actor.is_model() && !one.drawn;
+    let Some(one) = new.clone().find(refused) else {
         let warnings = new.map(|one| {
             Warning::new("SCALED_SIZE")
                 .in_part(&one.part)
@@ -301,10 +343,6 @@ pub(crate) fn keeps(
                 .saying(format!("{}, so another scale changes it", said(one)))
         });
         return Ok(warnings.collect());
-    }
-    let mut new = new;
-    let Some(one) = new.next() else {
-        return Ok(Vec::new());
     };
     let mut err = ToolError::new(
         ErrorCode::InvalidInput,

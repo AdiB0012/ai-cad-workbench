@@ -5,10 +5,14 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeSet;
+
+use acw_checks::vehicle::Measure;
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::Catalog;
-use acw_tools::scale::{ToScale, to_scale};
+use acw_tools::catalogue;
+use acw_tools::scale::{KEPT, ToScale, to_scale};
 use acw_tools::{
     CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
     Request, Sinks, ToolError,
@@ -332,6 +336,86 @@ fn what_cannot_follow_says_why() {
     }
 }
 
+/// A size of a feature that no list has fails here, so that whoever adds one
+/// says whether it goes with the body or stays.
+#[test]
+fn every_size_of_a_feature_follows_or_is_kept() {
+    let follows = [
+        // Where something stands, or goes from and to.
+        "alignment_pin.at.at",
+        "component.at",
+        "component.offset",
+        "dovetail.from",
+        "dovetail.to",
+        "gear.at",
+        "gear.offset",
+        "hole.at.at",
+        "import.at",
+        "import.offset",
+        "pattern.linear.spacing",
+        "pin.at.at",
+        "snap_fit.at.at",
+        "standard_part.at.at",
+        "standard_part.offset",
+        "text.at",
+        // How large the body and what is written on it are.
+        "chamfer.distance",
+        "chamfer.distance2",
+        "extrude.distance",
+        "fillet.radius",
+        "text.depth",
+        "text.height",
+        // A shaft is cut to fit.
+        "component.length",
+        "standard_part.length",
+    ];
+    let all = catalogue::generate(&Registry::new());
+    let mut open = BTreeSet::new();
+    for tool in all["tools"].as_array().unwrap() {
+        let kind = tool["name"].as_str().unwrap().strip_prefix("add_");
+        let Some(kind) = kind.filter(|kind| *kind != "body_over") else {
+            continue;
+        };
+        let mut sizes = BTreeSet::new();
+        sizes_in(&tool["input"], "", &mut sizes);
+        for size in sizes {
+            let kept = KEPT
+                .iter()
+                .any(|(of, field, _)| *of == kind && *field == size);
+            let known = format!("{kind}.{size}");
+            if !kept && !follows.contains(&known.as_str()) {
+                open.insert(known);
+            }
+        }
+    }
+    assert_eq!(open, BTreeSet::new());
+}
+
+/// The lengths that the input `schema` takes, by the fields that lead there.
+fn sizes_in(schema: &Value, at: &str, found: &mut BTreeSet<String>) {
+    match schema {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                if key == "properties" {
+                    for (name, inner) in inner.as_object().unwrap() {
+                        match name.strip_suffix("_mm") {
+                            Some(size) => found.insert(format!("{at}{size}")),
+                            None => {
+                                sizes_in(inner, &format!("{at}{name}."), found);
+                                false
+                            }
+                        };
+                    }
+                } else {
+                    sizes_in(inner, at, found);
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|one| sizes_in(one, at, found)),
+        _ => {}
+    }
+}
+
 /// F-103, AD-17: the assistant cannot tie a wall to the scale, whichever tool
 /// it takes. The user can, and is told.
 #[test]
@@ -346,6 +430,11 @@ fn no_step_of_the_assistant_makes_a_wall_follow_the_scale() {
         (
             "set_feature",
             json!({ "part": "tray", "id": "wire", "set": { "diameter_mm": { "expr": "35 mm / scale" } } }),
+            "wire",
+        ),
+        (
+            "set_feature",
+            json!({ "part": "tray", "id": "wire", "set": { "depth_mm": { "expr": "14 mm / scale" } } }),
             "wire",
         ),
     ] {
@@ -385,4 +474,61 @@ fn no_step_of_the_assistant_makes_a_wall_follow_the_scale() {
         json!({ "name": "tray_h", "value": "25 mm" }),
     );
     assert_eq!(next.warnings, []);
+}
+
+/// A round cut may be the hole of an axle or a wheel arch, so one that follows
+/// the scale is told, to the assistant as well, and goes through.
+#[test]
+fn a_hole_drawn_for_a_cut_is_told_when_it_follows() {
+    let mut bench = Bench::new();
+    let sketch = json!({ "part": "tray", "id": "axle", "intent": "The hole of the axle",
+        "on": { "face": "body.start" },
+        "entities": [{ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": { "expr": "56 mm / scale" } } }] });
+    let drawn = bench.asks("add_sketch", &sketch);
+    assert!(drawn.ok, "{:?}", drawn.error);
+    assert_eq!(drawn.warnings, []);
+    let cut = json!({ "part": "tray", "id": "axle_cut", "intent": "It goes through",
+        "profile": "axle", "distance_mm": "through", "direction": "reverse", "operation": "cut" });
+    let cut = bench.asks("add_extrude", &cut);
+    assert!(cut.ok, "{:?}", cut.error);
+    let told = |envelope: &Envelope| -> Vec<(String, Option<String>)> {
+        let warnings = envelope.warnings.iter();
+        let warnings = warnings.filter(|w| w.code == "SCALED_SIZE");
+        warnings
+            .map(|w| (w.code.clone(), w.feature.clone()))
+            .collect()
+    };
+    assert_eq!(told(&cut), [("SCALED_SIZE".into(), Some("axle".into()))]);
+
+    // The same for a parameter that is to follow.
+    let mut bench = Bench::new();
+    bench.done(
+        "set_parameter",
+        json!({ "name": "axle_d", "value": "8 mm" }),
+    );
+    let mut sketch = sketch;
+    sketch["entities"][0]["circle"]["d_mm"] = json!({ "expr": "axle_d" });
+    bench.done("add_sketch", sketch);
+    bench.done(
+        "add_extrude",
+        json!({ "part": "tray", "id": "axle_cut", "intent": "It goes through",
+        "profile": "axle", "distance_mm": "through", "direction": "reverse", "operation": "cut" }),
+    );
+    assert_eq!(to_scale(bench.state())["axle_d"], ToScale::Can);
+    let tied = bench.done("set_scale", json!({ "one_to": 8, "follow": ["axle_d"] }));
+    assert_eq!(told(&tied), [("SCALED_SIZE".into(), Some("axle".into()))]);
+}
+
+/// Every parameter that can hold a limit of the vehicle is one of its own
+/// measures (F-411).
+#[test]
+fn the_limits_of_the_vehicle_are_proposed_to_follow() {
+    let mut bench = Bench::new();
+    let limits = Measure::ALL.iter().flat_map(|measure| measure.limits());
+    for name in limits {
+        if bench.state().params().source(name).is_none() {
+            bench.done("set_parameter", json!({ "name": name, "value": "9 mm" }));
+        }
+        assert_eq!(to_scale(bench.state())[*name], ToScale::Proposed, "{name}");
+    }
 }

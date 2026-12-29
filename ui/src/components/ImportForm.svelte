@@ -14,7 +14,7 @@
   import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { targetIn } from '../lib/menu/forms';
-  import { importCalls, isStl, scaleHint, startImport, UNIT_NAMES, UPS, type ImportTarget, type ImportValues, type Unit, type Up } from '../lib/menu/imports';
+  import { importCalls, isStl, scaleHint, scaleIsShared, startImport, UNIT_NAMES, UPS, type ImportTarget, type ImportValues, type Unit, type Up } from '../lib/menu/imports';
   import { BASE_PLANES, newPart } from '../lib/menu/shapes';
   import { sizeText } from '../lib/references';
   import { selectionLabel } from '../lib/selection-label';
@@ -44,7 +44,13 @@
     const made = newPart(t('import.newPartName'), core.parts);
     return { part: made.part, made: { tool: 'create_part', input: made }, face: null };
   });
-  const values = $derived(startImport(typed, target, part?.features ?? [], core.imports, picked.file, t('import.reason')));
+  /** Whether another scale moves more than this file. Then one typed here before counts no longer. */
+  const shared = $derived(scaleIsShared(core.imports, core.parts));
+  const own = $derived.by((): Partial<ImportValues> => {
+    const { one_to, ...rest } = typed;
+    return shared || one_to === undefined ? rest : typed;
+  });
+  const values = $derived(startImport(own, target, part?.features ?? [], core.imports, picked.file, t('import.reason')));
   const calls = $derived(importCalls(values, picked, target, core.imports, core.parameters.map((p) => p.name)));
   const draft = new Draft(core, menu, () => calls);
 
@@ -53,8 +59,6 @@
     const box = draft.shown?.result?.ok ? (draft.shown.result.measure.bbox_mm as { size?: unknown } | undefined)?.size : null;
     return Array.isArray(box) ? sizeText(box.map(Number)) : null;
   });
-  /** Whether another scale moves more than this file: it is the project's. */
-  const shared = $derived(core.imports.followed || core.imports.blueprints.some((b) => b.blueprint.full_size) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
 
   // A face picked in the view is where the file goes, and its part the one it goes into.
   let seen = untrack(() => JSON.stringify(core.selectedRefs));

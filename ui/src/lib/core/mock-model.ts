@@ -161,7 +161,7 @@ export function followers(parameters: ParameterView[]): Set<string> {
 }
 
 /** The vehicle's own measures, which the core proposes to tie to the scale. */
-const OWN_MEASURES = ['wheelbase', 'track', 'track_width', 'front_track', 'rear_track', 'track_front', 'track_rear', 'car_width', 'ride_height'];
+const OWN_MEASURES = ['wheelbase', 'track', 'track_width', 'front_track', 'rear_track', 'track_front', 'track_rear', 'car_width', 'ride_height', 'ground_clearance'];
 
 /** What a hole or a wall hangs on by its name. The core looks at what uses the parameter. */
 const KEEPS_ITS_SIZE = /wall|hole|bolt|screw|shaft|bore/;
