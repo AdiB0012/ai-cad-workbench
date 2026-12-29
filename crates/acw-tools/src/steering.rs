@@ -1,0 +1,728 @@
+//! `set_steering@1` (F-412): from the king pins, the axles and the wanted
+//! lock to the arms, the rods and the turn of the servo. Hand edits, the
+//! agent and MCP clients run the same code (F-902).
+//!
+//! **A steering is parameters and points.** The rules engine works its
+//! lengths out ([`acw_rules::steering`]), and the call writes them as
+//! parameters named after the steering, so the uprights, the rack and the
+//! rods are drawn with them (F-102). The two lengths no formula gives, the
+//! arms and the travel, are functions of the expression language
+//! ([`acw_core::expr::Func::Steering`]), and everything else is a formula
+//! over them. So a longer wheelbase or a larger lock moves the arms without
+//! another call, and a lock the servo cannot reach is refused wherever it is
+//! changed. The points where the rods are hinged stand in the skeleton
+//! (F-117).
+//!
+//! **What belongs to a steering** is known by its arms: the parameter
+//! `<name>_arm` holds a call of such a function. A call with the same name
+//! writes all of it anew, and takes away what it has no use for.
+
+use acw_core::component::{self};
+use acw_core::expr::{self, Expr, Func, Length};
+use acw_core::graph::BaseAxis;
+use acw_core::linear::difference;
+use acw_core::skeleton::Point3;
+use acw_core::{ChangeSet, Dimension, Element, Evaluation, ProjectState, carried};
+use acw_rules::steering::{self, Car, Drive, Linkage};
+use serde_json::json;
+
+use crate::assembly::{interfaces_on, places_on, record};
+use crate::core_executor::invalid;
+use crate::edit::to_graph;
+use crate::envelope::Outcome;
+use crate::error::ToolError;
+use crate::motion::nothing_turns;
+use crate::parameter::{check_new_name, intent_record, users};
+use crate::policy::Context;
+use crate::tools::set_steering::{SetSteeringInput, SteeringDrive, SteeringMeasure};
+use crate::types::Id;
+
+/// What a steering can write: its parameters, by what follows its name, and
+/// what each of them is.
+const PARAMETERS: [(&str, &str); 14] = [
+    ("lock", "How far the inner front wheel turns"),
+    (
+        "ackermann",
+        "The share of the Ackermann condition: 1 lets both front wheels roll without slip in a \
+         turn, and 0 turns them alike",
+    ),
+    ("turn", "How far the servo turns each way"),
+    ("servo", "How far the servo can turn each way"),
+    ("rod", "How long the rods are, from hinge to hinge"),
+    ("apart", "How far apart the two holes of the rocker are"),
+    ("behind", "How far the steering is behind the king pins"),
+    ("kingpins", "How far apart the king pins are"),
+    ("wheelbase", "How far apart the axles are"),
+    (
+        "angle",
+        "How far the steering arms lean inward: they point at the middle of the rear axle",
+    ),
+    (
+        "outer",
+        "How far the outer front wheel turns when the inner one is at full lock",
+    ),
+    (
+        "arm",
+        "How long the steering arms are, from the king pin to the rod",
+    ),
+    ("travel", "How far the rack slides each way"),
+    ("rack", "How far apart the two joints of the rack are"),
+];
+
+/// The horn is one more: what it is depends on what it moves.
+const HORN: &str = "horn";
+
+/// The points it writes.
+const POINTS: [(&str, &str); 4] = [
+    ("arm_left", "Where the rod is hinged on the left upright"),
+    ("arm_right", "Where the rod is hinged on the right upright"),
+    ("rod_left", "The other end of the left rod"),
+    ("rod_right", "The other end of the right rod"),
+];
+
+/// Where a steering is: the names and the places its call gives.
+struct Site<'m> {
+    /// The points of the two king pins, the left one first.
+    pins: [&'m Point3; 2],
+    at: &'m Point3,
+    /// The axis across the car, 0 for X and 1 for Y, and the one along it.
+    across: usize,
+    along: usize,
+    /// 1 when the car drives the positive way of its axis, else -1.
+    forward: f64,
+    /// 1 when the left king pin lies the positive way of the right one, else
+    /// -1.
+    left: f64,
+    /// The distances as expressions: of the king pins, of the axles, and how
+    /// far the steering lies behind the king pins.
+    kingpins: String,
+    wheelbase: String,
+    behind: String,
+    rack: bool,
+}
+
+/// `set_steering@1`: a steering comes, changes or goes.
+pub fn set_steering(
+    input: &SetSteeringInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let name = input.name.as_str();
+    let mut drafts = Drafts::new(name, model)?;
+    if input.removes() {
+        if !drafts.known {
+            return Err(invalid(
+                "name",
+                format!(
+                    "there is no steering {name:?} to remove; to make one, give kingpins, rear, \
+                     at, lock_deg and the servo"
+                ),
+            ));
+        }
+        let (change, _) = drafts.done(input, ctx)?;
+        let mut outcome = Outcome::measured(&removed());
+        outcome.change = serde_json::to_value(&change).ok();
+        return Ok(outcome);
+    }
+    let values = model.params().evaluate();
+    let site = Site::of(input, model, &values)?;
+    let source = |field: &str, value: &serde_json::Value| {
+        let written = to_graph(field, value);
+        written.as_str().unwrap_or_default().to_string()
+    };
+    let lock = source("lock_deg", &json!(input.lock_deg));
+    drafts.put("lock", &lock)?;
+    let share = input.ackermann_pct.unwrap_or(100.0) / 100.0;
+    drafts.put("ackermann", &share.to_string())?;
+    let kingpins = drafts.short("kingpins", &site.kingpins)?;
+    let wheelbase = drafts.short("wheelbase", &site.wheelbase)?;
+    let behind = drafts.short("behind", &site.behind)?;
+    let p = |role: &str| format!("{name}_{role}");
+    let (lock, share, arm, angle) = (p("lock"), p("ackermann"), p("arm"), p("angle"));
+    // Both sides times the distance: in front of the king pins, the arms
+    // point the other way.
+    drafts.put(
+        "angle",
+        &format!("atan2({share} * {kingpins} / 2 * {behind}, {wheelbase} * {behind})"),
+    )?;
+    drafts.put(
+        "outer",
+        &format!(
+            "atan2(sin({lock}), cos({lock}) + {share} * {kingpins} / {wheelbase} * sin({lock}))"
+        ),
+    )?;
+    let most = most_turn(input, model)?;
+    // What the call says holds. A servo by itself keeps a reserve.
+    let turns = input
+        .turn_deg
+        .unwrap_or_else(|| most.min(steering::TURN_DEG));
+    let car = format!("{kingpins}, {wheelbase}, {share}, {lock}, {behind}");
+    // How far inward of its king pin a rod starts, and along the car.
+    let (inward, along) = (
+        format!("{arm} * sin({angle})"),
+        format!("{arm} * cos({angle})"),
+    );
+    if site.rack {
+        if input.apart_mm.is_some() {
+            return Err(invalid("apart_mm", "a rack has no holes to be apart"));
+        }
+        let Some(length) = &input.rod_mm else {
+            return Err(invalid(
+                "rod_mm",
+                "say how long the rods of the rack are: as long as the wishbones, and a wheel \
+                 steers least while it moves up and down",
+            ));
+        };
+        let rod = p("rod");
+        drafts.put("rod", &source("rod_mm", &json!(length)))?;
+        let (horn, turn) = (p(HORN), p("turn"));
+        if let Some(length) = &input.horn_mm {
+            drafts.put(HORN, &source("horn_mm", &json!(length)))?;
+            drafts.put("servo", &format!("{most} deg"))?;
+            let with = format!("{car}, {rod}, {horn}, {}", p("servo"));
+            drafts.put("arm", &format!("rack_arm({with})"))?;
+            drafts.put("travel", &format!("rack_travel({with})"))?;
+            let travel = p("travel");
+            drafts.put(
+                "turn",
+                &format!("atan2({travel}, sqrt({horn} ^ 2 - {travel} ^ 2))"),
+            )?;
+        } else {
+            drafts.put("turn", &format!("{turns} deg"))?;
+            drafts.put("arm", &format!("rack_arm({car}, {rod})"))?;
+            drafts.put("travel", &format!("rack_travel({car}, {rod})"))?;
+            drafts.put(HORN, &format!("{} / sin({turn})", p("travel")))?;
+        }
+        drafts.put(
+            "rack",
+            &format!("{kingpins} - 2 * ({inward} + sqrt({rod} ^ 2 - ({behind} - {along}) ^ 2))"),
+        )?;
+    } else {
+        for (field, given) in [
+            ("rod_mm", input.rod_mm.is_some()),
+            ("horn_mm", input.horn_mm.is_some()),
+        ] {
+            if given {
+                return Err(invalid(
+                    field,
+                    "a rocker's holes and its rods follow from the lock; leave it out",
+                ));
+            }
+        }
+        drafts.put("turn", &format!("{turns} deg"))?;
+        let apart = input.apart_mm.as_ref();
+        let apart = apart.map_or("0 mm".into(), |mm| source("apart_mm", &json!(mm)));
+        drafts.put("apart", &apart)?;
+        let with = format!("{car}, {}, {}", p("apart"), p("turn"));
+        drafts.put("arm", &format!("rocker_arm({with})"))?;
+        drafts.put(HORN, &format!("rocker_horn({with})"))?;
+        drafts.put(
+            "rod",
+            &format!(
+                "sqrt(({behind} - {along} - {} * {behind} / abs({behind})) ^ 2 + ({kingpins} / 2 \
+                 - {inward} - {} / 2) ^ 2)",
+                p(HORN),
+                p("apart")
+            ),
+        )?;
+    }
+    drafts.points(&site, &behind)?;
+    let (change, after) = drafts.done(input, ctx)?;
+    let mut outcome = Outcome::measured(&measured(name, &after)?);
+    outcome.change = serde_json::to_value(&change).ok();
+    Ok(outcome)
+}
+
+/// How far the servo of the call may turn each way, in degrees: what the
+/// call says, and no more than the servo can.
+fn most_turn(input: &SetSteeringInput, model: &ProjectState) -> Result<f64, ToolError> {
+    let can = match &input.servo {
+        None => None,
+        Some(servo) => {
+            let place = servo.as_str();
+            // A part is named by its place or by itself, as the call has it.
+            let place = model
+                .placements()
+                .find(|(id, placed)| *id == place || placed.part == place)
+                .map_or(place, |(id, _)| id);
+            let spec: component::Spec =
+                carried::spec_at(model, place).map_err(|why| invalid("servo", why))?;
+            let can = spec.electrical.as_ref().and_then(|data| data.turn_deg);
+            if can.is_none() && input.turn_deg.is_none() {
+                return Err(invalid(
+                    "turn_deg",
+                    format!(
+                        "nobody wrote down how far {} turns: give turn_deg from its data sheet, \
+                         or measure it",
+                        spec.model
+                    ),
+                ));
+            }
+            can
+        }
+    };
+    let can = can.map(|deg| deg.min(steering::MOST_TURN_DEG));
+    match (input.turn_deg, can) {
+        (Some(wanted), Some(can)) if wanted > can => Err(invalid(
+            "turn_deg",
+            format!("the servo turns {can} degrees each way, not {wanted}"),
+        )),
+        (Some(wanted), _) => Ok(wanted),
+        (None, can) => Ok(can.unwrap_or(steering::TURN_DEG)),
+    }
+}
+
+impl<'m> Site<'m> {
+    fn of(
+        input: &SetSteeringInput,
+        model: &'m ProjectState,
+        values: &Evaluation,
+    ) -> Result<Self, ToolError> {
+        // Every element has a point; its direction says what it is good for.
+        let element = |field: &str, id: Option<&Id>| {
+            let id = id.map(Id::as_str).unwrap_or_default();
+            let element = model.skeleton_element(id).ok_or_else(|| {
+                let axes = model.skeleton().filter(|(_, it)| it.is_axis_or_point());
+                let names: Vec<&str> = axes.map(|(name, _)| name).collect();
+                invalid(
+                    field,
+                    format!(
+                        "the skeleton has no {id:?}; its axes and points are {}",
+                        names.join(", ")
+                    ),
+                )
+            })?;
+            let (point, axis) = match element {
+                Element::Axis { axis, through } => (through, Some(*axis)),
+                Element::Point { at } => (at, None),
+                Element::Plane { .. } | Element::Space { .. } => {
+                    return Err(invalid(field, format!("{id:?} is no axis and no point")));
+                }
+            };
+            let frame = element
+                .resolve(id, values)
+                .map_err(|err| invalid(field, err.to_string()))?;
+            Ok((point, axis, frame.point))
+        };
+        let [left_id, right_id] = match &input.kingpins {
+            Some([left, right]) => [Some(left), Some(right)],
+            None => [None, None],
+        };
+        let (left_pin, left_axis, left) = element("kingpins[0]", left_id)?;
+        let (right_pin, right_axis, right) = element("kingpins[1]", right_id)?;
+        for (field, axis) in [("kingpins[0]", left_axis), ("kingpins[1]", right_axis)] {
+            if axis.is_some_and(|axis| axis != BaseAxis::Z) {
+                return Err(invalid(
+                    field,
+                    "a king pin is upright: an axis along Z, or a point",
+                ));
+            }
+        }
+        let across = usize::from((left[1] - right[1]).abs() >= (left[0] - right[0]).abs());
+        let along = 1 - across;
+        let word = ["X", "Y"][across];
+        if (left[along] - right[along]).abs() > 1e-6 {
+            return Err(invalid(
+                "kingpins",
+                "one king pin stands further forward than the other",
+            ));
+        }
+        let (at_point, at_axis, at) = element("at", input.at.as_ref())?;
+        let rack = match (at_axis, across) {
+            (Some(BaseAxis::Y), 1) | (Some(BaseAxis::X), 0) => true,
+            (Some(BaseAxis::Z), _) => false,
+            _ => {
+                return Err(invalid(
+                    "at",
+                    format!(
+                        "a rack slides along an axis across the car, along {word} here, and a \
+                         rocker turns about an upright one, along Z"
+                    ),
+                ));
+            }
+        };
+        if !rack && (at[across] - f64::midpoint(left[across], right[across])).abs() > 1e-6 {
+            return Err(invalid(
+                "at",
+                "the rocker has to turn half way between the two king pins, or the wheels turn \
+                 further to one side",
+            ));
+        }
+        let (rear_point, _, rear) = element("rear", input.rear.as_ref())?;
+        let forward = left[along] - rear[along];
+        if forward.abs() < 1e-6 {
+            return Err(invalid(
+                "rear",
+                "the rear axle is where the king pins are; name the other one",
+            ));
+        }
+        let forward = forward.signum();
+        let side = (left[across] - right[across]).signum();
+        let way = |ahead: &'m Point3, back: &'m Point3, axis: usize, sign: f64| {
+            if sign > 0.0 {
+                difference(&ahead[axis], &back[axis])
+            } else {
+                difference(&back[axis], &ahead[axis])
+            }
+        };
+        Ok(Self {
+            pins: [left_pin, right_pin],
+            at: at_point,
+            across,
+            along,
+            forward,
+            left: side,
+            kingpins: way(left_pin, right_pin, across, side),
+            wheelbase: way(left_pin, rear_point, along, forward),
+            behind: way(left_pin, at_point, along, forward),
+            rack,
+        })
+    }
+}
+
+/// The parameters and the points of a steering as the call writes them.
+struct Drafts<'m> {
+    name: &'m str,
+    model: &'m ProjectState,
+    /// There is a steering of this name already.
+    known: bool,
+    set: Vec<(String, String)>,
+    points: Vec<(String, Element)>,
+}
+
+/// What `<name>_arm` calls, for a steering.
+fn steers(model: &ProjectState, name: &str) -> Option<(Length, Vec<Expr>)> {
+    let source = model.params().source(&format!("{name}_arm"))?;
+    match expr::parse(source).ok()? {
+        Expr::Call(Func::Steering(length), with) => Some((length, with)),
+        _ => None,
+    }
+}
+
+impl<'m> Drafts<'m> {
+    fn new(name: &'m str, model: &'m ProjectState) -> Result<Self, ToolError> {
+        Ok(Self {
+            name,
+            model,
+            known: steers(model, name).is_some(),
+            set: Vec::new(),
+            points: Vec::new(),
+        })
+    }
+
+    /// Refuses a name that something else has already.
+    fn free(&self, name: &str, taken: bool, what: &str) -> Result<(), ToolError> {
+        if taken && !self.known {
+            return Err(invalid(
+                "name",
+                format!(
+                    "there is {what} {name:?} already, which is not of a steering; give the \
+                     steering another name"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The parameter `<name>_<role>`.
+    fn put(&mut self, role: &str, source: &str) -> Result<(), ToolError> {
+        let name = format!("{}_{role}", self.name);
+        let taken = self.model.params().source(&name).is_some();
+        self.free(&name, taken, "a parameter")?;
+        if !taken {
+            check_new_name(&name).map_err(|why| invalid("name", why))?;
+        }
+        self.set.push((name, source.to_string()));
+        Ok(())
+    }
+
+    /// `source` where it is one parameter, else a parameter that holds it:
+    /// the formulas use it more than once.
+    fn short(&mut self, role: &str, source: &str) -> Result<String, ToolError> {
+        if matches!(expr::parse(source), Ok(Expr::Name(_))) {
+            return Ok(source.to_string());
+        }
+        self.put(role, source)?;
+        Ok(format!("{}_{role}", self.name))
+    }
+
+    /// The two ends of each rod, at the height of the rack or the rocker.
+    fn points(&mut self, site: &Site<'_>, behind: &str) -> Result<(), ToolError> {
+        let p = |role: &str| format!("{}_{role}", self.name);
+        let plus = |sign: f64| if sign > 0.0 { "+" } else { "-" };
+        let mut made = Vec::new();
+        for (side, pin, sign) in [
+            ("left", site.pins[0], site.left),
+            ("right", site.pins[1], -site.left),
+        ] {
+            let mut arm = site.at.clone();
+            arm[site.along] = format!(
+                "{} {} {} * cos({})",
+                pin[site.along],
+                plus(-site.forward),
+                p("arm"),
+                p("angle")
+            );
+            arm[site.across] = format!(
+                "{} {} {} * sin({})",
+                pin[site.across],
+                plus(-sign),
+                p("arm"),
+                p("angle")
+            );
+            made.push((format!("arm_{side}"), arm));
+            let mut rod = site.at.clone();
+            if site.rack {
+                // Half way between the king pins, whatever the axis runs
+                // through.
+                rod[site.across] = format!(
+                    "{} {} ({} - {}) / 2",
+                    pin[site.across],
+                    plus(-sign),
+                    self.distance(site),
+                    p("rack")
+                );
+            } else {
+                rod[site.along] = format!(
+                    "{} {} {} * {behind} / abs({behind})",
+                    site.at[site.along],
+                    plus(site.forward),
+                    p(HORN)
+                );
+                rod[site.across] =
+                    format!("{} {} {} / 2", site.at[site.across], plus(sign), p("apart"));
+            }
+            made.push((format!("rod_{side}"), rod));
+        }
+        for (role, at) in made {
+            let name = p(&role);
+            self.free(
+                &name,
+                self.model.skeleton_element(&name).is_some(),
+                "an element",
+            )?;
+            self.points.push((name, Element::Point { at }));
+        }
+        Ok(())
+    }
+
+    /// The distance of the king pins as the formulas write it.
+    fn distance(&self, site: &Site<'_>) -> String {
+        let own = format!("{}_kingpins", self.name);
+        if self.set.iter().any(|(name, _)| *name == own) {
+            own
+        } else {
+            site.kingpins.clone()
+        }
+    }
+
+    /// The change and the model after it: what the steering had before and
+    /// has no use for any more goes, unless something else uses it.
+    fn done(
+        self,
+        input: &SetSteeringInput,
+        ctx: &Context,
+    ) -> Result<(ChangeSet, ProjectState), ToolError> {
+        let mut change = ChangeSet::default();
+        let known = PARAMETERS.iter().copied();
+        let horn = [(HORN, "How far from the servo's axis its rod is hinged")];
+        for (role, what) in known.chain(horn) {
+            let name = format!("{}_{role}", self.name);
+            if let Some((_, source)) = self.set.iter().find(|(set, _)| *set == name) {
+                let text = match &input.intent {
+                    Some(why) if role == "lock" => {
+                        format!("{}. {what}", why.as_str().trim_end_matches('.'))
+                    }
+                    _ => what.to_string(),
+                };
+                change = change
+                    .set_parameter(&name, source)
+                    .add_intent(&intent_record(&name), record(None, &text, ctx));
+            } else if self.known && self.model.params().source(&name).is_some() {
+                change = change.remove_parameter(&name);
+                change.intents.insert(intent_record(&name), None);
+            }
+        }
+        for (role, what) in POINTS {
+            let name = format!("{}_{role}", self.name);
+            if let Some((_, point)) = self.points.iter().find(|(set, _)| *set == name) {
+                change = change
+                    .set_element(&name, point.clone())
+                    .add_intent(&format!("skeleton.{name}"), record(None, what, ctx));
+            } else if self.known && self.model.skeleton_element(&name).is_some() {
+                self.unused(&name)?;
+                change = change.remove_element(&name);
+                change.intents.insert(format!("skeleton.{name}"), None);
+            }
+        }
+        let mut after = self.model.clone();
+        after
+            .apply(&change)
+            .map_err(|err| invalid("name", err.to_string()))?;
+        for (name, gone) in &change.parameters {
+            if gone.is_none()
+                && let Some(user) = users(&after, name).named().first()
+            {
+                return Err(invalid(
+                    "name",
+                    format!("{name} is in use by {user}, and this steering has none"),
+                ));
+            }
+        }
+        let (before, values) = (self.model.params().evaluate(), after.params().evaluate());
+        for (name, err) in &values.errors {
+            // A lock or a length that is wrong is said once, where it is.
+            if before.errors.contains_key(name) || matches!(err, acw_core::Error::Upstream { .. }) {
+                continue;
+            }
+            return Err(self.refused(name, err));
+        }
+        Ok((change, after))
+    }
+
+    /// The field of the call that the parameter `name` fails for.
+    fn refused(&self, name: &str, err: &acw_core::Error) -> ToolError {
+        let role = name.strip_prefix(&format!("{}_", self.name));
+        let field = match err {
+            acw_core::Error::Steering(why) => match &**why {
+                acw_rules::Error::Steering { field, .. } => match *field {
+                    "wheelbase" => "rear",
+                    field => field,
+                },
+                _ => "lock_deg",
+            },
+            _ => match role {
+                Some("rod") => "rod_mm",
+                Some(HORN) => "horn_mm",
+                Some("apart") => "apart_mm",
+                Some(_) => "lock_deg",
+                None => "name",
+            },
+        };
+        ToolError::invalid_value(field, err)
+    }
+
+    /// Refuses to take a point away that something stands on or turns about.
+    fn unused(&self, point: &str) -> Result<(), ToolError> {
+        let mut on = places_on(self.model, point);
+        on.extend(interfaces_on(self.model, point));
+        if let Some(first) = on.first() {
+            return Err(invalid(
+                "name",
+                format!("{first} is on {point:?}; put it on another element first"),
+            ));
+        }
+        nothing_turns(self.model, point, "name", |joint| {
+            joint.is_at_element(point)
+        })
+    }
+}
+
+fn removed() -> SteeringMeasure {
+    SteeringMeasure {
+        drive: None,
+        lock_deg: None,
+        outer_deg: None,
+        off_deg: None,
+        arm_mm: None,
+        arm_deg: None,
+        rod_mm: None,
+        rack_mm: None,
+        travel_mm: None,
+        horn_mm: None,
+        turn_deg: None,
+        parameters: Vec::new(),
+        points: Vec::new(),
+        top_view: None,
+    }
+}
+
+/// The linkage of the steering `name`, as its parameters have it.
+pub fn linkage_of(name: &str, model: &ProjectState, values: &Evaluation) -> Option<Linkage> {
+    let (length, with) = steers(model, name)?;
+    let with: Option<Vec<f64>> = with
+        .iter()
+        .map(|arg| Some(arg.eval(&|name| values.value(name)).ok()?.value))
+        .collect();
+    let with = with?;
+    let [
+        kingpins_mm,
+        wheelbase_mm,
+        share,
+        lock_deg,
+        behind_mm,
+        drive @ ..,
+    ] = with.as_slice()
+    else {
+        return None;
+    };
+    let car = Car {
+        kingpins_mm: *kingpins_mm,
+        wheelbase_mm: *wheelbase_mm,
+        share: *share,
+        lock_deg: *lock_deg,
+        behind_mm: *behind_mm,
+    };
+    let drive = match (length, drive) {
+        (Length::RackArm, [rod_mm, ..]) => Drive::Rack { rod_mm: *rod_mm },
+        (Length::RockerArm, [apart_mm, turn_deg]) => Drive::Rocker {
+            apart_mm: *apart_mm,
+            turn_deg: *turn_deg,
+        },
+        _ => return None,
+    };
+    Linkage::new(car, drive).ok()
+}
+
+fn measured(name: &str, model: &ProjectState) -> Result<SteeringMeasure, ToolError> {
+    let values = model.params().evaluate();
+    let linkage = linkage_of(name, model, &values)
+        .ok_or_else(|| invalid("name", "the steering does not come out"))?;
+    let value = |role: &str, dimension: Dimension| {
+        let value = values.value(&format!("{name}_{role}"))?;
+        (value.dimension == dimension).then(|| rounded(value.value))
+    };
+    let (mm, deg) = (
+        |role| value(role, Dimension::LENGTH),
+        |role| value(role, Dimension::ANGLE),
+    );
+    let is_rack = mm("rack").is_some();
+    let written = |roles: &mut dyn Iterator<Item = &str>, there: &dyn Fn(&str) -> bool| {
+        let mut names: Vec<String> = roles.map(|role| format!("{name}_{role}")).collect();
+        names.retain(|name| there(name));
+        names.sort_unstable();
+        names
+    };
+    Ok(SteeringMeasure {
+        drive: Some(if is_rack {
+            SteeringDrive::Rack
+        } else {
+            SteeringDrive::Rocker
+        }),
+        lock_deg: deg("lock"),
+        outer_deg: deg("outer"),
+        off_deg: Some(rounded(linkage.worst_deg())),
+        arm_mm: mm("arm"),
+        // In front of the king pins the arms point the other way, and lean
+        // outward by the same angle.
+        arm_deg: Some(rounded(linkage.arm_deg())),
+        rod_mm: mm("rod"),
+        rack_mm: mm("rack"),
+        travel_mm: mm("travel"),
+        horn_mm: mm(HORN),
+        turn_deg: deg("turn"),
+        parameters: written(
+            &mut PARAMETERS.iter().map(|(role, _)| *role).chain([HORN]),
+            &|name| model.params().source(name).is_some(),
+        ),
+        points: written(&mut POINTS.iter().map(|(role, _)| *role), &|name| {
+            model.skeleton_element(name).is_some()
+        }),
+        top_view: Some(linkage.top_view().rounded(10.0)),
+    })
+}
+
+/// Four decimals: a tenth of a micrometre.
+fn rounded(value: f64) -> f64 {
+    (value * 1e4).round() / 1e4
+}

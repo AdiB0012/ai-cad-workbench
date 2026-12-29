@@ -65,10 +65,12 @@ pub enum Error {
     },
     /// A steering cannot be made (F-412): the message says why, and `field`
     /// which of the values asked for is wrong, by the name `set_steering`
-    /// gives it.
+    /// gives it. `largest` is the largest lock that would do, in degrees,
+    /// where the lock is what is wrong.
     Steering {
         field: &'static str,
         message: String,
+        largest: Option<String>,
     },
     /// The app's letters do not read: a broken build (ACW-99).
     Lettering { message: String },

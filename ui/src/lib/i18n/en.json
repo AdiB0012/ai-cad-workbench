@@ -2657,6 +2657,7 @@
   "components.electrical.range": "Voltage",
   "components.electrical.current": "Steady current",
   "components.electrical.capacity": "Capacity",
+  "components.electrical.turn": "Turns each way",
   "components.unit.mm": "mm",
   "components.unit.degrees": "°",
   "components.unit.g": "g",

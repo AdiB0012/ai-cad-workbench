@@ -2775,6 +2775,8 @@ export interface ComponentDraft {
         nominal_voltage_v?: number;
         current_a?: number;
         capacity_mah?: number;
+        /** How far a servo turns each way from its middle. */
+        turn_deg?: number;
       })
     | null;
   price?: { amount: number; currency: string } | null;

@@ -38,6 +38,11 @@ pub enum Why {
     MixedUnits,
     /// A function got the wrong number or kind of values.
     BadArguments { function: String },
+    /// A steering cannot turn its wheels that far; `largest` degrees is the
+    /// most (F-412).
+    LockTooLarge { largest: String },
+    /// No steering has these sizes.
+    NoSteering,
     /// No number comes out, as after a division by zero.
     NoNumber,
     /// The parameters of `names` depend on each other, in a loop.
@@ -110,6 +115,15 @@ impl Why {
             },
             Error::WrongArguments { function, .. } => Self::BadArguments {
                 function: (*function).to_string(),
+            },
+            Error::Steering(why) => match &**why {
+                acw_rules::Error::Steering {
+                    largest: Some(largest),
+                    ..
+                } => Self::LockTooLarge {
+                    largest: largest.clone(),
+                },
+                _ => Self::NoSteering,
             },
             Error::DivisionByZero | Error::NotFinite | Error::PowerOutOfRange => Self::NoNumber,
             Error::Cycle { path } => Self::Loop {

@@ -54,7 +54,7 @@
 //!   6.1, on Freudenstein's equation
 //!   (<https://ingmec.ual.es/tmm/L06_07_example1.html>, read 2026-12-29).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 
@@ -137,12 +137,12 @@ pub type Seen = [f64; 2];
 
 /// The front wheels turned to the left as far as they go, seen from above
 /// (F-412): what the window draws.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopView {
     /// The left wheel, which is the inner one, then the right.
     pub wheels: [WheelSeen; 2],
     /// The pin of the rocker, for a steering that has one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<Seen>,
     /// The middle of the rear axle.
     pub rear: Seen,
@@ -155,7 +155,7 @@ pub struct TopView {
 }
 
 /// One front wheel of a [`TopView`].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WheelSeen {
     /// The king pin the wheel turns about.
     pub kingpin: Seen,
@@ -262,7 +262,33 @@ impl Car {
     }
 }
 
+impl TopView {
+    /// The same with every number to one part in `steps`: a picture needs no
+    /// more.
+    pub fn rounded(&self, steps: f64) -> Self {
+        let round = |value: f64| (value * steps).round() / steps;
+        let point = |point: Seen| point.map(round);
+        Self {
+            wheels: self.wheels.map(|wheel| WheelSeen {
+                kingpin: point(wheel.kingpin),
+                turned_deg: round(wheel.turned_deg),
+                arm: point(wheel.arm),
+                drive: point(wheel.drive),
+            }),
+            pin: self.pin.map(point),
+            rear: point(self.rear),
+            centre: point(self.centre),
+            radius_mm: round(self.radius_mm),
+        }
+    }
+}
+
 impl Linkage {
+    /// The angle of the steering arms to the car's length ([`Car::arm_deg`]).
+    pub fn arm_deg(&self) -> f64 {
+        self.car.arm_deg()
+    }
+
     /// The lengths that meet the condition straight ahead and at full lock
     /// both ways, or why there are none.
     pub fn new(car: Car, drive: Drive) -> Result<Self, Error> {
@@ -270,8 +296,7 @@ impl Linkage {
             return Ok(found);
         }
         let most = largest_lock(car, |car| matches!(Self::find(car, drive), Ok(Some(_))));
-        Err(refused(
-            "lock_deg",
+        Err(too_far(
             format!(
                 "no rods turn both wheels to a lock of {}° here: at least one would pull along \
                  its arm before. {}",
@@ -283,6 +308,7 @@ impl Linkage {
                         .into(),
                 }
             ),
+            most,
         ))
     }
 
@@ -458,8 +484,7 @@ pub fn driven_rack(car: Car, rod_mm: f64, horn_mm: f64, most_deg: f64) -> Result
         car,
         |car| matches!(Linkage::find(car, drive), Ok(Some(linkage)) if reaches(&linkage)),
     );
-    Err(refused(
-        "lock_deg",
+    Err(too_far(
         format!(
             "a lock of {}° needs the rack to slide {} mm each way, and a horn of {} mm on a servo \
              that turns {}° each way moves it by {} mm. {}",
@@ -473,6 +498,7 @@ pub fn driven_rack(car: Car, rod_mm: f64, horn_mm: f64, most_deg: f64) -> Result
                 None => "It can turn the wheels by less than a degree".into(),
             }
         ),
+        most,
     ))
 }
 
@@ -684,7 +710,20 @@ fn four_bar(pin: P, arms: [f64; 3], turns: [f64; 3], apart: f64) -> Option<Lengt
 type Lengths3 = (f64, f64, f64);
 
 fn refused(field: &'static str, message: String) -> Error {
-    Error::Steering { field, message }
+    Error::Steering {
+        field,
+        message,
+        largest: None,
+    }
+}
+
+/// A lock that is too large, with the largest one there is.
+fn too_far(message: String, largest: Option<f64>) -> Error {
+    Error::Steering {
+        field: "lock_deg",
+        message,
+        largest: largest.map(|deg| deg.to_string()),
+    }
 }
 
 /// A number in a message: two decimals at most.
@@ -714,9 +753,25 @@ mod tests {
 
     fn message(error: Error) -> (&'static str, String) {
         match error {
-            Error::Steering { field, message } => (field, message),
+            Error::Steering { field, message, .. } => (field, message),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The largest lock that a refusal names, in its message as well.
+    fn largest(error: Error) -> f64 {
+        let Error::Steering {
+            field: "lock_deg",
+            message,
+            largest: Some(largest),
+        } = error
+        else {
+            panic!("{error:?}")
+        };
+        assert!(message.ends_with(&format!(" is {largest}°")), "{message}");
+        largest
+            .parse()
+            .unwrap_or_else(|_| panic!("no number: {largest}"))
     }
 
     /// The table of Firgelli's article: king pins 1.30 m apart, wheelbase
@@ -879,17 +934,9 @@ mod tests {
         assert_eq!(driven_rack(CAR, rod, horn + 1e-6, 60.0).unwrap(), free);
         near(horn_turn_deg(free.travel, horn).unwrap(), 60.0, 1e-6);
         // A shorter one is not, and the lock it names is the largest.
-        let (field, text) = message(driven_rack(CAR, rod, 12.0, 60.0).unwrap_err());
-        assert_eq!(field, "lock_deg");
-        let most: f64 = text
-            .split("reach is ")
-            .nth(1)
-            .and_then(|rest| rest.strip_suffix('°'))
-            .unwrap()
-            .parse()
-            .unwrap();
+        let most = largest(driven_rack(CAR, rod, 12.0, 60.0).unwrap_err());
         let at = |lock_deg| Car { lock_deg, ..CAR };
-        assert!((15.0..30.0).contains(&most), "{text}");
+        assert!((15.0..30.0).contains(&most), "{most}");
         assert!(driven_rack(at(most), rod, 12.0, 60.0).is_ok());
         assert!(driven_rack(at(most + 0.1), rod, 12.0, 60.0).is_err());
         // One that moves nothing says so.
@@ -910,17 +957,9 @@ mod tests {
                 turn_deg: 45.0,
             },
         ] {
-            let (field, text) = message(Linkage::new(far, drive).unwrap_err());
-            assert_eq!(field, "lock_deg");
-            let most: f64 = text
-                .split("largest lock is ")
-                .nth(1)
-                .and_then(|rest| rest.strip_suffix('°'))
-                .unwrap_or_else(|| panic!("{text}"))
-                .parse()
-                .unwrap();
+            let most = largest(Linkage::new(far, drive).unwrap_err());
             let at = |lock_deg| Linkage::new(Car { lock_deg, ..CAR }, drive);
-            assert!(at(most).is_ok() && at(most + 0.1).is_err(), "{text}");
+            assert!(at(most).is_ok() && at(most + 0.1).is_err(), "{most}");
         }
     }
 

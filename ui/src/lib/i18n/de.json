@@ -2657,6 +2657,7 @@
   "components.electrical.range": "Spannung",
   "components.electrical.current": "Dauerstrom",
   "components.electrical.capacity": "Kapazität",
+  "components.electrical.turn": "Dreht nach jeder Seite",
   "components.unit.mm": "mm",
   "components.unit.degrees": "°",
   "components.unit.g": "g",
