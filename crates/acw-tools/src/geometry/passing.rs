@@ -242,7 +242,7 @@ impl Gate {
             }
         }
         let still = self.collisions(state, clearance_mm, None, false);
-        self.read_ways(&mut out, &solids, places, &trouble, &still.findings);
+        self.read_ways(&mut out, &solids, places, &trouble, &still);
         out
     }
 
@@ -501,7 +501,7 @@ impl Gate {
         stage: &Stage,
         places: Option<&BTreeSet<String>>,
         trouble: &BTreeMap<String, ToolError>,
-        still: &[super::Collision],
+        still: &super::Collisions,
     ) {
         let Passing { answers, plans } = &mut self.passing;
         let Some(plan) = plans.last_mut() else {
@@ -517,11 +517,14 @@ impl Gate {
         out.moving_count = moving.len();
         out.waiting_count = usize::from(!plan.paired);
         let mut told = Told::default();
-        let clashes = |a: &str, b: &str| {
-            still
-                .iter()
-                .any(|c| (c.a.place == a && c.b.place == b) || (c.a.place == b && c.b.place == a))
-        };
+        // What shares space where it stands is told there, and the end of a
+        // drive shaft belongs into its differential.
+        let findings = still.findings.iter().map(|found| (&found.a, &found.b));
+        let taken_in = still.touching.iter().filter(|touch| touch.taken_in);
+        let shares: BTreeSet<[&str; 2]> = findings
+            .chain(taken_in.map(|touch| (&touch.a, &touch.b)))
+            .flat_map(|(a, b)| [[&*a.place, &*b.place], [&*b.place, &*a.place]])
+            .collect();
         for planned in &mut plan.ways {
             let Some(looked) = &mut planned.looked else {
                 out.waiting_count += 1;
@@ -564,7 +567,10 @@ impl Gate {
                 if let Some(message) = &read.failed {
                     told.not_compared(places.to_vec(), message.clone());
                 }
-                if read.standing && planned.way.held.is_none() && !clashes(&places[0], &places[1]) {
+                if read.standing
+                    && planned.way.held.is_none()
+                    && !shares.contains(&[&*places[0], &*places[1]])
+                {
                     told.not_compared(
                         places.to_vec(),
                         "some of their pieces share space where they stand, so what becomes of \

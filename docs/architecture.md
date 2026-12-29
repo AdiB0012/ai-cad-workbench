@@ -585,7 +585,7 @@ A wheel may stand free and still cut into the body at full lock (F-113). So the 
 - **A gap counts when the way makes it**, by getting smaller by more than 0.1 mm. One that stays, such as the play of a joint or the distance to a rail, hides no other: where faces of the two lie near each other and only slide along themselves, a strip of half the clearance beside these faces is left out, and the rest of both parts is measured. What comes near within such a strip is not told, and neither is a gap that never gets smaller than another one the two stood at.
 - **What only touches is no finding**: a wheel on its axle, a slide in its guide, a stop reached at the end of a range. Two parts that graze each other by less than 0.1 mm may go unseen.
 - **What a fit explains** is none either, as in "Collisions between placed parts". A pin that tilts in the hole of a ball joint counts nowhere inside the ball it needs for its tilt.
-- **What shares space in the places** is a collision there and not told a second time.
+- **What shares space in the places** is a collision there and not told a second time. The end of a drive shaft in a differential is none, and how far it can swing there is not looked at: no maker was found that publishes the shape of the cup.
 
 **What it comes to** (`acw-tools`, `geometry/passing.rs`)
 
