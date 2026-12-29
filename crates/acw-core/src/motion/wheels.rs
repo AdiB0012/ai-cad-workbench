@@ -16,6 +16,16 @@
 //! zero when its front points in, caster above zero when the steering axis
 //! leans back at its top, and the king-pin angle above zero when it leans in
 //! there.
+//!
+//! The tests hold the angles against two published sources, both read
+//! 2026-12-29:
+//!
+//! - Hunter Engineering, white paper on measuring caster, on the camber of a
+//!   wheel that steers
+//!   (<https://rennlist.com/forums/attachments/928-forum/1317404d1602722988-home-diy-alignment-master-thread-hunter-caster-white-paper.pdf>).
+//! - Firgelli Automations, "Double Wishbone Suspension Mechanism", on the
+//!   camber of a wheel that goes up
+//!   (<https://www.firgelliauto.com/blogs/mechanisms/double-wishbone-suspension>).
 
 use std::collections::BTreeMap;
 

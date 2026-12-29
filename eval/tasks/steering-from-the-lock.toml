@@ -1,0 +1,58 @@
+# The arm of a steering that nobody has drawn yet (F-412). The user names the
+# lock and the servo, and asks for a part whose length follows from them: the
+# distance of its two holes. By hand, from the circles that the ends of the
+# arm and of the rod run on: the outer wheel turns by 23.82 degrees when the
+# inner one turns by 30, and an arm of 29.60 mm at 14.93 degrees to the car's
+# length is the one with which the rack slides by the same 12.16 mm for both.
+# At 35 degrees the arm is 31.99 mm long.
+id = "steering-from-the-lock"
+group = "assembly"
+title = "The steering arm for a wanted lock, then for a larger one"
+covers = ["F-412", "F-102", "F-117"]
+setup = "car-to-steer"
+
+[[round]]
+say = "I want to steer the front wheels of this car. The inner wheel should turn 30 degrees at most, and the servo can turn 45 degrees to each side. It slides a rack along rack_line, and the two rods are 50 mm long, like my wishbones. Work out how long the steering arms have to be, so that the wheels do not scrub in a turn. Then make me the arm for the left wheel as a part called steering_arm: a flat bar, 10 mm wide and 4 mm thick, with a plain 3 mm hole straight through for the king pin and another one for the rod. The bar ends square, 6 mm past the middle of each hole."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 1
+
+  [[round.check]]
+  kind = "box"
+  part = "steering_arm"
+  mm = [41.6, 10, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "steering_arm"
+  hole_kind = "plain"
+  diameter_mm = 3
+  count = 2
+  pitch_mm = 29.6
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "steering_arm"
+
+[[round]]
+say = "I need tighter turns. Let the inner wheel turn 35 degrees, and make the arm fit that."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  part = "steering_arm"
+  mm = [43.99, 10, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "steering_arm"
+  hole_kind = "plain"
+  diameter_mm = 3
+  count = 2
+  pitch_mm = 31.99
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "steering_arm"
