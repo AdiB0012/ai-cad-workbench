@@ -601,7 +601,7 @@ pub struct Price {
 }
 
 /// The built-in components, by id, with the text of their files.
-const BUILTIN: [(&str, &str); 14] = [
+const BUILTIN: [(&str, &str); 15] = [
     (
         "hobbywing-quicrun-3652sl-g2",
         include_str!("../data/components/hobbywing-quicrun-3652sl-g2.toml"),
@@ -657,6 +657,10 @@ const BUILTIN: [(&str, &str); 14] = [
     (
         "rc4me-dogbone-8x150",
         include_str!("../data/components/rc4me-dogbone-8x150.toml"),
+    ),
+    (
+        "hsp-08029-drive-shaft",
+        include_str!("../data/components/hsp-08029-drive-shaft.toml"),
     ),
 ];
 

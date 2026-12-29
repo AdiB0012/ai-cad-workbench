@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use acw_core::layout::{Miss, Published};
 use acw_core::{Evaluation, ProjectState};
 use acw_rules::component::Category;
-use acw_tools::assembly::place_input;
+use acw_tools::assembly::slot_input;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -70,7 +70,7 @@ pub fn view(state: &ProjectState, evaluation: &Evaluation) -> Option<LayoutView>
         kinds: slot.kinds.clone(),
         component: slot.holds(state).map(str::to_string),
         proposed: slot.proposed.clone(),
-        input: place_input(&slot.place),
+        input: slot_input(slot),
     });
     let rules = layout.rules.iter().map(|rule| RuleView {
         id: rule.id.clone(),

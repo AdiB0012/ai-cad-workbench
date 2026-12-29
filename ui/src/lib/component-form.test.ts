@@ -429,7 +429,7 @@ describe('the list of the library', () => {
       ['shock', 2],
       ['ball_joint', 1],
       ['differential', 1],
-      ['drive_shaft', 1],
+      ['drive_shaft', 2],
     ]);
   });
 

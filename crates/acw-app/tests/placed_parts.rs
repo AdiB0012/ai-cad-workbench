@@ -8,7 +8,8 @@
 //! And a car with three mistakes that nobody could put together: what the
 //! window shows of them (ACW-159), and what the assistant is told (ACW-232).
 //! And the bought parts of a suspension: placed, held by a printed part and
-//! compared with it (ACW-244).
+//! compared with it (ACW-244), and in the places the layout with suspension
+//! has for them (ACW-241).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -508,6 +509,70 @@ fn bought_suspension_parts_are_placed_held_and_compared() {
         .each_ref()
         .map(|(_, id, ..)| format!("component.{id}"));
     assert_eq!(listed, asked.iter().map(String::as_str).collect());
+    car.run.stop();
+}
+
+/// ACW-241, "Done when": a project from the layout with suspension takes every
+/// component it proposes, and no two of them are in each other's way. The end
+/// of a drive shaft belongs into the differential, but only its end.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn what_the_suspension_car_proposes_stands_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = window::launch(dir.path(), None);
+    let layout = json!({ "input": { "layout": "suspension_car" }, "label": "Start from a layout" });
+    let folder = json!({ "folder": run.project.to_str().unwrap(), "layout": layout });
+    run.invoke("project_create", folder).unwrap();
+    let car = Assembly { run };
+    let slots = car.run.slices()["layout"]["slots"].clone();
+    let slots = slots.as_array().unwrap();
+    assert_eq!(slots.len(), 16);
+    let put = |slot: &Value, change: Value| {
+        let mut call = slot["input"].clone();
+        call["part"] = slot["id"].clone();
+        call["component"] = slot["proposed"].clone();
+        call["intent"] = json!("What the layout proposes");
+        for (key, value) in change.as_object().unwrap() {
+            call[key] = value.clone();
+        }
+        car.edit("place_part", call);
+    };
+    for slot in slots {
+        put(slot, json!({}));
+    }
+    let compared = car.compared();
+    assert_eq!(compared["findings"], json!([]), "{compared}");
+    assert_eq!(compared["not_compared"], json!([]), "{compared}");
+    let layout = car.run.slices()["layout"].clone();
+    for rule in layout["rules"].as_array().unwrap() {
+        assert_eq!(rule["miss"], Value::Null, "{rule}");
+    }
+    let touches = |shown: &Value| -> BTreeSet<[String; 2]> {
+        shown["touching"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(names)
+            .collect()
+    };
+    let shafts = ["drive_shaft_left", "drive_shaft_right"];
+    let in_their_cups = shafts.map(|shaft| ["differential".to_owned(), shaft.to_owned()]);
+    let touching = touches(&compared);
+    assert!(
+        touching.is_superset(&BTreeSet::from(in_their_cups)),
+        "{touching:?}"
+    );
+    let order = car.put_together();
+    assert_eq!(order["findings"], json!([]), "{order}");
+    assert_eq!(order["not_looked_at"], json!([]), "{order}");
+
+    // Its end 3 mm from the middle, a shaft is where the gears are.
+    let slot = slots.iter().find(|slot| slot["id"] == "drive_shaft_left");
+    put(slot.unwrap(), json!({ "offset_mm": [0, 3, 0] }));
+    let pushed = car.compared();
+    let found = pushed["findings"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{pushed}");
+    assert_eq!(names(&found[0]), ["differential", "drive_shaft_left"]);
     car.run.stop();
 }
 
