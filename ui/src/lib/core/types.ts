@@ -1677,7 +1677,7 @@ export interface PartChange {
   after: Measured | null;
 }
 
-/** A target the change alters (F-800). */
+/** A target that a waiting change alters, or a call that waits for the user's click would (F-800, F-209). */
 export interface TargetChange {
   /** The part, or `null` for the project's default. */
   part: string | null;
@@ -3190,6 +3190,8 @@ export interface ChatConfirming {
   input: unknown;
   /** `risky`: the tool deletes, overwrites or leaves the project. `after_outside_text`: the turn read outside content, such as an image, and the tool acts outside the model. */
   why: 'risky' | 'after_outside_text';
+  /** What the call would do to targets, in a build to those the build has by now (F-800). Empty for a call that moves none, and for one its tool refuses. */
+  targets: TargetChange[];
 }
 
 /** A tool call of a reply, and what came of it (F-202). */

@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::costs::TotalView;
 use crate::selection::{Kind, Selected};
+use crate::target::TargetChange;
 use crate::workbench::Failure;
 
 /// The event that carries each piece of a reply (architecture, "Talking to
@@ -123,6 +124,10 @@ pub struct ConfirmingView {
     /// `after_outside_text`: the turn read outside content, such as an
     /// attached image, and the tool acts outside the model.
     pub why: &'static str,
+    /// What the call would do to targets, worked out on the model it runs
+    /// on, so that the card can name the old and the new filament (F-800).
+    /// Empty for a call that moves none, and for one its tool refuses.
+    pub targets: Vec<TargetChange>,
 }
 
 /// The limits of an AI turn (F-209).
@@ -507,6 +512,7 @@ pub fn view(
                 Confirm::Risky => "risky",
                 Confirm::AfterOutsideText => "after_outside_text",
             },
+            targets: Vec::new(),
         }),
         limits: chat.limits().into(),
         looks: chat.looks(),
