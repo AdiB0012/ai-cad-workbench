@@ -1,0 +1,207 @@
+# A rocker for a push rod and a shock (ACW-243): two arms at a right angle that
+# turn about an upright pin in two ball bearings.
+#
+# The origin is on the pin, level with the balls of the push rod and the middle
+# of the shock. X points along the arm of the push rod, and the arm of the
+# shock points against Y. The arms lie over the shock, so the spring passes
+# under them. Turned over, the part is its own mirror image. It prints with its
+# upper side down, so that every wall stands upright.
+
+schema_version = 1
+id = "rocker"
+about = "Turns the push of a push rod by a right angle into a shock that lies flat. It swings about an upright pin in two ball bearings."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "joint"
+ask.component = { of = ["ball_joint"], sizes = { width = [5.0, 16.0], eye = [2.0, 10.0] }, default = "bambu-lab-m3-rod-end" }
+why = { en = "The ball joint at the upper end of the push rod", de = "Das Kugelgelenk am oberen Ende der Schubstange" }
+
+[[fields]]
+id = "shock"
+ask.component = { of = ["shock"], sizes = { diameter = [8.0, 30.0], eye = [2.0, 12.0] }, default = "rc4wd-king-dual-spring-110" }
+why = { en = "The shock it pushes together", de = "Der Dämpfer, den er zusammendrückt" }
+
+[[fields]]
+id = "bearing"
+ask.choice = { any = ["623", "MR105ZZ", "MR115ZZ", "695"], default = "MR105ZZ" }
+why = { en = "The two ball bearings it swings on", de = "Die beiden Kugellager, auf denen er schwingt" }
+
+[[fields]]
+id = "wall"
+ask.length = { min = 2.0, max = 6.0, default = 2.4, step = 0.2 }
+why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
+
+[[fields]]
+id = "push_l"
+ask.length = { min = "{bearing.outer} / 2 + {fit.press} + 1.2 mm + {joint.thread_insert_depth} + {joint.eye} / 2", max = 50.0, default = 20.0, step = 0.5 }
+why = { en = "From the pin to the ball of the push rod. A longer arm moves the shock less", de = "Vom Stift bis zur Kugel der Schubstange. Ein längerer Arm bewegt den Dämpfer weniger" }
+
+[[fields]]
+id = "shock_l"
+ask.length = { min = "{bearing.outer} / 2 + {fit.press} + {wall} + {shock.diameter} / 2 + 1 mm", max = 50.0, default = 20.0, step = 0.5 }
+why = { en = "From the pin to the eye of the shock. A longer arm moves the shock more", de = "Vom Stift bis zum Auge des Dämpfers. Ein längerer Arm bewegt den Dämpfer mehr" }
+
+[[sizes]]
+id = "round"
+value = "{bearing.outer} / 2 + {fit.press} + {wall}"
+why = { en = "The radius of the hub round the bearings", de = "Der Radius der Nabe um die Lager" }
+
+[[sizes]]
+id = "half"
+value = "{joint.thread_insert} / 2 + 1.7 mm"
+why = { en = "Half the width of the push rod's arm: an insert with a wall round it", de = "Die halbe Breite des Arms der Schubstange: ein Gewindeeinsatz mit einer Wand darum" }
+
+[[sizes]]
+id = "boss"
+value = "{shock.thread_insert} / 2 + 1.6 mm"
+why = { en = "The radius of the boss on the eye of the shock, small enough to stay clear of the spring", de = "Der Radius des Zapfens auf dem Auge des Dämpfers, klein genug, um frei von der Feder zu bleiben" }
+
+[[sizes]]
+id = "over"
+value = "max({shock.diameter} / 2 + 1 mm, {half})"
+why = { en = "How far above the middle of the shock the arms lie: clear of its spring", de = "Wie weit über der Mitte des Dämpfers die Arme liegen: frei von seiner Feder" }
+
+[[sizes]]
+id = "top"
+value = "max({over} + 4 mm, {shock.eye} / 2 + {shock.thread_insert_depth} + 1.8 mm, 2 * {bearing.width} + 2.5 mm - {half})"
+why = { en = "The upper side: over the insert for the shock, and with room for both bearings", de = "Die Oberseite: über dem Gewindeeinsatz für den Dämpfer und mit Platz für beide Lager" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "hub_outline"
+intent = { en = "The hub round the pin from above", de = "Die Nabe um den Stift von oben" }
+on = { plane = "XY", offset_mm = "={top}" }
+entities = [{ id = "round", circle = { centre_mm = [0, 0], d_mm = "=2 * {round}" } }]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "hub"
+intent = { en = "The hub holds both bearings", de = "Die Nabe hält beide Lager" }
+profile = "hub_outline"
+distance_mm = "={top} + {half}"
+direction = "reverse"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "push_outline"
+intent = { en = "The arm for the push rod from above", de = "Der Arm für die Schubstange von oben" }
+on = { plane = "XY", offset_mm = "={top}" }
+entities = [
+  { id = "right", line = { from_mm = [0, "=-{half}"], to_mm = ["={push_l} - {joint.eye} / 2", "=-{half}"] } },
+  { id = "end", line = { from_mm = ["={push_l} - {joint.eye} / 2", "=-{half}"], to_mm = ["={push_l} - {joint.eye} / 2", "={half}"] } },
+  { id = "left", line = { from_mm = ["={push_l} - {joint.eye} / 2", "={half}"], to_mm = [0, "={half}"] } },
+  { id = "root", line = { from_mm = [0, "={half}"], to_mm = [0, "=-{half}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "push_arm"
+intent = { en = "The push rod pushes against the end of this arm", de = "Die Schubstange drückt gegen das Ende dieses Arms" }
+profile = "push_outline"
+distance_mm = "={top} + {half}"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "shock_outline"
+intent = { en = "The arm for the shock from above, with a web to the other arm", de = "Der Arm für den Dämpfer von oben, mit einem Steg zum anderen Arm" }
+on = { plane = "XY", offset_mm = "={top}" }
+entities = [
+  { id = "inner", line = { from_mm = ["=-{round}", 0], to_mm = ["=-{boss}", "=-{shock_l}"] } },
+  { id = "end", arc = { from_mm = ["=-{boss}", "=-{shock_l}"], through_mm = [0, "=-{shock_l} - {boss}"], to_mm = ["={boss}", "=-{shock_l}"] } },
+  { id = "web", line = { from_mm = ["={boss}", "=-{shock_l}"], to_mm = ["={push_l} - {joint.eye} / 2 - 1 mm", 0] } },
+  { id = "root", line = { from_mm = ["={push_l} - {joint.eye} / 2 - 1 mm", 0], to_mm = ["=-{round}", 0] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "shock_arm"
+intent = { en = "It lies over the spring of the shock", de = "Er liegt über der Feder des Dämpfers" }
+profile = "shock_outline"
+distance_mm = "={top} - {over}"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "boss_outline"
+intent = { en = "The boss on the eye of the shock from above", de = "Der Zapfen auf dem Auge des Dämpfers von oben" }
+on = { plane = "XY", offset_mm = "={top}" }
+entities = [{ id = "round", circle = { centre_mm = [0, "=-{shock_l}"], d_mm = "=2 * {boss}" } }]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "boss"
+intent = { en = "The eye of the shock is screwed under this boss", de = "Das Auge des Dämpfers wird unter diesen Zapfen geschraubt" }
+profile = "boss_outline"
+distance_mm = "={top} - {shock.eye} / 2"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "upper_seat"
+intent = { en = "The upper bearing is pressed in from above, so that the arms do not tilt", de = "Das obere Lager wird von oben eingepresst, damit die Arme nicht kippen" }
+on = { face = "hub.start" }
+at = [{ id = "pin", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing}"
+bridge = true
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "lower_seat"
+intent = { en = "The lower bearing is pressed in from below, against a shoulder", de = "Das untere Lager wird von unten gegen eine Schulter eingepresst" }
+on = { face = "hub.end" }
+at = [{ id = "pin", at_mm = [0, 0] }]
+kind = "bearing_seat"
+size = "{bearing}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "push_insert"
+intent = { en = "The screw through the ball of the push rod goes in here", de = "Hier hinein geht die Schraube durch die Kugel der Schubstange" }
+on = { face = "push_arm.side[end]" }
+at = [{ id = "ball", at_mm = [0, 0] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "shock_insert"
+intent = { en = "The screw through the eye of the shock goes in here", de = "Hier hinein geht die Schraube durch das Auge des Dämpfers" }
+on = { face = "boss.end" }
+at = [{ id = "eye", at_mm = [0, "={shock_l}"] }]
+kind = "heat_insert"
+size = "{shock.thread}"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "hub.start" }

@@ -9,7 +9,8 @@
 //! window shows of them (ACW-159), and what the assistant is told (ACW-232).
 //! And the bought parts of a suspension: placed, held by a printed part and
 //! compared with it (ACW-244), and in the places the layout with suspension
-//! has for them (ACW-241).
+//! has for them (ACW-241), and there with the ready-made parts that hold them
+//! (ACW-243).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -573,6 +574,193 @@ fn what_the_suspension_car_proposes_stands_free() {
     let found = pushed["findings"].as_array().unwrap();
     assert_eq!(found.len(), 1, "{pushed}");
     assert_eq!(names(&found[0]), ["differential", "drive_shaft_left"]);
+    car.run.stop();
+}
+
+/// ACW-243, "Done when": the ready-made suspension parts hold what is bought
+/// for them. In the car of the layout with suspension, made with the sizes of
+/// that car, they stand where the layout says, with the wheels, the shocks and
+/// the drive shafts in their places, and nothing is in the way of anything.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_ready_made_suspension_holds_what_is_bought_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = window::launch(dir.path(), None);
+    let layout = json!({ "input": { "layout": "suspension_car" }, "label": "Start from a layout" });
+    let folder = json!({ "folder": run.project.to_str().unwrap(), "layout": layout });
+    run.invoke("project_create", folder).unwrap();
+    let car = Assembly { run };
+    // No page gives the case and the outputs of the differential or the room
+    // in the rim, so the app asks for them, and the user has measured theirs.
+    let measured = [
+        (
+            "hsp-02024-differential",
+            json!({
+                "maker": "HSP", "model": "Differential 38T (02024)", "category": "differential",
+                "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "measured": true },
+                "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": "both", "measured": true },
+                "bearings": { "size": "6700ZZ", "measured": true },
+            }),
+        ),
+        (
+            "arrma-dboots-hoons-42-100",
+            json!({
+                "maker": "ARRMA", "model": "dBoots Hoons 42/100 2.9 (ARA550063)", "category": "wheel",
+                "envelope": { "shape": "cylinder", "diameter_mm": 100.0, "length_mm": 42.0, "sinks_mm": 14.0, "measured": true },
+                "bore": { "diameter_mm": 5.0, "measured": true },
+                "rim": { "diameter_mm": 60.0, "measured": true },
+                "hex": { "across_mm": 17.0, "measured": true },
+            }),
+        ),
+    ];
+    for (id, draft) in measured {
+        let args = json!({ "id": id, "draft": draft, "files_url": null });
+        car.run.invoke("components_save", args).unwrap();
+    }
+    let wheel = "arrma-dboots-hoons-42-100";
+    let slots = car.run.slices()["layout"]["slots"].clone();
+    // The housing brings its differential along.
+    for slot in slots
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|slot| slot["id"] != "differential")
+    {
+        let mut call = slot["input"].clone();
+        call["part"] = slot["id"].clone();
+        call["component"] = slot["proposed"].clone();
+        call["intent"] = json!("What the layout proposes");
+        // The rim reaches over the upright, and its inner side stays where it is.
+        if call["component"] == wheel {
+            let y = call["offset_mm"][1]["expr"].as_str().unwrap().to_owned();
+            let out = if y.starts_with('-') { "-" } else { "+" };
+            call["offset_mm"][1] = json!({ "expr": format!("{y} {out} 14 mm") });
+        }
+        car.edit("place_part", call);
+    }
+
+    let of = |expr: &str| json!({ "expr": expr });
+    let make = |ready: &str, part: &str, values: Value| {
+        car.edit(
+            "add_ready_part",
+            json!({ "ready_part": ready, "part": part, "values": values }),
+        );
+    };
+    let lower = |tip: &str, rod: &str| {
+        json!({
+            "length": of("arm_l"), "tip": tip, "push_rod": rod,
+            "rod_x": of("push_rod_x"), "rod_y": of("push_rod_y - hinge_y"),
+        })
+    };
+    make("wishbone", "lower_arm_front", lower("ball", "rear"));
+    make("wishbone", "lower_arm_rear", lower("pin", "front"));
+    make("wishbone", "upper_arm", json!({ "length": of("arm_l") }));
+    make(
+        "front_upright",
+        "upright_front",
+        json!({
+            "joint_h": of("hinge_drop"), "steer_x": of("steer_x"), "steer_z": of("steer_h - axle_h"),
+        }),
+    );
+    make(
+        "rear_upright",
+        "upright_rear",
+        json!({ "joint_h": of("hinge_drop") }),
+    );
+    make(
+        "rocker",
+        "rocker",
+        json!({ "push_l": of("rocker_arm"), "shock_l": of("rocker_arm") }),
+    );
+    make(
+        "differential_housing",
+        "gearbox",
+        json!({
+            "axis_h": of("axle_h - ride_height - plate_t"), "hinge_y": of("hinge_y"), "hinge_z": of("hinge_drop"),
+        }),
+    );
+
+    let stand = |part: &str, place: &str, on: &str, more: Value| {
+        let mut call = json!({ "part": part, "place": place, "on": { "skeleton": on },
+                               "intent": "Where the layout has it" });
+        call.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        car.edit("place_part", call);
+    };
+    let hinged = |x: &str| json!({ "anchor": { "axis": "X" }, "offset_mm": [of(x), 0, 0] });
+    stand(
+        "lower_arm_front",
+        "lower_arm_front",
+        "lower_hinge_left",
+        hinged("wheelbase / 2"),
+    );
+    stand(
+        "lower_arm_rear",
+        "lower_arm_rear",
+        "lower_hinge_left",
+        hinged("-wheelbase / 2"),
+    );
+    stand(
+        "upper_arm",
+        "upper_arm_front",
+        "upper_hinge_left",
+        hinged("wheelbase / 2"),
+    );
+    stand(
+        "upper_arm",
+        "upper_arm_rear",
+        "upper_hinge_left",
+        hinged("-wheelbase / 2"),
+    );
+    stand(
+        "upright_front",
+        "upright_front",
+        "kingpin_front_left",
+        json!({}),
+    );
+    stand(
+        "upright_rear",
+        "upright_rear",
+        "kingpin_rear_left",
+        json!({}),
+    );
+    stand(
+        "rocker",
+        "rocker_front_left",
+        "rocker_front_left",
+        json!({}),
+    );
+    stand(
+        "rocker",
+        "rocker_rear_right",
+        "rocker_rear_right",
+        json!({ "turn_deg": [0, 0, 180] }),
+    );
+    stand("gearbox", "gearbox", "rear_axle", json!({}));
+    stand("gearbox_lid", "gearbox_lid", "rear_axle", json!({}));
+
+    let compared = car.compared();
+    assert_eq!(compared["findings"], json!([]), "{compared}");
+    assert_eq!(compared["not_compared"], json!([]), "{compared}");
+    // Each ball joint and each shock lies on the part it is screwed to, and
+    // the drive shafts reach into the differential in its housing.
+    let touching = compared["touching"].as_array().unwrap().iter().map(names);
+    let touching: BTreeSet<[String; 2]> = touching.collect();
+    let meant = [
+        ["drive_shaft_left", "gearbox"],
+        ["drive_shaft_right", "gearbox"],
+        ["gearbox", "gearbox_lid"],
+        ["lower_arm_front", "upright_front"],
+        ["rocker_front_left", "shock_front_left"],
+        ["rocker_rear_right", "shock_rear_right"],
+        ["upper_arm_front", "upright_front"],
+        ["upper_arm_rear", "upright_rear"],
+    ];
+    assert_eq!(touching, meant.map(|two| two.map(str::to_owned)).into());
+    let order = car.put_together();
+    assert_eq!(order["findings"], json!([]), "{order}");
+    assert_eq!(order["not_looked_at"], json!([]), "{order}");
     car.run.stop();
 }
 

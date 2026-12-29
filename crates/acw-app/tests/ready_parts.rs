@@ -1,6 +1,8 @@
 //! The ready-made parts (ACW-150) on the real geometry worker: every one
 //! builds and passes its print checks for PLA and PETG on the P1S, over the
-//! whole range its form allows.
+//! whole range its form allows. And what a part of a suspension brings along
+//! is in nobody's way in it (ACW-243): a differential, bearings, ball joints
+//! and steel pins.
 //!
 //! The whole range is every bound of every field with every bound of the
 //! others, which is too much for each commit. So 16 forms set each field to
@@ -10,8 +12,9 @@
 //! the library gives, once with the smallest and the largest word of each
 //! choice and those sizes typed over. The library holds made-up components
 //! at the limits of what each part takes. `ACW_READY=all` runs every
-//! combination, which takes up to 20 minutes for a part: do that after a
-//! change to its file in `crates/acw-tools/data/ready/`.
+//! combination, and 1,024 of them where a part has more: do that after a
+//! change to its file in `crates/acw-tools/data/ready/`. It takes minutes
+//! for a simple part and two hours for the housing of a differential.
 //!
 //! The gallery's pictures are drawn from the same parts. After such a change,
 //! `ACW_UPDATE_PICTURES=1` with the test
@@ -41,7 +44,7 @@ use acw_tools::ready::fill::Origin;
 use acw_tools::ready::recipe::Ask;
 use acw_tools::ready::{self, recipe::Recipe};
 use acw_tools::tools::add_ready_part::ReadyValue;
-use acw_tools::{Actor, CommandPath, LibraryExecutor, MemoryLog, Shown, Sinks};
+use acw_tools::{Actor, CommandPath, LibraryExecutor, MemoryLog, Request, Shown, Sinks};
 use serde_json::{Value, json};
 
 use printing::{AT, checked, found, hand};
@@ -55,6 +58,13 @@ const PART: &str = "made";
 /// fifteen in all four.
 const COLUMNS: [usize; 15] = [1, 2, 4, 8, 7, 11, 13, 14, 3, 5, 6, 9, 10, 12, 15];
 
+/// How many fields can go through every combination: 1,024 runs.
+const BITS: usize = 10;
+
+/// The columns of the fields after the first [`BITS`], as [`COLUMNS`] has
+/// them. Any five fields of twelve still meet in every combination.
+const MORE: [usize; 2] = [0x3ff, 0x01f];
+
 /// How a run picks the value of the field with this place in the form.
 #[derive(Debug, Clone, Copy)]
 enum Run {
@@ -62,7 +72,8 @@ enum Run {
     Defaults,
     /// Each field at its least or its most, by the bits of a run.
     Ends(usize),
-    /// Each field at its least or its most, by the bits of a number.
+    /// Each field at its least or its most, by the bits of a number: every
+    /// combination of ten fields, and see [`MORE`] for the next.
     Every(usize),
     /// Somewhere between.
     Between(usize),
@@ -76,7 +87,12 @@ impl Run {
         match self {
             Self::Defaults => None,
             Self::Ends(run) => end((run & COLUMNS[field]).count_ones() % 2 == 1),
-            Self::Every(bits) => end((bits >> field) & 1 == 1),
+            Self::Every(bits) => {
+                let column = field
+                    .checked_sub(BITS)
+                    .map_or(1 << field, |more| MORE[more]);
+                end((bits & column).count_ones() % 2 == 1)
+            }
             // The golden ratio spreads the runs evenly over each field.
             Self::Between(run) => Some((((run * 15 + field + 1) as f64) * 0.618_034).fract()),
         }
@@ -136,52 +152,95 @@ fn filled(
     values
 }
 
-/// Builds every part of `recipe` and prints it, on paper: what does not
-/// build, and each finding of a print check.
-fn faults(recipe: &Recipe, path: &mut CommandPath, library: &[Component]) -> Vec<String> {
+/// The recipe whose parts keep one origin, so that they stand together where
+/// it is placed.
+const TOGETHER: &str = "differential_housing";
+
+/// What runs into something in `parts`, once each of them stands somewhere:
+/// a bought part in the part that holds it, and one part in another.
+fn collisions(recipe: &Recipe, path: &mut CommandPath, parts: &[Value]) -> Vec<Value> {
+    for (i, part) in (0_u32..).zip(parts) {
+        let aside = if recipe.id == TOGETHER { 0 } else { i * 500 };
+        let place = json!({
+            "part": part, "on": { "skeleton": "stand" }, "offset_mm": [aside, 0, 0], "intent": "To look at it"
+        });
+        let stands = hand(path, "place_part", &place);
+        assert!(stands.ok, "{stands:?}");
+    }
+    let request = Request {
+        tool: "check_collisions",
+        input: &json!({}),
+        confirmation: None,
+        at: AT,
+    };
+    let seen = path.read(request, &mut MemoryLog::default());
+    assert!(seen.ok, "{seen:?}");
+    for _ in parts {
+        undo(path);
+    }
+    ["findings", "not_compared"]
+        .iter()
+        .filter_map(|list| seen.measure.get(*list)?.as_array())
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+/// Builds every part of `recipe` in `material` and prints it, on paper: what
+/// does not build, each finding of a print check, and what runs into
+/// something. A tyre is TPU, whatever the project is made for.
+fn faults(
+    recipe: &Recipe,
+    material: &str,
+    path: &mut CommandPath,
+    library: &[Component],
+) -> Vec<String> {
     let mut runs = vec![Run::Defaults];
     if std::env::var("ACW_READY").as_deref() == Ok("all") {
-        runs.extend((0..1 << recipe.fields.len()).map(Run::Every));
+        runs.extend((0..1 << recipe.fields.len().min(BITS)).map(Run::Every));
     } else {
         runs.extend((0..16).map(Run::Ends));
         runs.extend((0..4).map(Run::Between));
     }
     let mut faults = Vec::new();
-    // PLA, which the project is made for, and PETG. A tyre is TPU either way.
-    for material in ["pla", "petg"] {
-        let target = json!({ "printer": "bambu-lab-p1s", "material": material });
-        assert!(hand(path, "set_target", &target).ok);
-        let mut seen = Vec::new();
-        // What the library or another part gives stays as it is, and a choice
-        // goes through all its words. Then every field is at its ends: what
-        // is given is typed over, and a choice is its first or its last word.
-        for (typed, run) in [false, true]
-            .into_iter()
-            .flat_map(|typed| runs.iter().map(move |run| (typed, run)))
-        {
-            // A bound can follow the fit table, so each material has its own.
-            let values = filled(recipe, *run, typed, path, library);
-            if seen.contains(&values) {
-                continue;
-            }
-            let input = json!({ "ready_part": recipe.id, "part": PART, "values": values });
-            seen.push(values);
-            let made = hand(path, "add_ready_part", &input);
-            if !made.ok {
-                faults.push(format!("{input}, {material}: {:?}", made.error));
-                continue;
-            }
-            let parts = made.measure["parts"].as_array().unwrap();
-            for part in parts.iter().map(|made| &made["part"]) {
-                let findings = found(&checked(path, &json!({ "part": part })));
-                faults.extend(
-                    findings
-                        .iter()
-                        .map(|f| format!("{input}, {part}, {material}: {f:?}")),
-                );
-            }
-            undo(path);
+    let target = json!({ "printer": "bambu-lab-p1s", "material": material });
+    assert!(hand(path, "set_target", &target).ok);
+    let mut seen = Vec::new();
+    // What the library or another part gives stays as it is, and a choice
+    // goes through all its words. Then every field is at its ends: what
+    // is given is typed over, and a choice is its first or its last word.
+    for (typed, run) in [false, true]
+        .into_iter()
+        .flat_map(|typed| runs.iter().map(move |run| (typed, run)))
+    {
+        let values = filled(recipe, *run, typed, path, library);
+        if seen.contains(&values) {
+            continue;
         }
+        let input = json!({ "ready_part": recipe.id, "part": PART, "values": values });
+        seen.push(values);
+        let made = hand(path, "add_ready_part", &input);
+        if !made.ok {
+            faults.push(format!("{input}, {material}: {:?}", made.error));
+            continue;
+        }
+        let parts = made.measure["parts"].as_array().unwrap();
+        let parts: Vec<Value> = parts.iter().map(|made| made["part"].clone()).collect();
+        for part in &parts {
+            let findings = found(&checked(path, &json!({ "part": part })));
+            faults.extend(
+                findings
+                    .iter()
+                    .map(|f| format!("{input}, {part}, {material}: {f:?}")),
+            );
+        }
+        // A size typed over one that was measured does not fit, and is
+        // not meant to.
+        if !typed {
+            let met = collisions(recipe, path, &parts);
+            faults.extend((met.iter()).map(|met| format!("{input}, {material}: {met}")));
+        }
+        undo(path);
     }
     faults
 }
@@ -251,6 +310,52 @@ fn library() -> Vec<Component> {
             })),
         made_up("small-battery", "battery", square(46.0, 28.0, 5.0), json!({})),
         made_up("large-battery", "battery", square(200.0, 90.0, 80.0), json!({})),
+        made_up("small-joint", "ball_joint", square(14.0, 6.0, 3.1),
+            json!({
+                "span": { "longest_mm": 11.0 },
+                "eyes": { "hole_mm": 2.55, "width_mm": 3.0, "thread": "M2.5", "tilt_deg": 20.0 },
+                "rod": { "diameter_mm": 4.0, "thread": "M2.5" }
+            })),
+        // Nobody knows the thread in its shank.
+        made_up("plain-joint", "ball_joint", square(20.8, 9.5, 5.1),
+            json!({
+                "span": { "longest_mm": 16.0 },
+                "eyes": { "hole_mm": 3.05, "width_mm": 5.0, "thread": "M3" },
+                "rod": { "diameter_mm": 5.0 }
+            })),
+        made_up("large-joint", "ball_joint", square(26.5, 13.0, 7.1),
+            json!({
+                "span": { "longest_mm": 20.0 },
+                "eyes": { "hole_mm": 4.05, "width_mm": 7.0, "thread": "M4", "tilt_deg": 20.0 },
+                "rod": { "diameter_mm": 6.5, "thread": "M4" }
+            })),
+        made_up("small-shock", "shock", round(9.0, 63.0),
+            json!({
+                "span": { "longest_mm": 55.0, "shortest_mm": 40.0 },
+                "eyes": { "hole_mm": 2.55, "width_mm": 3.0, "thread": "M2.5" },
+                "rod": { "diameter_mm": 3.0 }
+            })),
+        made_up("large-shock", "shock", round(28.0, 132.0),
+            json!({
+                "span": { "longest_mm": 120.0, "shortest_mm": 80.0 },
+                "eyes": { "hole_mm": 4.05, "width_mm": 9.0, "thread": "M4" },
+                "rod": { "diameter_mm": 4.0 }
+            })),
+        made_up("small-differential", "differential", round(26.0, 18.0),
+            json!({
+                "shaft": { "diameter_mm": 5.0, "length_mm": 14.0, "side": "both" },
+                "bearings": { "size": "MR105ZZ" }
+            })),
+        made_up("differential", "differential", round(38.0, 30.0),
+            json!({
+                "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": "both" },
+                "bearings": { "size": "6700ZZ" }
+            })),
+        made_up("large-differential", "differential", round(52.0, 34.0),
+            json!({
+                "shaft": { "diameter_mm": 10.0, "length_mm": 17.0, "side": "both" },
+                "bearings": { "size": "6800" }
+            })),
         made_up("small-board", "other", square(5.0, 5.0, 3.0), json!({})),
         made_up("large-board", "other", square(156.0, 116.0, 76.0), json!({})),
     ]);
@@ -267,11 +372,15 @@ fn project(root: &Path, library: &[Component]) -> CommandPath {
     let mut path = common::worked_on(root, state, Box::new(executor));
     let pla = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     assert!(hand(&mut path, "set_target", &pla).ok);
+    let stand =
+        json!({ "name": "stand", "point_mm": [0, 0, 0], "intent": "Where a part is looked at" });
+    assert!(hand(&mut path, "set_skeleton", &stand).ok);
     path
 }
 
-/// Holds the ready-made part `id` to its whole form.
-fn whole_form(id: &str) {
+/// Holds the ready-made part `id` to its whole form in `material`. A bound
+/// can follow the fit table, so each material has its own.
+fn whole_form(id: &str, material: &str) {
     let dir = tempfile::TempDir::new().unwrap();
     let library = library();
     let mut path = project(&dir.path().join("ready"), &library);
@@ -294,7 +403,7 @@ fn whole_form(id: &str) {
             assert!(made.ok, "{made:?}");
         }
     }
-    let faults = faults(ready::recipe(id).unwrap(), &mut path, &library);
+    let faults = faults(ready::recipe(id).unwrap(), material, &mut path, &library);
     assert!(
         faults.is_empty(),
         "{} faults:\n{}",
@@ -304,22 +413,33 @@ fn whole_form(id: &str) {
 }
 
 macro_rules! whole_forms {
-    ($($id:ident),*) => {$(
-        #[test]
-        #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
-        fn $id() {
-            whole_form(stringify!($id));
-        }
-    )*};
+    ($($id:ident),*) => {
+        whole_forms!(@ pla $($id)*);
+        whole_forms!(@ petg $($id)*);
+    };
+    (@ $material:ident $($id:ident)*) => {
+        mod $material {$(
+            #[test]
+            #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+            fn $id() {
+                super::whole_form(stringify!($id), stringify!($material));
+            }
+        )*}
+    };
 }
 
-// One test each, so that they run beside each other.
+// One test for each part and material, so that they run beside each other.
 whole_forms!(
     motor_mount,
     servo_mount,
     bearing_block,
     wheel,
     tyre,
+    wishbone,
+    front_upright,
+    rear_upright,
+    rocker,
+    differential_housing,
     battery_tray,
     electronics_box,
     body_post

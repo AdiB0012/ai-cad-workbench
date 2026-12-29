@@ -171,16 +171,7 @@ impl<'r> Form<'r, '_> {
                 self.component(field, typed, library, (of, sizes, default.as_deref()))
             }
             Ask::Part { made_from, sizes } => self.part(field, typed, (made_from, sizes)),
-            Ask::Choice { any, default } => {
-                let word = word(field, typed)?.unwrap_or_else(|| default.clone());
-                if !any.contains(&word) {
-                    return Err(no_choice(&field.id, &word, any));
-                }
-                self.answers
-                    .insert(field.id.clone(), Answer::Word(word.clone()));
-                self.filled(field, typed.is_some(), word, any.clone());
-                Ok(())
-            }
+            Ask::Choice { any, default } => self.choice(field, typed, any, default),
             Ask::Count { min, max, default } => {
                 let any: Vec<String> = (*min..=*max).map(|count| count.to_string()).collect();
                 let count = word(field, typed)?.unwrap_or_else(|| default.to_string());
@@ -188,11 +179,42 @@ impl<'r> Form<'r, '_> {
                     return Err(no_choice(&field.id, &count, &any));
                 }
                 self.keep(&field.id, count.clone(), &field.why)?;
-                self.filled(field, typed.is_some(), count, any);
+                self.filled(field, typed_or_default(typed), count, any);
                 Ok(())
             }
             Ask::Length { .. } => self.length(field, typed),
         }
+    }
+
+    /// One of a few words: the caller's, the one something else gives, such
+    /// as the bearings of a differential, or the one the form starts with.
+    fn choice(
+        &mut self,
+        field: &'r Field,
+        typed: Option<&ReadyValue>,
+        any: &[String],
+        default: &str,
+    ) -> Result<(), ToolError> {
+        let given = match &field.given {
+            Some(text) => self.known(text)?,
+            None => None,
+        };
+        let not_known = given.is_none() && self.unmeasured(field);
+        let (word, origin) = match (word(field, typed)?, given) {
+            (Some(word), _) => (word, Origin::Typed),
+            (None, Some(given)) => (given, Origin::Given),
+            (None, None) => (default.to_string(), Origin::Default),
+        };
+        if !any.contains(&word) {
+            return Err(no_choice(&field.id, &word, any));
+        }
+        self.answers
+            .insert(field.id.clone(), Answer::Word(word.clone()));
+        self.filled(field, origin, word, any.to_vec());
+        if let Some(filled) = self.fields.last_mut() {
+            filled.not_known = not_known;
+        }
+        Ok(())
     }
 
     fn component(
@@ -257,7 +279,7 @@ impl<'r> Form<'r, '_> {
         }
         self.answers
             .insert(field.id.clone(), Answer::Component(component));
-        self.filled(field, typed.is_some(), id, options);
+        self.filled(field, typed_or_default(typed), id, options);
         Ok(())
     }
 
@@ -307,7 +329,7 @@ impl<'r> Form<'r, '_> {
         options.push(NONE.to_string());
         let text = part.clone().unwrap_or_else(|| NONE.to_string());
         self.answers.insert(field.id.clone(), Answer::Part(part));
-        self.filled(field, typed.is_some(), text, options);
+        self.filled(field, typed_or_default(typed), text, options);
         Ok(())
     }
 
@@ -349,7 +371,7 @@ impl<'r> Form<'r, '_> {
             field,
             text,
             origin,
-            not_known: given.is_none() && self.lacks(field),
+            not_known: given.is_none() && self.unmeasured(field),
             mm: Some(mm),
             range_mm: Some([least, most]),
             options: Vec::new(),
@@ -357,26 +379,25 @@ impl<'r> Form<'r, '_> {
         Ok(())
     }
 
-    /// Whether a component was picked that could give `field` its value and
-    /// does not know it. No component and no part give nothing to measure.
-    fn lacks(&self, field: &Field) -> bool {
-        field.given.as_deref().is_some_and(|given| {
-            self.answers.iter().any(|(id, answer)| {
-                matches!(answer, Answer::Component(Some(_))) && given.contains(&format!("{{{id}."))
+    /// Whether the user has to measure `field`: nothing in the app knows it,
+    /// or a component was picked that could give its value and does not know
+    /// it. No component and no part give nothing to measure.
+    fn unmeasured(&self, field: &Field) -> bool {
+        field.measure
+            || field.given.as_deref().is_some_and(|given| {
+                self.answers.iter().any(|(id, answer)| {
+                    matches!(answer, Answer::Component(Some(_)))
+                        && given.contains(&format!("{{{id}."))
+                })
             })
-        })
     }
 
     /// Keeps a field that holds a word.
-    fn filled(&mut self, field: &'r Field, typed: bool, text: String, options: Vec<String>) {
+    fn filled(&mut self, field: &'r Field, origin: Origin, text: String, options: Vec<String>) {
         self.fields.push(Filled {
             field,
             text,
-            origin: if typed {
-                Origin::Typed
-            } else {
-                Origin::Default
-            },
+            origin,
             not_known: false,
             mm: None,
             range_mm: None,
@@ -461,9 +482,9 @@ impl<'r> Form<'r, '_> {
     }
 
     /// Whether the condition `when` holds: `known {servo.pitch}`,
-    /// `unknown {servo.pitch}`, `{tread} = grooved`, `{rows} > 0 mm` or
-    /// `target`, when the project is made for a printer. Several are joined
-    /// by `and`. No condition always holds.
+    /// `unknown {servo.pitch}`, `{tread} = grooved`, `{tread} != slick`,
+    /// `{rows} > 0 mm` or `target`, when the project is made for a printer.
+    /// Several are joined by `and`. No condition always holds.
     pub fn holds(&self, when: Option<&str>) -> Result<bool, ToolError> {
         for condition in when.into_iter().flat_map(|when| when.split(" and ")) {
             if !self.one_holds(condition)? {
@@ -485,6 +506,9 @@ impl<'r> Form<'r, '_> {
         }
         if let Some((left, right)) = when.split_once(" = ") {
             return Ok(self.text(left)? == right);
+        }
+        if let Some((left, right)) = when.split_once(" != ") {
+            return Ok(self.text(left)? != right);
         }
         if let Some((left, right)) = when.split_once(" > ") {
             let [left, right] = [left, right].map(|side| self.number(side, Dimension::LENGTH));
@@ -549,6 +573,12 @@ impl<'r> Form<'r, '_> {
             (_, Some(Answer::Part(part))) => {
                 return Ok(part.as_ref().map(|part| format!("{part}_{size}")));
             }
+            // No field, so it is a standard part the recipe always uses, such
+            // as `M3`.
+            (_, None) => Some(
+                standard_size(of, size)
+                    .ok_or_else(|| self.broken(format_args!("{of:?} has no {size}")))?,
+            ),
             _ => return Err(self.broken(format_args!("{of:?} has no sizes"))),
         };
         Ok(number.map(|size| match size {
@@ -651,6 +681,14 @@ fn word(field: &Field, typed: Option<&ReadyValue>) -> Result<Option<String>, Too
             &field.id,
             "it takes one of its words, not an expression",
         )),
+    }
+}
+
+/// Where the value of a field that nothing else gives comes from.
+fn typed_or_default(typed: Option<&ReadyValue>) -> Origin {
+    match typed {
+        Some(_) => Origin::Typed,
+        None => Origin::Default,
     }
 }
 
@@ -785,8 +823,27 @@ fn component_size(component: &Component, name: &str) -> Option<Known> {
         "longest" => component.lengths_mm()?[1],
         "shortest" => component.lengths_mm()?[0],
         "eye" => component.eyes.as_ref()?.width_mm,
+        // The case of a differential. Where nobody knows the outputs, the
+        // library's length goes over them too.
+        "case" => {
+            component.shaft.as_ref()?;
+            envelope.length_mm
+        }
+        // By the name the tables have for it, so a `6800ZZ` is a `6800`.
+        "bearing" => {
+            let size = &component.bearings.as_ref()?.size;
+            let (name, _) = standard::builtin().ok()?.bearing(size).ok()?;
+            return Some(Known::Word(name.to_string()));
+        }
+        // The thread in the end of a ball joint's shank.
+        "shank_thread" => {
+            return Some(Known::Word(component.rod.as_ref()?.thread.clone()?));
+        }
         "thread" => return Some(Known::Word(holes.first()?.thread.clone())),
-        "thread_d" => return standard_size(&holes.first()?.thread, "d"),
+        // A size of the screw, or of the insert that takes it.
+        _ if name.starts_with("thread_") => {
+            return standard_size(&holes.first()?.thread, name.strip_prefix("thread_")?);
+        }
         _ => return None,
     };
     Some(Known::Mm(mm))
@@ -810,6 +867,12 @@ fn standard_size(size: &str, name: &str) -> Option<Known> {
         "bore" => parts.bearing(size).ok()?.1.bore_d_mm,
         "outer" => parts.bearing(size).ok()?.1.outer_d_mm,
         "width" => parts.bearing(size).ok()?.1.width_mm,
+        // Of the shoulder the bearing sits against, before the rules engine
+        // adds what a print shrinks.
+        "opening" => {
+            let shoulder = parts.bearing(size).ok()?.1.shoulder_mm?;
+            f64::midpoint(shoulder.min, shoulder.max)
+        }
         _ => return None,
     };
     Some(Known::Mm(mm))
