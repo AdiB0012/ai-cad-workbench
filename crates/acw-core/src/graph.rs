@@ -768,6 +768,10 @@ feature_type!(
         /// Reserved for F-108 (R2); empty in R1.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub constraints: Vec<serde_json::Value>,
+        /// The file of the project it was drawn over (F-704). It changes no
+        /// shape: the file's license goes with what is made of it (F-709).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub drawn_over: Option<String>,
     }
 );
 

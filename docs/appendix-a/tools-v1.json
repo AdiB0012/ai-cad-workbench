@@ -7488,6 +7488,270 @@
       }
     },
     {
+      "name": "add_body_over",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker",
+        "worker"
+      ],
+      "summary": "A smooth body of our own over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured (F-704).",
+      "requirements": [
+        "F-704",
+        "F-101",
+        "F-504"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "over"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "over": {
+            "$ref": "#/$defs/id",
+            "description": "The id of the import in this part."
+          },
+          "along": {
+            "enum": [
+              "X",
+              "Y",
+              "Z"
+            ],
+            "type": "string",
+            "description": "The axis the sections follow each other on. Default: the model's longest side; with a flat underside the longer of X and Y."
+          },
+          "from_mm": {
+            "type": "number",
+            "description": "Where the body starts along that axis. Default: where the model has something to follow."
+          },
+          "to_mm": {
+            "type": "number",
+            "description": "Where it ends. Default: where the model does."
+          },
+          "every_mm": {
+            "type": "number",
+            "description": "The way from one section to the next. Default: a twentieth of the length, 2 mm at least. A body has 3 to 40 sections."
+          },
+          "detail_mm": {
+            "type": "number",
+            "description": "The smallest detail the body follows, a 45th of the model's larger side across at least. Gaps, fins and arms that are finer are smoothed away. Default: a thirtieth of the model's larger side across, or three walls where that is more."
+          },
+          "flat_at_mm": {
+            "type": "number",
+            "description": "The height, Z, of a flat underside. What lies below it is left out. Default: the body is round all about."
+          },
+          "undercuts": {
+            "type": "boolean",
+            "description": "Keep what curves in above a flat underside. Default: the body goes straight down from its widest place."
+          },
+          "mirrored": {
+            "type": "boolean",
+            "description": "Both sides alike, about the model's middle. Default: true."
+          },
+          "wall_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The wall of a hollow body, also as an expression. Default: the body is solid."
+          },
+          "open": {
+            "items": {
+              "enum": [
+                "start",
+                "end",
+                "under"
+              ],
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array",
+            "description": "What a hollow body leaves open: its low or its high end along the axis, or its flat underside. Default: the underside, or the high end of a body without one."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "body",
+          "section_count",
+          "along",
+          "from_mm",
+          "to_mm",
+          "every_mm",
+          "left_out_mm",
+          "detail_mm",
+          "off_mm",
+          "most_off_mm",
+          "most_off_at_mm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "description": "Volume of the part's body after the change",
+            "type": "number"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "description": "Names the features made (Appendix B, 5.1)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stray_mm": {
+            "description": "How far the smooth sides stray from the calm shape the sections draw.",
+            "type": "number"
+          },
+          "stray_between": {
+            "description": "The two sections it happens between",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "body": {
+            "$ref": "#/$defs/id",
+            "description": "The new body"
+          },
+          "section_count": {
+            "description": "How many sections it has. The sketch of the first is <id>_1.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "along": {
+            "description": "The way the sections follow each other",
+            "enum": [
+              "X",
+              "Y",
+              "Z"
+            ],
+            "type": "string"
+          },
+          "from_mm": {
+            "type": "number"
+          },
+          "to_mm": {
+            "type": "number"
+          },
+          "every_mm": {
+            "type": "number"
+          },
+          "left_out_mm": {
+            "description": "How much shorter the body is than asked for, or than the model: where nothing as thick as detail_mm hangs together with it.",
+            "type": "number"
+          },
+          "detail_mm": {
+            "type": "number"
+          },
+          "off_mm": {
+            "description": "How far the outside lies from the model without its fine parts, mostly.",
+            "type": "number"
+          },
+          "most_off_mm": {
+            "description": "How far it does so at most.",
+            "type": "number"
+          },
+          "most_off_at_mm": {
+            "description": "Where that is, along the axis.",
+            "type": "number"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "flat_at_mm": 12,
+          "id": "skin",
+          "intent": "The outside of the cover, after the model the user brought in",
+          "open": [
+            "under"
+          ],
+          "over": "reference",
+          "part": "cover",
+          "wall_mm": 1.6
+        },
+        "measure": {
+          "along": "X",
+          "bbox_mm": {
+            "max": [
+              120.0,
+              42.5,
+              61.2
+            ],
+            "min": [
+              -120.0,
+              -42.5,
+              12.0
+            ],
+            "size": [
+              240.0,
+              85.0,
+              49.2
+            ]
+          },
+          "body": "main",
+          "detail_mm": 4.8,
+          "every_mm": 12.0,
+          "faces_made": [
+            "skin.end",
+            "skin.side[skin]",
+            "skin.side[under]",
+            "skin.start",
+            "skin_hollow.inner[skin.end]",
+            "skin_hollow.inner[skin.side[skin]]",
+            "skin_hollow.inner[skin.start]"
+          ],
+          "from_mm": -120.0,
+          "left_out_mm": 0.0,
+          "most_off_at_mm": -84.0,
+          "most_off_mm": 1.9,
+          "off_mm": 0.21,
+          "section_count": 21,
+          "stray_between": [
+            "skin_3",
+            "skin_4"
+          ],
+          "stray_mm": 0.12,
+          "to_mm": 120.0,
+          "volume_change_mm3": 48210.0,
+          "volume_mm3": 48210.0
+        }
+      }
+    },
+    {
       "name": "add_sweep",
       "version": 1,
       "group": "modeling",

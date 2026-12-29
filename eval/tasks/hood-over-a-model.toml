@@ -1,0 +1,66 @@
+# A body of one's own over a model the user brought in (F-704). The model has
+# no underside, an antenna and two mirrors. A hood that takes them along is
+# too high or too wide, and one drawn as a box or a half pipe has another cut.
+id = "hood-over-a-model"
+group = "shapes"
+title = "Our own hollow hood over an imported model, then a thicker wall"
+covers = ["F-704", "F-101", "F-107"]
+setup = "hood-over-a-model"
+
+[[round]]
+say = "I brought in the model of a hood. It is only there to look at. Build our own hood after it in the same part, one that I can print: smooth, as long as the model, hollow with a wall of 2 mm, and open underneath. It ends flat at Z = 4 mm. Leave out the antenna and the mirrors."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [160, 70, 36]
+  tol_mm = 1
+
+  # Near its end and in its middle: the wall all round, and nothing below.
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 30
+  mm = [60, 30.5]
+  middle_mm = [35, 15.3]
+  area_mm2 = 194
+  tol_mm = 1
+  tol_pct = 8
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 80
+  mm = [69.5, 36]
+  middle_mm = [35, 18]
+  area_mm2 = 222
+  tol_mm = 1
+  tol_pct = 8
+
+[[round]]
+say = "The wall is too thin for me. Make it 3 mm. The outside stays as it is."
+
+  [[round.check]]
+  kind = "box"
+  mm = [160, 70, 36]
+  tol_mm = 1
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 30
+  mm = [60, 30.5]
+  middle_mm = [35, 15.3]
+  area_mm2 = 286
+  tol_mm = 1
+  tol_pct = 8
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 80
+  mm = [69.5, 36]
+  middle_mm = [35, 18]
+  area_mm2 = 329
+  tol_mm = 1
+  tol_pct = 8

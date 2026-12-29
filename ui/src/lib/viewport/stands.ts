@@ -64,11 +64,16 @@ export interface Ghost {
 
 /**
  * The ghost of a waiting change. As modeled, it shows the parts the change
- * alters. In Assemble mode it shows each altered part at its staged places,
- * and each part the change places or moves at its new place.
+ * alters, without the files the user brought in that stay as they are: a body
+ * laid over one would not be seen in it. `isImport` knows those by the feature
+ * that brought them. In Assemble mode it shows each altered part at its staged
+ * places, and each part the change places or moves at its new place.
  */
-export function ghostOf(mode: Mode['id'], staged: PartMesh[], meshes: PartMesh[], places: PlaceView[], changes: PlaceChange[]): Ghost {
-  if (mode !== 'assemble') return { meshes: staged, stands: standsOf(mode, staged, []) };
+export function ghostOf(mode: Mode['id'], staged: PartMesh[], meshes: PartMesh[], places: PlaceView[], changes: PlaceChange[], isImport: (part: string, body: string) => boolean = () => false): Ghost {
+  if (mode !== 'assemble') {
+    const same = new Set(meshes.flatMap(({ part, bodies }) => bodies.filter(({ body }) => isImport(part, body)).map(({ handle }) => `${part}|${handle}`)));
+    return { meshes: staged, stands: standsOf(mode, staged, []).filter(({ part, handle }) => !same.has(`${part}|${handle}`)) };
+  }
   const altered = new Set(staged.map((m) => m.part));
   const changed = new Map(changes.map((c) => [c.place, c]));
   // The staged places: those the change leaves alone, and those it adds or alters.

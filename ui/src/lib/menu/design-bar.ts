@@ -86,12 +86,18 @@ export function openReady(window: Window, id: ReadyPart): void {
   openTool(window, 'ready');
 }
 
+/** Opens the form that builds a body over the imported model `feature` of `part` (F-704). */
+export function openOver(window: Window, part: string, feature: string): void {
+  window.menu.over = { part, feature };
+  openTool(window, 'over');
+}
+
 /**
  * Opens the form of the button `id`. The bar is Design's, so another mode
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready'): void {
+export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over'): void {
   view.mode = 'design';
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');

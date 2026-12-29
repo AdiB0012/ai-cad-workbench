@@ -42,6 +42,12 @@ export function whyText(why: Why): string {
     case 'plate_full':
     case 'plate_locked':
       return t(`refused.${why.kind}`, { plate: why.plate });
+    case 'nothing_there':
+      return t('refused.nothing_there', { along: why.along, at: number(why.at), detail: number(why.detail) });
+    case 'no_underside':
+      return t('refused.no_underside', { along: why.along, at: number(why.at), level: number(why.level) });
+    case 'too_tight':
+      return t('refused.too_tight', { along: why.along, at: number(why.at), wall: number(why.wall), detail: number(why.detail) });
     case 'bad_arguments':
       return t('refused.bad_arguments', { function: why.function });
     default:
@@ -75,7 +81,9 @@ const NO_FIELDS = ['part', 'set', 'move_after', 'suppressed'];
  * · Width". An element of the skeleton is of no part: its field alone, such
  * as "At Y". Empty where the form holds one field only.
  */
-function place({ part, feature, field }: ToolError): string {
+function place({ tool, part, feature, field: named }: ToolError): string {
+  // A split joint's `wall_mm` is a distance from the wall; here it is the wall itself.
+  const field = tool?.startsWith('add_body_over') && named === 'wall_mm' ? 'thickness_mm' : named;
   if (!part) return (field && layoutPlace(field)) || '';
   const name = feature ? fullName(part, feature) : partName(part);
   return field && !NO_FIELDS.includes(field) ? `${name} · ${fieldPlace(field)}` : name;
