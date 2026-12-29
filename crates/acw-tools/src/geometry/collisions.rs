@@ -713,7 +713,7 @@ fn room_of(met: &Met, one: &Standing, other: &Standing) -> Option<(String, Optio
 /// The components that `part` holds, by the feature that holds each: also the
 /// one it is, when it stands in the project by itself. One that cannot be read
 /// is left out: the rebuild says so.
-fn components_in(state: &ProjectState, part: &str) -> Vec<(String, Component)> {
+pub(crate) fn components_in(state: &ProjectState, part: &str) -> Vec<(String, Component)> {
     let features = state.part(part).and_then(|graph| graph.get("features"));
     let placed = features.and_then(Value::as_array).into_iter().flatten();
     let values = state.params().evaluate();

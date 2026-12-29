@@ -169,6 +169,26 @@ fn what_is_not_built_has_no_sizes() {
     assert!(other.is_empty());
 }
 
+/// F-101: the sizes of a mirrored part are its original's, so they are
+/// changed there and none stands beside its own faces.
+#[test]
+fn a_part_that_follows_another_one_has_no_sizes_of_its_own() {
+    let mut state = plate(&[]);
+    let link = json!({ "of": "plate", "plane": "XZ", "intent": "i" });
+    let link = serde_json::from_value(link).unwrap();
+    let other = acw_core::mirrored::graph("other", None, &link);
+    state
+        .apply(&ChangeSet::default().set_part("other", other))
+        .unwrap();
+    let values = state.params().evaluate();
+    let of = |part: &str| {
+        let base = json!({ "feature": "base" });
+        sizes_at(&state, part, &values, &base, PLATE.into_iter()).len()
+    };
+    assert!(of("plate") > 0);
+    assert_eq!(of("other"), 0);
+}
+
 const HOLES: [&str; 8] = [
     "base.end",
     "pilot[a].wall",

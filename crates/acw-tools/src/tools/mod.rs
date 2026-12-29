@@ -62,6 +62,7 @@ pub mod make_parameter;
 pub mod mass_properties;
 pub mod measure;
 pub mod measure_cut;
+pub mod mirror_part;
 pub mod open_in_slicer;
 pub mod open_variant;
 pub mod open_version;
@@ -236,6 +237,7 @@ catalogue! {
     SetAlias => set_alias::SetAlias,
     SetSkeleton => set_skeleton::SetSkeleton,
     PlacePart => place_part::PlacePart,
+    MirrorPart => mirror_part::MirrorPart,
     SetMovingJoint => set_moving_joint::SetMovingJoint,
     SetSteering => set_steering::SetSteering,
     SetInterface => set_interface::SetInterface,

@@ -30,6 +30,7 @@ use crate::error::Error;
 use crate::interface::Interface;
 use crate::layout::Layout;
 use crate::memo::Builds;
+use crate::mirrored;
 use crate::motion::MovingJoint;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
@@ -571,12 +572,16 @@ impl ProjectState {
     }
 
     /// The name of the target a part is made for: its own, or else the
-    /// project's default. `None` for a part the project does not have, and
-    /// while neither names one. The name may be missing from
-    /// `targets.lock`, as after a hand edit of the files.
+    /// project's default. A mirrored part that names none is made for its
+    /// original's, so that both have one fit ([`crate::mirrored`]). `None` for
+    /// a part the project does not have, and while neither names one. The name
+    /// may be missing from `targets.lock`, as after a hand edit of the files.
     pub fn target_of(&self, part: &str) -> Option<&str> {
         self.parts.get(part)?;
-        self.own_target(part).or(self.default_target())
+        let original = || self.own_target(mirrored::original(self, part)?);
+        self.own_target(part)
+            .or_else(original)
+            .or(self.default_target())
     }
 
     /// This model with each part made for what `other` makes it for, so the
@@ -788,6 +793,13 @@ impl ProjectState {
         }
         for part in parts.keys() {
             self.builds.forget(part);
+            // An image is made for its original's target.
+            let images: Vec<String> = mirrored::following(self, part)
+                .map(str::to_string)
+                .collect();
+            for image in images {
+                self.builds.forget(&image);
+            }
         }
         for (intent, record) in intents {
             if record.is_none() {
@@ -801,7 +813,11 @@ impl ProjectState {
     /// changes nothing has an empty inverse. Nothing is applied when an
     /// item is refused, such as a parameter whose expression does not
     /// parse.
+    ///
+    /// A part that is the mirror image of another one is made anew from it,
+    /// so the inverse holds that part too ([`crate::mirrored`]).
     pub fn apply(&mut self, change: &ChangeSet) -> Result<ChangeSet, Error> {
+        let change = &*mirrored::followed(self, change)?;
         // Check everything first, so a refusal leaves the state untouched.
         let mut params = self.params.clone();
         let mut inverse = ChangeSet::default();

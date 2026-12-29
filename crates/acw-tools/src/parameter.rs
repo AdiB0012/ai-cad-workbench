@@ -103,7 +103,9 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
                 .push(user.to_string());
         }
     }
-    for part in model.part_ids() {
+    // A part that follows another one has the other's features.
+    let own = |part: &&str| acw_core::mirrored::original(model, part).is_none();
+    for part in model.part_ids().filter(own) {
         let features = model.part(part).and_then(|graph| graph.get("features"));
         for feature in features.and_then(Value::as_array).into_iter().flatten() {
             let Some(id) = feature.get("id").and_then(Value::as_str) else {

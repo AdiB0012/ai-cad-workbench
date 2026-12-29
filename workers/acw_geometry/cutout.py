@@ -51,7 +51,6 @@ from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.naming import BuilderHistory, FaceIndex, Names, subshapes
 from acw_geometry.orient import AS_MODELED, Lost, moved, rotation, up_of
-from acw_geometry.packing import unpack
 from acw_geometry.rebuild import Anchor, Body, Replay, _area, _check, _compound, _shapes
 from acw_geometry.sketch import outward_normal
 
@@ -132,7 +131,7 @@ def _anchor(state: Replay, fid: str, point: str | None) -> Anchor | None:
     gear has none."""
     if fid not in state.copied:
         return None
-    anchors = [anchor for made in unpack(state.copied[fid]) for anchor in made.anchors
+    anchors = [anchor for made in state.left_by(fid) for anchor in made.anchors
                if not anchor.follows]
     if point is None:
         return anchors[0] if anchors else None

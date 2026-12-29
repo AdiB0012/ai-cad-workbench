@@ -70,7 +70,9 @@ export function mockPreview(
   for (const part of [...staged.parts, ...removed]) {
     const was = committed.parts.find((p) => p.id === part.id);
     const now = staged.parts.find((p) => p.id === part.id);
-    const features = now ? featureChanges(was, now) : [];
+    // What a mirrored part has is its original's, whose own entry says how it changes (F-101).
+    const features = now && !now.follows ? featureChanges(was, now) : [];
+    const link: FieldChange[] = was?.follows === now?.follows ? [] : [{ field: 'mirrored.of', before: was?.follows ?? null, after: now?.follows ?? null }];
     const before = was ? measured(boxes.get(part.id), was, committed.parameters, materials) : null;
     const after = now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null;
     // A new target, such as another material, changes the mass alone (F-600).
@@ -79,13 +81,14 @@ export function mockPreview(
     const fields: FieldChange[] = [
       ...(was && now && was.name !== now.name ? [{ field: 'name', before: was.name, after: now.name }] : []),
       ...(stood === lies ? [] : [{ field: 'orientation.lies', before: stood, after: lies }]),
+      ...(now ? link : []),
     ];
     if (!rebuilt.has(part.id) && features.length === 0 && fields.length === 0 && !reweighed && was && now) continue;
     parts.push({
       part: part.id,
       name: part.name,
       change: !was ? 'added' : !now ? 'removed' : 'changed',
-      fields: was && now ? fields : [],
+      fields: was && now ? fields : now ? link : [],
       features,
       before,
       after,

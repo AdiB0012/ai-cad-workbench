@@ -5,7 +5,7 @@
 import type { ComponentCategory, EditResult, ElementView, Frame, InputValue, JointView, ParameterView, PartView, PlaceView } from './core';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
-import { partName } from './names.svelte';
+import { partName, placeName } from './names.svelte';
 import type { View } from './view.svelte';
 import type { SkeletonMark } from './viewport/skeleton';
 
@@ -159,6 +159,14 @@ export function standsOn(input: Input): string {
   return on?.interface === undefined ? (on?.skeleton ?? '') : INTERFACE + on.interface;
 }
 
+/** What a place stands on, in words: an element or an interface by its name, or the place whose mirror image it is. */
+export function standsText({ input, mirrors }: PlaceView, places: readonly PlaceView[], t: Translate): string {
+  return mirrors ? t('layout.mirrorOf', { place: mirroredName(mirrors.mirrored, places) }) : onName(standsOn(input));
+}
+
+/** What the place that is mirrored is called. */
+export const mirroredName = (place: string, places: readonly PlaceView[]): string => placeName(place, places.find((p) => p.place === place)?.part ?? place);
+
 /** The name in what `standsOn` says. No element has a dot in its name. */
 export const onName = (on: string): string => on.replace(INTERFACE, '');
 
@@ -193,7 +201,8 @@ export function placeFields(place: PlaceView | null, part: string, name: string,
     place: name,
     held: own !== '' ? 'face' : (anchor?.axis ?? 'origin'),
     face: own,
-    on: standsOn(input) || on,
+    // A mirrored place stands on nothing until the user picks something for it.
+    on: place?.mirrors ? '' : standsOn(input) || on,
     flip: input.flip === true,
     offset: three(input.offset_mm),
     turn: three(input.turn_deg),

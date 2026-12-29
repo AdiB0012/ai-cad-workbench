@@ -13,7 +13,7 @@
 use acw_core::names::{FaceName, Role, Tail};
 use acw_core::params::Evaluation;
 use acw_core::resized::{Resized, SizedPart, Unit};
-use acw_core::{Dimension, ProjectState};
+use acw_core::{Dimension, ProjectState, mirrored};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -62,7 +62,8 @@ pub struct ModelSize {
 /// for the hole. `names` are the names of the part's faces in view.
 ///
 /// A feature made of a sketch comes with the sizes of its shapes. None for a
-/// part the core refuses to build, and for a feature it leaves out.
+/// part the core refuses to build, for a feature it leaves out, and for a part
+/// that follows another one: its sizes are changed there (F-101).
 pub fn sizes_at<'n>(
     state: &ProjectState,
     part: &str,
@@ -70,6 +71,9 @@ pub fn sizes_at<'n>(
     reference: &Value,
     names: impl Iterator<Item = &'n str> + Clone,
 ) -> Vec<ModelSize> {
+    if mirrored::original(state, part).is_some() {
+        return Vec::new();
+    }
     let Some(sized) = SizedPart::of(state, part, values) else {
         return Vec::new();
     };

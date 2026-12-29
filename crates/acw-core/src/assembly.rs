@@ -30,6 +30,12 @@
 //!
 //! The point of a plane, and of a face or an axis of the part, is the one
 //! nearest the origin: a face that only grows moves nothing.
+//!
+//! **A mirrored place** says no more than which place it mirrors, across which
+//! plane of the project, and in which of its own planes the part is the mirror
+//! image of the one that stands there ([`crate::mirrored`]). The part then
+//! stands where the image of the other one is, whatever holds that one
+//! ([`Image`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -85,6 +91,21 @@ pub enum On {
     Skeleton(OnSkeleton),
     /// An interface (F-118).
     Interface(OnInterface),
+    /// Where the mirror image of the part at another place is.
+    Mirrored(OnMirrored),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnMirrored {
+    /// The place of the other part.
+    pub mirrored: String,
+    /// The plane between the two: one of the skeleton by its name, or `XY`,
+    /// `XZ` or `YZ`, a plane of the project through its origin.
+    pub across: String,
+    /// The plane through its own origin in which this part is the image of
+    /// the other one.
+    pub plane: BasePlane,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,14 +125,21 @@ impl On {
     pub fn skeleton(&self) -> Option<&str> {
         match self {
             Self::Skeleton(on) => Some(&on.skeleton),
-            Self::Interface(_) => None,
+            Self::Interface(_) | Self::Mirrored(_) => None,
         }
     }
 
     pub fn interface(&self) -> Option<&str> {
         match self {
-            Self::Skeleton(_) => None,
             Self::Interface(on) => Some(&on.interface),
+            Self::Skeleton(_) | Self::Mirrored(_) => None,
+        }
+    }
+
+    pub fn mirrored(&self) -> Option<&OnMirrored> {
+        match self {
+            Self::Mirrored(on) => Some(on),
+            Self::Skeleton(_) | Self::Interface(_) => None,
         }
     }
 
@@ -120,6 +148,7 @@ impl On {
         match self {
             Self::Skeleton(on) => &on.skeleton,
             Self::Interface(on) => &on.interface,
+            Self::Mirrored(on) => &on.mirrored,
         }
     }
 }
@@ -155,10 +184,21 @@ impl Placement {
         }
     }
 
+    /// The placement that says what holds the part: this one, or for a
+    /// mirrored place the one it mirrors. Its part is the one to rebuild when
+    /// a face holds it.
+    pub fn held<'a>(&'a self, state: &'a ProjectState) -> &'a Placement {
+        let mirrored = self.on.mirrored();
+        mirrored
+            .and_then(|on| state.placement(&on.mirrored))
+            .unwrap_or(self)
+    }
+
     /// The name the face that holds the part has in `state`'s rebuild of
     /// it: an alias stands for the face it points at (Appendix B, 5.1).
     pub fn face_in<'a>(&'a self, state: &'a ProjectState) -> Option<&'a str> {
-        Some(named_face(state, &self.part, self.face()?))
+        let held = self.held(state);
+        Some(named_face(state, &held.part, held.face()?))
     }
 
     /// Every expression of the placement, with the field it stands in.
@@ -219,6 +259,7 @@ impl Placement {
             message: message.into(),
         };
         let (base, on) = match &self.on {
+            On::Mirrored(on) => return self.mirrored(id, on, state, values),
             On::Skeleton(OnSkeleton { skeleton: name }) => {
                 let on = state
                     .skeleton_element(name)
@@ -274,17 +315,85 @@ impl Placement {
             flip: self.flip,
             turn_deg: numbers("turn", &self.turn, Dimension::ANGLE)?,
             offset_mm: numbers("offset", &self.offset, Dimension::LENGTH)?,
+            image: None,
+        })
+    }
+
+    /// [`Placement::mount`] of a mirrored place: that of the place it mirrors,
+    /// and the two planes.
+    fn mirrored(
+        &self,
+        id: &str,
+        on: &OnMirrored,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Result<Mount, Error> {
+        let wrong = |field: &str, message: String| Error::Placement {
+            id: id.to_string(),
+            part: self.part.clone(),
+            field: field.to_string(),
+            message,
+            why: None,
+        };
+        let gone = |name: &str, fault, message: &str| Error::PlacementReference {
+            id: id.to_string(),
+            part: self.part.clone(),
+            reference: name.to_string(),
+            fault,
+            message: message.into(),
+        };
+        if self.anchor.is_some() || self.offset.is_some() || self.turn.is_some() || self.flip {
+            return Err(wrong(
+                "on.mirrored",
+                "a mirrored place takes no anchor, offset, turn or flip: the place it mirrors \
+                 has them"
+                    .into(),
+            ));
+        }
+        let other = state
+            .placement(&on.mirrored)
+            .ok_or_else(|| gone(&on.mirrored, Fault::Mirrored, "no part stands there"))?;
+        if other.on.mirrored().is_some() {
+            return Err(wrong(
+                "on.mirrored",
+                format!("{:?} is a mirrored place itself", on.mirrored),
+            ));
+        }
+        let (point, normal) = across(state, values, &on.across).map_err(|err| match err {
+            NotAcross::Gone => gone(
+                &on.across,
+                Fault::Across,
+                "the skeleton has no such element",
+            ),
+            NotAcross::Wrong(why) => wrong("on.across", why),
+        })?;
+        let mount = other.mount(&on.mirrored, state, values)?;
+        Ok(Mount {
+            image: Some(Image {
+                point,
+                normal,
+                plane: on.plane,
+            }),
+            ..mount
         })
     }
 
     /// The anchor in the part's own space. A face's comes from `rebuilt`,
     /// the part's `rebuild_part` result: the origin and an axis need none.
+    /// For a mirrored place both are those of the place it mirrors
+    /// ([`Placement::held`]).
     pub fn anchored(
         &self,
         id: &str,
         state: &ProjectState,
         rebuilt: Option<&Value>,
     ) -> Result<Frame, Error> {
+        if self.on.mirrored().is_some() {
+            let held = self.held(state);
+            if held.on.mirrored().is_none() {
+                return held.anchored(id, state, rebuilt);
+            }
+        }
         let face = match &self.anchor {
             None => {
                 return Ok(Frame {
@@ -346,19 +455,19 @@ pub(crate) fn named_face<'a>(state: &'a ProjectState, part: &str, face: &'a str)
         .unwrap_or(face)
 }
 
-/// Where the part at the place `id` stands, without its rebuild, and what it
-/// stands on. A face of its own that holds it comes from the rebuild, which
+/// Where the part at the place `id` stands, without its rebuild, seen from
+/// what it stands on, after where that is. A face of its own that holds it comes from the rebuild, which
 /// needs `what`, such as `interface "mount"`, first: the message says so.
 pub(crate) fn unbuilt(
     state: &ProjectState,
     values: &Evaluation,
     id: &str,
     what: &str,
-) -> Result<(Mount, Pose), String> {
+) -> Result<(Pose, Pose), String> {
     let held = state
         .placement(id)
         .ok_or_else(|| format!("there is no place {id:?}"))?;
-    if let Some(face) = held.face() {
+    if let Some(face) = held.held(state).face() {
         return Err(format!(
             "{} is held at {id:?} by its own face {face:?}, whose place comes after the holes; \
              hold it by its origin or one of its axes, so that the app knows where {what} lies \
@@ -372,8 +481,52 @@ pub(crate) fn unbuilt(
     let anchor = held
         .anchored(id, state, None)
         .map_err(|err| err.to_string())?;
-    let pose = mount.on_its_base(&anchor);
-    Ok((mount, pose))
+    if mount.image.is_some() {
+        return Ok((Pose::AS_MODELED, mount.pose(&anchor)));
+    }
+    Ok((mount.base, mount.on_its_base(&anchor)))
+}
+
+/// Why nothing is mirrored across an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotAcross {
+    /// The skeleton has none of that name.
+    Gone,
+    /// It does not resolve, or is no plane.
+    Wrong(String),
+}
+
+/// The plane `name` that parts are mirrored across, by a point of it and the
+/// way it faces: one of the skeleton, or `XY`, `XZ` or `YZ`.
+pub fn across(
+    state: &ProjectState,
+    values: &Evaluation,
+    name: &str,
+) -> Result<([f64; 3], [f64; 3]), NotAcross> {
+    if let Some(plane) = base_plane_named(name) {
+        return Ok(([0.0; 3], axes(plane)[2]));
+    }
+    let element = state.skeleton_element(name).ok_or(NotAcross::Gone)?;
+    let frame = element
+        .resolve(name, values)
+        .map_err(|err| NotAcross::Wrong(err.to_string()))?;
+    match (frame.kind, frame.direction) {
+        (FrameKind::Plane, Some(normal)) => Ok((frame.point, normal)),
+        _ => Err(NotAcross::Wrong(format!(
+            "{name:?} is no plane, and a part is mirrored across one"
+        ))),
+    }
+}
+
+/// The base plane a mirrored place names in capital letters: no element of a
+/// skeleton is called so.
+pub fn base_plane_named(name: &str) -> Option<BasePlane> {
+    match name {
+        "XY" => Some(BasePlane::Xy),
+        "XZ" => Some(BasePlane::Xz),
+        "YZ" => Some(BasePlane::Yz),
+        _ => None,
+    }
 }
 
 /// What a face name comes to in a rebuild.
@@ -447,6 +600,47 @@ pub struct Mount {
     pub flip: bool,
     pub turn_deg: [f64; 3],
     pub offset_mm: [f64; 3],
+    /// For a mirrored place: the rest is of the place it mirrors.
+    pub image: Option<Image>,
+}
+
+/// What a mirrored place mirrors in: the plane between the two places, by a
+/// point of it and the way it faces, and the plane of the part's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Image {
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
+    pub plane: BasePlane,
+}
+
+impl Image {
+    /// Where the image of a part stands that itself stands at `pose`. A point
+    /// of the image is mirrored back into the part, goes where the part
+    /// stands, and is mirrored across: twice mirrored, the image is only
+    /// turned and moved.
+    pub fn of(&self, pose: &Pose) -> Pose {
+        let across = mirror(self.normal);
+        let rotation = product(
+            &product(&across, &pose.rotation),
+            &mirror(axes(self.plane)[2]),
+        );
+        let from: [f64; 3] = std::array::from_fn(|i| pose.move_mm[i] - self.point[i]);
+        let there = times(&across, from);
+        Pose {
+            rotation: rotation.map(|row| row.map(|c| c + 0.0)),
+            move_mm: std::array::from_fn(|i| there[i] + self.point[i] + 0.0),
+        }
+    }
+}
+
+/// The mirror image in the plane through the origin that faces `normal`.
+fn mirror(normal: [f64; 3]) -> Matrix {
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            let one = if i == j { 1.0 } else { 0.0 };
+            one - 2.0 * normal[i] * normal[j]
+        })
+    })
 }
 
 /// Where a part stands: a point `p` of the part is at
@@ -579,7 +773,8 @@ impl Mount {
     /// Where the part stands in the project when `anchor`, in the part's own
     /// space, holds it here.
     pub fn pose(&self, anchor: &Frame) -> Pose {
-        self.base.then(&self.on_its_base(anchor))
+        let pose = self.base.then(&self.on_its_base(anchor));
+        self.image.map_or(pose, |image| image.of(&pose))
     }
 
     /// The same in the space of the interface the part stands on: the three

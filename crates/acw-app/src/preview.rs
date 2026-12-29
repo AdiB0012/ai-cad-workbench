@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::resized::{self, Unit};
-use acw_core::{Evaluation, ProjectState, display};
+use acw_core::{Evaluation, ProjectState, display, mirrored};
 use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
 use acw_tools::geometry::swing::{self, Swing};
@@ -352,6 +352,11 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         };
         let (mut fields, features) = match kind {
             Change::Removed => (Vec::new(), Vec::new()),
+            // What a mirrored part has is its original's, whose own entry
+            // says how it changes (F-101).
+            _ if now.and_then(mirrored::original_in).is_some() => {
+                (part_fields(was, now), Vec::new())
+            }
             _ => (
                 part_fields(was, now),
                 feature_changes(
@@ -485,8 +490,13 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
 /// part lies on the plate is there whether the file says it or not, so a
 /// change shows both sides: `orientation.lies` is the face or the direction
 /// that points up, and `orientation.load` the main load, `auto` while nobody
-/// has named one (F-506).
+/// has named one (F-506). Of a mirrored part they are whose image it is
+/// (`mirrored.of`), in which plane, and what its texts say
+/// (`mirrored.texts.<id>`): the bodies and the aliases are its original's,
+/// and stay its own when it goes its own way.
 fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
+    let image = [was, now].into_iter().flatten();
+    let image = image.filter_map(mirrored::original_in).next().is_some();
     let own = |graph: Option<&Value>| -> Map<String, Value> {
         let mut map = graph
             .and_then(Value::as_object)
@@ -494,6 +504,16 @@ fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
             .unwrap_or_default();
         for key in ["part", "name", "schema_version", "target", "features"] {
             map.remove(key);
+        }
+        if image {
+            map.remove("bodies");
+            map.remove("aliases");
+        }
+        // Each text is compared by itself, also where only one side has any.
+        let link = map.entry(mirrored::KEY).or_insert_with(|| json!({}));
+        if let Some(link) = link.as_object_mut() {
+            link.remove("intent");
+            link.entry("texts").or_insert_with(|| json!({}));
         }
         let laid = graph.map(acw_tools::orientation::in_graph);
         let laid = laid.flatten().unwrap_or_default();
@@ -1037,6 +1057,83 @@ mod tests {
             (features[0].id.as_str(), features[0].change),
             ("round", Change::Removed)
         );
+    }
+
+    /// F-101, F-205: an edit of the left part lists its feature there alone.
+    /// The right one is listed without fields, since its shape follows; what
+    /// is its own, such as a text, is one of its fields. The way of its own
+    /// it goes is the end of the link, and no feature is new then.
+    #[test]
+    fn a_mirrored_part_lists_whose_image_it_is_and_no_features() {
+        let link = |text: &str| {
+            json!({ "schema_version": 1, "part": "right", "bodies": [], "features": [],
+                    "mirrored": { "of": "left", "plane": "XZ", "intent": "i-2",
+                                  "texts": { "side": text } } })
+        };
+        let left = |distance: &str| {
+            let mut graph = plate(distance, None);
+            graph["part"] = json!("left");
+            graph["aliases"] = json!({ "top": "body.end" });
+            graph
+        };
+        let alone = state(ChangeSet::default().set_part("left", left("4 mm")));
+        let pair = {
+            let mut pair = alone.clone();
+            pair.apply(&ChangeSet::default().set_part("right", link("R")))
+                .unwrap();
+            pair
+        };
+        let after = |change: ChangeSet| {
+            let mut after = pair.clone();
+            after.apply(&change).unwrap();
+            after
+        };
+        let none = BTreeMap::new();
+        let of = |was: &ProjectState, now: &ProjectState, part: &str| {
+            let ghost = vec![ghost("left"), ghost("right")];
+            let preview = view(was, now, ghost, &none, &none);
+            let part = preview.parts.iter().find(|p| p.part == part);
+            let part = part.unwrap().clone();
+            let fields: Vec<_> = part
+                .fields
+                .into_iter()
+                .map(|f| (f.field, f.before, f.after))
+                .collect();
+            (part.change, fields, part.features.len())
+        };
+
+        let (change, fields, features) = of(&alone, &pair, "right");
+        assert_eq!((change, features), (Change::Added, 0));
+        for (field, value) in [
+            ("mirrored.of", "left"),
+            ("mirrored.plane", "XZ"),
+            ("mirrored.texts.side", "R"),
+        ] {
+            let field = (field.to_string(), None, Some(json!(value)));
+            assert!(fields.contains(&field), "{field:?} in {fields:?}");
+        }
+        assert!(!fields.iter().any(|(field, ..)| field.contains("intent")));
+
+        let longer = after(ChangeSet::default().set_part("left", left("6 mm")));
+        assert_eq!(of(&pair, &longer, "left").2, 1);
+        assert_eq!(of(&pair, &longer, "right"), (Change::Changed, vec![], 0));
+
+        let said = after(ChangeSet::default().set_part("right", link("RE")));
+        let field = (
+            "mirrored.texts.side".into(),
+            Some(json!("R")),
+            Some(json!("RE")),
+        );
+        assert_eq!(of(&pair, &said, "right"), (Change::Changed, vec![field], 0));
+
+        let free = mirrored::set_free(pair.part("right").unwrap());
+        let free = after(ChangeSet::default().set_part("right", free));
+        let (_, fields, features) = of(&pair, &free, "right");
+        assert_eq!(features, 0);
+        let gone = |(field, _, after): &(String, _, Option<Value>)| {
+            field.starts_with("mirrored") && after.is_none()
+        };
+        assert!(!fields.is_empty() && fields.iter().all(gone), "{fields:?}");
     }
 
     /// A part the change adds lists its features as added; a part it

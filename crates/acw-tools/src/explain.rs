@@ -235,11 +235,13 @@ impl About<'_> {
                 explain_drawn(drawn, &mut answer);
             }
         }
+        // A part that follows another one has its values from there.
+        let owner = acw_core::mirrored::source(self.model, part);
         match given {
             Some((path, now)) => {
                 self.worth(path, now, &mut answer);
                 answer.set_by = self.story.set_by(&Asked::Field {
-                    part,
+                    part: owner,
                     feature: id,
                     path,
                     now,
@@ -261,7 +263,7 @@ impl About<'_> {
                 answer.parameters = self.behind_all(names.flatten().collect());
                 let set = given.iter().map(|(path, now)| {
                     self.story.set_by(&Asked::Field {
-                        part,
+                        part: owner,
                         feature: id,
                         path,
                         now,

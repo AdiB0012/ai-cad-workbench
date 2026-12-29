@@ -3,9 +3,10 @@
   // element of the skeleton or which interface, then an offset and a turn. A
   // face is picked in the view while the form is open. A new place can also
   // take a component of the library, which then stands there by itself, to
-  // build around (F-404). It sends `place_part`.
+  // build around (F-404). The place of a mirrored part follows that of its
+  // original until the user picks something else for it. It sends `place_part`.
   import { getContext, untrack } from 'svelte';
-  import { freeName, freePlace, INTERFACE, placeCall, placeFields, shown, unplaced } from '../lib/assembly';
+  import { freeName, freePlace, INTERFACE, mirroredName, placeCall, placeFields, shown, unplaced } from '../lib/assembly';
   import type { PlaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { byCategory, categoryOf, nameOf } from '../lib/component-list';
@@ -57,6 +58,8 @@
   const length = $derived(range === null ? '' : fields.length.trim() === '' && start.length !== '' && fields.part === start.part ? String(range[1]) : fields.length);
   const input = $derived(placeCall({ ...fields, length }));
   const name = $derived(fields.place.trim());
+  /** What the place mirrors, until the user picks something for the part to stand on by itself (F-111). */
+  const mirrors = $derived(fields.on === '' ? place?.mirrors : undefined);
   /** The user typed a name for the place, so another part does not change it. */
   let named = $state(false);
 
@@ -135,13 +138,14 @@
   {:else if place.part !== place.place}
     <div class="field"><span>{t('layout.part')}</span><span>{partName(place.part)}</span></div>
   {/if}
-  {#if core.skeleton.length === 0}
+  {#if core.skeleton.length === 0 && !mirrors}
     <p class="hint">{t('layout.noSkeleton')}</p>
     <ActionButton id="layout.addElement" variant="text" tone="secondary">{t('layout.addElementText')}</ActionButton>
   {:else}
     <div class="field">
       <label for="layout-on">{t('layout.on')}</label>
       <select id="layout-on" bind:value={fields.on}>
+        {#if place?.mirrors}<option value="">{t('layout.mirrorOf', { place: mirroredName(place.mirrors.mirrored, core.places) })}</option>{/if}
         {#each core.skeleton as { name } (name)}<option value={name}>{name}</option>{/each}
         {#if core.interfaces.length > 0}
           <optgroup label={t('layout.interfaces')}>
@@ -150,47 +154,51 @@
         {/if}
       </select>
     </div>
-    <div class="field">
-      <label for="layout-held">{t('layout.held')}</label>
-      <select id="layout-held" bind:value={fields.held}>
-        <option value="origin">{t(isBought ? 'layout.heldMount' : 'layout.heldOrigin')}</option>
-        {#each ['X', 'Y', 'Z'] as axis (axis)}<option value={axis}>{t('layout.heldAxis', { axis })}</option>{/each}
-        {#if !isBought}<option value="face">{t('layout.heldFace')}</option>{/if}
-      </select>
-      {#if fields.held === 'face'}
-        <p class="hint face">
-          {#if fields.face !== ''}<b data-face>{fields.face}</b>{/if}
-          {t('layout.pickFace', { part: partName(fields.part) })}
-        </p>
+    {#if mirrors}
+      <p class="hint">{t('layout.mirrorHint', { place: mirroredName(mirrors.mirrored, core.places) })}</p>
+    {:else}
+      <div class="field">
+        <label for="layout-held">{t('layout.held')}</label>
+        <select id="layout-held" bind:value={fields.held}>
+          <option value="origin">{t(isBought ? 'layout.heldMount' : 'layout.heldOrigin')}</option>
+          {#each ['X', 'Y', 'Z'] as axis (axis)}<option value={axis}>{t('layout.heldAxis', { axis })}</option>{/each}
+          {#if !isBought}<option value="face">{t('layout.heldFace')}</option>{/if}
+        </select>
+        {#if fields.held === 'face'}
+          <p class="hint face">
+            {#if fields.face !== ''}<b data-face>{fields.face}</b>{/if}
+            {t('layout.pickFace', { part: partName(fields.part) })}
+          </p>
+        {/if}
+      </div>
+      {#if range}
+        <div class="field">
+          <label for="layout-length">{t('field.length_mm')}</label>
+          <input
+            id="layout-length"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            aria-describedby="layout-length-hint"
+            title={t('layout.quantityTitle', { unit: 'mm' })}
+            bind:value={fields.length}
+          />
+          <p class="hint" id="layout-length-hint">{rangeText(range)}</p>
+        </div>
       {/if}
-    </div>
-    {#if range}
+      {#if fields.held !== 'origin'}
+        <div class="field">
+          <label for="layout-flip">{t('layout.flip')}</label>
+          <input id="layout-flip" type="checkbox" bind:checked={fields.flip} />
+        </div>
+      {/if}
+      <TripleField name={t('layout.offset')} unit="mm" bind:values={fields.offset} />
+      <TripleField name={t('layout.turn')} unit="°" bind:values={fields.turn} />
       <div class="field">
-        <label for="layout-length">{t('field.length_mm')}</label>
-        <input
-          id="layout-length"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          aria-describedby="layout-length-hint"
-          title={t('layout.quantityTitle', { unit: 'mm' })}
-          bind:value={fields.length}
-        />
-        <p class="hint" id="layout-length-hint">{rangeText(range)}</p>
+        <label for="layout-why">{t('layout.why')}</label>
+        <input id="layout-why" type="text" autocomplete="off" placeholder={place?.intent?.text ?? t('form.optional')} bind:value={fields.intent} />
       </div>
     {/if}
-    {#if fields.held !== 'origin'}
-      <div class="field">
-        <label for="layout-flip">{t('layout.flip')}</label>
-        <input id="layout-flip" type="checkbox" bind:checked={fields.flip} />
-      </div>
-    {/if}
-    <TripleField name={t('layout.offset')} unit="mm" bind:values={fields.offset} />
-    <TripleField name={t('layout.turn')} unit="°" bind:values={fields.turn} />
-    <div class="field">
-      <label for="layout-why">{t('layout.why')}</label>
-      <input id="layout-why" type="text" autocomplete="off" placeholder={place?.intent?.text ?? t('form.optional')} bind:value={fields.intent} />
-    </div>
   {/if}
 </LayoutCard>
 

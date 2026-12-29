@@ -176,7 +176,6 @@
       "items": {
         "$ref": "#/$defs/id"
       },
-      "minItems": 1,
       "uniqueItems": true
     },
     "aliases": {
@@ -192,6 +191,67 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/feature"
+      }
+    },
+    "mirrored": {
+      "description": "The part this one is the mirror image of and follows (section 2, F-111). The file then holds no bodies and features of its own.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "of",
+        "plane",
+        "intent"
+      ],
+      "properties": {
+        "of": {
+          "$ref": "#/$defs/id"
+        },
+        "plane": {
+          "enum": [
+            "XY",
+            "XZ",
+            "YZ"
+          ]
+        },
+        "intent": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "texts": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "required": [
+      "mirrored"
+    ]
+  },
+  "then": {
+    "properties": {
+      "bodies": {
+        "maxItems": 0
+      },
+      "features": {
+        "maxItems": 0
+      },
+      "aliases": false
+    }
+  },
+  "else": {
+    "properties": {
+      "bodies": {
+        "minItems": 1
       }
     }
   },
@@ -838,6 +898,7 @@
             "boolean",
             "pattern",
             "mirror",
+            "mirror_image",
             "hole",
             "standard_part",
             "component",
@@ -983,6 +1044,18 @@
           },
           "then": {
             "$ref": "#/$defs/mirror"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mirror_image"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/mirror_image"
           }
         },
         {
@@ -1484,6 +1557,28 @@
         "plane": {
           "$ref": "#/$defs/plane_ref"
         }
+      },
+      "unevaluatedProperties": false
+    },
+    "mirror_image": {
+      "description": "The whole part as its mirror image (section 4.3). Every face keeps its name.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "plane"
+      ],
+      "properties": {
+        "plane": {
+          "enum": [
+            "XY",
+            "XZ",
+            "YZ"
+          ]
+        },
+        "body": false
       },
       "unevaluatedProperties": false
     },

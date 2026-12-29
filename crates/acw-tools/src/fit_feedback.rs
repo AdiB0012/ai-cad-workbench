@@ -332,10 +332,13 @@ pub fn correction(
         ));
     }
 
+    // A part that follows another one has its features from there, so the
+    // correction goes where the feature is, and both prints get it.
+    let owner = acw_core::mirrored::source(model, part);
     let mut graph = model
-        .part(part)
+        .part(owner)
         .cloned()
-        .ok_or_else(|| refuse(format!("there is no part {part:?}")))?;
+        .ok_or_else(|| refuse(format!("there is no part {owner:?}")))?;
     let mut change = ChangeSet::default();
     let mut corrected = Vec::new();
     for told in &off {
@@ -350,9 +353,9 @@ pub fn correction(
         write_correction(&mut graph, told.point, &target, per_side)
             .ok_or_else(|| refuse(format!("part {part:?} has no feature {feature:?}")))?;
         change = change.add_intent(
-            &edit_record(model, part, feature),
+            &edit_record(model, owner, feature),
             Intent {
-                part: Some(part.to_string()),
+                part: Some(owner.to_string()),
                 feature: Some(feature.to_string()),
                 text: reason(told, per_side),
                 author: author(ctx.actor),
@@ -361,7 +364,7 @@ pub fn correction(
         );
         corrected.push((told, per_side));
     }
-    change = change.set_part(part, graph);
+    change = change.set_part(owner, graph);
     let mut after = model.clone();
     after.apply(&change).map_err(|e| refuse(e.to_string()))?;
     let drawn = built(&after, part)?;
