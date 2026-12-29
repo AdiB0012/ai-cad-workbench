@@ -22,6 +22,7 @@ use crate::core_executor::{author, from_core};
 use crate::edit::{input_quantity, to_graph};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::mirrored::no_place_mirrors;
 use crate::motion::{joints_that, nothing_turns};
 use crate::policy::Context;
 use crate::tools::place_part::{PlaceMeasure, PlacePartInput};
@@ -118,6 +119,7 @@ pub fn set_skeleton(
                 return Err(err);
             }
             nothing_turns(model, name, "name", |joint| joint.is_at_element(name))?;
+            no_place_mirrors(model, name, "name", |on| on.across == name)?;
             change = change.remove_element(name);
         }
     }
@@ -195,6 +197,7 @@ pub fn place_part(
                 .in_part(part));
             }
             nothing_follows(model, place, "place")?;
+            no_place_mirrors(model, place, "place", |on| on.mirrored == place)?;
             nothing_turns(model, place, "place", |joint| joint.names(place))?;
             change = change.remove_placement(place);
         }
@@ -318,7 +321,10 @@ pub(crate) fn nothing_follows(
 pub fn places_on(model: &ProjectState, element: &str) -> Vec<String> {
     model
         .placements()
-        .filter(|(_, placement)| placement.on.skeleton() == Some(element))
+        .filter(|(_, placement)| {
+            let across = placement.on.mirrored().map(|on| on.across.as_str());
+            placement.on.skeleton() == Some(element) || across == Some(element)
+        })
         .map(|(id, _)| id.to_string())
         .collect()
 }
@@ -434,11 +440,15 @@ pub fn element_input(element: &Element) -> Map<String, Value> {
     input
 }
 
-/// A placement as `place_part@1` takes it, but for the place's name.
+/// A placement as `place_part@1` takes it, but for the place's name. A
+/// mirrored place has nothing of its own but its part: `mirror_part@1` made it.
 pub fn place_input(placement: &Placement) -> Map<String, Value> {
     let Ok(Value::Object(mut input)) = serde_json::to_value(placement) else {
         return Map::new();
     };
+    if placement.on.mirrored().is_some() {
+        input.remove("on");
+    }
     for (field, name, unit) in [("offset", "offset_mm", "mm"), ("turn", "turn_deg", "deg")] {
         if let Some(value) = input.remove(field) {
             input.insert(name.into(), input_quantity(&value, unit));
@@ -534,6 +544,12 @@ pub fn element_line(element: &Element) -> String {
 /// `wheel by bore.wall on front_axle, offset 0 mm, track / 2, 0 mm`.
 pub fn place_line(placement: &Placement) -> String {
     use acw_core::assembly::Anchor;
+    if let Some(on) = placement.on.mirrored() {
+        return format!(
+            "{} in the mirror image of {}, across {}",
+            placement.part, on.mirrored, on.across
+        );
+    }
     let by = match &placement.anchor {
         None => String::new(),
         Some(Anchor::Axis(anchor)) => {

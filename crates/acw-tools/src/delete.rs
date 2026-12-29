@@ -39,8 +39,9 @@ use crate::component;
 use crate::core_executor::author;
 use crate::edit::{edit_record, position};
 use crate::envelope::{FeatureAt, Outcome, Warning};
-use crate::error::ToolError;
+use crate::error::{ErrorCode, ToolError};
 use crate::geometry::feature_of;
+use crate::mirrored::{no_place_mirrors, nothing_mirrors};
 use crate::policy::Context;
 use crate::references;
 use crate::target::without_unused;
@@ -160,7 +161,10 @@ pub fn delete_part(
     let graph = model
         .part(part)
         .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
-    let features_removed: Vec<String> = graph
+    nothing_mirrors(model, part)?;
+    // A part that follows another one has no features of its own.
+    let own = acw_core::mirrored::as_written(graph);
+    let features_removed: Vec<String> = own
         .get("features")
         .and_then(Value::as_array)
         .map(|features| {
@@ -178,8 +182,15 @@ pub fn delete_part(
         .filter(|(_, placement)| placement.part == part)
         .map(|(id, _)| id.to_string())
         .collect();
+    // The part is there, and the call is wrong to take it away.
+    let in_use = |mut err: ToolError| {
+        err.code = ErrorCode::InvalidInput;
+        err
+    };
     for place in &places_removed {
-        crate::assembly::nothing_follows(model, place, "part")?;
+        crate::assembly::nothing_follows(model, place, "part").map_err(in_use)?;
+        // One that went its own way may still stand where this part's image is.
+        no_place_mirrors(model, place, "part", |on| on.mirrored == *place).map_err(in_use)?;
         change = change.remove_placement(place);
     }
     // What moves it, or hangs on it, would do so nowhere.

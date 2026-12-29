@@ -539,7 +539,10 @@ fn a_mirrored_part_is_saved_as_its_link_and_read_back_whole() {
             .unwrap();
         session.autosave(&transactions).unwrap();
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"mirrored\"") && !text.contains("plate"), "{text}");
+        assert!(
+            text.contains("\"mirrored\"") && !text.contains("plate"),
+            "{text}"
+        );
         assert_eq!(
             load_state(&Project::open(&root).unwrap()).unwrap(),
             *transactions.state()

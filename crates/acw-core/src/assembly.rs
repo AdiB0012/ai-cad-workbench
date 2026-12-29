@@ -359,35 +359,18 @@ impl Placement {
                 format!("{:?} is a mirrored place itself", on.mirrored),
             ));
         }
-        let across = match base_plane_named(&on.across) {
-            Some(plane) => Frame {
-                kind: FrameKind::Plane,
-                point: [0.0; 3],
-                direction: Some(axes(plane)[2]),
-                size: None,
-            },
-            None => state
-                .skeleton_element(&on.across)
-                .ok_or_else(|| {
-                    gone(
-                        &on.across,
-                        Fault::Across,
-                        "the skeleton has no such element",
-                    )
-                })?
-                .resolve(&on.across, values)
-                .map_err(|err| wrong("on.across", err.to_string()))?,
-        };
-        let (FrameKind::Plane, Some(normal)) = (across.kind, across.direction) else {
-            return Err(wrong(
-                "on.across",
-                format!("{:?} is no plane, and a part is mirrored across one", on.across),
-            ));
-        };
+        let (point, normal) = across(state, values, &on.across).map_err(|err| match err {
+            NotAcross::Gone => gone(
+                &on.across,
+                Fault::Across,
+                "the skeleton has no such element",
+            ),
+            NotAcross::Wrong(why) => wrong("on.across", why),
+        })?;
         let mount = other.mount(&on.mirrored, state, values)?;
         Ok(Mount {
             image: Some(Image {
-                point: across.point,
+                point,
                 normal,
                 plane: on.plane,
             }),
@@ -504,6 +487,37 @@ pub(crate) fn unbuilt(
     Ok((mount.base, mount.on_its_base(&anchor)))
 }
 
+/// Why nothing is mirrored across an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotAcross {
+    /// The skeleton has none of that name.
+    Gone,
+    /// It does not resolve, or is no plane.
+    Wrong(String),
+}
+
+/// The plane `name` that parts are mirrored across, by a point of it and the
+/// way it faces: one of the skeleton, or `XY`, `XZ` or `YZ`.
+pub fn across(
+    state: &ProjectState,
+    values: &Evaluation,
+    name: &str,
+) -> Result<([f64; 3], [f64; 3]), NotAcross> {
+    if let Some(plane) = base_plane_named(name) {
+        return Ok(([0.0; 3], axes(plane)[2]));
+    }
+    let element = state.skeleton_element(name).ok_or(NotAcross::Gone)?;
+    let frame = element
+        .resolve(name, values)
+        .map_err(|err| NotAcross::Wrong(err.to_string()))?;
+    match (frame.kind, frame.direction) {
+        (FrameKind::Plane, Some(normal)) => Ok((frame.point, normal)),
+        _ => Err(NotAcross::Wrong(format!(
+            "{name:?} is no plane, and a part is mirrored across one"
+        ))),
+    }
+}
+
 /// The base plane a mirrored place names in capital letters: no element of a
 /// skeleton is called so.
 pub fn base_plane_named(name: &str) -> Option<BasePlane> {
@@ -606,7 +620,10 @@ impl Image {
     /// turned and moved.
     pub fn of(&self, pose: &Pose) -> Pose {
         let across = mirror(self.normal);
-        let rotation = product(&product(&across, &pose.rotation), &mirror(axes(self.plane)[2]));
+        let rotation = product(
+            &product(&across, &pose.rotation),
+            &mirror(axes(self.plane)[2]),
+        );
         let from: [f64; 3] = std::array::from_fn(|i| pose.move_mm[i] - self.point[i]);
         let there = times(&across, from);
         Pose {

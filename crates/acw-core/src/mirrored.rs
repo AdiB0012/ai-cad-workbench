@@ -79,6 +79,17 @@ pub fn following<'s>(state: &'s ProjectState, part: &'s str) -> impl Iterator<It
         .filter(move |other| original(state, other) == Some(part))
 }
 
+/// Every part of `state`, those that follow another one last: what goes wrong
+/// with an original goes wrong with its image too, and is mended in the
+/// original.
+pub fn originals_first(state: &ProjectState) -> Vec<&str> {
+    let (images, mut parts): (Vec<&str>, Vec<&str>) = state
+        .part_ids()
+        .partition(|part| original(state, part).is_some());
+    parts.extend(images);
+    parts
+}
+
 /// `graph` as its file holds it: a part that follows another one without what
 /// it takes from there.
 pub fn as_written(graph: &Value) -> Cow<'_, Value> {

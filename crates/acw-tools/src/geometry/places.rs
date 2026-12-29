@@ -86,11 +86,12 @@ impl<'s> Layout<'s> {
             .map_err(from_core)
     }
 
-    /// What the part's shape hangs on, when a face of it holds the part:
-    /// the key of its rebuild request.
+    /// What the place hangs on, when a face holds its part, or the part it is
+    /// the mirrored place of: the key of that part's rebuild request.
     fn shape(&mut self, placement: &Placement) -> Option<String> {
-        placement.face()?;
-        self.shape_of(&placement.part)
+        let held = placement.held(self.state);
+        held.face()?;
+        self.shape_of(&held.part)
     }
 
     /// The key of `part`'s rebuild request.
@@ -301,6 +302,9 @@ impl Gate {
                 // An alias is in no rebuild request, and may point at
                 // another face now, or be gone.
                 && placement.face_in(before) == placement.face_in(after)
+                // A mirrored place says nothing of the face, the point and
+                // the turn that hold the other one.
+                && placement.held(before) == placement.held(after)
             {
                 continue;
             }
@@ -357,6 +361,14 @@ impl Gate {
         placed
     }
 
+    /// Where the part at the place `id` stands.
+    pub(crate) fn pose_at(&mut self, state: &ProjectState, id: &str) -> Result<Pose, ToolError> {
+        let placement = state
+            .placement(id)
+            .ok_or_else(|| ToolError::invalid("place", format!("there is no place {id:?}")))?;
+        self.pose_of(&Layout::of(state), id, placement)
+    }
+
     /// Where `placement` puts its part, which is rebuilt for it when a face
     /// holds the part.
     pub(super) fn pose_of(
@@ -366,8 +378,9 @@ impl Gate {
         placement: &Placement,
     ) -> Result<Pose, ToolError> {
         let mount = layout.mount(id, placement)?;
-        let rebuilt = match placement.face() {
-            Some(_) => self.rebuilt_part(layout, &placement.part)?,
+        let held = placement.held(layout.state);
+        let rebuilt = match held.face() {
+            Some(_) => self.rebuilt_part(layout, &held.part)?,
             None => None,
         };
         let anchor = placement
@@ -414,11 +427,7 @@ impl Gate {
         state: &ProjectState,
         id: &str,
     ) -> Result<(Pose, Option<Corners>), ToolError> {
-        let placement = state
-            .placement(id)
-            .ok_or_else(|| ToolError::invalid("place", format!("there is no place {id:?}")))?;
-        let layout = Layout::of(state);
-        let pose = self.pose_of(&layout, id, placement)?;
+        let pose = self.pose_at(state, id)?;
         let values = state.params().evaluate();
         if let Ok(spec) = acw_core::carried::set_at(state, &values, id) {
             let takes = spec.takes();
@@ -428,8 +437,9 @@ impl Gate {
             let size = reach.map(|[x, y, z]| ([x[0], y[0], z[0]], [x[1], y[1], z[1]]));
             return Ok((pose, size));
         }
+        let part = state.placement(id).map(|at| at.part.as_str());
         let size = self
-            .rebuilt_part(&layout, &placement.part)
+            .rebuilt_part(&Layout::of(state), part.unwrap_or_default())
             .ok()
             .flatten()
             .and_then(|rebuilt| {

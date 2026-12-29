@@ -75,6 +75,17 @@ pub enum Why {
         wall: String,
         detail: String,
     },
+    /// The part is the mirror image of `original` and has its features from
+    /// there (F-101).
+    Follows { original: String },
+    /// The part or the place `image` is its mirror image, and would have
+    /// nothing to follow.
+    HasImage { image: String },
+    /// The part stands on both sides already, at two places.
+    BothSides { first: String, second: String },
+    /// The feature lies where the interface or the component `other` does,
+    /// and no reference says where that is on the other side.
+    LiesWith { other: String },
 }
 
 /// What a place takes.
@@ -114,6 +125,9 @@ impl Why {
             Error::DivisionByZero | Error::NotFinite | Error::PowerOutOfRange => Self::NoNumber,
             Error::Cycle { path } => Self::Loop {
                 names: path.clone(),
+            },
+            Error::Follows { original, .. } => Self::Follows {
+                original: original.clone(),
             },
             Error::Upstream { failed } => Self::Upstream {
                 name: failed.clone(),

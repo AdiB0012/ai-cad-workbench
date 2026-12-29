@@ -208,12 +208,18 @@ fn a_text_reads_right_and_says_what_the_other_side_says() {
     );
     assert_eq!(left["letters"][0]["char"], "L");
     assert_eq!(right["letters"][0]["char"], "R");
-    assert_eq!((&left["mirrored"], &right["mirrored"]), (&Value::Null, &json!("XZ")));
+    assert_eq!(
+        (&left["mirrored"], &right["mirrored"]),
+        (&Value::Null, &json!("XZ"))
+    );
 
     // Without a word for it, the same text stands on both sides.
     let state = pair(pod(&[text("L")]), &[]);
     let right = &features(&state, "pod_right")[2];
-    assert_eq!((&right["letters"][0]["char"], &right["mirrored"]), (&json!("L"), &json!("XZ")));
+    assert_eq!(
+        (&right["letters"][0]["char"], &right["mirrored"]),
+        (&json!("L"), &json!("XZ"))
+    );
 
     // Mirrored twice, a text reads right by itself.
     let mut twice = mirrored::set_free(state.part("pod_right").unwrap());
@@ -312,7 +318,10 @@ fn after_the_image_no_sketch_from_before_is_taken() {
     let after = changed(&state, ChangeSet::default().set_part("pod_right", own));
     let (field, message) = refused(&after, "pod_right");
     assert_eq!(field, "profile");
-    assert!(message.contains("from before the part was mirrored"), "{message}");
+    assert!(
+        message.contains("from before the part was mirrored"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -382,7 +391,11 @@ fn a_bought_part_is_turned_only_when_its_holes_ask_for_it() {
         let state = changed(&pair(pod(std::slice::from_ref(&placed)), &[]), pinned);
         let alone = version(&state, "pod_right");
         let image = &features(&state, "pod_right")[3];
-        let want = if turned { json!(["motor"]) } else { Value::Null };
+        let want = if turned {
+            json!(["motor"])
+        } else {
+            Value::Null
+        };
         assert_eq!(image["half_turned"], want, "{first}");
         // A motor that is only shown there is no reason to print again.
         let bare = pair(pod(&[]), &[]);
@@ -453,7 +466,10 @@ fn an_image_stands_where_the_image_of_the_part_is() {
     let rebuilt = json!({ "bodies": { "main": { "names": { "bore.wall": 1 }, "frames": {
         "bore.wall": { "kind": "axis", "point": [4.0, 0.0, 6.0], "direction": [0.0, 1.0, 0.0] }
     } } } });
-    for (at, plane) in places.iter().flat_map(|at| ["XY", "XZ", "YZ"].map(|p| (at, p))) {
+    for (at, plane) in places
+        .iter()
+        .flat_map(|at| ["XY", "XZ", "YZ"].map(|p| (at, p)))
+    {
         let mut left = pod(&[]);
         // The alias is the original's: a mirrored place asks that part.
         left["aliases"]["hub"] = json!("bore.wall");
@@ -507,17 +523,22 @@ fn a_mirrored_place_that_cannot_be_worked_out_says_why() {
     assert!(said(&state).contains("is no plane"), "{}", said(&state));
     let state = standing(left(), "middle", "XZ");
     assert!(said(&state).contains("no such element"), "{}", said(&state));
-    let gone = changed(
-        &state,
-        ChangeSet::default().remove_placement("pod_left"),
+    let gone = changed(&state, ChangeSet::default().remove_placement("pod_left"));
+    assert!(
+        said(&gone).contains("no part stands there"),
+        "{}",
+        said(&gone)
     );
-    assert!(said(&gone).contains("no part stands there"), "{}", said(&gone));
     let itself = place(
         json!({ "mirrored": "pod_right", "across": "XZ", "plane": "XZ" }),
         json!({}),
     );
     let state = changed(&state, itself);
-    assert!(said(&state).contains("a mirrored place itself"), "{}", said(&state));
+    assert!(
+        said(&state).contains("a mirrored place itself"),
+        "{}",
+        said(&state)
+    );
     let shifted = place(
         json!({ "mirrored": "pod_left", "across": "XZ", "plane": "XZ" }),
         json!({ "offset": ["1 mm", "0 mm", "0 mm"] }),
