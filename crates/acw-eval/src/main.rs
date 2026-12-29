@@ -329,6 +329,19 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
         openai_key: var(OPENAI_KEY_VAR),
     };
     let mut harness = Harness::start(&setup)?;
+    let can_run = harness.can_run();
+    let (tasks, others): (Vec<_>, Vec<_>) = tasks.into_iter().partition(|t| can_run || !t.runs());
+    let left_out: Vec<String> = others.iter().map(|t| t.id.clone()).collect();
+    if !left_out.is_empty() {
+        say(&format!(
+            "left out, since the app starts no run of several stages with this model: {}",
+            left_out.join(", ")
+        ));
+    }
+    if tasks.is_empty() {
+        harness.shutdown();
+        return Err(Error::Usage("this model can do none of the tasks".into()));
+    }
     let mut results = Vec::new();
     let mut stopped = None;
     for (n, task) in tasks.iter().enumerate() {
@@ -365,6 +378,7 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
         results,
     );
     run.stopped = stopped;
+    run.left_out = left_out;
     run.write(&folder.join("results.json"))?;
     Ok((run, out.join(model.slug())))
 }

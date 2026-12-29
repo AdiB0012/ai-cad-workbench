@@ -799,7 +799,7 @@ impl Tool for SubmitPlan {
         executor: &[Runs::Core],
         fit_critical: false,
         summary: "The plan card. The core measures its assertions (F-204), and refuses components that do not fit (F-407).",
-        requirements: &["F-204", "F-404", "F-407"],
+        requirements: &["F-204", "F-215", "F-404", "F-407"],
         errors: &[ErrorCode::InvalidInput, ErrorCode::CheckFailed],
     };
     type Input = SubmitPlanInput;

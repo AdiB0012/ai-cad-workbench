@@ -2,7 +2,8 @@
 //! Tauri's mock runtime with a scripted model: what the plan card offers, the
 //! run's questions and stops, and the stages the user accepts one by one.
 //!
-//! `workflow.rs` has a run with the real geometry worker.
+//! The evaluation task `rover-built-alone` has one with the real geometry
+//! worker (`acw-eval`, `tests/eval_tasks.rs`).
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]

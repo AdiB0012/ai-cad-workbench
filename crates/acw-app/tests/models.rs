@@ -813,6 +813,35 @@ fn a_model_set_by_hand_not_to_stream_gets_its_reply_whole() {
     assert_eq!(refused["code"], "model_invalid");
 }
 
+/// F-215: a run of several stages needs a large window. The switch in the
+/// chat says so as soon as the model is picked, and not only after the next
+/// message.
+#[test]
+fn the_chat_knows_at_once_whether_the_picked_model_can_do_a_run() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    run.invoke(
+        "project_create",
+        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+    )
+    .unwrap();
+    let (local, _asked) = whole_server(false, "Orange.");
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "qwen3:8b", "base_url": local }),
+    )
+    .unwrap();
+    for (tokens, can_run) in [(32_768, false), (200_000, true)] {
+        run.invoke(
+            "model_set_capability",
+            json!({ "provider": "openai_compatible", "name": "context_tokens", "value": tokens }),
+        )
+        .unwrap();
+        assert_eq!(run.slices()["chat"]["can_run"], can_run, "{tokens} tokens");
+    }
+}
+
 #[test]
 fn a_server_that_does_not_answer_detection_holds_up_a_message_briefly() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -855,7 +884,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
     let settings = dir.path().join("config");
     std::fs::create_dir_all(&settings).unwrap();
     // The settings of a newer version of the app.
-    let newer = r#"{ "schema_version": 15, "local_only": false, "printers": ["P1S"] }"#;
+    let newer = r#"{ "schema_version": 16, "local_only": false, "printers": ["P1S"] }"#;
     std::fs::write(settings.join("settings.json"), newer).unwrap();
     let run = start(&settings);
     // It could not be read, so the app starts in local-only mode.
@@ -878,7 +907,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
             &saved["local_only"],
             &saved["models"]["provider"]
         ),
-        (&json!(14), &json!(true), &json!("anthropic"))
+        (&json!(15), &json!(true), &json!("anthropic"))
     );
     // Later saves keep what was set aside.
     run.invoke(

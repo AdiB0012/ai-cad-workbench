@@ -200,6 +200,10 @@ pub struct RunResult {
     /// task, or a task did not run. Its pass rate is then no verdict.
     #[serde(default)]
     pub stopped: Option<String>,
+    /// The tasks the model has no part in, since the app starts no run of
+    /// several stages with it (F-215).
+    #[serde(default)]
+    pub left_out: Vec<String>,
     pub tasks: Vec<TaskResult>,
     pub total: Tally,
     pub groups: BTreeMap<String, Tally>,
@@ -248,6 +252,7 @@ impl RunResult {
             pictures,
             commit,
             stopped: None,
+            left_out: Vec::new(),
             tasks,
             total,
             groups,
@@ -439,6 +444,13 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
         .map(|(g, t)| format!("{g} {} of {}", t.passed, t.tasks))
         .collect();
     let _ = writeln!(out, "By group: {}.", groups.join(", "));
+    if !run.left_out.is_empty() {
+        let _ = writeln!(
+            out,
+            "Left out, since the app starts no run of several stages with this model: {}.",
+            run.left_out.join(", ")
+        );
+    }
     let u = &run.usage;
     let _ = writeln!(
         out,

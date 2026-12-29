@@ -1,0 +1,86 @@
+# Three parts of a planned rover in one request, built stage by stage without
+# the user (F-215, ACW-239). The project plan has an open question that
+# blocks the battery tray (F-901): the other two parts are built in the
+# meantime, and the user's answer is not what the plan proposes. In the end
+# they keep two parts and leave out the bumper (F-205). Then the tray changes
+# like any other part.
+id = "rover-built-alone"
+group = "runs"
+title = "Three parts of a planned rover, built while the user is away"
+covers = ["F-205", "F-215", "F-901"]
+setup = "planned-rover"
+
+[[round]]
+say = "Build the three parts of my project plan. I am away from the computer: where you cannot go on without me, leave the question for later and do the rest. The deck is a plate 120 mm long in X, 80 mm wide in Y and 3 mm thick, with four clearance holes for M3 screws around its middle, 100 mm apart in X and 60 mm apart in Y. It lies flat, with its middle at X = 0 and Y = 0 and its underside at Z = 0. The battery tray is an open box in the middle of the top of the deck, with its long side along X. Its walls and its floor are 2 mm thick, it is 20 mm high, and inside it is 1 mm longer and 1 mm wider than the battery. The bumper is a bar 90 mm long in Y, 8 mm thick in X and 15 mm high. Its back touches the front edge of the deck at X = 60, with its middle at Y = 0 and its underside at Z = 0."
+
+  [round.run]
+  waits = "battery_tray"
+  rejects = "bumper"
+  knows = [{ about = ["battery"], answer = "70 mm long and 35 mm wide" }]
+
+  # The deck and the tray, and no bumper.
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "deck"
+  mm = [120, 80, 3]
+
+  [[round.check]]
+  kind = "hole"
+  part = "deck"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 4
+  pitch_mm = 60
+
+  # 75 x 40 x 20 mm outside, and 71 x 36 x 18 mm of it hollow.
+  [[round.check]]
+  kind = "volume"
+  part = "battery_tray"
+  mm3 = 13992
+
+  [[round.check]]
+  kind = "placed"
+  mm = [120, 80, 3]
+  middles_mm = [[0, 0, 1.5]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [75, 40, 20]
+  middles_mm = [[0, 0, 13]]
+
+  [[round.check]]
+  kind = "clear"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "deck"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "battery_tray"
+
+[[round]]
+say = "I have another battery now, 90 mm long and as wide as before. The tray has to fit it in the same way."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "placed"
+  mm = [95, 40, 20]
+  middles_mm = [[0, 0, 13]]
+
+  # 91 x 36 x 18 mm hollow.
+  [[round.check]]
+  kind = "volume"
+  part = "battery_tray"
+  mm3 = 17032
+
+  [[round.check]]
+  kind = "clear"

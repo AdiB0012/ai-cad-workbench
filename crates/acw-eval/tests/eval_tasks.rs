@@ -84,10 +84,14 @@ fn right_answers_pass(group: Group) {
 /// The same for every `step`th task of the group from `first` on, so that a
 /// group of long builds can run in parts at the same time.
 fn right_answers_pass_from(group: Group, first: usize, step: usize) {
+    right_answers_pass_in(32_768, group, first, step);
+}
+
+fn right_answers_pass_in(window: u32, group: Group, first: usize, step: usize) {
     let suite = Suite::load(&root()).unwrap();
     let dir = TempDir::new().unwrap();
-    let mut harness = harness_with(dir.path(), Window::Tokens(32_768));
-    assert_eq!(harness.window_tokens(), Some(32_768));
+    let mut harness = harness_with(dir.path(), Window::Tokens(window));
+    assert_eq!(harness.window_tokens(), Some(window));
     let mut failed = Vec::new();
     let of_group = suite.of_groups(&[group]);
     for task in of_group.into_iter().skip(first).step_by(step) {
@@ -147,6 +151,60 @@ fn the_right_answers_to_the_print_fixes_pass() {
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_planted_failures_pass() {
     right_answers_pass(Group::Recovery);
+}
+
+/// ACW-239 (F-215, F-205): one request builds the parts of a planned rover
+/// stage by stage. The tray waits for the size of the battery while the
+/// others are built, and the user leaves the bumper out. A tray made for the
+/// battery that the plan proposes, and not for the one the user has, fails,
+/// and so does a bumper that cannot be left out without the deck. No run fits
+/// the window of a small local model.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_run_builds_the_parts_of_a_plan_while_the_user_is_away() {
+    const TASK: &str = "rover-built-alone";
+    right_answers_pass_in(acw_agent::run::RUN_WINDOW, Group::Runs, 0, 1);
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let proposal = planted.run(&mut h, TASK, |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            let input = &mut call.input;
+            match input["name"].as_str() {
+                Some("battery_l") => input["value"] = json!("96 mm"),
+                Some("battery_w") => input["value"] = json!("47 mm"),
+                _ => {}
+            }
+            let checks = input.get_mut("assertions").and_then(Value::as_array_mut);
+            for check in checks.into_iter().flatten() {
+                for (id, mm) in [("battery_tray_x", 101.0), ("battery_tray_y", 52.0)] {
+                    if check["id"] == id {
+                        (check["min_mm"], check["max_mm"]) = (json!(mm - 0.05), json!(mm + 0.05));
+                    }
+                }
+            }
+        }
+    });
+    assert_eq!(
+        failed(&proposal),
+        ["volume 13992 mm³", "placed 75 x 40 x 20 mm x1"]
+    );
+    let together = planted.run(&mut h, TASK, |a| {
+        let bumper: Vec<ReferenceReply> = a.replies.drain(4..7).collect();
+        a.replies[2].calls.extend(bumper[1].calls.clone());
+        let tools = bumper[0].calls[0].input["tools"].clone();
+        let own = a.replies[1].calls[0].input["tools"].as_array_mut().unwrap();
+        own.extend(tools.as_array().unwrap().iter().cloned());
+        own.dedup();
+        let stages = &mut input(a, "submit_plan", None)["stages"];
+        stages.as_array_mut().unwrap().truncate(2);
+        stages[0]["parts"] = json!(["deck", "bumper"]);
+    });
+    assert!(failed(&together).contains(&"left_out"));
+    h.shutdown();
+    let mut small = harness_with(dir.path(), Window::Tokens(32_768));
+    assert!(!small.can_run());
+    small.shutdown();
 }
 
 #[test]

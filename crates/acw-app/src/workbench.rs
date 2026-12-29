@@ -2328,6 +2328,10 @@ impl Workbench {
 
     /// Connects the model the settings pick, or none.
     fn connect_model(&mut self) {
+        // The switch and the plan card go by it before the next message
+        // (F-215).
+        let abilities = self.abilities();
+        self.chat.set_abilities(abilities);
         let Some(keychain) = &self.model_keychain else {
             return;
         };

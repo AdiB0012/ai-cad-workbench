@@ -95,6 +95,8 @@ The use cases run on one backbone, the part lifecycle of section 4.9. There are 
 | Large body | Reference blueprints at scale | Trace sections, loft, fit the components, split, add joints, print, report the fit | R2 |
 | Print feedback | A printed part that does not fit | Report the fit, correct the fit table or the part, reprint what is outdated | R1 |
 
+An assistant that works alone goes through the same steps for each stage of a larger plan, and the user reviews the stages together at the end (F-215).
+
 The user never has to work out what comes next. For each part the app names the next step and what blocks it (F-906). From R2 the project plan does the same for the whole build (F-901).
 
 ### Reference project: RC Formula 1 car, scale 1:7
@@ -213,6 +215,7 @@ The agent never edits geometry directly. It calls typed tools, and each tool ret
 | F-212 | Project memory: decisions and preferences such as "always M3" or "printer: X" carry over to later sessions. The assistant offers to remember what the user decides beyond one request, and only the user's click keeps it. The user adds, changes and removes entries in the project panel. Each turn starts with the list, and the assistant asks before it goes against an entry. A decision that came from outside, such as from a file or somebody else's project, is marked and does not count until the user confirms it. The printer and the material are the project's manufacturing target (F-800) instead of an entry. | Should | R2 |
 | F-213 | Action log: every tool call is stored with its inputs and outputs. It can be replayed and exported. | Must | R1 |
 | F-214 | Guided recovery: when a rebuild or a tool call fails, the app says in plain words what failed and where. It offers up to 3 fixes as previews, such as a smaller fillet, a different feature order or removing the feature, and it always offers the last good state. | Must | R1 |
+| F-215 | Assistant, Agent or Auto: a switch in the chat says how plans are built. As Assistant, the AI builds one plan and the user accepts the change. As Agent, it takes a goal of several parts: the user approves a plan in stages with a limit on time and cost once, the AI builds stage by stage alone and leaves its questions, and the user reviews the stages together, accepting or rejecting each. Auto, the default, picks by the plan: Agent for a long plan of several stages, else Assistant. The plan card says which and why, and the user can change it there. | Should | R2 |
 
 ### 4.3 AI gateway: cloud and local models
 
@@ -540,7 +543,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
   - A double-click on a name, F2 or the right-click menu renames it. That is one undo step and changes neither the geometry nor what refers to it. Two parts never share a name.
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
-- **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
+- **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. Above the message box a switch has Auto, Assistant and Agent, each with a small card that says what it does (F-215). A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
 - **Bottom, issues and history:** check results with green, yellow and red badges, the shopping list with the prices the user types in (F-706, F-409), a timeline of features, versions and print records, and the kept versions with the variants (F-114).
 - **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest. The app remembers the sizes.
@@ -563,7 +566,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 
 1. Select a face, then type "make this 3 mm thicker". The selection becomes context for the AI.
 2. Edit or approve the plan card before the AI builds.
-3. Accept or reject the preview of each AI change.
+3. Accept or reject the preview of each AI change. After a longer piece of work in stages, tick the stages to keep (F-215).
 4. Drag a parameter slider; the model and the checks update live.
 5. Click a warning to jump to the face that causes it, with a suggested fix.
 6. Press Ctrl+K, or click the search field in the header, for a command palette with every action. It also finds parts and features by name or id, and parameters by name. Picking a part selects it and turns the view to it. It finds the components of the library too.
@@ -850,6 +853,7 @@ All except the product name should be settled during the R0 spike.
 | Project plan | The work breakdown of a whole build, kept across sessions |
 | Reference layout | A proven starting arrangement of components, interfaces and rules, such as a rear-motor pan car |
 | Skeleton | Shared planes, axes and points that parts and components are placed against |
+| Stage, run | A stage is a piece of a larger plan, with a build and checks of its own. A run is the stages of one plan, built one after the other without the user |
 | STEP | Exchange format for exact CAD geometry |
 | STL | Mesh format made of triangles, without exact geometry |
 | Tool call | A structured request from the AI to run one app function |
