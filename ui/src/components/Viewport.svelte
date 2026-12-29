@@ -68,10 +68,12 @@
   import { pickedPiece, pieceKey, samePiece } from '../lib/plates';
   import { boughtPlaced } from '../lib/preview';
   import { askedPrint, partShown, plateOf, plateShown, whyOffPlate } from '../lib/print-prep';
+  import { importsOf } from '../lib/references';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import AnalyzeBar from './AnalyzeBar.svelte';
   import AssembleBar from './AssembleBar.svelte';
+  import BodyOverForm from './BodyOverForm.svelte';
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
   import ImportPanel from './ImportPanel.svelte';
@@ -137,6 +139,11 @@
    * the plate; without one, the line shows the project's.
    */
   const shownPart = $derived(partShown(core, view));
+  /** The imported model the open form builds a body over. It can go meanwhile, as by an undo, and the form goes with it. */
+  const overModel = $derived(menu.over ? importsOf(core, menu.over.part).find(({ id }) => id === menu.over?.feature) : undefined);
+  $effect(() => {
+    if (menu.bar === 'over' && !overModel && !menu.sending) menu.bar = null;
+  });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
@@ -1242,7 +1249,7 @@
     if (!change) return { meshes: [], stands: [] };
     if (view.mode === 'print') return plateGhost(change.meshes, core.meshes, onPlate, plateOf(change.plates, shownPart?.id));
     if (view.mode === 'analyze') return analyzeGhost(subject, change.meshes, core.meshes, beside);
-    return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places);
+    return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places, (part, body) => importsOf(core, part).some(({ id }) => id === body));
   });
   $effect(() => {
     const current = scene;
@@ -1935,6 +1942,8 @@
           {#key menu.opened}<ImportPanel />{/key}
         {:else if menu.bar === 'ready'}
           {#key menu.ready}<ReadyPartForm ready={menu.ready} />{/key}
+        {:else if menu.bar === 'over'}
+          {#if overModel && menu.over}{#key `${menu.over.part}.${menu.over.feature}`}<BodyOverForm part={menu.over.part} model={overModel} />{/key}{/if}
         {:else}
           {#key menu.bar}<DesignForm button={menu.bar} />{/key}
         {/if}

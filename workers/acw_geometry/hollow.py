@@ -13,6 +13,10 @@ point is moved until it keeps the wall to both, and at an open end until it
 lies in the plane of that end. A cubic spline surface runs through each grid,
 and neighbours share the points along their common edge, so the faces close
 without a gap and no surfaces have to be intersected.
+
+One flat side may be opened too, as the underside of a car body is (ACW-240).
+It has no wall: the hollow ends in its own plane, and the walls beside it run
+down to there.
 """
 
 from __future__ import annotations
@@ -23,17 +27,25 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from OCP.BRep import BRep_Builder
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCP.BRepTools import BRepTools_WireExplorer
-from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface
+from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface, Geom_Plane
 from OCP.GeomAbs import GeomAbs_BSplineSurface, GeomAbs_Plane
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Vec
-from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED, TopAbs_WIRE
-from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Solid
+from OCP.TopAbs import (
+    TopAbs_FORWARD,
+    TopAbs_Orientation,
+    TopAbs_REVERSED,
+    TopAbs_VERTEX,
+    TopAbs_WIRE,
+)
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Solid, TopoDS_Vertex
 
 from acw_geometry import stitch
-from acw_geometry.naming import ShapeSet, faces_of, subshapes
+from acw_geometry.flat import plane_of
+from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes
 from acw_geometry.wall import slack
 
 Array = np.ndarray
@@ -65,6 +77,10 @@ class Side:
     high: Curve
     near: Curve
     far: Curve
+    # The same four edges of the body: low, far, high and near.
+    edges: list[TopoDS_Edge]
+    # Whether the shell opens this side: it then has no wall.
+    opened: bool = False
 
     def __post_init__(self) -> None:
         self.corners = np.array([[self.low(0.0), self.high(0.0)], [self.low(1.0), self.high(1.0)]])
@@ -72,6 +88,10 @@ class Side:
         self.even = all(
             np.allclose(curve(x), curve(0.0) + x * (curve(1.0) - curve(0.0)), atol=1e-9)
             for curve in (self.low, self.high, self.near, self.far) for x in thirds)
+
+    def wall(self, wall: float) -> float:
+        """How thick this side's wall is where the others have `wall`."""
+        return 0.0 if self.opened else wall
 
     def parameters(self, places: Array) -> Array:
         """The surface's parameters at each of `places`."""
@@ -109,6 +129,7 @@ class Side:
         are the points and normals at `places`, where they are known."""
         here, normals = seen or self.points(places)
         ahead = [self.points(places + step) for step in ((TINY, 0.0), (0.0, TINY))]
+        wall = self.wall(wall)
         # The ways along the side, as long as they are on its near side, so
         # that a corner whose far side shrinks to nearly nothing stands out.
         long = np.stack([np.linalg.norm(p - here, axis=1) for p, _ in ahead], axis=1)
@@ -174,24 +195,42 @@ def _end(face: TopoDS_Face, opened: bool) -> End:
 
 
 def tube(shape: object, opened: Sequence[TopoDS_Face]) -> Tube:
-    """The rings of side faces between two flat ends, the first an open one."""
+    """The rings of side faces between two flat ends, at least one of the
+    faces an open one: an end, or one flat side of a single ring."""
     faces = faces_of(shape)
-    start = next(f for f in faces if f.IsSame(opened[0]))
     beside = ShapeSet()
     users: list[list[tuple[TopoDS_Face, list[TopoDS_Edge], int]]] = []
+    first = ShapeSet(edges_of(opened[0]))
+    starts = [next(f for f in faces if f.IsSame(o)) for o in opened]
     for face in faces:
-        if face.IsSame(start):
-            continue
         ring = _ring(face)
         for i, edge in enumerate(ring):
             if beside.add(edge):
                 users.append([])
             users[beside.index(edge)].append((face, ring, i))
+        # Where a side is opened and both ends stay closed, an end beside it
+        # is where the ring starts.
+        if any(first.find(e) is not None for e in ring) and not any(face.IsSame(s) for s in starts):
+            starts.append(face)
+    why: NoTube | None = None
+    for start in starts:
+        try:
+            return _tube_from(start, faces, beside, users, opened)
+        except NoTube as err:
+            why = why or err
+    raise why or NoTube("no face is opened")
+
+
+def _tube_from(start: TopoDS_Face, faces: Sequence[TopoDS_Face], beside: ShapeSet,
+               users: list[list[tuple[TopoDS_Face, list[TopoDS_Edge], int]]],
+               opened: Sequence[TopoDS_Face]) -> Tube:
+    """The tube that begins at the face `start`."""
     used = ShapeSet([start])
     # A face uses its edges the other way round than its neighbour does, so
     # the ring goes on in the sense in which the side faces use it.
     ring = [TopoDS.Edge(e.Reversed()) for e in reversed(_ring(start))]
     rows: list[list[Side]] = []
+    lids = [o for o in opened if not o.IsSame(start)]
     while True:
         nexts = [[u for u in users[beside.index(e)] if used.find(u[0]) is None] for e in ring]
         if any(len(n) != 1 for n in nexts):
@@ -211,16 +250,23 @@ def tube(shape: object, opened: Sequence[TopoDS_Face]) -> Tube:
             surface = BRepAdaptor_Surface(face, False)
             row.append(Side(face, surface, -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0,
                             _pcurve(low, face, True), _pcurve(high, face, False),
-                            _pcurve(near, face, False), _pcurve(far, face, True)))
+                            _pcurve(near, face, False), _pcurve(far, face, True),
+                            [low, far, high, near], any(face.IsSame(o) for o in lids)))
             tops.append(TopoDS.Edge(high.Reversed()))
             rails.append((near, far))
         if any(not far.IsSame(rails[(k + 1) % len(rails)][0]) for k, (_, far) in enumerate(rails)):
             raise NoTube("the sides do not meet edge to edge")
         rows.append(row)
         ring = tops
-    ends = (_end(start, True), _end(last, any(last.IsSame(o) for o in opened)))
-    if any(not (f.IsSame(start) or f.IsSame(last)) for f in opened):
-        raise NoTube("a side is opened")
+    ends = (_end(start, any(start.IsSame(o) for o in opened)),
+            _end(last, any(last.IsSame(o) for o in opened)))
+    open_sides = [side for row in rows for side in row if side.opened]
+    if len(open_sides) > 1 or (open_sides and (len(rows) > 1 or len(rows[0]) < 2)):
+        raise NoTube("more than one side is opened")
+    if any(plane_of(side.face) is None for side in open_sides):
+        raise NoTube("an opened side is not flat")
+    if not (open_sides or ends[0].opened or ends[1].opened):
+        raise NoTube("no face of it is opened")
     return Tube(ends, rows)
 
 
@@ -261,11 +307,13 @@ def _settle(sides: Sequence[On], origin: Array, ends: Sequence[End], wall: float
     negative for a wall that grows outward."""
     fixed = [(np.broadcast_to(end.normal, origin.shape), _level(end, wall) - origin @ end.normal)
              for end in ends]
+    walls = [side.wall(wall) for side, _ in sides]
     held = [places for _, places in sides]
     for _ in range(STEPS):
         seen = [side.points(places) for (side, _), places in zip(sides, held, strict=True)]
         # The planes that touch the far side of each wall where it lies now.
-        planes = [(n, np.sum(n * (p - origin), axis=1) - wall) for p, n in seen]
+        planes = [(n, np.sum(n * (p - origin), axis=1) - deep)
+                  for (p, n), deep in zip(seen, walls, strict=True)]
         normals, levels = zip(*planes, *fixed, strict=True)
         points = origin + np.einsum(
             "nij,nj->ni", np.linalg.pinv(np.stack(normals, axis=1), rcond=1e-5),
@@ -294,7 +342,7 @@ def _slide(sides: Sequence[On], ends: Sequence[End], wall: float) -> tuple[Array
                          for (side, _), places in zip(sides, moved, strict=True))
         for _, m in more:
             n = (n + m) / (1 + np.sum(n * m, axis=1, keepdims=True))
-        return p - wall * n, moved
+        return p - sides[0][0].wall(wall) * n, moved
 
     up = np.zeros(len(sides[0][1]))
     for end in ends:
@@ -415,6 +463,9 @@ def _grids(tube: Tube, columns: list[int], wall: float, ss: list[Array], ws: lis
         return rows[r][columns[c]], rows[r][columns[(c + 1) % count]]
 
     sharp = [any(_sharp([row[k] for k in columns], c) for row in rows) for c in range(count)]
+    for c in range(count):
+        if not sharp[c] and any(side.opened for r in range(top) for side in pair(r, c)):
+            raise NoWall("the opened side runs smoothly into the one beside it")
     # The corners first. A foot of theirs lies a little off the corner of its
     # side, and the lines between two corners start and end there.
     corner: dict[tuple[int, int], Array] = {}
@@ -459,7 +510,7 @@ def _grids(tube: Tube, columns: list[int], wall: float, ss: list[Array], ws: lis
             low, high, near, far = (feet[r, c, name] for name in ("low", "high", "near", "far"))
             places = _coons(low, high, near, far, ss[c], ws[r])
             p, n = row[k].points(places.reshape(-1, 2))
-            grid = (p - wall * n).reshape(*places.shape[:2], 3)
+            grid = (p - row[k].wall(wall) * n).reshape(*places.shape[:2], 3)
             grid[:, 0], grid[:, -1] = points[r, c, "low"], points[r, c, "high"]
             grid[0], grid[-1] = points[r, c, "near"], points[r, c, "far"]
             grids[r].append(grid)
@@ -543,7 +594,8 @@ def _steps(grid: Array, source: Array) -> Array:
 class Hollow:
     """The solid, and what became of the old faces: `offsets` pairs each side
     and closed end with the face of the wall's far side across from it, and
-    `rims` each opened end with what is left of it."""
+    `rims` each opened face with what is left of it: one face, or one on each
+    side of the gap where the opening runs from end to end."""
 
     solid: TopoDS_Solid
     offsets: list[tuple[TopoDS_Face, TopoDS_Face]]
@@ -593,7 +645,8 @@ def hollow(shape: object, opened: Sequence[TopoDS_Face], wall: float, outward: b
         left = _left(form, columns, ss, ws, grids)
         # A side closed on itself, as a loft through circles has, is a ring
         # of one.
-        if len(left) < min(2, len(columns)):
+        if len(left) < min(2, len(columns)) or any(
+                rows[0][k].opened for k in columns if k not in left):
             raise NoWall("there is no room for a hollow")
         if len(left) < len(columns):
             columns, steps, before = left, {}, {}
@@ -683,6 +736,9 @@ def _assemble(form: Tube, columns: list[int], wall: float, ss: list[Array],
         rails = [stitch.edge(_curve(nets[r][c][0], ws[r]), corners[r][c], corners[r + 1][c])
                  for c in range(count)]
         for c, k in enumerate(columns):
+            if row[k].opened:
+                inner = [rings[0][c], rails[(c + 1) % count], rings[1][c], rails[c]]
+                continue
             (knots_s, mults_s), (knots_w, mults_w) = _rows(ss[c]), _rows(ws[r])
             surface = Geom_BSplineSurface(
                 stitch.net([[_pnt(p) for p in line] for line in nets[r][c]]),
@@ -694,10 +750,25 @@ def _assemble(form: Tube, columns: list[int], wall: float, ss: list[Array],
             faces.append(face)
     rims = []
     back = TopAbs_FORWARD if sense == TopAbs_REVERSED else TopAbs_REVERSED
-    for end, ring, low in zip(form.ends, (rings[0], rings[-1]), (True, False), strict=True):
+    lid = next((c for c, k in enumerate(columns) if rows[0][k].opened), None)
+    gaps: list[list[TopoDS_Edge]] = [[], []]
+    for at, (end, ring) in enumerate(zip(form.ends, (rings[0], rings[-1]), strict=True)):
         # The sides use the first ring's edges in their own sense and the last
         # ring's the other way round; what closes the end uses them against that.
-        use = back if low else sense
+        use = sense if at else back
+        if end.opened and lid is not None:
+            # The two openings run into each other: what is left of the end
+            # goes round the hollow from one side of the gap to the other.
+            old, k = [side.edges[2 * at] for side in rows[0]], columns[lid]
+            corners_at = corners[at]
+            gaps[at] = [_joined(old[k], old[k - 1], corners_at[lid]),
+                        _joined(old[k], old[(k + 1) % len(old)], corners_at[(lid + 1) % count])]
+            round_it = [ring[(lid + i) % count] for i in range(1, count)]
+            over = [old[k - i] for i in range(1, len(old))]
+            rim = stitch.cap(_flat(end, wall), [*round_it, gaps[at][0], *over, gaps[at][1]], use)
+            rims.append((end.face, rim))
+            faces.append(rim)
+            continue
         cap = stitch.cap(_flat(end, wall), ring, use)
         if not end.opened:
             offsets.append((end.face, cap))
@@ -706,18 +777,65 @@ def _assemble(form: Tube, columns: list[int], wall: float, ss: list[Array],
         rim = _rim(end.face, cap, wall > 0)
         rims.append((end.face, rim))
         faces.append(rim)
+    if lid is not None:
+        opened = rows[0][columns[lid]]
+        for rim in _side_rims(opened, inner, gaps, (sense, back), wall > 0):
+            rims.append((opened.face, rim))
+            faces.append(rim)
     # Every face that stays keeps its place: outside an inward wall, and
     # inside an outward one, where it looks the other way.
-    kept = [side.face for row in rows for side in row] + [e.face for e in form.ends if not e.opened]
+    kept = [side.face for row in rows for side in row if not side.opened]
+    kept += [e.face for e in form.ends if not e.opened]
     faces += kept if wall > 0 else [TopoDS.Face(f.Reversed()) for f in kept]
     return Hollow(stitch.solid(faces), offsets, rims)
 
 
+def _joined(a: TopoDS_Edge, b: TopoDS_Edge, to: TopoDS_Vertex) -> TopoDS_Edge:
+    """The straight edge to `to` from the corner where `a` and `b` meet. Two
+    edges that share both ends, as an arch and the line under it do, meet at
+    the end that lies nearer."""
+    ends = [TopoDS.Vertex(v) for v in subshapes(a, TopAbs_VERTEX)
+            if any(v.IsSame(w) for w in subshapes(b, TopAbs_VERTEX))]
+    there = BRep_Tool.Pnt_s(to)
+    corner = min(ends, key=lambda v: BRep_Tool.Pnt_s(v).Distance(there))
+    return TopoDS.Edge(BRepBuilderAPI_MakeEdge(corner, to).Edge())
+
+
+def _side_rims(side: Side, inner: Sequence[TopoDS_Edge], gaps: Sequence[Sequence[TopoDS_Edge]],
+               senses: tuple[TopAbs_Orientation, TopAbs_Orientation], inward: bool
+               ) -> list[TopoDS_Face]:
+    """What a hollow leaves of the opened side. `inner` are the far sides of
+    the walls round it: at the low end, far along the ring, at the high end
+    and near. `gaps` are the pieces of its low and its high edge that an
+    opened end leaves, near and far, or none where the end is closed."""
+    plane = plane_of(side.face)
+    assert plane is not None  # noqa: S101 - `tube` opens a flat side only
+    low, far, high, near = side.edges
+    in_low, in_far, in_high, in_near = inner
+    sense, back = senses
+    if not gaps[0] and not gaps[1]:
+        return [_rim(side.face, stitch.cap(plane, inner, sense), inward)]
+    if gaps[0] and gaps[1]:
+        strips = [([in_near, gaps[1][0], near, gaps[0][0]], back),
+                  ([in_far, gaps[1][1], far, gaps[0][1]], sense)]
+    elif gaps[0]:
+        strips = [([in_near, in_high, in_far, gaps[0][1], far, high, near, gaps[0][0]], back)]
+    else:
+        strips = [([in_near, in_low, in_far, gaps[1][1], far, low, near, gaps[1][0]], back)]
+    return [stitch.cap(plane, strip, use) for strip, use in strips]
+
+
 def _rim(opened: TopoDS_Face, cap: TopoDS_Face, inward: bool) -> TopoDS_Face:
-    """What a hollow leaves of an opened end: the flat ring between the end's
-    old outline and the outline of the wall's far side."""
+    """What a hollow leaves of an opened face whose neighbours all stay: the
+    flat ring between its old outline and the outline of the wall's far side."""
     build = BRep_Builder()
     rim = TopoDS.Face(opened.Oriented(TopAbs_FORWARD).EmptyCopied())
+    if BRepAdaptor_Surface(opened).GetType() != GeomAbs_Plane:
+        # The flat side of a loft is a spline surface, which ends at the old
+        # outline and would need every new edge drawn on it.
+        plane = plane_of(opened)
+        assert plane is not None  # noqa: S101 - only flat faces are opened
+        build.MakeFace(rim, Geom_Plane(plane), stitch.TOLERANCE_MM)
     turned = opened.Orientation() == TopAbs_REVERSED
     old = subshapes(opened, TopAbs_WIRE)[0]
     new = subshapes(cap, TopAbs_WIRE)[0]

@@ -2678,6 +2678,290 @@
       ],
       "example": {
         "input": {
+          "flat_at_mm": 12,
+          "id": "skin",
+          "intent": "The outside of the cover, after the model the user brought in",
+          "open": [
+            "under"
+          ],
+          "over": "reference",
+          "part": "cover",
+          "wall_mm": 1.6
+        },
+        "measure": {
+          "along": "X",
+          "bbox_mm": {
+            "max": [
+              120.0,
+              42.5,
+              61.2
+            ],
+            "min": [
+              -120.0,
+              -42.5,
+              12.0
+            ],
+            "size": [
+              240.0,
+              85.0,
+              49.2
+            ]
+          },
+          "body": "main",
+          "detail_mm": 4.8,
+          "every_mm": 12.0,
+          "faces_made": [
+            "skin.end",
+            "skin.side[skin]",
+            "skin.side[under]",
+            "skin.start",
+            "skin_hollow.inner[skin.end]",
+            "skin_hollow.inner[skin.side[skin]]",
+            "skin_hollow.inner[skin.start]"
+          ],
+          "from_mm": -120.0,
+          "left_out_mm": 0.0,
+          "most_off_at_mm": -84.0,
+          "most_off_mm": 1.9,
+          "off_mm": 0.21,
+          "section_count": 21,
+          "stray_between": [
+            "skin_3",
+            "skin_4"
+          ],
+          "stray_mm": 0.12,
+          "to_mm": 120.0,
+          "volume_change_mm3": 48210.0,
+          "volume_mm3": 48210.0
+        }
+      },
+      "executor": [
+        "core",
+        "worker",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "add_body_over@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "along": {
+            "description": "Default: its longest side.",
+            "enum": [
+              "X",
+              "Y",
+              "Z",
+              null
+            ],
+            "type": "string"
+          },
+          "detail_mm": {
+            "description": "Finer gaps, fins and arms are smoothed away.",
+            "format": "double",
+            "type": "number"
+          },
+          "every_mm": {
+            "description": "From section to section.",
+            "format": "double",
+            "type": "number"
+          },
+          "flat_at_mm": {
+            "description": "Z of a flat underside. Default: round all about.",
+            "format": "double",
+            "type": "number"
+          },
+          "from_mm": {
+            "description": "Where the body starts, along it. Default: with the model.",
+            "format": "double",
+            "type": "number"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "mirrored": {
+            "description": "Default: true.",
+            "type": "boolean"
+          },
+          "open": {
+            "description": "Of a hollow body. Default: under, or else end.",
+            "items": {
+              "enum": [
+                "start",
+                "end",
+                "under"
+              ],
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
+          },
+          "over": {
+            "$ref": "#/$defs/id",
+            "description": "The import in this part."
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "to_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "undercuts": {
+            "description": "Keep them above a flat underside. Default: straight down.",
+            "type": "boolean"
+          },
+          "wall_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Default: solid."
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "over"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `add_body_over@1` reports.",
+        "properties": {
+          "along": {
+            "description": "The way the sections follow each other",
+            "enum": [
+              "X",
+              "Y",
+              "Z"
+            ],
+            "type": "string"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "body": {
+            "$ref": "#/$defs/id",
+            "description": "The new body"
+          },
+          "detail_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "every_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "faces_made": {
+            "description": "Names the features made (Appendix B, 5.1)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "left_out_mm": {
+            "description": "How much shorter the body is than asked for, or than the model: where\nnothing as thick as detail_mm hangs together with it",
+            "format": "double",
+            "type": "number"
+          },
+          "most_off_at_mm": {
+            "description": "Where that is, along the axis",
+            "format": "double",
+            "type": "number"
+          },
+          "most_off_mm": {
+            "description": "and at most",
+            "format": "double",
+            "type": "number"
+          },
+          "off_mm": {
+            "description": "How far the outside lies from the model without its fine parts, mostly",
+            "format": "double",
+            "type": "number"
+          },
+          "section_count": {
+            "description": "How many sections it has. The sketch of the first is <id>_1.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stray_between": {
+            "description": "The two sections it happens between",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "stray_mm": {
+            "description": "How far the smooth sides stray from the calm shape the sections draw.",
+            "format": "double",
+            "type": "number"
+          },
+          "to_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "volume_change_mm3": {
+            "format": "double",
+            "type": "number"
+          },
+          "volume_mm3": {
+            "description": "Volume of the part's body after the change",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "body",
+          "section_count",
+          "along",
+          "from_mm",
+          "to_mm",
+          "every_mm",
+          "left_out_mm",
+          "detail_mm",
+          "off_mm",
+          "most_off_mm",
+          "most_off_at_mm"
+        ],
+        "type": "object"
+      },
+      "name": "add_body_over",
+      "requirements": [
+        "F-704",
+        "F-101",
+        "F-504"
+      ],
+      "risk": "safe",
+      "summary": "A smooth body of our own over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured (F-704).",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
           "id": "wire_channel",
           "intent": "The wire channel is cut with the cutter body",
           "operation": "cut",
@@ -16260,7 +16544,7 @@
             "type": "array"
           },
           "call_count": {
-            "description": "About how many calls: one per sketch, feature, parameter and place.",
+            "description": "About one per sketch, feature, parameter and place.",
             "format": "uint32",
             "maximum": 1000,
             "minimum": 1,
@@ -16395,6 +16679,7 @@
             "items": {
               "enum": [
                 "add_alignment_pin",
+                "add_body_over",
                 "add_boolean",
                 "add_chamfer",
                 "add_component",

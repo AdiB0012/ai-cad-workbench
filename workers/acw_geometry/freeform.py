@@ -12,12 +12,15 @@ works on those works on these.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepLib import BRepLib
 from OCP.BRepTools import BRepTools_Modifier
 from OCP.GeomAbs import (
     GeomAbs_BSplineCurve,
+    GeomAbs_BSplineSurface,
     GeomAbs_SurfaceOfExtrusion,
     GeomAbs_SurfaceOfRevolution,
 )
@@ -30,6 +33,19 @@ from acw_geometry.naming import Names, edges_of, faces_of
 # How exact a sum over a body with smooth sides is, as a share of it. A rebuild
 # gives the same volume within 1e-4 (NF-09).
 SHARE = 1e-6
+# An area is no difference of two large sums, as the volume of a thin wall is.
+AREA_SHARE = 1e-5
+
+# The quick sum over a face with smooth sides is up to 0.5 % off, and the faces
+# of a thin wall nearly cancel each other. So it says how much a body holds only
+# where that is this much (mm) under every bit of its surface: a wall twice as
+# thick has it.
+ROUGH_MM = 0.2
+
+# The kernel took 5 seconds to offset a side with 2,000 control points, which 9
+# sections of 25 points make, and did not end within three minutes on one with
+# 9,000, from 21 sections.
+MANY_POLES = 3000
 
 # The kernel's own measure for two points in one place, in mm.
 SAME_MM = 1e-7
@@ -55,25 +71,66 @@ def with_spline_sides(shape: TopoDS_Shape, names: Names) -> tuple[TopoDS_Shape, 
     return made, renamed
 
 
+def intricate(shape: TopoDS_Shape) -> bool:
+    """Whether a face of `shape` has more control points than the kernel
+    offsets in a time anybody waits for."""
+    surfaces = (BRepAdaptor_Surface(face, False) for face in faces_of(shape))
+    return any(s.GetType() == GeomAbs_BSplineSurface and s.NbUPoles() * s.NbVPoles() > MANY_POLES
+               for s in surfaces)
+
+
 def volume_of(shape: TopoDS_Shape) -> GProp_GProps:
-    """The volume of `shape`, its middle and its inertia, for a density of 1."""
-    props = GProp_GProps()
-    if _smooth(shape):
-        # The kernel's quick sum takes too few points on a flat end with a
-        # smooth outline. This one adds points until it is as exact as asked.
-        BRepGProp.VolumeProperties_s(_measured(shape), props, SHARE, False, False)
-    else:
-        BRepGProp.VolumeProperties_s(shape, props)
-    return props
+    """The volume of `shape`, its middle and its inertia, for a density of 1.
+    To be read only: who asks again gets the same sums."""
+    # The kernel's quick sum takes too few points on a flat end with a smooth
+    # outline. This one adds points until it is as exact as asked.
+    return _sums(shape, _volumes,
+                 lambda smooth, props: BRepGProp.VolumeProperties_s(
+                     smooth, props, SHARE, False, False),
+                 BRepGProp.VolumeProperties_s)
+
+
+def rough_volume_of(shape: TopoDS_Shape) -> float | None:
+    """The volume of `shape` to about a hundredth, by the kernel's quick sum,
+    or None where that is not sure to be as near. Only for a question that
+    needs no more, since the exact sum over a large smooth body takes seconds.
+    """
+    volume, area = GProp_GProps(), GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, volume)
+    BRepGProp.SurfaceProperties_s(shape, area)
+    return volume.Mass() if volume.Mass() > area.Mass() * ROUGH_MM else None
 
 
 def area_of(shape: TopoDS_Shape) -> GProp_GProps:
-    """The area of `shape`, its middle and its inertia, for a density of 1."""
+    """The area of `shape`, its middle and its inertia, for a density of 1.
+    To be read only: who asks again gets the same sums."""
+    return _sums(shape, _areas,
+                 lambda smooth, props: BRepGProp.SurfaceProperties_s(smooth, props, AREA_SHARE,
+                                                                       False),
+                 BRepGProp.SurfaceProperties_s)
+
+
+# The sums over the smooth shapes measured last. A car body of twenty sections
+# takes the kernel more than a second for each, and a rebuild asks for those of
+# one shape up to four times (ACW-240).
+KEPT = 12
+_volumes: list[tuple[TopoDS_Shape, GProp_GProps]] = []
+_areas: list[tuple[TopoDS_Shape, GProp_GProps]] = []
+
+
+def _sums(shape: TopoDS_Shape, kept: list[tuple[TopoDS_Shape, GProp_GProps]],
+          exact: Callable[[TopoDS_Shape, GProp_GProps], None],
+          quick: Callable[[TopoDS_Shape, GProp_GProps], None]) -> GProp_GProps:
+    for known, props in kept:
+        if known.IsEqual(shape):
+            return props
     props = GProp_GProps()
-    if _smooth(shape):
-        BRepGProp.SurfaceProperties_s(_measured(shape), props, SHARE, False)
-    else:
-        BRepGProp.SurfaceProperties_s(shape, props)
+    if not _smooth(shape):
+        quick(shape, props)
+        return props
+    exact(_measured(shape), props)
+    kept.append((shape, props))
+    del kept[:-KEPT]
     return props
 
 

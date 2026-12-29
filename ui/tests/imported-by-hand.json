@@ -83,5 +83,20 @@
         "full_size": true
       }
     }
+  ],
+  "body": [
+    {
+      "tool": "add_body_over",
+      "input": {
+        "part": "mount",
+        "id": "skin",
+        "intent": "The outside of the cover",
+        "over": "model",
+        "along": "X",
+        "flat_at_mm": 1,
+        "wall_mm": 1.6,
+        "open": ["under"]
+      }
+    }
   ]
 }

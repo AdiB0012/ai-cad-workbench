@@ -73,6 +73,16 @@ describe('the ghost of a waiting change where the parts stand (F-205)', () => {
     expect(keys(ghost.stands)).toEqual(['n2']);
   });
 
+  it('leaves out an imported file that stays as it is, and shows one that comes or moves (F-704)', () => {
+    const holding = (handle: string, ...more: PartMesh['bodies']): PartMesh => ({ ...mesh('nose', handle), bodies: [{ ...mesh('nose', handle).bodies[0]!, body: 'model', standard_part: true }, ...more] });
+    const isImport = (part: string, body: string) => part === 'nose' && body === 'model';
+    const own = mesh('nose', 'own').bodies;
+    const ghost = (staged: PartMesh) => keys(ghostOf('design', [staged], [holding('file')], [], [], isImport).stands);
+    expect(ghost(holding('file', ...own))).toEqual(['own']);
+    expect(ghost(holding('moved'))).toEqual(['moved']);
+    expect(keys(ghostOf('design', [holding('file')], [], [], [], isImport).stands)).toEqual(['file']);
+  });
+
   it('shows a part that moves or gets a place with its own mesh, at the new place alone', () => {
     const changes = [
       change('wheel_l', 'wheel', { moves: true, before: at(1), after: at(5) }),

@@ -116,6 +116,49 @@ fn the_worker_gets_the_file_its_finished_scale_and_where_it_stands() {
     );
 }
 
+/// F-709: a sketch remembers the file it was drawn over. That says where the
+/// shape comes from and changes none, so the worker does not hear of it and
+/// the part's version stays.
+#[test]
+fn a_sketch_keeps_the_file_it_was_drawn_over_and_rebuilds_without_it() {
+    let sketch = |more: Value| {
+        let mut ring = json!({ "type": "sketch", "id": "ring", "intent": "i-1",
+            "on": { "plane": "XY", "offset": "20 mm" },
+            "entities": [{ "id": "c", "circle": {
+                "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] });
+        for (key, value) in more.as_object().unwrap() {
+            ring[key] = value.clone();
+        }
+        state(1.0, vec![ring])
+    };
+    let (plain, over) = (
+        sketch(json!({})),
+        sketch(json!({ "drawn_over": file("stl") })),
+    );
+    assert_eq!(feature(&over, "ring"), feature(&plain, "ring"));
+    let version = |state| version(&request(state).unwrap());
+    assert_eq!(version(&over), version(&plain));
+
+    for no_model in [
+        "body.stl".to_owned(),
+        file("png"),
+        format!("../{}", file("stl")),
+    ] {
+        let (field, message) = refused(&sketch(json!({ "drawn_over": no_model })));
+        assert_eq!(field, "drawn_over");
+        assert!(!message.contains(&no_model), "{message}");
+    }
+    // One whose entry is gone, as after a merge by hand: its license is not
+    // known, and no export would say so (Appendix B, rule 17).
+    let unknown = format!("{}.stl", HASH.replace('0', "9"));
+    let (field, message) = refused(&sketch(json!({ "drawn_over": unknown })));
+    assert_eq!(field, "drawn_over");
+    assert!(
+        message.contains("references.lock does not list"),
+        "{message}"
+    );
+}
+
 #[test]
 fn the_projects_scale_makes_a_real_size_smaller_and_leaves_the_rest_alone() {
     // F-103: a car body in metres in a 1:7 project, and a motor for it.

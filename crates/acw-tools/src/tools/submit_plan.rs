@@ -477,7 +477,7 @@ pub struct SubmitPlanInput {
     /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<List<BuildTool, 0, ANY>>,
-    /// About how many calls: one per sketch, feature, parameter and place.
+    /// About one per sketch, feature, parameter and place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = MAX_CALLS))]
     pub call_count: Option<u32>,

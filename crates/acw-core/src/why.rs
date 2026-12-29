@@ -54,6 +54,27 @@ pub enum Why {
     FitsNoPlate,
     /// The build plate is locked.
     PlateLocked { plate: u32 },
+    /// A body over a model has nothing to follow at `at` mm along the axis
+    /// `along`: the model has no piece there that is `detail` mm thick (F-704).
+    NothingThere {
+        along: String,
+        at: String,
+        detail: String,
+    },
+    /// The body has no flat underside at `at`: the model stays above `level`.
+    NoUnderside {
+        along: String,
+        at: String,
+        level: String,
+    },
+    /// The body bends too tightly at `at` for a wall of `wall` mm. It bends
+    /// less with a smallest detail above `detail` mm.
+    TooTight {
+        along: String,
+        at: String,
+        wall: String,
+        detail: String,
+    },
 }
 
 /// What a place takes.
