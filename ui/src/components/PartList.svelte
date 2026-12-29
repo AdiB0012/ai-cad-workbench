@@ -12,7 +12,8 @@
   // line hides the part in the viewport and shows it again: it shows on the
   // open part, at a hidden one, and under the pointer. "New part" adds an
   // empty one, which offers its first shape (F-107). The button beside it
-  // opens the ready-made parts to start from (ACW-150).
+  // opens the ready-made parts to start from (ACW-150). A mirrored part says
+  // whose image it is, and its original which part follows it (F-101).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -21,6 +22,7 @@
   import { massLine, massTitle } from '../lib/mass';
   import { openTool } from '../lib/menu/design-bar';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
+  import { canMirror, imagesOf } from '../lib/menu/mirror';
   import { partName } from '../lib/names.svelte';
   import { openedPart } from '../lib/project-tree';
   import { instead, keptFiles, notMadeTitle } from '../lib/references';
@@ -180,6 +182,10 @@
             <div class="details" role="group" aria-label={t('tree.detailsOf', { part: part.name })}>
               <TargetLine part={part.id} made={part.made_for} place="tree" />
               {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
+              {#if part.follows}<div class="pair"><ActionButton id={`mirror.original.${part.id}`} variant="text" /></div>{/if}
+              {#each imagesOf(core.parts, part.id) as image (image.id)}
+                <div class="pair"><ActionButton id={`mirror.image.${image.id}`} variant="text" /></div>
+              {/each}
               <div class="facts">
                 {#if part.weight}
                   <p class="mass" data-mass={part.id} title={`${massLine(part.weight, t)}\n${massTitle(part.weight, t)}`}>{massLine(part.weight, t)}</p>
@@ -188,6 +194,7 @@
                 {/if}
                 <ExportMenu part={part.id}>
                   {#snippet lead()}
+                    {#if canMirror(part)}<span class="only"><ActionButton id={`mirror.open.${part.id}`}><Icon name="mirror" size={14} /></ActionButton></span>{/if}
                     {#if core.parts.length > 1}<span class="only"><ActionButton id={`part.only.${part.id}`}><Icon name="only" size={14} /></ActionButton></span>{/if}
                   {/snippet}
                 </ExportMenu>
@@ -299,6 +306,17 @@
   }
   .opened .details {
     padding-bottom: 6px;
+  }
+  /* The other part of a mirrored pair, a click away. */
+  .pair :global(.tb) {
+    max-width: 100%;
+    min-height: 22px;
+    padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--accent);
   }
   .own {
     display: inline-block;

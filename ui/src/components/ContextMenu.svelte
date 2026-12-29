@@ -9,6 +9,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { kindName } from '../lib/gist';
   import { t } from '../lib/i18n/index.svelte';
+  import { mirrorEntries } from '../lib/mirror-actions';
   import { fullName } from '../lib/names.svelte';
   import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
@@ -43,6 +44,8 @@
       const last = listed.findIndex((entry) => entry.group === 'delete');
       listed.splice(last < 0 ? listed.length : last, 0, ...more);
     };
+    // The other side of a part, or the way from a mirrored part to its original (F-101).
+    if (listed.length > 0) beforeDelete(mirrorEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'mirror' })));
     if (listed.length > 0 && core.parts.length > 1) {
       beforeDelete(PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' })));
     }

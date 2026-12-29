@@ -73,7 +73,7 @@ export interface FeatureView {
   suppressed: boolean;
   /** The inputs as the feature's add tool takes them, units in the names (`distance_mm`). */
   inputs: Record<string, InputValue>;
-  /** Whether `set_feature` can change the inputs; every feature can be suppressed and moved. */
+  /** Whether `set_feature` can change the inputs; every feature can be suppressed and moved. That of a part which follows another one is changed there. */
   settable: boolean;
   /** The inputs that are plain numbers, which `make_parameter` turns into parameters (F-102). */
   sizes: Size[];
@@ -189,6 +189,7 @@ export const GISTS = [
   'boolean',
   'pattern',
   'mirror',
+  'mirror_image',
   'hole',
   'insert_hole',
   'thread',
@@ -354,6 +355,8 @@ export interface PartView {
   prints: PrintView[];
   /** The holes, seats and joints that do not fit by the newest print that shows them: a correction is due (F-904). */
   fits_off: string[];
+  /** The part whose mirror image it is and which it follows: its features are that one's, and are changed there (F-101). */
+  follows?: string;
 }
 
 /** A print of a part version that the user recorded (F-903). */
@@ -2056,6 +2059,8 @@ export interface PlaceView {
   intent: IntentView | null;
   /** How long the shock is that stands there, when the part is one. */
   shock?: ShockView;
+  /** The place whose mirror image it is, across which plane, and in which plane of the part's own: `input` then says of nothing it stands on (F-111). */
+  mirrors?: { mirrored: string; across: string; plane: 'XY' | 'XZ' | 'YZ' };
 }
 
 /** How a joint moves: not at all, about an axis, along one, or about a point to any side. */
@@ -3899,6 +3904,12 @@ export type Why =
   | { kind: 'nothing_there'; along: string; at: string; detail: string }
   | { kind: 'no_underside'; along: string; at: string; level: string }
   | { kind: 'too_tight'; along: string; at: string; wall: string; detail: string }
+  | { kind: 'follows'; original: string }
+  | { kind: 'has_image'; image: string }
+  | { kind: 'both_sides'; first: string; second: string }
+  | { kind: 'still_mirrored'; place: string; other: string }
+  | { kind: 'mirrored_across'; place: string }
+  | { kind: 'lies_with'; other: string }
   | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */

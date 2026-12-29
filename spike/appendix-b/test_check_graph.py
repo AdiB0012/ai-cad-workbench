@@ -953,3 +953,42 @@ def test_a_cut_through_the_body_has_no_floor(patch: dict[str, str], face: str, o
     ]
     g["aliases"]["checked"] = face
     assert (check(g).errors == []) == ok, check(g).errors
+
+
+FOLLOWS = {"schema_version": 1, "part": "side_pod_right", "bodies": [], "features": [],
+           "mirrored": {"of": "side_pod_left", "plane": "XZ", "intent": "part-side-pod-right",
+                        "texts": {"side_mark": "R"}}}
+
+
+@pytest.mark.parametrize(("patch", "ok"), [
+    ({}, True),
+    ({"name": "Right side pod", "orientation": {"up": "-Z"}, "target": "p1s_pla"}, True),
+    ({"mirrored": {"of": "side_pod_left", "plane": "XZ"}}, False),
+    ({"mirrored": {"of": "side_pod_left", "plane": "-Y", "intent": "why"}}, False),
+    # What it is made of is its original's.
+    ({"bodies": ["main"]}, False),
+    ({"aliases": {"top": "floor.end"}}, False),
+    ({"features": SAMPLE["features"][:1]}, False),
+])
+def test_a_part_that_follows_another_one_has_nothing_of_its_own(
+    patch: dict[str, Any], ok: bool
+) -> None:
+    assert check({**copy.deepcopy(FOLLOWS), **patch}).ok == ok
+
+
+def test_only_a_part_that_follows_another_one_has_no_body() -> None:
+    assert not check({**copy.deepcopy(SAMPLE), "bodies": []}).ok
+
+
+def test_nothing_uses_a_sketch_from_before_the_part_was_mirrored() -> None:
+    g = copy.deepcopy(SAMPLE)
+    intent = g["features"][0]["intent"]
+    image = {"id": "mirror_image", "type": "mirror_image", "intent": intent, "plane": "XZ"}
+    g["features"].append(image)
+    assert check(g).errors == []
+    sketch = next(f["id"] for f in g["features"] if f["type"] == "sketch")
+    g["features"].append({"id": "late", "type": "extrude", "intent": intent, "profile": sketch,
+                          "distance": "2 mm", "operation": "add"})
+    assert check(g).errors == [f"late: profile: {sketch!r} is from before the part was mirrored"]
+    image["body"] = "main"
+    assert any(e.startswith("schema: ") for e in check(g).errors)

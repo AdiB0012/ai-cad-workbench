@@ -4,7 +4,7 @@
 // a kind of bought part. The core works out every number (AD-04); this file
 // finds what is picked and puts it into the shape the panel draws. Gear pairs
 // get their own lines here once the core has them (ACW-97).
-import { elementFields, elementKind, INTERFACE, onName, placeFields, standsOn, unplaced } from './assembly';
+import { elementFields, elementKind, INTERFACE, placeFields, standsOn, standsText, unplaced } from './assembly';
 import type { Bought, ElementView, Frame, InterfaceView, JointView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { madeBy } from './fits';
@@ -86,16 +86,17 @@ function placed(core: CoreState, place: PlaceView, part: PartView): Inspected {
   const fields = placeFields(place, part.id, place.place, null, '');
   const held = fields.held === 'face' ? fields.face : fields.held === 'origin' ? t('layout.heldOrigin') : t('layout.heldAxis', { axis: fields.held });
   const others = core.places.filter((p) => p.part === part.id && p.place !== place.place);
+  const on = standsText(place, core.places, t);
   return {
     ...EMPTY,
     key: `place ${place.place}`,
     title: placeName(place.place, part.id),
-    subtitle: t(place.place === part.id ? 'inspector.placeOn' : 'inspector.placeOf', { part: partName(part.id), element: onName(fields.on) }),
+    subtitle: t(place.place === part.id ? 'inspector.placeOn' : 'inspector.placeOf', { part: partName(part.id), element: on }),
     part: part.id,
     inputs: {
       lines: [
-        [t('layout.on'), onName(fields.on)],
-        [t('layout.held'), held],
+        [t('layout.on'), on],
+        ...(place.mirrors ? ([[t('field.across'), place.mirrors.across]] as Line[]) : ([[t('layout.held'), held]] as Line[])),
         ...(fields.flip ? ([[t('layout.flip'), t('inspector.yes')]] as Line[]) : []),
         ...tripleLines('layout.offset', fields.offset, ' mm'),
         ...tripleLines('layout.turn', fields.turn, '°'),
@@ -112,7 +113,7 @@ function placed(core: CoreState, place: PlaceView, part: PartView): Inspected {
         ? {
             title: t('inspector.otherPlaces', { part: partName(part.id) }),
             columns: [t('inspector.place'), t('layout.on')],
-            rows: others.map((other) => [placeName(other.place, other.part), onName(standsOn(other.input))]),
+            rows: others.map((other) => [placeName(other.place, other.part), standsText(other, core.places, t)]),
           }
         : null,
     reason: place.intent?.text ?? null,

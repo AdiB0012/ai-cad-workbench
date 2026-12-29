@@ -1,0 +1,135 @@
+{
+  "replies": [
+    {
+      "text": "The right pod mirrors the left one across the middle of the sled and follows it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A right side pod that is the mirror image of the left one and follows it, with an R",
+            "steps": [
+              "Mirror side_pod_left across the middle of the sled as side_pod_right, with an R where the left one says L"
+            ],
+            "tools": [
+              "mirror_part"
+            ],
+            "assertions": [
+              {
+                "id": "beside",
+                "kind": "position",
+                "part": "side_pod_right",
+                "axis": "Y",
+                "min_mm": -45.05,
+                "max_mm": -44.95
+              },
+              {
+                "id": "along",
+                "kind": "position",
+                "part": "side_pod_right",
+                "axis": "X",
+                "min_mm": -0.05,
+                "max_mm": 0.05
+              },
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "side_pod_right",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "I mirror it.",
+      "calls": [
+        {
+          "tool": "mirror_part",
+          "input": {
+            "part": "side_pod_right",
+            "of": "side_pod_left",
+            "across": "XZ",
+            "texts": [
+              {
+                "id": "side_mark",
+                "text": "R"
+              }
+            ],
+            "intent": "The right side pod mirrors the left one"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sled has its right side pod, `side_pod_right`: the mirror image of the left one, on the other side of the middle, with an R. It follows every change of the left pod."
+    },
+    {
+      "text": "I put the seat into the left pod. The right one follows it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A seat for an M3 heat insert in the top of the left pod, and by that in the right one",
+            "steps": [
+              "Add the seat to side_pod_left, 12 mm from its rear end and 8 mm in from its outer side"
+            ],
+            "tools": [
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "seat_left",
+                "kind": "hole",
+                "part": "side_pod_left",
+                "feature": "insert_seat",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "seat_right",
+                "kind": "hole",
+                "part": "side_pod_right",
+                "feature": "insert_seat",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "I add the seat.",
+      "calls": [
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "side_pod_left",
+            "id": "insert_seat",
+            "intent": "The seat for an M3 heat insert",
+            "on": {
+              "face": "body.end"
+            },
+            "kind": "heat_insert",
+            "size": "M3",
+            "at": [
+              {
+                "id": "a",
+                "at_mm": [
+                  -28,
+                  7
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The left pod has its seat for an M3 heat insert, 12 mm from the rear end and 8 mm in from the outer side. The right pod follows the left one, so it has the same seat at the mirrored spot."
+    }
+  ]
+}

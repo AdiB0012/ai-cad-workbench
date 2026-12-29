@@ -2180,6 +2180,8 @@ struct Routed<'a> {
 
 impl Executor for Routed<'_> {
     fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
+        // F-101: a part that follows another one has the other's features.
+        crate::mirrored::leaves_alone(call, model)?;
         match call {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
             Call::MeasureCut(input) => self.gate.borrow_mut().measure_cut(model, input),
@@ -2257,6 +2259,11 @@ impl Executor for Routed<'_> {
             // The body follows outlines the worker reads off the model (F-704).
             Call::AddBodyOver(input) => {
                 crate::body_over::add(&mut self.gate.borrow_mut(), model, ctx, input)
+            }
+            // Where the image of a part stands follows from where the part does
+            // (F-111).
+            Call::MirrorPart(input) => {
+                crate::mirrored::mirror(&mut self.gate.borrow_mut(), model, ctx, input)
             }
             // What the user accepts is what the check finds now (F-900).
             Call::AcceptWarning(input) => {

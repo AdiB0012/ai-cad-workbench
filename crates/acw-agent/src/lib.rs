@@ -351,8 +351,8 @@ is the user's alone.
 
 Parts stand on the project's skeleton: named planes, axes, points and spaces, such as a car's axles. \
 Place each part on it, never against another, by expressions of the parameters, so a \
-new wheelbase moves them all. Four wheels are one part in four places. A plan asserts each \
-position it sets. Parts screwed or pinned together share one interface: plan set_interface \
+new wheelbase moves them all. Four wheels are one part in four places. Of a left and a \
+right part, build one and mirror_part it. A plan asserts each position it sets. Parts screwed or pinned together share one interface: plan set_interface \
 once, then apply_interface for each side. What turns, slides or swings gets a \
 set_moving_joint.
 
@@ -385,7 +385,8 @@ on that language ends each turn's message.";
 /// What the instructions say besides [`SYSTEM`] while a build runs. Clarify
 /// and Plan do without it: a small window has little room there (F-307).
 pub const BUILDING: &str = "The user approved your plan: build it with the tools, step by \
-step. An intent says in one sentence why the thing is there. Each result carries measurements, \
+step. An intent says in one sentence why the thing is there. A point lies in its plane's \
+frame, and its id names the faces made there. Each result carries measurements, \
 and after each change the core reports how the plan's assertions stand: correct deviations as \
 you go. Export a part, or open it in the slicer, after its last change. When the build is \
 complete, end your reply without a tool call: the core measures every assertion and tries \

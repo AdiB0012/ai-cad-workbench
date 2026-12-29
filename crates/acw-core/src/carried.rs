@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use crate::assembly::{Pose, unbuilt};
 use crate::component;
 use crate::graph::{CrossPartRef, Feature, HoleAt, PartGraph, SCHEMA_VERSION};
+use crate::mirrored;
 use crate::params::Evaluation;
 use crate::state::ProjectState;
 
@@ -114,8 +115,8 @@ pub fn set_at(
 
 /// Where the component at `place` stands in the project, without any rebuild.
 pub fn stands(state: &ProjectState, values: &Evaluation, place: &str) -> Result<Pose, String> {
-    let (mount, pose) = unbuilt(state, values, place, "the component")?;
-    Ok(mount.base.then(&pose))
+    let (base, pose) = unbuilt(state, values, place, "the component")?;
+    Ok(base.then(&pose))
 }
 
 /// Where the component at `place` lies in the part `part`: a point of the
@@ -141,8 +142,8 @@ pub fn seat_in(
         )),
         [id] => {
             let what = format!("the component at {place:?}");
-            let (mount, pose) = unbuilt(state, values, id, &what)?;
-            Ok(component.seen_from(&mount.base.then(&pose)).tidy())
+            let (base, pose) = unbuilt(state, values, id, &what)?;
+            Ok(component.seen_from(&base.then(&pose)).tidy())
         }
         all => Err(format!(
             "{part} stands in {} places, and the component at {place:?} would lie elsewhere in \
@@ -168,10 +169,14 @@ pub fn named_in(graph: &PartGraph) -> BTreeSet<&str> {
 }
 
 /// The features that have holes for the component at `place`, as their part's
-/// id and their own, suppressed ones too.
+/// id and their own, suppressed ones too. A mirrored part has those of its
+/// original, and none for this component itself.
 pub fn drilled_for(state: &ProjectState, place: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for part in state.part_ids() {
+        if mirrored::original(state, part).is_some() {
+            continue;
+        }
         let features = state.part(part).and_then(|graph| graph.get("features"));
         for feature in features.and_then(Value::as_array).into_iter().flatten() {
             if feature["at"]["placed"] == place

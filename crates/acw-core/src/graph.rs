@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::interface::Side;
+use crate::mirrored::Mirrored;
 
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::hole::FitValue;
@@ -65,6 +66,10 @@ pub struct PartGraph {
         deserialize_with = "those_that_read"
     )]
     pub accepted: Vec<Accepted>,
+    /// The part it is the mirror image of. Its bodies, aliases and features
+    /// are that part's ([`crate::mirrored`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirrored: Option<Mirrored>,
     pub bodies: Vec<String>,
     /// Short names that point at a face name, such as `top`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -200,6 +205,7 @@ pub enum Feature {
     SplitJoint(SplitJoint),
     Text(Text),
     Gear(Gear),
+    MirrorImage(MirrorImage),
 }
 
 impl Feature {
@@ -228,6 +234,7 @@ impl Feature {
             Self::SplitJoint(_) => "split_joint",
             Self::Text(_) => "text",
             Self::Gear(_) => "gear",
+            Self::MirrorImage(_) => "mirror_image",
         }
     }
 
@@ -266,6 +273,7 @@ impl Feature {
             Self::SplitJoint(f) => common!(f),
             Self::Text(f) => common!(f),
             Self::Gear(f) => common!(f),
+            Self::MirrorImage(f) => common!(f),
         }
     }
 }
@@ -896,6 +904,14 @@ feature_type!(
     Mirror {
         pub features: Vec<String>,
         pub plane: PlaneRef,
+    }
+);
+
+feature_type!(
+    /// The whole part, as it is so far, as its mirror image in a base plane
+    /// through its origin ([`crate::mirrored`]).
+    MirrorImage {
+        pub plane: BasePlane,
     }
 );
 

@@ -1270,6 +1270,69 @@ fn a_wheel_that_still_meets_the_post_fails() {
     h.shutdown();
 }
 
+/// ACW-147 (F-101, F-111): the right side pod is the left one mirrored, says
+/// R, and follows it. A copy of the left one has its nose on the wrong side,
+/// and a mirrored one that went its own way misses the seat.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_right_pod_that_is_no_mirror_image_or_does_not_follow_fails() {
+    const TASK: &str = "right-pod-after-the-left";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    // The left pod once more, with an R, on the other side: its nose is cut off
+    // beside the floor.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        let plan = input(a, "submit_plan", None);
+        plan["tools"] = json!(["create_part", "add_sketch", "add_extrude", "add_text"]);
+        let setup = planted.suite.setup("sled-with-one-pod").unwrap();
+        let of_the_pod = setup
+            .into_iter()
+            .filter(|call| call.input["part"] == "side_pod_left");
+        let copied = of_the_pod.map(|mut call| {
+            call.input["part"] = json!("side_pod_right");
+            if call.tool == "add_text" {
+                call.input["text"] = json!("R");
+            }
+            if call.tool == "place_part" {
+                call.input["offset_mm"][1] = json!(-45);
+            }
+            call
+        });
+        let build =
+            (a.replies.iter_mut()).find(|r| r.calls.iter().any(|c| c.tool == "mirror_part"));
+        build.unwrap().calls = copied.collect();
+    });
+    assert_eq!(failed(&result), ["section X at 70 mm"]);
+
+    // Nobody said that a text is mirrored too.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        let image = input(a, "mirror_part", None).as_object_mut().unwrap();
+        image.remove("texts");
+    });
+    assert_eq!(failed(&result), ["feature text x1"]);
+
+    // It goes its own way before the left one changes.
+    let result = planted.run_rounds(&mut h, TASK, 2, |a| {
+        let build = a
+            .replies
+            .iter_mut()
+            .find(|r| r.calls.iter().any(|c| c.tool == "mirror_part"));
+        build.unwrap().calls.push(Call {
+            tool: "mirror_part".into(),
+            input: json!({ "part": "side_pod_right" }),
+        });
+        for reply in &mut a.replies {
+            for call in reply.calls.iter_mut().filter(|c| c.tool == "submit_plan") {
+                let checks = call.input["assertions"].as_array_mut().unwrap();
+                checks.retain(|check| check["id"] != "seat_right");
+            }
+        }
+    });
+    assert_eq!(failed(&result), ["hole heat_insert M3 x1"]);
+    h.shutdown();
+}
+
 /// ACW-126 (F-413): a rule of the layout is neither gone round, by changing
 /// what it is measured against, nor is another one let go of with it.
 #[test]

@@ -38,6 +38,7 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
             .map(|spec| {
                 let mut input_schema = catalogue::inlined_input(&catalogue, &spec.id())
                     .map_or_else(|| json!({ "type": "object" }), shortened);
+                say_once_of_fields(&mut input_schema);
                 match spec.name {
                     EDIT_SKETCH => entities_as_added(&mut input_schema),
                     SET_MOVING_JOINT => both_spots_alike(&mut input_schema),
@@ -128,11 +129,16 @@ const SAID_ONCE: [&str; 9] = [
     "sides",
 ];
 
+/// What the instructions say once too, of fields that no shared definition
+/// holds: where the points of a hole or an interface lie and what their ids are
+/// for, and that the faces of a joint lie flat at the cut.
+const SAID_OF_FIELDS: [&str; 2] = ["A point in the plane's frame.", "Its flat face at the cut."];
+
 /// Takes out of the shared definitions what the instructions say once for
 /// all of them (F-307): what an id, a face's name and an intent look like,
 /// and that a number may be an expression. The limits of a number stay. What
-/// a base plane or a base axis is, its names say, and what a line, an arc and
-/// a circle take, their fields.
+/// a base plane or an axis is and how a solid meets the body, their names say,
+/// and what a line, an arc and a circle take, their fields.
 fn say_once(catalogue: &mut Value) {
     let Some(defs) = catalogue["$defs"].as_object_mut() else {
         return;
@@ -158,8 +164,18 @@ fn say_once(catalogue: &mut Value) {
             }
         }
     }
-    if let Some(Value::Object(face)) = defs.get_mut("face_ref") {
-        face.remove("description");
+    for name in ["face_ref", "operation"] {
+        if let Some(Value::Object(def)) = defs.get_mut(name) {
+            def.remove("description");
+        }
+    }
+    for way in ["1", "2"] {
+        if let Some(Value::Object(axis)) = defs
+            .get_mut("axis_ref")
+            .and_then(|def| def.pointer_mut(&format!("/oneOf/{way}")))
+        {
+            axis.remove("description");
+        }
     }
     for name in ["line", "arc", "circle"] {
         if let Some(Value::Object(curve)) = defs
@@ -181,6 +197,25 @@ fn say_once(catalogue: &mut Value) {
                 }
             }
         }
+    }
+}
+
+/// Takes out what the instructions say of a tool's own fields
+/// ([`SAID_OF_FIELDS`]).
+fn say_once_of_fields(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            let said = map
+                .get("description")
+                .and_then(Value::as_str)
+                .is_some_and(|text| SAID_OF_FIELDS.iter().any(|said| text.starts_with(said)));
+            if said {
+                map.remove("description");
+            }
+            map.values_mut().for_each(say_once_of_fields);
+        }
+        Value::Array(items) => items.iter_mut().for_each(say_once_of_fields),
+        _ => {}
     }
 }
 
@@ -728,6 +763,10 @@ mod tests {
                 "Why it exists",
                 "face name or alias",
                 "[a-z0-9_]*$",
+                "A point in the plane's frame",
+                "at the cut",
+                "An axis along",
+                "meets the body",
             ] {
                 assert!(!text.contains(said), "{} says {said:?}: {text}", tool.name);
             }
@@ -741,8 +780,13 @@ mod tests {
         ] {
             assert!(crate::SYSTEM.contains(said), "{said}");
         }
-        let intent = "An intent says in one sentence why the thing is there";
-        assert!(crate::instructions(Phase::Act).contains(intent));
+        for said in [
+            "An intent says in one sentence why the thing is there",
+            "A point lies in its plane's frame, and its id names the faces made there",
+            "two pieces that meet on a flat cut",
+        ] {
+            assert!(crate::instructions(Phase::Act).contains(said), "{said}");
+        }
         for phase in [Phase::Clarify, Phase::Plan] {
             for tool in offered(phase) {
                 let fields = &tool.input_schema["properties"];

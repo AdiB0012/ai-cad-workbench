@@ -10,20 +10,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use acw_core::assembly::Pose;
+use acw_core::assembly::{OnMirrored, Pose};
 use acw_core::interface::{Interface, Taken, taken_by};
 use acw_core::motion::shocks::{Shock, Stroke, slide};
 use acw_core::motion::wheels::{WheelAngles, drives, wheel_angles};
 use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Net, Range, Travel, moved, travel};
 use acw_core::skeleton::{Frame, FrameKind};
-use acw_core::{Evaluation, ProjectState};
+use acw_core::{Evaluation, Placement, ProjectState};
 use acw_tools::assembly::{element_input, place_input};
 use acw_tools::interfaces::interface_input;
 use acw_tools::motion::joint_input;
 use acw_tools::steering::Steering;
 use acw_tools::{Jointed, Placed};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::preview::{Change, FieldChange, compare};
 use crate::workbench::{Failure, IntentView, intent_of};
@@ -89,6 +89,11 @@ pub struct PlaceView {
     /// How long the shock is that stands there, when the part is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shock: Option<ShockView>,
+    /// The place of the original whose mirror image it is, when its part
+    /// follows another one and stands there by that: its `input` says of
+    /// nothing it stands on (F-111).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirrors: Option<OnMirrored>,
 }
 
 /// A shock at a place: its rod goes in and out of the housing (F-111).
@@ -491,15 +496,17 @@ pub fn places(state: &ProjectState, stood: &[Stood]) -> Vec<PlaceView> {
     stood
         .iter()
         .filter_map(|s| {
+            let placement = state.placement(&s.place)?;
             Some(PlaceView {
                 place: s.place.clone(),
                 part: s.part.clone(),
-                input: place_input(state.placement(&s.place)?),
+                input: place_input(placement),
                 pose: s.pose,
                 waits: s.waits,
                 error: s.error.clone(),
                 intent: intent_of(state, &format!("place.{}", s.place)),
                 shock: Shock::at(state, &s.place).and_then(|at| ShockView::of(&at, &values)),
+                mirrors: placement.on.mirrored().cloned(),
             })
         })
         .collect()
@@ -683,9 +690,7 @@ pub fn place_changes(
             let mended = before.is_none() && after.is_some() && stood.is_some_and(|s| !s.waits);
             let (change, fields) = match (a, b) {
                 (Some(a), Some(b)) if a == b && !moves && !mended => return None,
-                (Some(a), Some(b)) => {
-                    (Change::Changed, differing(&place_input(a), &place_input(b)))
-                }
+                (Some(a), Some(b)) => (Change::Changed, differing(&written(a), &written(b))),
                 (None, _) => (Change::Added, Vec::new()),
                 (_, None) => (Change::Removed, Vec::new()),
             };
@@ -700,6 +705,17 @@ pub fn place_changes(
             })
         })
         .collect()
+}
+
+/// What is written of a place. For a mirrored one that is also which place it
+/// mirrors and across what, which `place_part@1` does not take.
+fn written(placement: &Placement) -> Map<String, Value> {
+    let mut input = place_input(placement);
+    if let Some(on) = placement.on.mirrored() {
+        let on = json!({ "mirrored": on.mirrored, "across": on.across });
+        input.insert("on".into(), on);
+    }
+    input
 }
 
 fn differing(before: &Map<String, Value>, after: &Map<String, Value>) -> Vec<FieldChange> {
@@ -981,6 +997,34 @@ mod tests {
         let fields: Vec<&str> = places[0].fields.iter().map(|f| f.field.as_str()).collect();
         assert_eq!(fields, ["offset_mm"]);
         assert_eq!(places[0].fields[0].before, None);
+    }
+
+    /// A mirrored place says across what it stands, though `place_part@1`
+    /// takes no such field.
+    #[test]
+    fn a_place_mirrored_across_another_plane_lists_that() {
+        let across = |plane: &str| {
+            let other = json!({ "part": "wheel",
+                "on": { "mirrored": "wheel_f", "across": plane, "plane": "XZ" } });
+            let mut state = car();
+            let other = serde_json::from_value(other).unwrap();
+            let change = ChangeSet::default().set_placement("wheel_r", other);
+            state.apply(&change).unwrap();
+            state
+        };
+        let places = place_changes(&across("XZ"), &across("YZ"), &[], &[]);
+        assert_eq!(places.len(), 1);
+        let [field] = &places[0].fields[..] else {
+            panic!("{:?}", places[0].fields);
+        };
+        assert_eq!(field.field, "on.across");
+        assert_eq!(
+            (field.before.clone(), field.after.clone()),
+            (Some(json!("XZ")), Some(json!("YZ")))
+        );
+        // On something of its own it mirrors nothing any longer.
+        let places = place_changes(&across("XZ"), &car(), &[], &[]);
+        assert_eq!(places[0].change, Change::Removed);
     }
 
     /// While a part waits for its rebuild, its place stays where it was. A

@@ -48,6 +48,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_core::mirrored;
 use acw_core::rebuild::{Build, part_build};
 use acw_core::{ProjectState, Resolution, display};
 use serde_json::{Map, Value, json};
@@ -83,6 +84,7 @@ pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
 pub(crate) use checks::rules;
+pub(crate) use collisions::components_in;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use loops::{links, poses};
 pub use orientation::PartOrientations;
@@ -475,14 +477,21 @@ impl Gate {
         };
         let mut warnings = Vec::new();
         let mut rebuilt = Vec::new();
-        for id in after.part_ids() {
+        for id in mirrored::originals_first(after) {
             let now = Self::request(after, id, &values_after);
             if matches!(now, Request::Absent) {
                 continue;
             }
+            // What is to say of a part's features is said once, of the
+            // original and not of its mirror image too.
+            let own = mirrored::original(after, id).is_none();
             // The new size may draw the feature as the correction did, so
             // this comes before the look at what the worker would make.
-            warnings.extend(fit_feedback::waits_now(before, after, id));
+            if own {
+                warnings.extend(fit_feedback::waits_now(before, after, id));
+            } else {
+                warnings.extend(crate::mirrored::same_on_both_now(before, after, id));
+            }
             let was = Self::request(before, id, &values_before);
             if let (Request::Made(old), Request::Made(request)) = (&was, &now)
                 && old.key() == request.key()
@@ -517,6 +526,9 @@ impl Gate {
                         };
                         let laid = old != Some(request.lies());
                         warnings.extend(orientation::lost_now(id, laid, last_good, &result)?);
+                        if !own {
+                            continue;
+                        }
                         warnings.extend(swing::too_far_now(id, last_good, &result));
                         match &last {
                             Last::Built(last) => warnings.extend(moved(id, last, &result)),
@@ -546,6 +558,7 @@ impl Gate {
                 return Err(failure);
             }
         }
+        rebuilt.sort_unstable();
         Ok((warnings, rebuilt))
     }
 
@@ -558,8 +571,8 @@ impl Gate {
         (before, values_before): (&ProjectState, &acw_core::Evaluation),
         (after, values_after): (&ProjectState, &acw_core::Evaluation),
     ) -> Made {
-        let altered: Vec<(Request, Request)> = after
-            .part_ids()
+        let altered: Vec<(Request, Request)> = mirrored::originals_first(after)
+            .into_iter()
             .map(|id| {
                 let was = Self::request(before, id, values_before);
                 (was, Self::request(after, id, values_after))

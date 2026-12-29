@@ -78,6 +78,7 @@
   import DesignForm from './DesignForm.svelte';
   import ImportPanel from './ImportPanel.svelte';
   import Measurements from './Measurements.svelte';
+  import MirrorForm from './MirrorForm.svelte';
   import ReadyPartForm from './ReadyPartForm.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
@@ -143,6 +144,14 @@
   const overModel = $derived(menu.over ? importsOf(core, menu.over.part).find(({ id }) => id === menu.over?.feature) : undefined);
   $effect(() => {
     if (menu.bar === 'over' && !overModel && !menu.sending) menu.bar = null;
+  });
+  /** The part the open form mirrors, with the image it changes. Either can go meanwhile too, or stop to follow. */
+  const mirrored = $derived.by(() => {
+    const [of, image] = [menu.mirror?.of, menu.mirror?.image].map((id) => core.parts.find((part) => part.id === id) ?? null);
+    return of && (menu.mirror?.image == null || image?.follows === of.id) ? { of, image: image ?? null } : null;
+  });
+  $effect(() => {
+    if (menu.bar === 'mirrored' && !mirrored && !menu.sending) menu.bar = null;
   });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
@@ -1944,6 +1953,8 @@
           {#key menu.ready}<ReadyPartForm ready={menu.ready} />{/key}
         {:else if menu.bar === 'over'}
           {#if overModel && menu.over}{#key `${menu.over.part}.${menu.over.feature}`}<BodyOverForm part={menu.over.part} model={overModel} />{/key}{/if}
+        {:else if menu.bar === 'mirrored'}
+          {#if mirrored}{#key `${mirrored.of.id}.${mirrored.image?.id}`}<MirrorForm of={mirrored.of} image={mirrored.image} />{/key}{/if}
         {:else}
           {#key menu.bar}<DesignForm button={menu.bar} />{/key}
         {/if}

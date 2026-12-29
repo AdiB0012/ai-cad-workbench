@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::assembly::{OnSkeleton, Pose, unbuilt};
 use crate::error::Error;
 use crate::graph::{FitClass, HoleKind, HolePoint, PinEnd, Point, Quantity};
+use crate::mirrored;
 use crate::names::is_identifier;
 use crate::params::Evaluation;
 use crate::rebuild::hole_kind;
@@ -530,11 +531,11 @@ pub fn seat_in(
                  it; put the part on the interface or on the skeleton with place_part"
         )),
         [id] => {
-            let (mount, pose) = stands(id)?;
+            let (base, pose) = stands(id)?;
             let lies = interface
                 .resolve(name, state, values)
                 .map_err(|err| err.to_string())?;
-            Ok(lies.pose.seen_from(&mount.base.then(&pose)).tidy())
+            Ok(lies.pose.seen_from(&base.then(&pose)).tidy())
         }
         all => Err(format!(
             "{part} stands in {} places, and interface {name:?} would lie elsewhere in it at each; \
@@ -554,10 +555,14 @@ pub struct Taken {
 }
 
 /// The features that take a side of the interface `name` or draw its
-/// outline, suppressed ones too, by part and in the order of its features.
+/// outline, suppressed ones too, by part and in the order of its features. A
+/// mirrored part has those of its original, and takes no side itself.
 pub fn taken_by(state: &ProjectState, name: &str) -> Vec<Taken> {
     let mut taken = Vec::new();
     for part in state.part_ids() {
+        if mirrored::original(state, part).is_some() {
+            continue;
+        }
         let features = state.part(part).and_then(|graph| graph.get("features"));
         for feature in features.and_then(Value::as_array).into_iter().flatten() {
             let Some(id) = feature.get("id").and_then(Value::as_str) else {

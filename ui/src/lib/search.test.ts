@@ -85,6 +85,14 @@ describe('search', () => {
     expect(find('lid', model).entries).toMatchObject([{ title: 'Lid', note: 'Part' }]);
   });
 
+  it('finds the features of a mirrored part where they are changed, in its original (F-101)', () => {
+    const right = { ...part('wheel_right', [['body_1', 'extrude']]), follows: 'wheel' };
+    const found = find('body', { parts: [...MODEL.parts, right] }).entries.map(({ id }) => id);
+    expect(found.filter((id) => id.includes('body_1'))).toHaveLength(2);
+    expect(found.some((id) => id.includes('wheel_right'))).toBe(false);
+    expect(find('wheel right', { parts: [...MODEL.parts, right] }).entries.some(({ id }) => id.includes('wheel_right'))).toBe(true);
+  });
+
   it('puts an exact name first, then a command that starts so, then the other names', () => {
     const all = actions();
     for (const [id, title] of [

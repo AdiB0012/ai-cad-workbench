@@ -740,6 +740,39 @@
           "description": "build_volume: true when the box fits only turned a quarter turn about Z"
         }
       }
+    },
+    "ScaledParameter": {
+      "additionalProperties": false,
+      "description": "A parameter that a new scale changes.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "now": {
+          "format": "double",
+          "type": "number"
+        },
+        "unit": {
+          "description": "The unit a parameter resolves to: a length, an angle or a plain number.",
+          "enum": [
+            "mm",
+            "deg",
+            "1"
+          ],
+          "type": "string"
+        },
+        "was": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "was",
+        "now",
+        "unit"
+      ],
+      "type": "object"
     }
   },
   "tools": [
@@ -9402,6 +9435,152 @@
           ],
           "part": "wheel",
           "place": "wheel_fl"
+        }
+      }
+    },
+    {
+      "name": "mirror_part",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Make a whole part the mirror image of another, such as the right side pod of the left one, and stand it mirrored. It follows every change of the other.",
+      "requirements": [
+        "F-101",
+        "F-105",
+        "F-111"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The new part, or one that follows `of` already."
+          },
+          "of": {
+            "$ref": "#/$defs/id",
+            "description": "The part it mirrors and follows. Left out: `part` goes its own way, with the features it has."
+          },
+          "across": {
+            "description": "The plane between the two: one of the skeleton, XY, XZ or YZ. Default: XZ.",
+            "type": "string"
+          },
+          "name": {
+            "$ref": "#/$defs/display_name"
+          },
+          "texts": {
+            "description": "What texts of `of` say here, such as R for L.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "text": {
+                  "maxLength": 60,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "part",
+          "places"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "follows": {
+            "description": "The part it follows; none once it goes its own way.",
+            "type": "string"
+          },
+          "plane": {
+            "description": "The plane through its own origin it is mirrored in.",
+            "enum": [
+              "XY",
+              "XZ",
+              "YZ"
+            ],
+            "type": "string"
+          },
+          "places": {
+            "description": "Where it stands, by its places.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "texts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Its texts, with what each says.",
+            "type": "object"
+          },
+          "pinned_down": {
+            "description": "The features that had their points from an interface or a component beside the part, and have them as numbers now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "part": "side_pod_right",
+          "of": "side_pod_left",
+          "texts": [
+            {
+              "id": "side_mark",
+              "text": "R"
+            }
+          ],
+          "intent": "The right side pod mirrors the left one"
+        },
+        "measure": {
+          "part": "side_pod_right",
+          "follows": "side_pod_left",
+          "plane": "XZ",
+          "places": [
+            "side_pod_right"
+          ],
+          "texts": {
+            "side_mark": "R"
+          }
         }
       }
     },

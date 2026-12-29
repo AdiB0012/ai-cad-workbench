@@ -116,6 +116,9 @@ function sliceRows(part: string, was: PartSlicing | undefined, now: PartSlicing 
   ];
 }
 
+/** What a text says on a mirrored part, by the text's id behind it (F-101). */
+const MIRROR_TEXT = 'mirrored.texts.';
+
 /** A field's row: before and after, or a word when the value is a list. */
 function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow {
   const { field, before, after } = change;
@@ -129,6 +132,11 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
   // What a part or a feature is called (D-03).
   if (field === 'name') {
     return { label: t('preview.name', { name: label }), before: String(before), after: String(after), note: null };
+  }
+  // Whose mirror image a part is, and what a text says there (F-101).
+  if (field === 'mirrored.of') {
+    const of = (part: InputValue) => (typeof part === 'string' ? partName(part) : null);
+    return { label: t('preview.mirrorOf', { part: label }), before: of(before), after: of(after), note: after === null ? t('preview.ownWay') : null };
   }
   if (field === 'suppressed') {
     const word = (off: InputValue) => t(off === true ? 'preview.suppressed' : 'preview.active');
@@ -341,8 +349,17 @@ export function previewRows(preview: PreviewView, t: Translate, slicing: readonl
     if (mass) rows.push(mass);
     const sliced = (all: readonly PartSlicing[]) => all.find((s) => s.part === part.part);
     rows.push(...sliceRows(part.part, was ? sliced(slicing) : undefined, sliced(preview.slicing), t));
-    for (const field of part.fields) {
-      rows.push(fieldRow(name, field, t));
+    const freed = part.fields.some(({ field, after }) => field === 'mirrored.of' && after === null);
+    for (const change of part.fields) {
+      const { field, before, after } = change;
+      // A mirrored part's plane follows from its place, which has a row of its own. One that goes its own way keeps its texts.
+      if (field === 'mirrored.plane' || (freed && field.startsWith(MIRROR_TEXT))) continue;
+      if (field.startsWith(MIRROR_TEXT)) {
+        const text = featureName(part.part, field.slice(MIRROR_TEXT.length));
+        rows.push({ label: t('preview.mirrorText', { part: name, text }), before: before === null ? null : String(before), after: after === null ? null : String(after), note: null });
+      } else {
+        rows.push(fieldRow(name, change, t));
+      }
     }
     for (const feature of part.features) {
       const label = fullName(part.part, feature.id);

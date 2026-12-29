@@ -73,6 +73,12 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// A part that is the mirror image of another one was given features of
+    /// its own.
+    Follows {
+        part: String,
+        original: String,
+    },
     /// A manufacturing target of `targets.lock` is not allowed (F-800).
     BadTarget {
         name: String,
@@ -263,6 +269,10 @@ pub enum Fault {
     NoInterface,
     /// No part stands at a place of this name: `REF_NOT_FOUND`.
     NoPlace,
+    /// No part stands at the place a mirrored one mirrors: `REF_NOT_FOUND`.
+    Mirrored,
+    /// The skeleton has no such plane to mirror across: `REF_NOT_FOUND`.
+    Across,
     /// The part has no such face: `REF_NOT_FOUND`.
     NoFace,
     /// The name stands for several faces: `REF_AMBIGUOUS`.
@@ -276,6 +286,8 @@ impl Fault {
             Self::NoElement => "on.skeleton",
             Self::NoInterface => "on.interface",
             Self::NoPlace => "place",
+            Self::Mirrored => "on.mirrored",
+            Self::Across => "on.across",
             Self::NoFace | Self::SeveralFaces => "anchor.face",
         }
     }
@@ -321,6 +333,11 @@ impl fmt::Display for Error {
                 )
             }
             Self::BadPart { id, reason } => write!(f, "part {id:?}: {reason}"),
+            Self::Follows { part, original } => write!(
+                f,
+                "part {part:?} is the mirror image of {original:?} and follows it: change \
+                 {original:?}, or let {part:?} go its own way first"
+            ),
             Self::BadTarget { name, reason } => write!(f, "target {name:?}: {reason}"),
             Self::BadComponent { id, reason } => write!(f, "component {id:?}: {reason}"),
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
