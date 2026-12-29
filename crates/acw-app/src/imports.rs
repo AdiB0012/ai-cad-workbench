@@ -76,6 +76,9 @@ pub struct Model {
 pub struct ImportsView {
     /// How large the project is beside the real thing: 7 for 1:7 (F-103).
     pub one_to: f64,
+    /// Whether a size of the model follows it, so that another one moves more
+    /// than what was brought in.
+    pub followed: bool,
     pub files: Vec<FileView>,
     pub blueprints: Vec<BlueprintView>,
 }
@@ -84,6 +87,7 @@ impl Default for ImportsView {
     fn default() -> Self {
         Self {
             one_to: 1.0,
+            followed: false,
             files: Vec::new(),
             blueprints: Vec::new(),
         }
@@ -117,7 +121,7 @@ pub struct BlueprintView {
 }
 
 /// The slice of `model`, whose folder lacks the files `missing`.
-pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
+pub fn view(model: &ProjectState, followed: bool, missing: &BTreeSet<String>) -> ImportsView {
     // Most projects bring in no file, and then no part is looked through.
     let parts = model
         .part_ids()
@@ -127,6 +131,7 @@ pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
         .collect();
     ImportsView {
         one_to: model.one_to(),
+        followed,
         files: model
             .references()
             .map(|(file, known)| FileView {

@@ -8,7 +8,7 @@
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::Catalog;
-use acw_tools::scale::can_follow;
+use acw_tools::scale::{ToScale, to_scale};
 use acw_tools::{
     CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
     Request, Sinks, ToolError,
@@ -303,18 +303,19 @@ fn what_cannot_follow_says_why() {
         let last = follow.as_array().unwrap().len() - 1;
         assert_eq!(err.field, Some(format!("follow.{last}")));
     }
-    let names: Vec<(String, bool)> = can_follow(bench.state())
-        .into_iter()
-        .map(|one| (one.name, one.proposed))
-        .collect();
+    let known = to_scale(bench.state());
+    let known: Vec<(&str, ToScale)> = known.iter().map(|(name, is)| (&**name, *is)).collect();
     assert_eq!(
-        names,
+        known,
         [
-            ("front_track".into(), true),
-            ("tray_h".into(), false),
-            ("wheelbase".into(), true)
+            ("front_track", ToScale::Proposed),
+            ("tray_h", ToScale::Can),
+            ("wheelbase", ToScale::Proposed)
         ]
     );
+    let follow = json!({ "one_to": 7, "follow": ["wheelbase"] });
+    bench.done("set_scale", follow);
+    assert_eq!(to_scale(bench.state())["wheelbase"], ToScale::Follows);
     // The name is taken, whatever makes a parameter.
     let size = json!({ "part": "tray", "id": "screws", "field": "length", "name": "scale" });
     for (tool, input) in [

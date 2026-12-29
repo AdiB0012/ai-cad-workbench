@@ -16,7 +16,7 @@
 //!   is refused. The user's own comes with a warning (AD-17), as for a rule of
 //!   the layout ([`crate::layouts::follows`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::params::SCALE;
 use acw_core::{ChangeSet, Dimension, ProjectState, expr};
@@ -66,21 +66,18 @@ const VEHICLE: [&str; 9] = [
     "ride_height",
 ];
 
-/// A size that stays the same at every scale, and is tied to it.
+/// A size that stays the same at every scale, with the names its expression
+/// uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Tied {
+struct Kept {
     part: String,
     feature: String,
     what: &'static str,
-    /// The names it follows the scale through.
-    through: BTreeSet<String>,
+    uses: BTreeSet<String>,
 }
 
-/// The kept sizes of `model` that use one of `names`.
-fn tied(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Tied> {
-    if names.is_empty() {
-        return Vec::new();
-    }
+/// The kept sizes of `model` that an expression works out from others.
+fn kept(model: &ProjectState) -> Vec<Kept> {
     let mut found = Vec::new();
     for part in model.part_ids() {
         let features = model.part(part).and_then(|graph| graph.get("features"));
@@ -91,17 +88,17 @@ fn tied(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Tied> {
                     continue;
                 }
                 let size = field.split('.').try_fold(feature, |at, key| at.get(key));
-                let through: BTreeSet<String> = size
+                let uses: BTreeSet<String> = size
                     .and_then(Value::as_str)
                     .and_then(|source| expr::parse(source).ok())
-                    .map(|source| source.names().intersection(names).cloned().collect())
+                    .map(|source| source.names())
                     .unwrap_or_default();
-                if !through.is_empty() {
-                    found.push(Tied {
+                if !uses.is_empty() {
+                    found.push(Kept {
                         part: part.to_string(),
                         feature: text("id").unwrap_or_default().to_string(),
                         what,
-                        through,
+                        uses,
                     });
                 }
             }
@@ -110,40 +107,63 @@ fn tied(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Tied> {
     found
 }
 
-/// A parameter whose length somebody typed, which can follow the scale.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CanFollow {
-    pub name: String,
-    /// It is one of the vehicle's own measures ([`VEHICLE`]).
-    pub proposed: bool,
-}
-
-/// The parameters of `model` that could follow the scale and do not: each a
-/// length of its own that no wall and no hole hangs on.
-pub fn can_follow(model: &ProjectState) -> Vec<CanFollow> {
-    let params = model.params();
-    if params.source(SCALE).is_some() {
+/// The kept sizes of `model` that follow the scale. Each uses only the names
+/// it follows it through.
+fn tied(model: &ProjectState) -> Vec<Kept> {
+    let followers = model.params().followers();
+    if followers.is_empty() {
         return Vec::new();
     }
-    let names = params.names();
-    names
-        .filter(|name| ties(model, name).is_ok_and(|source| source.is_some()))
-        .map(|name| CanFollow {
-            name: name.to_string(),
-            proposed: VEHICLE.contains(&name),
-        })
-        .collect()
+    let mut found = kept(model);
+    for one in &mut found {
+        one.uses.retain(|name| followers.contains(name));
+    }
+    found.retain(|one| !one.uses.is_empty());
+    found
 }
 
-/// The expression by which `name` follows the scale from the size it has now,
-/// or None when it does already. The error says why it cannot.
-fn ties(model: &ProjectState, name: &str) -> Result<Option<String>, String> {
+/// What a parameter has to do with the scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToScale {
+    /// It changes with the scale.
+    Follows,
+    /// It could: a length somebody typed, that no wall and no hole hangs on.
+    Can,
+    /// It could, and is one of the vehicle's own measures ([`VEHICLE`]).
+    Proposed,
+}
+
+/// What each parameter of `model` has to do with the scale. One that is not
+/// listed never follows it by itself.
+pub fn to_scale(model: &ProjectState) -> BTreeMap<String, ToScale> {
+    let params = model.params();
+    if params.source(SCALE).is_some() {
+        return BTreeMap::new();
+    }
+    let (followers, kept) = (params.followers(), kept(model));
+    let known = params.names().filter_map(|name| {
+        let is = if followers.contains(name) {
+            ToScale::Follows
+        } else {
+            ties(model, name, &kept).ok()?;
+            if VEHICLE.contains(&name) {
+                ToScale::Proposed
+            } else {
+                ToScale::Can
+            }
+        };
+        Some((name.to_string(), is))
+    });
+    known.collect()
+}
+
+/// The expression by which `name`, which does not follow the scale, does so
+/// from the size it has now. The error says why it cannot.
+fn ties(model: &ProjectState, name: &str, kept: &[Kept]) -> Result<String, String> {
     let params = model.params();
     if params.source(name).is_none() {
         return Err(format!("there is no parameter {name:?}"));
-    }
-    if params.followers().contains(name) {
-        return Ok(None);
     }
     let from = params.uses(name);
     if !from.is_empty() {
@@ -158,7 +178,8 @@ fn ties(model: &ProjectState, name: &str) -> Result<Option<String>, String> {
         .value(name)
         .filter(|value| value.dimension == Dimension::LENGTH)
         .ok_or_else(|| format!("{name} is no length, so it has no scale"))?;
-    if let Some(kept) = tied(model, &params.dependents(name)).first() {
+    let hangs_on = params.dependents(name);
+    if let Some(kept) = kept.iter().find(|one| !one.uses.is_disjoint(&hangs_on)) {
         return Err(format!(
             "{} of {}/{} hangs on {name} and has its real size at every scale; give it a size of \
              its own first",
@@ -166,7 +187,7 @@ fn ties(model: &ProjectState, name: &str) -> Result<Option<String>, String> {
         ));
     }
     let real = (length.value * model.one_to() * 1e6).round() / 1e6;
-    Ok(Some(format!("{real} mm / {SCALE}")))
+    Ok(format!("{real} mm / {SCALE}"))
 }
 
 /// `set_scale@1`: the project's scale, and everything it moves.
@@ -179,10 +200,12 @@ pub(crate) fn set_scale(input: &SetScaleInput, model: &ProjectState) -> Result<O
              rename_parameter",
         ));
     }
+    let (already, kept) = (model.params().followers(), kept(model));
     for (i, name) in input.follow.iter().enumerate() {
         let name = name.as_str();
-        let source = ties(model, name).map_err(|why| invalid(&format!("follow.{i}"), why))?;
-        if let Some(source) = source {
+        if !already.contains(name) {
+            let source = ties(model, name, &kept);
+            let source = source.map_err(|why| invalid(&format!("follow.{i}"), why))?;
             change = change.set_parameter(name, &source);
         }
     }
@@ -222,7 +245,9 @@ pub(crate) fn set_scale(input: &SetScaleInput, model: &ProjectState) -> Result<O
     if moves {
         affected.extend(imports.iter().cloned());
     }
-    let stays = can_follow(&after).into_iter().filter(|one| one.proposed);
+    let stays = to_scale(&after)
+        .into_iter()
+        .filter(|(_, is)| *is == ToScale::Proposed);
     let mut outcome = Outcome::measured(&ScaleMeasure {
         one_to: after.one_to(),
         was_one_to: model.one_to(),
@@ -234,7 +259,7 @@ pub(crate) fn set_scale(input: &SetScaleInput, model: &ProjectState) -> Result<O
         joints: layout.joints,
         import_count: imports.len(),
         blueprint_count: after.blueprints().filter(|(_, b)| b.full_size).count(),
-        stays: stays.map(|one| one.name).collect(),
+        stays: stays.map(|(name, _)| name).collect(),
     });
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = affected.into_iter().collect();
@@ -249,17 +274,17 @@ pub(crate) fn keeps(
     after: &ProjectState,
     actor: Actor,
 ) -> Result<Vec<Warning>, ToolError> {
-    let now = tied(after, &after.params().followers());
+    let now = tied(after);
     if now.is_empty() {
         return Ok(Vec::new());
     }
-    let was = tied(before, &before.params().followers());
+    let was = tied(before);
     let new = now.iter().filter(|one| {
         !was.iter()
             .any(|w| (&w.part, &w.feature, w.what) == (&one.part, &one.feature, one.what))
     });
-    let said = |one: &Tied| {
-        let through: Vec<&str> = one.through.iter().map(String::as_str).collect();
+    let said = |one: &Kept| {
+        let through: Vec<&str> = one.uses.iter().map(String::as_str).collect();
         format!(
             "{} of {}/{} follows the project's scale through {}",
             one.what,

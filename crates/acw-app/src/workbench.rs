@@ -72,9 +72,9 @@ use acw_agent::{
 use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
-use acw_core::params::Evaluation;
+use acw_core::params::{Evaluation, SCALE};
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ChangeSet, ProjectState, display};
+use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
@@ -85,6 +85,7 @@ use acw_tools::layouts::SharedLayouts;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
+use acw_tools::scale::ToScale;
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::test_piece::Asked;
@@ -348,6 +349,11 @@ pub struct ParameterView {
     /// What uses it itself: what its slider moves, and what stands in the
     /// way of deleting it (F-107).
     pub used_by: Users,
+    /// How long it is on the real thing, for a length of a project that is
+    /// not as large (F-103).
+    pub full_size: Option<String>,
+    /// Whether it follows the project's scale, or could.
+    pub to_scale: Option<ToScale>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -845,6 +851,8 @@ struct OfModel {
     /// The features of each part, in the model's order.
     features: Vec<Shared<Vec<FeatureView>>>,
     parameters: Shared<Vec<ParameterView>>,
+    /// Whether a size of the model follows its scale (F-103).
+    followed: bool,
     bought: Shared<Vec<Bought>>,
 }
 
@@ -852,6 +860,13 @@ impl OfModel {
     fn read(state: &ProjectState, revision: u64) -> Self {
         let evaluation = state.params().evaluate();
         let mut users = acw_tools::parameter::all_users(state);
+        let to_scale = acw_tools::scale::to_scale(state);
+        let followed = users.contains_key(SCALE) && state.params().source(SCALE).is_none();
+        let one_to = evaluation.one_to();
+        let full_size = |of: Quantity| {
+            let smaller = one_to != 1.0 && of.dimension == Dimension::LENGTH;
+            smaller.then(|| Quantity::length_mm(of.value * one_to).display())
+        };
         let features = state.part_ids().map(|id| {
             let gists = gist::of_part(state, id, &evaluation);
             let features = features_of(state.part(id), state, gists);
@@ -866,10 +881,13 @@ impl OfModel {
                 expression: state.params().source(name).unwrap_or_default().to_string(),
                 value: evaluation.value(name).map(|q| q.display()),
                 error: evaluation.errors.get(name).map(ToString::to_string),
+                full_size: evaluation.value(name).and_then(full_size),
+                to_scale: to_scale.get(name).copied(),
             })
             .collect();
         Self {
             revision,
+            followed,
             features: features.collect(),
             parameters: parameters.into(),
             bought: gist::bought(state, &evaluation).into(),
@@ -4843,7 +4861,7 @@ impl Workbench {
                     collisions: self.collisions.clone(),
                     assembly_order: self.assembly_order.clone(),
                     vehicle: self.vehicle.clone(),
-                    imports: crate::imports::view(state, &self.missing),
+                    imports: crate::imports::view(state, of_model.followed, &self.missing),
                     slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
@@ -14431,6 +14449,8 @@ mod tests {
                 expression: "4 mm".into(),
                 value: Some("4.00 mm".into()),
                 error: None,
+                full_size: None,
+                to_scale: Some(ToScale::Can),
                 used_by: Users::default(),
             }]
         );
@@ -14452,6 +14472,34 @@ mod tests {
         assert_eq!(redone.base, undone.revision);
         assert_eq!(wb.snapshot().slices.parameters, shown.slices.parameters);
         assert_eq!(wb.snapshot().slices.history.undo, ["Hand edit"]);
+    }
+
+    /// F-103: the window shows both sizes of a length, says what follows the
+    /// scale and what could, and whether another scale moves the model.
+    #[test]
+    fn a_length_shows_as_large_as_the_real_thing_too() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, _) = edited(&dir);
+        let parameter = |wb: &Workbench, name: &str| {
+            let shown = wb.snapshot().slices.parameters;
+            let one = shown.iter().find(|p| p.name == name).unwrap();
+            (one.full_size.clone(), one.to_scale)
+        };
+        assert_eq!(parameter(&wb, "base_t"), (None, Some(ToScale::Can)));
+        assert!(clicked(&mut wb, "set_scale", &json!({ "one_to": 7 })).ok);
+        assert!(!wb.snapshot().slices.imports.followed);
+        assert!(wb.set_parameter("wheelbase", "3400 mm / scale", AT));
+        assert!(wb.set_parameter("teeth", "20", AT));
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(
+            (slices.imports.one_to, slices.imports.followed),
+            (7.0, true)
+        );
+        let real = Some("3400.00 mm".to_string());
+        assert_eq!(parameter(&wb, "wheelbase"), (real, Some(ToScale::Follows)));
+        assert_eq!(parameter(&wb, "base_t").0.as_deref(), Some("28.00 mm"));
+        assert_eq!(parameter(&wb, "teeth"), (None, None));
     }
 
     /// What the first message of a turn warns of (F-112): the first five
