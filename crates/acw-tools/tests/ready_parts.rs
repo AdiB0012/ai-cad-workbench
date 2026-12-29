@@ -15,7 +15,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions};
 use acw_print::Catalog;
 use acw_rules::component::Component;
-use acw_tools::ready::fill::{Making, fill};
+use acw_tools::ready::fill::{Making, Misfits, fill};
 use acw_tools::ready::recipe::{Ask, Bound};
 use acw_tools::ready::{calls, make, recipe, recipes};
 use acw_tools::tools::add_ready_part::ReadyValue;
@@ -208,9 +208,9 @@ fn every_file_reads_and_says_what_it_asks_in_both_languages() {
         for field in &recipe.fields {
             match &field.ask {
                 Ask::Length {
-                    min: Bound::Mm(min),
-                    max: Bound::Mm(max),
-                    default: Bound::Mm(default),
+                    min: Bound::Number(min),
+                    max: Bound::Number(max),
+                    default: Bound::Number(default),
                     step,
                 } => {
                     assert!(
@@ -814,7 +814,15 @@ fn the_window_tests_use_the_forms_of_the_core() {
             language: Default::default(),
         };
         let typed: BTreeMap<String, ReadyValue> = serde_json::from_value(values.clone()).unwrap();
-        let form = fill(recipe, making, &typed, bench.state(), &library).unwrap();
+        let form = fill(
+            recipe,
+            making,
+            &typed,
+            Misfits::Refused,
+            bench.state(),
+            &library,
+        )
+        .unwrap();
         let calls = calls(recipe, &form, Some("{name}")).unwrap();
         lines.push(format!(
             "  {}",

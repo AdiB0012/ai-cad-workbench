@@ -303,6 +303,129 @@ pub struct Steering {
     pub measure: Option<SteeringMeasure>,
 }
 
+/// What a steering gives an upright that is drawn for it, each an expression
+/// over the project's parameters, so that the upright follows it (F-404). An
+/// upright has its origin on the line of the axle, half way between its two
+/// ball joints.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForUpright {
+    pub name: String,
+    /// `rear` where the arms point to the rear, else `front`.
+    side: &'static str,
+    /// How long the arm is, and how far it leans inward.
+    arm: String,
+    angle: String,
+    /// How far above the axle its rod is hinged.
+    height: Option<String>,
+    /// From the axle to each ball joint, once the king pins lean.
+    joint_h: Option<String>,
+    /// Those of [`ANGLES`] that the steering has, with their parameters.
+    leans: Vec<(&'static str, String)>,
+}
+
+impl ForUpright {
+    /// The value `size` in what it gives, when it has one.
+    pub fn size(&self, size: &str) -> Option<String> {
+        match size {
+            "side" => Some(self.side.to_string()),
+            "arm" => Some(self.arm.clone()),
+            "angle" => Some(self.angle.clone()),
+            "height" => self.height.clone(),
+            "joint_h" => self.joint_h.clone(),
+            _ => {
+                let lean = self.leans.iter().find(|(role, _)| *role == size);
+                lean.map(|(_, source)| source.clone())
+            }
+        }
+    }
+}
+
+/// Whether `size` is an angle of the wheels or the king pins: one a steering
+/// without it has at 0.
+pub fn leans(size: &str) -> bool {
+    ANGLES.iter().any(|(role, _)| *role == size)
+}
+
+/// The steerings of `model` that come out, by name, as an upright takes them.
+pub fn for_uprights(model: &ProjectState) -> Vec<ForUpright> {
+    let values = model.params().evaluate();
+    let arms = model
+        .params()
+        .names()
+        .filter_map(|name| name.strip_suffix("_arm"));
+    arms.filter_map(|name| for_upright(name, model, &values))
+        .collect()
+}
+
+fn for_upright(name: &str, model: &ProjectState, values: &Evaluation) -> Option<ForUpright> {
+    let own = Own::of(name, model)?;
+    let p = |role: &str| format!("{name}_{role}");
+    let value = |role: &str, dimension: Dimension| {
+        let value = values.value(&p(role))?;
+        (value.dimension == dimension).then_some(value.value)
+    };
+    value("arm", Dimension::LENGTH)?;
+    // An arm in front of its king pin leans by as much the other way.
+    let angle = value("angle", Dimension::ANGLE)?;
+    let (side, angle) = match angle {
+        _ if angle.to_radians().cos() > 0.0 => ("rear", p("angle")),
+        _ if angle > 0.0 => ("front", format!("180 deg - {}", p("angle"))),
+        _ => ("front", format!("-180 deg - {}", p("angle"))),
+    };
+    let point = |role: &str| match model.skeleton_element(&p(role))? {
+        Element::Point { at } => Some(at),
+        _ => None,
+    };
+    let leans = own.points.contains(&"lower_left");
+    let balls = || Some((&point("lower_left")?[2], &point("upper_left")?[2]));
+    let axle = match balls().filter(|_| leans) {
+        Some((low, high)) => Some(format!("(({low}) + ({high})) / 2")),
+        None => axle_height(name, model),
+    };
+    Some(ForUpright {
+        name: name.to_string(),
+        side,
+        arm: p("arm"),
+        angle,
+        height: point("arm_left")
+            .zip(axle)
+            .map(|(arm, axle)| difference(&arm[2], &axle)),
+        joint_h: leans.then(|| format!("{} / 2", p("balls"))),
+        leans: ANGLES
+            .iter()
+            .filter(|(role, _)| own.parameters.contains(role))
+            .map(|(role, _)| (*role, p(role)))
+            .collect(),
+    })
+}
+
+/// How high the front axle is: the axis across the car through the king pins,
+/// or without one the point of the king pin.
+fn axle_height(name: &str, model: &ProjectState) -> Option<String> {
+    let call = asked(name, model)?;
+    let pin = |i: usize| {
+        let id = call.get("kingpins")?.get(i)?.as_str()?;
+        match model.skeleton_element(id)? {
+            Element::Axis { through, .. } => Some(through),
+            Element::Point { at } => Some(at),
+            _ => None,
+        }
+    };
+    let (left, right) = (pin(0)?, pin(1)?);
+    let (across, along) = if left[0] == right[0] {
+        (BaseAxis::Y, 0)
+    } else {
+        (BaseAxis::X, 1)
+    };
+    let axle = model.skeleton().find_map(|(_, element)| match element {
+        Element::Axis { axis, through } if *axis == across && through[along] == left[along] => {
+            Some(through)
+        }
+        _ => None,
+    });
+    Some(axle.unwrap_or(left)[2].clone())
+}
+
 /// The steerings of `model`, by name.
 pub fn steerings(model: &ProjectState, values: &Evaluation) -> Vec<Steering> {
     let arms = model
