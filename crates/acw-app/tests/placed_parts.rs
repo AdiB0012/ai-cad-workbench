@@ -827,12 +827,12 @@ fn steered_car(dir: &Path) -> Assembly {
 
 /// ACW-249, "Done when": in the car with a steering for 30 degrees, the hole
 /// for the tie rod in the ready-made front upright is where the steering has
-/// the hinge of the rod, on the real shape. It still is after another lock. A
-/// second one holds all three ball joints where a wheel and king pins that
-/// lean have them.
+/// the hinge of the rod, on the real shape, and so is that in its mirror image
+/// on the right. They still are after another lock. A second pair holds all
+/// three ball joints where wheels and king pins that lean have them.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
-fn the_ready_made_front_upright_holds_the_rod_where_the_steering_has_it() {
+fn the_ready_made_front_uprights_hold_the_rods_where_the_steering_has_them() {
     let dir = tempfile::tempdir().unwrap();
     let car = steered_car(dir.path());
     let upright = |part: &str, turn: Value| {
@@ -845,6 +845,9 @@ fn the_ready_made_front_upright_holds_the_rod_where_the_steering_has_it() {
             json!({ "part": part, "place": part, "on": { "skeleton": "kingpin_front_left" },
                     "turn_deg": turn, "intent": "It stands as its wheel does" }),
         );
+        // The right one is its mirror image, and stands where that is.
+        let right = format!("{part}_right");
+        car.edit("mirror_part", json!({ "part": right, "of": part }));
     };
     // What stands where the middle of a ball is: it ends where the ring round
     // the ball lies on the upright, round the hole.
@@ -880,46 +883,49 @@ fn the_ready_made_front_upright_holds_the_rod_where_the_steering_has_it() {
     };
 
     upright("straight", json!([0, 0, 0]));
-    let over = json!([180, 0, 0]);
-    ball("steering_arm_left", over);
-    let rod = || {
-        holds(
-            "straight",
-            "steer_insert",
-            "arm.side[top]",
-            "steering_arm_left",
-        );
+    for side in ["left", "right"] {
+        ball(&format!("steering_arm_{side}"), json!([180, 0, 0]));
+    }
+    let rods = || {
+        for (part, side) in [("straight", "left"), ("straight_right", "right")] {
+            let place = format!("steering_arm_{side}");
+            holds(part, "steer_insert", "arm.side[top]", &place);
+        }
         let shown = car.run.slices()["parameters"].clone();
         let mut shown = shown.as_array().unwrap().iter();
         shown.find(|one| one["name"] == "straight_arm").unwrap()["value"].clone()
     };
-    let at_30 = rod();
+    let at_30 = rods();
     let lock = json!({ "name": "steering_lock", "value": "22 deg" });
     car.edit("set_parameter", lock);
-    assert_ne!(rod(), at_30);
+    assert_ne!(rods(), at_30);
 
     let balls = json!(["lower_hinge_left", "upper_hinge_left"]);
-    car.steer(
-        json!({ "balls": balls, "camber_deg": -2, "toe_deg": 1, "caster_deg": 8, "kingpin_deg": 6 }),
-    );
-    let of = |angle: &str| json!({ "expr": format!("-steering_{angle}") });
-    upright("leaning", json!([of("camber"), 0, of("toe")]));
-    // The balls lie as the upright does.
-    ball(
-        "steering_arm_left",
-        json!([{ "expr": "180 deg - steering_camber" }, 0, of("toe")]),
-    );
-    ball(
-        "steering_upper_left",
-        json!([{ "expr": "180 deg - steering_camber" }, 0, of("toe")]),
-    );
-    ball("steering_lower_left", json!([of("camber"), 0, of("toe")]));
-    for (hole, face, place) in [
-        ("steer_insert", "arm.side[top]", "steering_arm_left"),
-        ("upper_insert", "posts.side[upper]", "steering_upper_left"),
-        ("lower_insert", "posts.side[lower]", "steering_lower_left"),
-    ] {
-        holds("leaning", hole, face, place);
+    car.steer(json!({
+        "balls": balls, "camber_deg": -2, "toe_deg": 1, "caster_deg": 8, "kingpin_deg": 6
+    }));
+    let of = |expr: String| json!({ "expr": expr });
+    let turned = |sign: &str, from: &str| {
+        let [camber, toe] = ["camber", "toe"].map(|angle| format!("{sign} steering_{angle}"));
+        json!([
+            of(format!("{from} deg {camber}")),
+            0,
+            of(format!("0 deg {toe}"))
+        ])
+    };
+    upright("leaning", turned("-", "0"));
+    // On the right the wheel leans the other way round.
+    for (part, side, sign) in [("leaning", "left", "-"), ("leaning_right", "right", "+")] {
+        // Each ball lies as the upright does, turned over where it is on top.
+        for (end, hole, face, from) in [
+            ("arm", "steer_insert", "arm.side[top]", "180"),
+            ("upper", "upper_insert", "posts.side[upper]", "180"),
+            ("lower", "lower_insert", "posts.side[lower]", "0"),
+        ] {
+            let place = format!("steering_{end}_{side}");
+            ball(&place, turned(sign, from));
+            holds(part, hole, face, &place);
+        }
     }
     car.run.stop();
 }
@@ -1064,6 +1070,11 @@ fn the_ready_made_suspension_holds_what_is_bought_for_it() {
         "upright_front",
         "kingpin_front_left",
         json!({}),
+    );
+    // The right one is its mirror image, and stands clear of its wheel too.
+    car.edit(
+        "mirror_part",
+        json!({ "part": "upright_front_right", "of": "upright_front" }),
     );
     stand(
         "upright_rear",
