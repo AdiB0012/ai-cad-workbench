@@ -299,7 +299,8 @@
   // A card that goes, or a note above the message box, makes the list shorter
   // or its room larger, and the browser moves a list at its end up. That way
   // up is not the user's, but its report comes late too. So it is read here,
-  // before the next reply grows. Text that only grows costs nothing (NF-05).
+  // before the next reply grows. A growing reply costs that layout only where
+  // its caret goes on to a new paragraph, about half a millisecond (NF-05).
   $effect(() => {
     if (!panel) return;
     const watch = new MutationObserver((changes) => {
