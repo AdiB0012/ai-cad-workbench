@@ -67,6 +67,7 @@
 use std::collections::BTreeSet;
 
 use acw_checks::{Check as PrintCheck, CheckResult, Status as PrintStatus};
+use acw_core::pieces;
 use acw_core::{ChangeSet, ProjectState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -428,6 +429,21 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
 /// (F-800), so a part without a usable one is not checked, and neither is
 /// a part whose checks could not all run.
 fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
+    if pieces::is_split(state, part) {
+        // F-803: its pieces are what lies on a plate, and the first that is
+        // not all right speaks for all of them.
+        let mut said = Vec::new();
+        for piece in pieces::of(state, part) {
+            let mut check = checks_pass(id, piece, state, gate, depth);
+            check.detail = check.detail.map(|detail| format!("{piece}: {detail}"));
+            if check.status != Status::Passed {
+                return check;
+            }
+            said.extend(check.detail);
+        }
+        let said = (!said.is_empty()).then(|| said.join("; "));
+        return Check::new(id, Status::Passed, None, said);
+    }
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     match made_for(state, part) {
         Some((_, Ok(_))) => {}

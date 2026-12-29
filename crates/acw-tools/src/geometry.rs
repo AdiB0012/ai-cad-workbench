@@ -483,12 +483,16 @@ impl Gate {
                 continue;
             }
             // What is to say of a part's features is said once, of the
-            // original and not of its mirror image too.
+            // original and not of its mirror image or its pieces too.
             let own = mirrored::original(after, id).is_none();
             // The new size may draw the feature as the correction did, so
             // this comes before the look at what the worker would make.
             if own {
-                warnings.extend(fit_feedback::waits_now(before, after, id));
+                let waits = fit_feedback::waits_now(before, after, id).into_iter();
+                warnings.extend(waits.filter(|warning| {
+                    let feature = warning.feature.as_deref().unwrap_or_default();
+                    acw_core::pieces::owner(after, id, feature) == id
+                }));
             } else {
                 warnings.extend(crate::mirrored::same_on_both_now(before, after, id));
             }

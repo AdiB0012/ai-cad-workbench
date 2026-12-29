@@ -2234,6 +2234,7 @@ impl Executor for Routed<'_> {
         // F-101: a part that follows another one has the other's features.
         crate::mirrored::leaves_alone(call, model)?;
         crate::split::stands_for_itself(call, model)?;
+        crate::split::lies_on_the_plate(call, model)?;
         match call {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
             Call::MeasureCut(input) => self.gate.borrow_mut().measure_cut(model, input),

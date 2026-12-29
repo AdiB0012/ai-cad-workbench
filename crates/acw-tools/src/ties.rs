@@ -5,7 +5,7 @@
 //! something it made or changed uses a thing the earlier one made or changed:
 //! a parameter in an expression, an interface or a component's place a part
 //! has holes for, a component, a file, a plane a part stands on, the part or
-//! the place it is the mirror image of. What is used in between counts too, so
+//! the place it is the mirror image of, the part it is a piece of. What is used in between counts too, so
 //! a size that follows from a changed one is a tie.
 //!
 //! The ties decide which ticks go together. They are no proof that what stays
@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use acw_core::assembly::On;
 use acw_core::graph::PartGraph;
 use acw_core::motion::At;
+use acw_core::pieces::{self, Split};
 use acw_core::{ChangeSet, ProjectState, carried, expr, interface, mirrored};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -207,6 +208,11 @@ fn part_uses(part: &str, state: &ProjectState, used: &mut Vec<Thing>) {
     if let Some(original) = mirrored::original_in(graph) {
         used.push(Thing::new(Kind::Part, original));
     }
+    if let Some(whole) = pieces::whole_in(graph) {
+        used.push(Thing::new(Kind::Part, whole));
+    }
+    let cuts = Split::read(graph).unwrap_or_default().cuts;
+    parameters(cuts.iter().map(|cut| ((), cut.at.as_str())), used);
     let features = graph.get("features").and_then(Value::as_array);
     for feature in features.into_iter().flatten() {
         let mut texts = Vec::new();

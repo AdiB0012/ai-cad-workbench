@@ -217,6 +217,10 @@ pub fn view<'a>(
         if state.target_of(id).is_none() || !is_made(state, id) {
             continue;
         }
+        // The pieces of a split part are on the plates, not itself (F-803).
+        if acw_core::pieces::is_split(state, id) {
+            continue;
+        }
         let needed = needed.get(id).copied().unwrap_or(1);
         // One whose graph is refused has no version, and no print of it.
         let version = rebuild::part_version(state, id, values).ok().flatten();

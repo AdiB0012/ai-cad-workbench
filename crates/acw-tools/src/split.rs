@@ -106,6 +106,45 @@ pub(crate) fn goes_with_the_split(part: &str, whole: &str) -> ToolError {
     )
 }
 
+/// The tools that are about one part on the plate.
+const ON_THE_PLATE: [&str; 7] = [
+    "check_printability",
+    "export_slicer_3mf",
+    "open_in_slicer",
+    "optimize_part",
+    "record_print",
+    "score_orientations",
+    "set_orientation",
+];
+
+/// Refuses a call that takes a part that is printed in pieces to the plate:
+/// its pieces go there.
+pub(crate) fn lies_on_the_plate(call: &Call, model: &ProjectState) -> Result<(), ToolError> {
+    if !(ON_THE_PLATE.contains(&call.spec().name) && any(model)) {
+        return Ok(());
+    }
+    let input = call.input();
+    let part = input["part"].as_str().unwrap_or_default();
+    if !pieces::is_split(model, part) {
+        return Ok(());
+    }
+    let pieces: Vec<String> = pieces::of(model, part)
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    Err(because(
+        invalid(
+            "part",
+            format!(
+                "{part} is printed in pieces: name one of {}",
+                pieces.join(", ")
+            ),
+        )
+        .in_part(part),
+        Why::InPieces { pieces },
+    ))
+}
+
 /// Refuses a call that treats a piece as a part to stand in the assembly or
 /// to mirror: the whole part does that for it.
 pub(crate) fn stands_for_itself(call: &Call, model: &ProjectState) -> Result<(), ToolError> {

@@ -76,7 +76,7 @@ use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::{Evaluation, SCALE};
 use acw_core::rebuild::part_request;
-use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display, mirrored};
+use acw_core::{Author, ChangeSet, Dimension, ProjectState, Quantity, display, mirrored, pieces};
 use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
@@ -286,6 +286,23 @@ pub struct PartView {
     /// of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// What it is a piece of, when a part too big for its printer was split
+    /// (F-803), or holds together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub piece: Option<PieceOfPart>,
+    /// The parts it is printed as, when it is split itself (F-803).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub printed_as: Vec<String>,
+}
+
+/// The split part something belongs to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PieceOfPart {
+    pub of: String,
+    /// The number that is engraved on it. `None` for a pin or a key between
+    /// two pieces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
 }
 
 impl PartView {
@@ -886,6 +903,12 @@ impl OfModel {
         let features = state.part_ids().map(|id| {
             let gists = gist::of_part(state, id, &evaluation);
             let mut features = features_of(state.part(id), state, gists);
+            // A piece of a split part shows what is its own: the rest is the
+            // whole part's, and is there.
+            if pieces::whole(state, id).is_some() {
+                let own = pieces::own(state, id);
+                features.retain(|feature| own.iter().any(|f| f["id"] == feature.id));
+            }
             if mirrored::original(state, id).is_some() {
                 for feature in &mut features {
                     feature.settable = false;
@@ -5129,7 +5152,13 @@ impl Workbench {
         let mut weigher = crate::preview::Weigher::new(state);
         let mut names = display::of_parts(state);
         let on_prepared = crate::build_plates::prepared(&self.laid_out, exports);
-        state
+        let mut between: BTreeMap<String, &str> = BTreeMap::new();
+        for whole in state.part_ids() {
+            let split = state.part(whole).and_then(pieces::Split::read);
+            let joints = split.into_iter().flat_map(|split| split.joints);
+            between.extend(joints.filter_map(|joint| Some((joint.loose?, whole))));
+        }
+        let mut parts: Vec<PartView> = state
             .part_ids()
             .zip(crate::target::of_parts(state))
             .zip(features)
@@ -5155,9 +5184,39 @@ impl Workbench {
                     fits_off: printed.off,
                     bought: acw_core::carried::carried(state, id).is_some(),
                     follows: mirrored::original(state, id).map(str::to_string),
+                    piece: match state.part(id).and_then(pieces::PieceOf::read) {
+                        Some(link) => Some(PieceOfPart {
+                            of: link.of,
+                            number: Some(link.number),
+                        }),
+                        None => between.get(id).map(|of| PieceOfPart {
+                            of: (*of).to_string(),
+                            number: None,
+                        }),
+                    },
+                    printed_as: match pieces::is_split(state, id) {
+                        true => pieces::of(state, id).into_iter().map(Into::into).collect(),
+                        false => Vec::new(),
+                    },
                 }
             })
-            .collect()
+            .collect();
+        // One that is printed in pieces is as far as they are (F-803).
+        let split = parts.iter().filter(|part| !part.printed_as.is_empty());
+        let lifecycles: Vec<(String, Lifecycle)> = split
+            .map(|part| {
+                let pieces = parts.iter().filter(|p| part.printed_as.contains(&p.id));
+                let pieces: Vec<_> = pieces.map(|p| (p.id.as_str(), &p.lifecycle)).collect();
+                let own = part.lifecycle.clone();
+                (part.id.clone(), life::of_pieces(own, &pieces))
+            })
+            .collect();
+        for (id, lifecycle) in lifecycles {
+            if let Some(part) = parts.iter_mut().find(|part| part.id == id) {
+                part.lifecycle = lifecycle;
+            }
+        }
+        parts
     }
 
     /// The mass of `part` as the viewport shows it, the committed model's

@@ -98,13 +98,10 @@ impl App {
         slices
     }
 
-    /// Deletes a part, with the click that confirms it.
-    fn delete(&mut self, part: &str) -> EditResult {
+    /// A tool that is a step of its own, with the click that confirms it.
+    fn alone(&mut self, tool: &str, input: Value) -> EditResult {
         let based_on = self.revision();
-        let input = json!({ "part": part });
-        let done = self
-            .wb
-            .edit("delete_part", &input, "Delete", true, based_on, AT);
+        let done = self.wb.edit(tool, &input, "Edit", true, based_on, AT);
         self.wb.publish();
         done.unwrap()
     }
@@ -306,7 +303,7 @@ fn a_split_lasts_in_the_files_until_it_is_taken_back() {
     assert_eq!(["chassis_1", "chassis_2"].map(|id| app.volume(id)), pieces);
 
     // A piece goes with the split, not on its own.
-    let refused = app.delete("chassis_2");
+    let refused = app.alone("delete_part", json!({ "part": "chassis_2" }));
     assert_eq!(refused.error.unwrap().reference.as_deref(), Some(WHOLE));
     app.make(&[("split_part", json!({ "part": WHOLE, "cuts": [] }))]);
     assert_eq!(part_ids(&app.settle()), [WHOLE]);
@@ -315,7 +312,7 @@ fn a_split_lasts_in_the_files_until_it_is_taken_back() {
     assert_eq!(part_ids(&app.settle()).len(), 4);
 
     // The chassis takes them along when it goes.
-    let gone = app.delete(WHOLE);
+    let gone = app.alone("delete_part", json!({ "part": WHOLE }));
     assert!(gone.ok, "{:?}", gone.error);
     let gone = Value::Object(gone.measure);
     assert_eq!(gone["pieces_removed"].as_array().unwrap().len(), 3);
@@ -359,4 +356,96 @@ fn the_cuts_of_a_call_go_where_it_says_and_no_further() {
         let refused = app.try_edit(&[("split_part", json!({ "part": WHOLE, "cuts": [cut] }))]);
         assert_eq!(refused.error.unwrap().field.as_deref(), Some(field));
     }
+}
+
+/// Each piece has checks, a place on a build plate, a file for the slicer and
+/// a print record of its own, and the chassis is as far as they are. What the
+/// car weighs and where parts meet, the chassis says for them.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn each_piece_goes_its_own_way_to_the_printer() {
+    let mut app = chassis();
+    let slices = app.settle();
+    let view = |slices: &Slices, id: &str| {
+        let part = slices.parts.iter().find(|part| part.id == id);
+        part.unwrap().clone()
+    };
+    // Too big for the plate: the finding that offers the split.
+    assert!(view(&slices, WHOLE).lifecycle.failures > 0);
+    let weighed = slices.analysis.mass_g.unwrap();
+    split(&mut app);
+
+    let slices = app.settle();
+    let whole = view(&slices, WHOLE);
+    assert_eq!(whole.printed_as, ["chassis_1", "chassis_2"]);
+    let one = view(&slices, "chassis_1");
+    assert_eq!(one.name, "Chassis 1");
+    let piece = one.piece.unwrap();
+    assert_eq!((piece.of.as_str(), piece.number), (WHOLE, Some(1)));
+    // Of its features it shows its own: the pin holes and the number.
+    assert_eq!(one.features.len(), 2);
+    let pin = view(&slices, "chassis_joint_1_2_pin").piece.unwrap();
+    assert_eq!((pin.of.as_str(), pin.number), (WHOLE, None));
+
+    // The pieces are checked, and the chassis is not.
+    for checked in &slices.checks {
+        let code = checked.error.as_ref().map(|err| err.code);
+        let expected = (checked.part == WHOLE).then_some("in_pieces");
+        assert_eq!(code, expected, "{}", checked.part);
+    }
+    let fits = |id: &str| {
+        let checks = slices.checks.iter().find(|c| c.part == id).unwrap();
+        let volume = checks
+            .results
+            .iter()
+            .find(|r| r.check.name() == "build_volume");
+        volume.unwrap().status == acw_checks::Status::Pass
+    };
+    assert!(fits("chassis_1") && fits("chassis_2"));
+    let least = ["chassis_1", "chassis_2"].map(|id| view(&slices, id).lifecycle.status);
+    assert_eq!(Some(whole.lifecycle.status), least.into_iter().min());
+
+    // Printed are the pieces and the pins; the mass is that of the chassis.
+    let printed: Vec<(&str, u32)> = (slices.shopping.printed.iter())
+        .map(|row| (row.part.as_str(), row.count))
+        .collect();
+    let pins = "chassis_joint_1_2_pin";
+    assert_eq!(printed, [("chassis_1", 1), ("chassis_2", 1), (pins, 3)]);
+    let counted: Vec<&str> = (slices.build_plates.parts.iter())
+        .map(|part| part.part.as_str())
+        .collect();
+    assert_eq!(counted, ["chassis_1", "chassis_2", pins]);
+    let now = slices.analysis.mass_g.unwrap();
+    assert!(
+        (now - weighed).abs() < 3.0,
+        "{now} g, and it was {weighed} g"
+    );
+
+    // One piece as a file for the slicer, and the other one printed.
+    let done = app.alone(
+        "record_print",
+        json!({ "part": "chassis_2", "result": "ok" }),
+    );
+    assert!(done.ok);
+    let export = app.wb.export(
+        "export_slicer_3mf",
+        &json!({ "part": "chassis_1" }),
+        "Export",
+        true,
+        AT,
+    );
+    let export = export.unwrap();
+    assert!(export.ok, "{:?}", export.error);
+    let slices = app.settle();
+    assert_eq!(view(&slices, "chassis_2").prints.len(), 1);
+    assert_eq!(view(&slices, "chassis_1").prints.len(), 0);
+    // The chassis itself goes to no plate.
+    let refused = app.alone("record_print", json!({ "part": WHOLE, "result": "ok" }));
+    assert!(
+        refused
+            .error
+            .unwrap()
+            .message
+            .contains("chassis_1, chassis_2")
+    );
 }

@@ -1,0 +1,659 @@
+//! ACW-105 (F-803, F-804, F-507): `split_part` on the command path. A plate
+//! that is longer than its printer's falls into pieces of their own, each
+//! laid down, joined to its neighbour and numbered, in one undo step; what
+//! the pieces take from the whole plate is changed there and nowhere else;
+//! and joints follow the cut. Where a part is cut is tested in
+//! `src/split/plan.rs`, and what the kernel makes of it in
+//! `crates/acw-app/tests/split_parts.rs`.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::{Arc, Mutex};
+
+use acw_core::pieces::{self, Side, Split};
+use acw_core::transaction::NoJournal;
+use acw_core::{ProjectState, Transactions, Why};
+use acw_tools::ties::Kind;
+use acw_tools::{
+    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
+    Request, Sinks, ToolError,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-30T10:00:00Z";
+const PLATE: &str = "deck";
+
+type Corners = [[f64; 3]; 2];
+
+/// A stand-in for the worker: a part is the box of its first extrude, between
+/// the cuts of a piece. Holes and letters have names and take nothing away.
+#[derive(Clone, Default)]
+struct Kernel {
+    /// Answers every question about the cuts with this in place of the box.
+    stations: Arc<Mutex<Option<Value>>>,
+}
+
+/// The numbers of a list.
+fn numbers(value: &Value) -> Vec<f64> {
+    let list = value.as_array().unwrap();
+    list.iter().map(|v| v.as_f64().unwrap()).collect()
+}
+
+/// The box a request makes, and the cuts it lies between.
+fn shape(request: &Value) -> (Corners, Vec<(String, usize, f64)>) {
+    let mut corners = [[0.0; 3]; 2];
+    let mut cuts = Vec::new();
+    for feature in request["features"].as_array().unwrap() {
+        match feature["type"].as_str().unwrap() {
+            "sketch" => {
+                let lines = feature["entities"].as_array().unwrap().iter();
+                let points = lines.filter_map(|e| e["line"]["from_mm"].as_array());
+                for (n, point) in points.enumerate() {
+                    for i in 0..2 {
+                        let at = point[i].as_f64().unwrap();
+                        let ends = [corners[0][i], corners[1][i]];
+                        let [low, high] = if n == 0 { [at; 2] } else { ends };
+                        corners[0][i] = low.min(at);
+                        corners[1][i] = high.max(at);
+                    }
+                }
+            }
+            "extrude" => corners[1][2] = feature["distance_mm"].as_f64().unwrap(),
+            "cut_piece" => {
+                for side in feature["sides"].as_array().unwrap() {
+                    let axis = "XYZ".find(side["across"].as_str().unwrap()).unwrap();
+                    let at = side["at_mm"].as_f64().unwrap();
+                    let end = usize::from(side["side"] == "before");
+                    corners[end][axis] = match end {
+                        0 => corners[0][axis].max(at),
+                        _ => corners[1][axis].min(at),
+                    };
+                    cuts.push((side["cut"].as_str().unwrap().to_string(), end, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    (corners, cuts)
+}
+
+/// The frame of a face of the box: a point on it, its two ways and the way it
+/// looks (Appendix B, 4.1).
+fn frame(request: &Value, face: &str) -> ([f64; 3], [[f64; 3]; 3]) {
+    let (corners, cuts) = shape(request);
+    if let Some((_, end, at)) = cuts
+        .iter()
+        .find(|(cut, _, _)| face == format!("cut_piece[{cut}].face"))
+    {
+        let way = if *end == 1 { 1.0 } else { -1.0 };
+        return (
+            [*at, 0.0, 0.0],
+            [[0.0, 1.0, 0.0], [0.0, 0.0, way], [way, 0.0, 0.0]],
+        );
+    }
+    let up = if face.ends_with(".end") { 1.0 } else { -1.0 };
+    let z = if up > 0.0 { corners[1][2] } else { 0.0 };
+    (
+        [0.0, 0.0, z],
+        [[1.0, 0.0, 0.0], [0.0, up, 0.0], [0.0, 0.0, up]],
+    )
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+impl Geometry for Kernel {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let part = request["part"].as_str().unwrap();
+        let ([low, high], _) = shape(request);
+        let size: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        let mut made = Vec::new();
+        for feature in request["features"].as_array().unwrap() {
+            let id = feature["id"].as_str().unwrap();
+            let list = |key: &str| feature[key].as_array().into_iter().flatten();
+            let names: Vec<String> = match feature["type"].as_str().unwrap() {
+                "extrude" => vec![format!("{id}.start"), format!("{id}.end")],
+                "cut_piece" => {
+                    if size.iter().any(|mm| *mm <= 0.0) {
+                        return Err(ToolError::invalid("sides", "nothing lies between the cuts")
+                            .in_part(part)
+                            .at_feature(id));
+                    }
+                    list("sides")
+                        .map(|s| format!("{id}[{}].face", s["cut"].as_str().unwrap()))
+                        .collect()
+                }
+                _ => list("points")
+                    .map(|p| format!("{id}[{}].wall", p["id"].as_str().unwrap()))
+                    .collect(),
+            };
+            made.push(json!({ "id": id, "faces_made": names }));
+        }
+        let mut answer = json!({
+            "part": part, "features": made, "references": [],
+            "bodies": { "main": { "volume_mm3": size.iter().product::<f64>(),
+                "bbox_mm": { "min": low, "max": high, "size": size } } }
+        });
+        if let Some(up) = request["orientation"]["up"].as_str() {
+            let axis = "XYZ".find(&up[1..]).unwrap();
+            let mut way = [0.0; 3];
+            way[axis] = if up.starts_with('-') { -1.0 } else { 1.0 };
+            let lies = [size[(axis + 1) % 3], size[(axis + 2) % 3], size[axis]];
+            answer["orientation"] = json!({ "up": way,
+                "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": lies, "size": lies } });
+        }
+        Ok(answer)
+    }
+
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let measure = &request["measure"];
+        let ([low, high], cuts) = shape(request);
+        let size: [f64; 3] = std::array::from_fn(|i| high[i] - low[i]);
+        let what = measure["what"].as_str().unwrap();
+        let on = |points: &str| -> Vec<bool> {
+            let (at, ways) = frame(request, measure["refs"][0]["face"].as_str().unwrap());
+            let points = measure[points].as_array().into_iter().flatten();
+            points
+                .map(|point| {
+                    let point = numbers(point);
+                    (0..3).all(|i| {
+                        let c = at[i] + (0..3).map(|k| point[k] * ways[k][i]).sum::<f64>();
+                        c > low[i] - 1e-9 && c < high[i] + 1e-9
+                    })
+                })
+                .collect()
+        };
+        Ok(match what {
+            "cuts" => {
+                if let Some(given) = self.stations.lock().unwrap().clone() {
+                    return Ok(given);
+                }
+                let axis = "XYZ".find(measure["across"].as_str().unwrap()).unwrap();
+                let between = measure["between_mm"].as_array().unwrap();
+                let bound = |i: usize, end: usize, own: f64| match between[i][end].as_f64() {
+                    Some(at) if end == 0 => at.max(own),
+                    Some(at) => at.min(own),
+                    None => own,
+                };
+                let low: [f64; 3] = std::array::from_fn(|i| bound(i, 0, low[i]));
+                let high: [f64; 3] = std::array::from_fn(|i| bound(i, 1, high[i]));
+                let places: Vec<Value> = numbers(&measure["at_mm"])
+                    .into_iter()
+                    .map(|at| {
+                        let meets = low[axis] < at && at < high[axis];
+                        let (mut end, mut start) = (high, low);
+                        end[axis] = at;
+                        start[axis] = at;
+                        json!({ "at_mm": at, "details": [],
+                            "area_mm2": if meets { 600.0 } else { 0.0 },
+                            "islands": usize::from(meets), "lumps": [1, 1],
+                            "boxes_mm": if meets { json!([[low, end], [start, high]]) }
+                                        else { json!([null, null]) } })
+                    })
+                    .collect();
+                json!({ "cuts": { "box_mm": [low, high], "cuts": places } })
+            }
+            "orientations" => {
+                let way = |axis: usize, sign: f64| {
+                    let mut up = [0.0; 3];
+                    up[axis] = sign;
+                    let lies = [size[(axis + 1) % 3], size[(axis + 2) % 3], size[axis]];
+                    let name = format!(
+                        "{}{}",
+                        if sign < 0.0 { '-' } else { '+' },
+                        ["X", "Y", "Z"][axis]
+                    );
+                    json!({ "up": up, "axis": name, "size_mm": lies, "contact_mm2": 540.0,
+                            "foot_mm": 9.0, "overhang_deg": 0.0, "support_mm3": 0.0,
+                            "rough_share": 0.0 })
+                };
+                let ways: Vec<Value> = (0..3).flat_map(|i| [way(i, 1.0), way(i, -1.0)]).collect();
+                json!({ "volume_mm3": 1.0, "size_mm": size, "orientations": ways })
+            }
+            "faces" => {
+                let mut faces: Vec<Value> = cuts
+                    .iter()
+                    .map(|(cut, end, _)| {
+                        let way = if *end == 1 { 1.0 } else { -1.0 };
+                        json!({ "name": format!("cut_piece[{cut}].face"), "kind": "plane",
+                                "area_mm2": size[1] * size[2], "facing": [way, 0.0, 0.0] })
+                    })
+                    .collect();
+                faces.extend([("start", -1.0), ("end", 1.0)].map(|(role, up)| {
+                    json!({ "name": format!("body.{role}"), "kind": "plane",
+                            "area_mm2": size[0] * size[1], "facing": [0.0, 0.0, up] })
+                }));
+                json!({ "faces": faces })
+            }
+            "outline" => {
+                let (at, ways) = frame(request, measure["refs"][0]["face"].as_str().unwrap());
+                let ends = [ways[0], ways[1]].map(|way| {
+                    let (a, b) = (dot(low, way), dot(high, way));
+                    [a.min(b), a.max(b)]
+                });
+                let [[u0, u1], [v0, v1]] = ends;
+                json!({ "outline": { "origin_mm": at, "x": ways[0], "y": ways[1],
+                    "normal": ways[2], "body": "main",
+                    "loops_mm": [[[u0, v0], [u1, v0], [u1, v1], [u0, v1]]],
+                    "bbox_mm": { "min": low, "max": high } } })
+            }
+            "inside" => json!({ "inside": on("points_mm"), "onward": on("onward_mm") }),
+            other => panic!("the stand-in does not know the question {other}"),
+        })
+    }
+}
+
+struct Bench {
+    path: CommandPath,
+    kernel: Kernel,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self::with(plate())
+    }
+
+    fn with(calls: Vec<(&str, Value)>) -> Self {
+        let kernel = Kernel::default();
+        let path = CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(kernel.clone()),
+            Transactions::new(ProjectState::new(), 1),
+        );
+        let mut bench = Self { path, kernel };
+        for (tool, input) in calls {
+            bench.done(tool, input);
+        }
+        bench
+    }
+
+    /// The same with the plate cut by the app.
+    fn split() -> Self {
+        let mut bench = Self::new();
+        bench.done("split_part", json!({ "part": PLATE }));
+        bench
+    }
+
+    fn hand(&mut self, tool: &str, input: Value) -> Envelope {
+        let based_on = self.path.transactions().revision();
+        let click = self.path.user_clicked(&Context::user(), tool, &input);
+        let envelope = self.path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: click.as_ref(),
+                at: AT,
+            },
+            "edit",
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        self.path.registry().conforms(tool, &envelope).unwrap();
+        envelope
+    }
+
+    fn done(&mut self, tool: &str, input: Value) -> Envelope {
+        let envelope = self.hand(tool, input.clone());
+        assert!(envelope.ok, "{tool} {input}: {:?}", envelope.error);
+        envelope
+    }
+
+    fn refused(&mut self, tool: &str, input: Value) -> ToolError {
+        let before = self.state().clone();
+        let envelope = self.hand(tool, input.clone());
+        let err = envelope.error;
+        let err = err.unwrap_or_else(|| panic!("{tool} {input} went through"));
+        assert_eq!(self.state(), &before);
+        err
+    }
+
+    fn undo(&mut self) {
+        let based_on = self.path.transactions().revision();
+        let mut log = MemoryLog::default();
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        };
+        let user = acw_tools::Actor::User;
+        self.path.undo(user, based_on, AT, &mut sinks).unwrap();
+    }
+
+    fn state(&self) -> &ProjectState {
+        self.path.transactions().state()
+    }
+
+    fn parts(&self) -> Vec<&str> {
+        self.state().part_ids().collect()
+    }
+
+    fn split_of(&self, part: &str) -> Split {
+        Split::read(self.state().part(part).unwrap()).unwrap()
+    }
+
+    /// The ids of what is written in `part` itself.
+    fn own(&self, part: &str) -> Vec<&str> {
+        let own = pieces::own(self.state(), part).iter();
+        own.map(|f| f["id"].as_str().unwrap()).collect()
+    }
+}
+
+/// A deck 486 mm long, 100 mm wide and as thick as `wall`, for a P1S.
+fn plate() -> Vec<(&'static str, Value)> {
+    let size = |name: &str, value: &str| {
+        (
+            "set_parameter",
+            json!({ "name": name, "value": value, "intent": "A size of the deck" }),
+        )
+    };
+    vec![
+        (
+            "set_target",
+            json!({ "printer": "bambu-lab-p1s", "material": "petg" }),
+        ),
+        size("wall", "6 mm"),
+        size("length", "486 mm"),
+        ("create_part", json!({ "part": PLATE, "name": "Deck" })),
+        (
+            "add_sketch",
+            json!({ "part": PLATE, "id": "outline", "on": { "plane": "XY" },
+                "intent": "Its outline", "entities": [{ "id": "all", "rect": {
+                    "centre_mm": [{ "expr": "length / 2" }, 0],
+                    "length_mm": { "expr": "length" }, "width_mm": 100 } }] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": PLATE, "id": "body", "profile": "outline", "operation": "new",
+                "distance_mm": { "expr": "wall" }, "intent": "Its body" }),
+        ),
+    ]
+}
+
+fn codes(envelope: &Envelope) -> Vec<&str> {
+    envelope.warnings.iter().map(|w| w.code.as_str()).collect()
+}
+
+const PIECES: [&str; 2] = ["deck_1", "deck_2"];
+const PIN: &str = "deck_joint_1_2_pin";
+
+#[test]
+fn a_long_plate_falls_into_pieces_that_are_laid_joined_and_numbered_in_one_step() {
+    let mut bench = Bench::new();
+    let before = bench.state().clone();
+    let steps = bench.path.transactions().revision();
+    let done = bench.done("split_part", json!({ "part": PLATE }));
+    assert_eq!(bench.path.transactions().revision(), steps + 1);
+    assert_eq!(bench.parts(), [PLATE, "deck_1", "deck_2", PIN]);
+    assert_eq!(done.affected, [PLATE, "deck_1", "deck_2", PIN]);
+
+    // One cut in the middle, and the joint there with a pin of its own.
+    let split = bench.split_of(PLATE);
+    assert_eq!(split.cuts.len(), 1);
+    assert_eq!(
+        (split.cuts[0].id.as_str(), split.cuts[0].at.as_str()),
+        ("c1", "243 mm")
+    );
+    let [joint] = split.joints.as_slice() else {
+        panic!("{split:?}")
+    };
+    assert_eq!(joint.between, PIECES);
+    assert_eq!((joint.named, joint.loose.as_deref()), (false, Some(PIN)));
+    for (part, side) in PIECES.into_iter().zip([Side::Before, Side::After]) {
+        let link = pieces::PieceOf::read(bench.state().part(part).unwrap()).unwrap();
+        assert_eq!((link.of.as_str(), link.sides["c1"]), (PLATE, side));
+        assert_eq!(bench.own(part).last(), Some(&"piece_number"));
+        assert_eq!(bench.own(part).len(), 2, "{:?}", bench.own(part));
+        let lies = &bench.state().part(part).unwrap()["orientation"];
+        assert!(lies["up"].is_string() || lies["face"].is_string(), "{lies}");
+    }
+    let measure = Value::Object(done.measure);
+    assert_eq!(measure["pieces"][1]["number"], 2);
+    assert_eq!(measure["pieces"][1]["fits"], true);
+    assert_eq!(measure["joints"][0]["kind"], "pins");
+    assert_eq!(measure["print"][0]["part"], PIN);
+
+    bench.undo();
+    assert_eq!(bench.state(), &before);
+}
+
+#[test]
+fn cuts_of_the_call_follow_their_sizes_and_go_where_it_says() {
+    let mut bench = Bench::new();
+    bench.done(
+        "split_part",
+        json!({ "part": PLATE, "intent": "Two halves, and one of them in two", "cuts": [
+            { "id": "middle", "across": "X", "at_mm": { "expr": "length / 2" } },
+            { "id": "quarter", "across": "X", "at_mm": 100,
+              "within": [{ "cut": "middle", "side": "before" }] },
+        ] }),
+    );
+    let split = bench.split_of(PLATE);
+    assert_eq!(split.cuts[0].at, "length / 2");
+    assert_eq!(split.cuts[1].within["middle"], Side::Before);
+    assert_eq!(
+        pieces::of(bench.state(), PLATE),
+        ["deck_1", "deck_2", "deck_3"]
+    );
+    let pairs: Vec<[String; 2]> = split.joints.into_iter().map(|j| j.between).collect();
+    // The first piece ends at the second cut, and the two others meet at the
+    // first one.
+    assert_eq!(pairs.len(), 2, "{pairs:?}");
+    let why = bench.state().intents();
+    let said = why.filter(|(_, r)| r.text == "Two halves, and one of them in two");
+    assert!(said.count() >= 1);
+}
+
+#[test]
+fn a_change_of_the_whole_plate_reaches_its_pieces_and_their_joints() {
+    let mut bench = Bench::split();
+    let pins = |bench: &Bench| pieces::own(bench.state(), "deck_1")[0].clone();
+    let was = pins(&bench);
+
+    // The cut is where it was and looks the same: nothing else moves.
+    let done = bench.done(
+        "set_parameter",
+        json!({ "name": "length", "value": "480 mm" }),
+    );
+    assert_eq!(codes(&done), [""; 0]);
+    assert_eq!(pins(&bench), was);
+
+    // A thicker plate gives the pins another place.
+    let steps = bench.path.transactions().revision();
+    let done = bench.done("set_parameter", json!({ "name": "wall", "value": "10 mm" }));
+    assert_eq!(bench.path.transactions().revision(), steps + 1);
+    assert!(
+        codes(&done).contains(&"JOINT_PLACED_ANEW"),
+        "{:?}",
+        codes(&done)
+    );
+    assert_ne!(pins(&bench), was);
+    assert_eq!(bench.split_of(PLATE).joints.len(), 1);
+    // Every record made on the way has the time of the step.
+    assert!(bench.state().intents().all(|(_, record)| record.at == AT));
+    bench.undo();
+    assert_eq!(pins(&bench), was);
+
+    // One that ends before the cut leaves the second piece empty.
+    let err = bench.refused(
+        "set_parameter",
+        json!({ "name": "length", "value": "200 mm" }),
+    );
+    assert_eq!(err.part.as_deref(), Some(PLATE));
+    assert_eq!(
+        err.why,
+        Some(Why::CutsNoMore {
+            piece: "deck_2".into()
+        })
+    );
+}
+
+#[test]
+fn what_a_piece_takes_from_the_whole_plate_is_changed_there() {
+    let mut bench = Bench::split();
+    let whole = |why: Option<Why>| match why {
+        Some(Why::PieceOf { whole }) => whole,
+        other => panic!("{other:?}"),
+    };
+    let refusals = [
+        ("delete_feature", json!({ "part": "deck_1", "id": "body" })),
+        ("delete_part", json!({ "part": "deck_2" })),
+        ("split_part", json!({ "part": "deck_1" })),
+        ("mirror_part", json!({ "part": "other", "of": "deck_1" })),
+        (
+            "set_skeleton",
+            json!({ "name": "table", "plane": { "plane": "XY", "offset_mm": 5 }, "intent": "A place" }),
+        ),
+        (
+            "place_part",
+            json!({ "part": "deck_1", "on": { "skeleton": "table" } }),
+        ),
+    ];
+    for (tool, input) in refusals {
+        if tool == "set_skeleton" {
+            bench.done(tool, input);
+            continue;
+        }
+        let err = bench.refused(tool, input);
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(whole(err.why.clone()), PLATE, "{tool}");
+    }
+    // What a piece has for itself is its own: a hole, and the way it lies.
+    bench.done(
+        "add_hole",
+        json!({ "part": "deck_1", "id": "peg", "intent": "Hangs it up", "kind": "plain",
+            "diameter_mm": 4, "on": { "face": "body.end" }, "at": [{ "id": "a", "at_mm": [40, 0] }] }),
+    );
+    assert!(bench.own("deck_1").contains(&"peg"));
+    bench.done("set_orientation", json!({ "part": "deck_1", "up": "-Z" }));
+    // Split again, it keeps the hole, and the joint and number are there once.
+    bench.done("split_part", json!({ "part": PLATE }));
+    assert_eq!(bench.own("deck_1").len(), 3, "{:?}", bench.own("deck_1"));
+}
+
+#[test]
+fn the_split_is_taken_back_and_goes_with_the_part() {
+    let mut bench = Bench::new();
+    let before = bench.state().part(PLATE).cloned();
+    let err = bench.refused("split_part", json!({ "part": PLATE, "cuts": [] }));
+    assert_eq!(err.field.as_deref(), Some("cuts"));
+    bench.done("split_part", json!({ "part": PLATE }));
+    bench.done(
+        "split_part",
+        json!({ "part": PLATE, "cuts": [], "intent": "It is glued to a board after all" }),
+    );
+    assert_eq!(bench.parts(), [PLATE]);
+    assert_eq!(bench.state().part(PLATE).cloned(), before);
+    bench.undo();
+    let gone = bench.done("delete_part", json!({ "part": PLATE }));
+    assert_eq!(bench.parts(), [""; 0]);
+    assert_eq!(
+        gone.measure["pieces_removed"],
+        json!(["deck_1", "deck_2", PIN])
+    );
+}
+
+/// The names of the pieces are those of nobody else.
+#[test]
+fn pieces_take_no_other_parts_name() {
+    let mut bench = Bench::new();
+    bench.done("create_part", json!({ "part": "deck_1" }));
+    bench.done("split_part", json!({ "part": PLATE }));
+    let pieces = pieces::of(bench.state(), PLATE);
+    assert_eq!(pieces, ["deck_piece_1", "deck_2"]);
+    let left = bench.state().part("deck_1").unwrap();
+    assert_eq!(left["features"], json!([]));
+}
+
+#[test]
+fn a_cut_that_does_nothing_good_is_refused_with_the_reason() {
+    let mut bench = Bench::new();
+    let cut = |across: &str, at: f64| json!({ "part": PLATE, "cuts": [{ "id": "c", "across": across, "at_mm": at }] });
+    let err = bench.refused("split_part", cut("X", 900.0));
+    assert_eq!(err.field.as_deref(), Some("cuts[0].at_mm"));
+    assert_eq!(err.why, Some(Why::CutMisses));
+    *bench.kernel.stations.lock().unwrap() = Some(json!({ "cuts": {
+        "box_mm": [[0.0, -50.0, 0.0], [486.0, 50.0, 6.0]],
+        "cuts": [{ "at_mm": 20.0, "area_mm2": 50.0, "islands": 2, "lumps": [1, 3],
+                   "boxes_mm": [[[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]], [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]]],
+                   "details": [] }] } }));
+    let err = bench.refused("split_part", cut("X", 20.0));
+    assert_eq!(err.why, Some(Why::CutLoose));
+    assert!(err.message.contains("3 lumps"), "{}", err.message);
+    // Nor does the app cut it so.
+    let err = bench.refused("split_part", json!({ "part": PLATE }));
+    assert_eq!(err.why, Some(Why::NoCut));
+    *bench.kernel.stations.lock().unwrap() = None;
+
+    // A part that fits in one piece is only split when somebody says where.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "length", "value": "200 mm" }),
+    );
+    let err = bench.refused("split_part", json!({ "part": PLATE }));
+    assert_eq!(err.why, Some(Why::FitsWhole));
+    bench.done("split_part", cut("X", 100.0));
+
+    // A kind of joint that does not fit is refused at the cut that names it.
+    let err = bench.refused(
+        "split_part",
+        json!({ "part": PLATE, "cuts": [
+            { "id": "c", "across": "X", "at_mm": 100, "joint": "pins", "screw": "M3" }] }),
+    );
+    assert_eq!(err.field.as_deref(), Some("cuts[0].screw"));
+    let twice = json!({ "part": PLATE, "cuts": [
+        { "id": "c", "across": "X", "at_mm": 90 }, { "id": "c", "across": "X", "at_mm": 100 }] });
+    assert_eq!(
+        bench.refused("split_part", twice).field.as_deref(),
+        Some("cuts[1].id")
+    );
+}
+
+/// F-215: a stage that cuts a part, or changes one of its pieces, cannot stay
+/// without the one that made the part.
+#[test]
+fn a_piece_rests_on_the_whole_part() {
+    let mut calls = plate();
+    let target = calls.remove(0);
+    let mut path = Bench::with(vec![target]).path;
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let mut stages = Vec::new();
+    let revision = path.transactions().revision();
+    path.begin(&agent, revision, AT, &mut log).unwrap();
+    let mut stage = |calls: &[(&'static str, Value)]| {
+        let from = path.changes();
+        for (tool, input) in calls {
+            let request = Request {
+                tool,
+                input,
+                confirmation: None,
+                at: AT,
+            };
+            let answer = path.call(&agent, request, &mut log);
+            assert!(answer.ok, "{tool} {input}: {:?}", answer.error);
+        }
+        stages.push(from..path.changes());
+        path.stages(&stages).unwrap()
+    };
+    stage(&calls);
+    stage(&[(
+        "split_part",
+        json!({ "part": PLATE, "intent": "It is too long" }),
+    )]);
+    let staged = stage(&[("set_orientation", json!({ "part": "deck_2", "up": "-Z" }))]);
+    let on =
+        |stage: usize| -> Vec<usize> { staged[stage].rests_on.iter().map(|(at, _)| *at).collect() };
+    assert_eq!((on(1), on(2)), (vec![0], vec![0, 1]));
+    let (_, first) = &staged[2].rests_on[0];
+    assert!(
+        first
+            .iter()
+            .any(|t| t.kind == Kind::Part && t.name == PLATE),
+        "{first:?}"
+    );
+}

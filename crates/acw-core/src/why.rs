@@ -88,6 +88,8 @@ pub enum Why {
     Follows { original: String },
     /// The part is a piece of `whole` and has its shape from there (F-803).
     PieceOf { whole: String },
+    /// The part is printed as these pieces and not as itself.
+    InPieces { pieces: Vec<String> },
     /// The part has a way to lie on the plate in one piece.
     FitsWhole,
     /// No cut leaves the part in pieces that fit and hold together.

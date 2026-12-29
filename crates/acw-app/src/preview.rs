@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_core::pieces::{self, Split};
 use acw_core::resized::{self, Unit};
 use acw_core::{Evaluation, ProjectState, display, mirrored};
 use acw_print::Target;
@@ -337,7 +338,18 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
     let mut swings = Vec::new();
     let removed = committed.part_ids().filter(|id| staged.part(id).is_none());
     for id in staged.part_ids().chain(removed) {
-        let (was, now) = (committed.part(id), staged.part(id));
+        // Of a piece of a split part, what is its own: the rest is the whole
+        // part's, whose own entry says how it changes (F-803).
+        let written = |state: &ProjectState| {
+            let own = |graph| pieces::as_written(graph).into_owned();
+            let graph = state.part(id)?;
+            Some(match pieces::whole_in(graph) {
+                Some(_) => own(graph),
+                None => graph.clone(),
+            })
+        };
+        let (was, now) = (written(committed), written(staged));
+        let (was, now) = (was.as_ref(), now.as_ref());
         // A new target, such as another material, changes a part's mass
         // without changing its file or its rebuild (F-600).
         let weight = |side: &BTreeMap<String, Measured>| side.get(id).map(|m| m.weight.clone());
@@ -493,7 +505,9 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
 /// has named one (F-506). Of a mirrored part they are whose image it is
 /// (`mirrored.of`), in which plane, and what its texts say
 /// (`mirrored.texts.<id>`): the bodies and the aliases are its original's,
-/// and stay its own when it goes its own way.
+/// and stay its own when it goes its own way. Of a part that is printed in
+/// pieces they are the cuts, each as `split.<id>`, and of a piece whose piece
+/// it is (`piece.of`) and which one (`piece.number`).
 fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
     let image = [was, now].into_iter().flatten();
     let image = image.filter_map(mirrored::original_in).next().is_some();
@@ -514,6 +528,17 @@ fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
         if let Some(link) = link.as_object_mut() {
             link.remove("intent");
             link.entry("texts").or_insert_with(|| json!({}));
+        }
+        let split = graph.and_then(Split::read).unwrap_or_default();
+        let cut = |cut: &pieces::Cut| {
+            let at = json!(format!("{} {}", cut.across.name(), cut.at));
+            (cut.id.clone(), at)
+        };
+        let cuts: Map<String, Value> = split.cuts.iter().map(cut).collect();
+        map.insert(pieces::SPLIT.into(), Value::Object(cuts));
+        let piece = map.entry(pieces::PIECE).or_insert_with(|| json!({}));
+        if let Some(piece) = piece.as_object_mut() {
+            piece.retain(|key, _| key == "of" || key == "number");
         }
         let laid = graph.map(acw_tools::orientation::in_graph);
         let laid = laid.flatten().unwrap_or_default();
