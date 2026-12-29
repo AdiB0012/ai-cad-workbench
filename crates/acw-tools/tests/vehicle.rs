@@ -219,6 +219,15 @@ fn a_chassis_that_is_lowered_is_found_with_what_is_missing() {
     // Told once: a change that leaves it as it is says nothing.
     let other = json!({ "name": "note", "value": "4 mm" });
     assert!(codes(&done(&mut path, "set_parameter", other)).is_empty());
+    // As does one with another height and the same 1.8 mm missing.
+    let higher = json!({ "name": "ride_height", "value": "6 mm" });
+    assert!(codes(&done(&mut path, "set_parameter", higher)).is_empty());
+    let vehicle = path.vehicle(&BTreeSet::new(), false);
+    assert_eq!(known(&vehicle, Measure::GroundClearance), (4.2, Some(-1.8)));
+    let worse = done(&mut path, "place_part", lower(-2.0));
+    assert_eq!(codes(&worse), ["VEHICLE_SIZE"]);
+    let back = json!({ "name": "ride_height", "value": "5 mm" });
+    done(&mut path, "set_parameter", back);
     // Higher is no fault.
     assert!(codes(&done(&mut path, "place_part", lower(2.0))).is_empty());
     let vehicle = path.vehicle(&BTreeSet::new(), false);

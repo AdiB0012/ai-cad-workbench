@@ -8,7 +8,7 @@
   // keeps its proportions. Not in a project that is as large as the real
   // thing: there the sizes are often those of the model already, and they
   // would shrink a second time.
-  import { getContext, untrack } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
   import type { EditResult, ParameterView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { mm } from '../lib/collisions';
@@ -40,7 +40,15 @@
     unit: string;
   }
   const changes = ({ measure }: EditResult): Changed[] => (Array.isArray(measure.parameters) ? (measure.parameters as Changed[]) : []);
-  const sized = (value: number, unit: string) => (unit === '1' ? mm(value) : `${mm(value)} ${unit}`);
+
+  // The button in the header opens the form wherever the panel stands, and
+  // what the scale changes is a long list: it starts at the top of the panel.
+  let first = $state<HTMLElement>();
+  onMount(() => {
+    const card = first?.closest('.card');
+    const panel = card?.closest('.content');
+    if (card && panel && card.getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom) card.scrollIntoView();
+  });
 </script>
 
 {#snippet tick(parameter: ParameterView)}
@@ -56,7 +64,7 @@
 {/snippet}
 
 <LayoutCard title={t('scale.action')} tool="set_scale" {input} was={{ one_to: now }} label={t('edit.scale', { one_to: text.trim() })}>
-  <div class="field">
+  <div class="field" bind:this={first}>
     <label for="scale-to">{t('import.scale')}</label>
     <span class="to">1 : <input id="scale-to" type="text" inputmode="decimal" spellcheck="false" autocomplete="off" bind:value={text} /></span>
     {#if one_to === null && text.trim() !== ''}<p class="hint" role="status">{t('reference.scaleWrong')}</p>{/if}
@@ -77,20 +85,15 @@
   {#snippet answered(result)}
     {@const sizes = changes(result)}
     {#if sizes.length > 0}
-      <table aria-label={t('scale.changes')}>
-        <thead>
-          <tr>
-            <th scope="col">{t('scale.size')}</th>
-            <th scope="col">{t('scale.was', { one_to: asText(now) })}</th>
-            <th scope="col">{t('scale.was', { one_to: asText(one_to ?? now) })}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each sizes as { name, was, now: next, unit } (name)}
-            <tr><th scope="row">{name}</th><td class="num">{sized(was, unit)}</td><td class="num">{sized(next, unit)}</td></tr>
-          {/each}
-        </tbody>
-      </table>
+      <p class="caption" id="scale-changes">{t('scale.changes', { was: asText(now), now: asText(one_to ?? now) })}</p>
+      <ul aria-labelledby="scale-changes">
+        {#each sizes as { name, was, now: next, unit } (name)}
+          <li>
+            <span class="name">{name}</span>
+            <span class="num">{t('change.from', { was: mm(was), now: unit === '1' ? mm(next) : `${mm(next)} ${unit}` })}</span>
+          </li>
+        {/each}
+      </ul>
     {:else if one_to !== now}
       <p class="note">{t('scale.none')}</p>
     {/if}
@@ -119,7 +122,9 @@
     border: 0;
   }
   legend,
-  summary {
+  summary,
+  .caption {
+    margin: 0;
     padding: 0 0 2px;
     font-size: 12px;
     color: var(--muted);
@@ -147,27 +152,26 @@
     font-size: 11px;
     color: var(--muted);
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
     font-size: 12px;
   }
-  th {
-    font-weight: 400;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
-  thead th {
-    color: var(--muted);
-  }
-  :is(th, td) {
+  /* A long name stands above its sizes, so neither is cut in a narrow panel. */
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 8px;
     padding: 2px 0;
-  }
-  :is(th:not(:first-child), td) {
-    text-align: right;
-    white-space: nowrap;
-  }
-  tbody tr {
     border-top: 1px solid var(--divider);
+  }
+  li .name {
+    flex: 0 1 auto;
+  }
+  li .num {
+    margin-left: auto;
+    white-space: nowrap;
   }
 </style>

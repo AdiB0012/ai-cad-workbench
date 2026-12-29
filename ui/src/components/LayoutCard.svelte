@@ -208,11 +208,17 @@
     font-size: 11px;
     color: var(--muted);
   }
+  /* The buttons stay in sight when the form is longer than the panel. */
   .choices {
+    position: sticky;
+    bottom: -12px;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 6px;
+    margin: -4px 0 -10px;
+    padding: 4px 0 10px;
+    background: var(--card);
   }
   .choices :global(.btn) {
     padding: 4px 10px;

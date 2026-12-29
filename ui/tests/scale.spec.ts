@@ -53,19 +53,22 @@ test('another scale lists what it changes before it is one undo step (F-103)', a
   await expect(project(page)).toContainText('430.00 mm');
 
   // From then on the vehicle's own measures are ticked, and each says what it becomes.
+  await page.setViewportSize({ width: 1280, height: 640 });
   await expect(chip(page)).toHaveText('1:7');
   await chip(page).click();
   const names = ['ride_height', 'track_width', 'wheelbase'];
   for (const name of names) await expect(scale(page).getByRole('checkbox', { name: new RegExp(`^${name}`) })).toBeChecked();
   await expect(scale(page)).toContainText('Walls, holes, joints, screws and bought parts keep their real size.');
   await scale(page).getByLabel('Scale', { exact: true }).fill('8');
-  await expect(scale(page).getByRole('table', { name: 'What changes' }).getByRole('row')).toHaveText([
-    /Size\s*At 1 : 7\s*At 1 : 8/,
-    /ride_height\s*20\.00 mm\s*17\.50 mm/,
-    /track_width\s*200\.00 mm\s*175\.00 mm/,
-    /wheelbase\s*430\.00 mm\s*376\.25 mm/,
+  await expect(scale(page).getByRole('list', { name: 'What changes from 1 : 7 to 1 : 8' }).getByRole('listitem')).toHaveText([
+    /ride_height\s*20\.00 → 17\.50 mm/,
+    /track_width\s*200\.00 → 175\.00 mm/,
+    /wheelbase\s*430\.00 → 376\.25 mm/,
   ]);
   await expect(scale(page)).toContainText('Moves Chassis, Nose, Wheel (wheel_fl');
+  // However long the list is, the scale and Apply are both in sight.
+  await expect(scale(page).getByLabel('Scale', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(scale(page).getByRole('button', { name: 'Apply' })).toBeInViewport({ ratio: 1 });
   expect(await sent(page)).toHaveLength(1);
   await scale(page).getByRole('button', { name: 'Apply' }).click();
   await expect(chip(page)).toHaveText('1:8');

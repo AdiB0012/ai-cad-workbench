@@ -393,8 +393,15 @@ impl Gate {
             return Vec::new();
         }
         let was = self.vehicle(before, &never, false);
-        let new = now.measures.iter().filter(|one| one.is_off());
-        new.filter(|one| !was.measures.contains(one))
+        let as_much = |one: &&Measured| {
+            let earlier = was.measures.iter().find(|w| w.measure == one.measure);
+            let earlier = earlier.and_then(Measured::off_mm);
+            // On the same side of its limit, and no further from it.
+            matches!((earlier, one.off_mm()), (Some(was), Some(now))
+                if was.signum() == now.signum() && now.abs() < was.abs() + 0.01)
+        };
+        let off = now.measures.iter().filter(|one| one.is_off());
+        off.filter(|one| !as_much(one))
             .map(|one| {
                 Warning::new("VEHICLE_SIZE")
                     .at_reference(&one.parameter)
@@ -549,15 +556,18 @@ fn round(mm: f64) -> f64 {
 }
 
 impl Measured {
+    /// How far it is outside its limit, and `None` for one that holds or is
+    /// not known.
+    fn off_mm(&self) -> Option<f64> {
+        match self.is {
+            Is::Known { off_mm, .. } => off_mm,
+            _ => None,
+        }
+    }
+
     /// Whether it is outside its limit.
     pub fn is_off(&self) -> bool {
-        matches!(
-            self.is,
-            Is::Known {
-                off_mm: Some(_),
-                ..
-            }
-        )
+        self.off_mm().is_some()
     }
 }
 
