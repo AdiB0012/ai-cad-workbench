@@ -229,6 +229,37 @@ fn a_text_reads_right_and_says_what_the_other_side_says() {
     assert_eq!(features(&state, "pod_right")[2].get("mirrored"), None);
 }
 
+/// The loop of an R leaves a piece of its own of the face it is cut into, and
+/// the L of the original does not. What comes after it takes both.
+#[test]
+fn what_follows_another_text_takes_every_piece_of_a_face() {
+    let after = [insert(), text("L"), {
+        let mut second = insert();
+        second["id"] = json!("second");
+        second
+    }];
+    let expects = |texts: &[(&str, &str)]| {
+        let state = pair(pod(&after), texts);
+        let made = ["pod_left", "pod_right"].map(|part| features(&state, part));
+        let expect = |features: &[Value], id: &str| {
+            let one = features.iter().find(|f| f["id"] == id).unwrap();
+            one["on"]["expect"].as_str().unwrap().to_string()
+        };
+        let [left, right] = &made;
+        assert_eq!(expect(left, "second"), "one");
+        assert_eq!(expect(right, "seat"), "one");
+        expect(right, "second")
+    };
+    assert_eq!(expects(&[("side", "R")]), "all");
+    assert_eq!(expects(&[("side", "L")]), "one");
+    assert_eq!(expects(&[]), "one");
+    // It keeps that when it goes its own way.
+    let state = pair(pod(&after), &[("side", "R")]);
+    let own = mirrored::set_free(state.part("pod_right").unwrap());
+    let state = changed(&state, ChangeSet::default().set_part("pod_right", own));
+    assert_eq!(features(&state, "pod_right")[4]["on"]["expect"], "all");
+}
+
 #[test]
 fn an_image_keeps_what_is_its_own_and_no_features() {
     let state = pair(pod(&[insert()]), &[]);

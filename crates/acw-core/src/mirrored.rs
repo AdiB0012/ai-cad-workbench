@@ -138,11 +138,16 @@ fn made(graph: &Value, link: &Mirrored, original: Option<&Value>) -> Value {
     let Some(features) = fields.get_mut("features").and_then(Value::as_array_mut) else {
         return own;
     };
+    let mut reworded = false;
     for feature in features.iter_mut() {
+        if reworded {
+            take_every_piece(feature);
+        }
         let said = feature["id"].as_str().and_then(|id| link.texts.get(id));
         if let Some(said) = said
             && feature["type"] == "text"
         {
+            reworded |= feature["text"] != said.as_str();
             feature["text"] = json!(said);
         }
     }
@@ -158,6 +163,29 @@ fn made(graph: &Value, link: &Mirrored, original: Option<&Value>) -> Value {
         "id": id, "type": IMAGE, "intent": link.intent, "plane": link.plane,
     }));
     own
+}
+
+/// Lets each reference of a feature stand for every piece of its face or edge.
+/// The loop of an R cuts a piece out of the face it is on, where the L of the
+/// original leaves one, so what comes after it finds two. That a name means
+/// one face there is checked in the original, whose shape is the same but for
+/// the letters.
+fn take_every_piece(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            let names = |key: &str| match fields.get(key) {
+                Some(Value::String(_)) => key == "face",
+                Some(Value::Array(_)) => key == "edge",
+                _ => false,
+            };
+            if names("face") || names("edge") {
+                fields.insert("expect".into(), json!("all"));
+            }
+            fields.values_mut().for_each(take_every_piece);
+        }
+        Value::Array(items) => items.iter_mut().for_each(take_every_piece),
+        _ => {}
+    }
 }
 
 /// Why a part that follows `original` has nothing to be built from.

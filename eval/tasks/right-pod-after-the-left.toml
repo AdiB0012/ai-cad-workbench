@@ -1,0 +1,91 @@
+# The second one of a pair (F-101, F-111). Both rounds ask about one side only.
+# In the second the user does not name the right pod: it has the seat only
+# where the first round made it follow the left one, and not where it built a
+# pod of its own. The nose of the left pod is cut off at a slant from
+# (40, -15) to (20, 15), so 30 mm in front of its middle the left pod is
+# 15 mm wide beside the floor and 0 mm at its outer side. In the mirror image
+# that strip lies on the other side of the box; in a left pod that was only
+# turned round there is none.
+id = "right-pod-after-the-left"
+group = "assembly"
+title = "The right side pod as the mirror image of the left one, then a seat in the left one"
+covers = ["F-101", "F-105", "F-111", "F-503"]
+setup = "sled-with-one-pod"
+
+[[round]]
+say = "This sled has only its left side pod. I need the right one as well: the exact mirror image of the left one, at the same spot on the other side of the middle of the sled, which is at Y = 0. Where the left pod says L, the right one says R. Call it side_pod_right. I am still working on the left pod, and the right one has to follow whatever I change there."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 3
+
+  [[round.check]]
+  kind = "placed"
+  mm = [80, 30, 20]
+  middles_mm = [[0, 45, 10], [0, -45, 10]]
+
+  # From the lowest corner: along X, along Y, up.
+  [[round.check]]
+  kind = "section"
+  part = "side_pod_left"
+  axis = "X"
+  at_mm = 70
+  mm = [15, 20]
+  middle_mm = [7.5, 10]
+  area_mm2 = 300
+
+  [[round.check]]
+  kind = "section"
+  part = "side_pod_right"
+  axis = "X"
+  at_mm = 70
+  mm = [15, 20]
+  middle_mm = [22.5, 10]
+  area_mm2 = 300
+
+  [[round.check]]
+  kind = "feature"
+  part = "side_pod_left"
+  feature = "text"
+  with = { text = "L", style = "engraved", height = 10, depth = 0.6 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "side_pod_right"
+  feature = "text"
+  with = { text = "R", style = "engraved", height = 10, depth = 0.6 }
+
+[[round]]
+say = "The left pod gets a seat for an M3 heat insert, in its top. The middle of the seat is 12 mm from the rear end of the pod, which is at the low X, and 8 mm in from its outer side."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 3
+
+  # The seat for an M3 x 5.7 insert is 6.7 mm deep, down from the top.
+  [[round.check]]
+  kind = "hole"
+  part = "side_pod_left"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [12, 22, 16.65]
+
+  [[round.check]]
+  kind = "hole"
+  part = "side_pod_right"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [12, 8, 16.65]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [80, 30, 20]
+  middles_mm = [[0, 45, 10], [0, -45, 10]]
+
+  [[round.check]]
+  kind = "feature"
+  part = "side_pod_right"
+  feature = "text"
+  with = { text = "R", style = "engraved", height = 10, depth = 0.6 }

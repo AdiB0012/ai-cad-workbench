@@ -1,0 +1,12 @@
+[
+  {"tool": "create_part", "input": {"part": "floor"}},
+  {"tool": "add_sketch", "input": {"part": "floor", "id": "outline", "intent": "The outline of the floor", "on": {"plane": "XY"}, "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 120, "width_mm": 60}}]}},
+  {"tool": "add_extrude", "input": {"part": "floor", "id": "base", "intent": "The plate that carries both pods", "profile": "outline", "distance_mm": 4, "operation": "new"}},
+  {"tool": "create_part", "input": {"part": "side_pod_left"}},
+  {"tool": "add_sketch", "input": {"part": "side_pod_left", "id": "outline", "intent": "Seen from above, with the front outer corner cut off at a slant", "on": {"plane": "XY"}, "entities": [{"id": "inner", "line": {"from_mm": [-40, -15], "to_mm": [40, -15]}}, {"id": "nose", "line": {"from_mm": [40, -15], "to_mm": [20, 15]}}, {"id": "outer", "line": {"from_mm": [20, 15], "to_mm": [-40, 15]}}, {"id": "tail", "line": {"from_mm": [-40, 15], "to_mm": [-40, -15]}}]}},
+  {"tool": "add_extrude", "input": {"part": "side_pod_left", "id": "body", "intent": "The pod beside the floor", "profile": "outline", "distance_mm": 20, "operation": "new"}},
+  {"tool": "add_text", "input": {"part": "side_pod_left", "id": "side_mark", "intent": "Says which side the pod belongs to", "on": {"face": "body.end"}, "text": "L", "style": "engraved", "height_mm": 10, "depth_mm": 0.6, "at_mm": [0, -4]}},
+  {"tool": "set_skeleton", "input": {"name": "underside", "plane": {"plane": "XY", "offset_mm": 0}, "intent": "The floor and the pods stand on it"}},
+  {"tool": "place_part", "input": {"part": "floor", "on": {"skeleton": "underside"}, "intent": "In the middle"}},
+  {"tool": "place_part", "input": {"part": "side_pod_left", "on": {"skeleton": "underside"}, "offset_mm": [0, 45, 0], "intent": "Along the left edge of the floor"}}
+]
