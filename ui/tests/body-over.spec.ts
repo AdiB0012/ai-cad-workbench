@@ -55,7 +55,7 @@ test('a hollow body is laid over an imported model, seen first and added in one 
   await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
   const before = (await sent(page, 'edit_calls_preview')).length;
   await press(page, 'Preview');
-  await expect(canvas(page)).toHaveAttribute('data-ghost', '2');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
   await expect(form(page)).toContainText('Runs along X from -14 to 14 mm, through 3 sections.');
   await expect(form(page)).toContainText('Mostly 0.4 mm from the model');
   expect((await sent(page, 'edit_calls_preview')).length).toBe(before + 1);
@@ -65,7 +65,7 @@ test('a hollow body is laid over an imported model, seen first and added in one 
   await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
   await expect(form(page)).not.toContainText('Runs along X');
   await form(page).getByLabel('Wall thickness').press('Enter');
-  await expect(canvas(page)).toHaveAttribute('data-ghost', '2');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
 
   await press(page, 'Add');
   await expect(form(page)).toHaveCount(0);

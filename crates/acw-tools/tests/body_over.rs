@@ -12,10 +12,11 @@ use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_tools::log::to_line;
 use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{
-    CommandPath, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Registry, Request, Sinks,
-    ToolError,
+    Asked, CommandPath, CoreExecutor, Envelope, ErrorCode, FileActionLog, Geometry, MemoryLog,
+    Past, Registry, Request, SetBy, Sinks, Story, Timeline, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -448,4 +449,69 @@ fn a_model_that_gives_no_outline_says_where_and_what_helps() {
         assert_eq!(answer(broken).code, ErrorCode::WorkerCrashed);
     }
     assert_eq!(features(&path).len(), 0);
+}
+
+/// The history of a project, as the app shares it with the command path.
+struct Shared(Arc<Mutex<Timeline>>);
+
+impl Story for Shared {
+    fn set_by(&self, asked: &Asked<'_>) -> Option<SetBy> {
+        let trace = self.0.lock().unwrap().trace(asked);
+        trace.find(asked)
+    }
+}
+
+/// F-208: the wall of the hollow goes by the call that laid the body, though
+/// no call names the hollow, with the reason that call gave.
+#[test]
+fn the_wall_of_a_body_names_the_call_that_laid_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = FileActionLog::create(dir.path(), "a");
+    let mut timeline = Timeline::new(0).in_log(file.path());
+    timeline.add_past(Past::default());
+    let timeline = Arc::new(Mutex::new(timeline));
+    let mut path =
+        project(&Kernel::default(), true).with_story(Box::new(Shared(Arc::clone(&timeline))));
+
+    let mut log = MemoryLog::default();
+    let mut hand = |tool: &str, input: Value| {
+        let based_on = path.transactions().revision();
+        let request = Request {
+            tool,
+            input: &input,
+            confirmation: None,
+            at: AT,
+        };
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        };
+        let done = path.hand(request, tool, based_on, &mut sinks);
+        assert!(done.ok, "{:?}", done.error);
+    };
+    hand(
+        "add_body_over",
+        over(json!({ "wall_mm": 1.6, "every_mm": 100 })),
+    );
+    hand(
+        "set_feature",
+        json!({ "part": "cover", "id": "skin", "set": { "ruled": true } }),
+    );
+    for event in &log.events {
+        let line = to_line(event);
+        file.write(&line);
+        timeline.lock().unwrap().line(&line);
+    }
+
+    let input = json!({ "part": "cover", "feature": "skin_hollow", "field": "thickness_mm" });
+    let request = Request {
+        tool: "explain_value",
+        input: &input,
+        confirmation: None,
+        at: AT,
+    };
+    let why = path.read(request, &mut MemoryLog::default());
+    assert!(why.ok, "{:?}", why.error);
+    assert_eq!(why.measure["set_by"], json!({ "by": "user", "at": AT }));
+    assert_eq!(why.measure["reason"]["text"], "The outside of the car");
 }

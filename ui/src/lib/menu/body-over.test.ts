@@ -59,6 +59,12 @@ describe('the form of a body over an imported model (F-704)', () => {
     expect(overLines(result)).toEqual(['Runs along X from -120 to 120 mm, through 21 sections.', 'Mostly 0.2 mm from the model, at most 1.9 mm at X -84 mm.']);
     setLocale('de');
     expect(overLines(result)[1]).toBe('Meist 0,2 mm vom Modell entfernt, höchstens 1,9 mm bei X -84 mm.');
-    expect(overLines({ ok: false, measure: {} } as unknown as EditResult)).toEqual([]);
+    // A long way off, which reads like a mistake, comes with what helps.
+    const far = { ...result, measure: { ...result.measure, detail_mm: 8.7, most_off_mm: 58.9 } };
+    expect(overLines(far)[2]).toMatch(/^Dort hat das Modell eine dünne Platte/);
+    const refused = (code: string, feature?: string) => overLines({ ok: false, measure: {}, error: { code, feature } } as unknown as EditResult);
+    expect(refused('INVALID_INPUT')).toEqual([]);
+    expect(refused('KERNEL_FAILED', 'body')).toEqual([]);
+    expect(refused('KERNEL_FAILED', 'body_hollow')).toEqual(['Oft hilft eine dünnere Wand oder ein größeres kleinstes Detail, das den Körper stärker glättet.']);
   });
 });

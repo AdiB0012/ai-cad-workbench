@@ -135,7 +135,7 @@
             {#if known.parts.length > 0}<p class="note">{t('reference.in', { parts: known.parts.map(partName).join(', ') })}</p>{/if}
             {#each known.parts as part (part)}
               {#each importsOf(core, part).filter(({ inputs }) => inputs.file === known.file) as { id } (id)}
-                <ActionButton id={`reference.body.${part}.${id}`} variant="text" />
+                <ActionButton id={`reference.body.${part}.${id}`} variant="text" tone="secondary" />
               {/each}
             {/each}
             {#each sheets as { id, blueprint } (id)}

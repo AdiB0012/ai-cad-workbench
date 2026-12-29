@@ -16,6 +16,9 @@ export const ALONG = ['', 'X', 'Y', 'Z'] as const;
 /** The wall of a printed cover the form starts with, in mm: four lines of a 0.4 mm nozzle. */
 const WALL = '1.6';
 
+/** The form says what helps where the body lies farther from the model than this many of its smallest details. */
+const FAR = 2;
+
 export interface OverValues {
   /** A length or an expression. Empty for a solid body. */
   wall_mm: string;
@@ -118,9 +121,10 @@ export function overCall(values: OverValues, part: string, model: string, parame
   };
 }
 
-/** What the core measured of the body: how it runs, and how near it stays to the model. */
-export function overLines({ ok, measure }: EditResult): string[] {
-  const m = measure as Partial<Record<'section_count' | 'from_mm' | 'to_mm' | 'off_mm' | 'most_off_mm' | 'most_off_at_mm', number>>;
+/** What the core measured of the body: how it runs, how near it stays to the model, and what helps where that is far, or where the kernel could not make it hollow. */
+export function overLines({ ok, measure, error }: EditResult): string[] {
+  if (error?.code === 'KERNEL_FAILED' && error.feature?.endsWith('_hollow')) return [t('over.thinner')];
+  const m = measure as Partial<Record<'section_count' | 'from_mm' | 'to_mm' | 'detail_mm' | 'off_mm' | 'most_off_mm' | 'most_off_at_mm', number>>;
   if (!ok || typeof m.section_count !== 'number') return [];
   const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1, useGrouping: false });
   const said = (value: number | undefined) => number.format(value ?? 0);
@@ -128,5 +132,6 @@ export function overLines({ ok, measure }: EditResult): string[] {
   return [
     t('over.runs', { axis, from: said(m.from_mm), to: said(m.to_mm), count: String(m.section_count) }),
     t('over.off', { off: said(m.off_mm), most: said(m.most_off_mm), axis, at: said(m.most_off_at_mm) }),
+    ...((m.most_off_mm ?? 0) > FAR * (m.detail_mm ?? Infinity) ? [t('over.far')] : []),
   ];
 }

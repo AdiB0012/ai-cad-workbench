@@ -1495,6 +1495,8 @@
   "over.working": "Working on it. A large model can take a minute.",
   "over.runs": "Runs along {axis} from {from} to {to} mm, through {count} sections.",
   "over.off": "Mostly {off} mm from the model, at most {most} mm at {axis} {at} mm.",
+  "over.far": "There the model has a thin plate, or a shape that starts at once. A higher underside, closer sections or a finer detail can bring the body nearer.",
+  "over.thinner": "A thinner wall often helps, or a larger smallest detail, which smooths the body more.",
   "field.id": "Name",
   "field.intent": "Why",
   "field.radius_mm": "Radius",

@@ -1240,7 +1240,7 @@
     if (!change) return { meshes: [], stands: [] };
     if (view.mode === 'print') return plateGhost(change.meshes, core.meshes, onPlate, plateOf(change.plates, shownPart?.id));
     if (view.mode === 'analyze') return analyzeGhost(subject, change.meshes, core.meshes, beside);
-    return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places);
+    return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places, (part, body) => importsOf(core, part).some(({ id }) => id === body));
   });
   $effect(() => {
     const current = scene;
