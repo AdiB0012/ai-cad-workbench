@@ -10702,6 +10702,16 @@
                         },
                         "type": "array"
                       },
+                      "range_deg": {
+                        "description": "And of an angle.",
+                        "items": {
+                          "format": "double",
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
                       "range_mm": {
                         "description": "The least and the most of a length.",
                         "items": {
@@ -10712,6 +10722,10 @@
                         "minItems": 2,
                         "type": "array"
                       },
+                      "step_deg": {
+                        "format": "double",
+                        "type": "number"
+                      },
                       "step_mm": {
                         "description": "A sensible step within the range.",
                         "format": "double",
@@ -10720,6 +10734,11 @@
                       "value": {
                         "description": "What it holds now: its default, unless `values` answers it.",
                         "type": "string"
+                      },
+                      "value_deg": {
+                        "description": "And for an angle.",
+                        "format": "double",
+                        "type": "number"
                       },
                       "value_mm": {
                         "description": "The same as a number, for a length.",
