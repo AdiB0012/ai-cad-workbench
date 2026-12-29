@@ -4286,11 +4286,12 @@ export function createMockCore(
       projects[at] = { name, made_for, parts: [], parameters: [], history: { undo: [], redo: [] }, pins: pinned };
       await openFolder(at);
       if (!from) return { revision };
-      const started = mockStarted(ownLayouts.startsFrom(from.input.layout));
-      if (!started) return fail('layout', `there is no layout "${from.input.layout}"`);
+      const begun = mockStarted(ownLayouts.startsFrom(from.input.layout));
+      if (!begun) return fail('layout', `there is no layout "${from.input.layout}"`);
       // F-413: all of it is one step, which undo takes back to the empty project.
-      const parameters = evaluated(started.parameters.map((p) => ({ ...p, error: null, used_by: NO_USERS })));
-      commit({ ...modelNow(), ...started, parameters, plan: whole(started.plan) }, from.label);
+      const { one_to, ...started } = begun;
+      const parameters = evaluated(started.parameters.map((p) => ({ ...p, error: null, used_by: NO_USERS })), one_to);
+      commit({ ...modelNow(), ...started, parameters, brought: { ...NOTHING_BROUGHT, one_to }, plan: whole(started.plan) }, from.label);
       return { revision };
     },
     layouts_offered: ({ language }) => Promise.resolve(ownLayouts.offered(language)),

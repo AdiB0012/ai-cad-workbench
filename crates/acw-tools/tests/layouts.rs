@@ -995,6 +995,7 @@ fn recorded(layout: &str) -> Value {
         })
         .collect();
     json!({
+        "one_to": state.one_to(),
         "parameters": parameters, "skeleton": skeleton, "interfaces": interfaces,
         "plan": state.plan(),
         "layout": { "name": layout.name, "slots": slots, "rules": layout.rules,
