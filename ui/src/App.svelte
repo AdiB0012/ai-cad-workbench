@@ -447,7 +447,7 @@
     const now = waitsFor;
     untrack(() => {
       if (now === null || (chatBehind && isTextField(document.activeElement))) return;
-      if (now === 'review') view.showAssistant();
+      if (now === 'review' || now === 'run') view.showAssistant();
       else view.frontAssistant();
     });
   });

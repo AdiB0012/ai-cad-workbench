@@ -21,6 +21,9 @@
   // stay behind; without tools a note says the model only talks; a reply
   // under way says when its model thinks, and a reply that thinking cut off
   // with no text says so.
+  // F-215: the switch above the message box says how plans are built: in one
+  // go, alone in stages, or by the plan. The stages of a run stand under a
+  // heading each, and its card (`RunCard`) under the last message of it.
   // F-310: a program from outside, such as the user's own Claude Code, can
   // stand where the model does. A strip above the conversation says so, its
   // messages carry its name, and what the user answers goes to it.
@@ -36,18 +39,22 @@
   import { costWarnings, limitNote } from '../lib/costs';
   import { answers as somebodyAnswers } from '../lib/programs';
   import { modelLabel } from '../lib/project-actions';
+  import { cardAt, modelGap, openRun, stepLabel } from '../lib/runs';
   import { selectionLabel } from '../lib/selection-label';
   import { turnWait } from '../lib/turn-wait';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import ModeButtons from './ModeButtons.svelte';
   import ModelMenu from './ModelMenu.svelte';
   import OfferCard from './OfferCard.svelte';
   import PlanCard from './PlanCard.svelte';
   import ProgramStrip from './ProgramStrip.svelte';
   import ProposalCard from './ProposalCard.svelte';
+  import QuestionFields from './QuestionFields.svelte';
   import ReplyText from './ReplyText.svelte';
   import ReportLink from './ReportLink.svelte';
+  import RunCard from './RunCard.svelte';
   import Working from './Working.svelte';
 
   const core = getContext<CoreState>('core');
@@ -74,9 +81,15 @@
   const questions = $derived(chat.questions);
   /** The build's change waits for the user's decision: no message until then. */
   const locked = $derived(chat.waiting === 'review');
+  /** The run that waits for the user: no message until they decide on its stages. */
+  const run = $derived(chat.waiting === 'run' ? openRun(chat) : null);
+  /** Where the card of each run stands. */
+  const runs = $derived(cardAt(chat));
   /** What to do first while something else is in the preview. */
   const LOCKED = { fix: 'fix.locked', optimize: 'optimize.locked', version: 'versions.locked' } as const;
   let deciding = $state(false);
+  /** The ways a plan can be built, as the switch has them (F-215). */
+  const MODES = ['auto', 'assistant', 'agent'] as const;
   /** A tool call waits for the user's click: no message until then, but Stop ends the turn. */
   const confirming = $derived(chat.waiting === 'confirmation' ? chat.confirming : null);
   /** The turn runs, or waits for a click: Stop ends it (F-209). */
@@ -95,16 +108,10 @@
     }
   }
 
-  /** The longest history label made from a plan's summary. */
-  const LABEL_CHARS = 80;
-
   /** The history label of the build's change: the plan's summary, in short (F-205). */
   function buildLabel(): string {
     const plan = chat.plans.find((p) => p.state === 'review');
-    const summary = (plan?.approved ?? plan?.proposed)?.summary?.trim() ?? '';
-    if (summary === '') return t('plan.acceptLabelPlain');
-    const short = summary.length > LABEL_CHARS ? `${summary.slice(0, LABEL_CHARS - 1)}…` : summary;
-    return t('plan.acceptLabel', { summary: short });
+    return stepLabel((plan?.approved ?? plan?.proposed)?.summary ?? '', t);
   }
 
   /** Accepts or rejects the build's change (F-204, F-205). */
@@ -138,13 +145,6 @@
     }
   }
 
-  function onanswerkey(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.isComposing) {
-      event.preventDefault();
-      actions.run('chat.answer');
-    }
-  }
-
   async function send(): Promise<void> {
     const message = text;
     sending = true;
@@ -170,6 +170,7 @@
           answered &&
           !replying &&
           !locked &&
+          run === null &&
           core.previewed === null &&
           confirming === null &&
           !sending &&
@@ -229,6 +230,16 @@
         enabled: () => stoppable && !core.stopping,
         run: () => void core.stopReply(),
       }),
+      ...MODES.map((mode) =>
+        actions.register({
+          id: `chat.mode.${mode}`,
+          label: () => `work.pick.${mode}`,
+          pressed: () => chat.mode === mode,
+          enabled: () => mode !== 'agent' || chat.can_run,
+          why: () => (mode === 'agent' ? modelGap(chat) : null),
+          run: () => void core.setWorkMode(mode),
+        }),
+      ),
       actions.register({
         id: 'chat.attach',
         label: () => 'chat.attach',
@@ -373,7 +384,7 @@
       return chat.abilities.thinking ? t('chat.cutOffThinking') : `${t('chat.cutOffThinking')} ${t('chat.cutOffThinkingHint')}`;
     }
     if (message.state === 'cut_off') return t('chat.cutOff');
-    if (message.state === 'limit' && message.limit) return limitNote(message.limit);
+    if (message.state === 'limit' && message.limit) return limitNote(message.limit, message.stage !== null);
     if (message.state === 'retried' && message.retry) return retryNote(message, message.retry);
     return null;
   }
@@ -418,12 +429,22 @@
     return t('chat.callFailed');
   }
 
+  /** The heading above what the assistant did for a stage: the app's own message that starts it (F-215). */
+  function stageHead({ role, stage }: ChatMessage): string | null {
+    const stages = chat.runs.find((run) => run.plan === stage?.run)?.stages;
+    if (role !== 'user' || !stage || !stages) return null;
+    return t('run.stageHead', { n: String(stage.stage + 1), all: String(stages.length), builds: stages[stage.stage]?.builds ?? '' });
+  }
+
+  /** What the conversation shows: all but the app's own yes to the plan of a stage. */
+  const messages = $derived(chat.messages.filter((message) => message.stage === null || message.approval === null));
+
   /** The programs from outside that gave this conversation a task (F-310). */
   const programs = $derived(new Set(chat.messages.flatMap((message) => message.by ?? [])));
 
   /** Whether the reply above names the same program: each call of a program is a reply of its own, so its name would stand above every one. */
   function namedAbove(message: ChatMessage, i: number): boolean {
-    const above = chat.messages[i - 1];
+    const above = messages[i - 1];
     return message.model !== null && programs.has(message.model) && above?.role === 'assistant' && above.model === message.model;
   }
 </script>
@@ -431,8 +452,9 @@
 <div class="chat" bind:this={panel}>
   <ProgramStrip />
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
-    {#each chat.messages as message, i (message.id)}
-      <li class="message {message.role}" data-state={message.state}>
+    {#each messages as message, i (message.id)}
+      {@const head = stageHead(message)}
+      <li class="message {message.role}" class:stage={head !== null} data-state={message.state}>
         {#if message.role === 'assistant' && message.model !== null}
           <!-- UC-08: the model can change in mid-conversation, so each reply names its own. -->
           <p class="from" class:who={namedAbove(message, i)} title={message.model}>
@@ -444,6 +466,8 @@
         {:else if message.by !== null}
           <!-- F-310: a program from outside wrote it, not the user. -->
           <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.fromProgram', { program: message.by })}</p>
+        {:else if head !== null}
+          <h3 class="head">{head}</h3>
         {:else}
           <span class="who">{t('chat.fromUser')}</span>
         {/if}
@@ -474,7 +498,10 @@
         {#if message.approval}
           <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
         {/if}
-        {#if message.role === 'user' && message.text !== ''}
+        {#if message.asks_stages}<p class="text">{t('chat.asksStages')}</p>{/if}
+        {#if head !== null || message.asks_stages}
+          <!-- The app wrote the rest for the model. -->
+        {:else if message.role === 'user' && message.text !== ''}
           <!-- What the user typed shows as they typed it. -->
           <p class="text">{message.text}</p>
         {:else if message.state === 'streaming' || message.text !== ''}
@@ -554,36 +581,7 @@
         {#if questions && questions.reply === message.id}
           <div class="questions card" role="group" aria-label={t('chat.questions')}>
             <p class="note">{t('chat.questionsHint')}</p>
-            <!-- The model wrote the questions and options: they show as text. -->
-            {#each questions.items as item, i (i)}
-              <div class="question">
-                <label for={`answer-${message.id}-${i}`}>{item.question}</label>
-                {#if item.options.length > 0}
-                  <div class="options" role="radiogroup" aria-label={t('chat.options')}>
-                    {#each item.options as option, j (j)}
-                      <label class="option">
-                        <input
-                          type="radio"
-                          name={`options-${message.id}-${i}`}
-                          value={option}
-                          checked={answers[i] === option}
-                          onchange={() => (answers[i] = option)}
-                        />
-                        {option}
-                      </label>
-                    {/each}
-                  </div>
-                {/if}
-                <input
-                  id={`answer-${message.id}-${i}`}
-                  type="text"
-                  bind:value={answers[i]}
-                  placeholder={item.default}
-                  onkeydown={onanswerkey}
-                />
-                <span class="proposed">{t('chat.proposed', { answer: item.default })}</span>
-              </div>
-            {/each}
+            <QuestionFields items={questions.items} of={String(message.id)} bind:answers onenter={() => actions.run('chat.answer')} />
             <div class="row">
               <span class="spacer"></span>
               <ActionButton id="chat.answerDefaults" variant="text" tone="secondary" />
@@ -602,6 +600,10 @@
           {#if broke(message.error.code)}<ReportLink />{/if}
         {/if}
       </li>
+      {@const under = runs.get(message.id)}
+      {#if under}
+        <li><RunCard run={under} plan={chat.plans.find((p) => p.reply === under.plan) ?? null} onstart={toReply} /></li>
+      {/if}
     {:else}
       <li class="start">
         {#if open && !chat.model && core.clients.connected[0]}
@@ -650,6 +652,13 @@
         <ActionButton id="chat.accept" variant="text" tone="primary" />
       </div>
     {/if}
+    {#if run}
+      <!-- F-215: the stages wait for the user, who ticks the ones to keep in the card above. -->
+      <div class="locked" role="group" aria-label={t('run.decision')}>
+        <p class="note">{t('run.locked')}</p>
+        {#if run.can_go_on}<ActionButton id="chat.run.goOn" variant="text" tone="secondary" />{/if}
+      </div>
+    {/if}
     {#if core.previewed}
       <!-- F-214, F-505, F-114: the card of the fix or the version over the model has the buttons, and the Optimize tab its own. -->
       <p class="note" role="status">{t(LOCKED[core.previewed])}</p>
@@ -658,6 +667,8 @@
       <!-- NF-05: a message starts at once unless the core is at work on the model; then this says on what. -->
       <p class="wait" data-testid="turn-wait"><Working busy text={waiting} /></p>
     {/if}
+    <!-- F-215: how the next plan is built. -->
+    <ModeButtons label={t('work.switch')} buttons={MODES.map((mode) => ({ mode, action: `chat.mode.${mode}` }))} />
     <!-- The message box is a raised card: what goes with the message, the text, and its buttons. -->
     <div class="box">
       {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
@@ -683,7 +694,7 @@
         rows="3"
         placeholder={chat.program === null ? t('chat.placeholder') : t('chat.placeholderProgram', { program: chat.program })}
         aria-label={t('chat.message')}
-        disabled={!open || !answered || locked || core.previewed !== null || confirming !== null}
+        disabled={!open || !answered || locked || run !== null || core.previewed !== null || confirming !== null}
         {onkeydown}
       ></textarea>
       <div class="row">
@@ -738,6 +749,23 @@
     background: var(--bubble);
     border: 1px solid var(--bubble-line);
     border-radius: 12px 12px 4px 12px;
+  }
+  /* What the app wrote to start a stage: a heading over what follows, no bubble. */
+  .message.user.stage {
+    align-self: stretch;
+    align-items: stretch;
+    max-width: none;
+    padding: 6px 0 0;
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--divider);
+    border-radius: 0;
+  }
+  .head {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
   }
   .message.assistant > .text {
     align-self: flex-start;
@@ -918,40 +946,6 @@
     flex-direction: column;
     gap: 8px;
     padding: 10px 12px;
-  }
-  .question {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .question > label {
-    overflow-wrap: anywhere;
-  }
-  .question input[type='text'] {
-    font: inherit;
-    color: inherit;
-    background: var(--card);
-    border: 1px solid var(--input-border);
-    border-radius: 6px;
-    padding: 4px 8px;
-  }
-  .options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .option {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px 2px 4px;
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-    font-size: 12px;
-  }
-  .proposed {
-    font-size: 12px;
-    color: var(--muted);
   }
   .questions .row {
     gap: 6px;

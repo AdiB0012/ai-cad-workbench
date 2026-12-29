@@ -76,17 +76,22 @@ export function costWarnings(core: CoreState): string[] {
 }
 
 function nearingText(near: ChatReached): string | null {
+  if (near.limit === 'run_cost') return t('cost.nearing.run', { used: usedOf(near.used, near.allowed), allowed: usd(near.allowed) });
   if (near.limit === 'cost') return t('cost.nearing.cost', { used: usedOf(near.used, near.allowed), allowed: usd(near.allowed) });
   if (near.limit === 'tokens') return t('cost.nearing.tokens', { used: count(near.used), allowed: count(near.allowed) });
   return null;
 }
 
-/** Which limit ended a turn and what it allowed, in the UI's language: a count, minutes, or US dollars (F-209). */
-export function limitNote(reached: ChatReached): string {
-  const money = reached.limit === 'cost' || reached.limit === 'budget';
+/**
+ * Which limit ended a turn and what it allowed, in the UI's language: a
+ * count, minutes, or US dollars (F-209). The time of a turn in a run is that
+ * of the run (F-215).
+ */
+export function limitNote(reached: ChatReached, inRun = false): string {
+  const money = reached.limit === 'cost' || reached.limit === 'budget' || reached.limit === 'run_cost';
   const number = new Intl.NumberFormat(locale(), {
     minimumFractionDigits: money ? 2 : 0,
     maximumFractionDigits: money ? 2 : 0,
   });
-  return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed), used: number.format(reached.used) });
+  return t(inRun && reached.limit === 'time' ? 'chat.limit.run_time' : `chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed), used: number.format(reached.used) });
 }

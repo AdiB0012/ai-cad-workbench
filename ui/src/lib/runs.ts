@@ -1,0 +1,73 @@
+// A run of several stages in words and ticks (F-215): which of its stages the
+// user keeps, and what goes with a stage that stays or goes. The core refuses
+// a choice that does not go together; the window never offers one.
+import type { ChatPlan, ChatRun, ChatView, ChosenStage, RunLimits } from './core';
+import type { MessageKey } from './i18n/index.svelte';
+
+type Translate = (key: MessageKey, params?: Record<string, string>) => string;
+
+/** The longest name of an undo step made from the assistant's words. */
+const LABEL_CHARS = 80;
+
+/** What the history calls what the assistant did: its own words, in short (F-205). */
+export function stepLabel(words: string, t: Translate): string {
+  const said = words.trim();
+  if (said === '') return t('plan.acceptLabelPlain');
+  return t('plan.acceptLabel', { summary: said.length > LABEL_CHARS ? `${said.slice(0, LABEL_CHARS - 1)}…` : said });
+}
+
+/** Why no plan can be built alone in stages now, or `null` when one can. */
+export const modelGap = (chat: ChatView): MessageKey | null => {
+  if (chat.can_run) return null;
+  return chat.program === null ? 'work.needsModel' : 'work.needsOwn';
+};
+
+/** The run of the plan card `plan`. */
+export const runOf = (chat: ChatView, { reply }: ChatPlan): ChatRun | null => chat.runs.find((run) => run.plan === reply) ?? null;
+
+/** The run that works, or waits for the user. */
+export const openRun = (chat: ChatView): ChatRun | null => chat.runs.find((run) => run.state === 'working' || run.state === 'waiting') ?? null;
+
+/** The message each run's card stands under: the last one of its stages, and before those the plan's own. */
+export function cardAt(chat: ChatView): Map<number, ChatRun> {
+  const at = new Map<number, ChatRun>();
+  for (const run of chat.runs) {
+    const last = chat.messages.reduce((id, message) => (message.stage?.run === run.plan ? message.id : id), run.plan);
+    at.set(last, run);
+  }
+  return at;
+}
+
+/** The stages of `run`, by their places, that go when the one at `n` goes. */
+export const carried = (run: ChatRun, n: number): number[] =>
+  run.stages.flatMap((stage, at) => (stage.state === 'built' && stage.rests_on.includes(n) ? [at] : []));
+
+/** What is ticked before the user changes it: every stage that is built and whose checks hold, on ones that are ticked too. */
+export function ticked(run: ChatRun): Set<number> {
+  const ticks = new Set<number>();
+  run.stages.forEach((stage, at) => {
+    if (stage.state === 'built' && stage.sound && stage.rests_on.every((on) => ticks.has(on))) ticks.add(at);
+  });
+  return ticks;
+}
+
+/** `ticks` with the stage at `n` turned over, and with it the ones it rests on, or the ones that rest on it. */
+export function toggled(run: ChatRun, ticks: ReadonlySet<number>, n: number): Set<number> {
+  const next = new Set(ticks);
+  if (ticks.has(n)) for (const at of [n, ...carried(run, n)]) next.delete(at);
+  else for (const at of [n, ...(run.stages[n]?.rests_on ?? [])]) next.add(at);
+  return next;
+}
+
+/** The stages that stay, as the core takes them. */
+export const chosen = (run: ChatRun, ticks: ReadonlySet<number>, t: Translate): ChosenStage[] =>
+  run.stages.flatMap(({ builds }, stage) => (ticks.has(stage) ? [{ stage, label: stepLabel(builds, t) }] : []));
+
+/** The most a run may take, as the core checks it. */
+const MOST: RunLimits = { minutes: 24 * 60, cost_usd: 1000 };
+
+/** Whether a run can go by `limits`, as they were typed. */
+export function limitsHold({ minutes, cost_usd }: { minutes: unknown; cost_usd: unknown }): boolean {
+  const within = (value: unknown, most: number) => typeof value === 'number' && value > 0 && value <= most;
+  return within(minutes, MOST.minutes) && Number.isInteger(minutes) && within(cost_usd, MOST.cost_usd);
+}

@@ -21,6 +21,7 @@ import type {
   NotSliced,
   ChatReached,
   ChatRetry,
+  ChatRun,
   ChatQuestion,
   ChatImage,
   ChatMessage,
@@ -71,6 +72,7 @@ import type {
   RecentItem,
   RecoveryView,
   Resolution,
+  RunStage,
   SavedCoupon,
   SavedReport,
   SliceName,
@@ -88,6 +90,7 @@ import type {
   ToolError,
   Unreachable,
   Verdict,
+  WorkMode,
   Why,
   WhyQuestion,
 } from './types';
@@ -143,6 +146,7 @@ import { MockProblems } from './mock-problems';
 import { mockReadyCalls, mockReadyParts, type ReadyRefusal } from './mock-ready';
 import { MockRecent } from './mock-recent';
 import { mockResolution, mockResolutionTag, mockSetResolution, MOCK_EXPORT_SIZES } from './mock-resolution';
+import { endStage, newRun, nextStage, pickWay, waits, type MockStageEnd } from './mock-runs';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockArrange, mockBuildPlates, mockChangePlates, mockPlateKey, standing, type ChangePlates, type Laying, type MockBuildPlate } from './mock-build-plates';
 import { MockSlicing } from './mock-slicing';
@@ -1739,6 +1743,8 @@ export interface MockReply {
    * script needs no reply for them.
    */
   looks?: string[];
+  /** In a run, how the stage this reply works on ends (F-215). One scripted reply is one stage; its calls change the staged model. */
+  stage?: MockStageEnd;
 }
 
 /** A file the mocked image picker returns. */
@@ -2788,6 +2794,9 @@ export function emptyChat(model: string | null, abilities: ChatAbilities = mockA
     plans: [],
     proposals: [],
     offers: [],
+    runs: [],
+    mode: 'auto',
+    can_run: true,
     waiting: null,
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
@@ -3228,7 +3237,7 @@ export function createMockCore(
     if (state.recovery) return { code: 'recovery_waiting', detail: 'decide about the recovered edits first' };
     if (!state.project) return { code: 'no_project', detail: 'no project is open' };
     if (state.chat.turn !== null) return { code: 'turn_running', detail: 'the assistant is still answering' };
-    if (state.chat.waiting === 'review') return { code: 'review_waiting', detail: "accept or reject the assistant's change first" };
+    if (state.chat.waiting === 'review' || state.chat.waiting === 'run') return { code: 'review_waiting', detail: "accept or reject the assistant's change first" };
     if (state.chat.waiting === 'confirmation') return { code: 'confirmation_waiting', detail: 'allow or decline the call that waits first' };
     return null;
   }
@@ -3278,6 +3287,11 @@ export function createMockCore(
   let limits: Limits = { ...DEFAULT_LIMITS };
   /** Whether the assistant looks at pictures of what it built (F-206). */
   let looks = true;
+  /** How the user wants plans built (F-215). */
+  let workMode: WorkMode = 'auto';
+  /** The run that works or waits: its plan, the stage at work, what each stage did, and the staged model before that. */
+  let running: { input: PlanInput; at: number | null; ends: Map<number, MockStageEnd>; edits: Map<number, ChatCall[]>; before: Model } | null = null;
+  const canRun = () => abilitiesNow().tools && guest === null;
   /** The pictures of a build that a test set, or why there are none. */
   let drawn: BuildPictures | Failure | null = null;
   /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
@@ -3389,6 +3403,8 @@ export function createMockCore(
       retry: null,
       model: guest ?? model,
       by: null,
+      stage: null,
+      asks_stages: false,
     };
   }
 
@@ -3493,6 +3509,7 @@ export function createMockCore(
     const said = replying.said;
     const script = replying.script;
     dropReply();
+    if (running?.at != null) return endOfStage(running, running.at, turn, { said, ended, calls, script, error });
     // F-305: a reply that is stopped or fails reports no tokens.
     if (script.usage && state.project && (ended === 'done' || ended === 'cut_off')) {
       costs.record(script.usage, state.project.folder);
@@ -3566,6 +3583,7 @@ export function createMockCore(
           proposed: structuredClone(submitted.input) as PlanInput,
           approved: null,
           raises: raisesOf(structuredClone(submitted.input) as PlanInput),
+          picks: null,
           verdict: null,
           corrections: [],
           rounds: 0,
@@ -3634,6 +3652,93 @@ export function createMockCore(
     }));
     publish();
     if (next !== null) streamReply(next, scripts.shift() ?? { pieces: ['Done.'] });
+  }
+
+  /** The run that works or waits. */
+  const theRun = (): ChatRun => state.chat.runs.at(-1)!;
+  function changeRun(run: ChatRun): void {
+    changeChat((chat) => ({ ...chat, runs: [...chat.runs.slice(0, -1), run] }));
+  }
+
+  /** The user kept the stages at `places` and rejected the others: the run is over. */
+  function decideRun(places: ReadonlySet<number>): void {
+    staged = null;
+    running = null;
+    const run = theRun();
+    const stages = run.stages.map((s, n): RunStage => ({
+      ...s,
+      rests_on: [],
+      state: places.has(n) ? 'accepted' : s.state === 'built' ? 'rejected' : ['waiting', 'asked'].includes(s.state) ? 'left_out' : s.state,
+    }));
+    changeRun({ ...run, state: 'decided', can_go_on: false, stages });
+    changeChat((chat) => ({
+      ...chat,
+      waiting: null,
+      plans: chat.plans.map((p) => (p.reply === run.plan ? { ...p, state: places.size > 0 ? 'accepted' : 'rejected' } : p)),
+    }));
+  }
+
+  /** The staged model with what `calls` change. */
+  function madeBy(calls: ChatCall[], from: Model): Model {
+    const edits = calls.filter((call) => call.state === 'ok' && EDITS.includes(call.tool));
+    return edits.reduce((model, call) => proposeEdit(call.tool, call.input, model, editContext()).model ?? model, from);
+  }
+
+  /** Starts the next stage of the run, or leaves the run to the user (F-215). */
+  function goOn(run: NonNullable<typeof running>): void {
+    const n = nextStage(theRun(), run.input);
+    run.at = n;
+    if (n === null) {
+      const done = theRun().stages.every(({ state }) => !['waiting', 'asked'].includes(state));
+      changeRun({ ...waits(theRun(), run.input, null, run.ends), verdict: done ? defaultVerdict(run.input) : null });
+      changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
+      return;
+    }
+    run.before = staged ?? modelNow();
+    const stage = { run: theRun().plan, stage: n };
+    const next = chatIds + 1;
+    const note: ChatMessage = { ...streaming(chatIds), role: 'user', text: '[A note of the app]', state: 'done', model: null, stage };
+    note.answers = theRun().stages[n]!.answers;
+    chatIds += 2;
+    const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'working', rests_on: [] } : { ...s, rests_on: [] }));
+    changeRun({ ...theRun(), state: 'working', pause: null, limit: null, can_go_on: false, stages });
+    changeChat((chat) => ({ ...chat, turn: next, waiting: null, messages: [...chat.messages, note, { ...streaming(next), stage }] }));
+    streamReply(next, scripts.shift() ?? { pieces: ['Built.'] });
+  }
+
+  /** Ends the reply of the stage at `n`, and goes on with the next one. */
+  function endOfStage(
+    run: NonNullable<typeof running>,
+    n: number,
+    turn: number,
+    { said, ended, calls, script, error }: { said: string; ended: ChatMessage['state']; calls: ChatCall[]; script: MockReply; error: Failure | null },
+  ): void {
+    if (script.usage && state.project && ended === 'done') costs.record(script.usage, state.project.folder);
+    const limit = ended === 'done' ? (script.limit ?? null) : null;
+    changeChat((chat) => ({
+      ...chat,
+      messages: chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state: limit ? 'limit' : ended, limit, error, calls } : m)),
+    }));
+    const pauses = limit !== null && ['time', 'run_cost', 'budget'].includes(limit.limit);
+    if (ended !== 'done' || pauses) {
+      // Its stage starts anew with Go on; the finished ones stay.
+      staged = run.before;
+      run.at = null;
+      const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'waiting' } : s));
+      const pause = pauses ? 'limit' : ended === 'stopped' ? 'stopped' : 'failed';
+      changeRun({ ...waits({ ...theRun(), stages }, run.input, pause, run.ends), limit });
+      changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
+    } else {
+      const end: MockStageEnd = limit ? { state: 'failed', failure: 'limit' } : (script.stage ?? {});
+      if ((end.state ?? 'built') === 'built') {
+        staged = madeBy(calls, run.before);
+        run.edits.set(n, calls);
+      }
+      run.ends.set(n, end);
+      changeRun({ ...endStage(theRun(), run.input, n, end), cost_usd: costs.spent().cost_usd ?? theRun().cost_usd, tokens: costs.spent().tokens });
+      goOn(run);
+    }
+    publish();
   }
 
   function changeChat(change: (chat: Slices['chat']) => Slices['chat']): void {
@@ -3901,7 +4006,7 @@ export function createMockCore(
     };
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     // F-114: and so does a kept version that is compared.
-    const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) || optimizing?.previewing || versions.comparing ? staged : null;
+    const change = state.chat.waiting === 'review' || state.chat.waiting === 'run' || (failed && failed.previewing !== null) || optimizing?.previewing || versions.comparing ? staged : null;
     state.preview = change ? previewOf(change) : null;
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
@@ -3915,6 +4020,12 @@ export function createMockCore(
       model,
       program: atWork(),
       limits: { ...limits },
+      mode: workMode,
+      can_run: canRun(),
+      plans: state.chat.plans.map((p) => ({
+        ...p,
+        picks: p.state === 'proposed' ? pickWay(p.proposed, workMode, limits, canRun()) : null,
+      })),
       looks,
       priced,
       spent: costs.spent(),
@@ -4390,7 +4501,7 @@ export function createMockCore(
       if (atWork() === null) guest = null;
       if (!model && !guest) return fail('no_model', 'no model is connected');
       if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
-      if (state.chat.waiting === 'review') return fail('review_waiting', "accept or reject the assistant's change first");
+      if (state.chat.waiting === 'review' || state.chat.waiting === 'run') return fail('review_waiting', "accept or reject the assistant's change first");
       if (state.chat.waiting === 'confirmation') {
         return fail('confirmation_waiting', 'allow or decline the call that waits first');
       }
@@ -4430,6 +4541,8 @@ export function createMockCore(
         retry: null,
         model: null,
         by: null,
+        stage: null,
+        asks_stages: false,
       };
       state.chat = {
         ...state.chat,
@@ -4492,6 +4605,8 @@ export function createMockCore(
         retry: null,
         model: null,
         by: null,
+        stage: null,
+        asks_stages: false,
       };
       state.chat = {
         ...state.chat,
@@ -4555,6 +4670,8 @@ export function createMockCore(
         retry: null,
         model: null,
         by: null,
+        stage: null,
+        asks_stages: false,
       };
       staged = modelNow();
       state.chat = {
@@ -4567,6 +4684,87 @@ export function createMockCore(
       const result = applied();
       streamReply(turn, scripts.shift() ?? { pieces: ['Built.'] });
       return result;
+    },
+    chat_ask_stages: ({ plan }) => {
+      const card = state.chat.plans.at(-1);
+      if (state.chat.waiting !== 'approval' || card?.reply !== plan) return fail('no_plan', 'no plan of the assistant waits for approval');
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
+      const turn = chatIds + 1;
+      const asked: ChatMessage = { ...streaming(chatIds), role: 'user', state: 'done', model: null, asks_stages: true };
+      chatIds += 2;
+      state.chat = {
+        ...state.chat,
+        messages: [...state.chat.messages, asked, streaming(turn)],
+        turn,
+        plans: setAside(state.chat.plans),
+        waiting: null,
+      };
+      const result = applied();
+      streamReply(turn, scripts.shift() ?? { pieces: ['In stages.'] });
+      return result;
+    },
+    chat_run: ({ plan, edited, limits: most }) => {
+      const card = state.chat.plans.at(-1);
+      if (state.chat.waiting !== 'approval' || card?.reply !== plan || card.state !== 'proposed') {
+        return fail('no_plan', 'no plan of the assistant waits for approval');
+      }
+      const input = structuredClone(edited ?? card.proposed);
+      const invalid = planInvalid(input);
+      if (invalid) return fail('plan_invalid', invalid);
+      if ((input.stages ?? []).length < 2) return fail('no_stages', 'the plan has no stages to work through');
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
+      dropFixes();
+      const yes: ChatMessage = { ...streaming(chatIds++), role: 'user', state: 'done', model: null, approval: { plan, edited: edited !== null } };
+      staged = modelNow();
+      running = { input, at: null, ends: new Map(), edits: new Map(), before: staged };
+      state.chat = {
+        ...state.chat,
+        messages: [...state.chat.messages, yes],
+        plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'running', approved: input, raises: null } : p)),
+        runs: [...state.chat.runs, newRun(plan, input, { ...most })],
+        waiting: null,
+      };
+      // F-901: what the project plan still asks about a part waits for the user.
+      theRun().stages.forEach((stage, n) => {
+        const open = state.plan.questions.filter((q) => q.answer === null && q.blocks.some((id) => id === stage.id || stage.parts.includes(id)));
+        if (open.length === 0) return;
+        const questions = open.map((q) => ({ question: q.question, default: q.proposal, options: [] }));
+        changeRun(endStage(theRun(), input, n, { state: 'asked', questions }));
+      });
+      goOn(running);
+      return applied();
+    },
+    chat_run_answer: ({ stage, answers }) => {
+      const asked = state.chat.runs.at(-1)?.stages[stage];
+      if (!running || asked?.state !== 'asked') return fail('no_questions', 'the assistant has asked no questions to answer');
+      if (answers.length !== asked.questions.length) return fail('answers_mismatch', 'one answer for each question');
+      const given = asked.questions.map((q, i) => ({ question: q.question, answer: answers[i] ?? q.default, default: answers[i] == null }));
+      const stages = theRun().stages.map((s, n): RunStage => (n === stage ? { ...s, state: 'waiting', questions: [], answers: [...s.answers, ...given] } : s));
+      changeRun({ ...theRun(), stages });
+      if (running.at === null) goOn(running);
+      return applied();
+    },
+    chat_run_go_on: () => {
+      if (!running || state.chat.waiting !== 'run') return fail('no_run', 'no run waits');
+      goOn(running);
+      return applied();
+    },
+    chat_run_accept: ({ stages }) => {
+      if (!running || state.chat.waiting !== 'run') return fail('no_run', 'no run waits');
+      const places = new Set(stages.map(({ stage }) => stage));
+      const loose = stages.find(({ stage }) => theRun().stages[stage]!.rests_on.some((on) => !places.has(on)));
+      if (loose) return fail('refused', `"${loose.label}" rests on a stage that is left out`);
+      for (const { stage, label } of stages) {
+        commit(madeBy(running.edits.get(stage) ?? [], modelNow()), label);
+      }
+      decideRun(places);
+      return applied();
+    },
+    chat_mode: ({ mode }) => {
+      workMode = mode;
+      return savedSettings();
     },
     chat_new: ({ drop_unsaved }) => {
       const busy = chatBusy();
@@ -4740,6 +4938,10 @@ export function createMockCore(
     },
     chat_reject: () => {
       if (!state.project) return fail('no_project', 'no project is open');
+      if (state.chat.waiting === 'run') {
+        decideRun(new Set());
+        return applied();
+      }
       if (state.chat.waiting !== 'review') {
         return fail('no_review', 'no change of the assistant waits for a decision');
       }

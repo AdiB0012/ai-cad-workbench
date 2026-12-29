@@ -3191,8 +3191,8 @@ export interface ChatRetry {
   wait_s: number;
 }
 
-/** A limit of an AI turn (F-209). `stalled`: tool calls that changed nothing new. `repeated`: replies with a call refused for the same reason. `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). `window`: that window again, for a turn whose first request it cannot hold. */
-export type LimitName = 'tool_calls' | 'stalled' | 'repeated' | 'time' | 'tokens' | 'cost' | 'budget' | 'context' | 'window';
+/** A limit of an AI turn (F-209). `run_cost`: what the user allows all stages of a run together (F-215). `stalled`: tool calls that changed nothing new. `repeated`: replies with a call refused for the same reason. `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). `window`: that window again, for a turn whose first request it cannot hold. */
+export type LimitName = 'tool_calls' | 'stalled' | 'repeated' | 'time' | 'tokens' | 'cost' | 'run_cost' | 'budget' | 'context' | 'window';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {
@@ -3277,6 +3277,10 @@ export interface ChatMessage {
   model: string | null;
   /** The program from outside that wrote the message where the user's would stand (F-310). */
   by: string | null;
+  /** The stage of a run it belongs to (F-215); the app wrote the user's messages of a stage. */
+  stage: { run: number; stage: number } | null;
+  /** The user wanted the plan before it in stages (F-215). */
+  asks_stages: boolean;
 }
 
 /** The user's approval of a plan card. */
@@ -3300,7 +3304,84 @@ export interface PlanInput {
   tools?: string[];
   /** About how many tool calls the build takes (F-209). */
   call_count?: number;
+  /** The parts of a longer piece of work, in their order (F-215). */
+  stages?: PlanStage[];
   assertions: PlanAssertion[];
+}
+
+/** A stage of a plan: a part, or a few that belong together (F-215). */
+export interface PlanStage {
+  id: string;
+  /** What it builds, in the assistant's words. */
+  builds: string;
+  parts?: string[];
+  /** The earlier stages it builds on, by id. */
+  needs?: string[];
+  call_count: number;
+}
+
+/** How the user wants plans built (F-215): in one piece, alone in stages, or by the plan. */
+export type WorkMode = 'auto' | 'assistant' | 'agent';
+
+/** What a run may take until it needs the user again (F-209, F-215). */
+export interface RunLimits {
+  minutes: number;
+  cost_usd: number;
+}
+
+/** How a plan card proposes to build the plan (F-215). */
+export interface PlanPick {
+  mode: Exclude<WorkMode, 'auto'>;
+  /** `chosen`: the user picked it on the switch. Auto picks for `long`, `short` or `one_piece`, a plan without stages. `model`: the model in use can do no run. */
+  why: 'chosen' | 'long' | 'short' | 'one_piece' | 'model';
+  /** How many stages the plan has; with less than two, the assistant is asked for them first. */
+  stages: number;
+  limits: RunLimits;
+}
+
+/** Where a stage of a run stands. `asked`: it waits for the user's answer. `left_out`: it needs a stage that is not there. */
+export type StageState = 'waiting' | 'working' | 'asked' | 'built' | 'failed' | 'left_out' | 'accepted' | 'rejected';
+
+/** A stage of a run, as the assistant works through it (F-215). */
+export interface RunStage {
+  id: string;
+  builds: string;
+  parts: string[];
+  state: StageState;
+  /** The reply that proposed its own plan. */
+  plan: number | null;
+  /** Its checks hold. */
+  sound: boolean;
+  questions: ChatQuestion[];
+  answers: ChatAnswer[];
+  failure: 'limit' | 'cut_off' | 'no_plan' | null;
+  /** The earlier stages it cannot stay without, by their places, while the run waits. */
+  rests_on: number[];
+}
+
+/** A plan the assistant works through alone, stage by stage (F-215). */
+export interface ChatRun {
+  /** The reply that proposed the plan. */
+  plan: number;
+  /** `lost`: the project closed before the user decided. */
+  state: 'working' | 'waiting' | 'decided' | 'lost';
+  /** Why it waits though stages are left. `failed`: the provider did. */
+  pause: 'stopped' | 'failed' | 'limit' | null;
+  limit: ChatReached | null;
+  limits: RunLimits;
+  tokens: number;
+  /** `null` when the model's price is unknown. */
+  cost_usd: number | null;
+  can_go_on: boolean;
+  stages: RunStage[];
+  /** How the checks of the whole plan stood once nothing was left to do. */
+  verdict: Verdict | null;
+}
+
+/** A stage the user accepts, and the name of its undo step. */
+export interface ChosenStage {
+  stage: number;
+  label: string;
 }
 
 /** A key size of a plan. Verify checks it as `parameters.<name>`. */
@@ -3389,11 +3470,13 @@ export interface Verdict {
  * `unchanged`: the build left the model as it was, such as one that only
  * exports a part, so nothing waited for the user (F-205).
  * `lost`: the project closed before the user accepted the change (D-11).
+ * `running`: its stages are built one after the other (F-215).
  */
 export type PlanState =
   | 'proposed'
   | 'set_aside'
   | 'building'
+  | 'running'
   | 'review'
   | 'accepted'
   | 'rejected'
@@ -3433,6 +3516,8 @@ export interface ChatPlan {
   approved: PlanInput | null;
   /** What its build may use beyond the user's limits per request, while the plan waits for approval; `null` when it fits them (F-209). */
   raises: PlanRaises | null;
+  /** How the card proposes to build it, while it waits for approval (F-215). */
+  picks: PlanPick | null;
   /** The last Verify of the build, with the corrections the user said yes to. */
   verdict: Verdict | null;
   /** The checks of the plan the assistant says were wrong, once the build waits for the user, who decides on each (F-204). */
@@ -3537,8 +3622,14 @@ export interface ChatView {
   proposals: ChatProposal[];
   /** What the assistant offered to remember, oldest first (F-212). Nothing waits for the answer. */
   offers: ChatOffer[];
-  /** What the conversation waits for from the user. */
-  waiting: 'answers' | 'approval' | 'review' | 'confirmation' | 'project_plan' | null;
+  /** The runs of several stages, oldest first (F-215). */
+  runs: ChatRun[];
+  /** How the user wants plans built (F-215). */
+  mode: WorkMode;
+  /** The model in use can build in stages alone. */
+  can_run: boolean;
+  /** What the conversation waits for from the user. `run`: the stages of a run. */
+  waiting: 'answers' | 'approval' | 'review' | 'confirmation' | 'project_plan' | 'run' | null;
   /** The tool call that waits for the user's click, while it waits (F-209, NF-12). */
   confirming: ChatConfirming | null;
   /** The limits the next turn takes (F-209). */
@@ -4026,6 +4117,18 @@ export interface Commands {
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
+  /** Asks the assistant for the plan once more, with stages (F-215). */
+  chat_ask_stages: { args: { plan: number }; result: Applied };
+  /** Approves the plan as a run: the assistant builds its stages alone within `limits` (F-215). */
+  chat_run: { args: { plan: number; edited: PlanInput | null; limits: RunLimits }; result: Applied };
+  /** Answers what a stage of the run asked, one answer each; `null` takes the default (F-203, F-215). */
+  chat_run_answer: { args: { stage: number; answers: (string | null)[] }; result: Applied };
+  /** Lets the run that waits go on (F-215). */
+  chat_run_go_on: { args: NoArgs; result: Applied };
+  /** Keeps the stages of the run that waits, each as an undo step, and rejects the others (F-205, F-215). `chat_reject` rejects them all. */
+  chat_run_accept: { args: { stages: ChosenStage[] }; result: Applied };
+  /** Says how the assistant builds plans from now on, and keeps it in the settings (F-215). */
+  chat_mode: { args: { mode: WorkMode }; result: Applied };
   /** Tries the components of an edited plan where it puts them, before its approval (F-407). Answers `plan_invalid` for one that breaks `submit_plan`'s rules. */
   plan_try: { args: { edited: PlanInput }; result: PlanTried };
   /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user; as `chat_unsaved` while the conversation cannot be written, unless the user lets it go with `drop_unsaved`. */
@@ -4225,6 +4328,12 @@ export type ChangeCommand =
   | 'chat_send'
   | 'chat_answer'
   | 'chat_approve'
+  | 'chat_ask_stages'
+  | 'chat_run'
+  | 'chat_run_answer'
+  | 'chat_run_go_on'
+  | 'chat_run_accept'
+  | 'chat_mode'
   | 'chat_new'
   | 'chat_open'
   | 'chat_accept'
