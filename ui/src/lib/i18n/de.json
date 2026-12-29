@@ -1262,7 +1262,7 @@
   "ready.measureTitle": "Die App kennt dieses Maß nicht. Das Formular beginnt mit einem wahrscheinlichen.",
   "ready.range": "{least} bis {most} mm",
   "ready.range.angle": "{least}° bis {most}°",
-  "ready.left": "Es ist der linke. Der rechte ist sein Spiegelbild. Hat das Rad Sturz oder Spur, drehen Sie ihn an seinem Platz um ebenso viel.",
+  "ready.left": "Es ist der linke. „Gespiegeltes Teil anlegen…“ macht den rechten. Hat das Rad Sturz oder Spur, drehen Sie ihn an seinem Platz um ebenso viel.",
   "ready.two": "Es entstehen zwei Teile. Eines davon ist der Deckel.",
   "ready.tpu": "Er wird aus TPU gedruckt, auch wenn das Projekt ein anderes Material hat.",
   "ready.word.none": "Ohne",

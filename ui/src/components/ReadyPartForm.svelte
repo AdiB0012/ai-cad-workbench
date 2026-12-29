@@ -381,7 +381,9 @@
     margin: 0;
     accent-color: var(--accent-fill);
   }
+  /* As wide for a degree sign as for mm, so the fields end in one line. */
   .unit {
+    min-width: 2em;
     color: var(--muted);
     font-size: 12px;
   }

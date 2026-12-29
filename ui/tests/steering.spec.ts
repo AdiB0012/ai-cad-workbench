@@ -123,7 +123,7 @@ test('a ready-made front upright takes its arm from the steering (F-404)', async
   const [arm, angle] = ['Arm length', 'Arm leans in'].map((name) => card.getByRole('textbox', { name, exact: true })) as [Locator, Locator];
   const values = async () => (await arm.inputValue()) + ' ' + (await angle.inputValue());
   await expect(steering).toHaveText(/Steering/);
-  await expect(card).toContainText('It is the left one. The right one is its mirror image.');
+  await expect(card).toContainText('It is the left one.');
   for (const one of [arm, angle]) await expect(one).toHaveAccessibleDescription('From the steering');
   const given = await values();
   await page.screenshot({ path: info.outputPath('upright.png') });

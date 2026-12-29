@@ -1262,7 +1262,7 @@
   "ready.measureTitle": "The app does not know this size. The form starts with a likely one.",
   "ready.range": "{least} to {most} mm",
   "ready.range.angle": "{least}° to {most}°",
-  "ready.left": "It is the left one. The right one is its mirror image. Where the wheel has camber or toe, turn it in its place by as much.",
+  "ready.left": "It is the left one. “Make a mirrored part…” makes the right one. Where the wheel has camber or toe, turn it in its place by as much.",
   "ready.two": "It makes two parts. One of them is the lid.",
   "ready.tpu": "It is printed in TPU, whatever the project is made for.",
   "ready.word.none": "None",
