@@ -43,11 +43,22 @@ async function start(page: Page) {
 
 const tree = (page: Page, name: string) => row(page, name === 'Wing left' ? 'rear_wing' : 'wing_right').getByRole('button', { name, exact: true });
 
+/** Back to Design mode, whose panel has the project tree open. */
+const design = (page: Page) => page.keyboard.press('Control+1');
+
+async function command(page: Page, text: string) {
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill(text);
+  await page.keyboard.press('Enter');
+}
+
 async function mirrored(page: Page) {
   const opened = await start(page);
   await tree(page, 'Wing left').click();
   await panel(page).locator('[data-action="mirror.open.rear_wing"]').click();
   await make(page).getByRole('button', { name: 'Add' }).click();
+  await expect(make(page)).toHaveCount(0);
+  await design(page);
   await expect(tree(page, 'Wing right')).toBeVisible();
   return opened;
 }
@@ -62,14 +73,22 @@ test('the other side is made from the project tree, follows every change, and is
   await expect(form.getByLabel('Mirrored across')).toHaveValue('XZ');
   await expect(form.getByRole('textbox', { name: 'side' })).toHaveValue('R');
   await expect(form).toContainText('On Wing left: L');
-  // It is seen before it is made.
+  // It is seen before it is made, on the other side: Assemble mode shows both places.
   await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
   await form.getByLabel('Mirrored across').selectOption('centre_plane');
   await form.getByRole('button', { name: 'Add' }).click();
   await expect(form).toHaveCount(0);
   expect(await sent(page)).toMatchObject({ tool: 'mirror_part', input: { part: 'wing_right', of: 'rear_wing', across: 'centre_plane', name: 'Wing right', texts: [{ id: 'side', text: 'R' }] }, label: 'Mirror Wing left as Wing right' });
 
+  // Both stand in Assemble mode, as far to the right as to the left.
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '8');
+  const [right, left] = (await extent(page, 'y'))!;
+  expect(right).toBe(-left!);
+  await expect(panel(page).locator('[data-place="wing_right"]')).toContainText('mirrors Wing left');
+
   // The tree leads from each to the other, and shows no features to change on the image.
+  await design(page);
   await expect(row(page, 'wing_right')).toContainText('Mirror image of Wing left');
   await expect(image(page)).toContainText('Wing right has the features of Wing left, mirrored.');
   await expect(image(page)).toContainText('Side: R (there L)');
@@ -77,13 +96,6 @@ test('the other side is made from the project tree, follows every change, and is
   await row(page, 'wing_right').getByRole('button', { name: /Mirror image of/ }).click();
   await expect(page.locator('[data-feature="rear_wing.body"]')).toBeVisible();
   await expect(row(page, 'rear_wing')).toContainText('Followed by Wing right');
-
-  // Both stand in Assemble mode, as far to the right as to the left.
-  await page.keyboard.press('Control+2');
-  await expect(canvas(page)).toHaveAttribute('data-bodies', '8');
-  const [right, left] = (await extent(page, 'y'))!;
-  expect(right).toBe(-left!);
-  await expect(panel(page).locator('[data-place="wing_right"]')).toContainText('mirrors Wing left');
 
   // One change of the left one is a change of both, and one step back.
   const thick = async () => (await model(page)).filter(({ id }) => /wing/.test(id)).map(({ features }) => features[1]![1]);
@@ -93,7 +105,7 @@ test('the other side is made from the project tree, follows every change, and is
   await undo(page).click();
   await expect.poll(thick).toEqual(was);
   await undo(page).click();
-  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  await expect(row(page, 'wing_right')).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
@@ -105,6 +117,7 @@ test('the right-click menu makes one too, and on the image it leads to the origi
   await page.getByRole('menuitem', { name: 'Make a mirrored part…' }).click();
   await make(page).getByLabel('Name').press('Enter');
   await expect(make(page)).toHaveCount(0);
+  await design(page);
   await expect(image(page)).toBeVisible();
 
   // A face of the image: none of the tools, and the way to the same face of the original.
@@ -132,11 +145,19 @@ test('its plane and its texts change, and it goes its own way (F-101)', async ({
   const { errors } = await mirrored(page);
   await image(page).getByRole('button', { name: 'Mirror plane and texts…' }).click();
   const form = page.getByRole('dialog', { name: 'Mirror image Wing right' });
+  // A form of the layout takes its place, and the other way round.
+  await expect(form).toBeVisible();
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Place', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect(panel(page).getByRole('group', { name: 'New place' })).toBeVisible();
+  await command(page, 'Change where Wing right is mirrored');
+  await expect(panel(page).getByRole('group', { name: 'New place' })).toHaveCount(0);
   await expect(form.getByLabel('Name')).toHaveCount(0);
   await expect(form.getByRole('button', { name: 'Apply' })).toBeDisabled();
   await form.getByRole('textbox', { name: 'side' }).fill('R2');
   await form.getByRole('button', { name: 'Apply' }).click();
   await expect(form).toHaveCount(0);
+  await design(page);
   await expect(image(page)).toContainText('Side: R2 (there L)');
   expect(await sent(page)).toMatchObject({ input: { part: 'wing_right', of: 'rear_wing', texts: [{ id: 'side', text: 'R2' }] } });
 
@@ -162,9 +183,7 @@ test('its plane and its texts change, and it goes its own way (F-101)', async ({
 
 test('it reads in German and fits the narrowest panel, in the widest font (NF-19)', async ({ page }) => {
   const { errors } = await mirrored(page);
-  await page.keyboard.press('Control+K');
-  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Deutsch');
-  await page.keyboard.press('Enter');
+  await command(page, 'Deutsch');
   await page.evaluate(() => document.body.style.setProperty('font-family', "'DejaVu Sans'"));
   await page.getByRole('separator').first().press('Home');
   const project = panel(page, 'Projekt');
