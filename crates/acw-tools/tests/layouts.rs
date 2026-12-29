@@ -5,11 +5,15 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeSet;
+
+use acw_checks::vehicle::Measure;
 use acw_core::motion::{Asked, moved};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, Pose, ProjectState, Transactions};
 use acw_print::Catalog;
 use acw_tools::assembly::slot_input;
+use acw_tools::geometry::Is;
 use acw_tools::layouts::{self, layouts};
 use acw_tools::registry::Tool;
 use acw_tools::tools::add_ready_part::Language;
@@ -781,6 +785,40 @@ fn the_proposed_components_fit_their_slots() {
 }
 
 /// F-413, "the assistant reads the layout by tool".
+/// F-411: with the wheels the layout proposes in their slots, the car has the
+/// measures it was laid out with. Its lowest point is one of the bought parts
+/// while it has no plate.
+#[test]
+fn the_suspension_car_is_measured_between_its_wheels() {
+    let mut bench = Bench::started_from(SUSPENSION_CAR);
+    let known = |bench: &mut Bench| -> Vec<(Measure, String)> {
+        let vehicle = bench.path.vehicle(&BTreeSet::new(), false);
+        assert_eq!(vehicle.left_out, Vec::<String>::new());
+        let shown = vehicle.measures.iter().map(|one| {
+            let is = match &one.is {
+                Is::Known { mm, off_mm, .. } => format!("{mm} of {}, {off_mm:?}", one.limit_mm),
+                other => format!("{other:?}"),
+            };
+            (one.measure, is)
+        });
+        shown.collect()
+    };
+    let empty = known(&mut bench);
+    assert_eq!(empty[0], (Measure::Wheelbase, "NoWheels".into()));
+    assert_eq!(empty[3], (Measure::GroundClearance, "Nothing".into()));
+    let slots: Vec<_> = bench.state().layout().slots.clone();
+    for slot in &slots {
+        bench.fill(&slot.id, slot.proposed.as_ref().unwrap());
+    }
+    let (base, track) = (bench.mm("wheelbase"), bench.mm("track"));
+    let full = known(&mut bench);
+    let as_laid_out = |mm: f64| format!("{mm} of {mm}, None");
+    assert_eq!(full[0], (Measure::Wheelbase, as_laid_out(base)));
+    assert_eq!(full[1], (Measure::FrontTrack, as_laid_out(track)));
+    assert_eq!(full[2], (Measure::RearTrack, as_laid_out(track)));
+    assert!(full[3].1.ends_with("of 8.75, None"), "{full:?}");
+}
+
 #[test]
 fn the_summary_shows_the_slots_and_the_rules() {
     let mut bench = Bench::started();

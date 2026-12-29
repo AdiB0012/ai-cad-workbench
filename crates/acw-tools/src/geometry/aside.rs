@@ -81,6 +81,8 @@ enum About {
     Collisions(PairsQuestion),
     /// What stands in the way when placed parts are taken apart (F-112).
     Apart(ApartQuestion),
+    /// How far a part that leans reaches, kept under this key (F-411).
+    Leaning(String),
     /// The 3MF a slicer works the part's print time out from, kept under
     /// this key (F-510).
     SlicerFile(String),
@@ -151,6 +153,16 @@ impl Question {
         }
     }
 
+    /// What `call` asks about how far `part` reaches as it leans, kept under
+    /// `key`.
+    pub(super) fn leaning(part: &str, key: &str, call: Value) -> Self {
+        Self {
+            part: part.to_string(),
+            about: About::Leaning(key.to_string()),
+            call,
+        }
+    }
+
     /// The file of the part of `request` for a slicer at `resolution`, with
     /// the worker's `print` field `layout`, kept under `key`.
     pub(super) fn slicer_file(
@@ -207,7 +219,7 @@ impl Question {
     pub fn method(&self) -> Method {
         match self.about {
             About::Checks { .. } => Method::Check,
-            About::Ways { .. } => Method::Query,
+            About::Ways { .. } | About::Leaning(_) => Method::Query,
             About::Collisions(_) => Method::Collide,
             About::Apart(_) => Method::Apart,
             About::SlicerFile(_) => Method::Export,
@@ -236,6 +248,9 @@ impl Gate {
         }
         if let About::Apart(asks) = &question.about {
             return self.still_asks_apart(asks);
+        }
+        if let About::Leaning(key) = &question.about {
+            return self.still_leans(state, key);
         }
         if let About::SlicerFile(key) = &question.about {
             return self
@@ -285,6 +300,7 @@ impl Gate {
             // Answered above: neither asks for the part's limits.
             About::Collisions(_)
             | About::Apart(_)
+            | About::Leaning(_)
             | About::SlicerFile(_)
             | About::PlateFile { .. }
             | About::TestPieceFile { .. } => false,
@@ -303,6 +319,9 @@ impl Gate {
         }
         if let About::Apart(asks) = &question.about {
             return self.apart_answered(asks, answer);
+        }
+        if let About::Leaning(key) = &question.about {
+            return self.leaning_answered(key, answer);
         }
         if let About::PlateFile { key, .. } | About::TestPieceFile { key, .. } = &question.about {
             return self.file_answered(key, answer, |err| err);
@@ -355,6 +374,7 @@ impl Gate {
             About::SlicerFile(key) => self.file_answered(key, answer, |err| err.in_part(part)),
             About::Collisions(_)
             | About::Apart(_)
+            | About::Leaning(_)
             | About::PlateFile { .. }
             | About::TestPieceFile { .. } => Ok(()),
         }

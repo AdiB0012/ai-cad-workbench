@@ -476,6 +476,8 @@ impl CommandPath {
             gate.check_places(before, after)?
         };
         warnings.extend(gate.loops_opened(before, after));
+        // F-411: a vehicle's measure that is outside its limit now.
+        warnings.extend(gate.vehicle_off(before, after));
         if let Some(at) = envelope.measure_from.take() {
             match gate.measure(before, after, &at) {
                 Ok(measure) => {
@@ -688,6 +690,24 @@ impl CommandPath {
     pub fn look_apart_next(&mut self, left_out: &BTreeSet<String>) -> bool {
         self.gate
             .look_apart_next(self.transactions.state(), left_out)
+    }
+
+    /// The measures of the committed vehicle beside their limits (F-411), as
+    /// far as the gate knows, without the parts `left_out` that never rebuild.
+    /// With `ask` the gate's own worker measures what is open: see
+    /// [`Gate::vehicle`].
+    pub fn vehicle(&mut self, left_out: &BTreeSet<String>, ask: bool) -> crate::geometry::Vehicle {
+        self.gate.vehicle(self.transactions.state(), left_out, ask)
+    }
+
+    /// What the worker is to be asked next for them: see
+    /// [`Gate::vehicle_question`].
+    pub fn vehicle_question(
+        &mut self,
+        left_out: &BTreeSet<String>,
+    ) -> Option<crate::geometry::Question> {
+        self.gate
+            .vehicle_question(self.transactions.state(), left_out)
     }
 
     /// What the worker is to be asked next about it: see

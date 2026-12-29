@@ -79,7 +79,7 @@ use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_store::versions::Reason;
-use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece};
+use acw_tools::geometry::{Aside, Enough, PlateNow, Question, TestPiece, Vehicle};
 use acw_tools::layout::Tried;
 use acw_tools::layouts::SharedLayouts;
 use acw_tools::mass::Weight;
@@ -194,6 +194,8 @@ pub struct Slices {
     /// Whether the placed parts can be put together, and in which order
     /// (F-112, F-708).
     pub assembly_order: AssemblyOrderView,
+    /// The vehicle's measures beside their limits (F-411).
+    pub vehicle: Vehicle,
     /// The files the project brought in, its blueprints and its scale
     /// (F-700, F-709, F-103).
     pub imports: ImportsView,
@@ -995,6 +997,8 @@ pub struct Workbench {
     collisions: CollisionsView,
     /// Whether they can be put together, and how (F-112, F-708).
     assembly_order: AssemblyOrderView,
+    /// The vehicle's measures (F-411).
+    vehicle: Vehicle,
     /// The files of `references.lock` that the project's folder lacks
     /// (F-709).
     missing: BTreeSet<String>,
@@ -1223,6 +1227,7 @@ impl Workbench {
             checks: Vec::new(),
             collisions: CollisionsView::default(),
             assembly_order: AssemblyOrderView::default(),
+            vehicle: Vehicle::default(),
             missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
             selection: Vec::new(),
@@ -2597,6 +2602,7 @@ impl Workbench {
         self.checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.vehicle = Vehicle::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -2848,6 +2854,7 @@ impl Workbench {
         self.checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.vehicle = Vehicle::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -4309,7 +4316,7 @@ impl Workbench {
         // takes the detail that fits the model's window.
         let (checks, collisions) = (&self.checks, &self.collisions);
         let (stood, joints) = (&self.stood, &self.joints);
-        let order = &self.assembly_order;
+        let (order, vehicle) = (&self.assembly_order, &self.vehicle);
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
             read.ok.then(|| {
@@ -4318,6 +4325,7 @@ impl Workbench {
                 let summary = with_findings(summary, checks, detail == "features");
                 let summary = with_joints(with_places(summary, stood), joints, stood);
                 let summary = with_collisions(summary, collisions, model);
+                let summary = with_vehicle(summary, vehicle);
                 with_order(summary, order, collisions)
             })
         };
@@ -4834,6 +4842,7 @@ impl Workbench {
                     checks: self.checks.clone(),
                     collisions: self.collisions.clone(),
                     assembly_order: self.assembly_order.clone(),
+                    vehicle: self.vehicle.clone(),
                     imports: crate::imports::view(state, &self.missing),
                     slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
@@ -5219,11 +5228,14 @@ impl Workbench {
         self.ghost_checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.vehicle = Vehicle::default();
         let Phase::Open(open) = &mut self.phase else {
             return;
         };
         self.collisions = crate::collisions::view(&mut open.path, &of_model);
         self.assembly_order = crate::assembly_order::view(&mut open.path, &of_model);
+        let never = crate::assembly_order::left_out(&of_model);
+        self.vehicle = open.path.vehicle(&never, false);
         // A catalog is replaced whole, so one whose writer panicked is still
         // whole.
         let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
@@ -5401,9 +5413,12 @@ impl Workbench {
     /// Whether two placed parts of the committed model wait to be compared,
     /// or a part for its checks or the scores of the ways to lay it down, or
     /// a part of a waiting change for its checks, or the look at how the
-    /// parts go together for the worker.
+    /// parts go together or how low the vehicle reaches for the worker.
     pub fn checks_waiting(&self) -> bool {
-        self.pairs_waiting() || self.waiting_check().is_some() || self.order_waiting()
+        self.pairs_waiting()
+            || self.vehicle.open
+            || self.waiting_check().is_some()
+            || self.order_waiting()
     }
 
     /// Whether the worker is to be asked how the parts go together.
@@ -5424,8 +5439,8 @@ impl Workbench {
 
     /// The next step of the checks, which come once no part waits for its
     /// meshes: first which parts run into each other, which takes a moment
-    /// for a part that moved, then the print checks, then whether the parts
-    /// can be put together, last the files a slicer works the print times out
+    /// for a part that moved, then how low a vehicle reaches (F-411), then the
+    /// print checks, then whether the parts can be put together, last the files a slicer works the print times out
     /// from (F-510). A geometry with a second
     /// worker is asked aside, while the window's commands go on (NF-05); any
     /// other checks here.
@@ -5441,6 +5456,18 @@ impl Workbench {
                     return NextCheck::Ask(aside, Box::new(question));
                 }
             } else if self.compare_next() {
+                return NextCheck::Done;
+            }
+        }
+        if self.vehicle.open {
+            let never = crate::assembly_order::left_out(&failed_parts(&self.view));
+            if let Phase::Open(open) = &mut self.phase
+                && let Some(aside) = open.path.aside()
+            {
+                if let Some(question) = open.path.vehicle_question(&never) {
+                    return NextCheck::Ask(aside, Box::new(question));
+                }
+            } else if self.measure_vehicle() {
                 return NextCheck::Done;
             }
         }
@@ -5550,13 +5577,27 @@ impl Workbench {
         true
     }
 
+    /// Measures how low the vehicle reaches with the worker that rebuilds, and
+    /// says whether that was open.
+    fn measure_vehicle(&mut self) -> bool {
+        let never = crate::assembly_order::left_out(&failed_parts(&self.view));
+        let was_open = std::mem::take(&mut self.vehicle.open);
+        if let Phase::Open(open) = &mut self.phase
+            && was_open
+        {
+            open.path.vehicle(&never, true);
+            self.update_checks(None);
+        }
+        was_open
+    }
+
     /// Compare some pairs of placed parts that wait, check the first part
     /// whose checks wait, or score how it could lie on the plate, or look how
     /// the parts go together, as a command of its own (AD-16), and say
     /// whether there was one. The worker
     /// that rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
-        if self.pairs_waiting() && self.compare_next() {
+        if self.pairs_waiting() && self.compare_next() || self.measure_vehicle() {
             return true;
         }
         let Some(run) = self.waiting_check() else {
@@ -6099,6 +6140,18 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
     summary
 }
 
+/// The summary with the measures of the vehicle that are outside their limits
+/// among its warnings (F-411).
+fn with_vehicle(mut summary: Value, vehicle: &Vehicle) -> Value {
+    if let Some(Value::Array(warnings)) = summary.get_mut("warnings") {
+        let off = vehicle.measures.iter().filter(|one| one.is_off());
+        warnings.extend(off.map(|one| {
+            json!({ "code": "VEHICLE_SIZE", "reference": one.parameter, "message": one.to_string() })
+        }));
+    }
+    summary
+}
+
 /// The summary with what cannot be put in where it stands among its warnings,
 /// and what is in its way (F-112), each by the name of its place, as
 /// [`with_collisions`] has the parts that run into each other. While the
@@ -6341,6 +6394,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         checks,
         collisions,
         assembly_order,
+        vehicle,
         imports,
         slicing,
         rebuild,

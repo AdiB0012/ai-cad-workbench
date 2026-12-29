@@ -33,7 +33,8 @@
 //! What placed parts come to where they stand is no check of a part against a
 //! target: [`collisions`] says what counts there, and [`apart`] whether they
 //! can be put together (F-112). [`spaces`] says whether a component has the
-//! room it needs, before anything is built and after (F-407).
+//! room it needs, before anything is built and after (F-407). [`vehicle`] takes
+//! the measures of a vehicle from its wheels and its lowest point (F-411).
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17). It
 //! holds the part's status until the user accepts it, which only a warning
@@ -45,6 +46,7 @@ pub mod collisions;
 pub mod explain;
 pub mod orientation;
 pub mod spaces;
+pub mod vehicle;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;

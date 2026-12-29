@@ -6,7 +6,8 @@ replays it, and measures on the kernel's shapes, never on the mesh (F-109).
 
 Each measurement is a number in mm, mm² or degrees:
 
-- `bbox`: the box around one reference, or around the whole part.
+- `bbox`: the box around one reference, or around the whole part. With
+  `bought`, the standard parts and components in the part count too (F-411).
 - `area`: the area of one reference, or of the whole part's faces.
 - `distance`: the shortest distance between two references.
 - `angle`: between two planar faces, the angle between their outward
@@ -265,6 +266,8 @@ def check(spec: Any) -> str | None:
     if refused := _check_places(spec):
         return refused
     refs = spec.get("refs") or []
+    if "bought" in spec and (spec["what"] != "bbox" or refs or spec["bought"] is not True):
+        return "bought is true, for the bbox of a whole part"
     whole_parts = spec["what"] == "distance" and "to" in spec
     if not isinstance(refs, list) or (
             len(refs) not in REFS[spec["what"]] and not (whole_parts and not refs)):
@@ -463,6 +466,8 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
             answer["onward"] = _onward(refs[0], frame, spec["onward_mm"])
         return answer
     whole = _bodies(state)
+    if spec.get("bought"):
+        whole += [held.shape for _, held in sorted(state.standard.items())]
     if not whole and not refs:
         raise QueryError("INVALID_INPUT", "the part has no body to measure")
     if "at" in spec:
