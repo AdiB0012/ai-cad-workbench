@@ -203,7 +203,7 @@ impl Gate {
 }
 
 /// What is wrong with an open loop.
-fn said(open: &OpenLoop) -> String {
+pub(super) fn said(open: &OpenLoop) -> String {
     let gap = if open.gap_mm > MEETS {
         format!("{:.2} mm are missing", open.gap_mm)
     } else {

@@ -206,7 +206,7 @@ pub(crate) fn of_build(
 }
 
 /// The things that are in each other at one of `places`, or anywhere.
-fn overlaps(
+pub(crate) fn overlaps(
     state: &ProjectState,
     gate: &mut Gate,
     places: Option<&BTreeSet<String>>,

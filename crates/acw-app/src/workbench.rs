@@ -42,6 +42,7 @@ use crate::layouts::LayoutView;
 use crate::materials::{Materials, MaterialsView};
 use crate::memory::{DecisionView, Own};
 use crate::models::{ModelKey, ModelsView};
+use crate::on_the_way::{OnTheWayView, WaysState};
 use crate::optimize::{OptimizeView, Optimizing, Pick, Picked};
 use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
 use crate::own_layouts::{Offered, OwnLayouts};
@@ -194,6 +195,8 @@ pub struct Slices {
     /// Whether the placed parts can be put together, and in which order
     /// (F-112, F-708).
     pub assembly_order: AssemblyOrderView,
+    /// What the parts run into while the joints move (F-113).
+    pub on_the_way: OnTheWayView,
     /// The files the project brought in, its blueprints and its scale
     /// (F-700, F-709, F-103).
     pub imports: ImportsView,
@@ -995,6 +998,7 @@ pub struct Workbench {
     collisions: CollisionsView,
     /// Whether they can be put together, and how (F-112, F-708).
     assembly_order: AssemblyOrderView,
+    on_the_way: OnTheWayView,
     /// The files of `references.lock` that the project's folder lacks
     /// (F-709).
     missing: BTreeSet<String>,
@@ -1223,6 +1227,7 @@ impl Workbench {
             checks: Vec::new(),
             collisions: CollisionsView::default(),
             assembly_order: AssemblyOrderView::default(),
+            on_the_way: OnTheWayView::default(),
             missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
             selection: Vec::new(),
@@ -2597,6 +2602,7 @@ impl Workbench {
         self.checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -2848,6 +2854,7 @@ impl Workbench {
         self.checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.on_the_way = OnTheWayView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -4309,7 +4316,7 @@ impl Workbench {
         // takes the detail that fits the model's window.
         let (checks, collisions) = (&self.checks, &self.collisions);
         let (stood, joints) = (&self.stood, &self.joints);
-        let order = &self.assembly_order;
+        let (order, ways) = (&self.assembly_order, &self.on_the_way);
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
             read.ok.then(|| {
@@ -4318,6 +4325,7 @@ impl Workbench {
                 let summary = with_findings(summary, checks, detail == "features");
                 let summary = with_joints(with_places(summary, stood), joints, stood);
                 let summary = with_collisions(summary, collisions, model);
+                let summary = with_ways(summary, ways, collisions);
                 with_order(summary, order, collisions)
             })
         };
@@ -4824,6 +4832,7 @@ impl Workbench {
                     checks: self.checks.clone(),
                     collisions: self.collisions.clone(),
                     assembly_order: self.assembly_order.clone(),
+                    on_the_way: self.on_the_way.clone(),
                     imports: crate::imports::view(state, &self.missing),
                     slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
@@ -5209,11 +5218,13 @@ impl Workbench {
         self.ghost_checks.clear();
         self.collisions = CollisionsView::default();
         self.assembly_order = AssemblyOrderView::default();
+        self.on_the_way = OnTheWayView::default();
         let Phase::Open(open) = &mut self.phase else {
             return;
         };
         self.collisions = crate::collisions::view(&mut open.path, &of_model);
         self.assembly_order = crate::assembly_order::view(&mut open.path, &of_model);
+        self.on_the_way = crate::on_the_way::view(&mut open.path, &of_model);
         // A catalog is replaced whole, so one whose writer panicked is still
         // whole.
         let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
@@ -5391,9 +5402,17 @@ impl Workbench {
     /// Whether two placed parts of the committed model wait to be compared,
     /// or a part for its checks or the scores of the ways to lay it down, or
     /// a part of a waiting change for its checks, or the look at how the
-    /// parts go together for the worker.
+    /// parts go together or past each other for the worker.
     pub fn checks_waiting(&self) -> bool {
-        self.pairs_waiting() || self.waiting_check().is_some() || self.order_waiting()
+        self.pairs_waiting()
+            || self.waiting_check().is_some()
+            || self.order_waiting()
+            || self.ways_waiting()
+    }
+
+    /// Whether the way of a joint waits to be looked at.
+    fn ways_waiting(&self) -> bool {
+        self.on_the_way.found.waiting_count > 0
     }
 
     /// Whether the worker is to be asked how the parts go together.
@@ -5415,10 +5434,10 @@ impl Workbench {
     /// The next step of the checks, which come once no part waits for its
     /// meshes: first which parts run into each other, which takes a moment
     /// for a part that moved, then the print checks, then whether the parts
-    /// can be put together, last the files a slicer works the print times out
-    /// from (F-510). A geometry with a second
-    /// worker is asked aside, while the window's commands go on (NF-05); any
-    /// other checks here.
+    /// can be put together, then what they meet while the joints move, last
+    /// the files a slicer works the print times out from (F-510). A geometry
+    /// with a second worker is asked aside, while the window's commands go on
+    /// (NF-05); any other checks here.
     pub fn next_check(&mut self) -> NextCheck {
         if !self.checks_ready() {
             return NextCheck::Nothing;
@@ -5456,10 +5475,10 @@ impl Workbench {
     }
 
     /// The next question about how the parts go together, or else the next
-    /// file for a slicer.
+    /// step of the look at the joints.
     fn next_order_step(&mut self) -> NextCheck {
         if !self.order_waiting() {
-            return self.next_slicer_file();
+            return self.next_way();
         }
         let left_out = crate::assembly_order::left_out(&failed_parts(&self.view));
         if let Phase::Open(open) = &mut self.phase
@@ -5483,6 +5502,44 @@ impl Workbench {
             return false;
         };
         if !open.path.look_apart_next(&left_out) {
+            return false;
+        }
+        self.update_checks(None);
+        true
+    }
+
+    /// The next step of the look at what the parts meet while the joints
+    /// move, or else the next file for a slicer.
+    fn next_way(&mut self) -> NextCheck {
+        if !self.ways_waiting() {
+            return self.next_slicer_file();
+        }
+        let left_out = crate::assembly_order::left_out(&failed_parts(&self.view));
+        if let Phase::Open(open) = &mut self.phase
+            && let Some(aside) = open.path.aside()
+        {
+            match open.path.on_the_way_next(&left_out) {
+                Some(Some(question)) => return NextCheck::Ask(aside, Box::new(question)),
+                Some(None) => {
+                    self.update_checks(None);
+                    return NextCheck::Done;
+                }
+                None => {}
+            }
+        } else if self.move_next() {
+            return NextCheck::Done;
+        }
+        NextCheck::Nothing
+    }
+
+    /// Takes the next step of that look with the worker that rebuilds, and
+    /// says whether there was one.
+    fn move_next(&mut self) -> bool {
+        let left_out = crate::assembly_order::left_out(&failed_parts(&self.view));
+        let Phase::Open(open) = &mut self.phase else {
+            return false;
+        };
+        if !open.path.move_next(&left_out) {
             return false;
         }
         self.update_checks(None);
@@ -5542,15 +5599,16 @@ impl Workbench {
 
     /// Compare some pairs of placed parts that wait, check the first part
     /// whose checks wait, or score how it could lie on the plate, or look how
-    /// the parts go together, as a command of its own (AD-16), and say
-    /// whether there was one. The worker
-    /// that rebuilds does it, so the caller waits.
+    /// the parts go together, or what they meet on the way, as a command of
+    /// its own (AD-16), and say whether there was one. The worker that
+    /// rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
         if self.pairs_waiting() && self.compare_next() {
             return true;
         }
         let Some(run) = self.waiting_check() else {
-            return self.order_waiting() && self.look_apart_next();
+            return self.order_waiting() && self.look_apart_next()
+                || self.ways_waiting() && self.move_next();
         };
         self.update_checks(Some(&run));
         true
@@ -6089,6 +6147,55 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView, model: &Proj
     summary
 }
 
+/// The summary with what the parts meet while the joints move among its
+/// warnings (F-113), as [`with_collisions`] has what they meet where they
+/// stand. While those are still compared, that one word covers this too.
+fn with_ways(mut summary: Value, view: &OnTheWayView, collisions: &CollisionsView) -> Value {
+    use acw_tools::geometry::Passes;
+    let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
+        return summary;
+    };
+    const LISTS: &str = "check_collisions with moving lists them";
+    let findings = &view.found.findings;
+    for finding in findings.iter().take(TOLD_COLLISIONS) {
+        let mut warning = json!({
+            "code": "COLLIDE_ON_THE_WAY", "places": [finding.a.place, finding.b.place],
+            "moved": acw_tools::on_the_way::moved(&finding.asked)
+        });
+        if let Passes::Close { gap_mm, .. } = finding.how {
+            warning["code"] = json!("NEAR_ON_THE_WAY");
+            warning["gap_mm"] = json!((gap_mm * 1000.0).round() / 1000.0);
+        }
+        warnings.push(warning);
+    }
+    if findings.len() > TOLD_COLLISIONS {
+        warnings.push(json!({
+            "code": "COLLIDE_ON_THE_WAY", "more_count": findings.len() - TOLD_COLLISIONS,
+            "message": LISTS
+        }));
+    }
+    let known = &collisions.found.not_compared;
+    let not_compared = view.found.not_compared.iter();
+    let unknown: Vec<_> = not_compared.filter(|one| !known.contains(one)).collect();
+    if !unknown.is_empty() {
+        let places: Vec<_> = unknown.iter().take(TOLD_COLLISIONS).collect();
+        warnings.push(json!({
+            "code": "WAYS_NOT_COMPARED", "count": unknown.len(),
+            "places": places.iter().map(|one| &one.places).collect::<Vec<_>>(),
+            "message": "they may collide while the joints move; check_collisions with moving \
+                        says why"
+        }));
+    }
+    if view.state == WaysState::Checking && collisions.state != CollisionsState::Checking {
+        warnings.push(json!({
+            "code": "WAYS_RUNNING",
+            "message": "what the parts meet while the joints move is not known yet; if you need \
+                        it, check_collisions with moving gives it"
+        }));
+    }
+    summary
+}
+
 /// The summary with what cannot be put in where it stands among its warnings,
 /// and what is in its way (F-112), each by the name of its place, as
 /// [`with_collisions`] has the parts that run into each other. While the
@@ -6331,6 +6438,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         checks,
         collisions,
         assembly_order,
+        on_the_way,
         imports,
         slicing,
         rebuild,

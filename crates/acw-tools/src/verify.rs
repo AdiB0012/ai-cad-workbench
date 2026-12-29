@@ -55,6 +55,9 @@
 //!   for what has to do with one (F-112). What a build makes impossible
 //!   without being asked is a warning, as `assembly.order`: it fails nothing,
 //!   since only straight ways are looked at ([`crate::apart`]).
+//! - **What moves goes free.** `moves_freely` moves the joints through their
+//!   ranges and asks that no part meets another on the way (F-113). It is
+//!   only held when the plan asks for it ([`crate::on_the_way`]).
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -388,6 +391,9 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
     }
     if a.kind == AssertionKind::CanBeAssembled {
         return crate::apart::asserted(a, state, gate, depth);
+    }
+    if a.kind == AssertionKind::MovesFreely {
+        return crate::on_the_way::asserted(a, state, gate, depth);
     }
     // submit_plan made sure every other assertion names its part.
     let Some(part) = a.part.as_ref().map(|p| p.as_str()) else {

@@ -15,7 +15,7 @@ use crate::types::*;
 #[schemars(inline)]
 pub struct Question {
     pub question: Text<5, ANY>,
-    /// The answer you propose; the user takes it with one click.
+    /// The answer you propose, taken with one click.
     pub default: Text<1, ANY>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<List<String, 0, 5>>,

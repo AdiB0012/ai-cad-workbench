@@ -33,6 +33,7 @@ pub enum AssertionKind {
     FitsTarget,
     NoCollisions,
     CanBeAssembled,
+    MovesFreely,
 }
 
 impl AssertionKind {
@@ -47,6 +48,7 @@ impl AssertionKind {
             Self::FitsTarget => "fits_target",
             Self::NoCollisions => "no_collisions",
             Self::CanBeAssembled => "can_be_assembled",
+            Self::MovesFreely => "moves_freely",
         }
     }
 
@@ -54,13 +56,20 @@ impl AssertionKind {
     pub fn is_measured_in_mm(self) -> bool {
         !matches!(
             self,
-            Self::ChecksPass | Self::FitsTarget | Self::NoCollisions | Self::CanBeAssembled
+            Self::ChecksPass
+                | Self::FitsTarget
+                | Self::NoCollisions
+                | Self::CanBeAssembled
+                | Self::MovesFreely
         )
     }
 
     /// Whether it is about the assembly, so that it may name no part.
     pub fn is_of_assembly(self) -> bool {
-        matches!(self, Self::NoCollisions | Self::CanBeAssembled)
+        matches!(
+            self,
+            Self::NoCollisions | Self::CanBeAssembled | Self::MovesFreely
+        )
     }
 
     /// Whether it measures from one face to another.
@@ -82,19 +91,20 @@ pub struct Assertion {
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// position: likewise the middle of its box in the project, at `place`.
-    /// hole: every hole of `feature`, or its hole at `point`, is built,
-    /// of `hole_kind` and `size` where given. Only a plain hole takes
-    /// min_mm and max_mm, its diameter: the app sizes the others.
+    /// hole: every hole of `feature`, or the one at its point or circle
+    /// `point`, is built, of `hole_kind` and `size` where given. Only a
+    /// plain hole takes min_mm and max_mm, its diameter: the app sizes the
+    /// others.
     /// clearance: the shortest distance from face `ref` to face `to`, at
     /// least min_mm; no max_mm to the wall or floor of a hole the app
     /// sizes. axis_distance: as measure does, from the middle of the
     /// hole whose wall is `ref`.
     /// fits_target: the part fits its printer. checks_pass: no print
-    /// check fails or warns: not where an overhang is meant, such as a
-    /// snap hook's barb.
+    /// check fails or warns; not where an overhang is meant, as a snap
+    /// hook's barb.
     /// no_collisions: no placed part, or not `part`, overlaps another or is
-    /// nearer than min_mm. can_be_assembled: each can be put in, and a key
-    /// reaches each screw.
+    /// nearer than min_mm. moves_freely: nor while the joints move.
+    /// can_be_assembled: each can be put in, each screw reached.
     pub kind: AssertionKind,
     // The part it is about. Only a kind about the assembly does without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,7 +116,7 @@ pub struct Assertion {
     /// `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
-    /// hole: the one at this point or circle.
+    // hole: the one at this point or circle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
     /// clearance: the face it is from, by name or alias. An extrude
@@ -116,7 +126,7 @@ pub struct Assertion {
     /// and `e.south_east` at a round corner; a polygon `e.s1` and so on; a
     /// wing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its
     /// `.end`, or `.start` when symmetric. A hole feature `bolt` has
-    /// `bolt[a].wall` at its point `a` and, unless it goes through, a floor
+    /// `bolt[a].wall` at its point `a` and, unless through, a floor
     /// `bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
@@ -268,7 +278,7 @@ impl Assertion {
                 }
                 &["place", "axis", "min_mm", "max_mm"]
             }
-            AssertionKind::NoCollisions => {
+            AssertionKind::NoCollisions | AssertionKind::MovesFreely => {
                 if self
                     .min_mm
                     .is_some_and(|mm| !(0.0..=WIDEST_MM).contains(&mm))
@@ -467,8 +477,7 @@ pub struct SubmitPlanInput {
     /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<List<BuildTool, 0, ANY>>,
-    /// About how many calls the build takes: one per sketch, feature,
-    /// parameter and place.
+    /// About how many calls: one per sketch, feature, parameter and place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = MAX_CALLS))]
     pub call_count: Option<u32>,
@@ -709,7 +718,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407).",
+        summary: "The plan card. The core measures its assertions (F-204), and refuses components that do not fit (F-407).",
         requirements: &["F-204", "F-404", "F-407"],
         errors: &[ErrorCode::InvalidInput, ErrorCode::CheckFailed],
     };

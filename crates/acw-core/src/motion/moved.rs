@@ -170,6 +170,29 @@ impl<'l> Graph<'l> {
         lifts.collect()
     }
 
+    /// The places that turn all the way round on a piece of the loop `group`,
+    /// as the wheels of a suspension do, by name.
+    pub(super) fn wheels(&self, group: &[usize], links: &[Link]) -> Vec<&'l str> {
+        let on_loop = |on: usize| {
+            on != 0
+                && group.iter().any(|edge| {
+                    let (moves, carries) = self.edges[*edge];
+                    moves == on || carries == on
+                })
+        };
+        let turning = links.iter().zip(&self.edges).enumerate();
+        let turning = turning.filter(|(nth, (link, (_, on)))| {
+            let free = link.range.is_some_and(|range| range.free);
+            free && !group.contains(nth) && on_loop(*on)
+        });
+        let mut wheels: Vec<&str> = turning
+            .filter_map(|(_, (_, (moves, _)))| Some(self.pieces[moves.checked_sub(1)?]))
+            .collect();
+        wheels.sort_unstable();
+        wheels.dedup();
+        wheels
+    }
+
     fn number(&self, name: &str) -> Option<usize> {
         self.pieces
             .iter()

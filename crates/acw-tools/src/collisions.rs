@@ -12,7 +12,8 @@
 //! as if it had been checked too.
 //!
 //! **What cannot be put in comes with the same answer** ([`crate::apart`]):
-//! whether a car can be built is one question to the user.
+//! whether a car can be built is one question to the user. What the parts meet
+//! while the joints move ([`crate::on_the_way`]) comes when it is asked for.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,7 +60,7 @@ pub fn not_placed(model: &ProjectState) -> Vec<&str> {
 
 /// What an answer about collisions says of the parts that stand nowhere, in
 /// words the model can repeat. None when every part has a place.
-fn left_out(model: &ProjectState) -> Option<String> {
+pub(crate) fn left_out(model: &ProjectState) -> Option<String> {
     let (who, one) = nowhere(model)?;
     let rest = if one {
         "so nothing was compared with it: whether it runs into another part is not known"
@@ -134,10 +135,17 @@ pub(crate) fn check_collisions(
         .collect();
     let order = gate.taken_apart(model);
     crate::apart::tell(&mut measure, &found, &order, model, places);
+    measure.on_the_way =
+        (input.moving).then(|| crate::on_the_way::tell(gate, model, clearance_mm, places));
     let mut outcome = Outcome::measured(&measure);
     outcome
         .warnings
         .extend(left_out(model).map(|why| Warning::new("PARTS_NOT_PLACED").saying(why)));
+    if !input.moving {
+        outcome
+            .warnings
+            .extend(crate::on_the_way::in_place_only(model));
+    }
     Ok(outcome)
 }
 
@@ -189,6 +197,7 @@ fn told(found: &Collisions, not_placed: &[&str]) -> CollisionsMeasure {
         stuck_count: 0,
         not_looked_at: Vec::new(),
         not_looked_at_count: 0,
+        on_the_way: None,
     }
 }
 

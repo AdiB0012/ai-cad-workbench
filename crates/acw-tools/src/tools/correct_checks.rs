@@ -66,10 +66,14 @@ impl CorrectedCheck {
     /// [`SubmitPlanInput::corrected`].
     fn on(&self, old: &Assertion) -> Result<Assertion, String> {
         let id = old.id.as_str();
-        if old.kind == AssertionKind::NoCollisions {
+        if matches!(
+            old.kind,
+            AssertionKind::NoCollisions | AssertionKind::MovesFreely
+        ) {
             return Err(format!(
-                "{id} is a no_collisions check, and what collides does so whatever the plan \
-                 says: move the parts, or change them"
+                "{id} is a {} check, and what collides does so whatever the plan says: move the \
+                 parts, or change them",
+                old.kind.name()
             ));
         }
         if old.kind == AssertionKind::CanBeAssembled {

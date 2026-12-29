@@ -697,6 +697,31 @@ impl CommandPath {
             .assembly_question(self.transactions.state(), left_out)
     }
 
+    /// What the parts of the committed model run into while its joints move
+    /// (F-113), as far as the gate knows, without the parts `left_out` that
+    /// never rebuild: see [`Gate::on_the_way`].
+    pub fn on_the_way(&mut self, left_out: &BTreeSet<String>) -> crate::geometry::OnTheWays {
+        let state = self.transactions.state();
+        self.gate
+            .on_the_way(state, state.clearance_mm(), None, left_out, false)
+    }
+
+    /// The next step towards it, which may be a question for the worker: see
+    /// [`Gate::on_the_way_next`].
+    pub fn on_the_way_next(
+        &mut self,
+        left_out: &BTreeSet<String>,
+    ) -> Option<Option<crate::geometry::Question>> {
+        self.gate
+            .on_the_way_next(self.transactions.state(), left_out)
+    }
+
+    /// Takes that step with the gate's own worker, and says whether there was
+    /// one: see [`Gate::move_next`].
+    pub fn move_next(&mut self, left_out: &BTreeSet<String>) -> bool {
+        self.gate.move_next(self.transactions.state(), left_out)
+    }
+
     /// Who answers a [`crate::geometry::Question`] while the model is let go
     /// of: see [`Gate::aside`].
     pub fn aside(&self) -> Option<std::sync::Arc<dyn crate::geometry::Aside>> {
