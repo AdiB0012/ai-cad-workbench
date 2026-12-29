@@ -60,7 +60,7 @@ pub struct ReadyField {
     pub step_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_deg: Option<f64>,
-    /// The component library or another part gives it.
+    /// The component library, another part or a steering gives it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub known: bool,
     /// The app cannot know it: ask the user to measure.

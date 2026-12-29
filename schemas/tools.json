@@ -10688,7 +10688,7 @@
                         "type": "string"
                       },
                       "known": {
-                        "description": "The component library or another part gives it.",
+                        "description": "The component library, another part or a steering gives it.",
                         "type": "boolean"
                       },
                       "measure_first": {
