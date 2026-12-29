@@ -425,6 +425,10 @@ impl Making<'_> {
             }
         }
         write_joints(&mut after, &part, &joints)?;
+        // A lug of a joint may stand out of the face a piece was to lie on.
+        for id in &ids {
+            lay(self.gate, &mut after, id)?;
+        }
         for (number, id) in (1..).zip(&ids) {
             let numbered = number::engrave(self.gate, &mut after, self.ctx, (id, number), said)?;
             if numbered.is_none() {
@@ -1029,38 +1033,58 @@ fn renew(
             Ok(_) => {}
         }
     }
-    let mut joints = Vec::new();
-    let mut changed = false;
-    for joint in split.joints {
-        let mut same = true;
+    let mut moved = BTreeSet::new();
+    for joint in &split.joints {
         for part in &joint.between {
-            same = same && cut_as_it_was(gate, (&was, &is), part, &joint.cut)?;
-        }
-        if same {
-            joints.push(joint);
-            continue;
-        }
-        changed = true;
-        let said = after
-            .part(whole)
-            .and_then(|graph| graph["name"].as_str())
-            .map_or("Joins two pieces".to_string(), |name| {
-                format!("Joins two pieces of {name}")
-            });
-        let mut change = ChangeSet::default();
-        for part in &joint.between {
-            let mut graph = after.part(part).cloned().unwrap_or_default();
-            if let Some(features) = graph["features"].as_array_mut() {
-                features.retain(|f| !of_joint(f["id"].as_str().unwrap_or_default(), &joint.id));
+            if !cut_as_it_was(gate, (&was, &is), part, &joint.cut)? {
+                moved.insert(joint.id.clone());
             }
-            change = change.set_part(part, graph);
         }
-        after.apply(&change).map_err(from_core)?;
+    }
+    if !moved.is_empty() {
+        relay(gate, after, ctx, whole, (split.joints, &moved), warnings)?;
+    }
+    renumber(gate, (before, after), ctx, whole, warnings)
+}
+
+/// Lays out the joints `moved` of `whole` again.
+fn relay(
+    gate: &mut Gate,
+    after: &mut ProjectState,
+    ctx: &Context,
+    whole: &str,
+    (joints, moved): (Vec<Joined>, &BTreeSet<String>),
+    warnings: &mut Vec<Warning>,
+) -> Result<(), ToolError> {
+    // The old ends go first, with the numbers that may stand on a lug of
+    // theirs, so each joint finds its pieces as they are without them.
+    let (old, mut kept): (Vec<Joined>, Vec<Joined>) = joints
+        .into_iter()
+        .partition(|joint| moved.contains(&joint.id));
+    let mut change = ChangeSet::default();
+    let parts: BTreeSet<String> = old.iter().flat_map(|j| j.between.clone()).collect();
+    for part in &parts {
+        let mut graph = after.part(part).cloned().unwrap_or_default();
+        if let Some(features) = graph["features"].as_array_mut() {
+            features.retain(|feature| {
+                let id = feature["id"].as_str().unwrap_or_default();
+                id != NUMBER && !old.iter().any(|joint| of_joint(id, &joint.id))
+            });
+        }
+        change = change.set_part(part, graph);
+    }
+    after.apply(&change).map_err(from_core)?;
+    let said = match after.part(whole).and_then(|graph| graph["name"].as_str()) {
+        Some(name) => format!("Joins two pieces of {name}"),
+        None => "Joins two pieces".to_string(),
+    };
+    for joint in old {
+        let [a, b] = &joint.between;
         let ask = Ask {
             whole,
             id: joint.id.clone(),
             cut: joint.cut.clone(),
-            between: [&joint.between[0], &joint.between[1]],
+            between: [a, b],
             wish: Wish {
                 kind: Some(joint.kind.into()),
                 screw: joint.screw.clone(),
@@ -1083,53 +1107,54 @@ fn renew(
         let (code, how) = if new.kind == joint.kind {
             ("JOINT_PLACED_ANEW", "was laid out again")
         } else {
-            ("JOINT_CHANGED", "is another kind now")
+            ("JOINT_CHANGED", "is of another kind now")
         };
-        let [a, b] = &joint.between;
-        warnings.push(
-            Warning::new(code)
-                .in_part(a)
-                .at_reference(b)
-                .saying(format!(
-                    "the cut between {a} and {b} has another outline, so their joint {how}"
-                )),
-        );
-        joints.push(new);
+        let text = format!("the cut between {a} and {b} has another outline, so their joint {how}");
+        warnings.push(Warning::new(code).in_part(a).at_reference(b).saying(text));
+        kept.push(new);
     }
-    if changed {
-        write_joints(after, whole, &joints)?;
+    kept.sort_by(|a, b| a.id.cmp(&b.id));
+    write_joints(after, whole, &kept)?;
+    for part in &parts {
+        lay(gate, after, part)?;
     }
-    renumber(gate, after, ctx, whole, warnings)
+    Ok(())
 }
 
-/// Gives each piece of `whole` whose number does not go where it was another
-/// place for it.
+/// Gives each piece of `whole` a number that has none now, or whose number
+/// does not go where it was. One that nobody could number before gets no
+/// second warning.
 fn renumber(
     gate: &mut Gate,
-    after: &mut ProjectState,
+    (before, after): (&ProjectState, &mut ProjectState),
     ctx: &Context,
     whole: &str,
     warnings: &mut Vec<Warning>,
 ) -> Result<(), ToolError> {
+    let numbered = |state: &ProjectState, part: &str| {
+        let own = pieces::own(state, part);
+        own.iter().any(|feature| feature["id"] == NUMBER)
+    };
     let parts: Vec<String> = pieces::of(after, whole)
         .into_iter()
         .map(Into::into)
         .collect();
     for (number, part) in (1..).zip(&parts) {
-        let fails = match gate.rebuilt(after, part) {
-            Err(err) if lasting(&err) => err.feature.as_deref() == Some(NUMBER),
-            _ => false,
-        };
-        if !fails {
+        if numbered(after, part) {
+            match gate.rebuilt(after, part) {
+                Err(err) if lasting(&err) && err.feature.as_deref() == Some(NUMBER) => {}
+                _ => continue,
+            }
+            let mut graph = after.part(part).cloned().unwrap_or_default();
+            if let Some(features) = graph["features"].as_array_mut() {
+                features.retain(|f| f["id"] != NUMBER);
+            }
+            after
+                .apply(&ChangeSet::default().set_part(part, graph))
+                .map_err(from_core)?;
+        } else if !numbered(before, part) {
             continue;
         }
-        let mut graph = after.part(part).cloned().unwrap_or_default();
-        if let Some(features) = graph["features"].as_array_mut() {
-            features.retain(|f| f["id"] != NUMBER);
-        }
-        after
-            .apply(&ChangeSet::default().set_part(part, graph))
-            .map_err(from_core)?;
         let said = "The number of the piece";
         if number::engrave(gate, after, ctx, (part, number), said)?.is_none() {
             warnings.push(no_number(part));
@@ -1138,7 +1163,9 @@ fn renumber(
     Ok(())
 }
 
-/// Whether `cut` leaves the same border on `part` in both states.
+/// Whether `cut` leaves the same border on `part` in both states. The cut
+/// itself may have moved along its axis: a joint is laid out on the face, and
+/// goes along.
 fn cut_as_it_was(
     gate: &mut Gate,
     (was, is): (&ProjectState, &ProjectState),
@@ -1164,8 +1191,12 @@ fn cut_as_it_was(
     };
     let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= SAME_MM);
     let (ours, theirs) = (&one.section.loops, &other.section.loops);
-    Ok(near(&one.origin, &other.origin)
+    let in_plane = |outline: &Outline| {
+        [outline.x, outline.y].map(|way| (0..3).map(|i| way[i] * outline.origin[i]).sum::<f64>())
+    };
+    Ok(near(&one.normal, &other.normal)
         && near(&one.x, &other.x)
+        && near(&in_plane(&one), &in_plane(&other))
         && ours.len() == theirs.len()
         && ours
             .iter()
