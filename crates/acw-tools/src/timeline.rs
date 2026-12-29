@@ -27,7 +27,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::log::{LOG_SCHEMA_VERSION, folder};
+use crate::log::{AcceptedStage, LOG_SCHEMA_VERSION, folder};
 use crate::tools::export::VERSION_DIGITS;
 
 /// The tools whose calls write or open a file outside the model. A test
@@ -354,6 +354,8 @@ struct Line {
     revision: Option<u64>,
     #[serde(default)]
     after: Option<u64>,
+    #[serde(default)]
+    stages: Vec<AcceptedStage>,
 }
 
 /// The fields of a call's envelope that an entry is made from.
@@ -596,7 +598,7 @@ impl Reader {
                     workspace.calls.pop();
                 }
             }
-            "accept" | "reject" => {
+            "accept" | "accept_stages" | "reject" => {
                 let Some(workspace) = self.workspace.take() else {
                     return;
                 };
@@ -605,14 +607,29 @@ impl Reader {
                         self.touch(at).chat.clone_from(&line.chat);
                     }
                 }
-                // A turn that changed nothing is no step.
-                if line.event == "accept"
-                    && let Some(revision) = line.revision
-                {
+                // One step for the whole workspace, or one for each stage of
+                // a run and none for the calls of a stage left out (F-215).
+                let stages = match line.event.as_str() {
+                    "accept" => vec![AcceptedStage {
+                        label: line.label,
+                        from: 0,
+                        to: workspace.calls.len(),
+                        revision: line.revision,
+                    }],
+                    _ => line.stages,
+                };
+                let mut calls: Vec<Option<Changed>> =
+                    workspace.calls.into_iter().map(Some).collect();
+                for stage in stages {
+                    // One that changed nothing is no step.
+                    let Some(revision) = stage.revision else {
+                        continue;
+                    };
                     let mut all = Changed::default();
-                    workspace.calls.into_iter().for_each(|call| all.add(call));
-                    let at = self.push(line.at, workspace.by, What::Change, line.label);
-                    self.entries[at].chat = line.chat;
+                    let its = calls.get_mut(stage.from..stage.to).into_iter().flatten();
+                    its.filter_map(Option::take).for_each(|call| all.add(call));
+                    let at = self.push(line.at.clone(), workspace.by, What::Change, stage.label);
+                    self.entries[at].chat.clone_from(&line.chat);
                     self.step(at, revision, all);
                 }
             }

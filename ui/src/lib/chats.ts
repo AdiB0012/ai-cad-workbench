@@ -32,7 +32,7 @@ export function chatName(item: ChatItem): string {
 /** Why the user stays in the conversation for now: the assistant works, or something of it waits for them. */
 export function chatHeld(chat: ChatView): MessageKey | null {
   if (chat.turn !== null) return 'failure.turn_running';
-  if (chat.waiting === 'review') return 'failure.review_waiting';
+  if (chat.waiting === 'review' || chat.waiting === 'run') return 'failure.review_waiting';
   if (chat.waiting === 'confirmation') return 'failure.confirmation_waiting';
   return null;
 }

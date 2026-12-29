@@ -4,9 +4,10 @@
   // docs/architecture.md, "Tool bars"). Resting on a tool, or reaching it by
   // keyboard, shows the card that says what it does. A grey tool can be
   // reached too, since its card says what it needs first.
-  import { getContext, onDestroy } from 'svelte';
+  import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { BarButton, BarTool } from '../lib/bar-tools';
+  import { HoverCards } from '../lib/hover-cards.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import ToolCard from './ToolCard.svelte';
   import ToolIcon from './ToolIcon.svelte';
@@ -15,19 +16,10 @@
 
   const actions = getContext<Actions>('actions');
 
-  /** How long the pointer rests on a tool before its card shows. */
-  const REST = 400;
-  /** How long a card stays once the pointer left, so that it can go on to the card or to the next tool. */
-  const LINGER = 150;
-
   const CARD = 'tool-card';
 
-  /** The card that shows: whose, where, and what brought it. */
-  let shown = $state.raw<{ tool: BarTool; at: { middle: number; bottom: number }; by: 'pointer' | 'keyboard' } | null>(null);
   let bar = $state<HTMLElement>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Whether Tab moves the focus now. A dialog that closes gives it back to a tool too, which asks for no card. */
-  let tabbing = false;
+  const cards = new HoverCards<BarTool>(() => bar);
 
   const tools = $derived(
     buttons.map(({ tool, action: id, name }) => {
@@ -38,65 +30,18 @@
     }),
   );
   /** Its tool may have left the bar meanwhile. */
-  const card = $derived(shown && tools.find(({ tool }) => tool === shown?.tool));
-
-  function show(tool: BarTool, button: HTMLElement, by: 'pointer' | 'keyboard'): void {
-    clearTimeout(timer);
-    const { left, width } = button.getBoundingClientRect();
-    // Below the whole bar, so that in a narrow view it hides none of the other rows.
-    shown = { tool, at: { middle: left + width / 2, bottom: (bar ?? button).getBoundingClientRect().bottom }, by };
-  }
-
-  function hide(): void {
-    clearTimeout(timer);
-    shown = null;
-  }
-
-  function leave(): void {
-    clearTimeout(timer);
-    if (shown?.by === 'pointer') timer = setTimeout(hide, LINGER);
-  }
-
-  function enter(tool: BarTool, event: PointerEvent & { currentTarget: HTMLElement }): void {
-    if (event.pointerType === 'touch') return;
-    const button = event.currentTarget;
-    clearTimeout(timer);
-    // From one tool to the next there is nothing to wait for.
-    if (shown) show(tool, button, 'pointer');
-    else timer = setTimeout(() => show(tool, button, 'pointer'), REST);
-  }
+  const card = $derived(cards.shown && tools.find(({ tool }) => tool === cards.shown?.key));
 
   function click(tool: BarTool, id: string, event: MouseEvent & { currentTarget: HTMLElement }): void {
-    if (!actions.isEnabled(id)) {
-      // Enter and Space click too, without a pointer to count the clicks of.
-      if (shown?.tool !== tool) show(tool, event.currentTarget, event.detail === 0 ? 'keyboard' : 'pointer');
-      return;
-    }
+    if (!actions.isEnabled(id)) return cards.refuse(tool, event);
     // The card stays away until the pointer comes back to the tool.
-    hide();
+    cards.hide();
     actions.run(id);
   }
-
-  // Escape takes the card away. When the keyboard brought it, the key is for
-  // the card alone; else it also does what it does without one.
-  function onkeydowncapture(event: KeyboardEvent): void {
-    tabbing = event.key === 'Tab';
-    if (event.key !== 'Escape' || !shown) return;
-    if (shown.by === 'keyboard') {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    hide();
-  }
-
-  onDestroy(() => clearTimeout(timer));
 </script>
 
-<svelte:document {onkeydowncapture} onkeyupcapture={() => (tabbing = false)} />
-<svelte:window onresize={hide} />
-
 <div class="row">
-  <div class="bar" role="toolbar" aria-label={label} bind:this={bar}>
+  <div class="bar" role="toolbar" aria-label={label} bind:this={bar} {@attach cards.attach}>
     {#each tools as { tool, id, enabled, name, pressed } (tool)}
       <button
         type="button"
@@ -104,10 +49,10 @@
         aria-disabled={enabled ? undefined : 'true'}
         aria-pressed={pressed}
         aria-describedby={card?.tool === tool ? CARD : undefined}
-        onpointerenter={(event) => enter(tool, event)}
-        onpointerleave={leave}
-        onfocus={({ currentTarget }) => tabbing && show(tool, currentTarget, 'keyboard')}
-        onblur={hide}
+        onpointerenter={(event) => cards.enter(tool, event)}
+        onpointerleave={cards.leave}
+        onfocus={(event) => cards.focus(tool, event)}
+        onblur={cards.hide}
         onclick={(event) => click(tool, id, event)}
       >
         <ToolIcon {tool} />{name}
@@ -115,8 +60,8 @@
     {/each}
   </div>
 </div>
-{#if shown && card}
-  <ToolCard id={CARD} tool={card.tool} name={card.name} why={card.why} at={shown.at} onpointerenter={() => clearTimeout(timer)} onpointerleave={leave} />
+{#if cards.shown && card}
+  <ToolCard id={CARD} tool={card.tool} name={card.name} why={card.why} at={cards.shown.at} onpointerenter={cards.stay} onpointerleave={cards.leave} />
 {/if}
 
 <style>

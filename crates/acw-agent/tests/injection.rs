@@ -125,7 +125,7 @@ impl Host for App {
         None
     }
 
-    fn look(&mut self) -> Option<Look> {
+    fn look(&mut self, _: usize) -> Option<Look> {
         None
     }
 
@@ -137,7 +137,7 @@ impl Host for App {
         true
     }
 
-    fn changed(&self) -> bool {
+    fn changed(&self, _: usize) -> bool {
         true
     }
 }

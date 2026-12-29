@@ -50,7 +50,8 @@ pub struct Task {
 /// a part that is there, mounts for bought components, the plan of a whole
 /// project, a part asked for as a file, what the project remembers, why a
 /// value is what it is, the filament for a part, the recovery from a planted
-/// failure, and the harder tasks from the reference car.
+/// failure, a run of several stages, and the harder tasks from the reference
+/// car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -99,14 +100,26 @@ pub enum Group {
     /// face that goes away under a hole, a part longer than the printer, a
     /// size that contradicts the library (F-203, F-214, F-507).
     Recovery,
+    /// Several parts built without the user in between: the stages of a run,
+    /// a question it leaves open, and the choice at the end (F-205, F-215). A
+    /// model the app starts no run with has no such task.
+    Runs,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
     Car,
 }
 
+impl Task {
+    /// Whether the user has a run of stages in it, which not every model can
+    /// do (F-215).
+    pub fn runs(&self) -> bool {
+        self.rounds.iter().any(|round| round.run.is_some())
+    }
+}
+
 impl Group {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -123,6 +136,7 @@ impl Group {
         Self::Materials,
         Self::Optimizing,
         Self::Recovery,
+        Self::Runs,
         Self::Car,
     ];
 
@@ -150,6 +164,7 @@ impl Group {
             Self::Materials => "materials",
             Self::Optimizing => "optimizing",
             Self::Recovery => "recovery",
+            Self::Runs => "runs",
             Self::Car => "car",
         }
     }
@@ -233,9 +248,39 @@ pub struct Round {
     /// the whole project (F-203).
     #[serde(default)]
     pub settled: Vec<Settled>,
+    /// The user lets the model build the plan's stages alone, and decides at
+    /// the end which of them stay (F-215).
+    #[serde(default)]
+    pub run: Option<Alone>,
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
+}
+
+/// What the user does in a run of several stages (F-215): they start it from
+/// the plan card, answer what it left open, and take the stages they want.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alone {
+    /// The part whose stage waits for an answer while all the others are
+    /// built: a question of the project plan keeps it from its start (F-901).
+    #[serde(default)]
+    pub waits: Option<String>,
+    /// What the user can answer, whoever asks and whenever. Any other question
+    /// takes its default.
+    #[serde(default)]
+    pub knows: Vec<Known>,
+    /// The part whose stage the user leaves out at the end (F-205).
+    #[serde(default)]
+    pub rejects: Option<String>,
+}
+
+/// An answer the user has to a question that says one of `about`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Known {
+    pub about: Phrases,
+    pub answer: String,
 }
 
 /// A face the user picks in the viewport, by its name (Appendix B, 5.1).
@@ -1054,6 +1099,16 @@ impl Suite {
             if round.changes_nothing && (round.plans_project || round.edit_plan.is_some()) {
                 return Err(bad(format!(
                     "round {}: a round that changes nothing has no plan",
+                    n + 1
+                )));
+            }
+            let builds = !round.changes_nothing && !round.plans_project;
+            if let Some(run) = &round.run
+                && (!builds || run.knows.iter().any(|known| names_nothing(&known.about)))
+            {
+                return Err(bad(format!(
+                    "round {}: a run builds something, and what the user knows is named in a \
+                     word or more",
                     n + 1
                 )));
             }

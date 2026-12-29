@@ -9,6 +9,7 @@ interface Kept {
 
 /** A conversation as it is read back: what was under way when its project closed is over. */
 function readBack(chat: ChatView): ChatView {
+  const undecided = (state: string) => state === 'working' || state === 'waiting';
   const live = chat.turn !== null || chat.waiting === 'confirmation';
   const last = chat.messages.at(-1);
   const waiting = chat.waiting === 'answers' || chat.waiting === 'approval' || chat.waiting === 'project_plan' ? chat.waiting : null;
@@ -27,8 +28,9 @@ function readBack(chat: ChatView): ChatView {
       images: m.images.map((image) => ({ ...image, kept: false })),
     })),
     plans: chat.plans.map((p) =>
-      p.state === 'building' || p.state === 'review' ? { ...p, state: 'lost', ended: p.ended ?? reply } : p,
+      ['building', 'review', 'running'].includes(p.state) ? { ...p, state: 'lost', ended: p.ended ?? reply } : p,
     ),
+    runs: chat.runs.map((run) => (undecided(run.state) ? { ...run, state: 'lost', can_go_on: false } : run)),
   };
 }
 

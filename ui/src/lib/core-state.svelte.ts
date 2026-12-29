@@ -77,6 +77,9 @@ import type {
   SteeringView,
   VehicleView,
   PlanInput,
+  RunLimits,
+  ChosenStage,
+  WorkMode,
   PlanTried,
   PreviewView,
   Price,
@@ -217,6 +220,9 @@ export class CoreState {
     plans: [],
     proposals: [],
     offers: [],
+    runs: [],
+    mode: 'auto',
+    can_run: true,
     waiting: null,
     confirming: null,
     // Until the first snapshot brings the core's.
@@ -1085,6 +1091,36 @@ export class CoreState {
     return this.tell('chat_approve', { plan, edited });
   }
 
+  /** Asks for the plan of the reply `plan` once more, with stages (F-215). */
+  askForStages(plan: number): Promise<boolean> {
+    return this.tell('chat_ask_stages', { plan });
+  }
+
+  /** Approves the plan card of the reply `plan` as a run of its stages within `limits` (F-215). */
+  startRun(plan: number, edited: PlanInput | null, limits: RunLimits): Promise<boolean> {
+    return this.tell('chat_run', { plan, edited, limits });
+  }
+
+  /** Answers what the stage at `stage` of the run asked; `null` takes the question's default (F-215). */
+  answerStage(stage: number, answers: (string | null)[]): Promise<boolean> {
+    return this.tell('chat_run_answer', { stage, answers });
+  }
+
+  /** Lets the run that waits go on (F-215). */
+  goOnWithRun(): Promise<boolean> {
+    return this.tell('chat_run_go_on', {});
+  }
+
+  /** Keeps `stages` of the run that waits, each as an undo step of its own, and rejects the others (F-205, F-215). */
+  acceptStages(stages: ChosenStage[]): Promise<boolean> {
+    return this.tell('chat_run_accept', { stages });
+  }
+
+  /** Says how the assistant builds plans from now on (F-215). */
+  setWorkMode(mode: WorkMode): Promise<boolean> {
+    return this.run('chat_mode', { mode });
+  }
+
   /**
    * Starts a new conversation; the one before stays in the list (D-11).
    * One that cannot be written is left only with `dropUnsaved`.
@@ -1214,7 +1250,20 @@ export class CoreState {
   }
 
   /** As {@link run}, for what the user tells the assistant: `telling` says how far it is. */
-  private async tell<C extends 'chat_send' | 'chat_answer' | 'chat_approve' | 'chat_confirm' | 'chat_accept' | 'chat_reject'>(
+  private async tell<
+    C extends
+      | 'chat_send'
+      | 'chat_answer'
+      | 'chat_approve'
+      | 'chat_ask_stages'
+      | 'chat_run'
+      | 'chat_run_answer'
+      | 'chat_run_go_on'
+      | 'chat_run_accept'
+      | 'chat_confirm'
+      | 'chat_accept'
+      | 'chat_reject',
+  >(
     command: C,
     args: Commands[C]['args'],
   ): Promise<boolean> {

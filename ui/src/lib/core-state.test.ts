@@ -497,6 +497,8 @@ describe('core state', () => {
       retry: null,
       model: 'm',
       by: null,
+      stage: null,
+      asks_stages: false,
     };
     const abilities = { images: true, tools: true, thinking: true };
     state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m', abilities), messages: [reply], turn: 7 } } });

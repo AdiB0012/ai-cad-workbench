@@ -73,13 +73,14 @@ pub mod steering;
 pub mod story;
 pub mod target;
 pub mod test_piece;
+pub mod ties;
 pub mod timeline;
 pub mod tools;
 pub mod types;
 pub mod verify;
 pub mod versions;
 
-pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
+pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks, Stage};
 pub use core_executor::CoreExecutor;
 pub use envelope::{Envelope, FeatureAt, Moved, Outcome, Warning};
 pub use error::{ErrorCode, ToolError};

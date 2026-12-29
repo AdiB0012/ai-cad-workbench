@@ -1,0 +1,20 @@
+[
+  {
+    "tool": "set_project_plan",
+    "input": {
+      "items": [
+        {"id": "deck", "note": "Everything else is fixed to it"},
+        {"id": "battery_tray", "name": "Battery tray", "needs": ["deck"]},
+        {"id": "bumper", "needs": ["deck"], "note": "In front of the deck"}
+      ],
+      "questions": [
+        {
+          "id": "battery",
+          "question": "How long and how wide is the battery of the rover?",
+          "proposal": "96 mm long and 47 mm wide",
+          "blocks": ["battery_tray"]
+        }
+      ]
+    }
+  }
+]

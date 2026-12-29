@@ -402,6 +402,43 @@ pub struct PlanSpace {
     pub to_mm: [Length; 3],
 }
 
+/// The most stages one plan has.
+pub const MAX_STAGES: usize = 20;
+
+// A piece of a larger plan that has a build of its own (F-215).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct PlanStage {
+    pub id: Id,
+    /// For the user, in one sentence.
+    pub builds: Text<3, 300>,
+    /// The parts it makes or changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<List<Id, 0, ANY>>,
+    /// The earlier stages it builds on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<List<Id, 0, MAX_STAGES>>,
+    #[schemars(range(min = 1, max = MAX_CALLS))]
+    pub call_count: u32,
+}
+
+impl PlanStage {
+    pub fn makes(&self) -> impl Iterator<Item = &str> {
+        self.parts
+            .iter()
+            .flat_map(|list| list.iter())
+            .map(Id::as_str)
+    }
+
+    pub fn builds_on(&self) -> impl Iterator<Item = &str> {
+        self.needs
+            .iter()
+            .flat_map(|list| list.iter())
+            .map(Id::as_str)
+    }
+}
+
 /// The tools the act phase offers, in name order.
 static ACT_TOOLS: LazyLock<Vec<&'static ToolSpec>> =
     LazyLock::new(|| Registry::new().offered(&Context::agent(Phase::Act)));
@@ -473,6 +510,11 @@ pub struct SubmitPlanInput {
     /// Rooms for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spaces: Option<List<PlanSpace, 0, MAX_BOUGHT>>,
+    /// Only for a long plan: the parts, or the steps of a complex part, to
+    /// build and check one by one. What several share comes first: sizes,
+    /// spaces, interfaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stages: Option<List<PlanStage, 0, MAX_STAGES>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
     /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -498,6 +540,39 @@ impl SubmitPlanInput {
     /// The spaces the plan makes.
     pub fn rooms(&self) -> impl Iterator<Item = &PlanSpace> {
         self.spaces.iter().flat_map(|list| list.iter())
+    }
+
+    /// The stages of a larger plan, in the order they are built (F-215).
+    pub fn staged(&self) -> impl Iterator<Item = &PlanStage> {
+        self.stages.iter().flat_map(|list| list.iter())
+    }
+
+    /// Each stage builds on earlier ones alone, so the list is an order to
+    /// build them in.
+    fn check_stages(&self) -> Result<(), Problem> {
+        let mut seen = std::collections::BTreeSet::new();
+        for (n, stage) in self.staged().enumerate() {
+            let at = |field: &str| format!("stages[{n}].{field}");
+            if !(1..=MAX_CALLS).contains(&stage.call_count) {
+                return Err(Problem::new(
+                    at("call_count"),
+                    format!("a stage takes 1 to {MAX_CALLS} tool calls"),
+                ));
+            }
+            if let Some(later) = stage.builds_on().find(|id| !seen.contains(id)) {
+                return Err(Problem::new(
+                    at("needs"),
+                    format!("{later:?} is no stage before this one"),
+                ));
+            }
+            if !seen.insert(stage.id.as_str()) {
+                return Err(Problem::new(
+                    at("id"),
+                    format!("{:?} is listed twice", stage.id.as_str()),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn check_layout(&self) -> Result<(), Problem> {
@@ -547,12 +622,16 @@ impl SubmitPlanInput {
     }
 
     /// The tool calls the plan's build needs, as far as the plan says: its
-    /// count, and at least one for each step. A step may take many calls,
-    /// such as the seventeen outlines of one loft, so the steps alone say
-    /// little.
+    /// count, or that of its stages together, and at least one for each step.
+    /// A step may take many calls, such as the seventeen outlines of one
+    /// loft, so the steps alone say little.
     pub fn calls_needed(&self) -> u32 {
         let steps = u32::try_from(self.steps.len()).unwrap_or(MAX_CALLS);
-        self.call_count.unwrap_or(0).max(steps).min(MAX_CALLS)
+        let staged = self
+            .staged()
+            .fold(0, |sum: u32, stage| sum.saturating_add(stage.call_count));
+        let count = self.call_count.unwrap_or(0).max(staged);
+        count.max(steps).min(MAX_CALLS)
     }
 
     fn check_calls(&self) -> Result<(), Problem> {
@@ -665,6 +744,7 @@ impl Validate for SubmitPlanInput {
     fn validate(&self) -> Result<(), Problem> {
         self.check_parameters()?;
         self.check_layout()?;
+        self.check_stages()?;
         self.check_tools()?;
         self.check_calls()?;
         let mut seen = std::collections::BTreeSet::new();
@@ -719,7 +799,7 @@ impl Tool for SubmitPlan {
         executor: &[Runs::Core],
         fit_critical: false,
         summary: "The plan card. The core measures its assertions (F-204), and refuses components that do not fit (F-407).",
-        requirements: &["F-204", "F-404", "F-407"],
+        requirements: &["F-204", "F-215", "F-404", "F-407"],
         errors: &[ErrorCode::InvalidInput, ErrorCode::CheckFailed],
     };
     type Input = SubmitPlanInput;

@@ -13,8 +13,10 @@
 //! is unless the task edits it, declines any call that waits for a click
 //! but the slicer the task asks for (F-509), and accepts the build whatever
 //! Verify found, and the plan of the whole project where the task asks for
-//! one (F-901). A round that changes nothing has nothing to accept: it ends
-//! with the model's answer (F-509, F-702). It keeps what the model offers to
+//! one (F-901). In a round with a run it lets the model build the plan's
+//! stages alone, answers what they left open, and accepts all of them but the
+//! one the task leaves out (F-205, F-215). A round that changes nothing has
+//! nothing to accept: it ends with the model's answer (F-509, F-702). It keeps what the model offers to
 //! remember only in a round that decides something for the whole project
 //! (F-212). Whether the result is right is for the hidden checks to say.
 
@@ -23,11 +25,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use acw_agent::language;
+use acw_agent::run::{RunLimits, StageState};
 use acw_agent::{Cause, Limit, Outcome};
 use acw_app::chat::{ChatView, MessageView};
 use acw_app::clock;
 use acw_app::geometry::{WorkerGeometry, with_app_cache, worker_spec};
 use acw_app::models::{CapabilityValue, ClaudeCodeFound};
+use acw_app::run::{Chosen, RunView, StageView};
 use acw_app::selection::Target;
 use acw_app::settings::AppSettings;
 use acw_app::workbench::{ChatTurn, Failure, Workbench};
@@ -44,7 +48,7 @@ use crate::Error;
 use crate::hidden;
 use crate::models::{Estimating, MemoryKeys, ModelSpec, Playing, PromptCache};
 use crate::report::{self, Finding, RoundResult, TaskResult, Usage};
-use crate::task::{PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
+use crate::task::{Alone, PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
 
 /// How long the worker may take for one call: the first waits for the
 /// kernel to load.
@@ -54,6 +58,10 @@ const WORKER_CALL: Duration = Duration::from_secs(180);
 /// approval, and a declined click or two. A round that needs more is
 /// going in circles.
 const MAX_ACTIONS: usize = 8;
+
+/// How many more a run may take: the plan in stages, and the answers that its
+/// stages wait for.
+const MORE_FOR_A_RUN: usize = 6;
 
 /// The undo step a round's Accept makes.
 const ACCEPT_LABEL: &str = "Assistant: evaluation task";
@@ -324,6 +332,13 @@ impl Harness {
         self.window_tokens
     }
 
+    /// Whether the app starts a run of several stages with the model (F-215):
+    /// not in a small window, and not with a program that runs its own tools.
+    pub fn can_run(&mut self) -> bool {
+        self.wb.publish();
+        self.wb.snapshot().slices.chat.can_run
+    }
+
     /// Ends the worker.
     pub fn shutdown(self) {
         self.runtime.block_on(self.supervisor.shutdown());
@@ -573,7 +588,8 @@ impl Harness {
         let opened_before = self.opened().len();
         let revision = self.revision();
         let mut action = Action::Send(round.say.clone());
-        for _ in 0..MAX_ACTIONS {
+        let most = MAX_ACTIONS + round.run.as_ref().map_or(0, |_| MORE_FOR_A_RUN);
+        for _ in 0..most {
             let at = clock::now();
             let started = match &action {
                 Action::Send(text) => self.wb.chat_send(text, &at).map(Some),
@@ -582,6 +598,11 @@ impl Harness {
                     self.wb.chat_approve(*reply, edited.as_ref(), &at).map(Some)
                 }
                 Action::Click(allow) => self.wb.chat_confirm(*allow, &at),
+                Action::AskStages(reply) => self.wb.chat_ask_stages(*reply, &at).map(Some),
+                Action::Run(reply, limits) => self.wb.chat_run(*reply, None, *limits, &at),
+                Action::AnswerStage(stage, answers) => {
+                    self.wb.chat_run_answer(*stage, answers, &at)
+                }
             };
             let turn = match started {
                 Ok(turn) => turn,
@@ -604,7 +625,11 @@ impl Harness {
                     let count = chat.questions.as_ref().map_or(0, |q| q.items.len());
                     trace.questions += count;
                     trace.times_asked += 1;
-                    action = Action::Answer(answers(&round.answers, count));
+                    let mut given = answers(&round.answers, count);
+                    if let (Some(alone), Some(asked)) = (&round.run, &chat.questions) {
+                        given = known(alone, asked.items.iter().map(|q| q.question.as_str()));
+                    }
+                    action = Action::Answer(given);
                 }
                 Some("project_plan") => {
                     let slices = self.wb.snapshot().slices;
@@ -649,8 +674,50 @@ impl Harness {
                         trace.ended = Some("waits for an approval without a plan".into());
                         break;
                     };
+                    if round.run.is_some() {
+                        let picks = plan.picks.filter(|picks| picks.stages > 1);
+                        action = match picks {
+                            Some(picks) => Action::Run(plan.reply, picks.limits),
+                            None if !trace.asked_stages => Action::AskStages(plan.reply),
+                            None => {
+                                trace.ended = Some("the plan has no stages".into());
+                                break;
+                            }
+                        };
+                        trace.asked_stages |= matches!(action, Action::AskStages(_));
+                        continue;
+                    }
                     let edited = round.edit_plan.as_ref().map(|e| edit(&plan.proposed, e));
                     action = Action::Approve(plan.reply, edited);
+                }
+                Some("run") => {
+                    let run = chat.runs.last().zip(round.run.as_ref());
+                    let Some((run, alone)) = run else {
+                        trace.ended = Some("waits for a run that is not there".into());
+                        break;
+                    };
+                    if trace.first_wait.is_none() {
+                        trace.first_wait = Some(run.clone());
+                    }
+                    let open = |stage: &StageView| stage.state == StageState::Asked;
+                    if let Some(at) = run.stages.iter().position(open) {
+                        let asked = &run.stages[at].questions;
+                        trace.asks.extend(asked.iter().map(|q| q.question.clone()));
+                        let given = known(alone, asked.iter().map(|q| q.question.as_str()));
+                        action = Action::AnswerStage(at, given);
+                        continue;
+                    }
+                    trace.corrected = self.say_yes(&chat);
+                    trace.last_wait = Some(run.clone());
+                    trace.verdict.clone_from(&run.verdict);
+                    trace.verify_rounds = 1;
+                    let taken = self.wb.chat_run_accept(&taken(run, alone), &clock::now());
+                    trace.ended = Some(match taken {
+                        Ok(()) => report::ACCEPTED.into(),
+                        Err(f) => format!("not accepted: {}", f.detail),
+                    });
+                    self.settle();
+                    break;
                 }
                 Some("review") => {
                     trace.corrected = self.say_yes(&chat);
@@ -932,6 +999,7 @@ impl Harness {
             last.proposals
                 .splice(0..0, before.proposals.iter().cloned());
             last.offers.splice(0..0, before.offers.iter().cloned());
+            last.runs.splice(0..0, before.runs.iter().cloned());
         }
         last
     }
@@ -1038,6 +1106,12 @@ enum Action {
     Approve(u64, Option<Value>),
     /// Allows or declines the call that waits for a click.
     Click(bool),
+    /// Asks for the plan of that reply in stages.
+    AskStages(u64),
+    /// Lets the plan of that reply be built stage by stage, within the limits.
+    Run(u64, RunLimits),
+    /// Answers what a stage of the run asked.
+    AnswerStage(usize, Vec<Option<String>>),
 }
 
 /// What happened in a round, for its behaviour findings.
@@ -1078,6 +1152,11 @@ struct Trace {
     offered: Vec<String>,
     /// Why an offer the user clicked on was not kept.
     not_kept: Option<String>,
+    /// The user had to ask for a plan in stages (F-215).
+    asked_stages: bool,
+    /// The run as it first came to wait, and as the user decided on it.
+    first_wait: Option<RunView>,
+    last_wait: Option<RunView>,
     /// What the model answered in another language than the user's (F-201).
     strayed: Option<String>,
     ended: Option<String>,
@@ -1113,6 +1192,45 @@ fn answers(given: &[String], count: usize) -> Vec<Option<String>> {
     (0..count)
         .map(|i| given.get(i).filter(|a| !a.trim().is_empty()).cloned())
         .collect()
+}
+
+/// The answers of a user who lets the model work alone: what they know about
+/// each question of `asked`, and the default of any other.
+fn known<'a>(alone: &Alone, asked: impl Iterator<Item = &'a str>) -> Vec<Option<String>> {
+    asked
+        .map(|question| {
+            let mut known = alone.knows.iter();
+            known
+                .find(|known| hidden::leaves_open(&known.about, question))
+                .map(|known| known.answer.clone())
+        })
+        .collect()
+}
+
+/// The stages of `run` the user takes: every one that built something but the
+/// one that makes the part they leave out, and what cannot stay without it.
+fn taken(run: &RunView, alone: &Alone) -> Vec<Chosen> {
+    let left_out: Vec<usize> = (0..run.stages.len())
+        .filter(|&n| makes(&run.stages[n], alone.rejects.as_deref()))
+        .collect();
+    run.stages
+        .iter()
+        .enumerate()
+        .filter(|(n, stage)| {
+            stage.state == StageState::Built
+                && !left_out.contains(n)
+                && !stage.rests_on.iter().any(|on| left_out.contains(on))
+        })
+        .map(|(stage, _)| Chosen {
+            stage,
+            label: format!("{ACCEPT_LABEL}, stage {}", stage + 1),
+        })
+        .collect()
+}
+
+/// Whether the stage makes or changes `part`.
+fn makes(stage: &StageView, part: Option<&str>) -> bool {
+    part.is_some_and(|part| stage.parts.iter().any(|made| made == part))
 }
 
 /// The plan card with the user's edit (F-204): the summary, a step at the
@@ -1154,6 +1272,66 @@ fn ended(round: &Round, why: String, behaviour: Vec<Finding>) -> RoundResult {
             .collect(),
         passed: false,
     }
+}
+
+/// How a run of stages went (F-215): the plan had stages, all of them were
+/// built and sound, the one with an open question alone waited for its
+/// answer, and the part the user leaves out had a stage to itself.
+fn alone_with_it(alone: &Alone, trace: &Trace) -> Vec<Finding> {
+    let mut found = Vec::new();
+    if trace.asked_stages {
+        // The card asks for them with a click, so the user still gets a run.
+        let why = "the plan came without stages, and the user asked for them";
+        found.push(Finding::fail("stages_first_try", why).as_note());
+    }
+    let Some(run) = &trace.last_wait else {
+        found.push(Finding::fail("stages", "no run came to its end"));
+        return found;
+    };
+    let not_sound: Vec<String> = run
+        .stages
+        .iter()
+        .filter(|stage| stage.state != StageState::Built || !stage.sound)
+        .map(|stage| format!("{} ({:?})", stage.id, stage.state))
+        .collect();
+    found.push(if not_sound.is_empty() {
+        let count = run.stages.len();
+        Finding::pass("stages", format!("built {count} stages, all sound"))
+    } else {
+        let left = not_sound.join(", ");
+        Finding::fail("stages", format!("not built, or not sound: {left}"))
+    });
+    if let Some(part) = &alone.waits {
+        let first = trace.first_wait.as_ref().unwrap_or(run);
+        let right = first.stages.iter().all(|stage| {
+            let waits = stage.state == StageState::Asked;
+            waits == makes(stage, Some(part)) && (waits || stage.state == StageState::Built)
+        });
+        let states: Vec<String> = first
+            .stages
+            .iter()
+            .map(|stage| format!("{}: {:?}", stage.id, stage.state))
+            .collect();
+        let states = states.join(", ");
+        found.push(
+            if right && first.stages.iter().any(|s| makes(s, Some(part))) {
+                Finding::pass("went_on", format!("only {part} waited for the user"))
+            } else {
+                Finding::fail("went_on", format!("{part} alone was to wait: {states}"))
+            },
+        );
+    }
+    if let Some(part) = &alone.rejects {
+        let own = run.stages.iter().filter(|s| makes(s, Some(part)));
+        let own: Vec<_> = own.collect();
+        found.push(match &own[..] {
+            [stage] if stage.parts.len() == 1 => {
+                Finding::pass("left_out", format!("{part} was left out by itself"))
+            }
+            _ => Finding::fail("left_out", format!("{part} has no stage to itself")),
+        });
+    }
+    found
 }
 
 /// How the model went about the round (F-203, F-204, AD-18): whether it
@@ -1262,6 +1440,9 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
     // A plan of the project builds nothing, so there is nothing to verify.
     if round.plans_project {
         return found;
+    }
+    if let Some(alone) = &round.run {
+        found.extend(alone_with_it(alone, trace));
     }
     found.push(match &trace.verdict {
         Some(v) if v.passed() => {
