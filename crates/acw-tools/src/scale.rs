@@ -102,7 +102,9 @@ fn names_in(size: Option<&Value>) -> BTreeSet<String> {
 /// those drawn for a cut.
 fn kept(model: &ProjectState) -> Vec<Kept> {
     let mut found = Vec::new();
-    for part in model.part_ids() {
+    // A part that follows another one has the other's sizes.
+    let own = |part: &&str| acw_core::mirrored::original(model, part).is_none();
+    for part in model.part_ids().filter(own) {
         let features = model.part(part).and_then(|graph| graph.get("features"));
         let features: &[Value] = features
             .and_then(Value::as_array)

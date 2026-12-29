@@ -1,0 +1,14 @@
+{
+  "make": {
+    "tool": "mirror_part",
+    "input": {
+      "part": "side_pod_right",
+      "of": "side_pod_left",
+      "across": "XZ",
+      "name": "Side pod right",
+      "texts": [{ "id": "label", "text": "R" }],
+      "intent": "The mirror image of Side pod left"
+    }
+  },
+  "free": { "tool": "mirror_part", "input": { "part": "side_pod_right" } }
+}

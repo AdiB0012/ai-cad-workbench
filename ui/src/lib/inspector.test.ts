@@ -35,6 +35,15 @@ describe('inspected', () => {
     expect(inspected(state, view)?.title).toBe('wheel_fl');
   });
 
+  it('says of a mirrored place what it mirrors and across which plane (F-111)', async () => {
+    const { state, view } = car;
+    expect((await state.edit('mirror_part', { part: 'nose_two', of: 'nose' }, 'Mirror'))?.ok).toBe(true);
+    await select('nose_two');
+    const shown = inspected(state, view);
+    expect(shown?.subtitle).toBe('Part on the mirror image of Nose');
+    expect(shown?.inputs?.lines).toContainEqual(['Mirrored across', 'XZ']);
+  });
+
   it('writes numbers with their unit, and an expression as it is', async () => {
     await select('battery_tray');
     // An offset of zero says nothing.

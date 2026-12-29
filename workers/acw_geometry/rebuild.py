@@ -164,7 +164,7 @@ from acw_geometry.wall import fault as wall_fault
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
              "boolean", "pattern", "mirror", "hole", "standard_part", "component", "import", "pin",
-             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text", "gear")
+             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text", "gear", "mirror_image")
 
 
 packed_class(Names)
@@ -256,6 +256,20 @@ class Anchor:
     # in mm: that much must be left of the shoulder (F-505).
     steps_mm: tuple[float, float] | None = None
 
+    def moved(self, trsf: gp_Trsf, prefix: str) -> Anchor:
+        """The anchor of a copy, whose names start with `prefix`."""
+        return Anchor(_under(prefix, self.label), self.point.Transformed(trsf),
+                      self.normal.Transformed(trsf),
+                      None if self.floor is None else _under(prefix, self.floor),
+                      None if self.pocket is None else _under(prefix, self.pocket), self.kind,
+                      self.follows, self.radius, self.steps_mm)
+
+
+def _under(prefix: str, name: str) -> str:
+    """The name a copy's face has: `name` after the copy's `prefix`. What a
+    mirror image turns keeps its names, so it has none."""
+    return f"{prefix}/{name}" if prefix else name
+
 
 @packed_class
 @dataclass(frozen=True)
@@ -284,8 +298,8 @@ class Letters:
         return Letters(self.text,
                        [(char, [move(piece) for piece in pieces]) for char, pieces in self.drawn],
                        self.normal.Transformed(trsf), self.along.Transformed(trsf),
-                       f"{prefix}/{self.sides}", self.depth_mm,
-                       None if self.floor is None else f"{prefix}/{self.floor}")
+                       _under(prefix, self.sides), self.depth_mm,
+                       None if self.floor is None else _under(prefix, self.floor))
 
 
 @packed_class
@@ -305,6 +319,16 @@ class Copyable:
     letters: Letters | None = None
     # The names of faces the feature made in several pieces (`Names.pieces`).
     pieces: dict[str, int] = field(default_factory=dict)
+
+    def moved(self, trsf: gp_Trsf) -> Copyable:
+        """The same, moved with the whole part: every name stays."""
+        mover = BRepBuilderAPI_Transform(self.shape, trsf, True)
+        names = {name: [TopoDS.Face(mover.ModifiedShape(face)) for face in faces]
+                 for name, faces in self.names.items()}
+        return Copyable(self.feature, mover.Shape(), names, self.operation,
+                        [anchor.moved(trsf, "") for anchor in self.anchors],
+                        None if self.letters is None else self.letters.moved(trsf, ""),
+                        self.pieces)
 
 
 # A hole feature's points, with their ids, and the outward normal of the face
@@ -360,6 +384,9 @@ class Replay:
     # mirrors, and what the ones before it did, packed.
     copies: list[Copyable] = field(default_factory=list)
     copied: dict[str, bytes] = field(default_factory=dict)
+    # The planes the whole part was mirrored in after a feature of `copied`,
+    # in order: `left_by` turns what it left only when something asks.
+    imaged: dict[str, list[str]] = field(default_factory=dict)
     # What each face reference resolved to, under (feature, name), in the
     # order the rebuild met them: the reference check's report (F-106).
     references: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
@@ -439,6 +466,13 @@ class Replay:
         frame, drawn = found
         return build_sketch(drawn, frame), drawn
 
+    def left_by(self, feature: str) -> list[Copyable]:
+        """What the earlier `feature` added, cut or placed, where it is now."""
+        items: list[Copyable] = unpack(self.copied[feature])
+        for plane in self.imaged.get(feature, []):
+            items = [item.moved(mirror_in(plane)) for item in items]
+        return items
+
     def blends(self) -> list[Blend]:
         """The fillets and chamfers, in the order of their features."""
         place = {made["id"]: i for i, made in enumerate(self.features)}
@@ -477,6 +511,7 @@ class Replay:
                          for sid, (frame, _) in self.sketches.items()},
             "references": list(self.references.values()),
             "swings": self.swings,
+            "imaged": self.imaged,
             "imported": {fid: stands.plain() for fid, stands in self.imported.items()},
             "features": self.features,
         }
@@ -505,6 +540,7 @@ class Replay:
         for entry in plain["references"]:
             state.references[entry["feature"], entry["reference"]] = entry
         state.swings = plain["swings"]
+        state.imaged = plain["imaged"]
         state.imported = {fid: Stands.of(stands) for fid, stands in plain["imported"].items()}
         state.features = plain["features"]
         return state
@@ -2288,7 +2324,7 @@ def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
     for source in features:
         if source not in replay.copied:
             raise RebuildError("INVALID_INPUT", fid, f"feature {source!r} left nothing to copy")
-        items.extend(unpack(replay.copied[source]))
+        items.extend(replay.left_by(source))
     return items
 
 
@@ -2306,12 +2342,7 @@ class _Copy:
         self.prefix = prefix
         self.mover = BRepBuilderAPI_Transform(item.shape, trsf, True)
         self.shape = self.mover.Shape()
-        self.anchors = [Anchor(f"{prefix}/{a.label}", a.point.Transformed(trsf),
-                               a.normal.Transformed(trsf),
-                               None if a.floor is None else f"{prefix}/{a.floor}",
-                               None if a.pocket is None else f"{prefix}/{a.pocket}", a.kind,
-                               a.follows, a.radius, a.steps_mm)
-                        for a in item.anchors]
+        self.anchors = [anchor.moved(trsf, prefix) for anchor in item.anchors]
         self._boxes: list[Bnd_Box] | None = None
 
     def names(self) -> Names:
@@ -2557,6 +2588,74 @@ def do_mirror(replay: Replay, f: dict[str, Any]) -> None:
     trsf.SetMirror(gp_Ax2(gp_Pnt(*frame.origin), gp_Dir(*frame.normal)))
     items = _copied(replay, f["features"], fid)
     _place(replay, fid, f.get("body", "main"), items, [(trsf, f"{fid}[1]")])
+
+
+def mirror_in(plane: str) -> gp_Trsf:
+    """The mirror image in a base plane through the part's origin."""
+    frame = base_frame(plane, 0.0)
+    trsf = gp_Trsf()
+    trsf.SetMirror(gp_Ax2(gp_Pnt(*frame.origin), gp_Dir(*frame.normal)))
+    return trsf
+
+
+def do_mirror_image(replay: Replay, f: dict[str, Any]) -> None:
+    """The whole part as its mirror image in a base plane (ACW-147).
+
+    Every body is turned as it is, so each face is as large as before, to the
+    last digit, and keeps its name. So do the standard parts, each of which
+    is its own mirror image. A component is bought and stays as it is: it
+    stands where its image would stand, its first axis the mirrored way, or
+    against it for the ones in `half_turned`, which are alike front to back
+    and not side to side.
+
+    A sketch from before is gone with it, and an imported file, which the
+    part only was drawn over.
+    """
+    fid = f["id"]
+    plane = f["plane"]
+    if plane not in ("XY", "XZ", "YZ"):
+        raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {plane!r}")
+    # The blends stay behind, so they are looked at before.
+    _refuse_open_blends(replay)
+    trsf = mirror_in(plane)
+    for name, body in replay.bodies.items():
+        replay.bodies[name] = _imaged(body, trsf)
+    for name, body in replay.standard.items():
+        placed = replay.components.get(name)
+        if placed is None:
+            replay.standard[name] = _imaged(body, trsf)
+            continue
+        along = placed.along.Transformed(trsf)
+        stands = Placed(placed.origin.Transformed(trsf), placed.outward.Transformed(trsf),
+                        along.Reversed() if name in f.get("half_turned", ()) else along,
+                        placed.solid)
+        move = gp_Trsf()
+        move.SetDisplacement(placed.axes, stands.axes)
+        replay.standard[name] = _imaged(body, move)
+        replay.components[name] = stands
+        # `settle` packs it again.
+        replay.packed.pop(f"components/{name}", None)
+    for name, (points, normal) in replay.holes.items():
+        replay.holes[name] = ([(pid, point.Transformed(trsf)) for pid, point in points],
+                              normal.Transformed(trsf))
+        replay.packed.pop(f"holes/{name}", None)
+    for name in replay.copied:
+        replay.imaged.setdefault(name, []).append(plane)
+    replay.sketches.clear()
+    replay.imported.clear()
+
+
+def _imaged(body: Body, trsf: gp_Trsf) -> Body:
+    """`body` moved or mirrored by `trsf`, with the names of its faces."""
+    mover = BRepBuilderAPI_Transform(body.shape, trsf, True)
+    shape = mover.Shape()
+    names = Names()
+    for name, faces in body.names.faces.items():
+        names.add(name, [mover.ModifiedShape(face) for face in faces])
+    names.lost = dict(body.names.lost)
+    names.pieces = dict(body.names.pieces)
+    names.bind(shape)
+    return Body(shape, names, letter_sides=body.letter_sides, teeth=body.teeth)
 
 
 # The ends of a pin joint, and of a dovetail (F-503). The core sends each
@@ -3166,6 +3265,9 @@ def do_text(replay: Replay, f: dict[str, Any]) -> None:
     and their floors `f.floor`; style `raised` stands them `depth_mm` out of
     the face, with the sides `f.outer` and the tops `f.top`. Every letter
     must lie inside the face, and an engraved one must keep its floor.
+
+    `mirrored` is the plane that a later `mirror_image` mirrors the part in:
+    the letters are drawn so that they read right after it.
     """
     fid = f["id"]
     style = f.get("style")
@@ -3187,8 +3289,10 @@ def do_text(replay: Replay, f: dict[str, Any]) -> None:
     names = Names()
     tools: list[TopoDS_Shape] = []
     drawn: list[tuple[str, list[TopoDS_Face]]] = []
+    lines = (_read_mirrored(frame, along, f["letters"], f["mirrored"]) if "mirrored" in f
+             else frame)
     for letter in f["letters"]:
-        pieces = [_piece(fid, frame, letter["char"], piece) for piece in letter["pieces"]]
+        pieces = [_piece(fid, lines, letter["char"], piece) for piece in letter["pieces"]]
         for piece in pieces:
             prism = BRepPrimAPI_MakePrism(piece, sweep)
             prism.Build()
@@ -3226,6 +3330,41 @@ def _upright(frame: Frame, at: list[float]) -> Frame:
     x = (-n[1] / level, n[0] / level, 0.0)
     y = (-n[2] * x[1], n[2] * x[0], level)
     return Frame(origin, x, y, n)
+
+
+def _read_mirrored(frame: Frame, along: gp_Dir, letters: list[dict[str, Any]],
+                   plane: str) -> Frame:
+    """The frame to draw a text's `letters` in, whose lines run `along` in
+    `frame`, so that they read right in the mirror image in `plane`.
+
+    The letters are turned over in the room they take, from left to right or
+    from top to bottom, whichever leaves the text in the image running and
+    standing the way it does here: a wall's stays upright, and one on a deck
+    reads from the same side of the car."""
+    across = gp_Dir(*frame.normal).Crossed(along)
+    through = gp_Dir(*base_frame(plane, 0.0).normal)
+    over = across if abs(across.Dot(through)) > abs(along.Dot(through)) + SQUARE_RAD else along
+    way = (over.X(), over.Y(), over.Z())
+    reach = [gp_Vec(gp_Pnt(*frame.origin), frame.point(at)).Dot(gp_Vec(over))
+             for letter in letters for piece in letter["pieces"]
+             for at in _corners_of(piece["outline"])]
+    shift = min(reach, default=0.0) + max(reach, default=0.0)
+
+    def turned(axis: tuple[float, float, float]) -> tuple[float, float, float]:
+        far = 2 * sum(a * w for a, w in zip(axis, way, strict=True))
+        return axis[0] - far * way[0], axis[1] - far * way[1], axis[2] - far * way[2]
+
+    o, n = frame.origin, frame.normal
+    # Turned over, the axes make a frame that looks the other way.
+    return Frame((o[0] + shift * way[0], o[1] + shift * way[1], o[2] + shift * way[2]),
+                 turned(frame.x), turned(frame.y), (-n[0], -n[1], -n[2]))
+
+
+def _corners_of(loop: dict[str, Any]) -> list[list[float]]:
+    """The points a letter's outline runs through: the ends of its lines, and
+    the ends and the middles of its arcs."""
+    return [loop["from_mm"], *(curve[i:i + 2] for curve in loop["curves"]
+                               for i in range(0, len(curve), 2))]
 
 
 def _no_letter(fid: str, char: str) -> RebuildError:
@@ -3450,6 +3589,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "split_joint": do_split_joint,
     "text": do_text,
     "gear": do_gear,
+    "mirror_image": do_mirror_image,
 }
 
 

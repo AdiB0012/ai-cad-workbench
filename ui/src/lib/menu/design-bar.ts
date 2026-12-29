@@ -93,12 +93,23 @@ export function openOver(window: Window, part: string, feature: string): void {
 }
 
 /**
- * Opens the form of the button `id`. The bar is Design's, so another mode
+ * Opens the form that makes a mirror image of `of`, or changes the one that
+ * `image` is (F-101). Where the original `stands` in a place, Assemble mode
+ * shows the image on the other side of it.
+ */
+export function openMirror(window: Window, of: string, image: string | null, stands: boolean): void {
+  window.menu.mirror = { of, image };
+  window.view.layoutForm = null;
+  openTool(window, 'mirrored', stands ? 'assemble' : 'design');
+}
+
+/**
+ * Opens the form of the button `id`. The bar is Design's, so another `mode`
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over'): void {
-  view.mode = 'design';
+export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over' | 'mirrored', mode: 'design' | 'assemble' = 'design'): void {
+  view.mode = mode;
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');
   menu.joint = null;

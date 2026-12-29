@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
 use acw_core::interface::taken_by;
+use acw_core::mirrored::{self, Mirrored};
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Why, display, expr};
 use serde_json::{Map, Value, json};
 
@@ -369,7 +370,9 @@ pub(crate) const THROUGH: &str = "through";
 /// `names`, at any depth of the feature.
 pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<String> {
     let mut found = BTreeSet::new();
-    for part in model.part_ids() {
+    // A part that follows another one has the other's features.
+    let own = |part: &&str| mirrored::original(model, part).is_none();
+    for part in model.part_ids().filter(own) {
         let Some(features) = model
             .part(part)
             .and_then(|g| g.get("features"))
@@ -574,7 +577,15 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         if let Some(orientation) = model.part(part).and_then(|g| g.get("orientation")) {
             entry.insert("orientation".into(), orientation.clone());
         }
-        if detail != Detail::Outline {
+        // F-101: its features are those of the part it follows.
+        let link = model.part(part).and_then(Mirrored::read);
+        if let Some(link) = &link {
+            entry.insert("mirror_image_of".into(), json!(link.of));
+            if !link.texts.is_empty() {
+                entry.insert("texts".into(), json!(link.texts));
+            }
+        }
+        if detail != Detail::Outline && link.is_none() {
             let features = model.part(part).and_then(|g| g.get("features"));
             let features = features.and_then(Value::as_array).into_iter().flatten();
             let ids: Vec<Value> = features
@@ -589,7 +600,7 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
                 entry.insert("feature_names".into(), json!(names));
             }
         }
-        if detail == Detail::Inputs {
+        if detail == Detail::Inputs && link.is_none() {
             entry.insert(
                 "inputs".into(),
                 feature_inputs(part, input.feature.as_ref().map(|id| id.as_str()), model)?,
@@ -747,6 +758,9 @@ fn submit_plan(input: &SubmitPlanInput) -> Outcome {
 /// A core error as the tool layer reports it.
 pub fn from_core(err: acw_core::Error) -> ToolError {
     use acw_core::Error as E;
+    if let E::Follows { part, original } = &err {
+        return crate::mirrored::change_the_other("part", part, original);
+    }
     let code = match err {
         E::Busy { .. } | E::Stale { .. } | E::NoWorkspace | E::UnknownSavepoint => {
             ErrorCode::Denied
@@ -754,7 +768,8 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
         E::NothingToUndo | E::NothingToRedo | E::Journal { .. } => ErrorCode::Denied,
         E::Reference { .. } => ErrorCode::RefNotFound,
         E::PlacementReference {
-            fault: Fault::NoElement | Fault::NoInterface | Fault::NoFace,
+            fault:
+                Fault::NoElement | Fault::NoInterface | Fault::NoFace | Fault::Mirrored | Fault::Across,
             ..
         }
         | E::JointReference {

@@ -41,6 +41,7 @@ pub mod layout;
 pub mod layouts;
 pub mod log;
 pub mod mass;
+pub mod mirrored;
 pub mod motion;
 mod mounting;
 mod moves;

@@ -64,6 +64,7 @@
   import { registerProgramActions } from './lib/programs';
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
+  import { registerMirrorActions } from './lib/mirror-actions';
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
@@ -141,6 +142,10 @@
 
   // And the files the user brought in, with their blueprints (F-700).
   $effect.pre(() => registerReferenceActions(actions, coreState, view, menu));
+
+  // And the mirrored parts, with their originals (F-101).
+  $effect.pre(() => registerMirrorActions(actions, coreState, view, menu));
+
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
 
@@ -315,9 +320,12 @@
     if (inView) untrack(() => (view.planOpen = false));
   });
 
-  // The tool bar and its form are Design's (spec section 7, "Modes").
+  // The tool bar and its form are Design's (spec section 7, "Modes"). That of
+  // a mirrored part is Assemble's too, where both parts stand (F-111), until
+  // a form of the layout takes its place.
   $effect.pre(() => {
-    if (view.mode !== 'design') menu.bar = null;
+    const beside = menu.bar === 'mirrored' && view.mode === 'assemble' && view.layoutForm === null;
+    if (view.mode !== 'design' && !beside) menu.bar = null;
   });
 
   // The parts a new plan or a waiting change points at show again when it

@@ -21,7 +21,7 @@ use acw_core::motion::{Kind, Net};
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::skeleton::Frame;
 use acw_core::units::Dimension;
-use acw_core::{ChangeSet, ProjectState, Transactions, carried, display, rebuild};
+use acw_core::{ChangeSet, ProjectState, Transactions, carried, display, mirrored, rebuild};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
 use acw_tools::target::made_for;
@@ -1387,7 +1387,7 @@ impl<'a> Measurer<'a> {
             if at == 0 {
                 // There an offset runs along the interface's own axes.
                 if place.on.skeleton().is_none() {
-                    return Err(format!("{id} stands on an interface, not on the skeleton"));
+                    return Err(format!("{id} does not stand on the skeleton"));
                 }
                 let mut pulled = place.clone();
                 let from = place.offset.clone();
@@ -1620,11 +1620,11 @@ impl<'a> Measurer<'a> {
         let mm = |value: f64| format!("{value} mm");
         let size = across.map(|i| mm(high[i] - low[i] + 2.0));
         let centre = across.map(|i| mm((low[i] + high[i]) / 2.0));
-        let mut graph = self
-            .state
-            .part(part)
-            .cloned()
-            .ok_or_else(|| format!("there is no part {part:?}"))?;
+        let graph = self.state.part(part);
+        let graph = graph.ok_or_else(|| format!("there is no part {part:?}"))?;
+        // A mirrored part takes no features of its own while it follows
+        // another one.
+        let mut graph = mirrored::set_free(graph);
         let bodies = bodies_of(&graph);
         let features = graph["features"]
             .as_array_mut()

@@ -56,7 +56,8 @@ function named(model: Model, t: Translate): FoundEntry[] {
       place: { part: id },
       twin: `selection.part.${id}`,
     })),
-    ...model.parts.flatMap((part) =>
+    // A mirrored part has its original's features, which are found there (F-101).
+    ...model.parts.filter(({ follows }) => follows === undefined).flatMap((part) =>
       part.features.map(({ id, name, kind }) => ({
         id: `find.feature.${part.id}.${id}`,
         title: name,

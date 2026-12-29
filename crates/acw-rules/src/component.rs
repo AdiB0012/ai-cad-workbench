@@ -485,6 +485,16 @@ pub struct Holes {
     pub diameter_mm: Option<f64>,
 }
 
+/// How a component stands in the mirror image of its mount
+/// ([`Component::in_image`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InImage {
+    AsItIs,
+    HalfTurned,
+    /// Its mounting holes meet those of the image neither way.
+    OffItsHoles,
+}
+
 /// One mounting hole, as [`Component::mounting_holes`] places it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MountingHole {
@@ -848,6 +858,34 @@ impl Component {
                 diameter_mm: group.diameter_mm,
             })
             .collect()
+    }
+
+    /// How the component goes into the mirror image of its mount. A bought
+    /// part is never mirrored itself, and all of it but the mounting holes is
+    /// alike on both sides of its X axis. So it goes there as it is when its
+    /// holes are alike side to side too. It is turned half round when they
+    /// are alike front to back and its shaft is in the middle.
+    pub fn in_image(&self) -> InImage {
+        const ALIKE_MM: f64 = 1e-6;
+        let holes = self.mounting_holes();
+        let alike = |turn: [f64; 2]| {
+            holes.iter().all(|hole| {
+                holes.iter().any(|other| {
+                    other.thread == hole.thread
+                        && other.diameter_mm == hole.diameter_mm
+                        && (other.x_mm - turn[0] * hole.x_mm).abs() < ALIKE_MM
+                        && (other.y_mm - turn[1] * hole.y_mm).abs() < ALIKE_MM
+                })
+            })
+        };
+        let beside = |shaft: &Shaft| shaft.offset_mm.is_some_and(|x| x.abs() > ALIKE_MM);
+        if alike([1.0, -1.0]) {
+            InImage::AsItIs
+        } else if alike([-1.0, 1.0]) && !self.shaft.as_ref().is_some_and(beside) {
+            InImage::HalfTurned
+        } else {
+            InImage::OffItsHoles
+        }
     }
 
     /// Check the rules a built-in spec keeps: those of
