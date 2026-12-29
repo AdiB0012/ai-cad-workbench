@@ -2673,8 +2673,10 @@ def do_cut_piece(replay: Replay, f: dict[str, Any]) -> None:
     `f[<cut>].face`. The faces that a cut goes through keep their names, and
     those of the rest of the part are gone.
 
-    A cut that misses the part, or leaves the piece in more lumps than the
-    part has, is refused: nothing would hold them together on the plate. A
+    Cuts that leave the piece in more lumps than the part has are refused:
+    nothing would hold those together on the plate. So are cuts with nothing
+    between them, as when the part became shorter. A cut may pass a piece by
+    and still say where it ends: the core sends every one that does. A
     standard part or a component goes to the piece its middle lies in. As in
     a mirror image, the sketches and the imported files stay behind.
     """
@@ -2691,10 +2693,9 @@ def do_cut_piece(replay: Replay, f: dict[str, Any]) -> None:
             low[axis] = max(low[axis], at)
         else:
             high[axis] = min(high[axis], at)
-    missed = dict.fromkeys(cuts, True)
     for name, body in list(replay.bodies.items()):
         lumps = len(subshapes(body.shape, TopAbs_SOLID))
-        block, names = _between(fid, body.shape, low, high, cuts)
+        block, names = block_between(fid, body.shape, low, high, cuts)
         if block is None:
             del replay.bodies[name]
             continue
@@ -2709,17 +2710,8 @@ def do_cut_piece(replay: Replay, f: dict[str, Any]) -> None:
                                "together; cut the part somewhere else")
         # What the blends left was looked at, and the cut trims it.
         body.blends.clear()
-        for cut in cuts:
-            if f"{fid}[{cut}].face" in body.names.faces:
-                missed[cut] = False
     if not replay.bodies:
-        raise RebuildError("INVALID_INPUT", fid, "nothing of the part lies between these cuts")
-    for side in f["sides"]:
-        if missed[side["cut"]]:
-            raise RebuildError(
-                "INVALID_INPUT", fid,
-                f"the cut {side['cut']} at {side['across']} = {float(side['at_mm']):g} mm does not "
-                "go through the part there", reference=f"{fid}[{side['cut']}].face")
+        raise RebuildError("INVALID_INPUT", fid, "nothing of the part lies between the cuts of this piece")
     for name, body in list(replay.standard.items()):
         middle = _centre(volume_of(body.shape))
         if not all(a <= c < b for a, c, b in zip(low, middle, high, strict=True)):
@@ -2729,8 +2721,8 @@ def do_cut_piece(replay: Replay, f: dict[str, Any]) -> None:
     replay.imported.clear()
 
 
-def _between(fid: str, shape: TopoDS_Shape, low: Sequence[float], high: Sequence[float],
-             cuts: Mapping[str, tuple[int, str]]) -> tuple[TopoDS_Shape | None, Names]:
+def block_between(fid: str, shape: TopoDS_Shape, low: Sequence[float], high: Sequence[float],
+                  cuts: Mapping[str, tuple[int, str]]) -> tuple[TopoDS_Shape | None, Names]:
     """A block round what of `shape` lies between `low` and `high`, whose
     faces at the cuts have their names, or None when nothing does."""
     names = Names()

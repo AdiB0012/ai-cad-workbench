@@ -89,12 +89,18 @@ def test_a_cut_can_reach_the_pieces_on_one_side_of_another_cut() -> None:
     assert volume(corner) == pytest.approx(volume(params) / 4)
 
 
-def test_a_cut_that_misses_the_part_says_which() -> None:
-    err = stops(piece(part(*plate()), cut(500.0, "before")))
+def test_a_piece_without_anything_in_it_says_so() -> None:
+    err = stops(piece(part(*plate()), cut(500.0, "after")))
     assert err.code == "INVALID_INPUT"
-    assert err.reference == "cut_piece[c1].face"
-    assert "X = 500 mm" in err.detail
-    assert "nothing of the part" in stops(piece(part(*plate()), cut(500.0, "after"))).detail
+    assert "nothing of the part lies between the cuts" in err.detail
+
+
+def test_a_cut_may_pass_a_piece_by() -> None:
+    # The part became shorter than the cut: the piece before it is all of it.
+    params = part(*plate())
+    made = rebuild_part(piece(params, cut(500.0, "before")))
+    assert made["features"][-1]["faces_made"] == []
+    assert made["bodies"]["main"]["volume_mm3"] == pytest.approx(volume(params), rel=1e-9)
 
 
 def test_a_piece_that_falls_apart_is_refused() -> None:
