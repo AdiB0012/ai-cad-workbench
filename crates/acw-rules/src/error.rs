@@ -63,6 +63,13 @@ pub enum Error {
         field: &'static str,
         message: String,
     },
+    /// A steering cannot be made (F-412): the message says why, and `field`
+    /// which of the values asked for is wrong, by the name `set_steering`
+    /// gives it.
+    Steering {
+        field: &'static str,
+        message: String,
+    },
     /// The app's letters do not read: a broken build (ACW-99).
     Lettering { message: String },
     /// A text cannot be drawn: the message says why.
@@ -110,6 +117,7 @@ impl fmt::Display for Error {
             Self::Lettering { message } => write!(f, "lettering: {message}"),
             Self::Joint { message }
             | Self::Gear { message, .. }
+            | Self::Steering { message, .. }
             | Self::Text { message }
             | Self::Feedback { message } => f.write_str(message),
             Self::NoFitTable { what } => {
