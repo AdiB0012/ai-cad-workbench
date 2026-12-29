@@ -21,11 +21,11 @@ struct Log {
 }
 
 impl Journal for Log {
-    fn append(&mut self, entry: &JournalEntry) -> Result<(), String> {
+    fn append(&mut self, entries: &[JournalEntry]) -> Result<(), String> {
         if self.refuse {
             return Err("disk full".into());
         }
-        self.entries.push(entry.clone());
+        self.entries.extend_from_slice(entries);
         Ok(())
     }
 }
@@ -613,4 +613,61 @@ fn a_build_names_the_cause_and_an_unknown_one_stays_unknown() {
         .unwrap();
     let cause = tx.state().print(1).unwrap().outdated_by.as_deref();
     assert_eq!(cause, Some("Delete plate"));
+}
+
+/// F-215: a run is accepted stage by stage, and what the user leaves out is
+/// gone with the workspace.
+#[test]
+fn some_steps_of_a_workspace_are_kept_each_as_an_undo_step() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    let before = tx.state().clone();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    let marks: Vec<ProjectState> = [("axle_d", "5 mm"), ("lid_t", "2 mm"), ("rib_h", "9 mm")]
+        .into_iter()
+        .map(|(name, value)| {
+            let mark = tx.savepoint().unwrap();
+            tx.stage(ChangeSet::default().set_parameter(name, value))
+                .unwrap();
+            tx.staged_at(mark).unwrap()
+        })
+        .collect();
+    let end = tx.view().clone();
+    let step = |label: &str, from: &ProjectState, to: &ProjectState| (label.into(), from.diff(to));
+    let kept = [
+        step("Axle", &marks[0], &marks[1]),
+        // It came to nothing.
+        step("Nothing", &marks[1], &marks[1]),
+        step("Rib", &marks[2], &end),
+    ];
+
+    // Nothing is kept when the journal takes nothing.
+    log.refuse = true;
+    let refused = tx.accept_steps(&kept, &mut log).unwrap_err();
+    assert!(matches!(refused, Error::Journal { .. }), "{refused:?}");
+    assert_eq!((tx.state(), tx.revision()), (&before, 128));
+    assert_eq!(tx.view(), &end);
+
+    log.refuse = false;
+    let revisions = tx.accept_steps(&kept, &mut log).unwrap();
+    assert_eq!(revisions, [Some(129), None, Some(130)]);
+    assert!(!tx.is_staging());
+    assert_eq!(tx.undo_labels().collect::<Vec<_>>(), ["Rib", "Axle"]);
+    let written: Vec<(u64, &str)> = log
+        .entries
+        .iter()
+        .map(|entry| (entry.revision, entry.label.as_str()))
+        .collect();
+    assert_eq!(written, [(129, "Axle"), (130, "Rib")]);
+    let params = tx.state().params();
+    assert_eq!(params.source("axle_d"), Some("5 mm"));
+    assert_eq!(params.source("lid_t"), None);
+    assert_eq!(params.source("rib_h"), Some("9 mm"));
+
+    // One undo takes back one of them, and two all.
+    tx.undo(Source::Hand, 130, &mut log).unwrap();
+    assert_eq!(tx.state().params().source("axle_d"), Some("5 mm"));
+    assert_eq!(tx.state().params().source("rib_h"), None);
+    tx.undo(Source::Hand, 131, &mut log).unwrap();
+    assert_eq!(tx.state(), &before);
 }

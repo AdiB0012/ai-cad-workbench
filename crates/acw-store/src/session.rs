@@ -128,7 +128,7 @@ impl FileJournal {
         }
     }
 
-    fn append_line(&self, line: &str) -> Result<(), Error> {
+    fn append_text(&self, text: &str) -> Result<(), Error> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(io(dir))?;
         }
@@ -137,7 +137,7 @@ impl FileJournal {
             .append(true)
             .open(&self.path)
             .map_err(io(&self.path))?;
-        file.write_all(line.as_bytes()).map_err(io(&self.path))?;
+        file.write_all(text.as_bytes()).map_err(io(&self.path))?;
         file.sync_all().map_err(io(&self.path))
     }
 
@@ -194,14 +194,18 @@ impl FileJournal {
 }
 
 impl acw_core::Journal for FileJournal {
-    fn append(&mut self, entry: &JournalEntry) -> Result<(), String> {
-        let line = JournalLine {
-            schema_version: SCHEMA_VERSION,
-            entry: entry.clone(),
-        };
-        let mut text = serde_json::to_string(&line).map_err(|e| e.to_string())?;
-        text.push('\n');
-        self.append_line(&text).map_err(|e| e.to_string())
+    /// In one write, so that the entries arrive together.
+    fn append(&mut self, entries: &[JournalEntry]) -> Result<(), String> {
+        let mut text = String::new();
+        for entry in entries {
+            let line = JournalLine {
+                schema_version: SCHEMA_VERSION,
+                entry: entry.clone(),
+            };
+            text += &serde_json::to_string(&line).map_err(|e| e.to_string())?;
+            text.push('\n');
+        }
+        self.append_text(&text).map_err(|e| e.to_string())
     }
 }
 

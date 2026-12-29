@@ -367,7 +367,10 @@ impl ActionLog for SessionLog {
         if let Event::Begin { source, .. } = event {
             self.turn = matches!(source, Source::AiTurn | Source::McpClient);
         }
-        let ends = matches!(event, Event::Accept { .. } | Event::Reject { .. });
+        let ends = matches!(
+            event,
+            Event::Accept { .. } | Event::AcceptStages { .. } | Event::Reject { .. }
+        );
         let chat = self.chat.as_deref().filter(|_| ends && self.turn);
         // The timeline reads the line the file gets, so it tells the same
         // after a restart.
@@ -487,6 +490,12 @@ fn outline(event: &Event, scrub: &Scrub) -> Value {
         } => {
             step(&mut put, at, name_of(*by), "accept");
             put("revision", json!(revision));
+        }
+        Event::AcceptStages { at, by, stages } => {
+            step(&mut put, at, name_of(*by), "accept stages");
+            put("stages", stages.len().into());
+            let last = stages.iter().filter_map(|stage| stage.revision).next_back();
+            put("revision", json!(last));
         }
         Event::Reject { at, by } => step(&mut put, at, name_of(*by), "reject"),
         Event::Dropped { at, after } => {

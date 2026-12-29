@@ -13,7 +13,9 @@
 //! - An **AI turn**, a script or an MCP session opens the staged workspace
 //!   with [`CommandPath::begin`], makes its calls against it, and ends with
 //!   [`CommandPath::accept`] (one undo step) or [`CommandPath::reject`].
-//!   [`CommandPath::step_back`] drops the last call's change (F-214).
+//!   [`CommandPath::step_back`] drops the last call's change (F-214). A run
+//!   of several stages ends with [`CommandPath::accept_stages`], one undo
+//!   step for each stage the user keeps (F-215).
 //! - **Undo and redo** are commands too, for any source.
 //! - **A change that breaks a part is refused** before it is committed or
 //!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17). A
@@ -29,6 +31,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::Arc;
 
 use acw_checks::orientation::Way;
@@ -44,7 +47,7 @@ use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Enough, Gate, Geometry, Jointed, NoWorker, Placed, Shown};
 use crate::layout::Tried;
-use crate::log::{ActionLog, Event, redact, was_redacted};
+use crate::log::{AcceptedStage, ActionLog, Event, redact, was_redacted};
 use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_fixes::{self, FindingSearch};
@@ -53,6 +56,7 @@ use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
 use crate::story::{NoStory, Story};
+use crate::ties::{Reach, Thing};
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, open_in_slicer};
 use crate::versions::{self, NoVersions, Versions};
@@ -97,6 +101,25 @@ struct Turn {
     /// Once a call of the turn has read outside text, the rest of the turn
     /// is held to NF-12, whatever later calls say.
     read_outside_text: bool,
+}
+
+/// A stage of a run in the open workspace (F-215): the calls between two of
+/// its [`CommandPath::changes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stage {
+    /// What its undo step is called.
+    pub label: String,
+    pub calls: Range<usize>,
+}
+
+/// What a [`Stage`] came to.
+pub struct Staged {
+    /// Its net change.
+    pub change: ChangeSet,
+    /// The earlier stages it cannot stay without, by their place in the list,
+    /// and what it takes from each.
+    pub rests_on: Vec<(usize, Vec<Thing>)>,
+    reach: Reach,
 }
 
 /// The model as the calls of [`CommandPath::preview_all`] would leave it,
@@ -1553,6 +1576,98 @@ impl CommandPath {
         Ok(revision)
     }
 
+    /// The model before the change number `call` of the open workspace, or
+    /// with all of them.
+    fn staged_before(&self, call: usize) -> Result<ProjectState, ToolError> {
+        let turn = self.turn.as_ref();
+        let savepoint = match turn.and_then(|turn| turn.savepoints.get(call)) {
+            Some(savepoint) => *savepoint,
+            None if call == self.changes() => self.transactions.savepoint().map_err(from_core)?,
+            None => return Err(ToolError::denied("the turn has no such change")),
+        };
+        self.transactions.staged_at(savepoint).map_err(from_core)
+    }
+
+    /// What each of the `stages`, which follow one another, changed, and
+    /// which things of an earlier one it takes.
+    pub fn stages(&self, stages: &[Range<usize>]) -> Result<Vec<Staged>, ToolError> {
+        let mut found: Vec<Staged> = Vec::new();
+        for calls in stages {
+            let before = self.staged_before(calls.start)?;
+            let after = self.staged_before(calls.end)?;
+            let change = before.diff(&after);
+            let reach = Reach::of(&change, &after);
+            let rests_on = found
+                .iter()
+                .enumerate()
+                .map(|(at, earlier)| (at, reach.takes_from(&earlier.reach)))
+                .filter(|(_, things)| !things.is_empty())
+                .collect();
+            found.push(Staged {
+                change,
+                rests_on,
+                reach,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Accept some stages of a run and drop the rest of the workspace: each
+    /// stage is an undo step of its own, in their order (F-215). What stays
+    /// has to build without what goes. When it does not, nothing is accepted
+    /// and the workspace stays as it was, for the user to choose again.
+    pub fn accept_stages(
+        &mut self,
+        ctx: &Context,
+        stages: &[Stage],
+        at: &str,
+        sinks: &mut Sinks<'_>,
+    ) -> Result<Vec<Option<u64>>, ToolError> {
+        self.turn_for(ctx)?;
+        if ctx.actor.is_model() {
+            return Err(ToolError::denied(
+                "only the user accepts a preview; the turn waits for them",
+            ));
+        }
+        let ranges: Vec<Range<usize>> = stages.iter().map(|stage| stage.calls.clone()).collect();
+        let staged = self.stages(&ranges)?;
+        let steps: Vec<(String, ChangeSet)> = stages
+            .iter()
+            .zip(staged)
+            .map(|(stage, staged)| (stage.label.clone(), staged.change))
+            .collect();
+        let before = self.transactions.state();
+        let mut after = before.clone();
+        for (_, change) in &steps {
+            after.apply(change).map_err(from_core)?;
+        }
+        // Every call was built on all that came before it. With a stage left
+        // out that says nothing any more.
+        if after != *self.transactions.view() {
+            self.gate.check(before, &after)?;
+            self.gate.check_places(before, &after)?;
+        }
+        let revisions = self
+            .transactions
+            .accept_steps(&steps, sinks.journal)
+            .map_err(from_core)?;
+        self.turn = None;
+        let stages = stages.iter().zip(&revisions);
+        sinks.log.record(&Event::AcceptStages {
+            at: at.to_string(),
+            by: ctx.actor,
+            stages: stages
+                .map(|(stage, revision)| AcceptedStage {
+                    label: stage.label.clone(),
+                    from: stage.calls.start,
+                    to: stage.calls.end,
+                    revision: *revision,
+                })
+                .collect(),
+        });
+        Ok(revisions)
+    }
+
     /// Reject the turn: nothing it staged is kept. The turn's own caller or
     /// the user may reject it.
     pub fn reject(
@@ -1811,6 +1926,24 @@ impl CommandPath {
                     if now != *revision {
                         return Err(diverged(format!(
                             "accept made revision {now:?}, the log says {revision:?}"
+                        )));
+                    }
+                }
+                Event::AcceptStages { at, by, stages } => {
+                    let accepted: Vec<Stage> = stages
+                        .iter()
+                        .map(|stage| Stage {
+                            label: stage.label.clone(),
+                            calls: stage.from..stage.to,
+                        })
+                        .collect();
+                    let now = self
+                        .accept_stages(&by_actor(*by), &accepted, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    let logged: Vec<Option<u64>> = stages.iter().map(|s| s.revision).collect();
+                    if now != logged {
+                        return Err(diverged(format!(
+                            "accept made the revisions {now:?}, the log says {logged:?}"
                         )));
                     }
                 }

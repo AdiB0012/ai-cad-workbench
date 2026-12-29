@@ -154,7 +154,7 @@ pub fn seat_in(
 
 /// The places of the components that the features of `graph` have holes for,
 /// each once.
-pub(crate) fn named_in(graph: &PartGraph) -> BTreeSet<&str> {
+pub fn named_in(graph: &PartGraph) -> BTreeSet<&str> {
     let holes = graph.features.iter().filter_map(|feature| match feature {
         Feature::Hole(hole) => Some(&hole.at),
         _ => None,
