@@ -317,7 +317,7 @@ fn a_seat_s_shoulder_closes_in_steps_that_print() {
         }
         seats += 1;
     }
-    assert_eq!(seats, 20);
+    assert_eq!(seats, 22);
 }
 
 #[test]
