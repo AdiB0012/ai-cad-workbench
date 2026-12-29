@@ -88,6 +88,16 @@ pub enum Why {
     Follows { original: String },
     /// The part is a piece of `whole` and has its shape from there (F-803).
     PieceOf { whole: String },
+    /// The part has a way to lie on the plate in one piece.
+    FitsWhole,
+    /// No cut leaves the part in pieces that fit and hold together.
+    NoCut,
+    /// The cut meets nothing of the part.
+    CutMisses,
+    /// The cut leaves a piece in lumps that nothing holds together.
+    CutLoose,
+    /// With the change the cuts of the part leave `piece` empty, or in lumps.
+    CutsNoMore { piece: String },
     /// The part or the place `image` is its mirror image, and would have
     /// nothing to follow.
     HasImage { image: String },

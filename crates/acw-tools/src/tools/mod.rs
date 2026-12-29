@@ -96,6 +96,7 @@ pub mod set_skeleton;
 pub mod set_steering;
 pub mod set_target;
 pub mod split_joint;
+pub mod split_part;
 pub mod start_layout;
 pub mod start_variant;
 pub mod submit_plan;
@@ -260,6 +261,7 @@ catalogue! {
     ScoreOrientations => score_orientations::ScoreOrientations,
     SetOrientation => set_orientation::SetOrientation,
     OptimizePart => optimize_part::OptimizePart,
+    SplitPart => split_part::SplitPart,
     AcceptWarning => accept_warning::AcceptWarning,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,

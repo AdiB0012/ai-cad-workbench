@@ -1469,7 +1469,7 @@ pub(crate) fn point(value: &Value) -> Option<[f64; 3]> {
 /// or ran out of time may do better on the next try, and a failure that
 /// names no feature is the worker's, not the part's: a kernel that did not
 /// load, or a bug in the worker.
-fn lasting(err: &ToolError) -> bool {
+pub(crate) fn lasting(err: &ToolError) -> bool {
     err.feature.is_some()
         && !matches!(
             err.code,

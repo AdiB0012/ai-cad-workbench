@@ -61,6 +61,10 @@ pub struct Cut {
     pub across: Axis,
     /// Where on that axis it lies.
     pub at: Quantity,
+    /// On which sides of which earlier cuts it goes through the part. Left
+    /// out, it goes through wherever it meets the part.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub within: BTreeMap<String, Side>,
 }
 
 /// The joint between two pieces, as it was asked for. Its features are the

@@ -170,6 +170,8 @@ impl Bench for Trials<'_> {
         let Some(change) = CommandPath::change_of(&mut envelope, "")? else {
             return Ok(state.clone());
         };
+        let gate = &mut *self.gate;
+        let change = CommandPath::followed(gate, state, ctx, change, "", &mut envelope)?;
         let mut after = state.clone();
         after.apply(&change).map_err(from_core)?;
         self.gate.check(state, &after)?;
@@ -1004,6 +1006,35 @@ impl CommandPath {
         Ok(Some(change))
     }
 
+    /// `change` with what follows from it in the pieces of a split part, as
+    /// one step (F-804): their joints are laid out again where the cut is
+    /// another one now. The envelope gets the whole change and says what
+    /// moved.
+    fn followed(
+        gate: &mut Gate,
+        before: &ProjectState,
+        ctx: &Context,
+        change: ChangeSet,
+        at: &str,
+        envelope: &mut Envelope,
+    ) -> Result<ChangeSet, ToolError> {
+        // A kept version comes back as it was.
+        if envelope.as_kept || !crate::split::any(before) {
+            return Ok(change);
+        }
+        let mut after = before.clone();
+        // The gate says what is wrong with a change that does not fit.
+        if after.apply(&change).is_err() {
+            return Ok(change);
+        }
+        let Some((followed, warnings)) = crate::split::renewed(gate, before, &after, ctx)? else {
+            return Ok(change);
+        };
+        envelope.warnings.extend(warnings);
+        envelope.change = serde_json::to_value(before.diff(&followed)).ok();
+        Ok(Self::change_of(envelope, at)?.unwrap_or(change))
+    }
+
     /// The open turn, if `ctx`'s actor may act on it: its own actor, or the
     /// user, who stands over every turn.
     fn turn_for(&self, ctx: &Context) -> Result<&Turn, ToolError> {
@@ -1191,7 +1222,14 @@ impl CommandPath {
         if envelope.error.is_some() {
             return envelope;
         }
-        match Self::change_of(&mut envelope, request.at) {
+        let gate = &mut self.gate;
+        let change = Self::change_of(&mut envelope, request.at).and_then(|change| match change {
+            Some(change) => {
+                Self::followed(gate, model, &ctx, change, request.at, &mut envelope).map(Some)
+            }
+            None => Ok(None),
+        });
+        match change {
             Ok(Some(change)) => {
                 if let Err(err) = model.apply(&change) {
                     return Self::failed(&id, from_core(err));
@@ -1261,10 +1299,17 @@ impl CommandPath {
             };
             return (envelope, proposed);
         }
-        match Self::change_of(&mut envelope, request.at) {
-            Err(err) => (Self::failed(&id, err), Proposed::Nothing),
-            Ok(None) => (envelope, Proposed::Nothing),
-            Ok(Some(change)) => match self.gated(false, ctx.actor, &change, &id, &mut envelope) {
+        let change = match Self::change_of(&mut envelope, request.at) {
+            Err(err) => return (Self::failed(&id, err), Proposed::Nothing),
+            Ok(None) => return (envelope, Proposed::Nothing),
+            Ok(Some(change)) => change,
+        };
+        let model = self.transactions.state();
+        let gate = &mut self.gate;
+        let asked = change.clone();
+        match Self::followed(gate, model, &ctx, change, request.at, &mut envelope) {
+            Err(err) => (Self::failed(&id, err), refused(Some(asked))),
+            Ok(change) => match self.gated(false, ctx.actor, &change, &id, &mut envelope) {
                 // The user's own typing slip is told at the field and
                 // starts no search (F-107).
                 Err(err) if err.slip => (Self::failed(&id, err), Proposed::Nothing),
@@ -1435,6 +1480,12 @@ impl CommandPath {
         let change = match Self::change_of(&mut envelope, request.at) {
             Ok(Some(change)) => change,
             Ok(None) => return envelope,
+            Err(err) => return Self::failed(&id, err),
+        };
+        let gate = &mut self.gate;
+        let model = self.transactions.view();
+        let change = match Self::followed(gate, model, ctx, change, request.at, &mut envelope) {
+            Ok(change) => change,
             Err(err) => return Self::failed(&id, err),
         };
         let warnings = match self.gated(true, ctx.actor, &change, &id, &mut envelope) {
@@ -2006,6 +2057,7 @@ impl Executor for Routed<'_> {
     fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
         // F-101: a part that follows another one has the other's features.
         crate::mirrored::leaves_alone(call, model)?;
+        crate::split::stands_for_itself(call, model)?;
         match call {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
             Call::MeasureCut(input) => self.gate.borrow_mut().measure_cut(model, input),
@@ -2088,6 +2140,11 @@ impl Executor for Routed<'_> {
             // (F-111).
             Call::MirrorPart(input) => {
                 crate::mirrored::mirror(&mut self.gate.borrow_mut(), model, ctx, input)
+            }
+            // Where a part is cut, and what joins its pieces, follows from what
+            // the worker measures on it (F-803).
+            Call::SplitPart(input) => {
+                crate::split::split(&mut self.gate.borrow_mut(), model, ctx, input)
             }
             // What the user accepts is what the check finds now (F-900).
             Call::AcceptWarning(input) => {

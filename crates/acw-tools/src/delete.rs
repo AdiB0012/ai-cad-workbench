@@ -26,7 +26,9 @@
 //! it. The records of its features stay, as a deleted feature's do; the
 //! reason for the deletion, when given, is a record of its own,
 //! `delete.<part>.<n>`. The places the part stood at go with it (F-111),
-//! and so do its pieces on build plates (F-511).
+//! and so do its pieces on build plates (F-511). A part that is printed in
+//! pieces takes them along, with the pins and keys of their joints (F-803);
+//! one of its pieces goes only with the split.
 //! The part's own manufacturing target leaves `targets.lock` when nothing
 //! else is made for it (F-800). Its entry in the project plan stays, under
 //! the name the part had: it is planned again (F-901).
@@ -162,6 +164,9 @@ pub fn delete_part(
         .part(part)
         .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
     nothing_mirrors(model, part)?;
+    if let Some(whole) = acw_core::pieces::whole(model, part) {
+        return Err(crate::split::goes_with_the_split(part, whole));
+    }
     // A part that follows another one has no features of its own.
     let own = acw_core::pieces::as_written(graph);
     let features_removed: Vec<String> = own
@@ -175,11 +180,16 @@ pub fn delete_part(
                 .collect()
         })
         .unwrap_or_default();
-    let mut change = ChangeSet::default().remove_part(part);
-    // F-111: nothing of it is left to stand anywhere.
+    let pieces_removed = crate::split::of_the_split(model, part);
+    let mut change = ChangeSet::default();
+    for id in std::iter::once(part).chain(pieces_removed.iter().map(String::as_str)) {
+        change = change.remove_part(id);
+    }
+    // F-111: nothing of them is left to stand anywhere.
+    let goes = |id: &str| id == part || pieces_removed.iter().any(|gone| gone == id);
     let places_removed: Vec<String> = model
         .placements()
-        .filter(|(_, placement)| placement.part == part)
+        .filter(|(_, placement)| goes(&placement.part))
         .map(|(id, _)| id.to_string())
         .collect();
     // The part is there, and the call is wrong to take it away.
@@ -201,7 +211,7 @@ pub fn delete_part(
     // F-511: nor on a build plate, where a new part with its id would find
     // itself.
     let plates = model.plates();
-    let left = plates.without(|piece| piece.part == part);
+    let left = plates.without(|piece| goes(&piece.part));
     if left != *plates {
         change = change.set_plates(left);
     }
@@ -235,6 +245,7 @@ pub fn delete_part(
         features_removed,
         places_removed,
         joints_removed,
+        pieces_removed,
     });
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = vec![part.to_string()];
