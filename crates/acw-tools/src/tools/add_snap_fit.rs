@@ -43,7 +43,7 @@ pub struct AddSnapFitInput {
     /// the face, from its root to its tip.
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
-    /// length of arm that bends. The lead runs on past it to the arm's tip.
+    /// length of arm that bends.
     pub length_mm: PositiveLength,
     /// The arm's width across its bending; 5 mm or more prints well.
     pub width_mm: PositiveLength,
@@ -140,7 +140,7 @@ impl Tool for AddSnapFit {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
+        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the material lets them bend; end catch cuts the pockets, larger by the fit.",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

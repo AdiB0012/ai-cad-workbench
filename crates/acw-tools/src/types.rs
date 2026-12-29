@@ -690,8 +690,7 @@ impl JsonSchema for EdgePair {
     }
 }
 
-/// An edge with an id of its own, so a fillet or chamfer names the faces
-/// it makes on that edge (Appendix B, 5.1).
+/// An edge, with an id that names the faces made on it (Appendix B, 5.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "named_edge_ref")]

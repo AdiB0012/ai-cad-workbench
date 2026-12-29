@@ -11,6 +11,12 @@
 //! chain of parameters cannot overflow the stack. Its work grows with the
 //! number of parameters and uses, and its result does not depend on the
 //! order it visits the parameters in.
+//!
+//! One name is built in: [`SCALE`] is the 7 of a project of 1:7 (F-103), so
+//! `3400 mm / scale` is a size of the real thing at the size of the model.
+//! It is a plain number and no parameter: it is set with the project's scale
+//! and stands in no list. A project from before it was built in may have a
+//! parameter of that name, which then counts.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -22,6 +28,9 @@ use crate::units::{Dimension, Quantity, unit};
 
 /// The longest parameter name allowed.
 pub const MAX_NAME_LEN: usize = 64;
+
+/// How many times larger the real thing is than the project (F-103).
+pub const SCALE: &str = "scale";
 
 #[derive(Debug, Clone, PartialEq)]
 struct Parameter {
@@ -35,6 +44,8 @@ struct Parameter {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ParameterSet {
     params: BTreeMap<String, Parameter>,
+    /// What [`SCALE`] is worth; 1 when absent.
+    one_to: Option<f64>,
     evaluated: Memo<Arc<Evaluation>>,
 }
 
@@ -48,6 +59,8 @@ pub struct Evaluation {
     /// expression uses no other one, or is the bare name of one that holds
     /// what was typed.
     typed: BTreeSet<String>,
+    /// What [`SCALE`] is worth, unless a parameter has the name.
+    one_to: Option<f64>,
 }
 
 impl Evaluation {
@@ -56,7 +69,17 @@ impl Evaluation {
     }
 
     pub fn value(&self, name: &str) -> Option<Quantity> {
-        self.values.get(name).copied()
+        let built_in = || {
+            let is_scale = name == SCALE && !self.errors.contains_key(name);
+            is_scale.then(|| Quantity::new(self.one_to(), Dimension::NONE))
+        };
+        self.values.get(name).copied().or_else(built_in)
+    }
+
+    /// How many times larger the real thing is than the project (F-103): the
+    /// 7 of 1:7.
+    pub fn one_to(&self) -> f64 {
+        self.one_to.unwrap_or(1.0)
     }
 
     /// Whether `source` holds a value as it was typed: it uses no parameter,
@@ -147,6 +170,26 @@ impl ParameterSet {
         Ok(())
     }
 
+    /// Sets what [`SCALE`] is worth; 1 is as large as the real thing.
+    pub(crate) fn set_one_to(&mut self, one_to: f64) {
+        let one_to = (one_to != 1.0).then_some(one_to);
+        if self.one_to != one_to {
+            self.evaluated = Memo::default();
+            self.one_to = one_to;
+        }
+    }
+
+    /// Everything that follows the project's scale: each parameter that uses
+    /// [`SCALE`], directly or not, and the name itself for an expression of a
+    /// feature that uses it. Empty where a parameter has the name, since that
+    /// one is a number of the user's own.
+    pub fn followers(&self) -> BTreeSet<String> {
+        if self.params.contains_key(SCALE) {
+            return BTreeSet::new();
+        }
+        self.dependents(SCALE)
+    }
+
     /// Remove a parameter and return its expression.
     pub fn remove(&mut self, name: &str) -> Option<String> {
         self.evaluated = Memo::default();
@@ -207,7 +250,10 @@ impl ParameterSet {
     }
 
     fn worked_out(&self) -> Evaluation {
-        let mut out = Evaluation::default();
+        let mut out = Evaluation {
+            one_to: self.one_to,
+            ..Evaluation::default()
+        };
         let graph = self.graph();
         // Tarjan emits each group of parameters after every group it uses,
         // which is the order to evaluate them in.
@@ -236,8 +282,7 @@ impl ParameterSet {
                     out.errors.insert(name, Error::Upstream { failed });
                     continue;
                 }
-                let values = &out.values;
-                match param.expr.eval(&|n: &str| values.get(n).copied()) {
+                match param.expr.eval(&|n: &str| out.value(n)) {
                     Ok(q) => {
                         out.values.insert(name, q);
                     }
@@ -501,6 +546,52 @@ mod tests {
         assert_eq!(e.value("wheelbase").unwrap().display(), "485.71 mm");
         assert_eq!(e.value("half").unwrap().display(), "242.86 mm");
         assert_eq!(e.value("scale").unwrap().dimension, Dimension::NONE);
+    }
+
+    /// F-103: `scale` is built in, and a size that uses it follows the scale.
+    /// Nothing else moves.
+    #[test]
+    fn the_scale_is_a_name_every_expression_knows() {
+        let mut s = set(&[
+            ("wheelbase", "3400 mm / scale"),
+            ("half", "wheelbase / 2"),
+            ("wall_t", "2 mm"),
+        ]);
+        let mm = |s: &ParameterSet, name: &str| s.evaluate().value(name).unwrap().display();
+        assert_eq!(
+            mm(&s, "wheelbase"),
+            "3400.00 mm",
+            "as large as the real thing"
+        );
+        s.set_one_to(7.0);
+        assert_eq!(mm(&s, "half"), "242.86 mm");
+        s.set_one_to(8.0);
+        assert_eq!(mm(&s, "wheelbase"), "425.00 mm");
+        assert_eq!(mm(&s, "wall_t"), "2.00 mm");
+        let size = s
+            .evaluate()
+            .resolve("400 mm / scale + wall_t", Dimension::LENGTH);
+        assert_eq!(size, Ok(52.0), "a feature's input knows it too");
+        assert_eq!(s.evaluate().one_to(), 8.0);
+        // It is no parameter: no list has it, and no set of values.
+        assert!(!s.names().any(|name| name == SCALE));
+        assert!(!s.evaluate().values.contains_key(SCALE));
+        let followers: Vec<String> = s.followers().into_iter().collect();
+        assert_eq!(followers, ["half", "scale", "wheelbase"]);
+        assert!(!s.evaluate().is_typed("400 mm / scale"));
+    }
+
+    /// A project from before the name was built in keeps its sizes.
+    #[test]
+    fn a_parameter_called_scale_counts_before_the_built_in_one() {
+        let mut s = set(&[("scale", "5"), ("length", "100 mm / scale")]);
+        s.set_one_to(7.0);
+        assert_eq!(s.evaluate().value("length").unwrap().display(), "20.00 mm");
+        assert!(s.followers().is_empty());
+        // One that is wrong is wrong, and not 7.
+        s.set("scale", "nothing").unwrap();
+        assert_eq!(s.evaluate().value("scale"), None);
+        assert!(s.evaluate().errors.contains_key("length"));
     }
 
     #[test]

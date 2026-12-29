@@ -148,7 +148,7 @@ impl Tool for AddJoint {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit.",
+        summary: "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places and sizes the joint, with its clearance. Ask suggest_joints first which kinds fit.",
         requirements: &["F-507", "F-503", "F-501"],
         errors: &FEATURE_ERRORS,
     };

@@ -427,6 +427,8 @@ impl CommandPath {
         }
         // F-413: before the rebuild, which a refused step does not need.
         let broken = crate::layouts::follows(before, &after, actor)?;
+        // F-103: nor does one that would make a wall follow the scale.
+        let scaled = crate::scale::keeps(before, &after, actor)?;
         let mut warnings = Self::gated_on(
             &self.registry,
             &mut self.gate,
@@ -440,6 +442,7 @@ impl CommandPath {
             crate::interfaces::names_another_part(err, &after)
         })?;
         warnings.extend(broken);
+        warnings.extend(scaled);
         Ok(warnings)
     }
 
@@ -1161,6 +1164,10 @@ impl CommandPath {
             }
             match crate::layouts::follows(before, model, ctx.actor) {
                 Ok(broken) => envelope.warnings.extend(broken),
+                Err(err) => return Self::failed(&id, err),
+            }
+            match crate::scale::keeps(before, model, ctx.actor) {
+                Ok(scaled) => envelope.warnings.extend(scaled),
                 Err(err) => return Self::failed(&id, err),
             }
         }

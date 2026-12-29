@@ -193,7 +193,6 @@ fn no_model_brings_a_file_in_or_reads_what_one_is_called() {
     for (tool, input) in [
         kept(true),
         import(json!({ "id": "second" })),
-        ("set_scale", json!({ "one_to": 1 })),
         ("set_blueprint", json!({ "id": "side" })),
     ] {
         let request = Request {
