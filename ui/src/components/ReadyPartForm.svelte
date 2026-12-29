@@ -244,7 +244,12 @@
         <label for={`ready-${field.id}`}>{name}</label>
         <div class="value">
           {#if field.options}
-            <select id={`ready-${field.id}`} value={typed[field.id] ?? field.value} onchange={(event) => set(field, event.currentTarget.value)}>
+            <select
+              id={`ready-${field.id}`}
+              value={typed[field.id] ?? field.value}
+              aria-describedby={bad || source ? `ready-${field.id}-note` : undefined}
+              onchange={(event) => set(field, event.currentTarget.value)}
+            >
               {#each field.options as word (word)}<option value={word}>{wordText(field, word)}</option>{/each}
             </select>
           {:else}
@@ -290,7 +295,7 @@
     {#if holds !== undefined || form?.fields.some((field) => namesOf(ready, field.id) === 'component')}
       <div class="library"><ActionButton id="ready.library" variant="text" /></div>
     {/if}
-    {#if ready === 'electronics_box'}<p class="hint wide">{t('ready.two')}</p>{/if}
+    {#if (form?.makes.length ?? 1) > 1}<p class="hint wide">{t('ready.two')}</p>{/if}
     {#if ready === 'tyre'}<p class="hint wide">{t('ready.tpu')}</p>{/if}
     {#if told}<EditResultLine result={told} />{/if}
   </div>

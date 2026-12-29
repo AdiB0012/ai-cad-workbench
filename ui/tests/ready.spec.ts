@@ -21,7 +21,21 @@ const row = (page: Page, id: string) => panel(page).locator(`li[data-part="${id}
 
 /** What the tooltip of every length says, where nothing stands below it. */
 const PLAIN = 'A number, or an expression such as wall_t / 2';
-const READY_PARTS = ['motor_mount', 'servo_mount', 'bearing_block', 'wheel', 'tyre', 'battery_tray', 'electronics_box', 'body_post'];
+const READY_PARTS = [
+  'motor_mount',
+  'servo_mount',
+  'bearing_block',
+  'wheel',
+  'tyre',
+  'wishbone',
+  'front_upright',
+  'rear_upright',
+  'rocker',
+  'differential_housing',
+  'battery_tray',
+  'electronics_box',
+  'body_post',
+];
 
 async function openProject(page: Page, name: string, button = 'Open project…') {
   const opened = await open(page);
@@ -104,6 +118,29 @@ test('a servo mount is made without a model, as one step (AC-23, F-105)', async 
   await expect(steps(page).first()).toHaveText('Add part Steering servo');
   await page.getByRole('button', { name: /^Undo/ }).click();
   await expect(panel(page)).toContainText('No parts yet.');
+  expect(errors).toEqual([]);
+});
+
+test('a housing for a differential asks for what nobody publishes, and has two halves (ACW-243)', async ({ page }) => {
+  const { errors } = await openProject(page, 'by-hand', 'New project…');
+  await panel(page).getByRole('button', { name: 'Start from a ready-made part' }).click();
+  await card(page, 'Differential housing').click();
+  const housing = form(page, 'Differential housing');
+  await expect(housing).toContainText('It makes two parts. One of them is the lid.');
+  // The library knows neither the outputs of this differential nor the pinion that drives it.
+  await expect(page.getByRole('combobox', { name: 'Output bearings' })).toHaveAccessibleDescription('Measure yours.');
+  for (const name of ['Between the bearings', 'Bevel pinion diameter', 'Axle to pinion back']) {
+    await expect(field(page, name)).toHaveAccessibleDescription('Measure yours.');
+  }
+  await expect(field(page, 'Middle to hinge')).toHaveAccessibleDescription(PLAIN);
+  await page.getByRole('combobox', { name: 'Output bearings' }).selectOption('6800');
+  await field(page, 'Bevel pinion diameter').fill('13,5');
+  await expect(page.getByRole('combobox', { name: 'Output bearings' })).toHaveAccessibleDescription('');
+  await add(page).click();
+  await expect(housing).toBeHidden();
+  await expect(row(page, 'differential_housing')).toBeVisible();
+  await expect(row(page, 'differential_housing_lid')).toBeVisible();
+  expect((await edits(page)).map(({ input }) => input.values)).toEqual([{ bearing: '6800', pinion_d: 13.5 }]);
   expect(errors).toEqual([]);
 });
 

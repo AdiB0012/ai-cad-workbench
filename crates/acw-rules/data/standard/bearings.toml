@@ -208,12 +208,14 @@ width_mm = 2.5
 chamfer_mm = 0.1
 cite = ["nsk-mr85zz"]
 
+# The widest opening is that of the open MR105, which has the same outer ring.
 [bearings.MR105ZZ]
 bore_d_mm = 5.0
 outer_d_mm = 10.0
 width_mm = 4.0
 chamfer_mm = 0.15
-cite = ["nsk-mr105zz"]
+shoulder_mm = { min = 8.4, max = 8.8 }
+cite = ["nsk-mr105zz", "nsk-mr105"]
 
 [bearings.MR126ZZ]
 bore_d_mm = 6.0
@@ -228,6 +230,16 @@ outer_d_mm = 12.0
 width_mm = 3.5
 chamfer_mm = 0.1
 cite = ["nsk-mr128zz"]
+
+# The shielded one is wider than the open 6700, whose outer ring is as thick:
+# the widest opening is that of the open one.
+[bearings.6700ZZ]
+bore_d_mm = 10.0
+outer_d_mm = 15.0
+width_mm = 4.0
+chamfer_mm = 0.1
+shoulder_mm = { min = 14.04, max = 14.2 }
+cite = ["minebea-dda-1510zz", "ntn-6700"]
 
 [bearings.6801ZZ]
 bore_d_mm = 12.0
@@ -272,9 +284,24 @@ url = "https://www.nsk.com/am-en/engineering/mr85zz-esm-md.html"
 checked = "2026-12-22"
 
 [sources.nsk-mr105zz]
-title = "NSK MR105ZZ: d, D, B, r1 min"
+title = "NSK MR105ZZ: d, D, B, r1 min, Db min"
 url = "https://www.nsk.com/am-en/engineering/mr105zzmc3-apn.html"
-checked = "2026-12-22"
+checked = "2026-12-29"
+
+[sources.nsk-mr105]
+title = "NSK MR105, open, 5 x 10 x 3 mm: D, r min, Da max"
+url = "https://www.nsk.com/am-en/engineering/mr105mc3-apn.html"
+checked = "2026-12-29"
+
+[sources.minebea-dda-1510zz]
+title = "MinebeaMitsumi DDA-1510ZZ, 10 x 15 x 4 mm: d, D, B, rs min, reference diameter of the outer ring Lo"
+url = "https://product.minebeamitsumi.com/en/product/category/bearing/miniature_small/parts/DDA1510ZZ.html"
+checked = "2026-12-29"
+
+[sources.ntn-6700]
+title = "NTN 6700, open, 10 x 15 x 3 mm: D, r, Da max"
+url = "https://bearingfinder.ntnamericas.com/item/deep-groove-ball-bearings/single-row-radial-ball-bearings/6700"
+checked = "2026-12-29"
 
 [sources.nsk-mr126zz]
 title = "NSK MR126ZZ: d, D, B, r1 min"

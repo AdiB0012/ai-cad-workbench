@@ -1,0 +1,770 @@
+# A housing for a bought differential with bevel gears (ACW-243): two halves
+# that meet at the height of the axle, so everything that turns is laid in from
+# above. The input shaft comes in from the front, on two bearings of its own,
+# and lugs at both ends hold the hinge pins of the rear wishbones.
+#
+# The origin is on the axle, in the middle of the car. X runs forward along the
+# input shaft, Y along the axle and Z up. Both halves have this origin, so they
+# are placed alike. The lower one prints standing on its foot, the lid on its
+# upper side: every room for a round part is a trough that opens upward.
+
+schema_version = 1
+id = "differential_housing"
+about = "A gearbox for a bought differential with a bevel gear, in two halves. It holds the bearings of the differential and of the input shaft, and lugs hold the hinge pins of four rear wishbones."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "differential"
+ask.component = { of = ["differential"], sizes = { diameter = [24.0, 80.0], length = [15.0, 90.0] }, default = "hsp-02024-differential" }
+why = { en = "The differential it holds", de = "Das Differenzial, das es hält" }
+
+[[fields]]
+id = "bearing"
+given = "{differential.bearing}"
+ask.choice = { any = ["MR105ZZ", "MR115ZZ", "688ZZ", "6700ZZ", "6800", "6900"], default = "6700ZZ" }
+why = { en = "The ball bearing on each output of the differential", de = "Das Kugellager auf jedem Ausgang des Differenzials" }
+
+[[fields]]
+id = "in_bearing"
+ask.choice = { any = ["623", "MR105ZZ", "MR115ZZ", "695", "688ZZ"], default = "MR105ZZ" }
+why = { en = "The two ball bearings of the input shaft", de = "Die beiden Kugellager der Eingangswelle" }
+
+[[fields]]
+id = "case_l"
+given = "{differential.case}"
+ask.length = { min = "{in_bearing.outer} + 2 mm", max = 80.0, default = "{differential.length} - 17 mm", step = 0.1 }
+why = { en = "How long the differential is between its two bearings", de = "Wie lang das Differenzial zwischen seinen beiden Lagern ist" }
+
+[[fields]]
+id = "axis_h"
+ask.length = { min = "max({differential.diameter} / 2 + {fit.loose} + 2.4 mm, {M3.insert_depth} + 14 mm)", max = 80.0, default = 38.0, step = 0.05 }
+why = { en = "How high the axle is above the underside", de = "Wie hoch die Achse über der Unterseite liegt" }
+
+[[fields]]
+id = "pinion_d"
+measure = true
+ask.length = { min = 6.0, max = "min({case_l} - 1 mm, 30 mm)", default = 14.0, step = 0.1 }
+why = { en = "The diameter of the bevel pinion on the input shaft", de = "Der Durchmesser des Kegelritzels auf der Eingangswelle" }
+
+[[fields]]
+id = "in_x"
+measure = true
+ask.length = { min = "{differential.diameter} / 2 + {fit.loose} + 0.6 mm", max = 50.0, default = "{differential.diameter} / 2 + 2 mm", step = 0.1 }
+why = { en = "From the axle to the back of the bevel pinion, where the first bearing begins", de = "Von der Achse bis zur Rückseite des Kegelritzels, wo das erste Lager beginnt" }
+
+[[fields]]
+id = "arms"
+ask.choice = { any = ["both", "none"], default = "both" }
+why = { en = "Whether it holds the hinge pins of the wishbones on both sides", de = "Ob es auf beiden Seiten die Gelenkstifte der Querlenker hält" }
+
+[[fields]]
+id = "hinge_y"
+when = "{arms} = both"
+ask.length = { min = "{case_l} / 2 + {fit.loose} + max({bearing.width} + 1.6 mm, {M3.head} + 3.4 mm) + 5 mm", max = 70.0, default = 29.5, step = 0.5 }
+why = { en = "From the middle of the car to the hinges of the wishbones", de = "Von der Mitte des Autos zu den Gelenken der Querlenker" }
+
+[[fields]]
+id = "pin"
+when = "{arms} = both"
+ask.choice = { any = ["2.5", "3", "4"], default = "3" }
+why = { en = "The diameter of the steel hinge pins, in mm", de = "Der Durchmesser der Gelenkstifte aus Stahl, in mm" }
+
+[[fields]]
+id = "hinge_z"
+when = "{arms} = both"
+ask.length = { min = "max(8 mm, {in_bearing.bore} / 2 + 1 mm + {pin.pressed} / 2 + 2.4 mm)", max = "{axis_h} - 10 mm", default = 20.0, step = 0.5 }
+why = { en = "How far above and below the axle these hinges lie", de = "Wie weit über und unter der Achse diese Gelenke liegen" }
+
+[[fields]]
+id = "base"
+when = "{arms} = both"
+ask.length = { min = "2 * max({differential.diameter} / 2 + {fit.loose} + 2.4 mm, {bearing.seat} / 2 + {M3.head} + 3.4 mm) + 2 mm", max = 110.0, default = 60.0, step = 1.0 }
+why = { en = "How wide the wishbones are along their hinge, which fit in between the lugs", de = "Wie breit die Querlenker entlang ihres Gelenks sind, die zwischen die Laschen passen" }
+
+[[sizes]]
+id = "wall"
+value = "2.4 mm"
+why = { en = "The wall round the differential and the bearings: six lines of a 0.4 mm nozzle", de = "Die Wand um das Differenzial und die Lager: sechs Linien einer 0,4-mm-Düse" }
+
+[[sizes]]
+id = "inside"
+value = "{differential.diameter} / 2 + {fit.loose}"
+why = { en = "The radius of the room for the differential", de = "Der Radius des Raums für das Differenzial" }
+
+[[sizes]]
+id = "seat_r"
+value = "{bearing.seat} / 2"
+why = { en = "The radius of the seats for the bearings of the differential", de = "Der Radius der Sitze für die Lager des Differenzials" }
+
+[[sizes]]
+id = "lip_r"
+value = "{bearing.opening} / 2"
+why = { en = "The radius of the opening behind these bearings: it touches the outer ring alone", de = "Der Radius der Öffnung hinter diesen Lagern: Sie berührt nur den Außenring" }
+
+[[sizes]]
+id = "body_x"
+value = "max({inside} + {wall}, {seat_r} + {M3.head} + 3.4 mm)"
+why = { en = "Half the length of the box round the differential", de = "Die halbe Länge des Kastens um das Differenzial" }
+
+[[sizes]]
+id = "room_y"
+value = "{case_l} / 2 + {fit.loose}"
+why = { en = "Where the end walls begin", de = "Wo die Seitenwände beginnen" }
+
+[[sizes]]
+id = "end_t"
+value = "max({bearing.width} + 1.6 mm, {M3.head} + 3.4 mm)"
+why = { en = "How thick the end walls are: a bearing with a lip, or a screw head with a wall round it", de = "Wie dick die Seitenwände sind: ein Lager mit einem Rand, oder ein Schraubenkopf mit einer Wand darum" }
+
+[[sizes]]
+id = "body_y"
+value = "{room_y} + {end_t}"
+why = { en = "Half the width of the box", de = "Die halbe Breite des Kastens" }
+
+[[sizes]]
+id = "seat_y"
+value = "{case_l} / 2 + {bearing.width} + 0.1 mm"
+why = { en = "Where the bearings of the differential end, with 0.1 mm of play", de = "Wo die Lager des Differenzials enden, mit 0,1 mm Spiel" }
+
+[[sizes]]
+id = "in_r"
+value = "{in_bearing.seat} / 2"
+why = { en = "The radius of the seats for the bearings of the input shaft", de = "Der Radius der Sitze für die Lager der Eingangswelle" }
+
+[[sizes]]
+id = "in_lip_r"
+value = "{in_bearing.opening} / 2"
+why = { en = "The radius of the opening between these two bearings", de = "Der Radius der Öffnung zwischen diesen beiden Lagern" }
+
+[[sizes]]
+id = "pinion_r"
+value = "max({pinion_d} / 2 + {fit.loose}, {in_r} + 0.5 mm)"
+why = { en = "The radius of the room for the bevel pinion", de = "Der Radius des Raums für das Kegelritzel" }
+
+[[sizes]]
+id = "in_l"
+value = "max(15 mm, 2 * {in_bearing.width} + 2 mm)"
+why = { en = "How far the two bearings of the input shaft reach along it", de = "Wie weit die beiden Lager der Eingangswelle entlang der Welle reichen" }
+
+[[sizes]]
+id = "nose_x"
+value = "{in_x} + {in_l}"
+why = { en = "Where the nose round the input shaft ends", de = "Wo die Nase um die Eingangswelle endet" }
+
+[[sizes]]
+id = "nose_y"
+value = "{pinion_r} + {wall}"
+why = { en = "Half the width of this nose", de = "Die halbe Breite dieser Nase" }
+
+[[sizes]]
+id = "screw_x"
+value = "{seat_r} + {M3.head} / 2 + 1.7 mm"
+why = { en = "From the axle to the screws of the lid, on both sides of a bearing", de = "Von der Achse zu den Schrauben des Deckels, auf beiden Seiten eines Lagers" }
+
+[[sizes]]
+id = "foot_x"
+value = "max({differential.diameter} * 3 / 4, {body_x} + 1 mm)"
+why = { en = "From the axle to the screws in the foot, ahead of it and behind it", de = "Von der Achse zu den Schrauben im Fuß, davor und dahinter" }
+
+[[sizes]]
+id = "foot_y"
+value = "max(4.5 mm, min({differential.length} / 4, {body_y} - {M3.insert} / 2 - 1.7 mm))"
+why = { en = "From the middle of the car to the screws in the foot, on both sides", de = "Von der Mitte des Autos zu den Schrauben im Fuß, auf beiden Seiten" }
+
+[[sizes]]
+id = "foot_t"
+value = "{M3.insert_depth} + 1.8 mm"
+why = { en = "How thick the foot is: the inserts go in all the way from below", de = "Wie dick der Fuß ist: Die Gewindeeinsätze gehen von unten ganz hinein" }
+
+[[sizes]]
+id = "hinge_d"
+when = "{arms} = both"
+value = "{pin.pressed}"
+why = { en = "The hole that holds the pin: 0.1 mm narrower than it, and as much wider as a print shrinks", de = "Das Loch, das den Stift hält: 0,1 mm enger als er, und so viel weiter, wie ein Druck schrumpft" }
+
+[[sizes]]
+id = "lug"
+when = "{arms} = both"
+value = "{hinge_d} / 2 + 2.4 mm"
+why = { en = "The wall round the hinge pins, from their middle", de = "Die Wand um die Gelenkstifte, von ihrer Mitte aus" }
+
+[[sizes]]
+id = "lug_x"
+when = "{arms} = both"
+value = "{base} / 2 + {fit.sliding}"
+why = { en = "Where the lugs begin, a sliding fit past the wishbones", de = "Wo die Laschen beginnen, eine Gleitpassung hinter den Querlenkern" }
+
+[[sizes]]
+id = "lug_t"
+when = "{arms} = both"
+value = "6 mm - {fit.sliding}"
+why = { en = "How thick the lugs are: as far as the pins stand out of the wishbones", de = "Wie dick die Laschen sind: so weit, wie die Stifte aus den Querlenkern stehen" }
+
+[[sizes]]
+id = "foot_end"
+when = "{arms} = both"
+value = "max({foot_x} + {M3.insert} / 2 + 1.7 mm, {base} / 2 + 6 mm)"
+why = { en = "Half the length of the foot", de = "Die halbe Länge des Fußes" }
+
+[[sizes]]
+id = "foot_end"
+when = "{arms} = none"
+value = "{foot_x} + {M3.insert} / 2 + 1.7 mm"
+why = { en = "Half the length of the foot", de = "Die halbe Länge des Fußes" }
+
+[[sizes]]
+id = "top"
+when = "{arms} = both"
+value = "max({inside} + {wall}, {hinge_z} + {lug})"
+why = { en = "How high the lid is above the axle", de = "Wie hoch der Deckel über der Achse ist" }
+
+[[sizes]]
+id = "top"
+when = "{arms} = none"
+value = "{inside} + {wall}"
+why = { en = "How high the lid is above the axle", de = "Wie hoch der Deckel über der Achse ist" }
+
+[[sizes]]
+id = "grip"
+value = "min({top} - 4 mm, 10 mm)"
+why = { en = "How much of the lid lies under the head of a screw, for screws of 16 mm", de = "Wie viel vom Deckel unter dem Schraubenkopf liegt, für Schrauben von 16 mm" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "box_outline"
+intent = { en = "The box round the differential from above", de = "Der Kasten um das Differenzial von oben" }
+on = { plane = "XY", offset_mm = "=-{axis_h}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{body_x}", "=-{body_y}"], to_mm = ["={body_x}", "=-{body_y}"] } },
+  { id = "right", line = { from_mm = ["={body_x}", "=-{body_y}"], to_mm = ["={body_x}", "={body_y}"] } },
+  { id = "high", line = { from_mm = ["={body_x}", "={body_y}"], to_mm = ["=-{body_x}", "={body_y}"] } },
+  { id = "left", line = { from_mm = ["=-{body_x}", "={body_y}"], to_mm = ["=-{body_x}", "=-{body_y}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "box"
+intent = { en = "The lower half of the box, up to the height of the axle", de = "Die untere Hälfte des Kastens, bis zur Höhe der Achse" }
+profile = "box_outline"
+distance_mm = "={axis_h}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "nose_outline"
+intent = { en = "The nose round the input shaft from above", de = "Die Nase um die Eingangswelle von oben" }
+on = { plane = "XY", offset_mm = "=-{axis_h}" }
+entities = [
+  { id = "low", line = { from_mm = [0, "=-{nose_y}"], to_mm = ["={nose_x}", "=-{nose_y}"] } },
+  { id = "right", line = { from_mm = ["={nose_x}", "=-{nose_y}"], to_mm = ["={nose_x}", "={nose_y}"] } },
+  { id = "high", line = { from_mm = ["={nose_x}", "={nose_y}"], to_mm = [0, "={nose_y}"] } },
+  { id = "left", line = { from_mm = [0, "={nose_y}"], to_mm = [0, "=-{nose_y}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "nose"
+intent = { en = "It stands on the foot and holds the bearings of the input shaft", de = "Sie steht auf dem Fuß und hält die Lager der Eingangswelle" }
+profile = "nose_outline"
+distance_mm = "={axis_h}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "foot_outline"
+intent = { en = "The foot from above", de = "Der Fuß von oben" }
+on = { plane = "XY", offset_mm = "=-{axis_h}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{foot_end}", "=-{body_y}"], to_mm = ["={foot_end}", "=-{body_y}"] } },
+  { id = "right", line = { from_mm = ["={foot_end}", "=-{body_y}"], to_mm = ["={foot_end}", "={body_y}"] } },
+  { id = "high", line = { from_mm = ["={foot_end}", "={body_y}"], to_mm = ["=-{foot_end}", "={body_y}"] } },
+  { id = "left", line = { from_mm = ["=-{foot_end}", "={body_y}"], to_mm = ["=-{foot_end}", "=-{body_y}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "foot"
+intent = { en = "The foot is screwed to the plate of the car", de = "Der Fuß wird an die Platte des Autos geschraubt" }
+profile = "foot_outline"
+distance_mm = "={foot_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+when = "{arms} = both"
+[steps.input]
+part = "{part}"
+id = "rear_lugs_outline"
+intent = { en = "The rear lugs for the hinge pins from the front", de = "Die hinteren Laschen für die Gelenkstifte von vorn" }
+on = { plane = "YZ", offset_mm = "=-{lug_x} - {lug_t}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{hinge_y} - {lug}", "=-{axis_h}"], to_mm = ["={hinge_y} + {lug}", "=-{axis_h}"] } },
+  { id = "right", line = { from_mm = ["={hinge_y} + {lug}", "=-{axis_h}"], to_mm = ["={hinge_y} + {lug}", "={lug} - {hinge_z}"] } },
+  { id = "high", line = { from_mm = ["={hinge_y} + {lug}", "={lug} - {hinge_z}"], to_mm = ["=-{hinge_y} - {lug}", "={lug} - {hinge_z}"] } },
+  { id = "left", line = { from_mm = ["=-{hinge_y} - {lug}", "={lug} - {hinge_z}"], to_mm = ["=-{hinge_y} - {lug}", "=-{axis_h}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{arms} = both"
+[steps.input]
+part = "{part}"
+id = "rear_lugs"
+intent = { en = "They hold the rear ends of the hinge pins", de = "Sie halten die hinteren Enden der Gelenkstifte" }
+profile = "rear_lugs_outline"
+distance_mm = "={lug_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+when = "{arms} = both"
+[steps.input]
+part = "{part}"
+id = "front_lugs_outline"
+intent = { en = "The front lugs for the hinge pins from the front", de = "Die vorderen Laschen für die Gelenkstifte von vorn" }
+on = { plane = "YZ", offset_mm = "={lug_x}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{hinge_y} - {lug}", "=-{axis_h}"], to_mm = ["={hinge_y} + {lug}", "=-{axis_h}"] } },
+  { id = "right", line = { from_mm = ["={hinge_y} + {lug}", "=-{axis_h}"], to_mm = ["={hinge_y} + {lug}", "={lug} - {hinge_z}"] } },
+  { id = "high", line = { from_mm = ["={hinge_y} + {lug}", "={lug} - {hinge_z}"], to_mm = ["=-{hinge_y} - {lug}", "={lug} - {hinge_z}"] } },
+  { id = "left", line = { from_mm = ["=-{hinge_y} - {lug}", "={lug} - {hinge_z}"], to_mm = ["=-{hinge_y} - {lug}", "=-{axis_h}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{arms} = both"
+[steps.input]
+part = "{part}"
+id = "front_lugs"
+intent = { en = "They hold the front ends of the hinge pins", de = "Sie halten die vorderen Enden der Gelenkstifte" }
+profile = "front_lugs_outline"
+distance_mm = "={lug_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "room_profile"
+intent = { en = "Half of the room for the differential and its bearings, cut through", de = "Der halbe Raum für das Differenzial und seine Lager im Schnitt" }
+on = { plane = "YZ" }
+entities = [
+  { id = "middle", line = { from_mm = ["={body_y}", 0], to_mm = ["=-{body_y}", 0] } },
+  { id = "out_right", line = { from_mm = ["=-{body_y}", 0], to_mm = ["=-{body_y}", "={lip_r}"] } },
+  { id = "lip_right", line = { from_mm = ["=-{body_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={lip_r}"] } },
+  { id = "stop_right", line = { from_mm = ["=-{seat_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={seat_r}"] } },
+  { id = "seat_right", line = { from_mm = ["=-{seat_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={seat_r}"] } },
+  { id = "wall_right", line = { from_mm = ["=-{room_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={inside}"] } },
+  { id = "round", line = { from_mm = ["=-{room_y}", "={inside}"], to_mm = ["={room_y}", "={inside}"] } },
+  { id = "wall_left", line = { from_mm = ["={room_y}", "={inside}"], to_mm = ["={room_y}", "={seat_r}"] } },
+  { id = "seat_left", line = { from_mm = ["={room_y}", "={seat_r}"], to_mm = ["={seat_y}", "={seat_r}"] } },
+  { id = "stop_left", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={seat_y}", "={lip_r}"] } },
+  { id = "lip_left", line = { from_mm = ["={seat_y}", "={lip_r}"], to_mm = ["={body_y}", "={lip_r}"] } },
+  { id = "out_left", line = { from_mm = ["={body_y}", "={lip_r}"], to_mm = ["={body_y}", 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}"
+id = "room"
+intent = { en = "The differential turns freely in here, and its bearings sit in the end walls", de = "Hier dreht sich das Differenzial frei, und seine Lager sitzen in den Seitenwänden" }
+profile = "room_profile"
+axis = { axis = "Y" }
+operation = "cut"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "input_profile"
+intent = { en = "Half of the room for the input shaft and its bearings, cut through", de = "Der halbe Raum für die Eingangswelle und ihre Lager im Schnitt" }
+on = { plane = "XZ" }
+entities = [
+  { id = "middle", line = { from_mm = [0, 0], to_mm = ["={nose_x}", 0] } },
+  { id = "end", line = { from_mm = ["={nose_x}", 0], to_mm = ["={nose_x}", "={in_r}"] } },
+  { id = "seat_front", line = { from_mm = ["={nose_x}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"] } },
+  { id = "stop_front", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "bore", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "stop_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_r}"] } },
+  { id = "seat_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_r}"], to_mm = ["={in_x}", "={in_r}"] } },
+  { id = "back", line = { from_mm = ["={in_x}", "={in_r}"], to_mm = ["={in_x}", "={pinion_r}"] } },
+  { id = "round", line = { from_mm = ["={in_x}", "={pinion_r}"], to_mm = [0, "={pinion_r}"] } },
+  { id = "start", line = { from_mm = [0, "={pinion_r}"], to_mm = [0, 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}"
+id = "input"
+intent = { en = "The bevel pinion turns in here, and the two bearings of its shaft sit in the nose", de = "Hier dreht sich das Kegelritzel, und die beiden Lager seiner Welle sitzen in der Nase" }
+profile = "input_profile"
+axis = { axis = "X" }
+operation = "cut"
+
+[[steps]]
+tool = "add_hole"
+when = "{arms} = both"
+[steps.input]
+part = "{part}"
+id = "hinges"
+intent = { en = "The hinge pins are pressed in along the car, through both lugs", de = "Die Gelenkstifte werden längs zum Auto durch beide Laschen eingepresst" }
+on = { face = "front_lugs.end", expect = "all" }
+at = [
+  { id = "left", at_mm = ["={hinge_y}", "=-{hinge_z}"] },
+  { id = "right", at_mm = ["=-{hinge_y}", "=-{hinge_z}"] },
+]
+kind = "plain"
+diameter_mm = "={hinge_d}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "lid_inserts"
+intent = { en = "The screws of the lid go in here, on both sides of each bearing", de = "Hier hinein gehen die Schrauben des Deckels, auf beiden Seiten jedes Lagers" }
+on = { face = "box.end", expect = "all" }
+at = [
+  { id = "rear_left", at_mm = ["=-{screw_x}", "={room_y} + {end_t} / 2"] },
+  { id = "front_left", at_mm = ["={screw_x}", "={room_y} + {end_t} / 2"] },
+  { id = "rear_right", at_mm = ["=-{screw_x}", "=-{room_y} - {end_t} / 2"] },
+  { id = "front_right", at_mm = ["={screw_x}", "=-{room_y} - {end_t} / 2"] },
+]
+kind = "heat_insert"
+size = "M3"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "foot_inserts"
+intent = { en = "The screws come through the plate of the car from below", de = "Die Schrauben kommen von unten durch die Platte des Autos" }
+on = { face = "foot.start", expect = "all" }
+at = [
+  { id = "rear_left", at_mm = ["=-{foot_x}", "=-{foot_y}"] },
+  { id = "front_left", at_mm = ["={foot_x}", "=-{foot_y}"] },
+  { id = "rear_right", at_mm = ["=-{foot_x}", "={foot_y}"] },
+  { id = "front_right", at_mm = ["={foot_x}", "={foot_y}"] },
+]
+kind = "heat_insert"
+size = "M3"
+
+[[steps]]
+tool = "add_standard_part"
+[steps.input]
+part = "{part}"
+id = "left_bearing"
+intent = { en = "The bearing on the left output", de = "Das Lager auf dem linken Ausgang" }
+kind = "bearing"
+size = "{bearing}"
+on = { plane = "XZ", offset_mm = "=-{case_l} / 2 - {bearing.width}" }
+at = [{ id = "bearing", at_mm = [0, 0] }]
+
+[[steps]]
+tool = "add_standard_part"
+[steps.input]
+part = "{part}"
+id = "right_bearing"
+intent = { en = "The bearing on the right output", de = "Das Lager auf dem rechten Ausgang" }
+kind = "bearing"
+size = "{bearing}"
+on = { plane = "XZ", offset_mm = "={case_l} / 2" }
+at = [{ id = "bearing", at_mm = [0, 0] }]
+
+[[steps]]
+tool = "add_standard_part"
+[steps.input]
+part = "{part}"
+id = "rear_in_bearing"
+intent = { en = "The bearing behind the bevel pinion", de = "Das Lager hinter dem Kegelritzel" }
+kind = "bearing"
+size = "{in_bearing}"
+on = { plane = "YZ", offset_mm = "={in_x}" }
+at = [{ id = "bearing", at_mm = [0, 0] }]
+
+[[steps]]
+tool = "add_standard_part"
+[steps.input]
+part = "{part}"
+id = "front_in_bearing"
+intent = { en = "The bearing at the end of the nose", de = "Das Lager am Ende der Nase" }
+kind = "bearing"
+size = "{in_bearing}"
+on = { plane = "YZ", offset_mm = "={nose_x} - {in_bearing.width}" }
+at = [{ id = "bearing", at_mm = [0, 0] }]
+
+[[steps]]
+tool = "add_component"
+when = "known {differential.case}"
+[steps.input]
+part = "{part}"
+id = "differential"
+intent = { en = "The differential it holds", de = "Das Differenzial, das es hält" }
+component = "{differential}"
+on = { plane = "XZ", offset_mm = "=-{case_l} / 2" }
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "foot.start" }
+
+[[steps]]
+tool = "create_part"
+input = { part = "{part}_lid", name = { en = "{name} lid", de = "Deckel {name}" } }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}_lid"
+id = "box_outline"
+intent = { en = "The box round the differential from above", de = "Der Kasten um das Differenzial von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{body_x}", "=-{body_y}"], to_mm = ["={body_x}", "=-{body_y}"] } },
+  { id = "right", line = { from_mm = ["={body_x}", "=-{body_y}"], to_mm = ["={body_x}", "={body_y}"] } },
+  { id = "high", line = { from_mm = ["={body_x}", "={body_y}"], to_mm = ["=-{body_x}", "={body_y}"] } },
+  { id = "left", line = { from_mm = ["=-{body_x}", "={body_y}"], to_mm = ["=-{body_x}", "=-{body_y}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}_lid"
+id = "box"
+intent = { en = "The upper half of the box, from the height of the axle", de = "Die obere Hälfte des Kastens, ab der Höhe der Achse" }
+profile = "box_outline"
+distance_mm = "={top}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}_lid"
+id = "nose_outline"
+intent = { en = "The nose round the input shaft from above", de = "Die Nase um die Eingangswelle von oben" }
+on = { plane = "XY" }
+entities = [
+  { id = "low", line = { from_mm = [0, "=-{nose_y}"], to_mm = ["={nose_x}", "=-{nose_y}"] } },
+  { id = "right", line = { from_mm = ["={nose_x}", "=-{nose_y}"], to_mm = ["={nose_x}", "={nose_y}"] } },
+  { id = "high", line = { from_mm = ["={nose_x}", "={nose_y}"], to_mm = [0, "={nose_y}"] } },
+  { id = "left", line = { from_mm = [0, "={nose_y}"], to_mm = [0, "=-{nose_y}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}_lid"
+id = "nose"
+intent = { en = "It closes the nose of the lower half", de = "Sie schließt die Nase der unteren Hälfte" }
+profile = "nose_outline"
+distance_mm = "={top}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "plate_outline"
+intent = { en = "The plate between the lugs from above", de = "Die Platte zwischen den Laschen von oben" }
+on = { plane = "XY", offset_mm = "={top}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{lug_x} - {lug_t}", "=-{body_y}"], to_mm = ["={lug_x} + {lug_t}", "=-{body_y}"] } },
+  { id = "right", line = { from_mm = ["={lug_x} + {lug_t}", "=-{body_y}"], to_mm = ["={lug_x} + {lug_t}", "={body_y}"] } },
+  { id = "high", line = { from_mm = ["={lug_x} + {lug_t}", "={body_y}"], to_mm = ["=-{lug_x} - {lug_t}", "={body_y}"] } },
+  { id = "left", line = { from_mm = ["=-{lug_x} - {lug_t}", "={body_y}"], to_mm = ["=-{lug_x} - {lug_t}", "=-{body_y}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "plate"
+intent = { en = "It carries the lugs for the upper wishbones", de = "Sie trägt die Laschen für die oberen Querlenker" }
+profile = "plate_outline"
+distance_mm = "={lug} + 1 mm"
+direction = "reverse"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "rear_lugs_outline"
+intent = { en = "The rear lugs for the hinge pins from the front", de = "Die hinteren Laschen für die Gelenkstifte von vorn" }
+on = { plane = "YZ", offset_mm = "=-{lug_x} - {lug_t}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{hinge_y} - {lug}", "={hinge_z} - {lug}"], to_mm = ["={hinge_y} + {lug}", "={hinge_z} - {lug}"] } },
+  { id = "right", line = { from_mm = ["={hinge_y} + {lug}", "={hinge_z} - {lug}"], to_mm = ["={hinge_y} + {lug}", "={top}"] } },
+  { id = "high", line = { from_mm = ["={hinge_y} + {lug}", "={top}"], to_mm = ["=-{hinge_y} - {lug}", "={top}"] } },
+  { id = "left", line = { from_mm = ["=-{hinge_y} - {lug}", "={top}"], to_mm = ["=-{hinge_y} - {lug}", "={hinge_z} - {lug}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "rear_lugs"
+intent = { en = "They hold the rear ends of the hinge pins", de = "Sie halten die hinteren Enden der Gelenkstifte" }
+profile = "rear_lugs_outline"
+distance_mm = "={lug_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "front_lugs_outline"
+intent = { en = "The front lugs for the hinge pins from the front", de = "Die vorderen Laschen für die Gelenkstifte von vorn" }
+on = { plane = "YZ", offset_mm = "={lug_x}" }
+entities = [
+  { id = "low", line = { from_mm = ["=-{hinge_y} - {lug}", "={hinge_z} - {lug}"], to_mm = ["={hinge_y} + {lug}", "={hinge_z} - {lug}"] } },
+  { id = "right", line = { from_mm = ["={hinge_y} + {lug}", "={hinge_z} - {lug}"], to_mm = ["={hinge_y} + {lug}", "={top}"] } },
+  { id = "high", line = { from_mm = ["={hinge_y} + {lug}", "={top}"], to_mm = ["=-{hinge_y} - {lug}", "={top}"] } },
+  { id = "left", line = { from_mm = ["=-{hinge_y} - {lug}", "={top}"], to_mm = ["=-{hinge_y} - {lug}", "={hinge_z} - {lug}"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "front_lugs"
+intent = { en = "They hold the front ends of the hinge pins", de = "Sie halten die vorderen Enden der Gelenkstifte" }
+profile = "front_lugs_outline"
+distance_mm = "={lug_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}_lid"
+id = "room_profile"
+intent = { en = "Half of the room for the differential and its bearings, cut through", de = "Der halbe Raum für das Differenzial und seine Lager im Schnitt" }
+on = { plane = "YZ" }
+entities = [
+  { id = "middle", line = { from_mm = ["={body_y}", 0], to_mm = ["=-{body_y}", 0] } },
+  { id = "out_right", line = { from_mm = ["=-{body_y}", 0], to_mm = ["=-{body_y}", "={lip_r}"] } },
+  { id = "lip_right", line = { from_mm = ["=-{body_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={lip_r}"] } },
+  { id = "stop_right", line = { from_mm = ["=-{seat_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={seat_r}"] } },
+  { id = "seat_right", line = { from_mm = ["=-{seat_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={seat_r}"] } },
+  { id = "wall_right", line = { from_mm = ["=-{room_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={inside}"] } },
+  { id = "round", line = { from_mm = ["=-{room_y}", "={inside}"], to_mm = ["={room_y}", "={inside}"] } },
+  { id = "wall_left", line = { from_mm = ["={room_y}", "={inside}"], to_mm = ["={room_y}", "={seat_r}"] } },
+  { id = "seat_left", line = { from_mm = ["={room_y}", "={seat_r}"], to_mm = ["={seat_y}", "={seat_r}"] } },
+  { id = "stop_left", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={seat_y}", "={lip_r}"] } },
+  { id = "lip_left", line = { from_mm = ["={seat_y}", "={lip_r}"], to_mm = ["={body_y}", "={lip_r}"] } },
+  { id = "out_left", line = { from_mm = ["={body_y}", "={lip_r}"], to_mm = ["={body_y}", 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}_lid"
+id = "room"
+intent = { en = "The differential turns freely in here, and its bearings sit in the end walls", de = "Hier dreht sich das Differenzial frei, und seine Lager sitzen in den Seitenwänden" }
+profile = "room_profile"
+axis = { axis = "Y" }
+operation = "cut"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}_lid"
+id = "input_profile"
+intent = { en = "Half of the room for the input shaft and its bearings, cut through", de = "Der halbe Raum für die Eingangswelle und ihre Lager im Schnitt" }
+on = { plane = "XZ" }
+entities = [
+  { id = "middle", line = { from_mm = [0, 0], to_mm = ["={nose_x}", 0] } },
+  { id = "end", line = { from_mm = ["={nose_x}", 0], to_mm = ["={nose_x}", "={in_r}"] } },
+  { id = "seat_front", line = { from_mm = ["={nose_x}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"] } },
+  { id = "stop_front", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "bore", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "stop_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_r}"] } },
+  { id = "seat_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_r}"], to_mm = ["={in_x}", "={in_r}"] } },
+  { id = "back", line = { from_mm = ["={in_x}", "={in_r}"], to_mm = ["={in_x}", "={pinion_r}"] } },
+  { id = "round", line = { from_mm = ["={in_x}", "={pinion_r}"], to_mm = [0, "={pinion_r}"] } },
+  { id = "start", line = { from_mm = [0, "={pinion_r}"], to_mm = [0, 0] } },
+]
+
+[[steps]]
+tool = "add_revolve"
+[steps.input]
+part = "{part}_lid"
+id = "input"
+intent = { en = "The bevel pinion turns in here, and the two bearings of its shaft sit in the nose", de = "Hier dreht sich das Kegelritzel, und die beiden Lager seiner Welle sitzen in der Nase" }
+profile = "input_profile"
+axis = { axis = "X" }
+operation = "cut"
+
+[[steps]]
+tool = "add_hole"
+when = "{arms} = both"
+[steps.input]
+part = "{part}_lid"
+id = "hinges"
+intent = { en = "The hinge pins are pressed in along the car, through both lugs", de = "Die Gelenkstifte werden längs zum Auto durch beide Laschen eingepresst" }
+on = { face = "front_lugs.end", expect = "all" }
+at = [
+  { id = "left", at_mm = ["={hinge_y}", "={hinge_z}"] },
+  { id = "right", at_mm = ["=-{hinge_y}", "={hinge_z}"] },
+]
+kind = "plain"
+diameter_mm = "={hinge_d}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}_lid"
+id = "screws"
+intent = { en = "The screws go through the lid into the inserts of the lower half", de = "Die Schrauben gehen durch den Deckel in die Einsätze der unteren Hälfte" }
+on = { face = "box.start", expect = "all" }
+at = [
+  { id = "rear_left", at_mm = ["=-{screw_x}", "=-({room_y} + {end_t} / 2)"] },
+  { id = "front_left", at_mm = ["={screw_x}", "=-({room_y} + {end_t} / 2)"] },
+  { id = "rear_right", at_mm = ["=-{screw_x}", "=-(-{room_y} - {end_t} / 2)"] },
+  { id = "front_right", at_mm = ["={screw_x}", "=-(-{room_y} - {end_t} / 2)"] },
+]
+kind = "clearance"
+size = "M3"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}_lid"
+id = "heads"
+intent = { en = "The heads of the screws sink into the lid. A thin layer closes each hole while it prints, push the screw through it", de = "Die Köpfe der Schrauben versinken im Deckel. Beim Drucken verschließt eine dünne Schicht jedes Loch, die Schraube einfach hindurchdrücken" }
+on = { face = "box.end", expect = "all" }
+at = [
+  { id = "rear_left", at_mm = ["=-{screw_x}", "={room_y} + {end_t} / 2"] },
+  { id = "front_left", at_mm = ["={screw_x}", "={room_y} + {end_t} / 2"] },
+  { id = "rear_right", at_mm = ["=-{screw_x}", "=-{room_y} - {end_t} / 2"] },
+  { id = "front_right", at_mm = ["={screw_x}", "=-{room_y} - {end_t} / 2"] },
+]
+kind = "plain"
+diameter_mm = "={M3.head} + 1 mm"
+depth_mm = "={top} - {grip}"
+bridge = true
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}_lid", face = "box.end" }

@@ -9,7 +9,8 @@
 //! window shows of them (ACW-159), and what the assistant is told (ACW-232).
 //! And the bought parts of a suspension: placed, held by a printed part and
 //! compared with it (ACW-244), and in the places the layout with suspension
-//! has for them (ACW-241).
+//! has for them (ACW-241), and there with the ready-made parts that hold them,
+//! where they stand and while the wheels go up and down and steer (ACW-243).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do.
@@ -641,6 +642,373 @@ fn what_the_suspension_car_proposes_stands_free() {
     let found = pushed["findings"].as_array().unwrap();
     assert_eq!(found.len(), 1, "{pushed}");
     assert_eq!(names(&found[0]), ["differential", "drive_shaft_left"]);
+    car.run.stop();
+}
+
+/// The left side of the car with suspension on its joints, with the steering
+/// in front and the drive shaft at the rear. A push rod, a tie rod and what
+/// slides have no shape: the layout says where they are held.
+fn hang_on_joints(car: &Assembly) {
+    let of = |expr: &str| json!({ "expr": expr });
+    let point = |name: &str, at: [&str; 3]| {
+        let at = at.map(of);
+        car.edit(
+            "set_skeleton",
+            json!({ "name": name, "point_mm": at, "intent": "The middle of a ball" }),
+        );
+    };
+    let line = |name: &str, axis: &str, at: [&str; 3]| {
+        let axis = json!({ "axis": axis, "through_mm": at.map(of) });
+        car.edit(
+            "set_skeleton",
+            json!({ "name": name, "axis": axis, "intent": "What a part turns about" }),
+        );
+    };
+    let (front, rear) = ("wheelbase / 2", "-wheelbase / 2");
+    let (low, high) = ("axle_h - hinge_drop", "axle_h + hinge_drop");
+    let eye = "wheelbase / 2 - push_rod_x - rocker_arm";
+    let steer = "wheelbase / 2 - steer_x";
+    point("low_front", [front, "kingpin_y", low]);
+    point("high_front", [front, "kingpin_y", high]);
+    point("high_rear", [rear, "kingpin_y", high]);
+    point("shaft_out", [rear, "kingpin_y", "axle_h"]);
+    point("tie_in", [steer, "hinge_y", "steer_h"]);
+    point("tie_out", [steer, "kingpin_y", "steer_h"]);
+    let rod_top = [
+        "wheelbase / 2 - push_rod_x",
+        "shock_y + rocker_arm",
+        "shock_h",
+    ];
+    point("rod_top", rod_top);
+    line("low_rear", "X", [rear, "kingpin_y", low]);
+    line(
+        "shaft_in",
+        "X",
+        [rear, "kingpin_y - drive_shaft_l", "axle_h"],
+    );
+    line("across", "Y", [rear, "kingpin_y", "axle_h"]);
+    line("shock_eye", "Z", [eye, "shock_y", "shock_h"]);
+    let mount = format!("{eye} - shock_l");
+    line("shock_pin", "Z", [&mount, "shock_y", "shock_h"]);
+    for part in ["push_rod", "tie_rod", "rack", "cup"] {
+        car.edit("create_part", json!({ "part": part }));
+        car.edit(
+            "place_part",
+            json!({ "part": part, "on": { "skeleton": "ground" }, "intent": "Its joints move it" }),
+        );
+    }
+
+    let join = |kind: &str, moves: &str, on: Option<&str>, at: Value, more: Value| {
+        let name = format!("{moves}_on_{}", on.unwrap_or("car"));
+        let mut call = json!({ "name": name, "kind": kind, "moves": moves,
+                               "intent": "How the wheel moves" });
+        if let Some(on) = on {
+            call["on"] = json!(on);
+        }
+        for fields in [at, more] {
+            let fields = fields.as_object().unwrap().clone();
+            call.as_object_mut().unwrap().extend(fields);
+        }
+        car.edit("set_moving_joint", call);
+    };
+    let at = |element: &str| json!({ "at": { "skeleton": element } });
+    // A joint at a shock names its end: the housing or the rod.
+    let shock_at = |end: &str, element: &str| {
+        let face = format!("shock_front_left[{end}].wall");
+        json!({ "at": { "face": face }, "on_at": { "skeleton": element } })
+    };
+    let swing = |deg: f64| json!({ "range_deg": [-deg, deg] });
+    let slide = |mm: f64| json!({ "range_mm": [-mm, mm] });
+    let ball = json!({ "tilt_deg": 40 });
+    for (arm, hinge) in [
+        ("lower_arm_front", "lower_hinge_left"),
+        ("upper_arm_front", "upper_hinge_left"),
+        ("lower_arm_rear", "lower_hinge_left"),
+        ("upper_arm_rear", "upper_hinge_left"),
+    ] {
+        join("revolute", arm, None, at(hinge), swing(8.0));
+    }
+    join(
+        "revolute",
+        "upright_rear",
+        Some("lower_arm_rear"),
+        at("low_rear"),
+        json!({}),
+    );
+    join(
+        "revolute",
+        "rocker_front_left",
+        None,
+        at("rocker_front_left"),
+        swing(30.0),
+    );
+    join(
+        "revolute",
+        "shock_front_left",
+        None,
+        shock_at("m1", "shock_pin"),
+        swing(30.0),
+    );
+    join("slider", "rack", None, at("across"), slide(8.0));
+    join("revolute", "cup", None, at("shaft_in"), swing(30.0));
+    join(
+        "slider",
+        "drive_shaft_left",
+        Some("cup"),
+        at("across"),
+        slide(10.0),
+    );
+    let spin = json!({});
+    join(
+        "revolute",
+        "wheel_front_left",
+        Some("upright_front"),
+        at("front_axle"),
+        spin.clone(),
+    );
+    join(
+        "revolute",
+        "wheel_rear_left",
+        Some("upright_rear"),
+        at("rear_axle"),
+        spin,
+    );
+    for (moves, on, element) in [
+        ("upright_front", "lower_arm_front", "low_front"),
+        ("upright_front", "upper_arm_front", "high_front"),
+        ("upright_rear", "upper_arm_rear", "high_rear"),
+        ("push_rod", "lower_arm_front", "push_rod_front_left"),
+        ("push_rod", "rocker_front_left", "rod_top"),
+        ("tie_rod", "rack", "tie_in"),
+        ("tie_rod", "upright_front", "tie_out"),
+        ("drive_shaft_left", "upright_rear", "shaft_out"),
+    ] {
+        join("ball", moves, Some(on), at(element), ball.clone());
+    }
+    let rocker = Some("rocker_front_left");
+    join(
+        "ball",
+        "shock_front_left",
+        rocker,
+        shock_at("m2", "shock_eye"),
+        ball,
+    );
+    car.run.all_built();
+}
+
+/// ACW-243, "Done when": the ready-made suspension parts hold what is bought
+/// for them. In the car of the layout with suspension, made with the sizes of
+/// that car, they stand where the layout says, with the wheels, the shocks and
+/// the drive shafts in their places. Nothing is in the way of anything there,
+/// nor while the left wheels go up and down and steer.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_ready_made_suspension_holds_what_is_bought_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = window::launch(dir.path(), None);
+    let layout = json!({ "input": { "layout": "suspension_car" }, "label": "Start from a layout" });
+    let folder = json!({ "folder": run.project.to_str().unwrap(), "layout": layout });
+    run.invoke("project_create", folder).unwrap();
+    let car = Assembly { run };
+    // No page gives the case and the outputs of the differential or the room
+    // in the rim, so the app asks for them, and the user has measured theirs.
+    let measured = [
+        (
+            "hsp-02024-differential",
+            json!({
+                "maker": "HSP", "model": "Differential 38T (02024)", "category": "differential",
+                "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0, "measured": true },
+                "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": "both", "measured": true },
+                "bearings": { "size": "6700ZZ", "measured": true },
+            }),
+        ),
+        (
+            "arrma-dboots-hoons-42-100",
+            json!({
+                "maker": "ARRMA", "model": "dBoots Hoons 42/100 2.9 (ARA550063)", "category": "wheel",
+                "envelope": { "shape": "cylinder", "diameter_mm": 100.0, "length_mm": 42.0, "sinks_mm": 14.0, "measured": true },
+                "bore": { "diameter_mm": 5.0, "measured": true },
+                "rim": { "diameter_mm": 60.0, "measured": true },
+                "hex": { "across_mm": 17.0, "measured": true },
+            }),
+        ),
+    ];
+    for (id, draft) in measured {
+        let args = json!({ "id": id, "draft": draft, "files_url": null });
+        car.run.invoke("components_save", args).unwrap();
+    }
+    let wheel = "arrma-dboots-hoons-42-100";
+    let slots = car.run.slices()["layout"]["slots"].clone();
+    // The housing brings its differential along.
+    for slot in slots
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|slot| slot["id"] != "differential")
+    {
+        let mut call = slot["input"].clone();
+        call["part"] = slot["id"].clone();
+        call["component"] = slot["proposed"].clone();
+        call["intent"] = json!("What the layout proposes");
+        // The rim reaches over the upright, and its inner side stays where it is.
+        if call["component"] == wheel {
+            let y = call["offset_mm"][1]["expr"].as_str().unwrap().to_owned();
+            let out = if y.starts_with('-') { "-" } else { "+" };
+            call["offset_mm"][1] = json!({ "expr": format!("{y} {out} 14 mm") });
+        }
+        car.edit("place_part", call);
+    }
+
+    let of = |expr: &str| json!({ "expr": expr });
+    let make = |ready: &str, part: &str, values: Value| {
+        car.edit(
+            "add_ready_part",
+            json!({ "ready_part": ready, "part": part, "values": values }),
+        );
+    };
+    let lower = |tip: &str, rod: &str| {
+        json!({
+            "length": of("arm_l"), "tip": tip, "push_rod": rod,
+            "rod_x": of("push_rod_x"), "rod_y": of("push_rod_y - hinge_y"),
+        })
+    };
+    make("wishbone", "lower_arm_front", lower("ball", "rear"));
+    make("wishbone", "lower_arm_rear", lower("pin", "front"));
+    make("wishbone", "upper_arm", json!({ "length": of("arm_l") }));
+    make(
+        "front_upright",
+        "upright_front",
+        json!({
+            "joint_h": of("hinge_drop"), "steer_x": of("steer_x"), "steer_z": of("steer_h - axle_h"),
+        }),
+    );
+    make(
+        "rear_upright",
+        "upright_rear",
+        json!({ "joint_h": of("hinge_drop") }),
+    );
+    make(
+        "rocker",
+        "rocker",
+        json!({ "push_l": of("rocker_arm"), "shock_l": of("rocker_arm") }),
+    );
+    make(
+        "differential_housing",
+        "gearbox",
+        json!({
+            "axis_h": of("axle_h - ride_height - plate_t"), "hinge_y": of("hinge_y"), "hinge_z": of("hinge_drop"),
+        }),
+    );
+
+    let stand = |part: &str, place: &str, on: &str, more: Value| {
+        let mut call = json!({ "part": part, "place": place, "on": { "skeleton": on },
+                               "intent": "Where the layout has it" });
+        call.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        car.edit("place_part", call);
+    };
+    let hinged = |x: &str| json!({ "anchor": { "axis": "X" }, "offset_mm": [of(x), 0, 0] });
+    stand(
+        "lower_arm_front",
+        "lower_arm_front",
+        "lower_hinge_left",
+        hinged("wheelbase / 2"),
+    );
+    stand(
+        "lower_arm_rear",
+        "lower_arm_rear",
+        "lower_hinge_left",
+        hinged("-wheelbase / 2"),
+    );
+    stand(
+        "upper_arm",
+        "upper_arm_front",
+        "upper_hinge_left",
+        hinged("wheelbase / 2"),
+    );
+    stand(
+        "upper_arm",
+        "upper_arm_rear",
+        "upper_hinge_left",
+        hinged("-wheelbase / 2"),
+    );
+    stand(
+        "upright_front",
+        "upright_front",
+        "kingpin_front_left",
+        json!({}),
+    );
+    stand(
+        "upright_rear",
+        "upright_rear",
+        "kingpin_rear_left",
+        json!({}),
+    );
+    stand(
+        "rocker",
+        "rocker_front_left",
+        "rocker_front_left",
+        json!({}),
+    );
+    stand(
+        "rocker",
+        "rocker_rear_right",
+        "rocker_rear_right",
+        json!({ "turn_deg": [0, 0, 180] }),
+    );
+    stand("gearbox", "gearbox", "rear_axle", json!({}));
+    stand("gearbox_lid", "gearbox_lid", "rear_axle", json!({}));
+
+    let compared = car.compared();
+    assert_eq!(compared["findings"], json!([]), "{compared}");
+    assert_eq!(compared["not_compared"], json!([]), "{compared}");
+    // Each ball joint and each shock lies on the part it is screwed to, and
+    // the drive shafts reach into the differential in its housing.
+    let touching = compared["touching"].as_array().unwrap().iter().map(names);
+    let touching: BTreeSet<[String; 2]> = touching.collect();
+    let meant = [
+        ["drive_shaft_left", "gearbox"],
+        ["drive_shaft_right", "gearbox"],
+        ["gearbox", "gearbox_lid"],
+        ["lower_arm_front", "upright_front"],
+        ["rocker_front_left", "shock_front_left"],
+        ["rocker_rear_right", "shock_rear_right"],
+        ["upper_arm_front", "upright_front"],
+        ["upper_arm_rear", "upright_rear"],
+    ];
+    assert_eq!(touching, meant.map(|two| two.map(str::to_owned)).into());
+    let order = car.put_together();
+    assert_eq!(order["findings"], json!([]), "{order}");
+    assert_eq!(order["not_looked_at"], json!([]), "{order}");
+
+    // And nothing runs into anything while the wheels go up and down and
+    // steer (F-113). The arms swing 8 degrees, which lifts a wheel by 10 mm.
+    hang_on_joints(&car);
+    let lifted = |place: &str, up: f64| {
+        let asked = json!({ "asked": [{ "place": place, "up_mm": up }] });
+        car.run.invoke("joint_positions", asked).unwrap()
+    };
+    for place in ["wheel_front_left", "wheel_rear_left"] {
+        for up in [-10.0, 10.0] {
+            let there = lifted(place, up);
+            assert!(there.get("open").is_none(), "{place}, {up} mm: {there}");
+        }
+    }
+    let shock = |there: Value| {
+        let long = &there["positions"]["shock_front_left/shock_front_left"][0];
+        long.as_f64().unwrap()
+    };
+    let travel = shock(lifted("wheel_front_left", -10.0)) - shock(lifted("wheel_front_left", 10.0));
+    assert!(travel > 10.0, "the push rod moves the shock by {travel} mm");
+    let on_the_way = car
+        .run
+        .wait_for(|now| now["on_the_way"]["state"] == "checked");
+    let on_the_way = &on_the_way["on_the_way"];
+    assert_eq!(on_the_way["findings"], json!([]), "{on_the_way:#}");
+    assert_eq!(on_the_way["not_compared"], json!([]), "{on_the_way:#}");
+    // Two wheels that turn, two that go up and down, and the steering.
+    assert_eq!(on_the_way["moving_count"], 5, "{on_the_way:#}");
     car.run.stop();
 }
 
