@@ -46,6 +46,7 @@ It never holds:
 | `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |
 | `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
 | `features` | The features, in rebuild order | Yes |
+| `mirrored` | Whose mirror image the part is, and that it follows that part (F-111). Absent, it follows none | No |
 
 `orientation` turns nothing in the model: the print checks and the file for the slicer turn the finished part. So it is no feature, and it does not count in the part's version (AD-14). It holds:
 
@@ -66,6 +67,17 @@ It never holds:
 | `outline` | With `build_volume` only: which part that was, by its version and how it lay, such as `"9c1f… up:-Z"`. That check sees only the box, so its result does not say when the outline in it changed |
 
 The core compares `found` with what the check gives now (Appendix A, 2.28). An entry that covers nothing any more stays, so an undo finds it again.
+
+`mirrored` makes the part the mirror image of another part of the project, its original:
+
+| Key | Holds |
+| --- | --- |
+| `of` | The id of the original, which follows no other part itself |
+| `plane` | The base plane through the part's origin that it is mirrored in: `XY`, `XZ` or `YZ` |
+| `intent` | The id of the reason in `intent.jsonl` (F-207) |
+| `texts` | What a text of the original says here instead, by the text's id, such as `{"side_mark": "R"}`. Absent, every text says the same |
+
+The file of such a part has empty `bodies` and `features` and no `aliases`. After every change the core gives it those of the original, with its own texts, and a last feature `mirror_image` (architecture, "Mirrored parts"). A part that goes its own way keeps these features in its file and loses `mirrored`.
 
 The file is pretty-printed with stable key order, so a git diff shows only what changed (F-100).
 
@@ -196,6 +208,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
+| `mirror_image` | `plane` (`XY`, `XZ` or `YZ`): the whole part, as the features before it made it | none; every face keeps its name |
 | `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or `{"component": id, "item": "mount.holes"}`, `"item": "shaft"` or `"item": "m1"` for a `component` feature of the part, or the same with `"placed": place` for one that stands in the project by itself, or an interface's hole points (section 5.3); `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it, or the steps of a bearing seat's shoulder), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 | `component` | `component` (its id in `components.lock`); `on` (plane or face); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse`; optional `length` | the roles in "Components" below: `f.seat`, `f.outer`, `f[m1].wall` and so on |
@@ -362,7 +375,12 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **Where it is.** `at` holds the end of the text that `align` names, and up and down half a capital's height. `angle` turns the text about that point, counter-clockwise as it is read.
 - **Which way is up.** On a wall, a text with an `angle` of 0 stands upright: its line runs level, and up is as far up the part as the wall allows. A wall is a face within 45 degrees of the vertical, so a leaning side and a 45 degree chamfer count. On any other face, such as a top that slopes a little, the text runs along the first axis of the face's frame. `at` is in the face's frame on both.
 - **All of it lies on the face**, and an engraved text keeps its floor (section 5.4).
-- **Copies.** A pattern copies a text. A mirror refuses it, also as part of a pattern, since a mirror image cannot be read.
+- **Copies.** A pattern copies a text. A mirror refuses it, also as part of a pattern, since a mirror image cannot be read. A `mirror_image` of the whole part takes one, since its letters are drawn for that.
+
+**The image of a whole part.** A `mirror_image` turns the part into its mirror image, where `mirror` adds a mirrored copy of some features. It works on every body, so it has no `body`. Each face is as large as before, to the last digit.
+
+- **What is no mirror image.** Letters are drawn so that they read right after it, from the same side as on the original. Standard parts keep their right-handed threads. A component is bought, so it is moved and not mirrored: it stands where its image would, along the mirrored first axis. One whose mounting holes are alike front to back and not side to side is turned half round, so its holes meet the ones in the part.
+- **What comes after it** works on the mirrored part. A sketch or an import from before it lies where the part was, so nothing after it uses one.
 
 **Gears.** A `gear` holds the pitch, the teeth and the shaft (F-410). Its outline and its bore come from the rules engine (architecture, "Rules engine").
 
@@ -446,7 +464,7 @@ An axis has a sense, so a pattern or a revolve never depends on how the kernel o
 
 A `hole` takes the interface's and both components' forms in `at`, and a `pin` the interface's. The skeleton's form is reserved: the schema accepts it in a feature, and the core refuses it there with `INVALID_INPUT`.
 
-Where a part stands is not in its file. `skeleton.json` holds the skeleton and `assembly.json` the places of the parts, which use the first form, or `{"interface": "motor_mount"}` for a part on an interface (architecture, "Skeleton and placed parts"). So a part that only moves keeps its feature graph and its version (AD-14).
+Where a part stands is not in its file. `skeleton.json` holds the skeleton and `assembly.json` the places of the parts, which use the first form, or `{"interface": "motor_mount"}` for a part on an interface, or `{"mirrored": "pod_left", "across": "XZ", "plane": "XZ"}` for one that stands where another one's mirror image is (architecture, "Skeleton and placed parts", "Mirrored parts"). So a part that only moves keeps its feature graph and its version (AD-14).
 
 | Form | Example | Points at |
 | --- | --- | --- |
@@ -511,6 +529,7 @@ The JSON Schema checks the structure. The core then checks:
 17. **Imports.** `references.lock` lists the file that an `import` or the `drawn_over` of a sketch names, and it is a STEP or STL file. A `unit` stands only on an STL file. The file itself may be missing, such as after a clone from git: then a part with an `import` of it does not rebuild, and the window asks for the file (F-709). A sketch drawn over it needs only the entry.
 
 18. **Gears.** A `gear` has 8 to 200 teeth, exactly one of `module` and `diametral_pitch`, a module from 0.2 to 10 mm and a pressure angle from 14.5 to 25 degrees. Its bore leaves a ring under the teeth, and `across_flat` is less than the shaft's diameter and more than half of it. A printed gear with a bore needs a target.
+19. **Mirror images.** The project has the part that `mirrored` names in `of`, and that part has no `mirrored` itself. A change that gives a part with `mirrored` features, bodies or aliases of its own is refused. A `mirror_image` has no `body`, and no feature after it uses a sketch or an import from before it.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 

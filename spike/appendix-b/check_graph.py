@@ -190,7 +190,7 @@ class Rules:
     def check_bodies(self, f: dict[str, Any]) -> None:
         """Section 6, rule 4: make a body once, use only live bodies."""
         fid, body = f["id"], f.get("body", "main")
-        if kind(f) in {"sketch", *REFERENCE_TYPES}:
+        if kind(f) in {"sketch", "mirror_image", *REFERENCE_TYPES}:
             return
         if f["type"] in {"gear", *PROFILE_TYPES} and f["operation"] == "new":
             if body in self.made:
@@ -209,7 +209,8 @@ class Rules:
 
     def check_feature(self, f: dict[str, Any]) -> None:
         fid, here = f["id"], self.order[f["id"]]
-        if kind(f) not in REFERENCE_TYPES and f.get("body", "main") not in self.bodies:
+        whole = {"mirror_image", *REFERENCE_TYPES}  # they work on no single body
+        if kind(f) not in whole and f.get("body", "main") not in self.bodies:
             self.error(fid, f"body {f.get('body')!r} is not in bodies")
         if f["type"] == "sketch":
             ids = [e["id"] for e in f["entities"]]
@@ -267,6 +268,12 @@ class Rules:
         if other is None:
             where = "a later feature" if target in self.order else "no feature"
             self.error(fid, f"{key}: {target!r} is {where}")
+        elif other["type"] in {"sketch", "import"} and any(
+            f["type"] == "mirror_image" and not f.get("suppressed")
+            for f in self.graph["features"][self.order[target] + 1 : here]
+        ):
+            # Rule 19: it lies where the part was.
+            self.error(fid, f"{key}: {target!r} is from before the part was mirrored")
         elif (types and other["type"] not in types) or (not_types and other["type"] in not_types):
             self.error(fid, f"{key}: {target!r} is a {other['type']}")
 
