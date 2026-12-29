@@ -176,7 +176,7 @@ test('a shock shows its two ends and how long it can be, and takes the size of i
   const { errors, outside } = await open(page);
   await openLibrary(page);
   await expect(list(page).getByRole('list', { name: 'Shock absorbers' }).getByRole('button')).toHaveCount(2);
-  for (const [name, count] of [['Ball joints', 1], ['Differentials', 1], ['Drive shafts', 1], ['Wheels and tyres', 2]] as const) {
+  for (const [name, count] of [['Ball joints', 1], ['Differentials', 1], ['Drive shafts', 2], ['Wheels and tyres', 2]] as const) {
     await expect(list(page).getByRole('list', { name }).getByRole('button')).toHaveCount(count);
   }
   await entry(page, 'King Off-Road').getByRole('button').click();

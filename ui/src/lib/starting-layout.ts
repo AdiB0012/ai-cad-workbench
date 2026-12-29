@@ -75,6 +75,34 @@ export interface Box {
 /** How far the picture reaches beyond its shapes, in mm. */
 const EDGE_MM = 12;
 
+/** The room a number of two digits takes on the picture, in mm. */
+const NUMBER = { width: 18, height: 12 };
+
+/** In how many steps a number may leave the middle of its shape, along each side. */
+const STEPS = 16;
+
+const meet = (a: Omit<Box, 'kind' | 'slot'>, b: Omit<Box, 'kind' | 'slot'>) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * Where the middle of the number of the shape `at` goes: the middle of the
+ * shape, or the nearest point to it that no shape drawn later covers. In a car
+ * the shocks lie over the motor.
+ */
+export function numberAt(boxes: Box[], at: number): { x: number; y: number } {
+  const box = boxes[at]!;
+  const above = boxes.slice(at + 1);
+  const shares = Array.from({ length: STEPS - 1 }, (_, i) => (i + 1) / STEPS);
+  const points = shares.flatMap((u) => shares.map((v) => ({ x: box.x + u * box.width, y: box.y + v * box.height })));
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const away = (point: { x: number; y: number }) => Math.hypot(point.x - middle.x, point.y - middle.y);
+  // It stays within a shape that has room for it.
+  const within = (size: number, from: number, middle: number, room: number) => size < room || (middle - room / 2 >= from && middle + room / 2 <= from + size);
+  const free = points
+    .filter(({ x, y }) => within(box.width, box.x, x, NUMBER.width) && within(box.height, box.y, y, NUMBER.height))
+    .filter(({ x, y }) => !above.some((other) => meet(other, { x: x - NUMBER.width / 2, y: y - NUMBER.height / 2, ...NUMBER })));
+  return free.reduce((best, point) => (away(point) < away(best) ? point : best), free[0] ?? middle);
+}
+
 /**
  * The picture of a layout from above, in mm, with its front to the right: Y
  * points up on it, as on a drawing. `null` for a layout without one.

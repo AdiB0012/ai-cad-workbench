@@ -3,7 +3,7 @@ import type { ComponentView, LayoutOffer, OfferedLayouts, RuleView } from './cor
 import { createMockCore } from './core/mock';
 import { CoreState } from './core-state.svelte';
 import { setLocale } from './i18n/index.svelte';
-import { candidates, fillCall, missText, pictureOf, ruleAsked, rulesCheck } from './starting-layout';
+import { candidates, fillCall, missText, numberAt, pictureOf, ruleAsked, rulesCheck } from './starting-layout';
 
 afterEach(() => setLocale('en'));
 
@@ -78,6 +78,23 @@ it('the picture of a layout shows it from above, with the left of the car on top
     ],
   });
   expect(pictureOf({ picture: [] })).toBeNull();
+});
+
+it('a number stands in the middle of its shape, or beside what is drawn over it', () => {
+  const box = (x: number, y: number, width: number, height: number) => ({ kind: 'slot' as const, slot: 'one', x, y, width, height });
+  const motor = box(0, 0, 80, 40);
+  expect(numberAt([motor], 0)).toEqual({ x: 40, y: 20 });
+  // What was drawn before covers nothing.
+  expect(numberAt([box(0, 0, 80, 40), motor], 1)).toEqual({ x: 40, y: 20 });
+  // A shock lies over it: the number goes to the wider rest, 24 mm high.
+  const { x, y } = numberAt([motor, box(-10, 24, 100, 10)], 0);
+  expect(x).toBe(40);
+  expect(y).toBeGreaterThanOrEqual(6);
+  expect(y).toBeLessThanOrEqual(18);
+  // It leaves no line through itself: with 14 mm above the shock, it is 6 mm from both.
+  expect(numberAt([motor, box(-10, 14, 100, 30)], 0).y).toBeCloseTo(7.5);
+  // Under a lid there is no better place than the middle.
+  expect(numberAt([motor, box(-10, -10, 100, 60)], 0)).toEqual({ x: 40, y: 20 });
 });
 
 describe('a project that starts from a layout', () => {
@@ -161,10 +178,14 @@ describe('layouts of the user', () => {
     expect(await state.addLayout('Choose', 'Layout')).toEqual({ id: 'cart' });
     expect(await files(state)).toEqual([
       ['rc_car', null],
+      ['suspension_car', null],
       ['cart', 'layout_cart.toml'],
     ]);
     expect(await state.removeLayout('layout_cart.toml')).toBeNull();
-    expect(await files(state)).toEqual([['rc_car', null]]);
+    expect(await files(state)).toEqual([
+      ['rc_car', null],
+      ['suspension_car', null],
+    ]);
     expect(await state.removeLayout('layout_cart.toml')).toMatchObject({ code: 'layout_unknown' });
     // A refusal belongs to the window that asked, not to the whole app.
     core.pickLayout({ code: 'layout_file', detail: 'line 3: unknown field' });

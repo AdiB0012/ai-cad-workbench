@@ -70,7 +70,7 @@ test('a new part starts with a component from the library, on a base plane (F-40
   await button(page, 'Component').click();
   const component = form(page, 'Component');
   const pick = component.getByLabel('Component');
-  await expect(pick.locator('option')).toHaveCount(15);
+  await expect(pick.locator('option')).toHaveCount(16);
   await expect(add(page, 'Component')).toBeDisabled();
   await pick.selectOption('Hitec HS-422');
   await expect(component).toContainText('Size not known yet: ears, shaft, and mounting holes.');
