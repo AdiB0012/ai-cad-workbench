@@ -13,6 +13,13 @@
 //! changed. The points where the rods are hinged stand in the skeleton
 //! (F-117).
 //!
+//! **Wheels and king pins lean.** Camber and toe are parameters the uprights
+//! are drawn with. A king pin that leans goes through the two ball joints of
+//! its upright, and through the skeleton's king pin half way between them, so
+//! caster and king-pin angle move the points of the four ball joints. The
+//! linkage lies in one level plane, so the lengths are worked out with the
+//! king pins where they cross that plane.
+//!
 //! **What belongs to a steering** is known by its arms: the parameter
 //! `<name>_arm` holds a call of such a function. A call with the same name
 //! writes all of it anew, and takes away what it has no use for.
@@ -39,7 +46,7 @@ use crate::types::Id;
 
 /// What a steering can write: its parameters, by what follows its name, and
 /// what each of them is.
-const PARAMETERS: [(&str, &str); 14] = [
+const PARAMETERS: [(&str, &str); 19] = [
     ("lock", "How far the inner front wheel turns"),
     (
         "ackermann",
@@ -67,24 +74,53 @@ const PARAMETERS: [(&str, &str); 14] = [
     ),
     ("travel", "How far the rack slides each way"),
     ("rack", "How far apart the two joints of the rack are"),
+    (
+        "camber",
+        "How far the front wheels lean: below 0 their tops lean in",
+    ),
+    (
+        "toe",
+        "How far the front wheels point in with the steering straight ahead",
+    ),
+    ("caster", "How far the king pins lean back at the top"),
+    ("kingpin_angle", "How far the king pins lean in at the top"),
+    (
+        "balls",
+        "How far the upper ball joint of an upright is above the lower one",
+    ),
+];
+
+/// How the wheels and their king pins stand, each with the field that says it.
+const ANGLES: [(&str, &str); 4] = [
+    ("camber", "camber_deg"),
+    ("toe", "toe_deg"),
+    ("caster", "caster_deg"),
+    ("kingpin_angle", "kingpin_deg"),
 ];
 
 /// The horn is one more: what it is depends on what it moves.
 const HORN: &str = "horn";
 
 /// The points it writes.
-const POINTS: [(&str, &str); 4] = [
+const POINTS: [(&str, &str); 8] = [
     ("arm_left", "Where the rod is hinged on the left upright"),
     ("arm_right", "Where the rod is hinged on the right upright"),
     ("rod_left", "The other end of the left rod"),
     ("rod_right", "The other end of the right rod"),
+    ("lower_left", "The lower ball joint of the left upright"),
+    ("lower_right", "The lower ball joint of the right upright"),
+    ("upper_left", "The upper ball joint of the left upright"),
+    ("upper_right", "The upper ball joint of the right upright"),
 ];
 
 /// Where a steering is: the names and the places its call gives.
 struct Site<'m> {
     /// The points of the two king pins, the left one first.
-    pins: [&'m Point3; 2],
+    pins: [Point3; 2],
     at: &'m Point3,
+    /// The heights of an upright's two ball joints, the lower one first, once
+    /// the call names them.
+    balls: Option<[&'m str; 2]>,
     /// The axis across the car, 0 for X and 1 for Y, and the one along it.
     across: usize,
     along: usize,
@@ -125,7 +161,7 @@ pub fn set_steering(
         return Ok(outcome);
     }
     let values = model.params().evaluate();
-    let site = Site::of(input, model, &values)?;
+    let mut site = Site::of(input, model, &values)?;
     let source = |field: &str, value: &serde_json::Value| {
         let written = to_graph(field, value);
         written.as_str().unwrap_or_default().to_string()
@@ -134,6 +170,7 @@ pub fn set_steering(
     drafts.put("lock", &lock)?;
     let share = input.ackermann_pct.unwrap_or(100.0) / 100.0;
     drafts.put("ackermann", &share.to_string())?;
+    drafts.leans(input, &mut site)?;
     let kingpins = drafts.short("kingpins", &site.kingpins)?;
     let wheelbase = drafts.short("wheelbase", &site.wheelbase)?;
     let behind = drafts.short("behind", &site.behind)?;
@@ -356,6 +393,28 @@ impl<'m> Site<'m> {
                 "the rear axle is where the king pins are; name the other one",
             ));
         }
+        let balls = match &input.balls {
+            None => None,
+            Some([lower, upper]) => {
+                let mut heights = [("", 0.0); 2];
+                for (i, id) in [lower, upper].into_iter().enumerate() {
+                    let field = format!("balls[{i}]");
+                    let (point, axis, stands) = element(&field, Some(id))?;
+                    if axis == Some(BaseAxis::Z) {
+                        return Err(invalid(&field, "an upright axis is at every height"));
+                    }
+                    heights[i] = (point[2].as_str(), stands[2]);
+                }
+                let [(low, bottom), (high, top)] = heights;
+                if top - bottom < 1e-6 {
+                    return Err(invalid(
+                        "balls",
+                        "name the lower ball joint first, and then the one above it",
+                    ));
+                }
+                Some([low, high])
+            }
+        };
         let forward = forward.signum();
         let side = (left[across] - right[across]).signum();
         let way = |ahead: &'m Point3, back: &'m Point3, axis: usize, sign: f64| {
@@ -366,8 +425,9 @@ impl<'m> Site<'m> {
             }
         };
         Ok(Self {
-            pins: [left_pin, right_pin],
+            pins: [left_pin.clone(), right_pin.clone()],
             at: at_point,
+            balls,
             across,
             along,
             forward,
@@ -446,14 +506,86 @@ impl<'m> Drafts<'m> {
         Ok(format!("{}_{role}", self.name))
     }
 
+    /// How the wheels and their king pins stand: the angles, the points of
+    /// the ball joints, and the king pins of `site` where they cross the
+    /// height of the linkage.
+    fn leans(&mut self, input: &SetSteeringInput, site: &mut Site<'_>) -> Result<(), ToolError> {
+        let p = |role: &str| format!("{}_{role}", self.name);
+        let (caster, kingpin, tall) = (p("caster"), p("kingpin_angle"), p("balls"));
+        let angles = input.angles();
+        let [wheel @ .., _, _] = ANGLES;
+        let [_, _, pin @ ..] = ANGLES;
+        let mut put = |of: [(&str, &str); 2]| {
+            of.into_iter().try_for_each(|(role, field)| {
+                let given = angles.iter().find(|(name, _)| *name == field);
+                let given = given.and_then(|(_, angle)| *angle);
+                let source = given.map(|angle| to_graph(field, &json!(angle)));
+                let source = source.as_ref().and_then(|source| source.as_str());
+                self.put(role, source.unwrap_or("0 deg"))
+            })
+        };
+        if site.balls.is_some() || angles.iter().any(|(_, angle)| angle.is_some()) {
+            put(wheel)?;
+        }
+        let Some([low, high]) = site.balls else {
+            return Ok(());
+        };
+        put(pin)?;
+        self.put("balls", &difference(high, low))?;
+        // Where a king pin is `up` above its middle.
+        let plus = |sign: f64| if sign > 0.0 { "+" } else { "-" };
+        let (along, across, forward) = (site.along, site.across, site.forward);
+        let leant = |pin: &Point3, sign: f64, up: &str, way: f64| {
+            let mut at = pin.clone();
+            at[along] = format!(
+                "{} {} {up} * tan({caster})",
+                pin[along],
+                plus(-forward * way)
+            );
+            at[across] = format!(
+                "{} {} {up} * tan({kingpin})",
+                pin[across],
+                plus(-sign * way)
+            );
+            at
+        };
+        let sides = [("left", site.left), ("right", -site.left)];
+        for (pin, (side, sign)) in site.pins.iter().zip(sides) {
+            for (end, height, way) in [("lower", low, -1.0), ("upper", high, 1.0)] {
+                let mut at = leant(pin, sign, &format!("{tall} / 2"), way);
+                at[2] = height.to_string();
+                self.point(&format!("{end}_{side}"), at)?;
+            }
+        }
+        let rise = difference(&site.at[2], &format!("(({low}) + ({high})) / 2"));
+        if rise != "0 mm" {
+            let up = format!("({rise})");
+            for (pin, (_, sign)) in site.pins.iter_mut().zip(sides) {
+                *pin = leant(pin, sign, &up, 1.0);
+            }
+            site.kingpins = format!("{} - 2 * {up} * tan({kingpin})", site.kingpins);
+            site.behind = format!("{} - {up} * tan({caster})", site.behind);
+        }
+        Ok(())
+    }
+
+    /// The point `<name>_<role>`.
+    fn point(&mut self, role: &str, at: Point3) -> Result<(), ToolError> {
+        let name = format!("{}_{role}", self.name);
+        let taken = self.model.skeleton_element(&name).is_some();
+        self.free(&name, taken, "an element")?;
+        self.points.push((name, Element::Point { at }));
+        Ok(())
+    }
+
     /// The two ends of each rod, at the height of the rack or the rocker.
     fn points(&mut self, site: &Site<'_>, behind: &str) -> Result<(), ToolError> {
         let p = |role: &str| format!("{}_{role}", self.name);
         let plus = |sign: f64| if sign > 0.0 { "+" } else { "-" };
         let mut made = Vec::new();
         for (side, pin, sign) in [
-            ("left", site.pins[0], site.left),
-            ("right", site.pins[1], -site.left),
+            ("left", &site.pins[0], site.left),
+            ("right", &site.pins[1], -site.left),
         ] {
             let mut arm = site.at.clone();
             arm[site.along] = format!(
@@ -495,13 +627,7 @@ impl<'m> Drafts<'m> {
             made.push((format!("rod_{side}"), rod));
         }
         for (role, at) in made {
-            let name = p(&role);
-            self.free(
-                &name,
-                self.model.skeleton_element(&name).is_some(),
-                "an element",
-            )?;
-            self.points.push((name, Element::Point { at }));
+            self.point(&role, at)?;
         }
         Ok(())
     }
@@ -570,6 +696,15 @@ impl<'m> Drafts<'m> {
             }
         }
         let (before, values) = (self.model.params().evaluate(), after.params().evaluate());
+        for (role, field) in ANGLES {
+            let name = format!("{}_{role}", self.name);
+            if values
+                .value(&name)
+                .is_some_and(|value| value.dimension != Dimension::ANGLE)
+            {
+                return Err(invalid(field, "that is no angle, such as 8 or 8 deg"));
+            }
+        }
         for (name, err) in &values.errors {
             // A lock or a length that is wrong is said once, where it is.
             if before.errors.contains_key(name) || matches!(err, acw_core::Error::Upstream { .. }) {
@@ -595,7 +730,10 @@ impl<'m> Drafts<'m> {
                 Some("rod") => "rod_mm",
                 Some(HORN) => "horn_mm",
                 Some("apart") => "apart_mm",
-                Some(_) => "lock_deg",
+                Some(role) => ANGLES
+                    .iter()
+                    .find(|(angle, _)| *angle == role)
+                    .map_or("lock_deg", |(_, field)| field),
                 None => "name",
             },
         };

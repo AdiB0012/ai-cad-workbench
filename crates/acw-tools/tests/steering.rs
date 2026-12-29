@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use acw_core::motion::wheels::{WheelAngles, drives, wheel_angles};
 use acw_core::motion::{Asked, Axle, Kind, Link, Moved, Range, moved};
 use acw_core::transaction::NoJournal;
 use acw_core::{Pose, ProjectState, Transactions, Why};
@@ -226,6 +227,12 @@ fn joint(kind: Kind, name: &str, moves: &str, on: Option<&str>, axle: Axle) -> L
     }
 }
 
+fn toward(from: Point, to: Point) -> Point {
+    let way: Point = std::array::from_fn(|i| to[i] - from[i]);
+    let far = way.iter().map(|c| c * c).sum::<f64>().sqrt();
+    way.map(|c| c / far)
+}
+
 /// How far the left and the right wheel turn to the left when the steering of
 /// `bench` is moved by `by`: millimetres of a rack along `across`, or
 /// degrees of a rocker. Its parts hang on joints at the points the tool
@@ -249,6 +256,16 @@ fn turned(bench: &Bench, across: Point, by: f64) -> (f64, f64) {
             bench.point(&name("steering_rod")),
         );
         near(arm[2], from[2], 1e-9);
+        // A king pin that leans runs through the two ball joints.
+        let (pin, up) = if bench.has("steering_caster") {
+            let [low, high] = ["lower", "upper"].map(|end| {
+                let name = format!("steering_{end}_{side}");
+                bench.point(&name)
+            });
+            (low, toward(low, high))
+        } else {
+            (pin, up)
+        };
         links.push(joint(
             Kind::Revolute,
             &name("steer"),
@@ -402,6 +419,124 @@ fn a_rocker_turns_them_too() {
         bench.point("steering_rod_right")
     );
     holds(&bench, Y);
+}
+
+/// The car with a wishbone above the axles and one below, each on a hinge.
+fn sprung() -> Bench {
+    let mut bench = Bench::car();
+    for (name, z) in [("lower_hinge", 30), ("upper_hinge", 70)] {
+        let axis = json!({ "axis": "X", "through_mm": [0, 40, z] });
+        bench.done("set_skeleton", json!({ "name": name, "axis": axis }));
+    }
+    bench
+}
+
+/// The left front corner of the car: two wishbones on the hinges, the upright
+/// on their ball joints, and a wheel on it.
+fn corner(bench: &Bench) -> WheelAngles {
+    let mut links = Vec::new();
+    for end in ["lower", "upper"] {
+        let hinge = bench.point(&format!("{end}_hinge"));
+        let ball = bench.point(&format!("steering_{end}_left"));
+        let along = Axle {
+            point: hinge,
+            direction: [1.0, 0.0, 0.0],
+        };
+        let upright = Axle {
+            point: ball,
+            direction: [0.0, 0.0, 1.0],
+        };
+        let hinged = format!("{end}_in");
+        links.push(joint(Kind::Revolute, &hinged, end, None, along));
+        let held = format!("{end}_out");
+        links.push(joint(Kind::Ball, &held, "upright", Some(end), upright));
+    }
+    let axle = Axle {
+        point: bench.point("kingpin_left"),
+        direction: Y,
+    };
+    let mut rolls = joint(Kind::Revolute, "rolls", "wheel", Some("upright"), axle);
+    rolls.range = Some(Range {
+        lowest: -180.0,
+        highest: 180.0,
+        free: true,
+    });
+    links.push(rolls);
+    let placed: BTreeMap<String, Pose> = ["lower", "upper", "upright", "wheel"]
+        .map(|place| (place.to_string(), Pose::AS_MODELED))
+        .into();
+    let there = moved(&links, &placed, &[]);
+    let axles = ["rear_axle", "kingpin_left"].map(|name| bench.point(name));
+    wheel_angles(&links, &placed, &there, drives(axles))["wheel"]
+}
+
+#[test]
+fn king_pins_lean_as_far_as_asked() {
+    let mut bench = sprung();
+    let leaning = json!({
+        "balls": ["lower_hinge", "upper_hinge"],
+        "camber_deg": -1.5, "toe_deg": 0.5, "caster_deg": 8, "kingpin_deg": 10
+    });
+    let made = bench.done("set_steering", patched(rack(), leaning.clone()));
+    let points = made.measure["points"].as_array().unwrap();
+    assert!(
+        points.contains(&json!("steering_upper_right")),
+        "{points:?}"
+    );
+    for (role, wanted) in [("camber", -1.5), ("toe", 0.5), ("balls", 40.0)] {
+        near(bench.value(&format!("steering_{role}")), wanted, 1e-9);
+    }
+    // Back and in at the top, forward and out at the bottom, and the king pin
+    // of the skeleton half way between.
+    let (left, pin) = (
+        bench.point("steering_upper_left"),
+        bench.point("kingpin_left"),
+    );
+    assert!(left[0] < pin[0] && left[1] < pin[1]);
+    let right = bench.point("steering_upper_right");
+    assert_eq!([right[0], right[1], right[2]], [left[0], -left[1], left[2]]);
+    let low = bench.point("steering_lower_left");
+    for i in 0..3 {
+        near(f64::midpoint(low[i], left[i]), pin[i], 1e-9);
+    }
+    // Measured on the joints of the suspension, they lean as asked.
+    let stands = corner(&bench);
+    near(stands.caster_deg.unwrap(), 8.0, 1e-6);
+    near(stands.kingpin_deg.unwrap(), 10.0, 1e-6);
+
+    // The rack still turns both wheels about their leaning king pins.
+    let travel = bench.value("steering_travel");
+    // The rods leave their level plane a little as the arms turn, so the
+    // wheels are not as exact as with upright ones.
+    let (outer, inner) = turned(&bench, Y, travel);
+    near(inner.abs(), 30.0, 1.0);
+    near(outer.abs(), bench.value("steering_outer"), 1.0);
+
+    // The lengths follow a change of an angle, as they follow the car.
+    let arm = bench.value("steering_arm");
+    bench.parameter("steering_kingpin_angle", "4 deg");
+    assert_ne!(bench.value("steering_arm"), arm);
+    near(corner(&bench).kingpin_deg.unwrap(), 4.0, 1e-6);
+    // Upright ones are where a steering without them has them.
+    for upright in ["steering_kingpin_angle", "steering_caster"] {
+        bench.parameter(upright, "0 deg");
+    }
+    let plain = Linkage::new(CAR, Drive::Rack { rod_mm: 56.0 }).unwrap();
+    near(bench.value("steering_arm"), plain.arm_mm, 1e-9);
+    holds(&bench, Y);
+
+    // Camber and toe need no ball joints. What the call no longer asks for goes.
+    bench.done("set_steering", patched(rack(), json!({ "camber_deg": -1 })));
+    assert_eq!(bench.value("steering_toe"), 0.0);
+    assert!(!bench.has("steering_caster") && !bench.has("steering_balls"));
+    assert!(
+        bench
+            .state()
+            .skeleton_element("steering_upper_left")
+            .is_none()
+    );
+    bench.done("set_steering", rack());
+    assert!(!bench.has("steering_camber"));
 }
 
 /// The car may drive along Y, and either way.
@@ -608,6 +743,18 @@ fn what_is_wrong_is_named() {
         (json!({ "turn_deg": null }), "servo"),
         (json!({ "turn_deg": 95 }), "turn_deg"),
         (json!({ "ackermann_pct": 200 }), "ackermann_pct"),
+        (json!({ "caster_deg": 8 }), "balls"),
+        (json!({ "camber_deg": -40 }), "camber_deg"),
+        (
+            json!({ "balls": ["rack_line", "rear_axle"], "caster_deg": { "expr": "axle_h" } }),
+            "caster_deg",
+        ),
+        (json!({ "toe_deg": { "expr": "axle_h" } }), "toe_deg"),
+        (json!({ "balls": ["rear_axle", "rack_line"] }), "balls"),
+        (
+            json!({ "balls": ["rack_line", "kingpin_left"] }),
+            "balls[1]",
+        ),
     ] {
         let (at, why) = bench.no(patch.clone());
         assert_eq!(at, field, "{patch}: {why}");
@@ -690,7 +837,6 @@ fn the_suspension_car_gets_its_steering() {
             "rod_mm": { "expr": "arm_l" }
         }),
     );
-    println!("{}", serde_json::to_string_pretty(&made.measure).unwrap());
     assert!(made.measure["off_deg"].as_f64().unwrap() < 1.0);
     // The rods are as long as the wishbones, and near level with them.
     near(bench.value("steering_rod"), bench.value("arm_l"), 1e-9);

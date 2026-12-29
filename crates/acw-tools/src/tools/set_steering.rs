@@ -11,6 +11,9 @@ use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
+/// The most a wheel or its king pin leans, either way: the caster of a buggy.
+const MOST_LEAN_DEG: f64 = 30.0;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetSteeringInput {
@@ -47,6 +50,22 @@ pub struct SetSteeringInput {
     /// Default: 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ackermann_pct: Option<f64>,
+    /// Below 0: the top leans in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camber_deg: Option<Angle>,
+    /// Above 0: the front points in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toe_deg: Option<Angle>,
+    /// How far the king pins lean back at the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caster_deg: Option<Angle>,
+    /// How far they lean in there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kingpin_deg: Option<Angle>,
+    /// The skeleton's elements at the height of an upright's lower and upper
+    /// ball joint, such as the hinges. Leaning king pins need them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balls: Option<[Id; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
 }
@@ -65,8 +84,19 @@ impl SetSteeringInput {
             self.horn_mm.is_some(),
             self.apart_mm.is_some(),
             self.ackermann_pct.is_some(),
+            self.balls.is_some(),
         ];
-        !given.contains(&true)
+        !given.contains(&true) && self.angles().iter().all(|(_, angle)| angle.is_none())
+    }
+
+    /// How the wheels and their king pins stand, each by its field.
+    pub fn angles(&self) -> [(&'static str, Option<&Angle>); 4] {
+        [
+            ("camber_deg", self.camber_deg.as_ref()),
+            ("toe_deg", self.toe_deg.as_ref()),
+            ("caster_deg", self.caster_deg.as_ref()),
+            ("kingpin_deg", self.kingpin_deg.as_ref()),
+        ]
     }
 }
 
@@ -122,6 +152,24 @@ impl Validate for SetSteeringInput {
             return Err(Problem::new(
                 "ackermann_pct",
                 format!("{pct} is not {least} to {most}"),
+            ));
+        }
+        for (field, angle) in self.angles() {
+            if let Some(deg) = angle.and_then(Angle::number)
+                && deg.abs() > MOST_LEAN_DEG
+            {
+                return Err(Problem::new(
+                    field,
+                    format!("{deg} is more than {MOST_LEAN_DEG} degrees either way"),
+                ));
+            }
+        }
+        let leans = self.caster_deg.is_some() || self.kingpin_deg.is_some();
+        if leans && self.balls.is_none() {
+            return Err(Problem::new(
+                "balls",
+                "name what is at the height of the lower and the upper ball joint: a king pin \
+                 that leans goes through both",
             ));
         }
         Ok(())
