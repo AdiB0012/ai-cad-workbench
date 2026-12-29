@@ -175,6 +175,36 @@ fn a_stage_rests_on_the_ones_whose_things_it_uses() {
     );
 }
 
+/// A mirrored part follows its original, and its place the original's (ACW-147).
+#[test]
+fn a_mirrored_part_rests_on_its_original_and_the_place_of_it() {
+    let mut run = Run::begin();
+    let mut pod = slab("pod", "3 mm");
+    pod.push((
+        "set_skeleton",
+        json!({ "name": "side", "plane": { "plane": "XZ", "offset_mm": 45 },
+                "intent": "Where the pod stands" }),
+    ));
+    run.stage(&pod);
+    run.stage(&[(
+        "place_part",
+        json!({ "part": "pod", "on": { "skeleton": "side" }, "intent": "At the side" }),
+    )]);
+    run.stage(&[(
+        "mirror_part",
+        json!({ "part": "pod_right", "of": "pod", "intent": "The other side" }),
+    )]);
+    assert_eq!(
+        run.ties()[2],
+        [
+            (0, Kind::Part, "pod".to_string()),
+            (1, Kind::Place, "pod".to_string())
+        ]
+    );
+    assert!(run.keep(&[1, 2]).is_err());
+    assert_eq!(run.keep(&[0, 1, 2]).unwrap(), [Some(8), Some(9), Some(10)]);
+}
+
 #[test]
 fn a_stage_that_changes_a_size_ties_what_follows_from_it() {
     let mut run = Run::begin();

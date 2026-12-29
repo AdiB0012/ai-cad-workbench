@@ -4,8 +4,9 @@
 //! A stage rests on an earlier one when both change the same thing, or when
 //! something it made or changed uses a thing the earlier one made or changed:
 //! a parameter in an expression, an interface or a component's place a part
-//! has holes for, a component, a file, a plane a part stands on. What is used
-//! in between counts too, so a size that follows from a changed one is a tie.
+//! has holes for, a component, a file, a plane a part stands on, the part or
+//! the place it is the mirror image of. What is used in between counts too, so
+//! a size that follows from a changed one is a tie.
 //!
 //! The ties decide which ticks go together. They are no proof that what stays
 //! builds: [`CommandPath::accept_stages`](crate::CommandPath::accept_stages)
@@ -13,9 +14,10 @@
 
 use std::collections::BTreeSet;
 
+use acw_core::assembly::On;
 use acw_core::graph::PartGraph;
 use acw_core::motion::At;
-use acw_core::{ChangeSet, ProjectState, carried, expr, interface};
+use acw_core::{ChangeSet, ProjectState, carried, expr, interface, mirrored};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -149,11 +151,14 @@ fn uses(thing: &Thing, state: &ProjectState) -> Vec<Thing> {
         Kind::Place => {
             if let Some(place) = state.placement(name) {
                 used.push(Thing::new(Kind::Part, &place.part));
-                let on = match place.on.interface() {
-                    Some(interface) => Thing::new(Kind::Interface, interface),
-                    None => Thing::new(Kind::Element, place.on.name()),
-                };
-                used.push(on);
+                match &place.on {
+                    On::Skeleton(on) => used.push(Thing::new(Kind::Element, &on.skeleton)),
+                    On::Interface(on) => used.push(Thing::new(Kind::Interface, &on.interface)),
+                    On::Mirrored(on) => {
+                        used.push(Thing::new(Kind::Place, &on.mirrored));
+                        used.push(Thing::new(Kind::Element, &on.across));
+                    }
+                }
                 parameters(place.quantities(), &mut used);
             }
         }
@@ -199,6 +204,9 @@ fn part_uses(part: &str, state: &ProjectState, used: &mut Vec<Thing>) {
         Some(target) => Thing::new(Kind::Target, target),
         None => Thing::new(Kind::Project, DEFAULT_TARGET),
     });
+    if let Some(original) = mirrored::original_in(graph) {
+        used.push(Thing::new(Kind::Part, original));
+    }
     let features = graph.get("features").and_then(Value::as_array);
     for feature in features.into_iter().flatten() {
         let mut texts = Vec::new();
