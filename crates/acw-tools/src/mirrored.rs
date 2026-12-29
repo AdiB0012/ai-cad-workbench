@@ -188,10 +188,10 @@ pub(crate) fn no_place_mirrors(
 }
 
 /// The mirrored places that `uses` says yes to, in order.
-pub(crate) fn places_that<'m>(
-    model: &'m ProjectState,
+pub(crate) fn places_that(
+    model: &ProjectState,
     uses: impl Fn(&OnMirrored) -> bool,
-) -> Vec<(&'m str, &'m Placement)> {
+) -> Vec<(&str, &Placement)> {
     let mirrored = |placement: &&Placement| placement.on.mirrored().is_some_and(&uses);
     model
         .placements()

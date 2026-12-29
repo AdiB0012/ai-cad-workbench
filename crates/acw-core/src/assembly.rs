@@ -344,7 +344,7 @@ impl Placement {
         };
         if self.anchor.is_some() || self.offset.is_some() || self.turn.is_some() || self.flip {
             return Err(wrong(
-                "on.mirrored".into(),
+                "on.mirrored",
                 "a mirrored place takes no anchor, offset, turn or flip: the place it mirrors \
                  has them"
                     .into(),
