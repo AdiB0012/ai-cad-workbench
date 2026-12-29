@@ -25,9 +25,9 @@ async function ask(page: Page) {
   return opened;
 }
 
-async function startCar(page: Page) {
+async function startCar(page: Page, name = /1:10/) {
   const opened = await ask(page);
-  await dialog(page).getByRole('radio', { name: /1:10/ }).check();
+  await dialog(page).getByRole('radio', { name }).check();
   await dialog(page).getByRole('button', { name: 'Choose a folder…' }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(slot(page, 'battery')).toBeVisible();
@@ -58,6 +58,32 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('offer.png') });
       expect(errors).toEqual([]);
       expect(outside).toEqual([]);
+    });
+
+    test('the car with suspension shows each of its bought parts from above', async ({ page }, info) => {
+      const { errors } = await ask(page);
+      await dialog(page).getByRole('radio', { name: /1:8/ }).check();
+      await expect(offer(page).getByRole('img', { name: /seen from above/ })).toBeVisible();
+      await expect(offer(page).locator('ol li')).toHaveCount(16);
+      await expect(offer(page).locator('svg text')).toHaveCount(16);
+      // Every number can be read where it stands, on a dark wheel too, and none lies on another.
+      const numbers = await offer(page).locator('svg').evaluate((svg) => {
+        const light = (color: string) => {
+          const [r, g, b] = color.match(/[\d.]+/g)!.map((c) => (Number(c) / 255 <= 0.04045 ? Number(c) / 255 / 12.92 : ((Number(c) / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        return [...svg.querySelectorAll('text')].map((text) => {
+          const [ink, ground] = [text, text.previousElementSibling!].map((e) => light(getComputedStyle(e).fill));
+          const { x, y, width, height } = text.getBoundingClientRect();
+          // A digit is less high than its line.
+          return { of: text.textContent, contrast: (Math.max(ink!, ground!) + 0.05) / (Math.min(ink!, ground!) + 0.05), x, y: y + height / 5, width, height: (height * 3) / 5 };
+        });
+      });
+      expect(numbers.filter((one) => one.contrast < 4.5)).toEqual([]);
+      const over = numbers.flatMap((a, i) => numbers.slice(i + 1).filter((b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height).map((b) => [a.of, b.of]));
+      expect(over).toEqual([]);
+      await page.screenshot({ path: info.outputPath('suspension.png') });
+      expect(errors).toEqual([]);
     });
 
     test('the project panel shows the places and the rules of the layout', async ({ page }, info) => {
@@ -116,6 +142,20 @@ test('a place takes the component that is chosen, in one step', async ({ page })
   await expect(page.getByRole('complementary', { name: 'Inspector' }).or(page.getByRole('tabpanel')).first()).toBeVisible();
   await page.keyboard.press('Control+z');
   await expect(battery).toHaveAttribute('data-filled', 'false');
+  expect(errors).toEqual([]);
+});
+
+test('a shock comes to its place as long as the layout says', async ({ page }) => {
+  const { errors } = await startCar(page, /1:8/);
+  await expect(page.locator('[data-slot]')).toHaveCount(16);
+  await expect(page.locator('[data-rule]')).toHaveCount(13);
+  await expect(page.locator('[data-rule][data-state="holds"]')).toHaveCount(13);
+  const shock = slot(page, 'shock_rear_left');
+  await expect(shock.getByRole('combobox')).toContainText('King Off-Road');
+  await shock.getByRole('button', { name: /Put in/ }).click();
+  await expect(shock).toHaveAttribute('data-filled', 'true');
+  expect((await sent(page, 'edit_call')).at(-1)).toMatchObject({ tool: 'place_part', input: { part: 'shock_rear_left', component: 'rc4wd-king-dual-spring-110', on: { skeleton: 'shock_mount_rear_left' }, length_mm: { expr: 'shock_l' } } });
+  await expect(page.locator('[data-rule][data-state="holds"]')).toHaveCount(13);
   expect(errors).toEqual([]);
 });
 

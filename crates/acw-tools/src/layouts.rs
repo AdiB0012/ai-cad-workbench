@@ -45,7 +45,13 @@ pub mod file;
 use file::{Entry, File, ShapeKind};
 
 /// The files, in the order the window offers them.
-const FILES: [(&str, &str); 1] = [("rc_car", include_str!("../data/layouts/rc_car.toml"))];
+const FILES: [(&str, &str); 2] = [
+    ("rc_car", include_str!("../data/layouts/rc_car.toml")),
+    (
+        "suspension_car",
+        include_str!("../data/layouts/suspension_car.toml"),
+    ),
+];
 
 /// The user's own layouts, which the app shares with the tools: it reads them
 /// from their files.
@@ -223,6 +229,7 @@ fn made(
             kinds: slot.kinds.clone(),
             proposed: slot.proposed.clone(),
             place: slot.place(),
+            length: slot.length.clone(),
             held_by: slot.held_by.clone(),
         });
     }
@@ -271,6 +278,9 @@ fn stands(state: &ProjectState) -> Result<(), acw_core::Error> {
     filled.apply(&parts)?;
     for slot in slots {
         slot.place.mount(&slot.id, &filled, &values)?;
+        if let Some(length) = &slot.length {
+            values.resolve(length, Dimension::LENGTH)?;
+        }
     }
     Ok(())
 }
@@ -564,10 +574,11 @@ pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
         .slots
         .iter()
         .map(|slot| {
-            let mut line = json!({
-                "kinds": slot.kinds,
-                "place": crate::assembly::place_line(&slot.place),
-            });
+            let mut place = crate::assembly::place_line(&slot.place);
+            if let Some(length) = &slot.length {
+                place.push_str(&format!(", length {length}"));
+            }
+            let mut line = json!({ "kinds": slot.kinds, "place": place });
             if let Some(held_by) = &slot.held_by {
                 line["held_by"] = json!(held_by);
             }
@@ -713,11 +724,25 @@ mod tests {
     /// A file that breaks a rule of its own is named, with what breaks it.
     #[test]
     fn what_a_file_may_not_hold_is_found() {
-        let (label, good) = FILES[0];
-        let with = |from: &str, to: &str| {
+        let with = |(label, good): (&str, &str), from: &str, to: &str| {
             assert!(good.contains(from), "{from}");
             File::parse(label, &good.replacen(from, to, 1)).unwrap_err()
         };
+        for (from, to, problem) in [
+            (
+                "length = \"shock_l\"",
+                "length = \"92 mm\"",
+                "length of the slot \"shock_front_left\" holds a size",
+            ),
+            (
+                "\"180 deg\"]",
+                "\"175 deg\"]",
+                "turn[2] of the slot \"shock_rear_left\" holds a size",
+            ),
+        ] {
+            let found = with(FILES[1], from, to);
+            assert!(found.contains(problem), "{found}");
+        }
         for (from, to, problem) in [
             ("schema_version = 1", "schema_version = 2", "its version 2"),
             ("one_to = 10", "one_to = 10\nspeed = 3", "unknown field"),
@@ -753,7 +778,7 @@ mod tests {
             ),
             ("slot = \"servo\"\nat", "slot = \"esc\"\nat", "picture"),
         ] {
-            let found = with(from, to);
+            let found = with(FILES[0], from, to);
             assert!(found.contains(problem), "{found}");
         }
     }

@@ -780,6 +780,11 @@ fn component_size(component: &Component, name: &str) -> Option<Known> {
         "spread" => across(holes.as_slice()).reduce(f64::max)?,
         "holes_x" => 2.0 * reach(|hole| hole.x_mm)?,
         "holes_y" => 2.0 * reach(|hole| hole.y_mm)?,
+        // From end to end, pulled out and pushed together, and how thick its
+        // eyes are.
+        "longest" => component.lengths_mm()?[1],
+        "shortest" => component.lengths_mm()?[0],
+        "eye" => component.eyes.as_ref()?.width_mm,
         "thread" => return Some(Known::Word(holes.first()?.thread.clone())),
         "thread_d" => return standard_size(&holes.first()?.thread, "d"),
         _ => return None,

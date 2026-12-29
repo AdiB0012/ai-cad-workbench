@@ -416,6 +416,12 @@ impl Gate {
         let overlaps: Vec<(&Side, &Side)> = (collisions.findings.iter())
             .filter(|found| matches!(found.how, Meets::Overlap { .. }))
             .map(|found| (&found.a, &found.b))
+            // A hand swings the end of a drive shaft out of its cup.
+            .chain(
+                (collisions.touching.iter())
+                    .filter(|touch| touch.taken_in)
+                    .map(|touch| (&touch.a, &touch.b)),
+            )
             .collect();
         let stands: Vec<Value> = (wanted.standing.iter())
             .map(|at| json!([at.place, at.solid, settled(&at.pose)]))

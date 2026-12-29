@@ -1010,9 +1010,43 @@ fn the_built_in_suspension_parts_are_the_published_ones() {
         part("rc4me-dogbone-8x150").lengths_mm(),
         Some([150.0, 150.0])
     );
+    let shaft = part("hsp-08029-drive-shaft");
+    assert_eq!(shaft.lengths_mm(), Some([85.0, 85.0]));
+    assert_eq!(shaft.unknown, BTreeSet::from([Feature::Rod]));
     let differential = part("hsp-02024-differential");
     assert_eq!(
         differential.unknown,
         BTreeSet::from([Feature::Shaft, Feature::Bearings])
     );
+}
+
+/// The end of a drive shaft belongs into an output of a differential, and
+/// nothing else of the two may share room.
+#[test]
+fn a_differential_takes_the_end_of_a_drive_shaft_alone() {
+    let part = |id: &str| builtin_component(id).unwrap().unwrap();
+    // 47 mm long, and the shaft 89 mm long and 6 mm wide.
+    let (differential, shaft) = (
+        part("hsp-02024-differential"),
+        part("hsp-08029-drive-shaft"),
+    );
+    let takes = |at: [f64; 3], at_shaft: [f64; 3]| differential.takes_end_of(&shaft, at, at_shaft);
+    // Half as deep as the shaft reaches in, at either end of both.
+    for z in [3.0, 5.8, 41.2, 44.0] {
+        for along in [3.0, 5.8, 83.2, 86.0] {
+            assert!(takes([0.5, 0.0, z], [0.0, 0.0, along]), "{z} {along}");
+        }
+    }
+    for (what, at, at_shaft) in [
+        ("too deep", [0.0, 0.0, 6.0], [0.0, 0.0, 6.0]),
+        ("right through it", [0.0, 0.0, 23.5], [0.0, 0.0, 44.5]),
+        ("beside its output", [15.0, 0.0, 3.0], [0.0, 0.0, 3.0]),
+        ("its middle", [0.0, 0.0, 3.0], [0.0, 0.0, 44.5]),
+    ] {
+        assert!(!takes(at, at_shaft), "{what}");
+    }
+    let near = [0.0, 0.0, 3.0];
+    assert!(!shaft.takes_end_of(&differential, near, near));
+    assert!(!part("mabuchi-rs-540sh").takes_end_of(&shaft, near, near));
+    assert!(!differential.takes_end_of(&part("bambu-lab-m3-rod-end"), near, near));
 }

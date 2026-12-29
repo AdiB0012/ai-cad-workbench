@@ -10,6 +10,7 @@
 
 use acw_core::carried;
 use acw_core::component::Spec;
+use acw_core::layout::Slot;
 use acw_core::skeleton::FrameKind;
 use acw_core::{ChangeSet, Element, Error, Intent, Placement, ProjectState, Why};
 use serde::Serialize;
@@ -442,6 +443,16 @@ pub fn place_input(placement: &Placement) -> Map<String, Value> {
         if let Some(value) = input.remove(field) {
             input.insert(name.into(), input_quantity(&value, unit));
         }
+    }
+    input
+}
+
+/// The place of a layout's slot as `place_part@1` takes it, but for the
+/// component and why it is there.
+pub fn slot_input(slot: &Slot) -> Map<String, Value> {
+    let mut input = place_input(&slot.place);
+    if let Some(length) = &slot.length {
+        input.insert("length_mm".into(), input_quantity(&json!(length), "mm"));
     }
     input
 }
