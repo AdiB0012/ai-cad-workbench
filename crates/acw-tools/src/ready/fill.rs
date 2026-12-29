@@ -410,7 +410,9 @@ impl<'r> Form<'r, '_> {
             (Some(ReadyValue::Word(_)), _) => {
                 return Err(refused(
                     &field.id,
-                    format!("it takes a number of {unit}, or an expression as {{\"expr\": \"...\"}}"),
+                    format!(
+                        "it takes a number of {unit}, or an expression as {{\"expr\": \"...\"}}"
+                    ),
                 ));
             }
             (None, Some(given)) => (given.clone(), Origin::Given),
