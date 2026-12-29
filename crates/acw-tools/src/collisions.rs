@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use acw_checks::spaces::Remedy;
 use acw_core::assembly::{On, OnSkeleton, Placement};
 use acw_core::skeleton::Element;
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, pieces};
 
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
@@ -49,12 +49,12 @@ const WORSE_SHARE: f64 = 0.001;
 const WORSE_GAP_MM: f64 = 0.001;
 
 /// The parts of `model` that stand nowhere, by their ids: nothing is compared
-/// with them.
+/// with them. The whole part stands for its pieces (F-803).
 pub fn not_placed(model: &ProjectState) -> Vec<&str> {
     let placed: BTreeSet<&str> = model.placements().map(|(_, at)| at.part.as_str()).collect();
     model
         .part_ids()
-        .filter(|part| !placed.contains(part))
+        .filter(|part| !placed.contains(part) && pieces::whole(model, part).is_none())
         .collect()
 }
 

@@ -163,7 +163,7 @@ pub fn delete_part(
         .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
     nothing_mirrors(model, part)?;
     // A part that follows another one has no features of its own.
-    let own = acw_core::mirrored::as_written(graph);
+    let own = acw_core::pieces::as_written(graph);
     let features_removed: Vec<String> = own
         .get("features")
         .and_then(Value::as_array)

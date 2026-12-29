@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use crate::assembly::{Pose, unbuilt};
 use crate::component;
 use crate::graph::{CrossPartRef, Feature, HoleAt, PartGraph, SCHEMA_VERSION};
-use crate::mirrored;
 use crate::params::Evaluation;
+use crate::pieces;
 use crate::state::ProjectState;
 
 /// A part that is a component and nothing else.
@@ -170,15 +170,11 @@ pub(crate) fn named_in(graph: &PartGraph) -> BTreeSet<&str> {
 
 /// The features that have holes for the component at `place`, as their part's
 /// id and their own, suppressed ones too. A mirrored part has those of its
-/// original, and none for this component itself.
+/// original, and none for this component itself; a piece has the whole part's.
 pub fn drilled_for(state: &ProjectState, place: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for part in state.part_ids() {
-        if mirrored::original(state, part).is_some() {
-            continue;
-        }
-        let features = state.part(part).and_then(|graph| graph.get("features"));
-        for feature in features.and_then(Value::as_array).into_iter().flatten() {
+        for feature in pieces::own(state, part) {
             if feature["at"]["placed"] == place
                 && let Some(id) = feature["id"].as_str()
             {

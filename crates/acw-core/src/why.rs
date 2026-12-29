@@ -86,6 +86,8 @@ pub enum Why {
     /// The part is the mirror image of `original` and has its features from
     /// there (F-101).
     Follows { original: String },
+    /// The part is a piece of `whole` and has its shape from there (F-803).
+    PieceOf { whole: String },
     /// The part or the place `image` is its mirror image, and would have
     /// nothing to follow.
     HasImage { image: String },

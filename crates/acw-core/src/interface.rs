@@ -28,9 +28,9 @@ use serde_json::Value;
 use crate::assembly::{OnSkeleton, Pose, unbuilt};
 use crate::error::Error;
 use crate::graph::{FitClass, HoleKind, HolePoint, PinEnd, Point, Quantity};
-use crate::mirrored;
 use crate::names::is_identifier;
 use crate::params::Evaluation;
+use crate::pieces;
 use crate::rebuild::hole_kind;
 use crate::shape;
 use crate::skeleton::Element;
@@ -556,15 +556,12 @@ pub struct Taken {
 
 /// The features that take a side of the interface `name` or draw its
 /// outline, suppressed ones too, by part and in the order of its features. A
-/// mirrored part has those of its original, and takes no side itself.
+/// mirrored part has those of its original, and a piece those of the whole
+/// part, and neither takes a side itself.
 pub fn taken_by(state: &ProjectState, name: &str) -> Vec<Taken> {
     let mut taken = Vec::new();
     for part in state.part_ids() {
-        if mirrored::original(state, part).is_some() {
-            continue;
-        }
-        let features = state.part(part).and_then(|graph| graph.get("features"));
-        for feature in features.and_then(Value::as_array).into_iter().flatten() {
+        for feature in pieces::own(state, part) {
             let Some(id) = feature.get("id").and_then(Value::as_str) else {
                 continue;
             };

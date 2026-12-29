@@ -70,8 +70,10 @@ pub(crate) fn checks(
 ) -> Vec<Check> {
     let mut checks = Vec::new();
     for part in state.part_ids() {
-        // One that stands by itself is held by other parts ([`beside`]).
-        if carried::carried(state, part).is_some() {
+        // One that stands by itself is held by other parts ([`beside`]), and
+        // those in a piece are the whole part's (F-803).
+        if carried::carried(state, part).is_some() || acw_core::pieces::whole(state, part).is_some()
+        {
             continue;
         }
         let here = placed(state, part);

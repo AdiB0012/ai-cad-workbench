@@ -16,9 +16,11 @@
 //! call takes none, so no model can pick one (AD-04).
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::sync::Arc;
 
 use acw_core::fits::FitPoint;
+use acw_core::pieces;
 use acw_core::prints::{self, FitReport, PrintRecord, Told};
 use acw_core::rebuild::{Build, part_build};
 use acw_core::{ChangeSet, Intent, ProjectState};
@@ -334,11 +336,7 @@ pub fn correction(
 
     // A part that follows another one has its features from there, so the
     // correction goes where the feature is, and both prints get it.
-    let owner = acw_core::mirrored::source(model, part);
-    let mut graph = model
-        .part(owner)
-        .cloned()
-        .ok_or_else(|| refuse(format!("there is no part {owner:?}")))?;
+    let mut graphs: BTreeMap<&str, Value> = BTreeMap::new();
     let mut change = ChangeSet::default();
     let mut corrected = Vec::new();
     for told in &off {
@@ -350,7 +348,15 @@ pub fn correction(
         let Some(per_side) = next else {
             continue;
         };
-        write_correction(&mut graph, told.point, &target, per_side)
+        let owner = pieces::owner(model, part, feature);
+        let graph = match graphs.entry(owner) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(
+                (model.part(owner).cloned())
+                    .ok_or_else(|| refuse(format!("there is no part {owner:?}")))?,
+            ),
+        };
+        write_correction(graph, told.point, &target, per_side)
             .ok_or_else(|| refuse(format!("part {part:?} has no feature {feature:?}")))?;
         change = change.add_intent(
             &edit_record(model, owner, feature),
@@ -364,7 +370,9 @@ pub fn correction(
         );
         corrected.push((told, per_side));
     }
-    change = change.set_part(owner, graph);
+    for (owner, graph) in graphs {
+        change = change.set_part(owner, graph);
+    }
     let mut after = model.clone();
     after.apply(&change).map_err(|e| refuse(e.to_string()))?;
     let drawn = built(&after, part)?;
