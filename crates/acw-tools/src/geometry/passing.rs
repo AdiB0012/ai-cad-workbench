@@ -221,7 +221,7 @@ impl Gate {
         let mut trouble: BTreeMap<String, ToolError> = BTreeMap::new();
         let (mut out, solids) = match self.plan(state, clearance_mm, left_out, run) {
             Ok(solids) => (OnTheWays::default(), solids),
-            Err(waits) => return waits,
+            Err(waits) => return *waits,
         };
         out.clearance_mm = clearance_mm;
         if run {
@@ -342,7 +342,7 @@ impl Gate {
         clearance_mm: Option<f64>,
         left_out: &BTreeSet<String>,
         run: bool,
-    ) -> Result<Arc<Stage>, OnTheWays> {
+    ) -> Result<Arc<Stage>, Box<OnTheWays>> {
         let run = if run { Run::All } else { Run::Kept };
         let wanted = self.wanted_pairs(state, clearance_mm, None, run);
         let placed = self.places(state);
@@ -354,7 +354,7 @@ impl Gate {
         };
         waits.waiting_parts.retain(|part| !left_out.contains(part));
         if joints.is_empty() {
-            return Err(OnTheWays::default());
+            return Err(Box::default());
         }
         for (name, at) in &joints {
             let Some(joint) = state.joint(name) else {
@@ -378,7 +378,7 @@ impl Gate {
             }
         }
         if !waits.waiting_parts.is_empty() {
-            return Err(waits);
+            return Err(Box::new(waits));
         }
         let origin = Origin {
             links: links(state, &placed, &joints),
@@ -957,12 +957,16 @@ fn read(
     }
 }
 
+/// Two places, the drive that brings them together, and whether it goes up
+/// from its place.
+type Meeting = ((usize, usize), String, bool);
+
 /// What is told of all the ways.
 #[derive(Default)]
 struct Told {
     /// The first meeting of two places by what moves them, and to which side,
     /// with how much of its travel that takes.
-    alone: BTreeMap<((usize, usize), String, bool), (f64, OnTheWay)>,
+    alone: BTreeMap<Meeting, (f64, OnTheWay)>,
     /// The same for two that move together.
     both: BTreeMap<(usize, usize), (f64, OnTheWay)>,
     /// The smallest gap of two places, by one drive alone and by two.
