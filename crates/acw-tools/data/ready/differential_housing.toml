@@ -64,22 +64,22 @@ ask.length = { min = "{case_l} / 2 + {fit.loose} + max({bearing.width} + 1.6 mm,
 why = { en = "From the middle of the car to the hinges of the wishbones", de = "Von der Mitte des Autos zu den Gelenken der Querlenker" }
 
 [[fields]]
+id = "pin"
+when = "{arms} = both"
+ask.choice = { any = ["2.5", "3", "4"], default = "3" }
+why = { en = "The diameter of the steel hinge pins, in mm", de = "Der Durchmesser der Gelenkstifte aus Stahl, in mm" }
+
+[[fields]]
 id = "hinge_z"
 when = "{arms} = both"
-ask.length = { min = 8.0, max = "{axis_h} - 10 mm", default = 20.0, step = 0.5 }
+ask.length = { min = "max(8 mm, {in_bearing.bore} / 2 + 1 mm + {pin.pressed} / 2 + 2.4 mm)", max = "{axis_h} - 10 mm", default = 20.0, step = 0.5 }
 why = { en = "How far above and below the axle these hinges lie", de = "Wie weit über und unter der Achse diese Gelenke liegen" }
 
 [[fields]]
 id = "base"
 when = "{arms} = both"
-ask.length = { min = "2 * max({differential.diameter} / 2 + {fit.loose} + 2.4 mm, {bearing.outer} / 2 + {fit.press} + {M3.head} + 3.4 mm) + 2 mm", max = 110.0, default = 60.0, step = 1.0 }
+ask.length = { min = "2 * max({differential.diameter} / 2 + {fit.loose} + 2.4 mm, {bearing.seat} / 2 + {M3.head} + 3.4 mm) + 2 mm", max = 110.0, default = 60.0, step = 1.0 }
 why = { en = "How wide the wishbones are along their hinge, which fit in between the lugs", de = "Wie breit die Querlenker entlang ihres Gelenks sind, die zwischen die Laschen passen" }
-
-[[fields]]
-id = "pin"
-when = "{arms} = both"
-ask.choice = { any = ["2.5", "3", "4"], default = "3" }
-why = { en = "The diameter of the steel hinge pins, in mm", de = "Der Durchmesser der Gelenkstifte aus Stahl, in mm" }
 
 [[sizes]]
 id = "wall"
@@ -93,8 +93,13 @@ why = { en = "The radius of the room for the differential", de = "Der Radius des
 
 [[sizes]]
 id = "seat_r"
-value = "{bearing.outer} / 2 + {fit.press}"
+value = "{bearing.seat} / 2"
 why = { en = "The radius of the seats for the bearings of the differential", de = "Der Radius der Sitze für die Lager des Differenzials" }
+
+[[sizes]]
+id = "lip_r"
+value = "{bearing.opening} / 2"
+why = { en = "The radius of the opening behind these bearings: it touches the outer ring alone", de = "Der Radius der Öffnung hinter diesen Lagern: Sie berührt nur den Außenring" }
 
 [[sizes]]
 id = "body_x"
@@ -123,8 +128,13 @@ why = { en = "Where the bearings of the differential end, with 0.1 mm of play", 
 
 [[sizes]]
 id = "in_r"
-value = "{in_bearing.outer} / 2 + {fit.press}"
+value = "{in_bearing.seat} / 2"
 why = { en = "The radius of the seats for the bearings of the input shaft", de = "Der Radius der Sitze für die Lager der Eingangswelle" }
+
+[[sizes]]
+id = "in_lip_r"
+value = "{in_bearing.opening} / 2"
+why = { en = "The radius of the opening between these two bearings", de = "Der Radius der Öffnung zwischen diesen beiden Lagern" }
 
 [[sizes]]
 id = "pinion_r"
@@ -167,9 +177,15 @@ value = "{M3.insert_depth} + 1.8 mm"
 why = { en = "How thick the foot is: the inserts go in all the way from below", de = "Wie dick der Fuß ist: Die Gewindeeinsätze gehen von unten ganz hinein" }
 
 [[sizes]]
+id = "hinge_d"
+when = "{arms} = both"
+value = "{pin.pressed}"
+why = { en = "The hole that holds the pin: 0.1 mm narrower than it, and as much wider as a print shrinks", de = "Das Loch, das den Stift hält: 0,1 mm enger als er, und so viel weiter, wie ein Druck schrumpft" }
+
+[[sizes]]
 id = "lug"
 when = "{arms} = both"
-value = "{pin} * 0.5 mm + {fit.press} + 2.4 mm"
+value = "{hinge_d} / 2 + 2.4 mm"
 why = { en = "The wall round the hinge pins, from their middle", de = "Die Wand um die Gelenkstifte, von ihrer Mitte aus" }
 
 [[sizes]]
@@ -346,17 +362,17 @@ intent = { en = "Half of the room for the differential and its bearings, cut thr
 on = { plane = "YZ" }
 entities = [
   { id = "middle", line = { from_mm = ["={body_y}", 0], to_mm = ["=-{body_y}", 0] } },
-  { id = "out_right", line = { from_mm = ["=-{body_y}", 0], to_mm = ["=-{body_y}", "={bearing.opening} / 2"] } },
-  { id = "lip_right", line = { from_mm = ["=-{body_y}", "={bearing.opening} / 2"], to_mm = ["=-{seat_y}", "={bearing.opening} / 2"] } },
-  { id = "stop_right", line = { from_mm = ["=-{seat_y}", "={bearing.opening} / 2"], to_mm = ["=-{seat_y}", "={seat_r}"] } },
+  { id = "out_right", line = { from_mm = ["=-{body_y}", 0], to_mm = ["=-{body_y}", "={lip_r}"] } },
+  { id = "lip_right", line = { from_mm = ["=-{body_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={lip_r}"] } },
+  { id = "stop_right", line = { from_mm = ["=-{seat_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={seat_r}"] } },
   { id = "seat_right", line = { from_mm = ["=-{seat_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={seat_r}"] } },
   { id = "wall_right", line = { from_mm = ["=-{room_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={inside}"] } },
   { id = "round", line = { from_mm = ["=-{room_y}", "={inside}"], to_mm = ["={room_y}", "={inside}"] } },
   { id = "wall_left", line = { from_mm = ["={room_y}", "={inside}"], to_mm = ["={room_y}", "={seat_r}"] } },
   { id = "seat_left", line = { from_mm = ["={room_y}", "={seat_r}"], to_mm = ["={seat_y}", "={seat_r}"] } },
-  { id = "stop_left", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={seat_y}", "={bearing.opening} / 2"] } },
-  { id = "lip_left", line = { from_mm = ["={seat_y}", "={bearing.opening} / 2"], to_mm = ["={body_y}", "={bearing.opening} / 2"] } },
-  { id = "out_left", line = { from_mm = ["={body_y}", "={bearing.opening} / 2"], to_mm = ["={body_y}", 0] } },
+  { id = "stop_left", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={seat_y}", "={lip_r}"] } },
+  { id = "lip_left", line = { from_mm = ["={seat_y}", "={lip_r}"], to_mm = ["={body_y}", "={lip_r}"] } },
+  { id = "out_left", line = { from_mm = ["={body_y}", "={lip_r}"], to_mm = ["={body_y}", 0] } },
 ]
 
 [[steps]]
@@ -380,9 +396,9 @@ entities = [
   { id = "middle", line = { from_mm = [0, 0], to_mm = ["={nose_x}", 0] } },
   { id = "end", line = { from_mm = ["={nose_x}", 0], to_mm = ["={nose_x}", "={in_r}"] } },
   { id = "seat_front", line = { from_mm = ["={nose_x}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"] } },
-  { id = "stop_front", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_bearing.opening} / 2"] } },
-  { id = "bore", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_bearing.opening} / 2"], to_mm = ["={in_x} + {in_bearing.width}", "={in_bearing.opening} / 2"] } },
-  { id = "stop_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_bearing.opening} / 2"], to_mm = ["={in_x} + {in_bearing.width}", "={in_r}"] } },
+  { id = "stop_front", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "bore", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "stop_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_r}"] } },
   { id = "seat_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_r}"], to_mm = ["={in_x}", "={in_r}"] } },
   { id = "back", line = { from_mm = ["={in_x}", "={in_r}"], to_mm = ["={in_x}", "={pinion_r}"] } },
   { id = "round", line = { from_mm = ["={in_x}", "={pinion_r}"], to_mm = [0, "={pinion_r}"] } },
@@ -412,7 +428,7 @@ at = [
   { id = "right", at_mm = ["=-{hinge_y}", "=-{hinge_z}"] },
 ]
 kind = "plain"
-diameter_mm = "={pin} * 1 mm + 2 * {fit.press}"
+diameter_mm = "={hinge_d}"
 depth_mm = "through"
 
 [[steps]]
@@ -645,17 +661,17 @@ intent = { en = "Half of the room for the differential and its bearings, cut thr
 on = { plane = "YZ" }
 entities = [
   { id = "middle", line = { from_mm = ["={body_y}", 0], to_mm = ["=-{body_y}", 0] } },
-  { id = "out_right", line = { from_mm = ["=-{body_y}", 0], to_mm = ["=-{body_y}", "={bearing.opening} / 2"] } },
-  { id = "lip_right", line = { from_mm = ["=-{body_y}", "={bearing.opening} / 2"], to_mm = ["=-{seat_y}", "={bearing.opening} / 2"] } },
-  { id = "stop_right", line = { from_mm = ["=-{seat_y}", "={bearing.opening} / 2"], to_mm = ["=-{seat_y}", "={seat_r}"] } },
+  { id = "out_right", line = { from_mm = ["=-{body_y}", 0], to_mm = ["=-{body_y}", "={lip_r}"] } },
+  { id = "lip_right", line = { from_mm = ["=-{body_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={lip_r}"] } },
+  { id = "stop_right", line = { from_mm = ["=-{seat_y}", "={lip_r}"], to_mm = ["=-{seat_y}", "={seat_r}"] } },
   { id = "seat_right", line = { from_mm = ["=-{seat_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={seat_r}"] } },
   { id = "wall_right", line = { from_mm = ["=-{room_y}", "={seat_r}"], to_mm = ["=-{room_y}", "={inside}"] } },
   { id = "round", line = { from_mm = ["=-{room_y}", "={inside}"], to_mm = ["={room_y}", "={inside}"] } },
   { id = "wall_left", line = { from_mm = ["={room_y}", "={inside}"], to_mm = ["={room_y}", "={seat_r}"] } },
   { id = "seat_left", line = { from_mm = ["={room_y}", "={seat_r}"], to_mm = ["={seat_y}", "={seat_r}"] } },
-  { id = "stop_left", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={seat_y}", "={bearing.opening} / 2"] } },
-  { id = "lip_left", line = { from_mm = ["={seat_y}", "={bearing.opening} / 2"], to_mm = ["={body_y}", "={bearing.opening} / 2"] } },
-  { id = "out_left", line = { from_mm = ["={body_y}", "={bearing.opening} / 2"], to_mm = ["={body_y}", 0] } },
+  { id = "stop_left", line = { from_mm = ["={seat_y}", "={seat_r}"], to_mm = ["={seat_y}", "={lip_r}"] } },
+  { id = "lip_left", line = { from_mm = ["={seat_y}", "={lip_r}"], to_mm = ["={body_y}", "={lip_r}"] } },
+  { id = "out_left", line = { from_mm = ["={body_y}", "={lip_r}"], to_mm = ["={body_y}", 0] } },
 ]
 
 [[steps]]
@@ -679,9 +695,9 @@ entities = [
   { id = "middle", line = { from_mm = [0, 0], to_mm = ["={nose_x}", 0] } },
   { id = "end", line = { from_mm = ["={nose_x}", 0], to_mm = ["={nose_x}", "={in_r}"] } },
   { id = "seat_front", line = { from_mm = ["={nose_x}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"] } },
-  { id = "stop_front", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_bearing.opening} / 2"] } },
-  { id = "bore", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_bearing.opening} / 2"], to_mm = ["={in_x} + {in_bearing.width}", "={in_bearing.opening} / 2"] } },
-  { id = "stop_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_bearing.opening} / 2"], to_mm = ["={in_x} + {in_bearing.width}", "={in_r}"] } },
+  { id = "stop_front", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_r}"], to_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "bore", line = { from_mm = ["={nose_x} - {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"] } },
+  { id = "stop_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_lip_r}"], to_mm = ["={in_x} + {in_bearing.width}", "={in_r}"] } },
   { id = "seat_rear", line = { from_mm = ["={in_x} + {in_bearing.width}", "={in_r}"], to_mm = ["={in_x}", "={in_r}"] } },
   { id = "back", line = { from_mm = ["={in_x}", "={in_r}"], to_mm = ["={in_x}", "={pinion_r}"] } },
   { id = "round", line = { from_mm = ["={in_x}", "={pinion_r}"], to_mm = [0, "={pinion_r}"] } },
@@ -711,7 +727,7 @@ at = [
   { id = "right", at_mm = ["=-{hinge_y}", "={hinge_z}"] },
 ]
 kind = "plain"
-diameter_mm = "={pin} * 1 mm + 2 * {fit.press}"
+diameter_mm = "={hinge_d}"
 depth_mm = "through"
 
 [[steps]]

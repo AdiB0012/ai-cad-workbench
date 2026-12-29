@@ -34,17 +34,17 @@ why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
 
 [[fields]]
 id = "push_l"
-ask.length = { min = "{bearing.outer} / 2 + {fit.press} + 1.2 mm + {joint.thread_insert_depth} + {joint.eye} / 2", max = 50.0, default = 20.0, step = 0.5 }
+ask.length = { min = "{bearing.seat} / 2 + 1.2 mm + {joint.thread_insert_depth} + {joint.eye} / 2", max = 50.0, default = 20.0, step = 0.5 }
 why = { en = "From the pin to the ball of the push rod. A longer arm moves the shock less", de = "Vom Stift bis zur Kugel der Schubstange. Ein längerer Arm bewegt den Dämpfer weniger" }
 
 [[fields]]
 id = "shock_l"
-ask.length = { min = "{bearing.outer} / 2 + {fit.press} + {wall} + {shock.diameter} / 2 + 1 mm", max = 50.0, default = 20.0, step = 0.5 }
+ask.length = { min = "{bearing.seat} / 2 + {wall} + {shock.diameter} / 2 + 1 mm", max = 50.0, default = 20.0, step = 0.5 }
 why = { en = "From the pin to the eye of the shock. A longer arm moves the shock more", de = "Vom Stift bis zum Auge des Dämpfers. Ein längerer Arm bewegt den Dämpfer mehr" }
 
 [[sizes]]
 id = "round"
-value = "{bearing.outer} / 2 + {fit.press} + {wall}"
+value = "{bearing.seat} / 2 + {wall}"
 why = { en = "The radius of the hub round the bearings", de = "Der Radius der Nabe um die Lager" }
 
 [[sizes]]

@@ -38,7 +38,7 @@ why = { en = "The diameter of the steel pin it swings on, in mm", de = "Der Durc
 
 [[fields]]
 id = "thick"
-ask.length = { min = "max({joint.thread_insert} + 3.4 mm, {pin} * 1 mm + 2 * {fit.sliding} + 4 mm)", max = 14.0, default = 8.0, step = 0.5 }
+ask.length = { min = "max({joint.thread_insert} + 3.4 mm, {pin.turning} + 4 mm)", max = 14.0, default = 8.0, step = 0.5 }
 why = { en = "How thick the arm is", de = "Wie dick der Lenker ist" }
 
 [[fields]]
@@ -73,6 +73,17 @@ id = "rod_x"
 when = "{push_rod} != none"
 ask.length = { min = "{joint.eye} / 2 + 2 mm", max = 16.0, default = 8.5, step = 0.1 }
 why = { en = "How far beside the arm's middle the push rod runs, to clear a drive shaft", de = "Wie weit neben der Mitte des Lenkers die Schubstange läuft, damit sie frei von einer Antriebswelle ist" }
+
+[[sizes]]
+id = "hinge_d"
+value = "{pin.turning}"
+why = { en = "The hole that turns on the pin: 0.15 mm wider than it, and as much more as a print shrinks", de = "Das Loch, das sich auf dem Stift dreht: 0,15 mm weiter als er, und so viel mehr, wie ein Druck schrumpft" }
+
+[[sizes]]
+id = "ears_d"
+when = "{tip} = pin"
+value = "{pin.pressed}"
+why = { en = "The hole that holds the pin: 0.1 mm narrower than it, and as much wider as a print shrinks", de = "Das Loch, das den Stift hält: 0,1 mm enger als er, und so viel weiter, wie ein Druck schrumpft" }
 
 [[sizes]]
 id = "bevel"
@@ -287,7 +298,7 @@ intent = { en = "The arm swings freely on its steel pin", de = "Der Lenker schwi
 on = { face = "bar.start" }
 at = [{ id = "pin", at_mm = [0, 0] }]
 kind = "plain"
-diameter_mm = "={pin} * 1 mm + 2 * {fit.sliding}"
+diameter_mm = "={hinge_d}"
 depth_mm = "through"
 
 [[steps]]
@@ -336,7 +347,7 @@ intent = { en = "The two ears hold the pin the upright turns on", de = "Die beid
 on = { face = "arm.side[tip_rear]" }
 at = [{ id = "pin", at_mm = ["={length}", 0] }]
 kind = "plain"
-diameter_mm = "={pin} * 1 mm + 2 * {fit.press}"
+diameter_mm = "={ears_d}"
 depth_mm = "through"
 
 [[steps]]

@@ -28,12 +28,12 @@ why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
 
 [[fields]]
 id = "joint_h"
-ask.length = { min = "{bearing.outer} / 2 + {fit.press} + max(1.2 mm + {joint.thread_insert_depth}, {wall} + 0.8 mm) + {joint.eye} / 2", max = 45.0, default = 20.0, step = 0.5 }
+ask.length = { min = "{bearing.seat} / 2 + max(1.2 mm + {joint.thread_insert_depth}, {wall} + 0.8 mm) + {joint.eye} / 2", max = 45.0, default = 20.0, step = 0.5 }
 why = { en = "From the axle up to the ball of the upper joint, and down to the lower one", de = "Von der Achse hoch bis zur Kugel des oberen Gelenks, und hinunter bis zum unteren" }
 
 [[fields]]
 id = "steer_x"
-ask.length = { min = "{bearing.outer} / 2 + {fit.press} + {wall} + {joint.width} / 2 + 1.5 mm", max = 50.0, default = 28.0, step = 0.1 }
+ask.length = { min = "{bearing.seat} / 2 + {wall} + {joint.width} / 2 + 1.5 mm", max = 50.0, default = 28.0, step = 0.1 }
 why = { en = "How far behind the axle the tie rod pulls", de = "Wie weit hinter der Achse die Spurstange zieht" }
 
 [[fields]]
@@ -48,7 +48,7 @@ why = { en = "How deep it is along the axle", de = "Wie tief er entlang der Achs
 
 [[sizes]]
 id = "round"
-value = "{bearing.outer} / 2 + {fit.press} + {wall}"
+value = "{bearing.seat} / 2 + {wall}"
 why = { en = "The radius of the block round the bearings", de = "Der Radius des Blocks um die Lager" }
 
 [[sizes]]

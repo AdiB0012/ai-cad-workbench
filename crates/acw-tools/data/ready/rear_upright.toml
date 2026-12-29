@@ -62,25 +62,30 @@ why = { en = "How wide it is between the two ears of the lower wishbone", de = "
 [[fields]]
 id = "reach"
 when = "{bearing_out} = same"
-ask.length = { min = "{cup_y} + max({cup_d} - {bearing_in.outer}, 0 mm) / 2 + {fit.loose} - {fit.press} + {bearing_in.width} + 2.6 mm + {bearing_in.width}", max = 45.0, default = 18.5, step = 0.1 }
+ask.length = { min = "{cup_y} + max({cup_d}, {bearing_in.outer}) / 2 + {fit.loose} - {bearing_in.seat} / 2 + {bearing_in.width} + 2.6 mm + {bearing_in.width}", max = 45.0, default = 18.5, step = 0.1 }
 why = { en = "From the ball joint out to the end at the wheel", de = "Vom Kugelgelenk nach außen bis zum Ende am Rad" }
 
 [[fields]]
 id = "reach"
 when = "{bearing_out} != same"
-ask.length = { min = "{cup_y} + max({cup_d} - {bearing_in.outer}, 0 mm) / 2 + {fit.loose} - {fit.press} + {bearing_in.width} + max({bearing_in.opening} - {bearing_out.opening}, 0 mm) / 2 + 2.6 mm + {bearing_out.width}", max = 45.0, default = 18.5, step = 0.1 }
+ask.length = { min = "{cup_y} + max({cup_d}, {bearing_in.outer}) / 2 + {fit.loose} - {bearing_in.seat} / 2 + {bearing_in.width} + max({bearing_in.opening} - {bearing_out.opening}, 0 mm) / 2 + 2.6 mm + {bearing_out.width}", max = 45.0, default = 18.5, step = 0.1 }
 why = { en = "From the ball joint out to the end at the wheel", de = "Vom Kugelgelenk nach außen bis zum Ende am Rad" }
+
+[[sizes]]
+id = "pin_d"
+value = "{pin.turning}"
+why = { en = "The hole that turns on the pin: 0.15 mm wider than it, and as much more as a print shrinks", de = "Das Loch, das sich auf dem Stift dreht: 0,15 mm weiter als er, und so viel mehr, wie ein Druck schrumpft" }
 
 [[sizes]]
 id = "out"
 when = "{bearing_out} = same"
-value = "{bearing_in.outer} / 2 + {fit.press}"
+value = "{bearing_in.seat} / 2"
 why = { en = "The radius of the outer bearing's seat", de = "Der Radius des Sitzes für das äußere Lager" }
 
 [[sizes]]
 id = "out"
 when = "{bearing_out} != same"
-value = "{bearing_out.outer} / 2 + {fit.press}"
+value = "{bearing_out.seat} / 2"
 why = { en = "The radius of the outer bearing's seat", de = "Der Radius des Sitzes für das äußere Lager" }
 
 [[sizes]]
@@ -97,7 +102,7 @@ why = { en = "The radius at which the cone between the bearings ends", de = "Der
 
 [[sizes]]
 id = "seat_r"
-value = "{bearing_in.outer} / 2 + {fit.press}"
+value = "{bearing_in.seat} / 2"
 why = { en = "The radius of the inner bearing's seat", de = "Der Radius des Sitzes für das innere Lager" }
 
 [[sizes]]
@@ -112,7 +117,7 @@ why = { en = "Where the inner bearing begins, behind a cone that prints without 
 
 [[sizes]]
 id = "half"
-value = "max({joint.thread_insert} / 2 + 1.7 mm, {pin} * 0.5 mm + {fit.sliding} + 1.8 mm)"
+value = "max({joint.thread_insert} / 2 + 1.7 mm, {pin_d} / 2 + 1.8 mm)"
 why = { en = "Half the width of the post and of the lug along the axle: an insert or a pin with a wall round it", de = "Die halbe Breite des Pfostens und der Lasche entlang der Achse: ein Gewindeeinsatz oder ein Stift mit einer Wand darum" }
 
 [[sizes]]
@@ -293,7 +298,7 @@ intent = { en = "It turns freely on the steel pin in the ears of the lower wishb
 on = { face = "arms.side[lug_front]" }
 at = [{ id = "pin", at_mm = [0, "=-{joint_h}"] }]
 kind = "plain"
-diameter_mm = "={pin} * 1 mm + 2 * {fit.sliding}"
+diameter_mm = "={pin_d}"
 depth_mm = "through"
 
 [[steps]]

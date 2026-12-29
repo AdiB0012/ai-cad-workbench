@@ -1253,7 +1253,7 @@
   "ready.known.library": "From the component library",
   "ready.known.part": "From {part}",
   "ready.measure": "Measure yours.",
-  "ready.measureTitle": "The component library does not know this size. The form starts with a likely one.",
+  "ready.measureTitle": "The app does not know this size. The form starts with a likely one.",
   "ready.range": "{least} to {most} mm",
   "ready.two": "It makes two parts. One of them is the lid.",
   "ready.tpu": "It is printed in TPU, whatever the project is made for.",

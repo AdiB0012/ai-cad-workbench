@@ -181,10 +181,14 @@ fn every_file_reads_and_says_what_it_asks_in_both_languages() {
         let id = &recipe.id;
         // Every design is the app's own, and its file says so.
         assert!(recipe.design.starts_with("Drawn for AI CAD Workbench."));
-        // A form is short. The housing of a differential meets the most other
-        // parts, and asks the most.
+        // A form is short. Two meet more parts than the others and ask more:
+        // the housing the wishbones on both sides, the wishbone a push rod.
         let asked: BTreeSet<&String> = recipe.fields.iter().map(|field| &field.id).collect();
-        let most = if id == "differential_housing" { 12 } else { 11 };
+        let most = match id.as_str() {
+            "differential_housing" => 12,
+            "wishbone" => 11,
+            _ => 10,
+        };
         assert!(asked.len() <= most, "{id}: {asked:?}");
         assert!(recipe.about.len() <= 200, "{id}: {}", recipe.about.len());
         let mut said = BTreeSet::new();
@@ -383,6 +387,46 @@ fn a_component_answers_a_choice_and_the_rest_is_measured() {
     let (at, why) = refused(&bench.hand("find_ready_parts", input));
     assert_eq!(at, "values.bearing");
     assert!(why.contains("608"), "{why}");
+}
+
+/// F-501, F-503: a hole for a steel pin or a bearing is drawn larger by what
+/// the P1S's PLA shrinks a hole of its size (0.21 mm per side at 3 mm, 0.114
+/// at 15 mm and 0.121 at 14.12 mm), as the rules engine draws a bearing's
+/// seat. Without it a pin would neither turn nor go in.
+#[test]
+fn a_hole_for_metal_makes_up_for_what_a_print_shrinks() {
+    let mut bench = Bench::new();
+    let lower = json!({ "tip": "pin" });
+    // The parts turn on the pins with 0.15 mm of play, and what holds a pin
+    // is 0.1 mm narrower than it. The housing turns its seats, so they are no
+    // holes by kind: the seat of a 6700ZZ is 0.1 mm narrower than the bearing.
+    for (ready, values, size, drawn) in [
+        ("wishbone", lower.clone(), "hinge_d", 3.57),
+        ("wishbone", lower, "ears_d", 3.32),
+        ("rear_upright", json!({}), "pin_d", 3.57),
+        ("differential_housing", json!({}), "hinge_d", 3.32),
+        ("differential_housing", json!({}), "seat_r", 15.128 / 2.0),
+        ("differential_housing", json!({}), "lip_r", 14.362 / 2.0),
+    ] {
+        let input = json!({ "ready_part": ready, "part": "made", "values": values });
+        bench.does("add_ready_part", input);
+        let mm = bench.mm(&format!("made_{size}"));
+        assert!((mm - drawn).abs() < 1e-9, "{ready}.{size}: {mm}");
+        bench.undo();
+    }
+}
+
+/// An input shaft of 8 mm passes between the lugs, whatever stands in the
+/// form.
+#[test]
+fn the_lugs_of_a_housing_leave_the_input_shaft_its_way() {
+    let mut bench = Bench::new();
+    let values = json!({ "in_bearing": "688ZZ", "pin": "4", "case_l": 34 });
+    let form = bench.form("differential_housing", values);
+    let least = field(&form, "hinge_z")["range_mm"][0].as_f64().unwrap();
+    // Half the pressed pin's hole, a wall of 2.4 mm round it, half the shaft
+    // and 1 mm of air: 2.152 + 2.4 + 4 + 1, and up to the next tenth.
+    assert_eq!(least, 9.6);
 }
 
 /// A push rod is asked about only where there is one.

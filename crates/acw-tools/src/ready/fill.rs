@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use acw_core::units::Dimension;
 use acw_core::{ChangeSet, ProjectState, Why, display, expr};
 use acw_rules::component::{Category, Component, MountingHole};
-use acw_rules::fit::FitClass;
+use acw_rules::fit::{FitClass, FitTable};
+use acw_rules::hole::{HoleKind, PinFit, hole, pin_hole_mm};
 use acw_rules::standard::{self, Head};
 use serde_json::{Value, json};
 
@@ -566,19 +567,13 @@ impl<'r> Form<'r, '_> {
             (_, Some(Answer::Component(component))) => component
                 .as_ref()
                 .and_then(|component| component_size(component, size)),
-            (_, Some(Answer::Word(word))) => Some(
-                standard_size(word, size)
-                    .ok_or_else(|| self.broken(format_args!("{word} has no {size}")))?,
-            ),
+            (_, Some(Answer::Word(word))) => Some(self.standard(word, size)?),
             (_, Some(Answer::Part(part))) => {
                 return Ok(part.as_ref().map(|part| format!("{part}_{size}")));
             }
             // No field, so it is a standard part the recipe always uses, such
             // as `M3`.
-            (_, None) => Some(
-                standard_size(of, size)
-                    .ok_or_else(|| self.broken(format_args!("{of:?} has no {size}")))?,
-            ),
+            (_, None) => Some(self.standard(of, size)?),
             _ => return Err(self.broken(format_args!("{of:?} has no sizes"))),
         };
         Ok(number.map(|size| match size {
@@ -591,6 +586,42 @@ impl<'r> Form<'r, '_> {
     /// what the project is made for.
     fn clearance(&self, class: &str) -> Result<String, ToolError> {
         let class: FitClass = serde_json::from_value(json!(class)).map_err(|e| self.broken(e))?;
+        Ok(format!(
+            "{} mm",
+            plain(self.fit_table()?.clearance_mm(class))
+        ))
+    }
+
+    /// The size `name` of the standard part or the steel pin `of`: its own,
+    /// or that of the hole that holds it, as the rules engine draws it for
+    /// what the project is made for.
+    fn standard(&self, of: &str, name: &str) -> Result<Known, ToolError> {
+        let missing = || self.broken(format_args!("{of} has no {name}"));
+        let mm = match name {
+            "seat" | "opening" => {
+                let parts = standard::builtin().map_err(|e| self.broken(e))?;
+                let seat = hole(parts, HoleKind::BearingSeat, of, &self.fit_table()?)
+                    .map_err(|e| self.broken(e))?;
+                match name {
+                    "seat" => seat.diameter_mm,
+                    _ => seat.opening_d_mm.ok_or_else(missing)?,
+                }
+            }
+            "pressed" | "turning" => {
+                let pin: f64 = of.parse().map_err(|_| missing())?;
+                let fit = match name {
+                    "pressed" => PinFit::Pressed,
+                    _ => PinFit::Turning,
+                };
+                pin_hole_mm(pin, fit, &self.fit_table()?)
+            }
+            _ => return standard_size(of, name).ok_or_else(missing),
+        };
+        Ok(Known::Mm(mm))
+    }
+
+    /// The fit table of what the project is made for.
+    fn fit_table(&self) -> Result<FitTable, ToolError> {
         let name = self.model.default_target().ok_or_else(|| {
             ToolError::invalid(
                 "part",
@@ -600,10 +631,7 @@ impl<'r> Form<'r, '_> {
         })?;
         let target = crate::target::pinned(&self.model, name)
             .map_err(|e| ToolError::invalid("part", e.to_string()))?;
-        Ok(format!(
-            "{} mm",
-            plain(target.fit_table.clearance_mm(class))
-        ))
+        Ok(target.fit_table)
     }
 
     /// `words` in the caller's language, filled in.
@@ -867,12 +895,6 @@ fn standard_size(size: &str, name: &str) -> Option<Known> {
         "bore" => parts.bearing(size).ok()?.1.bore_d_mm,
         "outer" => parts.bearing(size).ok()?.1.outer_d_mm,
         "width" => parts.bearing(size).ok()?.1.width_mm,
-        // Of the shoulder the bearing sits against, before the rules engine
-        // adds what a print shrinks.
-        "opening" => {
-            let shoulder = parts.bearing(size).ok()?.1.shoulder_mm?;
-            f64::midpoint(shoulder.min, shoulder.max)
-        }
         _ => return None,
     };
     Some(Known::Mm(mm))

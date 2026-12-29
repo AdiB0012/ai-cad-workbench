@@ -1253,7 +1253,7 @@
   "ready.known.library": "Aus der Komponentenbibliothek",
   "ready.known.part": "Von {part}",
   "ready.measure": "Bitte selbst messen.",
-  "ready.measureTitle": "Die Komponentenbibliothek kennt dieses Maß nicht. Das Formular beginnt mit einem wahrscheinlichen.",
+  "ready.measureTitle": "Die App kennt dieses Maß nicht. Das Formular beginnt mit einem wahrscheinlichen.",
   "ready.range": "{least} bis {most} mm",
   "ready.two": "Es entstehen zwei Teile. Eines davon ist der Deckel.",
   "ready.tpu": "Er wird aus TPU gedruckt, auch wenn das Projekt ein anderes Material hat.",
