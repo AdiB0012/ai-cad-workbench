@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-73 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 62 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+74 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). 63 are the suite, and eleven harder ones from the reference car are a second set. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Group | Tasks | What they ask for |
 | --- | --- | --- |
@@ -14,6 +14,7 @@
 | `planning`, `memory`, `reasons` | 3 | The plan of a whole car, a decision that holds over several conversations, and why a value is what it is |
 | `exports`, `materials` | 2 | A part as a file and in the slicer, and parts whose filament the user leaves open |
 | `optimizing` | 1 | A bracket that prints badly as it stands, made ready to print |
+| `runs` | 1 | Three parts of a planned rover, built stage by stage while the user is away: one waits for an answer, and the user leaves one out |
 | `car` | 11 | The second set: bodywork, a wing named by its profile, longer parts, and two changes of each |
 
 | Folder | Holds |
@@ -60,6 +61,7 @@ A real model:
 - `--max-usd 5` starts no further task once the run has cost 5 US dollars. The task that runs still ends, so a run can cost a little more. A model whose price is unknown is not held.
 - `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the other groups show in the summary only. In a run of the car's tasks alone it counts those.
 - `--window` sets the context window the turns go by: `detected` (a server that names it only of a loaded model, such as Ollama, loads the model first), `unknown` (nothing is cut until the server refuses a request as too long) or a number of tokens (F-307). With a number the reference model takes it too, so `--model reference --window 32768` shows for free that every task builds in the window of a small local model.
+- A run of several stages needs a model that calls tools and a window of 64,000 tokens (F-215). For any other model the group `runs` is left out, and the summary says so.
 - `--pictures off` gives the model no pictures of what it built (F-206); `on` is the default, as in the app. The summary says which it was, so two runs of one model show what the pictures are worth. That costs a paid model twice: ask the owner first.
 
 On GitHub, "Agent evaluation" (`.github/workflows/eval.yml`) runs either set by hand, and every release runs the suite without the car's tasks.
@@ -91,7 +93,8 @@ The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when the
 8. A task names the components its user has in `library`, by the names of their files. The app gives a saved one the id `user-` and its name, which the checks use. Leave out of the message what only the library says, such as the room for a cable.
 9. A round with `takes_filament = true` leaves the filament to the model (F-502): the user allows the call that changes what a part is made for. The check `made_for` names every material that is right, by id.
 10. A project that starts from a layout (F-413) gets it in its `setup/` file, with `start_layout`. The check `layout` says that every rule of it holds, but for those the round `leaves`, and what the parameters that the layout names come to, in `values_mm`. `leaves_rule = true` is the user's click that lets go of a rule: in any other round they decline it.
-11. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`. The reference answers the pictures of a build by itself. A reply with `"looks": true` says what it answers instead, or goes on with the repair that such an answer began; without pictures these replies are left out. A task of `recovery` may start with the call the app refuses: say how many in `REFUSED` in `crates/acw-eval/tests/eval_tasks.rs`, since no other right answer makes a call that fails.
-12. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does. The mistakes of a project plan are in `plan_task.rs` beside it, which needs no worker.
+11. A round with `[round.run]` lets the model build the plan's stages alone (F-215). The user starts the run from the plan card, and asks for stages first when the plan has none. `knows` holds what they can answer, by the words of the question. `waits` names the part whose stage has to wait for an answer while all the others are built, and `rejects` the one whose stage they leave out at the end. Its reference holds the plan with its stages first, and then the replies of each stage in the order they are built.
+12. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`. The reference answers the pictures of a build by itself. A reply with `"looks": true` says what it answers instead, or goes on with the repair that such an answer began; without pictures these replies are left out. A task of `recovery` may start with the call the app refuses: say how many in `REFUSED` in `crates/acw-eval/tests/eval_tasks.rs`, since no other right answer makes a call that fails.
+13. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does. The mistakes of a project plan are in `plan_task.rs` beside it, which needs no worker.
 
 The fields of a task and every kind of check are in `crates/acw-eval/src/task.rs`.

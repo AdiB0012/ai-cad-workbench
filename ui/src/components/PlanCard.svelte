@@ -12,7 +12,10 @@
   // app's, never the assistant's (AD-18). A build that waits for the user's
   // decision shows its preview and its pictures (F-206), with Accept and
   // Reject, which the assistant panel registers, since the composer offers
-  // them too (F-205). Where the assistant says that a check was wrong and
+  // them too (F-205). A plan that waits says whether the assistant builds it
+  // in one go or alone in stages, and why; the user may choose the other way
+  // and sets what a run may take. The card of the run shows how its stages
+  // stand (F-215, `RunCard`). Where the assistant says that a check was wrong and
   // not the part, the card shows the old check, the new one, the app's
   // number for each and the reason; only the user's yes corrects it.
   // The assistant wrote the plan: it shows as text, never as HTML (F-810).
@@ -30,17 +33,20 @@
     PlanComponent,
     PlanInput,
     PlanParameter,
+    PlanPick,
     PlanSpace,
   } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { count } from '../lib/costs';
-  import { t } from '../lib/i18n/index.svelte';
-  import { featureName, fullName, partName } from '../lib/names.svelte';
+  import { t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { featureName, fullName, partName, partNames } from '../lib/names.svelte';
   import { layoutDraft, layoutWithout, withLayout, type LayoutDraft, type Standing } from '../lib/plan-layout';
   import { answers } from '../lib/programs';
+  import { limitsHold, modelGap, runOf } from '../lib/runs';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
+  import ModeButtons from './ModeButtons.svelte';
   import PlanLayout from './PlanLayout.svelte';
   import PlanTrial from './PlanTrial.svelte';
   import PreviewList from './PreviewList.svelte';
@@ -57,6 +63,10 @@
   );
   /** The build waits for the user's Accept or Reject. */
   const reviewing = $derived(plan.state === 'review' && chat.waiting === 'review');
+  /** The user can say yes to a corrected check: also in a stage of a run that waits. */
+  const correcting = $derived(plan.state === 'review' && (chat.waiting === 'review' || chat.waiting === 'run'));
+  /** The stage of a run whose plan it is: the app approved it, within what the user did (F-215). */
+  const ofStage = $derived(chat.messages.find((message) => message.id === plan.reply)?.stage ?? null);
 
   let editing = $state(false);
   /** The user's version of the plan while they edit it. */
@@ -69,10 +79,33 @@
 
   const shown = $derived<PlanInput>(editing && draft ? draft : (plan.approved ?? plan.proposed));
   const edited = $derived(plan.approved !== null && JSON.stringify(plan.approved) !== JSON.stringify(plan.proposed));
-  const checks = $derived(plan.verdict?.checks ?? []);
+  /** Of a plan built in stages, the run has the measure of the whole. */
+  const verdict = $derived(plan.verdict ?? runOf(chat, plan)?.verdict ?? null);
+  const checks = $derived(verdict?.checks ?? []);
   const held = $derived(checks.filter((c) => c.status === 'passed').length);
   /** The checks as they count: with the corrections the user said yes to. */
   const asserted = $derived(shown.assertions.map((a) => plan.corrections.find((c) => c.accepted && c.planned.id === a.id)?.corrected ?? a));
+
+  /** The way the user chose on this card, in place of the one it proposes (F-215). */
+  let way = $state<PlanPick['mode'] | null>(null);
+  const alone = $derived((way ?? plan.picks?.mode) === 'agent' && chat.can_run);
+  /** A run needs a plan of several stages: without, the assistant is asked for one first. */
+  const staged = $derived((plan.picks?.stages ?? 0) > 1);
+  // What the card offers, until the user types something else: another change of the conversation leaves it.
+  const offered = $derived(plan.picks?.limits);
+  const offeredMinutes = $derived(offered?.minutes);
+  const offeredCost = $derived(offered?.cost_usd);
+  let minutes = $derived<number | null | undefined>(offeredMinutes);
+  let dollars = $derived<number | null | undefined>(offeredCost);
+  const allowed = $derived(limitsHold({ minutes, cost_usd: dollars }));
+
+  /** Why this way, in one line. */
+  const whyThis = $derived.by((): MessageKey | null => {
+    const { picks } = plan;
+    if (!picks) return null;
+    if (way !== null && way !== picks.mode) return 'plan.way.changed';
+    return picks.why === 'model' ? null : `plan.way.${picks.why}`;
+  });
 
   // A card that no longer waits leaves its edit.
   $effect.pre(() => {
@@ -98,6 +131,7 @@
       // The card does not show the tools; the build has them at hand (F-307).
       ...(plain.tools ? { tools: plain.tools } : {}),
       ...(plain.call_count ? { call_count: plain.call_count } : {}),
+      ...(plain.stages ? { stages: plain.stages } : {}),
       assertions: plain.assertions.map((a) => {
         const kept: PlanAssertion = { ...a };
         for (const key of ['min_mm', 'max_mm'] as const) {
@@ -114,11 +148,25 @@
     return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && input.assertions.length > 0;
   }
 
+  /** Builds the plan the way the card shows (F-215). */
+  function begin(version: PlanInput | null): Promise<boolean> {
+    if (!alone) return core.approvePlan(plan.reply, version);
+    if (!staged) return core.askForStages(plan.reply);
+    return core.startRun(plan.reply, version, { minutes: minutes ?? 0, cost_usd: dollars ?? 0 });
+  }
+
+  /** Why the plan cannot be approved as it stands. */
+  function whyNot(): MessageKey | null {
+    if (editing && alone && !staged) return 'plan.whyStages';
+    if (editing && WHY_NOT[standing]) return WHY_NOT[standing];
+    return alone && staged && !allowed ? 'plan.whyLimits' : null;
+  }
+
   async function approve(): Promise<void> {
     busy = true;
     try {
       const version = editing && draft ? cleaned(withLayout(draft, layout)) : null;
-      if (await core.approvePlan(plan.reply, version)) {
+      if (await begin(version)) {
         editing = false;
         draft = null;
         onstart?.();
@@ -133,18 +181,29 @@
     const removes = [
       actions.register({
         id: 'chat.approve',
-        label: () => 'chat.approve',
-        title: () => 'chat.approveTitle',
+        label: () => (!alone ? 'chat.approve' : staged ? 'chat.approveRun' : 'chat.askStages'),
+        title: () => (!alone ? 'chat.approveTitle' : staged ? 'chat.approveRunTitle' : 'chat.askStagesTitle'),
         enabled: () =>
           approvable &&
           !busy &&
           chat.turn === null &&
           answers(chat) &&
           core.previewed === null &&
+          whyNot() === null &&
           (!editing || (draft !== null && keepsRules(draft) && standing === 'sound')),
-        why: () => (editing ? WHY_NOT[standing] : null),
+        why: whyNot,
         run: () => void approve(),
       }),
+      ...(['assistant', 'agent'] as const).map((mode) =>
+        actions.register({
+          id: `chat.way.${mode}`,
+          label: () => `plan.way.${mode}`,
+          pressed: () => alone === (mode === 'agent'),
+          enabled: () => mode === 'assistant' || chat.can_run,
+          why: () => (mode === 'agent' ? modelGap(chat) : null),
+          run: () => (way = mode),
+        }),
+      ),
       actions.register({
         id: 'chat.editPlan',
         label: () => 'chat.editPlan',
@@ -224,12 +283,12 @@
   // way back from it. The palette leaves them out: a yes is given where both
   // checks and both numbers are in sight (AD-18).
   $effect.pre(() => {
-    if (!reviewing) return;
+    if (!correcting) return;
     const removes = plan.corrections.map(({ planned, corrected }, i) => {
       const id = planned.id;
       const yes = () => plan.corrections[i]?.accepted === true;
       return actions.register({
-        id: `chat.correctCheck.${i}`,
+        id: correctId(i),
         label: () => (yes() ? 'chat.correctCheckBack' : 'chat.correctCheck'),
         title: () => (yes() ? 'chat.correctCheckBackTitle' : 'chat.correctCheckTitle'),
         params: () => ({ was: describe(planned), now: describe(corrected) }),
@@ -240,6 +299,9 @@
     });
     return () => removes.forEach((remove) => remove());
   });
+
+  /** The action of the correction at `i`. Several stages of a run can wait at once, each with its own. */
+  const correctId = (i: number) => (ofStage === null ? `chat.correctCheck.${i}` : `chat.correctCheck.${plan.reply}.${i}`);
 
   async function correct(id: string, yes: boolean): Promise<void> {
     busy = true;
@@ -434,14 +496,14 @@
       <dt>{t('plan.correction.reason')}</dt>
       <dd>{c.reason}</dd>
     </dl>
-    {#if c.accepted || !reviewing}
+    {#if c.accepted || !correcting}
       <p class="note">{t(c.accepted ? 'plan.correction.yes' : 'plan.correction.no')}</p>
     {:else if c === plan.corrections.find((other) => !other.accepted)}
       <!-- Once is enough for all that are open. -->
       <p class="note">{t('plan.correction.hint')}</p>
     {/if}
-    {#if reviewing}
-      <div class="row"><ActionButton id={`chat.correctCheck.${i}`} variant="text" tone="secondary" /></div>
+    {#if correcting}
+      <div class="row"><ActionButton id={correctId(i)} variant="text" tone="secondary" /></div>
     {/if}
   </div>
 {/snippet}
@@ -457,9 +519,50 @@
   </dd>
 {/snippet}
 
+<!-- Built in one go or alone in stages, why, and what a run may take (F-215). -->
+{#snippet howBuilt()}
+  <div class="way" data-testid="plan-build">
+    <div class="row">
+      <span class="who">{t('plan.way')}</span>
+      <ModeButtons
+        label={t('plan.way')}
+        buttons={[
+          { mode: 'assistant', action: 'chat.way.assistant' },
+          { mode: 'agent', action: 'chat.way.agent' },
+        ]}
+      />
+    </div>
+    {#if whyThis}<p class="note" data-testid="plan-way">{t(whyThis)}</p>{/if}
+    {#if alone && staged}
+      <h4>{t('plan.stages')}</h4>
+      <ol class="steps" aria-label={t('plan.stages')}>
+        {#each shown.stages ?? [] as stage (stage.id)}
+          <li>
+            {stage.builds}{#if stage.parts?.length}<span class="more">{partNames(stage.parts).join(', ')}</span>{/if}
+          </li>
+        {/each}
+      </ol>
+      <div class="most">
+        <label>
+          <span>{t('plan.mostCost')}</span>
+          <input type="number" min="0.01" max="1000" step="any" bind:value={dollars} />
+        </label>
+        <label>
+          <span>{t('plan.mostMinutes')}</span>
+          <input type="number" min="1" max="1440" step="1" bind:value={minutes} />
+        </label>
+      </div>
+      {#if !chat.priced}<p class="note">{t('plan.noPrice')}</p>{/if}
+      <p class="note">{t('plan.aloneHint')}</p>
+    {:else if alone}
+      <p class="note">{t('plan.stagesFirst')}</p>
+    {/if}
+  </div>
+{/snippet}
+
 <section class="plan card" data-state={plan.state} aria-label={t('plan.card')}>
   <header>
-    <span class="title">{t('plan.title')}</span>
+    <span class="title">{t(ofStage === null ? 'plan.title' : 'plan.titleStage')}</span>
     <span class="state">{t(`plan.state.${plan.state}`)}</span>
     <span class="spacer"></span>
     {#if approvable && !editing}<span class="edit"><ActionButton id="chat.editPlan" variant="text" /></span>{/if}
@@ -548,11 +651,11 @@
         {#if roomy}{@render checked(t('plan.fitsSpaces'), marked(roomy), true)}{/if}
         {#if order}{@render checked(t('plan.canBeAssembled'), marked(order), true)}{/if}
       </ul>
-      {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
+      {#if verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
     {/if}
   </div>
-  {#if plan.verdict && !editing}
+  {#if verdict && !editing}
     <!-- AD-18: the app's word on the build, a band of its own below the plan. -->
     <p class="verified" data-all-hold={held === checks.length}>
       {#if held === checks.length}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
@@ -562,7 +665,10 @@
   {#if plan.state !== 'rejected' && !editing}
     {#each plan.corrections as c, i (c.planned.id)}{@render correction(c, i)}{/each}
   {/if}
-  {#if approvable && plan.raises}
+  {#if approvable && plan.picks && (chat.can_run || chat.mode === 'agent')}
+    {@render howBuilt()}
+  {/if}
+  {#if approvable && plan.raises && !alone}
     <!-- F-209: a plan beyond the limits per request says so before it is approved. -->
     <div class="raises" role="note" data-testid="plan-raises">
       <p>{t('plan.raises', { calls: count(plan.raises.calls) })}</p>
@@ -750,6 +856,39 @@
   }
   [data-all-hold='true'] .dot {
     background: var(--ok);
+  }
+  .way {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--divider);
+  }
+  .way .row {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .who {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .steps .more {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .most {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+  .most label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--muted);
   }
   .raises {
     display: flex;

@@ -60,6 +60,7 @@ pub mod recent;
 pub mod refusal;
 pub mod report;
 pub mod resolution;
+pub mod run;
 pub mod scrub;
 pub mod selection;
 pub mod settings;
@@ -223,6 +224,12 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_send,
             commands::chat_answer,
             commands::chat_approve,
+            commands::chat_ask_stages,
+            commands::chat_run,
+            commands::chat_run_answer,
+            commands::chat_run_go_on,
+            commands::chat_run_accept,
+            commands::chat_mode,
             commands::chat_accept,
             commands::chat_reject,
             commands::chat_correct,

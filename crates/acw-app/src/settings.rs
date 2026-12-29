@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use acw_agent::Mode;
 use serde::{Deserialize, Serialize};
 
 use crate::first_run::FirstRun;
@@ -34,10 +35,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
 /// for the assistant's pictures, version 10 no folded sections, version 11
-/// no window and no panel sizes, version 12 no filament prices and version
-/// 13 no programs from outside; each reads as version 14 with the defaults
-/// of what it lacked.
-const SCHEMA_VERSION: u32 = 14;
+/// no window and no panel sizes, version 12 no filament prices, version 13
+/// no programs from outside and version 14 no switch for how the assistant
+/// works; each reads as version 15 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 15;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +58,10 @@ pub struct AppSettings {
     /// says done (F-206). Missing from files before version 10: it does.
     #[serde(default = "yes")]
     pub looks_at_pictures: bool,
+    /// Whether the assistant builds a plan in one piece, or alone in stages,
+    /// or picks by the plan (F-215). Missing from files before version 15.
+    #[serde(default)]
+    pub mode: Mode,
     /// The id of the printer new projects start with (F-500). `None` until
     /// the user picks one, and in files before version 7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +219,7 @@ impl Default for AppSettings {
             models: ModelSettings::default(),
             limits: LimitSettings::default(),
             looks_at_pictures: true,
+            mode: Mode::default(),
             printer: None,
             first_run: None,
             slicer: None,
@@ -246,6 +252,7 @@ impl AppSettings {
             && (v >= 12 || (self.panel.sizes.is_empty() && self.window.is_none()))
             && (v >= 13 || self.printing == PrintingSettings::default())
             && (v >= 14 || !self.outside_programs)
+            && (v >= 15 || self.mode == Mode::default())
     }
 }
 
@@ -831,7 +838,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 14,
+  "schema_version": 15,
   "local_only": true,
   "models": {
     "provider": null,
@@ -852,7 +859,8 @@ mod tests {
     "tokens": 1000000,
     "cost_usd": 2.0
   },
-  "looks_at_pictures": true
+  "looks_at_pictures": true,
+  "mode": "auto"
 }
 "#
         );
@@ -1228,7 +1236,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 14", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 15", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1449,7 +1457,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 15, \"local_only\": false}",
+            "{\"schema_version\": 16, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

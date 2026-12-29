@@ -252,11 +252,13 @@ fn moving_one_hole_moves_it_in_both_parts_in_one_undo_step() {
 struct Keep<'a>(&'a mut Vec<acw_core::JournalEntry>);
 
 impl acw_core::Journal for Keep<'_> {
-    fn append(&mut self, entry: &acw_core::JournalEntry) -> Result<(), String> {
+    fn append(&mut self, entries: &[acw_core::JournalEntry]) -> Result<(), String> {
         // As the file holds it, so that a change set with an interface reads
         // back (NF-08).
-        let line = serde_json::to_string(entry).unwrap();
-        self.0.push(serde_json::from_str(&line).unwrap());
+        for entry in entries {
+            let line = serde_json::to_string(entry).unwrap();
+            self.0.push(serde_json::from_str(&line).unwrap());
+        }
         Ok(())
     }
 }

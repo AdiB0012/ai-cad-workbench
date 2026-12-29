@@ -61,7 +61,7 @@
     const { waiting } = core.chat;
     if (core.versions.comparing !== null) return { text: 'versions.planWaits', inWorkspace: true };
     if (core.fixes !== null) return { text: 'planPage.fixesWait', inWorkspace: true };
-    if (waiting === 'review' || core.pendingChange !== null) return { text: 'planPage.changeWaits', inWorkspace: true };
+    if (waiting === 'review' || waiting === 'run' || core.pendingChange !== null) return { text: 'planPage.changeWaits', inWorkspace: true };
     if (waiting === null) return null;
     return { text: waiting === 'project_plan' ? 'projectPlan.proposalWaits' : 'planPage.assistantWaits', inWorkspace: false };
   });
