@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { frames, heldReply, open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
@@ -144,6 +144,8 @@ test('the chat follows a reply until the user scrolls up, and a new message goes
   await list.evaluate((el) => new Promise((done) => {
     el.addEventListener('scroll', () => requestAnimationFrame(done), { once: true });
     el.scrollTo({ top: 0 });
+    // Something in the list goes before the browser reports the scroll: it is still the user's.
+    el.appendChild(document.createElement('li')).remove();
   }));
   await stream();
   await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
@@ -224,6 +226,78 @@ test('what starts or goes on with a reply brings the chat to its end, and so doe
   await expect(messages(page)).toHaveCount(2);
   await fromPalette('chat.open.chat-2');
   await expect(messages(page).nth(0)).toContainText('Make a motor mount.');
+  await expect.poll(fromEnd).toBeLessThan(2);
+});
+
+/**
+ * As in the app on Linux: WebKit does not keep a place by an element, and it
+ * lays out between two frames. So once `gone` has left the panel, the list is
+ * moved up, and the reply grows below it, before the move is reported. What
+ * it returns tells how far the list was moved.
+ */
+async function reportsLate(list: Locator, gone: Locator): Promise<() => Promise<number>> {
+  const moved = await list.evaluateHandle((el, left) => {
+    el.style.setProperty('overflow-anchor', 'none');
+    const before = el.scrollTop;
+    const by = new Promise<number>((done) => {
+      new MutationObserver((_, watch) => {
+        if (left!.isConnected) return;
+        watch.disconnect();
+        done(before - el.scrollTop);
+        (el.lastElementChild as HTMLElement).style.paddingTop = '600px';
+      }).observe(el.parentElement!, { childList: true, subtree: true });
+    });
+    return { by };
+  }, await gone.elementHandle());
+  return () => moved.evaluate(({ by }) => by);
+}
+
+test('the chat shows the next card after "Allow", also when the browser reports late that the list got shorter (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const waits = (reply: number) => messages(page).nth(reply).getByRole('group', { name: 'A tool waits for your OK' });
+  const exporting = { calls: [call('export', { part: 'motor_mount', format: 'step' })], confirm: { call: 'call-1', why: 'risky' as const } };
+  await page.evaluate(
+    (scripts) => scripts.forEach((script) => window.__acwMockCore?.scriptReply(script)),
+    [PLANNING, { ...exporting, pieces: Array.from({ length: 60 }, (_, n) => `Line ${n}.\n\n`) }],
+  );
+  const stream = await heldReply(page, { ...exporting, pieces: ['Once more.'] });
+  await box(page).fill('Export it twice.');
+  await box(page).press('Enter');
+  await page.getByRole('button', { name: 'Approve and build' }).click();
+  const allow = waits(3).getByRole('button', { name: 'Allow', exact: true });
+  await expect(allow).toBeInViewport({ ratio: 1 });
+
+  const moved = await reportsLate(conversation(page), waits(3));
+  await allow.click();
+  expect(await moved()).toBeGreaterThan(0);
+  await stream();
+  await expect(waits(4).getByRole('button', { name: 'Allow', exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test('the chat goes on following a reply when something above the message box goes (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const list = conversation(page);
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await page.getByRole('button', { name: 'Motor mount', exact: true }).click();
+  await page.evaluate((script) => window.__acwMockCore?.scriptReply(script), { pieces: Array.from({ length: 60 }, (_, n) => `Line ${n}.\n\n`) });
+  await box(page).fill('Tell me about it.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
+  const stream = await heldReply(page, { pieces: ['It holds the motor.'] });
+  await box(page).fill('In short?');
+  await box(page).press('Enter');
+  await expect(messages(page)).toHaveCount(4);
+  await expect.poll(fromEnd).toBeLessThan(2);
+
+  // Without the selection the box is lower, and the list has more room.
+  const moved = await reportsLate(list, assistant(page).locator('.attached'));
+  await assistant(page).getByRole('button', { name: 'Clear the selection' }).click();
+  expect(await moved()).toBeGreaterThan(0);
+  await stream();
+  await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
+  await expect(messages(page).nth(3).getByText('It holds the motor.')).toBeInViewport({ ratio: 1 });
   await expect.poll(fromEnd).toBeLessThan(2);
 });
 
