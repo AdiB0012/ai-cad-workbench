@@ -11,7 +11,8 @@
 //!
 //! - `{motor.length}` is a size of the component proposed for the slot
 //!   `motor`, from the component library, and `{motor.name}` what it is
-//!   called.
+//!   called. Its sizes have the names of `component_size` in
+//!   [`crate::ready::fill`].
 //! - `{fit.loose}` is the clearance on each side of that fit, from the fit
 //!   table of what the project is made for (AD-04).
 //! - `{play}` is what the gears of the mesh rule stand further apart than
@@ -91,7 +92,7 @@ pub struct Size {
     pub why: Words,
 }
 
-/// Where a bought component goes. The fields after `held_by` are those of a
+/// Where a bought component goes. The fields after `length` are those of a
 /// placement.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +105,9 @@ pub struct FileSlot {
     pub proposed: Option<String>,
     #[serde(default)]
     pub held_by: Option<String>,
+    /// How long it is there, from end to end, when it can be pushed together.
+    #[serde(default)]
+    pub length: Option<Quantity>,
     on: On,
     #[serde(default)]
     anchor: Option<Anchor>,
@@ -286,7 +290,13 @@ impl File {
             }
         }
         for slot in &self.slots {
-            for (field, source) in slot.place().quantities() {
+            let place = slot.place();
+            // A quarter turn is a direction, and nobody's size.
+            let places = place.quantities().into_iter();
+            let sizes = places
+                .filter(|(field, source)| !(field.starts_with("turn") && is_quarter_turn(source)));
+            let length = slot.length.as_deref().map(|it| ("length".to_string(), it));
+            for (field, source) in sizes.chain(length) {
                 if let Some(problem) = invented(source, false) {
                     return Some(format!("{field} of the slot {:?} {problem}", slot.id));
                 }
@@ -322,6 +332,21 @@ fn invented(source: &str, count: bool) -> Option<String> {
         return Some(format!("holds a size that cites no source: {source}"));
     }
     None
+}
+
+/// Whether `source` is a number of quarter turns, such as `180 deg`.
+fn is_quarter_turn(source: &str) -> bool {
+    let value = expr::parse(source).ok().and_then(|expr| match expr {
+        Expr::Number(number) => Some(number),
+        Expr::Neg(inner) => match *inner {
+            Expr::Number(number) => Some(number),
+            _ => None,
+        },
+        _ => None,
+    });
+    value.is_some_and(|value| {
+        value.dimension == acw_core::Dimension::ANGLE && value.value % 90.0 == 0.0
+    })
 }
 
 /// Whether an expression writes out a number with a unit, other than zero.
@@ -361,6 +386,15 @@ mod tests {
             ("(a + b) * pitch / 2 + {play}", true),
         ] {
             assert_eq!(invented(source, count), None, "{source}");
+        }
+        for (source, quarter) in [
+            ("180 deg", true),
+            ("-90 deg", true),
+            ("45 deg", false),
+            ("90 mm", false),
+            ("2 * 90 deg", false),
+        ] {
+            assert_eq!(is_quarter_turn(source), quarter, "{source}");
         }
     }
 }

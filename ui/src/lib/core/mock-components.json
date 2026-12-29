@@ -866,6 +866,58 @@
         }
       ],
       "error": null
+    },
+    {
+      "id": "hsp-08029-drive-shaft",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hsp-08029-drive-shaft",
+        "maker": "HSP",
+        "model": "Dogbone 89 mm (08029)",
+        "category": "drive_shaft",
+        "note": "Sold in pairs; the sizes are those of one. Its balls are 6 mm wide and its pins 2 mm. How far the pins stand out to the sides is not published: measure them, and the cups they go into, before something goes close by.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "rod"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 6.0,
+          "length_mm": 89.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "span": {
+          "longest_mm": 85.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "08029T Driving Dogbone Drive Shaft 89mm End to End x 2 HSP, product page (BSP Spares)",
+            "url": "https://www.bspspares.co.uk/products/08029t-driving-dogbone-drive-shaft-89mm-end-to-end-x-2-hsp-stainless-steel",
+            "checked": "2026-12-29"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "span",
+          "basis": "published"
+        },
+        {
+          "size": "rod",
+          "basis": "unknown"
+        }
+      ],
+      "error": null
     }
   ],
   "editable": false,

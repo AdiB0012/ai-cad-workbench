@@ -82,6 +82,10 @@ pub struct Slot {
     pub proposed: Option<String>,
     /// The place. Its part is the slot's id.
     pub place: Placement,
+    /// How far apart the two ends of the component are there, for one that can
+    /// be pushed together, such as a shock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<Quantity>,
     /// The part that is to hold it, which may not exist yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_by: Option<String>,
@@ -149,7 +153,8 @@ pub enum Check {
     },
     /// The component of a slot, once it has one, stands on what the slot
     /// names, held the same way
-    /// ([`stands_as`](crate::assembly::Mount::stands_as)).
+    /// ([`stands_as`](crate::assembly::Mount::stands_as)), and is as long as
+    /// the slot says.
     Stands {
         slot: String,
         /// How far along its axis it may stand from there. Without it, as far
@@ -224,6 +229,13 @@ impl Slot {
     /// stands at the slot's place.
     pub fn holds<'s>(&self, state: &'s ProjectState) -> Option<&'s str> {
         Some(carried::at(state, &self.id).ok()?.component)
+    }
+
+    /// Every expression of the slot, with the field it is in.
+    pub fn quantities(&self) -> Vec<(String, &str)> {
+        let length = self.length.as_deref();
+        let length = length.map(|length| ("length".to_string(), length));
+        self.place.quantities().into_iter().chain(length).collect()
     }
 }
 
@@ -418,10 +430,18 @@ impl Layout {
                     None
                 };
                 let most = slide.as_ref().map(length).transpose()?;
-                match past {
-                    Some(past) if most.is_none_or(|most| past <= most + SLACK_MM) => Ok(()),
-                    _ => Err(Miss::Elsewhere { slot: id.clone() }),
+                if past.is_none_or(|past| most.is_some_and(|most| past > most + SLACK_MM)) {
+                    return Err(Miss::Elsewhere { slot: id.clone() });
                 }
+                // A part of the user's own is as long as they drew it.
+                let (Some(asked), Some(_)) = (&slot.length, slot.holds(state)) else {
+                    return Ok(());
+                };
+                let set = carried::set_at(state, values, id).map_err(unreadable)?;
+                let asked = Some(length(asked)?);
+                // One whose ends nobody has measured is as long as it is.
+                set.span
+                    .map_or(Ok(()), |span| bounded(span.longest_mm, asked, asked))
             }
         }
     }
@@ -443,7 +463,10 @@ impl Layout {
     /// slots and of every rule.
     pub fn quantities_mut(&mut self) -> Vec<&mut Quantity> {
         let slots = self.slots.iter_mut();
-        let slots = slots.flat_map(|slot| slot.place.quantities_mut());
+        let slots = slots.flat_map(|slot| {
+            let place = slot.place.quantities_mut().into_iter();
+            place.chain(&mut slot.length)
+        });
         let checks = self.rules.iter_mut().flat_map(|rule| &mut rule.checks);
         slots
             .chain(checks.flat_map(Check::quantities_mut))
@@ -794,6 +817,78 @@ mod tests {
         ] {
             assert_eq!(stands("battery", change.clone()), held, "{change}");
         }
+    }
+
+    /// The shock in a slot is as long as the slot says, whatever else about
+    /// it is right.
+    #[test]
+    fn a_shock_stands_in_its_slot_at_its_length() {
+        const SHOCK: &str = "rc4wd-king-dual-spring-110";
+        const BAR: &str = "rc4me-dogbone-8x150";
+        let mut layout = layout();
+        let place = json!({ "part": "shock", "on": { "skeleton": "bay" } });
+        layout.slots.push(
+            serde_json::from_value(json!({
+                "id": "shock", "name": "Shock", "kinds": ["shock"], "place": place,
+                "length": "18 * gap" }))
+            .unwrap(),
+        );
+        layout.rules.push(
+            serde_json::from_value(json!({ "id": "shock", "text": "The shock is half pushed.",
+                "checks": [{ "kind": "stands", "slot": "shock" }] }))
+            .unwrap(),
+        );
+        let slot = layout.slot("shock").unwrap();
+        let named = slot.quantities();
+        assert_eq!(named, [("length".to_string(), "18 * gap")]);
+        assert!(layout.quantities_mut().iter().any(|q| *q == "18 * gap"));
+
+        let mut state = state();
+        let mut change = ChangeSet::default().set_layout(layout);
+        for id in [SHOCK, BAR] {
+            let spec = acw_rules::component::builtin_component(id).unwrap();
+            change = change.set_component(id, serde_json::to_value(spec.unwrap()).unwrap());
+        }
+        let stood: Placement = serde_json::from_value(place).unwrap();
+        state
+            .apply(
+                &change
+                    .set_part("shock", carried::graph("shock", SHOCK, "slot.why"))
+                    .set_placement("shock", stood),
+            )
+            .unwrap();
+        let mut miss = |component: &str, length: Option<&str>| {
+            let mut graph = carried::graph("shock", component, "slot.why");
+            if let Some(length) = length {
+                graph["features"][0]["length"] = json!(length);
+            }
+            let change = ChangeSet::default().set_part("shock", graph);
+            state.apply(&change).unwrap();
+            let misses = state.layout().misses(&state);
+            misses.first().map(|(_, miss)| miss.clone())
+        };
+        let out = |is_mm: f64| {
+            let asked = Some(90.0);
+            Some(Miss::Out {
+                is_mm,
+                least_mm: asked,
+                most_mm: asked,
+            })
+        };
+        assert_eq!(miss(SHOCK, Some("90 mm")), None);
+        assert_eq!(miss(SHOCK, Some("gap * 18")), None);
+        assert_eq!(miss(SHOCK, Some("95 mm")), out(95.0));
+        // Without a length it is pulled out.
+        assert_eq!(miss(SHOCK, None), out(110.0));
+        assert_eq!(miss(BAR, None), out(150.0));
+        // The project's file no longer says what it is.
+        assert!(matches!(miss("gone", None), Some(Miss::Unreadable { .. })));
+        // A part of the user's own is as long as they drew it.
+        let printed = json!({ "schema_version": 1, "part": "shock", "bodies": [], "features": [] });
+        state
+            .apply(&ChangeSet::default().set_part("shock", printed))
+            .unwrap();
+        assert_eq!(state.layout().misses(&state), []);
     }
 
     #[test]

@@ -163,7 +163,7 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
         }
     }
     for slot in &model.layout().slots {
-        for name in names_of(slot.place.quantities()) {
+        for name in names_of(slot.quantities()) {
             all.entry(name).or_default().slots.push(slot.id.clone());
         }
     }

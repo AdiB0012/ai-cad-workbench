@@ -1,0 +1,32 @@
+# HSP 08029: a steel dogbone of a 1:10 car, a drive shaft with a ball and a pin
+# at each end, which sit in the cups of the differential and the wheel's axle
+# (F-400, F-402). See src/component/link.rs for how a component with two ends
+# is measured.
+#
+# The page gives 89 mm from end to end and 85 mm from pin to pin. It says
+# nothing of the bar between the balls, so that is listed as unknown, and the
+# whole is drawn as wide as a ball.
+
+schema_version = 1
+id = "hsp-08029-drive-shaft"
+maker = "HSP"
+model = "Dogbone 89 mm (08029)"
+category = "drive_shaft"
+note = "Sold in pairs; the sizes are those of one. Its balls are 6 mm wide and its pins 2 mm. How far the pins stand out to the sides is not published: measure them, and the cups they go into, before something goes close by."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["rod"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 6.0
+length_mm = 89.0
+cite = ["product-page"]
+
+[span]
+longest_mm = 85.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "08029T Driving Dogbone Drive Shaft 89mm End to End x 2 HSP, product page (BSP Spares)"
+url = "https://www.bspspares.co.uk/products/08029t-driving-dogbone-drive-shaft-89mm-end-to-end-x-2-hsp-stainless-steel"
+checked = "2026-12-29"

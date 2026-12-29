@@ -5,21 +5,24 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use acw_core::motion::{Asked, moved};
 use acw_core::transaction::NoJournal;
-use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_core::{ChangeSet, Pose, ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_tools::assembly::slot_input;
 use acw_tools::layouts::{self, layouts};
 use acw_tools::registry::Tool;
 use acw_tools::tools::add_ready_part::Language;
 use acw_tools::tools::start_layout::StartLayout;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
-    MemoryLog, Phase, Registry, Request, Sinks, ToolError, Warning,
+    MemoryLog, Phase, Registry, Request, Sinks, ToolError, Warning, links, poses,
 };
 use serde_json::{Value, json};
 
 const AT: &str = "2026-12-28T10:00:00Z";
 const RC_CAR: &str = "rc_car";
+const SUSPENSION_CAR: &str = "suspension_car";
 
 /// No part has a feature here, so nothing is rebuilt.
 struct NoWorker;
@@ -65,9 +68,21 @@ impl Bench {
 
     /// A project that started from the 1:10 RC car.
     fn started() -> Self {
+        Self::started_from(RC_CAR)
+    }
+
+    fn started_from(layout: &str) -> Self {
         let mut bench = Self::new(empty());
-        bench.done("start_layout", json!({ "layout": RC_CAR }));
+        bench.done("start_layout", json!({ "layout": layout }));
         bench
+    }
+
+    /// Puts `component` into the slot `id`, as the window does.
+    fn fill(&mut self, id: &str, component: &str) -> Envelope {
+        let mut input = slot_input(self.state().layout().slot(id).unwrap());
+        input.insert("component".into(), json!(component));
+        input.insert("intent".into(), json!("The layout's proposal"));
+        self.done("place_part", json!(input))
     }
 
     fn hand(&mut self, tool: &str, input: Value) -> Envelope {
@@ -239,6 +254,306 @@ fn another_wheelbase_keeps_every_rule() {
     }
 }
 
+/// The same for the car with suspension, and for its width, which its bought
+/// drive shafts leave the least room.
+#[test]
+fn another_size_keeps_every_rule_of_the_suspension_car() {
+    let mut bench = Bench::started_from(SUSPENSION_CAR);
+    for (name, values) in [
+        ("wheelbase", &["320 mm", "340 mm", "379 mm"][..]),
+        ("car_width", &["300 mm", "305 mm", "310 mm"]),
+        ("plate_t", &["2 mm", "5 mm", "6 mm", "3 mm"]),
+        ("ride_height", &["6.25 mm", "12 mm", "9 mm"]),
+        ("drive_pinion_teeth", &["20", "14", "18"]),
+        ("drive_gear_teeth", &["36", "50", "60"]),
+    ] {
+        for value in values {
+            let set = json!({ "name": name, "value": value });
+            let set = bench.done("set_parameter", set);
+            assert_eq!(rules_of(&set.warnings), Vec::<&str>::new());
+            assert_eq!(bench.broken(), Vec::<String>::new(), "{name} {value}");
+        }
+    }
+
+    // A narrower car needs shorter shafts, and says so.
+    let set = |bench: &mut Bench, name: &str, value: &str| {
+        let set = json!({ "name": name, "value": value });
+        rules_of(&bench.done("set_parameter", set).warnings).join(" ")
+    };
+    assert_eq!(set(&mut bench, "car_width", "280 mm"), "drive_shafts");
+    assert_eq!(bench.broken().len(), 1, "{:?}", bench.broken());
+    set(&mut bench, "drive_shaft_l", "70 mm");
+    set(&mut bench, "drive_shaft_whole", "74 mm");
+    assert_eq!(bench.broken(), Vec::<String>::new());
+    // Wider than the rules of racing, it breaks that rule alone.
+    assert_eq!(set(&mut bench, "car_width", "330 mm"), "drive_shafts width");
+    assert_eq!(set(&mut bench, "wheelbase", "390 mm"), "axles");
+}
+
+type Point = [f64; 3];
+
+fn apart(a: Point, b: Point) -> f64 {
+    let squares = a.iter().zip(b).map(|(a, b)| (a - b).powi(2));
+    squares.sum::<f64>().sqrt()
+}
+
+/// How far `way` leaves the plane that `across` stands on, in degrees.
+fn tilt_deg(way: Point, across: Point) -> f64 {
+    let along: f64 = way.iter().zip(across).map(|(a, b)| a * b).sum();
+    let length = apart(way, [0.0; 3]) * apart(across, [0.0; 3]);
+    (along / length).abs().asin().to_degrees()
+}
+
+/// One corner of the car with suspension, such as `front_left`, of parts
+/// without a shape: what the layout says of the joints alone has to make a
+/// wheel that moves.
+struct Corner {
+    bench: Bench,
+    front: bool,
+    /// The outer joints of the wishbones, the lower one first.
+    balls: [Point; 2],
+    /// The two ends of the push rod.
+    rod: [Point; 2],
+    rocker_pin: Point,
+}
+
+impl Corner {
+    fn new(mut bench: Bench, at: &str) -> Self {
+        let (end, side) = at.split_once('_').unwrap();
+        let front = end == "front";
+        let left = if side == "left" { 1.0 } else { -1.0 };
+        let mm = |name: &str| bench.mm(name);
+        let axle = mm("wheelbase") / 2.0 * if front { 1.0 } else { -1.0 };
+        // Towards the middle of the car.
+        let inward = |x: f64| axle - x * axle.signum();
+        let out = left * mm("kingpin_y");
+        let balls = [-1.0, 1.0].map(|up| [axle, out, mm("axle_h") + up * mm("hinge_drop")]);
+        let rod_x = inward(mm("push_rod_x"));
+        let (shock_h, arm) = (mm("shock_h"), mm("rocker_arm"));
+        let rod = [
+            [rod_x, left * mm("push_rod_y"), balls[0][2] + mm("joint_w")],
+            [rod_x, left * (mm("shock_y") + arm), shock_h],
+        ];
+        let rocker_pin = [inward(mm("push_rod_x") + arm), rod[1][1], shock_h];
+        let shock_eye = [rocker_pin[0], left * mm("shock_y"), shock_h];
+        let tie =
+            ["hinge_y", "kingpin_y"].map(|y| [axle - mm("steer_x"), left * mm(y), mm("steer_h")]);
+        let shock = ["shock_shortest", "shock_longest"].map(|end| mm(end) - mm("shock_l"));
+
+        let element = |name: &str, how: Value| {
+            let mut input = json!({ "name": name, "intent": "Where two parts meet" });
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(how.as_object().unwrap().clone());
+            input
+        };
+        let mut elements = vec![
+            element(
+                "shock_line",
+                json!({ "axis": { "axis": "X", "through_mm": shock_eye } }),
+            ),
+            element(
+                "ball_line",
+                json!({ "axis": { "axis": "X", "through_mm": balls[0] } }),
+            ),
+        ];
+        for (name, point) in [
+            ("low_ball", balls[0]),
+            ("high_ball", balls[1]),
+            ("rod_top", rod[1]),
+            ("shock_eye", shock_eye),
+            ("tie_in", tie[0]),
+            ("tie_out", tie[1]),
+        ] {
+            elements.push(element(name, json!({ "point_mm": point })));
+        }
+        for input in elements {
+            bench.done("set_skeleton", input);
+        }
+        let kingpin = format!("kingpin_{at}");
+        for (part, on) in [
+            ("lower", "ground"),
+            ("upper", "ground"),
+            ("upright", &kingpin),
+            ("push_rod", "ground"),
+            ("rocker", "ground"),
+            ("housing", "ground"),
+            ("piston", "ground"),
+            ("tie_rod", "ground"),
+        ] {
+            bench.done("create_part", json!({ "part": part }));
+            let place = json!({ "part": part, "on": { "skeleton": on }, "intent": "Its place" });
+            bench.done("place_part", place);
+        }
+
+        let mut corner = Self {
+            bench,
+            front,
+            balls,
+            rod,
+            rocker_pin,
+        };
+        for (hinge, arm) in [("lower", "lower"), ("upper", "upper")] {
+            corner.join(
+                "revolute",
+                arm,
+                None,
+                &format!("{hinge}_hinge_{side}"),
+                json!({ "range_deg": [-30, 30] }),
+            );
+        }
+        let ball = json!({ "tilt_deg": 40 });
+        corner.join(
+            "revolute",
+            "rocker",
+            None,
+            &format!("rocker_{at}"),
+            json!({}),
+        );
+        corner.join(
+            "ball",
+            "push_rod",
+            Some("lower"),
+            &format!("push_rod_{at}"),
+            ball.clone(),
+        );
+        corner.join(
+            "ball",
+            "housing",
+            None,
+            &format!("shock_mount_{at}"),
+            ball.clone(),
+        );
+        corner.join(
+            "slider",
+            "piston",
+            Some("housing"),
+            "shock_line",
+            // It counts forward, and the shock of the front lies so.
+            json!({ "range_mm": if front { shock } else { [-shock[1], -shock[0]] } }),
+        );
+        if front {
+            corner.join("ball", "upright", Some("lower"), "low_ball", ball.clone());
+            corner.join("ball", "tie_rod", None, "tie_in", ball.clone());
+            corner.join("ball", "tie_rod", Some("upright"), "tie_out", ball.clone());
+        } else {
+            corner.join("revolute", "upright", Some("lower"), "ball_line", json!({}));
+        }
+        corner.join("ball", "upright", Some("upper"), "high_ball", ball.clone());
+        corner.join("ball", "push_rod", Some("rocker"), "rod_top", ball.clone());
+        corner.join("ball", "piston", Some("rocker"), "shock_eye", ball);
+        corner
+    }
+
+    fn join(&mut self, kind: &str, moves: &str, on: Option<&str>, at: &str, more: Value) {
+        let mut input = json!({ "name": format!("{moves}_at_{at}"), "kind": kind,
+            "moves": moves, "at": { "skeleton": at }, "intent": "How the wheel moves" });
+        if let Some(on) = on {
+            input["on"] = json!(on);
+        }
+        let input_fields = input.as_object_mut().unwrap();
+        input_fields.extend(more.as_object().unwrap().clone());
+        let joined = self.bench.done("set_moving_joint", input);
+        assert!(joined.warnings.is_empty(), "{:?}", joined.warnings);
+    }
+
+    /// Where the parts stand with the wheel `up` higher, and how long the
+    /// shock is then.
+    fn lifted(&mut self, up: f64) -> (impl Fn(&str) -> Pose + use<>, f64) {
+        let path = &mut self.bench.path;
+        let places = path.places();
+        let joints = path.joints(&places);
+        let links = links(path.transactions().state(), &places, &joints);
+        let placed = poses(&places);
+        let there = moved(&links, &placed, &[Asked::lift("upright", up)]);
+        assert!(there.open.is_empty(), "{:?}", there.open);
+        assert_eq!(there.stopped, None, "{up} mm");
+        assert!((there.lifts["upright"] - up).abs() < 1e-3);
+        let slid = there.positions["piston_at_shock_line"][0];
+        let long = self.bench.mm("shock_l") + if self.front { slid } else { -slid };
+        let stands = move |part: &str| *there.poses.get(part).unwrap_or(&placed[part]);
+        (stands, long)
+    }
+}
+
+/// ACW-241: every wheel goes up until the plate touches the ground, and down
+/// as far, with every joint closed and the shock within its stroke. It stays
+/// upright, and a front wheel does not steer. The joints swing no further
+/// than the plan's question on them says.
+#[test]
+fn every_wheel_of_the_suspension_car_moves() {
+    for (at, sizes) in [
+        ("front_left", &[][..]),
+        ("rear_right", &[]),
+        (
+            "front_right",
+            &[("car_width", "300 mm"), ("wheelbase", "320 mm")],
+        ),
+        ("rear_left", &[("plate_t", "5 mm")]),
+    ] {
+        let mut bench = Bench::started_from(SUSPENSION_CAR);
+        for (name, value) in sizes {
+            bench.done("set_parameter", json!({ "name": name, "value": value }));
+        }
+        let mut corner = Corner::new(bench, at);
+        let ride = corner.bench.mm("ride_height");
+        let range = ["shock_shortest", "shock_longest"].map(|end| corner.bench.mm(end));
+        let (at_rest, rest) = corner.lifted(0.0);
+        let upright = at_rest("upright");
+        assert!((rest - corner.bench.mm("shock_l")).abs() < 1e-3);
+        let mut before = f64::INFINITY;
+        for step in -4..=4 {
+            let up = ride * f64::from(step) / 4.0;
+            let (stands, long) = corner.lifted(up);
+            // Up, the shock gets shorter, and it has room left at both ends.
+            assert!(long < before, "{at}, {up} mm: {long}");
+            assert!((range[0] + 3.0..=range[1] - 3.0).contains(&long), "{long}");
+            before = long;
+
+            let now = stands("upright");
+            let turned = now.rotation.iter().flatten();
+            let was = upright.rotation.iter().flatten();
+            let turned = turned.zip(was).map(|(a, b)| (a - b).abs());
+            assert!(turned.fold(0.0, f64::max) < 1e-6, "{at}, {up} mm: {now:?}");
+
+            let of = |part: &str, point: Point| stands(part).apply(point);
+            let [low, high] = corner.rod;
+            let rod: Point =
+                std::array::from_fn(|i| of("push_rod", high)[i] - of("push_rod", low)[i]);
+            assert!((apart(rod, [0.0; 3]) - apart(low, high)).abs() < 1e-6);
+            let arm: Point =
+                std::array::from_fn(|i| of("rocker", high)[i] - of("rocker", corner.rocker_pin)[i]);
+            assert!(
+                tilt_deg(rod, arm) < 17.0,
+                "{at}, {up} mm: {}",
+                tilt_deg(rod, arm)
+            );
+            assert!(tilt_deg(rod, [1.0, 0.0, 0.0]) < 10.0);
+            let hinge = [
+                corner.balls[0][0],
+                corner.bench.mm("hinge_y"),
+                corner.balls[0][2],
+            ];
+            let hinge = [hinge[0], hinge[1] * corner.balls[0][1].signum(), hinge[2]];
+            let outer = of("lower", corner.balls[0]);
+            let wishbone: Point = std::array::from_fn(|i| outer[i] - hinge[i]);
+            assert!(tilt_deg(wishbone, [0.0, 0.0, 1.0]) < 10.0);
+
+            // The drive shaft hardly slides in its cups.
+            if !corner.front {
+                let (axle, side) = (corner.bench.mm("axle_h"), corner.balls[0][1].signum());
+                let shaft = corner.bench.mm("drive_shaft_l");
+                let outer = [corner.balls[0][0], corner.balls[0][1], axle];
+                let inner = [outer[0], outer[1] - side * shaft, axle];
+                let moved: Point =
+                    std::array::from_fn(|i| outer[i] + now.move_mm[i] - upright.move_mm[i]);
+                assert!((apart(inner, moved) - shaft).abs() < 0.5);
+            }
+        }
+    }
+}
+
 /// A rule breaks for the user with a warning, and for the assistant not at
 /// all.
 #[test]
@@ -277,8 +592,8 @@ fn a_change_that_breaks_a_rule_is_the_users_alone() {
 /// set to what it likes.
 #[test]
 fn the_assistant_does_not_get_round_a_rule() {
-    let refused = |calls: &[(&str, Value)], rule: &str| {
-        let mut bench = Bench::started();
+    let refused_in = |layout: &str, calls: &[(&str, Value)], rule: &str| {
+        let mut bench = Bench::started_from(layout);
         bench.begin();
         let (last, before) = calls.split_last().unwrap();
         for (tool, input) in before {
@@ -289,6 +604,7 @@ fn the_assistant_does_not_get_round_a_rule() {
         assert_eq!(err.code, ErrorCode::CheckFailed, "{}", err.message);
         assert_eq!(err.reference.as_deref(), Some(rule), "{}", err.message);
     };
+    let refused = |calls: &[(&str, Value)], rule: &str| refused_in(RC_CAR, calls, rule);
     let set = |name: &str, value: &str| {
         let input = json!({ "name": name, "value": value });
         ("set_parameter", input)
@@ -325,6 +641,61 @@ fn the_assistant_does_not_get_round_a_rule() {
         let on = json!({ "skeleton": format!("{part}_bay") });
         let low = json!({ "component": component, "on": on, "offset_mm": [0, 0, down] });
         refused(&[put(part, low)], part);
+    }
+
+    // In the car with suspension the shocks and the drive shafts have a length,
+    // and what the wishbones hang on is where the rule has it.
+    let refused = |calls: &[(&str, Value)], rule: &str| refused_in(SUSPENSION_CAR, calls, rule);
+    refused(&[set("car_width", "290 mm")], "drive_shafts");
+    refused(&[set("shock_l", "104 mm")], "shocks");
+    refused(&[set("ride_height", "20 mm")], "shocks");
+    refused(&[set("hinge_drop", "5 mm")], "wishbones");
+    let shorter = json!({ "name": "upper_hinge_left", "intent": "Shorter",
+        "axis": { "axis": "X", "through_mm": [0, 40, 70] } });
+    refused(&[("set_skeleton", shorter)], "wishbones");
+    let start = Bench::started_from(SUSPENSION_CAR);
+    let state = start.state();
+    let put = |slot: &str, change: Value| {
+        let slot = state.layout().slot(slot).unwrap();
+        let mut more = slot_input(slot);
+        more.insert("component".into(), json!(slot.proposed));
+        more.extend(change.as_object().unwrap().clone());
+        put(&slot.id, json!(more))
+    };
+    for (slot, change, rule) in [
+        ("shock_front_left", json!({ "length_mm": 80 }), "shocks"),
+        (
+            "shock_rear_right",
+            json!({ "turn_deg": [0, 0, 90] }),
+            "shocks",
+        ),
+        (
+            "drive_shaft_left",
+            json!({ "offset_mm": [0, 30, 0] }),
+            "drive_shafts",
+        ),
+        (
+            "drive_shaft_right",
+            json!({ "flip": false }),
+            "drive_shafts",
+        ),
+        (
+            "differential",
+            json!({ "offset_mm": [0, 0, 0] }),
+            "differential",
+        ),
+        (
+            "wheel_rear_left",
+            json!({ "offset_mm": [0, 130, 0] }),
+            "width",
+        ),
+        (
+            "receiver",
+            json!({ "on": { "skeleton": "battery_bay" } }),
+            "receiver",
+        ),
+    ] {
+        refused(&[put(slot, change)], rule);
     }
 }
 
@@ -385,17 +756,7 @@ fn the_proposed_components_fit_their_slots() {
             let Some(proposed) = &slot.proposed else {
                 continue;
             };
-            let mut input = serde_json::to_value(slot.place()).unwrap();
-            for tuple in ["offset", "turn"] {
-                if let Some(values) = input.as_object_mut().unwrap().remove(tuple) {
-                    let values = values.as_array().unwrap().iter();
-                    let values: Vec<Value> = values.map(|v| json!({ "expr": v })).collect();
-                    input[format!("{tuple}_mm")] = json!(values);
-                }
-            }
-            input["component"] = json!(proposed);
-            input["intent"] = json!("The layout's proposal");
-            let placed = bench.done("place_part", input);
+            let placed = bench.fill(&slot.id, proposed);
             assert_eq!(rules_of(&placed.warnings), Vec::<&str>::new());
         }
         assert_eq!(bench.broken(), Vec::<String>::new());
@@ -540,17 +901,28 @@ fn a_renamed_parameter_reaches_the_layout() {
         "{}",
         err.message
     );
+
+    // The length of what stands in a slot follows too.
+    let mut bench = Bench::started_from(SUSPENSION_CAR);
+    bench.done(
+        "rename_parameter",
+        json!({ "name": "drive_shaft_l", "to": "bone_l" }),
+    );
+    assert_eq!(bench.broken(), Vec::<String>::new());
+    let slot = bench.state().layout().slot("drive_shaft_left").unwrap();
+    assert_eq!(slot.length.as_deref(), Some("bone_l"));
+    let summary = bench.done("get_model_summary", json!({}));
+    let place = &summary.measure["layout"]["slots"]["drive_shaft_left"]["place"];
+    let place = place.as_str().unwrap();
+    assert!(place.ends_with(", length bone_l"), "{place}");
 }
 
-/// The window's mocked core offers and starts from the layouts as the core
-/// does: it reads them from a file this test writes.
-#[test]
-fn the_ui_mock_has_the_core_s_layouts() {
-    use acw_tools::assembly::{element_input, place_input};
+/// What a project that starts from `layout` holds, as the window's mocked core
+/// reads it.
+fn recorded(layout: &str) -> Value {
+    use acw_tools::assembly::element_input;
     use acw_tools::interfaces::interface_input;
-    let library = acw_rules::component::builtin().unwrap();
-    let offers = |language| json!(layouts::offers(language, &empty(), &library).unwrap());
-    let bench = Bench::started();
+    let bench = Bench::started_from(layout);
     let state = bench.state();
     let values = state.params().evaluate();
     let parameters: Vec<Value> = state
@@ -575,15 +947,27 @@ fn the_ui_mock_has_the_core_s_layouts() {
         .iter()
         .map(|slot| {
             json!({ "id": slot.id, "name": slot.name, "kinds": slot.kinds, "proposed": slot.proposed,
-                    "input": place_input(&slot.place) })
+                    "input": slot_input(slot) })
         })
         .collect();
-    let started = json!({
+    json!({
         "parameters": parameters, "skeleton": skeleton, "interfaces": interfaces,
         "plan": state.plan(),
         "layout": { "name": layout.name, "slots": slots, "rules": layout.rules,
                     "sources": layout.sources },
-    });
+    })
+}
+
+/// The window's mocked core offers and starts from the layouts as the core
+/// does: it reads them from a file this test writes.
+#[test]
+fn the_ui_mock_has_the_core_s_layouts() {
+    let library = acw_rules::component::builtin().unwrap();
+    let offers = |language| json!(layouts::offers(language, &empty(), &library).unwrap());
+    let started: serde_json::Map<_, _> = layouts()
+        .iter()
+        .map(|file| (file.id.clone(), recorded(&file.id)))
+        .collect();
     let all = json!({
         "offers": { "en": offers(Language::En), "de": offers(Language::De) },
         "started": started,
