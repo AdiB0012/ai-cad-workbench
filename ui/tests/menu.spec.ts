@@ -542,7 +542,7 @@ test('the keyboard opens a feature\'s and a part\'s menu', async ({ page }) => {
   await expect(feature(page, 'motor_mount.base')).toBeFocused();
   const part = panel(page).getByRole('button', { name: 'Motor mount', exact: true });
   await part.press('ContextMenu');
-  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Rename… F2', 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', 'Make a mirrored part…', ...VIEW_ENTRIES, 'Rename… F2', 'Delete part…']);
   await expect(part).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -561,7 +561,7 @@ test('deleting a part asks first, and only the click sends it as confirmed (F-20
 
   // A face of a part that is selected whole opens the part's menu.
   await menuAt(page, [90, 0, 8]);
-  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Rename… F2', 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', 'Make a mirrored part…', ...VIEW_ENTRIES, 'Rename… F2', 'Delete part…']);
   await entries(page).filter({ hasText: 'Delete part…' }).click();
   await question.getByRole('button', { name: 'Delete' }).click();
   await expect(question).toHaveCount(0);
