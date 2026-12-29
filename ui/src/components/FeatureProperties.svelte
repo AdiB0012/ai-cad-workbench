@@ -268,6 +268,7 @@
       <ActionButton id="feature.suppress" variant="text" />
       <ActionButton id="feature.moveUp" variant="text" />
       <ActionButton id="feature.moveDown" variant="text" />
+      {#if imported && !selection.feature.suppressed}<ActionButton id={`reference.body.${selection.part}.${selection.feature.id}`} variant="text" />{/if}
       {#if canTry(selection.feature)}<ActionButton id="testPiece.picked" variant="text" />{/if}
     </div>
     {#if !selection.feature.settable}

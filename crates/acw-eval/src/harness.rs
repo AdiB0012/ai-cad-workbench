@@ -31,6 +31,7 @@ use acw_app::models::{CapabilityValue, ClaudeCodeFound};
 use acw_app::selection::Target;
 use acw_app::settings::AppSettings;
 use acw_app::workbench::{ChatTurn, Failure, Workbench};
+use acw_core::reference::Format;
 use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
 use acw_net::{Keychain, Net, Secret};
 use acw_print::open::Roots;
@@ -416,6 +417,9 @@ impl Harness {
         self.settle();
         if let Some(name) = &task.setup {
             for call in suite.setup(name).map_err(|e| e.to_string())? {
+                if let Some(bytes) = suite.brought(&call).map_err(|e| e.to_string())? {
+                    self.bring(&folder, &call.input["file"], &bytes)?;
+                }
                 self.by_hand(&call.tool, &call.input)
                     .map_err(|why| format!("setup step {why}"))?;
             }
@@ -432,6 +436,19 @@ impl Harness {
             }
         }
         Ok(rounds)
+    }
+
+    /// Puts a file the user picked where the project's imports wait, under the
+    /// name its bytes give it. The step that keeps it goes by that name.
+    fn bring(&self, folder: &Path, file: &Value, bytes: &[u8]) -> Result<(), String> {
+        let named = file.as_str().unwrap_or_default();
+        let format = Format::of(named).ok_or_else(|| format!("{named:?} names no file"))?;
+        let staged = acw_store::references::stage(folder, format, bytes);
+        let staged = staged.map_err(|e| e.to_string())?;
+        if staged != named {
+            return Err(format!("the bytes of {named} are those of {staged}"));
+        }
+        Ok(())
     }
 
     /// The files the slicer was started with so far.

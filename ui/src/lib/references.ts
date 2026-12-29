@@ -1,7 +1,7 @@
 // The files the user brought into the project, in words (F-700, F-704,
 // F-709; docs/architecture.md, "Files brought in"). Their names, sources and
 // licenses are text from outside and show as text (F-810).
-import type { PartView, ReferenceFile } from './core/types';
+import type { FeatureView, PartView, ReferenceFile } from './core/types';
 import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 
@@ -46,6 +46,11 @@ export const instead = (part: PartView): MessageKey | null => (isMade(part) || p
 /** The files in `part` that their license does not let the user pass on (F-709). */
 export function keptFiles(core: CoreState, part: string): ReferenceFile[] {
   return core.imports.files.filter((file) => !file.may_share && file.parts.includes(part));
+}
+
+/** The imported models of `part` that are in use, one feature each. */
+export function importsOf(core: CoreState, part: string): FeatureView[] {
+  return core.parts.find(({ id }) => id === part)?.features.filter(({ kind, suppressed }) => kind === 'import' && !suppressed) ?? [];
 }
 
 /** The name a file came with, for the hash the features know it by. */

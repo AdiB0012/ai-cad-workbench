@@ -4,6 +4,7 @@
 import { madeBy } from '../fits';
 import type { KeptComponents } from './mock-components';
 import { importBoxes } from './mock-imports';
+import { overBox } from './mock-over';
 import { brokenInput, outlineOf, resolve } from './mock-model';
 import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
 
@@ -184,6 +185,11 @@ export function partMeshes(
       const bodies = [...componentBoxes(part, kept, origin, parameters), ...importBoxes(part, oneTo, origin, parameters)].map(({ id, low, high, faces }) =>
         meshOf(id, low, high, faces, true),
       );
+      const laid = overBox(part, origin, parameters);
+      if (laid) {
+        boxes.set(part.id, { feature: laid.id, min: laid.low, max: laid.high, holes: new Map(), bought: [] });
+        bodies.unshift(meshOf('main', laid.low, laid.high, boxFaceNames(laid.id), false));
+      }
       return { part: part.id, state: 'ready', bodies, error: null };
     }
     const { size: [w, h], centre: [cx, cy] } = outline;

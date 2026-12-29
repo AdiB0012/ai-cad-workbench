@@ -432,6 +432,12 @@ class Import:
         corners = np.concatenate([meshed.corners(i) for i in faces])
         return moved(corners, self.move)
 
+    def whole(self) -> Floats:
+        """All its triangles where it stands: an STL file's own, and those
+        that a STEP file is drawn with."""
+        mesh = self.loaded.mesh()
+        return moved(mesh.positions[mesh.triangles], self.move)
+
     def edges(self, one: str, other: str) -> list[TopoDS_Edge]:
         """The lines between two faces of an STL file, each as the straight
         line, the circle or the row of lines its points lie on."""

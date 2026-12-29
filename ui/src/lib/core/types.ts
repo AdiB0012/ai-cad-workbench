@@ -3664,6 +3664,9 @@ export type Why =
   | { kind: 'not_a_choice'; choices: string[] }
   | { kind: 'bad_arguments'; function: string }
   | { kind: 'plate_full' | 'plate_locked'; plate: number }
+  | { kind: 'nothing_there'; along: string; at: string; detail: string }
+  | { kind: 'no_underside'; along: string; at: string; level: string }
+  | { kind: 'too_tight'; along: string; at: string; wall: string; detail: string }
   | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'fits_no_plate' | 'not_a_profile' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */

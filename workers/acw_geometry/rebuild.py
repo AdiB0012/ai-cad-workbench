@@ -107,7 +107,7 @@ from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.flat import plane_of
-from acw_geometry.freeform import area_of, volume_of, with_spline_sides
+from acw_geometry.freeform import area_of, intricate, rough_volume_of, volume_of, with_spline_sides
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.imported import ORIGINS, UP, Import, Stands, Unreadable
 from acw_geometry.kept import KEPT, keys
@@ -602,7 +602,7 @@ def _check(shape: TopoDS_Shape, feature: str) -> None:
     if not subshapes(shape, TopAbs_SOLID):
         raise RebuildError("KERNEL_FAILED", feature, "the result has no solid left")
     # The kernel can call a flat solid valid.
-    if _volume(shape) <= MIN_VOLUME_MM3:
+    if rough_volume_of(shape) is None and _volume(shape) <= MIN_VOLUME_MM3:
         raise RebuildError("KERNEL_FAILED", feature, "the result has no volume")
 
 
@@ -1333,6 +1333,16 @@ def _laid_shell(shape: TopoDS_Shape, opened: Sequence[TopoDS_Face], wall: float,
     return _Shell(made.solid, offsets, _Rims(made.rims))
 
 
+def _unchanged(before: TopoDS_Shape, after: TopoDS_Shape, outward: bool) -> bool:
+    """Whether a shell left the body as it was, or gave an inward one more
+    material than it had."""
+    was, now = rough_volume_of(before), rough_volume_of(after)
+    if was is not None and now is not None and now < 0.9 * was:
+        return False
+    was, now = _volume(before), _volume(after)
+    return math.isclose(now, was, rel_tol=1e-9) or (not outward and now > was)
+
+
 def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: bool,
               fid: str) -> _Shell:
     """The body hollowed in the first way that gives the wall asked for.
@@ -1345,11 +1355,15 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
     The rounding would show on the outside of a part, so only an inward shell
     takes it, and on spline faces, where it is the faster and the surer of the
     two, before the other. Whatever a way gives, its wall is measured.
+
+    On a side through many sections, as a body laid over an imported model has,
+    the kernel may not end within minutes. So there it is asked only for a body
+    that does not run from one flat end to another, which has no other way
+    (ACW-240).
     """
     shape = body.shape
     lid = ShapeSet(opened)
     kept = [face for face in faces_of(shape) if lid.find(face) is None]
-    before = _volume(shape)
 
     def kernel(join: GeomAbs_JoinType) -> Callable[[], _Shell]:
         return lambda: _kernel_shell(shape, opened, thickness if outward else -thickness, join)
@@ -1363,13 +1377,17 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
     curved = free_form(shape)
     if curved:
         ways = [*ways[1:], ways[0]]
+    slow, tube = curved and intricate(shape), True
     # Why the wall this worker lays does not fit, and what is wrong otherwise.
     tight, wrong = None, None
     for way in ways:
+        if slow and tube and way is not laid:
+            break
         try:
             made = way()
             _check(made.shape, fid)
         except NoTube:
+            tube = False
             continue
         except NoWall as err:
             if way is laid:
@@ -1381,10 +1399,8 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
         # with no error: no face offset and the same volume. An inward shell
         # must remove material.
         present = FaceIndex(made.shape)
-        after = _volume(made.shape)
         if not bound(unique(g for face in kept for g in made.offsets(face)), present) \
-                or math.isclose(after, before, rel_tol=1e-9) \
-                or (not outward and after > before):
+                or _unchanged(shape, made.shape, outward):
             continue
         rims = bound(unique(r for face in opened for r in made.history.modified(face)), present)
         fault = wall_fault(shape, kept, made.shape, rims, thickness, outward)

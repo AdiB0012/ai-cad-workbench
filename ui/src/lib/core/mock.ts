@@ -127,6 +127,7 @@ import { MockVersions, NO_VARIANTS, type MockVariants } from './mock-versions';
 import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
+import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
 import { MockComponentFiles, type MockFiles, type MockReading } from './mock-component-files';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
@@ -437,6 +438,7 @@ const EDITS = [
   'set_layout_rule',
   'create_part',
   'add_ready_part',
+  'add_body_over',
   'set_name',
   'set_project_plan',
   'set_decisions',
@@ -649,6 +651,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return createPart(args, model);
     case 'add_ready_part':
       return addReadyPart(args, model, context);
+    case 'add_body_over':
+      return addBodyOver(args, model);
     case 'set_name':
       return setName(args, model);
     case 'set_project_plan':
@@ -872,9 +876,27 @@ function addReadyPart(args: Record<string, unknown>, model: Model, context: Edit
   return { model: now, result: all };
 }
 
-/** `why` as the core refuses an answer of a ready-made part's form. */
-function readyRefusal(tool: string, { field, message, why }: ReadyRefusal): Proposed {
-  const refused = refusal(tool, 'INVALID_INPUT', message, { field });
+/** `add_body_over`: its sections, the loft through them and the shell, in one step (F-704). */
+function addBodyOver(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'add_body_over';
+  const [id, intent] = [String(args.id), String(args.intent)];
+  const part = model.parts.find((p) => p.id === args.part);
+  if (!part) return refusal(tool, 'INVALID_INPUT', `there is no part "${String(args.part)}"`, { field: 'part' });
+  const brought = model.brought ?? NOTHING_BROUGHT;
+  const made = mockOver(args, part, brought.one_to, model.parameters);
+  if ('message' in made) return readyRefusal(tool, made, { part: part.id, feature: id });
+  const taken = made.features.find((one) => part.features.some((f) => f.id === one.id));
+  if (taken) return refusal(tool, 'INVALID_INPUT', `${part.id} has a feature ${taken.id} already`, { part: part.id, feature: id, field: 'id' });
+  const added = made.features.map((one) => feature(one.id, one.kind, one.inputs, intent, 'user'));
+  const sketches = made.features.flatMap((one) => (one.kind === 'sketch' ? [one.id] : []));
+  const over = [...(brought.over ?? []), { part: part.id, sketches, file: made.file }];
+  const done = withFeatures(tool, part, [...part.features, ...added], { ...model, brought: { ...brought, over } });
+  return done.model ? { ...done, result: { ...done.result, measure: { ...done.result.measure, ...made.measure } } } : done;
+}
+
+/** `why` as the core refuses an answer of a ready-made part's form, or a number of a body over a model. */
+function readyRefusal(tool: string, { field, message, why }: ReadyRefusal | OverRefusal, where: { part?: string; feature?: string } = {}): Proposed {
+  const refused = refusal(tool, 'INVALID_INPUT', message, { ...where, field });
   return { ...refused, result: { ...refused.result, error: { ...refused.result.error!, ...(why && { why }) } } };
 }
 

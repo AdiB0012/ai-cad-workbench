@@ -180,6 +180,12 @@ fn pinned(state: &ProjectState, values: &Evaluation, part: &str, graph: &PartGra
             Feature::Import(f) if state.reference(&f.file).is_some() => {
                 pinned.files.insert(f.file.clone());
             }
+            Feature::Sketch(Sketch {
+                drawn_over: Some(file),
+                ..
+            }) if state.reference(file).is_some() => {
+                pinned.files.insert(file.clone());
+            }
             _ => {}
         }
     }
@@ -2015,6 +2021,21 @@ impl<'g> Resolver<'g> {
         let id = f.id.as_str();
         if !f.constraints.is_empty() {
             return Err(self.error(id, "constraints", "sketch constraints come with F-108 (R2)"));
+        }
+        if let Some(file) = &f.drawn_over {
+            // Nothing here quotes a name the rules do not allow (NF-12).
+            if Format::of(file).is_none_or(Format::is_image) {
+                let why = "a file is named by its SHA-256 and step or stl";
+                return Err(self.slip(id, "drawn_over", why));
+            }
+            if !self.pinned.files.contains(file) {
+                return Err(self.error(
+                    id,
+                    "drawn_over",
+                    "references.lock does not list the file it was drawn over, so its license is \
+                     not known; bring the file in again",
+                ));
+            }
         }
         let body = f.body.as_deref().unwrap_or(MAIN_BODY);
         let on = match &f.on {
