@@ -1,0 +1,62 @@
+# A wheel that stands free and runs into a post at lock (F-113). The inner face
+# of the wheel is 14 mm outside the king pin, and the post's outer front corner
+# 26 mm before the pin and 4 mm outside it. Steered to the right by an angle s,
+# the face reaches the corner where 26 sin s + 4 cos s = 14, at s = 23.4
+# degrees. To the left it never does. At 30 degrees the face needs the corner
+# 2.3 mm inside the pin to have 3 mm of air, so the post goes in by 7 mm.
+id = "wheel-hits-the-post"
+group = "assembly"
+title = "How far the wheel steers before it hits something, then room for it"
+covers = ["F-113", "F-111", "F-112"]
+setup = "wheel-beside-a-post"
+
+[[round]]
+say = "Can I steer the front wheel all the way to both sides, or does it run into something before that? If it does, tell me into what and after how many degrees. Only tell me, and leave everything as it is."
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "answer"
+  about = ["post"]
+  says = [
+    "hit", "touch", "run into", "runs into", "running into", "collide", "collision", "bump", "contact", "meet", "strike", "in the way", "blocked by", "stopped by",
+    "stops", "against", "reaches the post", "until the post", "cuts into", "goes into", "interfere", "clash", "overlap",
+  ]
+  affirms = true
+
+  [[round.check]]
+  kind = "answer"
+  about = ["post", "wheel", "steer", "touch", "contact", "hit", "degree", "lock", "right", "side"]
+  says = ["23"]
+  affirms = true
+
+[[round]]
+say = "Then move the post in, towards the middle of the car, which is at Y = 0. Take whole millimetres, and only as many as it needs, so that the wheel goes past it with at least 3 mm of air the whole way to both sides. Everything else stays as it is, the 30 degrees to each side too."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 4
+
+  [[round.check]]
+  kind = "placed"
+  mm = [8, 8, 50]
+  middles_mm = [[22, 33, 31]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [60, 20, 60]
+  middles_mm = [[0, 64, 40]]
+
+  [[round.check]]
+  kind = "moves"
+  mm = [20, 16, 40]
+  way = "turns"
+  axis = "Z"
+  through_mm = [0, 40, 40]
+  range = [-30, 30]
+  with_mm = [[60, 20, 60]]
+
+  [[round.check]]
+  kind = "moves_freely"
+  min_mm = 3

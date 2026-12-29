@@ -306,6 +306,10 @@
       }
       case 'can_be_assembled':
         return a.part ? t('plan.canBeAssembledOf', { part }) : t('plan.canBeAssembled');
+      case 'moves_freely': {
+        const free = a.part ? t('plan.movesFreelyOf', { part }) : t('plan.movesFreely');
+        return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
+      }
     }
   }
 
@@ -375,7 +379,7 @@
   /** And its own check of whether a key and a straight way still reach everything. */
   const order = $derived(checks.find((c) => c.id === 'assembly.order'));
   /** F-112: a check of the assembly that holds still says which parts it left out. */
-  const ofAssembly = ({ kind }: PlanAssertion) => kind === 'no_collisions' || kind === 'can_be_assembled';
+  const ofAssembly = ({ kind }: PlanAssertion) => kind === 'no_collisions' || kind === 'can_be_assembled' || kind === 'moves_freely';
 
   function mountedName(id: string): string {
     const [part = '', feature] = id.slice(COMPONENT.length).split('.');

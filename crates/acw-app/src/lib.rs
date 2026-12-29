@@ -40,6 +40,7 @@ pub mod memory;
 pub mod mesh;
 pub mod models;
 pub mod navigation;
+pub mod on_the_way;
 pub mod optimize;
 pub mod orientation;
 pub mod outside;

@@ -1,5 +1,5 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`apart`, `export`, `export_plate`, `export_sizes`, `read_import`,
+`apart`, `motion`, `export`, `export_plate`, `export_sizes`, `read_import`,
 `measure_component`, `read_datasheet`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
@@ -316,20 +316,43 @@ def ways_apart(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to `apart`: what stands in the way when the assembly is taken
     apart, for each pair of parts the call asks about (F-112), or the error
     that stopped it."""
+    def load() -> Any:
+        from acw_geometry import apart  # noqa: PLC0415 - after the kernel
+
+        return apart.request, apart.apart
+
+    return _of_parts(id_, params, kernel, load)
+
+
+def on_the_way(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `motion`: where pairs of parts first run into each other
+    while a joint moves, and how near they come (F-113), or the error that
+    stopped it."""
+    def load() -> Any:
+        from acw_geometry import motion  # noqa: PLC0415 - after the kernel
+
+        return motion.request, motion.motion
+
+    return _of_parts(id_, params, kernel, load)
+
+
+def _of_parts(id_: Any, params: Any, kernel: Kernel, load: Callable[[], Any]) -> dict[str, Any]:
+    """The reply with what a module that `load` brings says of several parts.
+    It brings two functions: why a request is none, and the answer."""
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
         # The worker's own failure, not the parts': the next run tries again.
         data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
-    from acw_geometry.apart import apart, request  # noqa: PLC0415 - after the kernel
     from acw_geometry.query import QueryError  # noqa: PLC0415 - after the kernel
 
+    request, found = load()
     refused = request(params)
     if refused:
         return error(id_, INVALID_PARAMS, refused)
     try:
-        return {"jsonrpc": "2.0", "id": id_, "result": apart(params)}
+        return {"jsonrpc": "2.0", "id": id_, "result": found(params)}
     except QueryError as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except MemoryError:
@@ -533,6 +556,7 @@ def answer(id_: Any, method: str, params: Any, kernel: Kernel) -> dict[str, Any]
         "check": printability,
         "collide": collisions,
         "apart": ways_apart,
+        "motion": on_the_way,
         "export": export,
         "export_plate": export_plate,
         "export_sizes": sizes,

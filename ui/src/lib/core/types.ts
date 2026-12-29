@@ -782,6 +782,8 @@ export interface Slices {
   collisions: CollisionsView;
   /** Whether the placed parts can be put together, and in which order (F-112, F-708). */
   assembly_order: AssemblyOrderView;
+  /** What the parts run into while the joints move (F-113). */
+  on_the_way: OnTheWayView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
   plates: OnPlate[];
   /** Several parts on one plate: the project's build plates, and what is to be laid out on them (F-511). */
@@ -2221,6 +2223,36 @@ export interface CollisionsView {
   waiting_parts: string[];
 }
 
+/**
+ * What two placed parts do while a joint goes through its range, or two joints
+ * together (F-113): they run into each other, first at `at_mm`, or come this
+ * near and no nearer. Every point is in the project's space, with the joints
+ * moved as `asked`, the one that goes through its range last at the end.
+ */
+export type OnTheWay = { a: CollisionSide; b: CollisionSide; asked: Asked[] } & (
+  | { kind: 'hit'; at_mm: Vec3 }
+  | { kind: 'close'; gap_mm: number; from_mm: Vec3; to_mm: Vec3 }
+);
+
+/** How the parts go past each other, as far as it was looked at (F-113). */
+export interface OnTheWayView {
+  /** `nothing`: no joint moves a part. */
+  state: 'nothing' | 'checking' | 'checked';
+  clearance_mm: number | null;
+  /** Where parts run into each other, the soonest first, then where they come nearer than the clearance. */
+  findings: OnTheWay[];
+  /** The smallest gap of all that a joint brings nearer to each other and that does not collide, when it is a small one. */
+  nearest: OnTheWay | null;
+  not_compared: { places: string[]; message: string }[];
+  /** How many joints and lifted parts were moved. */
+  moving_count: number;
+  /** How many ways of two parts there are, and how many of them wait. */
+  pair_count: number;
+  waiting_count: number;
+  /** The placed parts that wait for their rebuild. */
+  waiting_parts: string[];
+}
+
 /** Something that cannot be put in where it stands, and what is in its way (F-112). Every point is in the project's space. */
 export interface Unreachable {
   /** `screw`: no key reaches it. `insert`: no soldering iron does. `bought` and `part`: no straight way in. */
@@ -3277,7 +3309,7 @@ export type PlanTried = { collisions: Collision[]; no_room: NoRoom[] } & Pick<Co
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
   id: string;
-  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'position' | 'checks_pass' | 'fits_target' | 'no_collisions' | 'can_be_assembled';
+  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'position' | 'checks_pass' | 'fits_target' | 'no_collisions' | 'can_be_assembled' | 'moves_freely';
   part?: string;
   /** size: of the part's box. position: of the project. */
   axis?: 'X' | 'Y' | 'Z';

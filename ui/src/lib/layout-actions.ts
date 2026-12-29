@@ -7,6 +7,7 @@ import { layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { partName, placeName } from './names.svelte';
+import { wayShown } from './on-the-way';
 import type { LayoutForm, View } from './view.svelte';
 import { piecesOf, standsOf } from './viewport/stands';
 
@@ -78,7 +79,11 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     title: () => 'moving.backTitle',
     enabled: () => view.moved.length > 0,
     why: () => 'moving.backWhy',
-    run: () => (view.moved = []),
+    run: () => {
+      // What two parts do on the way shows only with the joints there.
+      if (wayShown(core, view)) view.clash = null;
+      view.moved = [];
+    },
   });
   actions.register({
     id: 'layout.interference',
@@ -105,7 +110,10 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     title: () => 'clash.doneTitle',
     // The button that shows a collision ends it too, and the palette has that one.
     palette: false,
-    run: () => (view.clash = null),
+    run: () => {
+      if (wayShown(core, view)) view.moved = [];
+      view.clash = null;
+    },
   });
   actions.register({
     id: 'layout.explode',

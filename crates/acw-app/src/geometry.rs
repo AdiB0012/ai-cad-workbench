@@ -526,6 +526,10 @@ pub const COLLIDE: &str = "collide";
 /// taken apart (F-112).
 pub const APART: &str = "apart";
 
+/// The worker's method that says what placed parts meet while a joint moves
+/// (F-113).
+pub const MOTION: &str = "motion";
+
 /// How often a call is tried when the worker dies or runs out of time.
 #[derive(Clone, Copy)]
 enum Tries {
@@ -586,12 +590,15 @@ impl Aside for CheckWorker {
             Method::Query => QUERY,
             Method::Collide => COLLIDE,
             Method::Apart => APART,
+            Method::Motion => MOTION,
             Method::Export => EXPORT,
             Method::ExportPlate => EXPORT_PLATE,
         };
         let call = match question.method() {
             Method::Collide => with_meshes(question.call(), self.meshes.as_deref()),
-            Method::Check | Method::Query | Method::Apart => question.call().clone(),
+            Method::Check | Method::Query | Method::Apart | Method::Motion => {
+                question.call().clone()
+            }
             Method::Export | Method::ExportPlate => match self.export_call(question) {
                 Ok(call) => call,
                 Err(err) => return Some(Err(err)),
@@ -817,6 +824,12 @@ impl Geometry for WorkerGeometry {
     /// for a query.
     fn apart(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.call_method(APART, request.clone(), Tries::TwoWithin(CHECKS_LIMIT))
+            .map_err(|err| tool_error(&err))
+    }
+
+    /// As [`Geometry::apart`].
+    fn motion(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.call_method(MOTION, request.clone(), Tries::TwoWithin(CHECKS_LIMIT))
             .map_err(|err| tool_error(&err))
     }
 

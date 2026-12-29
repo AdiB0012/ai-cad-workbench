@@ -189,7 +189,8 @@ fn usual(
         AssertionKind::ChecksPass
         | AssertionKind::FitsTarget
         | AssertionKind::NoCollisions
-        | AssertionKind::CanBeAssembled => Value::Null,
+        | AssertionKind::CanBeAssembled
+        | AssertionKind::MovesFreely => Value::Null,
     };
     let mut usual = match usual {
         Value::Object(fields) => fields,

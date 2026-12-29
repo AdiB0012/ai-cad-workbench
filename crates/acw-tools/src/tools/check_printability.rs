@@ -35,7 +35,7 @@ pub struct CheckPrintabilityInput {
     /// Default: as laid down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
-    /// Also list the fixes that work (F-505).
+    /// Also the fixes that work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixes: bool,
 }
