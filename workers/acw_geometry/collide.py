@@ -196,6 +196,8 @@ class Item:
     pieces: list[TopoDS_Shape] = field(default_factory=list)
     # A screw or another standard part, which a zone does not mind.
     fastener: bool = False
+    # Its triangles, once `motion` has made them.
+    skin: Any = None
 
     @property
     def bought(self) -> bool:

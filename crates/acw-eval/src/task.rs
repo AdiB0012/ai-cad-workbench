@@ -529,6 +529,14 @@ pub enum Check {
     /// straight way in (F-112). A part without a place fails it, and so does
     /// what could not be looked at.
     Assembled {},
+    /// No two placed parts run into each other while a joint goes through its
+    /// range, or two joints together, and none comes nearer than `min_mm` on
+    /// the way (F-113). A project whose joints move nothing fails it, and so
+    /// does a part that could not be looked at.
+    MovesFreely {
+        #[serde(default)]
+        min_mm: f64,
+    },
     /// At least `count` holes of the first part, one after the other where
     /// its places put them, each run along the same line as a hole of the
     /// second part, so a screw or an axle goes through both (F-111). Each
@@ -820,6 +828,7 @@ impl Check {
             Self::Moves { .. } => "moves",
             Self::Clear { .. } => "clear",
             Self::Assembled {} => "assembled",
+            Self::MovesFreely { .. } => "moves_freely",
             Self::InLine { .. } => "in_line",
             Self::Together { .. } => "together",
             Self::Held { .. } => "held",

@@ -71,6 +71,7 @@ mod collisions;
 mod loops;
 mod measuring;
 mod orientation;
+mod passing;
 mod places;
 mod plates;
 mod slicing;
@@ -85,6 +86,7 @@ pub(crate) use checks::rules;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use loops::{links, poses};
 pub use orientation::PartOrientations;
+pub use passing::{OnTheWay, OnTheWays, Passes};
 pub use places::{Jointed, Placed};
 pub use plates::{Blocked, Footprint, PieceNow, PlateNow, PlateToSlice};
 pub(crate) use plates::{lying, too_tall};
@@ -258,6 +260,16 @@ pub trait Geometry {
         ))
     }
 
+    /// The worker's `motion`: where the pairs of parts in `request` run into
+    /// each other while a joint moves, and how near they come (F-113). A
+    /// geometry that cannot look refuses.
+    fn motion(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nobody can say where the parts go",
+        ))
+    }
+
     /// Who answers the questions the caller asks while it lets go of the
     /// model, such as the print checks after a commit ([`Aside`]). A
     /// geometry with one worker has nobody for them: they are asked with
@@ -340,6 +352,9 @@ pub struct Gate {
     apart: apart::Dismantling,
     /// How far parts that lean reach where they stand (F-411).
     boxes: vehicle::Boxes,
+    /// Where the parts go when the joints move, and what they meet there
+    /// (F-113).
+    passing: passing::Passing,
     /// The files the worker wrote for a slicer to work the print time out
     /// from, by name in the project's cache (F-510).
     files: acw_checks::Kept<checks::Failed, String>,
@@ -429,6 +444,7 @@ impl Gate {
             solids: BTreeMap::new(),
             apart: apart::Dismantling::default(),
             boxes: vehicle::Boxes::default(),
+            passing: passing::Passing::default(),
         }
     }
 

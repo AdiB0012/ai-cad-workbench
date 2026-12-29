@@ -5,6 +5,7 @@ import type { Piece } from './calibration';
 import type { Asked, CheckName, EditResult, PanelId, PieceId, TreeSection } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
+import { Player } from './play.svelte';
 
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
 export type PanelState = 'open' | 'minimized' | 'hidden';
@@ -196,8 +197,9 @@ export class View {
    */
   problem = $state(false);
   /**
-   * The collision the viewport shows (F-112), by `clashKey`, or what cannot
-   * be put in, by `orderKey`, or `null`: the
+   * The collision the viewport shows (F-112), by `clashKey`, what cannot be
+   * put in, by `orderKey`, what two parts do while the joints move, by
+   * `wayKey` (F-113), or `null`: the
    * two things see-through, what they share marked, and the rest faint. It
    * ends as the exploded view does: with its button, with another mode, and
    * when a change waits.
@@ -218,6 +220,8 @@ export class View {
    * undo step.
    */
   moved = $state.raw<Asked[]>([]);
+  /** What goes back and forth by itself (F-113). */
+  readonly player = new Player(this);
   /** The place of the body clicked last in the view, as a part may stand at several (F-111). */
   pickedPlace = $state<string | null>(null);
   /** Whether the user turned to a form of Assemble mode after the last selection: the inspector shows what came last. */

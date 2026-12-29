@@ -19,7 +19,7 @@ pub enum Detail {
     Outline,
     /// Feature trees and parameters.
     Features,
-    /// Also what each feature was made with, as set_feature takes it.
+    /// Also the inputs of each feature, as set_feature takes them.
     Inputs,
     /// Also every face name.
     Names,
@@ -34,7 +34,7 @@ pub struct GetModelSummaryInput {
     // Each of its values says what it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Detail>,
-    /// Only the inputs of this feature of `part`.
+    /// Only the inputs of this feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
 }

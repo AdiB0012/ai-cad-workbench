@@ -2,16 +2,21 @@
   // What a loop of joints adds to the Joints section (F-111): one part of it,
   // such as a wheel, is lifted or let down by a slider, and every other part
   // of the loop goes where its joints put it. The core says how far that goes
-  // and which joint ends it. A loop whose parts do not meet is named here,
+  // and which joint ends it. The button beside the slider moves it up and down
+  // by itself (F-113). A loop whose parts do not meet is named here,
   // with what is missing.
   import { getContext, untrack } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { Asked, LiftTravel } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { Coalescer } from '../lib/edit/coalesce';
   import { t } from '../lib/i18n/index.svelte';
   import { calledAt, firstLifted, openWords, positionText, stopAt, stopsOf, travelWords, type Knob } from '../lib/moving';
   import type { View } from '../lib/view.svelte';
+  import ActionButton from './ActionButton.svelte';
+  import Icon from './Icon.svelte';
 
+  const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
 
@@ -48,6 +53,36 @@
     const to = untrack(() => knob?.stops[stop]);
     if (place !== null && to !== undefined) view.lift(place, to);
   }
+
+  const PLAY = 'layout.playLift';
+  const plays = $derived(view.player.what === PLAY);
+  $effect.pre(() => {
+    const lifted = place;
+    if (lifted === null) return;
+    const remove = actions.register({
+      id: PLAY,
+      label: () => (view.player.what === PLAY ? 'moving.pause' : 'moving.play'),
+      params: () => ({ joint: calledAt(lifted, core.places) }),
+      enabled: () => !held && knob !== null,
+      why: () => (held ? 'moving.playHeld' : 'moving.playStuck'),
+      pressed: () => view.player.what === PLAY,
+      run: () => {
+        if (!knob) return;
+        // What ends the travel is known, so the core never falls short.
+        const track = { lowest: knob.stops[0]!, highest: knob.stops.at(-1)!, free: false, at: up, reached: () => null };
+        if (view.player.what === PLAY) view.player.stop();
+        else view.player.play(PLAY, { ...track, go: (to) => view.lift(lifted, to) });
+      },
+    });
+    return () => {
+      remove();
+      if (untrack(() => view.player.what) === PLAY) view.player.stop();
+    };
+  });
+  // A change that waits shows the parts where they stand.
+  $effect(() => {
+    if (held && plays) view.player.stop();
+  });
 </script>
 
 {#each open as one (one.joint)}<p class="open" role="status">{openWords(one, core.places)}</p>{/each}
@@ -73,6 +108,7 @@
         oninput={(event) => move(Number(event.currentTarget.value))}
       />
       <span class="at num">{text}</span>
+      <ActionButton id={PLAY}><Icon name={plays ? 'stop' : 'play'} size={12} /></ActionButton>
     </div>
     {#if far}
       {#each travelWords(far, core) as words (words)}<p>{words}</p>{/each}
@@ -109,6 +145,10 @@
     flex: 0 0 62px;
     text-align: right;
     white-space: nowrap;
+  }
+  .line :global(.ib) {
+    width: 24px;
+    height: 24px;
   }
   p {
     margin: 2px 0 0;

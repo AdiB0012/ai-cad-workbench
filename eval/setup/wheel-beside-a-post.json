@@ -1,0 +1,182 @@
+[
+  {
+    "tool": "set_skeleton",
+    "input": {"name": "ground", "plane": {"plane": "XY"}, "intent": "The underside of the floor plate"}
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "king_pin",
+      "axis": {"axis": "Z", "through_mm": [0, 40, 0]},
+      "intent": "The upright steers about it"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "front_axle",
+      "axis": {"axis": "Y", "through_mm": [0, 0, 40]},
+      "intent": "The front wheel rolls about it"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "floor_plate"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "floor_plate",
+      "id": "outline",
+      "intent": "The outline of the plate",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 120, "width_mm": 90}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "floor_plate",
+      "id": "plate",
+      "intent": "Carries the front of the car",
+      "profile": "outline",
+      "distance_mm": 6,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "floor_plate",
+      "on": {"skeleton": "ground"},
+      "offset_mm": [0, 15, 0],
+      "intent": "Under the left front wheel"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "post"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "post",
+      "id": "outline",
+      "intent": "The outline of the post",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "square", "rect": {"centre_mm": [0, 0], "length_mm": 8, "width_mm": 8}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "post",
+      "id": "column",
+      "intent": "Holds up the front of the body",
+      "profile": "outline",
+      "distance_mm": 50,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "post",
+      "on": {"skeleton": "ground"},
+      "offset_mm": [22, 40, 6],
+      "intent": "In front of the king pin, on the floor plate"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "upright"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "upright",
+      "id": "outline",
+      "intent": "The outline of the upright",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "block", "rect": {"centre_mm": [0, 0], "length_mm": 20, "width_mm": 16}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "upright",
+      "id": "base",
+      "intent": "Carries the wheel",
+      "profile": "outline",
+      "distance_mm": 40,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "upright",
+      "on": {"skeleton": "king_pin"},
+      "offset_mm": [0, 0, 20],
+      "intent": "Its middle is at the height of the axle"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "wheel"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "wheel",
+      "id": "outline",
+      "intent": "The outline of the wheel",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "rim", "circle": {"centre_mm": [0, 0], "d_mm": 60}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "wheel",
+      "id": "disc",
+      "intent": "Rolls on the ground",
+      "profile": "outline",
+      "distance_mm": 20,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "wheel",
+      "id": "bore",
+      "intent": "The axle goes through",
+      "on": {"face": "disc.end"},
+      "kind": "plain",
+      "at": [{"id": "axle", "at_mm": [0, 0]}],
+      "diameter_mm": 5,
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "on": {"skeleton": "front_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, 54, 0],
+      "intent": "Beside the upright, on the left"
+    }
+  },
+  {
+    "tool": "set_moving_joint",
+    "input": {
+      "name": "steer",
+      "kind": "revolute",
+      "moves": "upright",
+      "at": {"skeleton": "king_pin"},
+      "range_deg": [-30, 30],
+      "intent": "The front wheels steer"
+    }
+  },
+  {
+    "tool": "set_moving_joint",
+    "input": {
+      "name": "roll",
+      "kind": "revolute",
+      "moves": "wheel",
+      "on": "upright",
+      "at": {"face": "bore[axle].wall"},
+      "intent": "The wheel rolls on the upright"
+    }
+  }
+]

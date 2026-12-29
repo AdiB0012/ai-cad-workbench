@@ -238,6 +238,10 @@ impl Geometry for Timed {
         self.geometry.apart(request)
     }
 
+    fn motion(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.geometry.motion(request)
+    }
+
     fn aside(&self) -> Option<Arc<dyn Aside>> {
         self.geometry.aside()
     }

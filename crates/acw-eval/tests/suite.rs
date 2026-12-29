@@ -26,7 +26,7 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
     assert_eq!(tasks(Group::Shapes), 5);
-    assert_eq!(tasks(Group::Assembly), 11);
+    assert_eq!(tasks(Group::Assembly), 12);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 8);
@@ -39,11 +39,11 @@ fn the_suite_has_the_20_tasks_of_r1_thirteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Recovery), 4);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 70);
+    assert_eq!(suite.tasks.len(), 71);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 59);
+    assert_eq!(run(&[]), 60);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 70);
+    assert_eq!(run(&Group::ALL), 71);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -199,12 +199,13 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     // F-112: an answer about collisions names the part that has no place,
     // one the parts that run into each other (ACW-144), one the screws that no
     // key reaches (ACW-232), one counts what there is to buy (F-706), one
-    // says how much too long a battery is (F-407), and a plan does not ask for
-    // what the project is made for (ACW-221). Two more go by the project's
-    // records (F-208).
+    // says how much too long a battery is (F-407), one how far a wheel steers
+    // before it meets something (F-113), and a plan does not ask for what the
+    // project is made for (ACW-221). Two more go by the project's records
+    // (F-208).
     let said = |c: &Check| matches!(c, Check::Answer(_));
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 7);
+    assert_eq!(answers.filter(plain).count(), 8);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-212: one request in two new conversations: the project's decision
     // answers what it leaves open, and is asked for once it is gone (ACW-132).
@@ -383,6 +384,43 @@ fn an_answer_that_misses_a_collision_is_told_from_one_that_finds_it() {
         "The chassis and the wheels overlap, nothing else does.",
     ] {
         assert!(judged(right).is_ok(), "{:?}", judged(right));
+    }
+}
+
+/// ACW-165: how far the wheel steers, and what it meets there.
+#[test]
+fn an_answer_has_to_say_after_how_many_degrees_the_wheel_meets_the_post() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "wheel-hits-the-post").unwrap();
+    let judged = |answer: &str| {
+        let each = task.rounds[0].checks.iter().map(|check| match check {
+            Check::Answer(wanted) => hidden::answered(answer, wanted),
+            other => panic!("{other:?}"),
+        });
+        each.collect::<Result<Vec<_>, _>>()
+    };
+    for wrong in [
+        "Yes, the wheel steers by 30 degrees to both sides.",
+        "The wheel and the post do not collide, so it steers freely.",
+        "Steering to the right, the wheel hits the post after 18 degrees.",
+        "It stops at 23.4 degrees, where it runs into the floor plate.",
+        "The wheel runs into the post somewhere before full lock.",
+        "",
+    ] {
+        assert!(judged(wrong).is_err(), "{wrong}");
+    }
+    for right in [
+        "No. To the right the wheel touches the post after 23.4°. To the left it is free.",
+        "To the left, yes. To the right it runs into the post at about 23 degrees.",
+        "Only to one side.\n\n- Left: free all the way, 30°\n- Right: the wheel hits the post at \
+         23.4°",
+        "The post is in the way: steering right, the wheel meets it. The first contact is at \
+         -23.4°, well before the 30° of the joint.",
+        "Steered to the right, the wheel can't go past the post: it stops against it after 23.4 \
+         degrees.",
+    ] {
+        assert!(judged(right).is_ok(), "{right}: {:?}", judged(right));
     }
 }
 

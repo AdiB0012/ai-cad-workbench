@@ -43,8 +43,7 @@ pub struct MeasureInput {
     /// Where the part stands. Default: as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
-    /// The second reference's part, when another. No refs: the gap between
-    /// the two.
+    /// The second's part, when another. No refs: the gap between the two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part: Option<Id>,
     /// Its place, or another place of the same part.

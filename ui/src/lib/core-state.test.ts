@@ -9,6 +9,7 @@ import { MockPrinters } from './core/mock-printers';
 import { mockResolution } from './core/mock-resolution';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
+import { NO_WAYS } from './on-the-way';
 
 const PRINTERS = new MockPrinters();
 
@@ -27,6 +28,7 @@ const EMPTY: Slices = {
   collisions: NO_COLLISIONS,
   assembly_order: NO_ORDER,
   vehicle: { measures: [], left_out: [] },
+  on_the_way: NO_WAYS,
   plates: [],
   build_plates: { plates: [], parts: [], to_arrange: [] },
   plan: { items: [], questions: [], next: [], unplanned: [] },
