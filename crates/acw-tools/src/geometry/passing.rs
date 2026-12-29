@@ -343,6 +343,11 @@ impl Gate {
         left_out: &BTreeSet<String>,
         run: bool,
     ) -> Result<Arc<Stage>, Box<OnTheWays>> {
+        // The window asks after every part that is rebuilt, and a car of 150
+        // parts takes a while to go through.
+        if state.joints().next().is_none() {
+            return Err(Box::default());
+        }
         let run = if run { Run::All } else { Run::Kept };
         let wanted = self.wanted_pairs(state, clearance_mm, None, run);
         let placed = self.places(state);
@@ -353,9 +358,6 @@ impl Gate {
             ..OnTheWays::default()
         };
         waits.waiting_parts.retain(|part| !left_out.contains(part));
-        if joints.is_empty() {
-            return Err(Box::default());
-        }
         for (name, at) in &joints {
             let Some(joint) = state.joint(name) else {
                 continue;
