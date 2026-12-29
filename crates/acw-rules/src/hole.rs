@@ -93,6 +93,39 @@ pub(crate) const SEAT_SOURCES: [&str; 2] = [
     "3D Printing Bearing Housings: How to Design and Fit Bearings in FDM Parts (Sovol)",
 ];
 
+/// How much room a steel pin has in a hole that turns on it, past the hole
+/// shrink at its size, in mm per side. Without any the pin slides in and
+/// binds where the print is a little off.
+///
+/// - QIDI, "How to Fix Loose Pivot Points in 3D Printed Hinge Repairs",
+///   2026-05-08: the clearance of a hinge's pin on the diameter, on a
+///   printer whose holes are right, is 0.10 to 0.15 mm for PLA and 0.15 to
+///   0.20 mm for PETG. 0.15 mm is in both
+///   (<https://qidi3d.com/blogs/print-lab/fix-loose-3d-printed-hinge-pivot-points>,
+///   read 2026-12-29).
+pub const TURNING_ROOM_MM: f64 = 0.075;
+
+/// How a hole holds a steel pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinFit {
+    /// The pin is pressed in and stays, with the press of a bearing in its
+    /// seat ([`SEAT_INTERFERENCE_MM`]).
+    Pressed,
+    /// The part turns on the pin ([`TURNING_ROOM_MM`]).
+    Turning,
+}
+
+/// The diameter a hole for a steel pin `pin_mm` thick is drawn with. A pin is
+/// metal, so it follows the rule of a bearing's seat and of a gear's bore: a
+/// printed hole comes out smaller by the hole shrink, which is added.
+pub fn pin_hole_mm(pin_mm: f64, fit: PinFit, table: &FitTable) -> f64 {
+    let room = match fit {
+        PinFit::Pressed => -SEAT_INTERFERENCE_MM,
+        PinFit::Turning => TURNING_ROOM_MM,
+    };
+    step(pin_mm + 2.0 * (table.hole_shrink_at_mm(pin_mm) + room))
+}
+
 /// How far the two flat sides of a hole's roof lean from the vertical, in
 /// degrees (F-505). A hole that lies on its side closes over with them
 /// instead of its round top, which would hang over. They run on from the

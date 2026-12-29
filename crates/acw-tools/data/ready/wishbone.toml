@@ -1,0 +1,392 @@
+# A wishbone (ACW-243): a flat arm in the shape of an A that swings about a
+# steel pin on the car and holds the upright at its tip.
+#
+# X runs along the car, Y from the hinge out to the wheel and Z up. The hinge
+# is the X axis of the part, so a place on the hinge's axis of the skeleton
+# needs nothing else. It prints as it lies, so that the pull of the wheel runs
+# along the layers.
+#
+# At the tip sits a ball joint, or two ears hold a pin along the car: with one
+# pin in place of a ball the wheel cannot steer, as at the rear.
+
+schema_version = 1
+id = "wishbone"
+about = "A suspension arm that swings about a steel pin. Its tip holds the upright by a bought ball joint, or by a pin where the wheel does not steer. A lug can take a push rod. For the upper and lower arm."
+design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
+
+[[fields]]
+id = "joint"
+ask.component = { of = ["ball_joint"], sizes = { longest = [8.0, 30.0], width = [5.0, 16.0], eye = [2.0, 10.0] }, default = "bambu-lab-m3-rod-end" }
+why = { en = "The ball joint at the tip, and at the end of the push rod", de = "Das Kugelgelenk an der Spitze und am Ende der Schubstange" }
+
+[[fields]]
+id = "tip"
+ask.choice = { any = ["ball", "pin"], default = "ball" }
+why = { en = "What holds the upright: a ball joint, or a pin along the car", de = "Was den Radträger hält: ein Kugelgelenk oder ein Stift längs zum Auto" }
+
+[[fields]]
+id = "stud"
+when = "{tip} = ball"
+given = "{joint.shank_thread}"
+ask.choice = { any = ["M2.5", "M3", "M4"], default = "M3" }
+why = { en = "The thread in the shank of the ball joint", de = "Das Gewinde im Schaft des Kugelgelenks" }
+
+[[fields]]
+id = "pin"
+ask.choice = { any = ["2.5", "3", "4"], default = "3" }
+why = { en = "The diameter of the steel pin it swings on, in mm", de = "Der Durchmesser des Stahlstifts, um den er schwingt, in mm" }
+
+[[fields]]
+id = "thick"
+ask.length = { min = "max({joint.thread_insert} + 3.4 mm, {pin.turning} + 4 mm)", max = 14.0, default = 8.0, step = 0.5 }
+why = { en = "How thick the arm is", de = "Wie dick der Lenker ist" }
+
+[[fields]]
+id = "length"
+ask.length = { min = "{joint.longest} + {thick} / 2 + 32 mm", max = 140.0, default = 75.0, step = 0.5 }
+why = { en = "From the hinge to the middle of the ball or the pin at the tip", de = "Vom Gelenk am Auto bis zur Mitte der Kugel oder des Stifts an der Spitze" }
+
+[[fields]]
+id = "base"
+ask.length = { min = 28.0, max = 90.0, default = 60.0, step = 1.0 }
+why = { en = "How wide the arm is at the car, along the hinge", de = "Wie breit der Lenker am Auto ist, entlang des Gelenks" }
+
+[[fields]]
+id = "hub"
+when = "{tip} = pin"
+ask.length = { min = 12.0, max = "{base} - 14 mm", default = 20.0, step = 0.5 }
+why = { en = "How wide the upright is between the two ears", de = "Wie breit der Radträger zwischen den beiden Ohren ist" }
+
+[[fields]]
+id = "push_rod"
+ask.choice = { any = ["none", "front", "rear"], default = "none" }
+why = { en = "On which side of the arm's middle a push rod runs, if one does", de = "Auf welcher Seite der Mitte des Lenkers eine Schubstange läuft, wenn es eine gibt" }
+
+[[fields]]
+id = "rod_y"
+when = "{push_rod} != none"
+ask.length = { min = "{thick} / 2 + 23 mm", max = "{length} - {joint.longest} - 2.8 mm - {joint.thread_insert} / 2", default = "{length} * 3 / 4", step = 0.1 }
+why = { en = "From the hinge to the ball of the push rod", de = "Vom Gelenk am Auto bis zur Kugel der Schubstange" }
+
+[[fields]]
+id = "rod_x"
+when = "{push_rod} != none"
+ask.length = { min = "{joint.eye} / 2 + 2 mm", max = 16.0, default = 8.5, step = 0.1 }
+why = { en = "How far beside the arm's middle the push rod runs, to clear a drive shaft", de = "Wie weit neben der Mitte des Lenkers die Schubstange läuft, damit sie frei von einer Antriebswelle ist" }
+
+[[sizes]]
+id = "hinge_d"
+value = "{pin.turning}"
+why = { en = "The hole that turns on the pin: 0.15 mm wider than it, and as much more as a print shrinks", de = "Das Loch, das sich auf dem Stift dreht: 0,15 mm weiter als er, und so viel mehr, wie ein Druck schrumpft" }
+
+[[sizes]]
+id = "ears_d"
+when = "{tip} = pin"
+value = "{pin.pressed}"
+why = { en = "The hole that holds the pin: 0.1 mm narrower than it, and as much wider as a print shrinks", de = "Das Loch, das den Stift hält: 0,1 mm enger als er, und so viel weiter, wie ein Druck schrumpft" }
+
+[[sizes]]
+id = "bevel"
+value = "{thick} * 0.3"
+why = { en = "The bevels of the inner edge: they print without support, and the arm swings free of the wall behind it", de = "Die Fasen der inneren Kante: Sie lassen sich ohne Stütze drucken, und der Lenker schwingt frei von der Wand dahinter" }
+
+[[sizes]]
+id = "leg"
+value = "min({thick} * 3 / 4, {base} / 5)"
+why = { en = "How wide the two legs are beside the open middle", de = "Wie breit die beiden Schenkel neben der offenen Mitte sind" }
+
+[[sizes]]
+id = "tip_y"
+when = "{tip} = ball"
+value = "{length} - {joint.longest} - 1 mm"
+why = { en = "Where the arm ends, 1 mm before the shank of the ball joint, so that it can be screwed in a little further", de = "Wo der Lenker endet, 1 mm vor dem Schaft des Kugelgelenks, damit es sich noch etwas weiter hineindrehen lässt" }
+
+[[sizes]]
+id = "tip_y"
+when = "{tip} = pin"
+value = "{length} + {pin} * 0.5 mm + 3 mm"
+why = { en = "Where the ears end, with a wall round the pin", de = "Wo die Ohren enden, mit einer Wand um den Stift" }
+
+[[sizes]]
+id = "tip_w"
+when = "{tip} = ball"
+value = "{stud.insert} + 5.4 mm"
+why = { en = "How wide the tip is, with a wall round the insert", de = "Wie breit die Spitze ist, mit einer Wand um den Gewindeeinsatz" }
+
+[[sizes]]
+id = "gap"
+when = "{tip} = pin"
+value = "{hub} + 2 * {fit.sliding}"
+why = { en = "The gap between the ears: the upright and the sliding fit on both sides", de = "Die Lücke zwischen den Ohren: der Radträger und die Gleitpassung auf beiden Seiten" }
+
+[[sizes]]
+id = "tip_w"
+when = "{tip} = pin"
+value = "{gap} + 12 mm"
+why = { en = "How wide the tip is: the gap and two ears of 6 mm", de = "Wie breit die Spitze ist: die Lücke und zwei Ohren von 6 mm" }
+
+[[sizes]]
+id = "knee"
+when = "{tip} = ball"
+value = "{tip_y} - {stud.insert_depth} - 2 mm"
+why = { en = "Where the two legs have met, behind the insert", de = "Wo die beiden Schenkel zusammengekommen sind, hinter dem Gewindeeinsatz" }
+
+[[sizes]]
+id = "knee"
+when = "{tip} = pin"
+value = "{length} - {pin} * 0.5 mm - 9 mm"
+why = { en = "Where the open middle ends at the latest, before the gap", de = "Wo die offene Mitte spätestens endet, vor der Lücke" }
+
+[[sizes]]
+id = "slope"
+value = "({base} - {tip_w}) / 2 / ({knee} - {thick} / 2) * 1 mm"
+why = { en = "How much narrower each side gets on 1 mm towards the tip", de = "Um wie viel jede Seite auf 1 mm zur Spitze hin schmaler wird" }
+
+[[sizes]]
+id = "leg_x"
+value = "{leg} * sqrt(1 + ({slope} / 1 mm) ^ 2)"
+why = { en = "The width of a leg along the hinge, since the leg leans", de = "Die Breite eines Schenkels entlang des Gelenks, denn er steht schräg" }
+
+[[sizes]]
+id = "open_y"
+when = "{push_rod} = none"
+value = "min({knee}, {thick} / 2 + ({base} / 2 - {leg_x} - 1.5 mm) / ({slope} / 1 mm))"
+why = { en = "Where the open middle ends: before the legs meet", de = "Wo die offene Mitte endet: bevor sich die Schenkel treffen" }
+
+[[sizes]]
+id = "open_y"
+when = "{push_rod} != none"
+value = "min({rod_y} - 13 mm, {knee}, {thick} / 2 + ({base} / 2 - {leg_x} - 1.5 mm) / ({slope} / 1 mm))"
+why = { en = "Where the open middle ends: before the lug of the push rod, and before the legs meet", de = "Wo die offene Mitte endet: vor der Lasche der Schubstange und bevor sich die Schenkel treffen" }
+
+[[sizes]]
+id = "rod_h"
+when = "{push_rod} != none"
+value = "{thick} / 2 + {joint.width} / 2 + 0.5 mm"
+why = { en = "How high the ball of the push rod lies above the hinge: just clear of the arm", de = "Wie hoch die Kugel der Schubstange über dem Gelenk liegt: gerade frei vom Lenker" }
+
+[[sizes]]
+id = "lug_t"
+when = "{push_rod} != none"
+value = "{joint.thread_insert_depth} + 1 mm"
+why = { en = "How thick the lug is: the insert goes in all the way", de = "Wie dick die Lasche ist: Der Gewindeeinsatz geht ganz hinein" }
+
+[[sizes]]
+id = "lug_x"
+when = "{push_rod} = front"
+value = "{rod_x} - {joint.eye} / 2 - {lug_t}"
+why = { en = "Where the lug begins, beside the ball", de = "Wo die Lasche beginnt, neben der Kugel" }
+
+[[sizes]]
+id = "lug_x"
+when = "{push_rod} = rear"
+value = "-{rod_x} + {joint.eye} / 2"
+why = { en = "Where the lug begins, beside the ball", de = "Wo die Lasche beginnt, neben der Kugel" }
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "hinge_outline"
+intent = { en = "The bar round the hinge from the side, with bevels", de = "Der Balken um das Gelenk von der Seite, mit Fasen" }
+on = { plane = "YZ", offset_mm = "=-{base} / 2" }
+entities = [
+  { id = "bottom", line = { from_mm = ["={bevel} - {thick} / 2", "=-{thick} / 2"], to_mm = ["={thick} / 2 + 1.5 mm", "=-{thick} / 2"] } },
+  { id = "front", line = { from_mm = ["={thick} / 2 + 1.5 mm", "=-{thick} / 2"], to_mm = ["={thick} / 2 + 1.5 mm", "={thick} / 2"] } },
+  { id = "top", line = { from_mm = ["={thick} / 2 + 1.5 mm", "={thick} / 2"], to_mm = ["={bevel} - {thick} / 2", "={thick} / 2"] } },
+  { id = "bevel_top", line = { from_mm = ["={bevel} - {thick} / 2", "={thick} / 2"], to_mm = ["=-{thick} / 2", "={thick} / 2 - {bevel}"] } },
+  { id = "back", line = { from_mm = ["=-{thick} / 2", "={thick} / 2 - {bevel}"], to_mm = ["=-{thick} / 2", "={bevel} - {thick} / 2"] } },
+  { id = "bevel_low", line = { from_mm = ["=-{thick} / 2", "={bevel} - {thick} / 2"], to_mm = ["={bevel} - {thick} / 2", "=-{thick} / 2"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "bar"
+intent = { en = "The bar that turns on the hinge pin", de = "Der Balken, der sich auf dem Gelenkstift dreht" }
+profile = "hinge_outline"
+distance_mm = "={base}"
+operation = "new"
+
+[[steps]]
+tool = "add_sketch"
+[steps.input]
+part = "{part}"
+id = "arm_outline"
+intent = { en = "The arm from above, narrower towards the wheel, with an open middle", de = "Der Lenker von oben, zum Rad hin schmaler, mit offener Mitte" }
+on = { plane = "XY", offset_mm = "=-{thick} / 2" }
+entities = [
+  { id = "inner", line = { from_mm = ["=-{base} / 2", "={thick} / 2"], to_mm = ["={base} / 2", "={thick} / 2"] } },
+  { id = "front", line = { from_mm = ["={base} / 2", "={thick} / 2"], to_mm = ["={tip_w} / 2", "={knee}"] } },
+  { id = "tip_front", line = { from_mm = ["={tip_w} / 2", "={knee}"], to_mm = ["={tip_w} / 2", "={tip_y}"] } },
+  { id = "tip", line = { from_mm = ["={tip_w} / 2", "={tip_y}"], to_mm = ["=-{tip_w} / 2", "={tip_y}"] } },
+  { id = "tip_rear", line = { from_mm = ["=-{tip_w} / 2", "={tip_y}"], to_mm = ["=-{tip_w} / 2", "={knee}"] } },
+  { id = "rear", line = { from_mm = ["=-{tip_w} / 2", "={knee}"], to_mm = ["=-{base} / 2", "={thick} / 2"] } },
+  { id = "open_in", line = { from_mm = ["={base} / 2 - {leg_x} - 1.5 * {slope}", "={thick} / 2 + 1.5 mm"], to_mm = ["=1.5 * {slope} + {leg_x} - {base} / 2", "={thick} / 2 + 1.5 mm"] } },
+  { id = "open_rear", line = { from_mm = ["=1.5 * {slope} + {leg_x} - {base} / 2", "={thick} / 2 + 1.5 mm"], to_mm = ["={leg_x} - {base} / 2 + ({open_y} - {thick} / 2) * ({slope} / 1 mm)", "={open_y}"] } },
+  { id = "open_out", line = { from_mm = ["={leg_x} - {base} / 2 + ({open_y} - {thick} / 2) * ({slope} / 1 mm)", "={open_y}"], to_mm = ["={base} / 2 - {leg_x} - ({open_y} - {thick} / 2) * ({slope} / 1 mm)", "={open_y}"] } },
+  { id = "open_front", line = { from_mm = ["={base} / 2 - {leg_x} - ({open_y} - {thick} / 2) * ({slope} / 1 mm)", "={open_y}"], to_mm = ["={base} / 2 - {leg_x} - 1.5 * {slope}", "={thick} / 2 + 1.5 mm"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+[steps.input]
+part = "{part}"
+id = "arm"
+intent = { en = "Two legs carry the tip, and a push rod can go through between them", de = "Zwei Schenkel tragen die Spitze, und eine Schubstange kann zwischen ihnen hindurch" }
+profile = "arm_outline"
+distance_mm = "={thick}"
+operation = "add"
+
+[[steps]]
+tool = "add_sketch"
+when = "{tip} = pin"
+[steps.input]
+part = "{part}"
+id = "gap_outline"
+intent = { en = "The gap for the upright from above", de = "Die Lücke für den Radträger von oben" }
+on = { plane = "XY", offset_mm = "=-{thick} / 2" }
+entities = [
+  { id = "outline", rect = { centre_mm = [0, "={length}"], length_mm = "={gap}", width_mm = "={pin} * 1 mm + 8 mm" } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{tip} = pin"
+[steps.input]
+part = "{part}"
+id = "gap"
+intent = { en = "The upright turns between the two ears", de = "Der Radträger dreht sich zwischen den beiden Ohren" }
+profile = "gap_outline"
+distance_mm = "={thick}"
+operation = "cut"
+
+[[steps]]
+tool = "add_sketch"
+when = "{push_rod} != none"
+[steps.input]
+part = "{part}"
+id = "lug_outline"
+intent = { en = "The lug for the push rod from the side, with a slope towards the car", de = "Die Lasche für die Schubstange von der Seite, mit einer Schräge zum Auto hin" }
+on = { plane = "YZ", offset_mm = "={lug_x}" }
+entities = [
+  { id = "bottom", line = { from_mm = ["={rod_y} - 12 mm", "=-{thick} / 2"], to_mm = ["={rod_y} + {joint.thread_insert} / 2 + 1.6 mm", "=-{thick} / 2"] } },
+  { id = "out", line = { from_mm = ["={rod_y} + {joint.thread_insert} / 2 + 1.6 mm", "=-{thick} / 2"], to_mm = ["={rod_y} + {joint.thread_insert} / 2 + 1.6 mm", "={rod_h} + {joint.thread_insert} / 2 + 1.6 mm"] } },
+  { id = "top", line = { from_mm = ["={rod_y} + {joint.thread_insert} / 2 + 1.6 mm", "={rod_h} + {joint.thread_insert} / 2 + 1.6 mm"], to_mm = ["={rod_y} - {joint.thread_insert} / 2 - 1.6 mm", "={rod_h} + {joint.thread_insert} / 2 + 1.6 mm"] } },
+  { id = "slope", line = { from_mm = ["={rod_y} - {joint.thread_insert} / 2 - 1.6 mm", "={rod_h} + {joint.thread_insert} / 2 + 1.6 mm"], to_mm = ["={rod_y} - 12 mm", "={thick} / 2"] } },
+  { id = "in", line = { from_mm = ["={rod_y} - 12 mm", "={thick} / 2"], to_mm = ["={rod_y} - 12 mm", "=-{thick} / 2"] } },
+]
+
+[[steps]]
+tool = "add_extrude"
+when = "{push_rod} != none"
+[steps.input]
+part = "{part}"
+id = "lug"
+intent = { en = "The push rod is screwed to its side", de = "Die Schubstange wird an ihre Seite geschraubt" }
+profile = "lug_outline"
+distance_mm = "={lug_t}"
+operation = "add"
+
+[[steps]]
+tool = "add_hole"
+[steps.input]
+part = "{part}"
+id = "hinge"
+intent = { en = "The arm swings freely on its steel pin", de = "Der Lenker schwingt frei auf seinem Stahlstift" }
+on = { face = "bar.start" }
+at = [{ id = "pin", at_mm = [0, 0] }]
+kind = "plain"
+diameter_mm = "={hinge_d}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_standard_part"
+[steps.input]
+part = "{part}"
+id = "hinge_pin"
+intent = { en = "The pin stands out 6 mm on both sides, where the car holds it", de = "Der Stift steht auf beiden Seiten 6 mm vor, wo ihn das Auto hält" }
+kind = "shaft"
+size = "{pin}"
+on = { plane = "YZ", offset_mm = "={base} / 2 + 6 mm" }
+at = [{ id = "pin", at_mm = [0, 0] }]
+length_mm = "={base} + 12 mm"
+
+[[steps]]
+tool = "add_hole"
+when = "{tip} = ball"
+[steps.input]
+part = "{part}"
+id = "insert"
+intent = { en = "A headless screw joins this insert and the shank of the ball joint. Turning the joint sets the length", de = "Ein Gewindestift verbindet diesen Einsatz mit dem Schaft des Kugelgelenks. Dreht man das Gelenk, stellt man die Länge ein" }
+on = { face = "arm.side[tip]" }
+at = [{ id = "tip", at_mm = [0, 0] }]
+kind = "heat_insert"
+size = "{stud}"
+
+[[steps]]
+tool = "add_component"
+when = "{tip} = ball"
+[steps.input]
+part = "{part}"
+id = "joint"
+intent = { en = "The ball joint that holds the upright", de = "Das Kugelgelenk, das den Radträger hält" }
+component = "{joint}"
+on = { plane = "XY", offset_mm = "=-{joint.eye} / 2" }
+at_mm = [0, "={length}"]
+turn_deg = -90
+
+[[steps]]
+tool = "add_hole"
+when = "{tip} = pin"
+[steps.input]
+part = "{part}"
+id = "ears"
+intent = { en = "The two ears hold the pin the upright turns on", de = "Die beiden Ohren halten den Stift, auf dem sich der Radträger dreht" }
+on = { face = "arm.side[tip_rear]" }
+at = [{ id = "pin", at_mm = ["={length}", 0] }]
+kind = "plain"
+diameter_mm = "={ears_d}"
+depth_mm = "through"
+
+[[steps]]
+tool = "add_standard_part"
+when = "{tip} = pin"
+[steps.input]
+part = "{part}"
+id = "tip_pin"
+intent = { en = "The pin the upright turns on", de = "Der Stift, auf dem sich der Radträger dreht" }
+kind = "shaft"
+size = "{pin}"
+on = { plane = "YZ", offset_mm = "={tip_w} / 2" }
+at = [{ id = "pin", at_mm = ["={length}", 0] }]
+length_mm = "={tip_w}"
+
+[[steps]]
+tool = "add_hole"
+when = "{push_rod} = front"
+[steps.input]
+part = "{part}"
+id = "rod_insert"
+intent = { en = "The screw through the ball of the push rod goes in here", de = "Hier hinein geht die Schraube durch die Kugel der Schubstange" }
+on = { face = "lug.end" }
+at = [{ id = "rod", at_mm = ["={rod_y}", "={rod_h}"] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "add_hole"
+when = "{push_rod} = rear"
+[steps.input]
+part = "{part}"
+id = "rod_insert"
+intent = { en = "The screw through the ball of the push rod goes in here", de = "Hier hinein geht die Schraube durch die Kugel der Schubstange" }
+on = { face = "lug.start" }
+at = [{ id = "rod", at_mm = ["={rod_y}", "=-{rod_h}"] }]
+kind = "heat_insert"
+size = "{joint.thread}"
+
+[[steps]]
+tool = "set_orientation"
+input = { part = "{part}", face = "bar.side[bottom]" }

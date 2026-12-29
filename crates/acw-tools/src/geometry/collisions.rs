@@ -25,9 +25,9 @@ use std::sync::Arc;
 
 use acw_checks::collisions::{self, Compared, Counts, How, Met};
 use acw_checks::spaces::{Free, Of, Remedy, remedy};
+use acw_core::ProjectState;
 use acw_core::assembly::Pose;
 use acw_core::rebuild::as_modeled;
-use acw_core::{ProjectState, carried};
 use acw_rules::component::{Category, Component, ZoneKind};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -206,8 +206,8 @@ pub(super) struct Standing {
     boxes: Vec<([f64; 3], [f64; 3])>,
     /// The same with the room its components keep free.
     reaches: Vec<([f64; 3], [f64; 3])>,
-    /// The component it is, when it is one that turns a wheel.
-    turns: Option<Component>,
+    /// The differentials and drive shafts in it, by the feature of each.
+    turns: BTreeMap<String, Turning>,
 }
 
 /// The pairs to compare in one state of the model.
@@ -400,7 +400,7 @@ impl Gate {
                         solid: digest.clone(),
                         boxes,
                         reaches,
-                        turns: turning(state, &placement.part),
+                        turns: turning(state, &placement.part, &solid.rebuilt),
                     });
                     continue;
                 }
@@ -710,12 +710,10 @@ fn room_of(met: &Met, one: &Standing, other: &Standing) -> Option<(String, Optio
     Some((at.place.clone(), item.clone(), free))
 }
 
-/// The zones that the components of `part` keep free, by the feature that
-/// holds each. One that cannot be read has none: the rebuild says so.
-fn kept_free(
-    state: &ProjectState,
-    part: &str,
-) -> BTreeMap<String, Vec<acw_rules::component::room::Free>> {
+/// The components that `part` holds, by the feature that holds each: also the
+/// one it is, when it stands in the project by itself. One that cannot be read
+/// is left out: the rebuild says so.
+fn components_in(state: &ProjectState, part: &str) -> Vec<(String, Component)> {
     let features = state.part(part).and_then(|graph| graph.get("features"));
     let placed = features.and_then(Value::as_array).into_iter().flatten();
     let values = state.params().evaluate();
@@ -726,29 +724,90 @@ fn kept_free(
             let spec = acw_core::component::pinned(id, state.component(id)?).ok()?;
             let length = feature["length"].as_str();
             let spec = acw_core::component::at_length(spec, length, &values).ok()?;
-            let zones = spec.keeps_free();
-            (!zones.is_empty()).then(|| Some((feature["id"].as_str()?.to_string(), zones)))?
+            Some((feature["id"].as_str()?.to_string(), spec))
         })
         .collect()
 }
 
-/// The component that `part` is, when it is a differential or a drive shaft.
-fn turning(state: &ProjectState, part: &str) -> Option<Component> {
-    let id = carried::carried(state, part)?.component;
-    let spec = acw_core::component::pinned(id, state.component(id)?).ok()?;
-    let turns = matches!(spec.category, Category::Differential | Category::DriveShaft);
-    turns.then_some(spec)
+/// The zones that the components of `part` keep free, by the feature that
+/// holds each.
+fn kept_free(
+    state: &ProjectState,
+    part: &str,
+) -> BTreeMap<String, Vec<acw_rules::component::room::Free>> {
+    components_in(state, part)
+        .into_iter()
+        .map(|(feature, spec)| (feature, spec.keeps_free()))
+        .filter(|(_, zones)| !zones.is_empty())
+        .collect()
 }
 
-/// Whether two parts share no more than the end of a drive shaft in an output
+/// A differential or a drive shaft, and how it lies in the part that holds it.
+struct Turning {
+    spec: Component,
+    /// The middle of the face it is mounted by.
+    foot: [f64; 3],
+    /// Along its axis, from there into it.
+    way: [f64; 3],
+}
+
+impl Turning {
+    /// A point of the part in the component's own space, but for how far
+    /// round its axis it lies.
+    fn seen(&self, at_mm: [f64; 3]) -> [f64; 3] {
+        let from: [f64; 3] = std::array::from_fn(|i| at_mm[i] - self.foot[i]);
+        let z = dot(from, self.way);
+        let aside: [f64; 3] = std::array::from_fn(|i| from[i] - z * self.way[i]);
+        [dot(aside, aside).sqrt(), 0.0, z]
+    }
+}
+
+/// The differentials and drive shafts in `part`, by the feature that holds
+/// each, where its rebuild `rebuilt` has them.
+fn turning(state: &ProjectState, part: &str, rebuilt: &Value) -> BTreeMap<String, Turning> {
+    let kinds = [Category::Differential, Category::DriveShaft];
+    components_in(state, part)
+        .into_iter()
+        .filter(|(_, spec)| kinds.contains(&spec.category))
+        .filter_map(|(feature, spec)| {
+            let frames = rebuilt
+                .get("standard_parts")?
+                .get(&feature)?
+                .get("frames")?;
+            let frame = |face: &str| {
+                let frame = frames.get(format!("{feature}.{face}"))?;
+                Some((point(frame.get("point")?)?, point(frame.get("direction")?)?))
+            };
+            // The seat looks out of the component, and its axis goes through
+            // the wall anywhere along it.
+            let (seat, out) = frame("seat")?;
+            let (axis, _) = frame("outer")?;
+            let way = out.map(|c| -c);
+            let up = dot(std::array::from_fn(|i| seat[i] - axis[i]), way);
+            let foot = std::array::from_fn(|i| axis[i] + up * way[i]);
+            Some((feature, Turning { spec, foot, way }))
+        })
+        .collect()
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// Whether two items share no more than the end of a drive shaft in an output
 /// of a differential, which is what the output is for.
 fn in_its_cup(met: &Met, one: &Standing, other: &Standing) -> bool {
-    let (How::Overlap { at_mm, .. }, Some(a), Some(b)) = (&met.how, &one.turns, &other.turns)
-    else {
+    let How::Overlap { at_mm, .. } = &met.how else {
         return false;
     };
-    let beside = one.pose.seen_from(&other.pose).apply(*at_mm);
-    a.takes_end_of(b, *at_mm, beside) || b.takes_end_of(a, beside, *at_mm)
+    let a = met.a.as_ref().and_then(|item| one.turns.get(item));
+    let b = met.b.as_ref().and_then(|item| other.turns.get(item));
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    let in_a = a.seen(*at_mm);
+    let in_b = b.seen(one.pose.seen_from(&other.pose).apply(*at_mm));
+    a.spec.takes_end_of(&b.spec, in_a, in_b) || b.spec.takes_end_of(&a.spec, in_b, in_a)
 }
 
 /// Lists what two items come to, in the project's space.
