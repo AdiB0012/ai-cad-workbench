@@ -391,11 +391,12 @@ const WRITTEN: [&str; 16] = [
 /// file of theirs is called (F-709). In every other tool it is an id,
 /// which stays. One word in small letters could be either, so the tool
 /// decides. A test goes through every tool for it.
-const CALLED: [&str; 8] = [
+const CALLED: [&str; 9] = [
     "add_ready_part",
     "change_variant",
     "create_part",
     "keep_reference",
+    "mirror_part",
     "propose_project_plan",
     "set_name",
     "set_project_plan",

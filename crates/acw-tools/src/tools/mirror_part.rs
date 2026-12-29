@@ -64,7 +64,7 @@ pub struct OtherText {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MirrorPartInput {
-    /// The new part, or one that follows `of` already, to change it.
+    /// The new part, or one that follows `of` already.
     pub part: Id,
     /// The part it mirrors and follows. Left out: `part` goes its own way,
     /// with the features it has.
@@ -76,7 +76,7 @@ pub struct MirrorPartInput {
     pub across: Option<PlaneName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<DisplayName>,
-    /// What texts of `of` say here instead, such as R for L.
+    /// What texts of `of` say here, such as R for L.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texts: Option<List<OtherText, 1, ANY>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,7 +158,7 @@ impl Tool for MirrorPart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Make the mirror image of a whole part, such as the right side pod of the left one. It follows every change of the other and stands mirrored.",
+        summary: "Make a whole part the mirror image of another, such as the right side pod of the left one, and stand it mirrored. It follows every change of the other.",
         requirements: &["F-101", "F-105", "F-111"],
         errors: &[
             ErrorCode::InvalidInput,
