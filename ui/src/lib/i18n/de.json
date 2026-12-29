@@ -1983,7 +1983,7 @@
   "moving.angleHint.caster": "Wie weit sich die Lenkachse von der Seite gesehen oben nach hinten neigt.",
   "moving.angleHint.kingpin": "Wie weit sich die Lenkachse von vorn gesehen oben nach innen neigt.",
   "steering.add": "Lenkung berechnen…",
-  "steering.addTitle": "Hebel, Stangen und Servoweg daraus berechnen, wie weit die Vorderräder einschlagen sollen",
+  "steering.addTitle": "Lenkung berechnen: Hebel und Stangen, nach dem Einschlag der Vorderräder",
   "steering.new": "Neue Lenkung",
   "steering.row": "Lenkung {name} ändern",
   "steering.lockIs": "lenkt {lock}",

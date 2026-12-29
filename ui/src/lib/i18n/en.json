@@ -1983,7 +1983,7 @@
   "moving.angleHint.caster": "How far the steering axis leans back at its top, seen from the side.",
   "moving.angleHint.kingpin": "How far the steering axis leans in at its top, seen from the front.",
   "steering.add": "Work out a steering…",
-  "steering.addTitle": "Work out the arms, the rods and the turn of the servo from how far the front wheels should turn",
+  "steering.addTitle": "Work out a steering: its arms and rods, from how far the front wheels should turn",
   "steering.new": "New steering",
   "steering.row": "Change the steering {name}",
   "steering.lockIs": "turns {lock}",

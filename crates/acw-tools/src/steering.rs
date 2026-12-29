@@ -368,12 +368,19 @@ fn asked(name: &str, model: &ProjectState, values: &Evaluation) -> Option<Map<St
         return None;
     };
     let wheelbase = source("wheelbase").unwrap_or(wheelbase);
-    let (rear, _, _) = others.iter().find(|(_, at, _)| {
+    let behind = others.iter().filter(|(_, at, _)| {
         (0..2).any(|i| {
             let pin = &left.1[i];
             [difference(pin, &at[i]), difference(&at[i], pin)].contains(&wheelbase.to_string())
         })
-    })?;
+    });
+    // The shaft that drives the axle may meet it there, and runs along the car.
+    let across = if left.1[0] == right.1[0] {
+        BaseAxis::Y
+    } else {
+        BaseAxis::X
+    };
+    let (rear, _, _) = behind.min_by_key(|(_, _, axis)| *axis != Some(across))?;
     let mut input = Map::new();
     let mut put = |field: &str, value: Value| input.insert(field.into(), value);
     put("name", json!(name));

@@ -893,4 +893,8 @@ fn the_suspension_car_gets_its_steering() {
     assert!(made.measure["off_deg"].as_f64().unwrap() < 1.0);
     // The rods are as long as the wishbones, and near level with them.
     near(bench.value("steering_rod"), bench.value("arm_l"), 1e-9);
+    // The axis of the motor's shaft meets the rear axle, and is not named for it.
+    let values = bench.state().params().evaluate();
+    let shown = steerings(bench.state(), &values);
+    assert_eq!(shown[0].input.as_ref().unwrap()["rear"], "rear_axle");
 }
