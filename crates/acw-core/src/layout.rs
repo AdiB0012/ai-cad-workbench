@@ -161,6 +161,10 @@ pub enum Check {
         /// as it likes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slide: Option<Quantity>,
+        /// How much further its two ends have to go apart and together from
+        /// there, for one that moves as a shock does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        travel: Option<Quantity>,
     },
 }
 
@@ -410,7 +414,11 @@ impl Layout {
                     gear::reach(&one, &other).map_err(|err| unreadable(err.to_string()))?;
                 bounded(apart, Some(least), Some(most))
             }
-            Check::Stands { slot: id, slide } => {
+            Check::Stands {
+                slot: id,
+                slide,
+                travel,
+            } => {
                 let Some(slot) = self.slot(id) else {
                     return Err(unreadable(format!("the layout has no slot {id:?}")));
                 };
@@ -440,8 +448,17 @@ impl Layout {
                 let set = carried::set_at(state, values, id).map_err(unreadable)?;
                 let asked = Some(length(asked)?);
                 // One whose ends nobody has measured is as long as it is.
-                set.span
-                    .map_or(Ok(()), |span| bounded(span.longest_mm, asked, asked))
+                let Some([_, is_mm]) = set.lengths_mm() else {
+                    return Ok(());
+                };
+                bounded(is_mm, asked, asked)?;
+                let Some(travel) = travel else {
+                    return Ok(());
+                };
+                let whole = carried::spec_at(state, id).map_err(unreadable)?;
+                let [shortest, longest] = whole.lengths_mm().unwrap_or([is_mm; 2]);
+                let left = (is_mm - shortest).min(longest - is_mm);
+                bounded(left, Some(length(travel)?), None)
             }
         }
     }
@@ -501,7 +518,7 @@ impl Check {
                 gear_teeth,
                 ..
             } => vec![module, pinion_teeth, gear_teeth],
-            Self::Stands { slide, .. } => slide.iter().collect(),
+            Self::Stands { slide, travel, .. } => slide.iter().chain(travel).collect(),
         }
     }
 
@@ -517,7 +534,7 @@ impl Check {
                 gear_teeth,
                 ..
             } => vec![module, pinion_teeth, gear_teeth],
-            Self::Stands { slide, .. } => slide.iter_mut().collect(),
+            Self::Stands { slide, travel, .. } => slide.iter_mut().chain(travel).collect(),
         }
     }
 
@@ -824,6 +841,7 @@ mod tests {
     #[test]
     fn a_shock_stands_in_its_slot_at_its_length() {
         const SHOCK: &str = "rc4wd-king-dual-spring-110";
+        const SHORTER: &str = "rc4wd-bilstein-sz-100";
         const BAR: &str = "rc4me-dogbone-8x150";
         let mut layout = layout();
         let place = json!({ "part": "shock", "on": { "skeleton": "bay" } });
@@ -835,9 +853,11 @@ mod tests {
         );
         layout.rules.push(
             serde_json::from_value(json!({ "id": "shock", "text": "The shock is half pushed.",
-                "checks": [{ "kind": "stands", "slot": "shock" }] }))
+                "checks": [{ "kind": "stands", "slot": "shock", "travel": "3 * gap" }] }))
             .unwrap(),
         );
+        assert!(layout.quantities().contains(&("shock", &"3 * gap".into())));
+        assert!(layout.quantities_mut().iter().any(|q| *q == "3 * gap"));
         let slot = layout.slot("shock").unwrap();
         let named = slot.quantities();
         assert_eq!(named, [("length".to_string(), "18 * gap")]);
@@ -845,7 +865,7 @@ mod tests {
 
         let mut state = state();
         let mut change = ChangeSet::default().set_layout(layout);
-        for id in [SHOCK, BAR] {
+        for id in [SHOCK, SHORTER, BAR] {
             let spec = acw_rules::component::builtin_component(id).unwrap();
             change = change.set_component(id, serde_json::to_value(spec.unwrap()).unwrap());
         }
@@ -881,6 +901,16 @@ mod tests {
         // Without a length it is pulled out.
         assert_eq!(miss(SHOCK, None), out(110.0));
         assert_eq!(miss(BAR, None), out(150.0));
+        // Another shock is as long there, and comes to its end 10 mm further.
+        let Some(Miss::Out {
+            is_mm,
+            least_mm: Some(least_mm),
+            most_mm: None,
+        }) = miss(SHORTER, Some("90 mm"))
+        else {
+            panic!("it has no room left");
+        };
+        assert_eq!((is_mm, least_mm), (10.0, 15.0));
         // The project's file no longer says what it is.
         assert!(matches!(miss("gone", None), Some(Miss::Unreadable { .. })));
         // A part of the user's own is as long as they drew it.

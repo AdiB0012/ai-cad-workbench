@@ -669,6 +669,12 @@ fn the_assistant_does_not_get_round_a_rule() {
             json!({ "turn_deg": [0, 0, 90] }),
             "shocks",
         ),
+        // As long there, but it comes to its end before the wheel does.
+        (
+            "shock_front_right",
+            json!({ "component": "rc4wd-bilstein-sz-100" }),
+            "shocks",
+        ),
         (
             "drive_shaft_left",
             json!({ "offset_mm": [0, 30, 0] }),

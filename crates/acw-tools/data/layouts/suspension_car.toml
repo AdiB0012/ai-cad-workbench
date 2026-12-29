@@ -812,10 +812,10 @@ checks = [
   { kind = "apart", from = "shock_mount_front_right", to = "rocker_front_right", along = "X", least = "shock_l", most = "shock_l" },
   { kind = "apart", from = "rocker_rear_left", to = "shock_mount_rear_left", along = "X", least = "shock_l", most = "shock_l" },
   { kind = "apart", from = "rocker_rear_right", to = "shock_mount_rear_right", along = "X", least = "shock_l", most = "shock_l" },
-  { kind = "stands", slot = "shock_front_left" },
-  { kind = "stands", slot = "shock_front_right" },
-  { kind = "stands", slot = "shock_rear_left" },
-  { kind = "stands", slot = "shock_rear_right" },
+  { kind = "stands", slot = "shock_front_left", travel = "ride_height" },
+  { kind = "stands", slot = "shock_front_right", travel = "ride_height" },
+  { kind = "stands", slot = "shock_rear_left", travel = "ride_height" },
+  { kind = "stands", slot = "shock_rear_right", travel = "ride_height" },
 ]
 
 [[rules]]

@@ -3316,19 +3316,23 @@
               },
               {
                 "kind": "stands",
-                "slot": "shock_front_left"
+                "slot": "shock_front_left",
+                "travel": "ride_height"
               },
               {
                 "kind": "stands",
-                "slot": "shock_front_right"
+                "slot": "shock_front_right",
+                "travel": "ride_height"
               },
               {
                 "kind": "stands",
-                "slot": "shock_rear_left"
+                "slot": "shock_rear_left",
+                "travel": "ride_height"
               },
               {
                 "kind": "stands",
-                "slot": "shock_rear_right"
+                "slot": "shock_rear_right",
+                "travel": "ride_height"
               }
             ],
             "id": "shocks",
