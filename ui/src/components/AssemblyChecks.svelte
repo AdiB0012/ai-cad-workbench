@@ -1,15 +1,16 @@
 <script lang="ts">
   // The assembly's own rows above the checks of its parts (spec section 7,
   // "Modes"): whether every part stands where the layout puts it, whether the
-  // rules of the layout the project started from hold (F-411, F-413), which
-  // parts run into each other or come nearer than the user wants (F-112),
-  // which components lack the room they need (F-404, F-407), what the parts
-  // run into while the joints move (F-113), what no key, no soldering iron
-  // and no straight way reaches (F-112), and what the app cannot check yet, so
-  // that a green row is never taken for more than it says. Show marks a finding
-  // in the view. A finding holds no part's status: it is about where the parts
-  // stand. In the other modes the rows stand here only while something is in
-  // the way.
+  // rules of the layout the project started from hold (F-411, F-413), whether
+  // the wheels stand as far apart as they should and nothing hangs too low
+  // (F-411), which parts run into each other or come nearer than the user
+  // wants (F-112), which components lack the room they need (F-404, F-407),
+  // what the parts run into while the joints move (F-113), what no key, no
+  // soldering iron and no straight way reaches (F-112), and what the app
+  // cannot check yet, so that a green row is never taken for more than it
+  // says. Show marks a finding in the view. A finding holds no part's status:
+  // it is about where the parts stand. In the other modes the rows stand here
+  // only while something is in the way.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { orderDetail, orderKey, orderLabel, orderSummary, toggleOrder } from '../lib/assembly-order';
@@ -21,6 +22,7 @@
   import { jumpTo } from '../lib/reveal';
   import { rulesCheck } from '../lib/starting-layout';
   import { movedWords, toggleWay, wayDetail, wayKey, wayLabel, wayStatus, waySummary } from '../lib/on-the-way';
+  import { vehicleRows } from '../lib/vehicle';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import ClearanceField from './ClearanceField.svelte';
@@ -36,6 +38,8 @@
   const check = $derived(placesCheck(core));
   /** The rules of the layout the project started from, which hold the wheelbase and the gears too. */
   const rules = $derived(core.layout && rulesCheck(core.layout));
+  const partAt = (place: string) => core.places.find((one) => one.place === place)?.part ?? place;
+  const vehicle = $derived(vehicleRows(core.vehicle, partAt).filter((row) => view.mode === 'assemble' || row.status === 'warn'));
   const summary = $derived(clashSummary(core.collisions));
   const touching = $derived(touchLine(core.collisions));
   let all = $state(false);
@@ -167,6 +171,15 @@
       <span class="status">{t(`checks.status.${rules.status}`)}</span>
     </li>
   {/if}
+  {#each vehicle as row (row.key)}
+    <li data-check={row.key} data-status={row.status}>
+      <span class={['badge', row.status]} aria-hidden="true"></span>
+      <span class="label">{row.label}</span>
+      <span class="detail">{row.detail}</span>
+      {#if row.place}<ActionButton id={`layout.place.${row.place}`} variant="text">{t('assembly.change')}</ActionButton>{/if}
+      <span class="status">{t(row.status === 'none' ? 'checks.status.notChecked' : `checks.status.${row.status}`)}</span>
+    </li>
+  {/each}
   {#if core.collisions.state !== 'nothing'}
     <li data-check="collisions" data-state={core.collisions.state} data-status={summary.status} tabindex="-1" bind:this={summaryRow}>
       <span class={['badge', summary.status]} aria-hidden="true"></span>

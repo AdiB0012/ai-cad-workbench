@@ -1,0 +1,148 @@
+{
+  "replies": [
+    {
+      "text": "The plate, the wheels and the ride height follow the scale already. The wheelbase and the track are plain lengths, so they have to follow it too. The thickness of the plate and the holes do not use it and stay.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The car at 1:8: a wheelbase of 392 mm, a track of 171.5 mm, and the plate and the wheels an eighth smaller than at 1:7",
+            "steps": ["Set the scale to 1:8, and let the wheelbase and the track follow it"],
+            "tools": ["set_scale"],
+            "assertions": [
+              {
+                "id": "plate_x",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": 279.95,
+                "max_mm": 280.05
+              },
+              {
+                "id": "plate_y",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "Y",
+                "min_mm": 97.95,
+                "max_mm": 98.05
+              },
+              {
+                "id": "plate_z",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "wheel_d",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "wheel_w",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 20.95,
+                "max_mm": 21.05
+              },
+              {
+                "id": "wheel_front_left_at_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_left",
+                "axis": "X",
+                "min_mm": 195.95,
+                "max_mm": 196.05
+              },
+              {
+                "id": "wheel_front_left_at_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_left",
+                "axis": "Y",
+                "min_mm": 85.7,
+                "max_mm": 85.8
+              },
+              {
+                "id": "wheel_front_right_at_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_right",
+                "axis": "X",
+                "min_mm": 195.95,
+                "max_mm": 196.05
+              },
+              {
+                "id": "wheel_front_right_at_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_front_right",
+                "axis": "Y",
+                "min_mm": -85.8,
+                "max_mm": -85.7
+              },
+              {
+                "id": "wheel_rear_left_at_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_left",
+                "axis": "X",
+                "min_mm": -196.05,
+                "max_mm": -195.95
+              },
+              {
+                "id": "wheel_rear_left_at_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_left",
+                "axis": "Y",
+                "min_mm": 85.7,
+                "max_mm": 85.8
+              },
+              {
+                "id": "wheel_rear_right_at_x",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_right",
+                "axis": "X",
+                "min_mm": -196.05,
+                "max_mm": -195.95
+              },
+              {
+                "id": "wheel_rear_right_at_y",
+                "kind": "position",
+                "part": "wheel",
+                "place": "wheel_rear_right",
+                "axis": "Y",
+                "min_mm": -85.8,
+                "max_mm": -85.7
+              },
+              {
+                "id": "chassis_at_z",
+                "kind": "position",
+                "part": "chassis",
+                "place": "chassis",
+                "axis": "Z",
+                "min_mm": 8.95,
+                "max_mm": 9.05
+              },
+              {"id": "clear", "kind": "no_collisions"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change moves all of it.",
+      "calls": [{"tool": "set_scale", "input": {"one_to": 8, "follow": ["wheelbase", "track"]}}]
+    },
+    {
+      "text": "The car is 1:8 now: the wheelbase is 392 mm and the track 171.5 mm, and the plate and the wheels shrank with them. The plate is still 4 mm thick, and the holes are as they were."
+    }
+  ]
+}

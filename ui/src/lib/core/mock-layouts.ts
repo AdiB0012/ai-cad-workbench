@@ -34,6 +34,7 @@ interface Recorded {
   started: Record<
     string,
     {
+      one_to: number;
       parameters: { name: string; expression: string; value: string }[];
       skeleton: Record<string, Record<string, InputValue>>;
       interfaces: Record<string, Record<string, InputValue>>;
@@ -93,11 +94,12 @@ export class MockOwnLayouts {
 }
 
 /** What a project that starts from `layout` holds, or `null` when there is no such layout. Its texts are the English ones. */
-export function mockStarted(layout: string): { parameters: Pick<ParameterView, 'name' | 'expression' | 'value'>[]; layout: MockLayout; plan: ProjectPlan; start: MockStart } | null {
+export function mockStarted(layout: string): { one_to: number; parameters: Pick<ParameterView, 'name' | 'expression' | 'value'>[]; layout: MockLayout; plan: ProjectPlan; start: MockStart } | null {
   if (!Object.hasOwn(started, layout)) return null;
-  const { parameters, skeleton, interfaces, plan, layout: start } = structuredClone(started[layout]!);
+  const { one_to, parameters, skeleton, interfaces, plan, layout: start } = structuredClone(started[layout]!);
   const entries = (all: Record<string, Record<string, InputValue>>) => Object.fromEntries(Object.entries(all).map(([name, input]) => [name, { input, intent: null }]));
   return {
+    one_to,
     parameters,
     layout: { skeleton: entries(skeleton), interfaces: entries(interfaces), places: {} },
     plan,

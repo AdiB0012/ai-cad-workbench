@@ -1,10 +1,12 @@
 <script lang="ts">
-  // The window's head (spec section 7): the project and the part in view, the
+  // The window's head (spec section 7): the project with its scale (F-103)
+  // and the part in view, the
   // tabs of the project, Plan and Workspace, the modes of the workspace, the
   // search, the panels' buttons, the component library and the settings.
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, partNames } from '../lib/names.svelte';
+  import { asText, scaleIsShared } from '../lib/menu/imports';
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -49,6 +51,9 @@
     <ProjectMenu />
     {#if core.project && !core.project.saved}
       <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
+    {/if}
+    {#if core.project && (core.imports.one_to !== 1 || scaleIsShared(core.imports, core.parts))}
+      <span class="scale num"><ActionButton id="layout.scale" variant="text">{t('scale.chip', { one_to: asText(core.imports.one_to) })}</ActionButton></span>
     {/if}
     {#if core.versions.variants.length > 0}
       <span class="variant"><ActionButton id="variant.current" variant="text"><Icon name="version" size={12} /><span class="name">{variantName(openVariant(core) ?? { name: null })}</span></ActionButton></span>
@@ -145,6 +150,13 @@
     border-radius: 50%;
     background: var(--warn);
     flex: none;
+  }
+  /* The project's scale, which opens its form (F-103). */
+  .scale :global(.tb) {
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
   }
   /* Which variant is open, as a tag beside the project's name (F-114). */
   .variant {

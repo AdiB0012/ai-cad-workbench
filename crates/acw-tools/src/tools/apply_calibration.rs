@@ -115,7 +115,7 @@ impl Tool for ApplyCalibration {
         risk: Risk::Confirm,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: false,
-        summary: "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+        summary: "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material.",
         requirements: &["F-501", "AD-13"],
         // A part whose numbers change rebuilds, so it can fail as any edit
         // can.

@@ -2174,6 +2174,7 @@
           }
         ]
       },
+      "one_to": 10.0,
       "parameters": [
         {
           "expression": "tyre_d / 2",
@@ -3865,6 +3866,7 @@
           }
         ]
       },
+      "one_to": 8.0,
       "parameters": [
         {
           "expression": "kingpin_y - hinge_y",

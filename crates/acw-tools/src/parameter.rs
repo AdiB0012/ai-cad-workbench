@@ -211,6 +211,14 @@ pub(crate) fn check_new_name(name: &str) -> Result<(), String> {
                 .to_string(),
         );
     }
+    // F-103: every expression knows it already.
+    if name == acw_core::params::SCALE {
+        return Err(
+            "\"scale\" is the project's own scale, 7 at 1:7, which set_scale sets; take another \
+             name"
+                .to_string(),
+        );
+    }
     Ok(())
 }
 

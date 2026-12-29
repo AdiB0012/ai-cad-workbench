@@ -1103,6 +1103,39 @@
       ],
       "type": "object"
     },
+    "ScaledParameter": {
+      "additionalProperties": false,
+      "description": "A parameter that a new scale changes.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "now": {
+          "format": "double",
+          "type": "number"
+        },
+        "unit": {
+          "description": "The unit a parameter resolves to: a length, an angle or a plain number.",
+          "enum": [
+            "mm",
+            "deg",
+            "1"
+          ],
+          "type": "string"
+        },
+        "was": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "was",
+        "now",
+        "unit"
+      ],
+      "type": "object"
+    },
     "SetBy": {
       "additionalProperties": false,
       "description": "Who set a value, and when.",
@@ -2089,7 +2122,7 @@
     },
     "named_edge_ref": {
       "additionalProperties": false,
-      "description": "An edge with an id of its own, so a fillet or chamfer names the faces\nit makes on that edge (Appendix B, 5.1).",
+      "description": "An edge, with an id that names the faces made on it (Appendix B, 5.1).",
       "properties": {
         "edge": {
           "$ref": "#/$defs/edge_pair"
@@ -5214,7 +5247,7 @@
         "F-501"
       ],
       "risk": "safe",
-      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places and sizes the joint, with its clearance. Ask suggest_joints first which kinds fit.",
       "version": 1
     },
     {
@@ -6708,7 +6741,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the barb's square underside stands from the face: the\nlength of arm that bends. The lead runs on past it to the arm's tip."
+            "description": "How far the barb's square underside stands from the face: the\nlength of arm that bends."
           },
           "on": {
             "$ref": "#/$defs/face_ref",
@@ -6846,7 +6879,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the material lets them bend; end catch cuts the pockets, larger by the fit.",
       "version": 1
     },
     {
@@ -7214,7 +7247,7 @@
         "F-401"
       ],
       "risk": "safe",
-      "summary": "Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>.",
+      "summary": "Screws, nuts, heat inserts, ball bearings and shafts at points, a sketch's points or earlier holes (F-401). They are in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>.",
       "version": 1
     },
     {
@@ -7628,7 +7661,7 @@
         "AD-13"
       ],
       "risk": "confirm",
-      "summary": "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+      "summary": "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material.",
       "version": 1
     },
     {
@@ -10548,7 +10581,7 @@
         "F-110"
       ],
       "risk": "safe",
-      "summary": "Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that placed it.",
+      "summary": "Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only by its feature.",
       "version": 1
     },
     {
@@ -10938,7 +10971,7 @@
         "F-102"
       ],
       "risk": "safe",
-      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots.",
       "version": 1
     },
     {
@@ -11111,6 +11144,7 @@
           "places": {
             "chassis": "chassis by floor.start on ground, offset 0 mm, 0 mm, ride_height"
           },
+          "scale": "1:7",
           "selection": [
             "floor.end"
           ],
@@ -11208,6 +11242,10 @@
             "description": "The project plan (F-901): its entries, in their order, and its\nquestions. An entry whose part is not among `parts` does not exist\nyet. `outline` has the entries' ids alone. None while there is no\nplan, and in a summary of one part.",
             "type": "object"
           },
+          "scale": {
+            "description": "The project's scale (F-103), such as `1:7`, where `scale` is 7 in an\nexpression. None for a project as large as the real thing.",
+            "type": "string"
+          },
           "selection": {
             "description": "Names the user has selected (F-110)",
             "items": {
@@ -11238,6 +11276,7 @@
       "name": "get_model_summary",
       "requirements": [
         "F-307",
+        "F-103",
         "F-110",
         "F-117",
         "F-413",
@@ -12801,7 +12840,7 @@
         "F-407"
       ],
       "risk": "safe",
-      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places.",
       "version": 1
     },
     {
@@ -15314,7 +15353,7 @@
         "F-506"
       ],
       "risk": "safe",
-      "summary": "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best.",
+      "summary": "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model. score_orientations says which way is best.",
       "version": 1
     },
     {
@@ -15737,12 +15776,32 @@
       ],
       "example": {
         "input": {
-          "one_to": 7
+          "follow": [
+            "wheelbase"
+          ],
+          "one_to": 8
         },
         "measure": {
           "blueprint_count": 2,
-          "import_count": 0,
-          "one_to": 7.0
+          "elements": [
+            "front_axle",
+            "rear_axle"
+          ],
+          "import_count": 1,
+          "one_to": 8.0,
+          "parameters": [
+            {
+              "name": "wheelbase",
+              "now": 425.25,
+              "unit": "mm",
+              "was": 486.0
+            }
+          ],
+          "stays": [
+            "front_track",
+            "rear_track"
+          ],
+          "was_one_to": 7.0
         }
       },
       "executor": [
@@ -15755,8 +15814,15 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "follow": {
+            "description": "Parameters with a plain length to follow it from now on.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "type": "array"
+          },
           "one_to": {
-            "description": "7 for a project of 1:7, and 1 for one as large as the real thing.",
+            "description": "7 for 1:7.",
             "format": "double",
             "maximum": 1000.0,
             "minimum": 0.01,
@@ -15770,12 +15836,19 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What `set_scale@1` reports: what the scale makes larger or smaller.",
+        "description": "What `set_scale@1` reports: what the scale makes larger or smaller. A list\nwithout anything in it is left out.",
         "properties": {
           "blueprint_count": {
             "format": "uint",
             "minimum": 0,
             "type": "integer"
+          },
+          "elements": {
+            "description": "The elements of the skeleton that change (F-117). The parts they move\nare in the result's `moves`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "import_count": {
             "description": "The files and images that are as large as the real thing.",
@@ -15783,13 +15856,56 @@
             "minimum": 0,
             "type": "integer"
           },
+          "interfaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "joints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "one_to": {
+            "format": "double",
+            "type": "number"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/$defs/ScaledParameter"
+            },
+            "type": "array"
+          },
+          "places": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "stays": {
+            "description": "The vehicle's own measures that stay as they are, since they hold a\nplain length (F-411). `follow` takes them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "used_by": {
+            "description": "The features that change, as `part/feature`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "was_one_to": {
             "format": "double",
             "type": "number"
           }
         },
         "required": [
           "one_to",
+          "was_one_to",
           "import_count",
           "blueprint_count"
         ],
@@ -15797,10 +15913,11 @@
       },
       "name": "set_scale",
       "requirements": [
-        "F-103"
+        "F-103",
+        "F-411"
       ],
-      "risk": "never_ai",
-      "summary": "The user sets the project's scale beside the real thing, such as 1:7. It applies to imports and blueprints at full size, never to parameters, fits or bought components.",
+      "risk": "safe",
+      "summary": "Set the project's scale (F-103). Expressions know it as `scale`: a size of the real thing is `3400 mm / scale`. No wall, hole or bought part uses it.",
       "version": 1
     },
     {
@@ -16094,7 +16211,7 @@
         "additionalProperties": false,
         "properties": {
           "follow_default": {
-            "description": "true: the part drops its own target and follows the project's\ndefault again. Takes a part and nothing else.",
+            "description": "true: the part drops its own target and follows the project's\ndefault again. Takes a part alone.",
             "type": "boolean"
           },
           "material": {
@@ -16121,7 +16238,7 @@
           },
           "part": {
             "$ref": "#/$defs/id",
-            "description": "The part that gets a target of its own. Leave it out to change the\nproject's default, which every part without its own follows."
+            "description": "The part that gets a target of its own. Without it, the project's\ndefault changes."
           },
           "plate": {
             "description": "The id of one of the printer's plates, such as textured_pei.",
@@ -16188,7 +16305,7 @@
         "F-805"
       ],
       "risk": "confirm",
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material.",
       "version": 1
     },
     {
@@ -16725,6 +16842,7 @@
                 "set_name",
                 "set_orientation",
                 "set_parameter",
+                "set_scale",
                 "set_skeleton",
                 "set_target"
               ],

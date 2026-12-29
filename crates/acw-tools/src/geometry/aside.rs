@@ -84,6 +84,8 @@ enum About {
     Collisions(PairsQuestion),
     /// What stands in the way when placed parts are taken apart (F-112).
     Apart(ApartQuestion),
+    /// How far a part that leans reaches, kept under this key (F-411).
+    Leaning(String),
     /// What placed parts meet while a joint moves (F-113).
     Motion(WaysQuestion),
     /// The 3MF a slicer works the part's print time out from, kept under
@@ -156,6 +158,16 @@ impl Question {
         }
     }
 
+    /// What `call` asks about how far `part` reaches as it leans, kept under
+    /// `key`.
+    pub(super) fn leaning(part: &str, key: &str, call: Value) -> Self {
+        Self {
+            part: part.to_string(),
+            about: About::Leaning(key.to_string()),
+            call,
+        }
+    }
+
     /// What `call` asks about how some parts go past each other, of which
     /// `part` is one.
     pub(super) fn ways_past(part: &str, ways: WaysQuestion, call: Value) -> Self {
@@ -222,7 +234,7 @@ impl Question {
     pub fn method(&self) -> Method {
         match self.about {
             About::Checks { .. } => Method::Check,
-            About::Ways { .. } => Method::Query,
+            About::Ways { .. } | About::Leaning(_) => Method::Query,
             About::Collisions(_) => Method::Collide,
             About::Apart(_) => Method::Apart,
             About::Motion(_) => Method::Motion,
@@ -252,6 +264,9 @@ impl Gate {
         }
         if let About::Apart(asks) = &question.about {
             return self.still_asks_apart(asks);
+        }
+        if let About::Leaning(key) = &question.about {
+            return self.still_leans(state, key);
         }
         if let About::Motion(ways) = &question.about {
             return self.still_asks_ways(state, ways);
@@ -304,6 +319,7 @@ impl Gate {
             // Answered above: neither asks for the part's limits.
             About::Collisions(_)
             | About::Apart(_)
+            | About::Leaning(_)
             | About::Motion(_)
             | About::SlicerFile(_)
             | About::PlateFile { .. }
@@ -323,6 +339,9 @@ impl Gate {
         }
         if let About::Apart(asks) = &question.about {
             return self.apart_answered(asks, answer);
+        }
+        if let About::Leaning(key) = &question.about {
+            return self.leaning_answered(key, answer);
         }
         if let About::Motion(ways) = &question.about {
             return self.ways_answered(ways, answer);
@@ -378,6 +397,7 @@ impl Gate {
             About::SlicerFile(key) => self.file_answered(key, answer, |err| err.in_part(part)),
             About::Collisions(_)
             | About::Apart(_)
+            | About::Leaning(_)
             | About::Motion(_)
             | About::PlateFile { .. }
             | About::TestPieceFile { .. } => Ok(()),

@@ -15,7 +15,11 @@
 //!   it was drawn over (Appendix B, 4.3, `drawn_over`), so the warning on an
 //!   export and the entry in `references.lock` stay after the import is
 //!   deleted, whatever is made of the sketches later (F-709).
+//! - **It follows the scale with the model** (F-103). Over a model as large as
+//!   the real thing the sketches hold the sizes of the real thing, each
+//!   divided by `scale`. The wall is a size of its own and stays.
 
+use acw_core::params::SCALE;
 use acw_core::{ChangeSet, Dimension, ProjectState, Why};
 use serde_json::{Map, Value, json};
 
@@ -416,6 +420,7 @@ fn write(
 ) -> Result<Outcome, ToolError> {
     let (part, id) = (input.part.as_str(), input.id.as_str());
     let body = body_for(model, part, id);
+    let sizes = Sizes::of(model, input);
     let mut building = Building {
         input,
         ctx,
@@ -426,7 +431,7 @@ fn write(
     let mut profiles = Vec::new();
     for (n, (at_mm, points)) in found.at_mm.iter().zip(&found.points_mm).enumerate() {
         let sketch = format!("{id}_{}", n + 1);
-        let mut section = section(input, asked.axis, *at_mm, points);
+        let mut section = section(input, asked.axis, *at_mm, points, &sizes);
         section["drawn_over"] = json!(file);
         building.put("sketch", &sketch, section)?;
         profiles.push(sketch);
@@ -500,20 +505,115 @@ fn body_for(model: &ProjectState, part: &str, id: &str) -> String {
     if taken { id } else { MAIN }.to_owned()
 }
 
+/// How the coordinates of a body over a model are written.
+struct Sizes {
+    /// How many times larger the real thing is, for a model that the scale
+    /// makes smaller; none for one that has its size already.
+    one_to: Option<f64>,
+    /// The point of the part the model shrinks toward.
+    around: [f64; 3],
+}
+
+impl Sizes {
+    fn of(model: &ProjectState, input: &AddBodyOverInput) -> Self {
+        // A parameter of the user's own that has the name is another number.
+        let built_in = model.params().source(SCALE).is_none();
+        let around = built_in
+            .then(|| shrinks_toward(model, input.part.as_str(), input.over.as_str()))
+            .flatten();
+        Self {
+            // Without the point, the body could not stay on the model.
+            one_to: around.map(|_| model.one_to()),
+            around: around.unwrap_or_default(),
+        }
+    }
+
+    /// The same for coordinates along the axes turned round.
+    fn against(&self) -> Self {
+        Self {
+            one_to: self.one_to,
+            around: self.around.map(|mm| -mm + 0.0),
+        }
+    }
+
+    /// The coordinate `mm` along the part's axis `axis`: the number itself,
+    /// or what it is on the real thing divided by the project's scale.
+    fn at(&self, axis: usize, mm: f64) -> Value {
+        let Some(one_to) = self.one_to else {
+            return json!(mm);
+        };
+        let around = self.around[axis];
+        let real = ((mm - around) * one_to * 1000.0).round() / 1000.0 + 0.0;
+        match (real == 0.0, around) {
+            (true, _) => json!(around),
+            (false, 0.0) => json!({ "expr": format!("{real} mm / scale") }),
+            (false, _) => {
+                let sign = if around < 0.0 { '-' } else { '+' };
+                json!({ "expr": format!("{real} mm / scale {sign} {} mm", around.abs()) })
+            }
+        }
+    }
+}
+
+/// Where in `part` the import `over` keeps its place as the project's scale
+/// changes its size: the point it is placed at. None for a file that the
+/// scale leaves alone, and for one that stands on a face of the part, whose
+/// place only the kernel knows.
+fn shrinks_toward(model: &ProjectState, part: &str, over: &str) -> Option<[f64; 3]> {
+    let named = |features: &Value| {
+        let features = features.as_array()?;
+        features.iter().find(|f| f["id"] == over).cloned()
+    };
+    if named(&model.part(part)?["features"])?["full_size"] != true {
+        return None;
+    }
+    let values = model.params().evaluate();
+    let build = acw_core::rebuild::part_build(model, part, &values).ok()??;
+    let import = named(&build.request["features"])?;
+    let plane = serde_json::from_value(import["on"]["plane"].clone()).ok()?;
+    let [x, y, out] = acw_core::skeleton::axes(plane);
+    let off = import["on"]["offset_mm"].as_f64()? + import["offset_mm"].as_f64()?;
+    let [u, v] = [0, 1].map(|i| import["at_mm"][i].as_f64().unwrap_or_default());
+    Some(std::array::from_fn(|i| {
+        u * x[i] + v * y[i] + off * out[i] + 0.0
+    }))
+}
+
 /// A section's sketch. The worker gives its points in the frame of the base
 /// plane square to the axis, and Y runs against the normal of its plane.
-fn section(input: &AddBodyOverInput, axis: BaseAxis, at_mm: f64, points: &Value) -> Value {
-    let (plane, offset) = match axis {
-        BaseAxis::X => ("YZ", at_mm),
-        BaseAxis::Y => ("XZ", -at_mm + 0.0),
-        BaseAxis::Z => ("XY", at_mm),
+fn section(
+    input: &AddBodyOverInput,
+    axis: BaseAxis,
+    at_mm: f64,
+    points: &Value,
+    sizes: &Sizes,
+) -> Value {
+    let (plane, across, against) = match axis {
+        BaseAxis::X => ("YZ", [1, 2], false),
+        BaseAxis::Y => ("XZ", [0, 2], true),
+        BaseAxis::Z => ("XY", [0, 1], false),
+    };
+    let offset = if against {
+        sizes.against().at(index(axis), -at_mm + 0.0)
+    } else {
+        sizes.at(index(axis), at_mm)
     };
     let on = json!({ "plane": plane, "offset_mm": offset });
-    let ends = points
+    let points: Vec<Value> = points
         .as_array()
-        .and_then(|p| Some((p.first()?, p.last()?)));
-    let entities = match (input.flat_at_mm, ends) {
-        (Some(_), Some((first, last))) => json!([
+        .into_iter()
+        .flatten()
+        .map(|point| {
+            let along = across.iter().enumerate();
+            let sized = along.map(|(i, axis)| {
+                let mm = point[i].as_f64();
+                mm.map_or(Value::Null, |mm| sizes.at(*axis, mm))
+            });
+            sized.collect()
+        })
+        .collect();
+    let entities = match (input.flat_at_mm, points.first(), points.last()) {
+        (Some(_), Some(first), Some(last)) => json!([
             { "id": "skin", "spline": { "points_mm": points } },
             { "id": "under", "line": { "from_mm": last, "to_mm": first } },
         ]),

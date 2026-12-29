@@ -709,6 +709,12 @@ impl ProjectState {
         self.scale.unwrap_or(1.0)
     }
 
+    /// How many times larger the real thing is (F-103): the 7 of 1:7. It is
+    /// what `scale` is worth in an expression ([`crate::params::SCALE`]).
+    pub fn one_to(&self) -> f64 {
+        crate::reference::one_to(self.scale())
+    }
+
     /// How fine the project's 3MF and STL exports are (F-702): at the finest
     /// unless the user picked another. No part's version holds it (AD-14).
     pub fn export_resolution(&self) -> Resolution {
@@ -1150,6 +1156,7 @@ impl ProjectState {
         }
         if let Some(scale) = change.scale {
             self.scale = (scale != 1.0).then_some(scale);
+            self.params.set_one_to(self.one_to());
         }
         if let Some(resolution) = change.export_resolution {
             self.export_resolution = resolution;
@@ -1333,6 +1340,40 @@ mod tests {
         assert_eq!(inverse.parts["chassis"], None);
         state.apply(&inverse).unwrap();
         assert_eq!(state, before);
+    }
+
+    /// F-103: the scale is what `scale` is worth, goes back with the change
+    /// and reads as it was typed.
+    #[test]
+    fn a_new_scale_moves_what_follows_it_and_one_undo_brings_it_back() {
+        for one_to in [1.0, 7.0, 10.0, 1.5, 0.5, 24.0, 43.5, 1000.0, 0.01] {
+            let mut state = ProjectState::new();
+            let change = ChangeSet::default().set_scale(1.0 / one_to);
+            state.apply(&change).unwrap();
+            assert_eq!(state.one_to(), one_to);
+            assert_eq!(state.params().evaluate().one_to(), one_to);
+        }
+        let written = [7.0, 1.0, 43.5, 0.5].map(crate::reference::ratio);
+        assert_eq!(written, ["1:7", "1:1", "1:43.5", "2:1"]);
+        let mut state = ProjectState::new();
+        let start = ChangeSet::default()
+            .set_scale(1.0 / 7.0)
+            .set_parameter("wheelbase", "3402 mm / scale")
+            .set_parameter("wall_t", "2 mm");
+        state.apply(&start).unwrap();
+        let mm = |state: &ProjectState, name: &str| {
+            let values = state.params().evaluate();
+            values.resolve(name, crate::Dimension::LENGTH).unwrap()
+        };
+        assert_eq!(mm(&state, "wheelbase"), 486.0);
+        let before = state.clone();
+        let smaller = ChangeSet::default().set_scale(1.0 / 8.0);
+        let inverse = state.apply(&smaller).unwrap();
+        assert_eq!(mm(&state, "wheelbase"), 425.25);
+        assert_eq!(mm(&state, "wall_t"), 2.0);
+        state.apply(&inverse).unwrap();
+        assert_eq!(state, before);
+        assert_eq!(mm(&state, "wheelbase"), 486.0);
     }
 
     /// A state keeps each part's build until a change alters what it was

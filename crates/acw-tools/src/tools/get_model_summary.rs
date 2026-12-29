@@ -80,6 +80,10 @@ pub struct ModelSummary {
     /// plate (F-800). None while the project has no target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_for: Option<String>,
+    /// The project's scale (F-103), such as `1:7`, where `scale` is 7 in an
+    /// expression. None for a project as large as the real thing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<String>,
     pub parameters: Map<String, Value>,
     /// The project's skeleton (F-117): each element by name, in one line
     /// with its values as written. None while there is none.
@@ -125,7 +129,7 @@ impl Tool for GetModelSummary {
         executor: &[Runs::Core],
         fit_critical: false,
         summary: "The model as it is now (F-307).",
-        requirements: &["F-307", "F-110", "F-117", "F-413", "F-901"],
+        requirements: &["F-307", "F-103", "F-110", "F-117", "F-413", "F-901"],
         errors: &[ErrorCode::InvalidInput],
     };
     type Input = GetModelSummaryInput;
@@ -137,6 +141,7 @@ impl Tool for GetModelSummary {
             measure: json!({
                 "parts": [{ "part": "chassis", "status": "modeled", "features": ["outline", "floor"] }],
                 "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
+                "scale": "1:7",
                 "parameters": { "floor_t": "3 mm" },
                 "skeleton": { "ground": "plane XY" },
                 "places": { "chassis": "chassis by floor.start on ground, offset 0 mm, 0 mm, ride_height" },

@@ -36,6 +36,21 @@ pub const MAX_AREA: u64 = 100_000_000;
 /// thing (F-103): at least 1:1000, and at most 100:1.
 pub const SCALES: std::ops::RangeInclusive<f64> = 0.001..=100.0;
 
+/// The 7 of a project of 1:7, whose scale is a seventh: what the user typed,
+/// without what the division left over.
+pub fn one_to(scale: f64) -> f64 {
+    (1e9 / scale).round() / 1e9
+}
+
+/// A scale as people write it: `1:7`, and `2:1` for a project twice as large
+/// as the real thing.
+pub fn ratio(one_to: f64) -> String {
+    if one_to < 1.0 {
+        return format!("{}:1", self::one_to(one_to));
+    }
+    format!("1:{one_to}")
+}
+
 /// What a file is, by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

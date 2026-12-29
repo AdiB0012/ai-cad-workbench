@@ -304,7 +304,8 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     let all = registry.entries().count();
     assert_eq!(all, 93);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 29);
+    assert_eq!(act.len(), all - 28);
+    assert!(act.contains(&"set_scale@1".to_string()));
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
@@ -324,7 +325,6 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "keep_reference",
         "add_import",
         "set_blueprint",
-        "set_scale",
         "start_layout",
         "arrange_plates",
         "change_plates",
@@ -357,7 +357,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 26);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 25);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

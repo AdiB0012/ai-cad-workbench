@@ -113,11 +113,13 @@ fn disc(part: &str, id: &str, height: &str, bore: bool) -> Value {
     json!({ "schema_version": 1, "part": part, "bodies": ["main"], "aliases": {}, "features": features })
 }
 
-/// The car's parts and parameters, with nothing placed yet.
+/// The car's parts and parameters, with nothing placed yet. `hub_w` lies
+/// between the inner sides of two wheels, so it is no track width, which
+/// goes from the middle of a wheel to the middle of the other.
 fn parts() -> ChangeSet {
     ChangeSet::default()
         .set_parameter("wheelbase", "430 mm")
-        .set_parameter("track", "160 mm")
+        .set_parameter("hub_w", "160 mm")
         .set_parameter("axle_h", "30 mm")
         .set_parameter("floor_t", "4 mm")
         .set_part("chassis", disc("chassis", "floor", "floor_t", false))
@@ -216,7 +218,7 @@ fn car(kernel: &Kernel) -> CommandPath {
                 "offset_mm": { "expr": "wheelbase / 2 + 40 mm" } } }),
     );
     for (place, axle, side) in CORNERS {
-        let out = if side > 0 { "track / 2" } else { "-track / 2" };
+        let out = if side > 0 { "hub_w / 2" } else { "-hub_w / 2" };
         done(
             &mut path,
             "place_part",
@@ -300,7 +302,7 @@ fn a_part_comes_to_its_place_and_says_where_it_stands() {
         "place_part",
         json!({ "part": "wheel", "place": "wheel_fl", "on": { "skeleton": "front_axle" },
                 "anchor": { "face": "bore[a].wall" }, "turn_deg": [0, 0, 0],
-                "offset_mm": [0, { "expr": "track / 2" }, 0], "intent": "Front left" }),
+                "offset_mm": [0, { "expr": "hub_w / 2" }, 0], "intent": "Front left" }),
     );
     // The wheel's axis was Z and is Y now, so its 25 mm go outwards.
     assert_eq!(
@@ -316,7 +318,7 @@ fn a_part_comes_to_its_place_and_says_where_it_stands() {
     assert_eq!(
         json!(state.placement("wheel_fl").unwrap()),
         json!({ "part": "wheel", "on": { "skeleton": "front_axle" },
-                "anchor": { "face": "bore[a].wall" }, "offset": ["0 mm", "track / 2", "0 mm"] })
+                "anchor": { "face": "bore[a].wall" }, "offset": ["0 mm", "hub_w / 2", "0 mm"] })
     );
     // Changing the place moves it, and the part's id names its first place.
     let along = done(
@@ -415,7 +417,7 @@ fn print_records_stay_valid_when_a_part_only_moves() {
     done(
         &mut path,
         "set_parameter",
-        json!({ "name": "track", "value": "170 mm" }),
+        json!({ "name": "hub_w", "value": "170 mm" }),
     );
     done(
         &mut path,
@@ -613,7 +615,7 @@ fn a_place_that_was_broken_blocks_no_edit_and_can_be_mended() {
     done(
         &mut path,
         "set_parameter",
-        json!({ "name": "track", "value": "150 mm" }),
+        json!({ "name": "hub_w", "value": "150 mm" }),
     );
     assert_eq!(kernel.taken(), Vec::<String>::new());
     // The edit of the broken place itself must mend it.
@@ -1324,7 +1326,7 @@ fn a_check_says_where_a_part_stands() {
     let mut path = car(&kernel);
     let left = |place: &str| json!({ "part": "wheel", "place": place, "axis": "Y", "min_mm": 92.4, "max_mm": 92.6 });
     for depth in [Depth::Quick, Depth::Full] {
-        // The wheel is 25 mm wide and starts at half the track.
+        // The wheel is 25 mm wide and starts at half of hub_w.
         let check = position(&mut path, &kernel, depth, left("wheel_fl"));
         assert_eq!(
             (check.status, check.measured_mm, check.detail),
