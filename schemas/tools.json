@@ -16102,7 +16102,7 @@
         "core",
         "rules"
       ],
-      "fit_critical": true,
+      "fit_critical": false,
       "group": "modeling",
       "id": "set_steering@1",
       "input": {
@@ -16762,7 +16762,7 @@
                   "description": "clearance: the face it is from, by name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each curve `e`. A rect or slot `e` has\n`base.side[e.south]`, east, north and west, its length running east,\nand `e.south_east` at a round corner; a polygon `e.s1` and so on; a\nwing `e.upper`, `e.lower`. A pocket is an extrude: its floor is its\n`.end`, or `.start` when symmetric. A hole feature `bolt` has\n`bolt[a].wall` at its point `a` and, unless through, a floor\n`bolt[a].floor`, a bearing's `bolt[a].seat` or a nut's `bolt[a].nut`."
                 },
                 "size": {
-                  "description": "hole: as in add_hole, such as M3 or 608.",
+                  "description": "hole: such as M3 or 608.",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
                   "type": "string"
                 },

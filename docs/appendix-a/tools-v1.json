@@ -3488,7 +3488,7 @@
                 },
                 "size": {
                   "type": "string",
-                  "description": "hole: as in add_hole, such as M3 or 608.",
+                  "description": "hole: such as M3 or 608.",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$"
                 },
                 "to": {
@@ -9561,7 +9561,7 @@
         "core",
         "rules"
       ],
-      "fit_critical": true,
+      "fit_critical": false,
       "summary": "Work out a car's steering from the lock and the servo (F-412), for the parts to use: every length as a parameter, and the ends of the rods as points of the skeleton.",
       "requirements": [
         "F-412",

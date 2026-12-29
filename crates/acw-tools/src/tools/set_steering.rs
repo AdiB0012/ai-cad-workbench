@@ -243,7 +243,7 @@ impl Tool for SetSteering {
         effect: Effect::Propose,
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules],
-        fit_critical: true,
+        fit_critical: false,
         summary: "Work out a car's steering from the lock and the servo (F-412), for the parts to use: every length as a parameter, and the ends of the rods as points of the skeleton.",
         requirements: &["F-412", "F-102", "F-117"],
         errors: &[ErrorCode::InvalidInput, ErrorCode::RefNotFound],
