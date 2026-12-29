@@ -11,6 +11,7 @@ import {
   placeFields,
   quantity,
   skeletonMarks,
+  standsText,
   unplaced,
 } from './assembly';
 import type { ElementView, InputValue, JointView, ParameterView, PartView, PlaceView } from './core';
@@ -130,6 +131,15 @@ describe('the place form (F-111)', () => {
       const view = place('wheel_fl', 'wheel', input);
       expect(placeCall(placeFields(view, 'wheel', 'wheel_fl', null, ''))).toEqual({ part: 'wheel', place: 'wheel_fl', ...input });
     }
+  });
+
+  it('makes no call for a mirrored place until the part gets something to stand on by itself (F-111)', () => {
+    const view: PlaceView = { ...place('pod_right', 'pod_right', {}), mirrors: { mirrored: 'pod_left', across: 'centre', plane: 'XZ' } };
+    expect(standsText(view, [place('pod_left', 'pod_left'), view], t)).toBe('layout.mirrorOf(Pod left)');
+    expect(standsText(place('pod_left', 'pod_left'), [], t)).toBe('axle');
+    const fields = placeFields(view, 'pod_right', 'pod_right', null, 'axle');
+    expect([fields.on, placeCall(fields)]).toEqual(['', null]);
+    expect(placeCall({ ...fields, on: 'axle' })).toEqual({ part: 'pod_right', on: { skeleton: 'axle' } });
   });
 
   it('leaves out the name when it is the part, and what says nothing', () => {

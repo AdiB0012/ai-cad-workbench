@@ -271,6 +271,19 @@ describe('the preview list (F-205)', () => {
     ]);
   });
 
+  it('says whose mirror image a part is and what its texts say, and that it goes its own way (F-101)', () => {
+    const rowsOf = (fields: { field: string; before: string | null; after: string | null }[], change: 'added' | 'changed' = 'changed') =>
+      previewRows({ ...EMPTY, parts: [{ part: 'pod_right', name: 'Pod right', change, fields, features: [], before: null, after: null }] }, t);
+    const of = 'preview.mirrorOf(Pod right)';
+    const label = 'preview.mirrorText(Pod right,Label)';
+    // The plane follows from the place, which has a row of its own.
+    const made = [{ field: 'mirrored.of', before: null, after: 'pod_left' }, { field: 'mirrored.plane', before: null, after: 'XZ' }, { field: 'mirrored.texts.label', before: null, after: 'R' }];
+    expect(rowsOf(made, 'added').slice(1)).toEqual([{ label: of, before: null, after: 'Pod left', note: null }, { label, before: null, after: 'R', note: null }]);
+    expect(rowsOf([{ field: 'mirrored.texts.label', before: 'R', after: 'R2' }])).toEqual([{ label, before: 'R', after: 'R2', note: null }]);
+    const freed = made.map(({ field, after }) => ({ field, before: after, after: null }));
+    expect(rowsOf(freed)).toEqual([{ label: of, before: 'Pod left', after: null, note: 'preview.ownWay' }]);
+  });
+
   it('names a new part with its whole size, and a removed part alone', () => {
     const rows = previewRows(
       {

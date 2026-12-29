@@ -33,6 +33,8 @@
   const view = getContext<View>('view');
 
   const part = $derived(openedPart(core, view));
+  /** How many features there are to change: a mirrored part has its original's (F-101). */
+  const count = $derived((core.parts.find(({ id }) => id === part?.follows) ?? part)?.features.length ?? 0);
   const changes = $derived(part ? changedFeatures(core, part.id) : null);
   /** The picked feature, when it is one of this part. */
   const picked = $derived(core.selection?.part === part?.id ? core.selection?.feature.id : undefined);
@@ -135,7 +137,7 @@
   }
 </script>
 
-<TreeSection section="features" of={view.closed.has('parts') ? part?.name : undefined} count={part?.features.length ?? 0}>
+<TreeSection section="features" of={view.closed.has('parts') ? part?.name : undefined} count={count}>
   {#if !part}
     <p class="empty">{t('tree.noPart')}</p>
   {:else if part.follows}

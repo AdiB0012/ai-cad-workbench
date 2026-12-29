@@ -1339,6 +1339,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
     model: {
       ...model,
       parts: model.parts.filter((p) => p !== part),
+      ...(model.links && { links: Object.fromEntries(Object.entries(model.links).filter(([id]) => id !== part.id)) }),
       ...(model.plates && { plates: plates.filter((p) => p.pieces.length > 0) }),
       ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
       ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places), ...(model.layout.joints && { joints: Object.fromEntries(joints) }) } }),

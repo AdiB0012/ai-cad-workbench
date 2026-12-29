@@ -189,6 +189,7 @@ export const GISTS = [
   'boolean',
   'pattern',
   'mirror',
+  'mirror_image',
   'hole',
   'insert_hole',
   'thread',

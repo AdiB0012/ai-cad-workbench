@@ -3256,6 +3256,7 @@
   "gist.boolean": "Combine",
   "gist.pattern": "Pattern",
   "gist.mirror": "Mirror",
+  "gist.mirror_image": "Mirror image",
   "gist.hole": "Hole",
   "gist.insert_hole": "Insert hole",
   "gist.thread": "Thread",

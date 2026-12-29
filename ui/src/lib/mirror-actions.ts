@@ -16,7 +16,6 @@ export function registerMirrorActions(actions: Actions, core: CoreState, view: V
   const why = (): MessageKey | null => lockedBy(core) ?? (menu.sending ? 'design.sending' : null);
   const enabled = () => core.recovery === null && why() === null && core.tools.some(({ name }) => name === 'mirror_part');
   const window = { actions, view, menu };
-  const isOpen = (of: string, image: string | null) => menu.bar === 'mirrored' && menu.mirror?.of === of && menu.mirror.image === image;
   /** Selects the part whole, which opens it in the project tree. */
   const show = (part: string) => {
     view.showTree('parts');
@@ -33,7 +32,6 @@ export function registerMirrorActions(actions: Actions, core: CoreState, view: V
             params: () => ({ part: partName(part.id) }),
             enabled,
             why,
-            pressed: () => isOpen(part.id, null),
             run: () => openMirror(window, part.id, null),
           }),
         ]
@@ -50,7 +48,6 @@ export function registerMirrorActions(actions: Actions, core: CoreState, view: V
         params,
         enabled,
         why,
-        pressed: () => isOpen(of, id),
         run: () => openMirror(window, of, id),
       }),
       actions.register({
