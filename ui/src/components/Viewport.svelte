@@ -615,9 +615,10 @@
 
   /**
    * The collision the view shows (F-112), what cannot be put in, or what two
-   * parts do on the way. It ends with the parts apart, in another mode, with a change that waits, and once
-   * the core looked at the parts again and does not find it any more. While
-   * the core is still at it, it comes back when it is found again.
+   * parts do on the way. It ends with the parts apart, in another mode, with
+   * a change that waits, and once the core looked at the parts again and does
+   * not find it any more. While the core is still at it, it comes back when it
+   * is found again.
    */
   const clash = $derived(clashShown(core, view));
   const unreached = $derived(orderShown(core, view));
