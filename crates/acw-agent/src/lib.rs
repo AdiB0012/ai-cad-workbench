@@ -2977,13 +2977,17 @@ impl Conversation {
             Some(Limit::Cost)
         } else if self.run_over_cost() {
             Some(Limit::RunCost)
-        } else if let (Some(budget), Some(cost)) = (self.turn_budget, spent.cost_usd)
-            && budget.used_usd + cost >= budget.allowed_usd
-        {
+        } else if self.over_month() {
             Some(Limit::Budget)
         } else {
             None
         }
+    }
+
+    /// Whether the turn's provider has used its budget for the month (F-305).
+    fn over_month(&self) -> bool {
+        let used = self.turn_budget.zip(self.spent.cost_usd);
+        used.is_some_and(|(budget, cost)| budget.used_usd + cost >= budget.allowed_usd)
     }
 
     /// What `limit` allows the turn, and what the turn has used of it.

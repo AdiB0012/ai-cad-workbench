@@ -237,6 +237,20 @@ fn a_size_that_follows_one_left_out_is_not_kept() {
     assert_eq!(run.keep(&[0, 2]).unwrap(), [Some(8), Some(9)]);
 }
 
+/// The ties are worked out from the stages before: in another order, they
+/// would be missing or wrong.
+#[test]
+fn stages_out_of_order_are_refused() {
+    let mut run = cart();
+    for which in [vec![1, 0], vec![0, 0]] {
+        let refused = run.keep(&which).unwrap_err();
+        assert!(refused.message.contains("order"), "{}", refused.message);
+    }
+    assert!(run.path.transactions().is_staging());
+    let ranges = [run.stages[1].clone(), run.stages[0].clone()];
+    assert!(run.path.stages(&ranges).is_err());
+}
+
 #[test]
 fn only_the_user_keeps_a_stage() {
     let mut run = cart();

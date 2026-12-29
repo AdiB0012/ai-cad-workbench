@@ -391,7 +391,9 @@ fn a_question_waits_and_the_rest_goes_on() {
     assert!(text.contains("How long is the frame?\n   300 mm"), "{text}");
     run.builds("frame").builds("bed");
     assert_eq!(run.states(), [Built; 4]);
-    assert!(run.chat.run_waiting().unwrap().verdict.is_some());
+    let waits = run.chat.run_waiting().unwrap();
+    assert!(waits.verdict.is_some());
+    assert_eq!(waits.built_in_order(), [0, 3, 1, 2], "the hitch came first");
 
     // While another stage works, the answer only takes its place in the row.
     let mut run = Script::trailer();
@@ -492,7 +494,7 @@ fn a_stop_keeps_the_finished_stages() {
         (waits.pause, waits.can_go_on()),
         (Some(Pause::Stopped), true)
     );
-    run.next = Some(run.chat.go_on(&mut run.host).unwrap());
+    run.next = run.chat.go_on(&mut run.host).unwrap();
     assert!(run.asked().contains("Stage 2 of 4, frame"));
     run.builds("frame");
 
@@ -535,9 +537,10 @@ fn a_run_stops_at_its_own_cost() {
     };
     assert_eq!((reached.limit, reached.allowed), (Limit::RunCost, 0.049));
     assert_eq!(run.host.staged, ["axle"]);
-    run.next = Some(run.chat.go_on(&mut run.host).unwrap());
+    run.next = run.chat.go_on(&mut run.host).unwrap();
+    // It had used 5 cents by then.
     let run_now = run.chat.run().unwrap();
-    assert!((run_now.limits.cost_usd - 0.098).abs() < 1e-9);
+    assert!((run_now.limits.cost_usd - 0.099).abs() < 1e-9);
     run.builds("frame");
     assert_eq!(run.states()[..3], [Built, Built, Working]);
 
@@ -557,6 +560,113 @@ fn a_run_stops_at_its_own_cost() {
     assert_eq!(stages[1].failure, Some(Failure::Limit));
 }
 
+/// The sum the user allowed is looked at before each request, also where one
+/// stage ends and where its plan is there: no other limit of a turn is.
+#[test]
+fn a_run_past_its_cost_starts_nothing_more() {
+    let limit = |run: &Script| match run.chat.run_waiting().expect("it waits").pause {
+        Some(Pause::Limit(reached)) => reached.limit,
+        other => panic!("{other:?}"),
+    };
+    let allow = |cost_usd| RunLimits {
+        minutes: 60,
+        cost_usd,
+    };
+    // A stage takes three replies of 1 cent, and the third ends it.
+    let mut run = Script::planned(&trailer());
+    run.approve(allow(0.025), &[]);
+    run.builds("axle");
+    assert!(run.next.is_none());
+    assert_eq!(limit(&run), Limit::RunCost);
+    assert_eq!(run.states()[..2], [Built, StageState::Waiting]);
+
+    // The next one gets as far as its plan, and starts anew from there.
+    let mut run = Script::planned(&trailer());
+    run.approve(allow(0.035), &[]);
+    run.builds("axle");
+    run.says(&[("submit_plan", stage_plan("frame"))]);
+    assert!(run.next.is_none());
+    assert_eq!(limit(&run), Limit::RunCost);
+    assert_eq!(run.states()[..2], [Built, StageState::Waiting]);
+    assert_eq!(run.host.staged, ["axle"]);
+    let own = run.chat.plans().last().unwrap();
+    assert_eq!(own.state, PlanState::SetAside);
+    run.next = run.chat.go_on(&mut run.host).unwrap();
+    assert!(run.asked().contains("Stage 2 of 4, frame"));
+    run.builds("frame");
+    assert_eq!(run.states()[1], Built);
+
+    let mut run = Script::planned(&trailer());
+    run.chat.set_budget(Some(acw_agent::Budget {
+        allowed_usd: 1.0,
+        used_usd: 0.975,
+    }));
+    run.approve(LIMITS, &[]);
+    run.builds("axle");
+    assert_eq!(limit(&run), Limit::Budget);
+    assert_eq!(run.states()[..2], [Built, StageState::Waiting]);
+}
+
+/// Only "Go on" starts a run again that was stopped or is at a limit. An
+/// answer is kept for then, and gives the run no more to spend.
+#[test]
+fn an_answer_starts_no_run_that_was_stopped() {
+    let question = json!({ "questions": [
+        { "question": "How long is the frame?", "default": "200 mm", "options": [] }
+    ] });
+    let mut run = Script::planned(&trailer());
+    let limits = RunLimits {
+        minutes: 60,
+        cost_usd: 0.045,
+    };
+    run.approve(limits, &[]);
+    run.builds("axle");
+    run.says(&[("ask_questions", question)]);
+    run.says(&[("submit_plan", stage_plan("hitch"))]);
+    assert!(matches!(
+        run.chat.run_waiting().unwrap().pause,
+        Some(Pause::Limit(_))
+    ));
+    let started = run
+        .chat
+        .answer_stage(1, &[Some("300 mm".into())], &mut run.host);
+    assert_eq!(started, Ok(None));
+    let waits = run.chat.run_waiting().expect("it still waits");
+    assert!(matches!(waits.pause, Some(Pause::Limit(_))));
+    assert!((waits.limits.cost_usd - 0.045).abs() < 1e-9);
+    assert_eq!(waits.stages[1].state, StageState::Waiting);
+
+    run.next = run.chat.go_on(&mut run.host).unwrap();
+    assert!(run.asked().contains("How long is the frame?\n   300 mm"));
+    run.ends(Outcome::Stopped(Cause::User));
+    assert_eq!(run.chat.run_waiting().unwrap().pause, Some(Pause::Stopped));
+}
+
+/// F-307: a stage whose plan leaves no room to build it in the model's window
+/// is over. The run goes on, with all that is built.
+#[test]
+fn a_stage_that_does_not_fit_the_window_fails_alone() {
+    let mut run = Script::planned(&trailer());
+    run.chat.set_abilities(Abilities {
+        context_tokens: Some(64_000),
+        ..Abilities::default()
+    });
+    run.approve(LIMITS, &[]);
+    run.builds("axle");
+    let mut long = stage_plan("frame");
+    long["steps"] = json!(["A frame, and more of it. ".repeat(12_000)]);
+    run.says(&[("submit_plan", long)]);
+    assert_eq!(run.states(), [Built, Failed, LeftOut, Working]);
+    let stages = &run.chat.run().unwrap().stages;
+    assert_eq!(stages[1].failure, Some(Failure::Limit));
+    let own = run.chat.plans().last().unwrap();
+    assert_eq!(own.state, PlanState::Stopped);
+    assert!(run.asked().contains("Stage 4 of 4, hitch"));
+    run.builds("hitch");
+    assert_eq!(run.chat.waiting(), Some(Waiting::Run));
+    assert_eq!(run.host.staged, ["axle", "hitch"]);
+}
+
 /// The run has one clock, which its stages share: its minutes hold in place of
 /// those of a request, and the finished stages stay.
 #[test]
@@ -573,7 +683,7 @@ fn a_run_stops_when_its_minutes_are_up() {
     };
     assert_eq!((reached.limit, reached.allowed), (Limit::Time, 60.0));
     assert_eq!(run.states()[..2], [Built, StageState::Waiting]);
-    run.next = Some(run.chat.go_on(&mut run.host).unwrap());
+    run.next = run.chat.go_on(&mut run.host).unwrap();
     assert_eq!(run.chat.turn_limits().minutes, LIMITS.minutes);
     // An ordinary request afterwards has its own again.
     run.ends(Outcome::Stopped(Cause::User));

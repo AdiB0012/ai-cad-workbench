@@ -63,7 +63,8 @@
     const { id, questions } = run.stages[stage]!;
     const typed = questions.map((_, i) => answers[id]?.[i]?.trim() ?? '');
     const given = typed.map((text) => (proposals || text === '' ? null : text));
-    void doing(() => core.answerStage(stage, given), waits);
+    // A run that was stopped goes on with Go on alone.
+    void doing(() => core.answerStage(stage, given), waits && run.pause === null);
   }
 
   $effect.pre(() => {
@@ -98,14 +99,14 @@
         actions.register({
           id: `chat.run.answer.${n}`,
           label: () => 'chat.answer',
-          title: () => 'run.answerTitle',
+          title: () => (run.pause === null ? 'run.answerTitle' : 'run.answerLaterTitle'),
           enabled: free,
           run: () => answer(n, false),
         }),
         actions.register({
           id: `chat.run.answerDefaults.${n}`,
           label: () => 'chat.answerDefaults',
-          title: () => 'run.answerDefaultsTitle',
+          title: () => (run.pause === null ? 'run.answerDefaultsTitle' : 'run.answerDefaultsLaterTitle'),
           enabled: free,
           run: () => answer(n, true),
         }),
@@ -123,7 +124,8 @@
     return t(run.stages.some((stage) => stage.state === 'asked') ? 'run.state.asks' : 'run.state.waiting');
   });
 
-  function stands({ state, sound, failure }: RunStage): string {
+  function stands({ state, sound, to_confirm, failure }: RunStage): string {
+    if (state === 'built' && to_confirm && open) return t('run.stage.toConfirm');
     if (state === 'built') return t(sound ? 'run.stage.built' : 'run.stage.unsound');
     // What was left when the user ended the run needs no other reason.
     if (state === 'left_out' && !open) return t('run.stage.failed');

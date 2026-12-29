@@ -3997,15 +3997,17 @@ impl Workbench {
     }
 
     /// Answers what the stage `stage` of the run asked, one answer each; one
-    /// left out takes the question's default. A run that waits goes on with
-    /// it, and one at work takes it in its turn.
+    /// left out takes the question's default. A run that waits for nothing
+    /// else goes on with it, and one at work takes it in its turn. One that
+    /// was stopped or is at a limit goes on only when the user says so.
     pub fn chat_run_answer(
         &mut self,
         stage: usize,
         answers: &[Option<String>],
         at: &str,
     ) -> Result<Option<ChatTurn>, Failure> {
-        if self.chat.run_waiting().is_some() {
+        let run = self.chat.run_waiting();
+        if run.is_some_and(|run| run.pause.is_none()) {
             return self.chat_step(at, false, true, |chat, _, host| {
                 chat.answer_stage(stage, answers, host)
             });
@@ -4025,7 +4027,7 @@ impl Workbench {
     /// Lets the run that waits go on (F-215), on the model that is picked
     /// now.
     pub fn chat_run_go_on(&mut self, at: &str) -> Result<Option<ChatTurn>, Failure> {
-        self.chat_step(at, false, true, |chat, _, host| chat.go_on(host).map(Some))
+        self.chat_step(at, false, true, |chat, _, host| chat.go_on(host))
     }
 
     /// The user accepts the stages `chosen` of the run that waits, and rejects
@@ -4038,16 +4040,18 @@ impl Workbench {
             .chat
             .run_waiting()
             .ok_or_else(|| agent_failure(AgentError::NoReview))?;
-        let mut chosen: Vec<&Chosen> = chosen.iter().collect();
-        chosen.sort_by_key(|one| one.stage);
-        chosen.dedup_by_key(|one| one.stage);
-        let built: Vec<usize> = run.built().collect();
+        let built = run.built_in_order();
         if let Some(other) = chosen.iter().find(|one| !built.contains(&one.stage)) {
             return Err(Failure::new(
                 "refused",
                 format!("stage {} built nothing to accept", other.stage + 1),
             ));
         }
+        // The undo steps follow one another as the stages were built.
+        let chosen: Vec<&Chosen> = built
+            .iter()
+            .filter_map(|n| chosen.iter().find(|one| one.stage == *n))
+            .collect();
         // A stage that changed nothing has nothing to undo either.
         let stages: Vec<acw_tools::Stage> = chosen
             .iter()
@@ -9202,6 +9206,68 @@ mod tests {
         assert_eq!(slices.preview, None);
         assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
         assert!(!wb.view_waiting());
+    }
+
+    /// AD-18, F-215: the card of a run says which stage has a check that
+    /// fails until the user says yes to its correction.
+    #[test]
+    fn a_stage_says_that_a_check_waits_for_the_user() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        while wb.build_view() {}
+        wb.publish();
+        equip(&mut wb, &dir);
+        let high = |min: f64, max: f64| {
+            serde_json::json!({ "id": "high", "kind": "size", "part": "plate", "axis": "Z",
+                                "min_mm": min, "max_mm": max })
+        };
+        let plan = serde_json::json!({
+            "steps": ["Set the base", "Set it again"],
+            "assertions": [high(4.9, 5.1)],
+            "stages": [
+                { "id": "base", "builds": "The base", "parts": ["plate"], "call_count": 2 },
+                { "id": "lid", "builds": "The lid", "parts": ["plate"], "call_count": 2 }
+            ]
+        });
+        let own = serde_json::json!({ "steps": ["Set the base to 5 mm"],
+                                      "assertions": [high(5.9, 6.1)] });
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        let correction = serde_json::json!({ "checks": [{
+            "id": "high", "min_mm": 4.9, "max_mm": 5.1, "reason": "It is 5 mm, not 6"
+        }] });
+        let turn = wb.chat_send("Make the plate 5 mm.", AT).unwrap();
+        let says = |wb: &mut Workbench, id: u64, calls: &[(&str, Value)]| {
+            wb.chat_finish(id, String::new(), calling("", calls), AT)
+        };
+        assert!(says(&mut wb, turn.id, &[("submit_plan", plan)]).is_none());
+        let reply = wb.chat.plans()[0].reply;
+        let limits = acw_agent::run::RunLimits {
+            minutes: 10,
+            cost_usd: 1.0,
+        };
+        let turn = wb.chat_run(reply, None, limits, AT).unwrap().unwrap();
+        let next = says(&mut wb, turn.id, &[("submit_plan", own)]).unwrap();
+        let steps = [("set_parameter", base), ("correct_checks", correction)];
+        let next = says(&mut wb, next.id, &steps).unwrap();
+        let next = wb
+            .chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT)
+            .unwrap();
+        // The second stage only talks, so it is not built.
+        let ended = wb.chat_finish(next.id, "No.".into(), replied("No.", &[]), AT);
+        assert!(ended.is_none());
+
+        let stage = |wb: &mut Workbench| {
+            wb.publish();
+            wb.snapshot().slices.chat.runs.remove(0).stages.remove(0)
+        };
+        let base = stage(&mut wb);
+        assert_eq!(base.state, acw_agent::run::StageState::Built);
+        assert_eq!((base.sound, base.to_confirm), (true, true));
+        let own = base.plan.unwrap();
+        for yes in [true, false, true] {
+            wb.chat_correct(own, "high", yes, AT).unwrap();
+            assert_eq!(stage(&mut wb).to_confirm, !yes);
+        }
     }
 
     /// ACW-206: a check of the plan that was wrong, with a right part. The

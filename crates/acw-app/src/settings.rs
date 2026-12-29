@@ -35,9 +35,9 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
 /// for the assistant's pictures, version 10 no folded sections, version 11
-/// no window and no panel sizes, version 12 no filament prices and version
-/// 13 no programs from outside; each reads as version 14 with the defaults
-/// of what it lacked.
+/// no window and no panel sizes, version 12 no filament prices, version 13
+/// no programs from outside and version 14 no switch for how the assistant
+/// works; each reads as version 15 with the defaults of what it lacked.
 const SCHEMA_VERSION: u32 = 15;
 
 /// The app's own settings.

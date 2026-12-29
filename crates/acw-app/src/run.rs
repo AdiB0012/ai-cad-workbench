@@ -2,7 +2,9 @@
 //! came to, what it asks, and which stages go together when the user accepts
 //! some of them (F-205).
 
-use acw_agent::run::{Asked, Failure as StageFailure, Pause, Run, RunLimits, RunState, StageState};
+use acw_agent::run::{
+    Asked, Failure as StageFailure, Pause, Run, RunLimits, RunState, Stage, StageState,
+};
 use acw_agent::{Conversation, Limits, Mode, PlanInput, Question, mode};
 use acw_core::project_plan::ProjectPlan;
 use acw_tools::CommandPath;
@@ -90,25 +92,29 @@ pub struct StageView {
     pub state: StageState,
     /// The reply that proposed its own plan.
     pub plan: Option<u64>,
-    /// Its checks hold, so the user may well accept it.
+    /// Its checks hold, so the user may well accept it. A check the
+    /// assistant proposes to correct counts too, see `to_confirm`.
     pub sound: bool,
+    /// A check of it fails until the user says yes to its correction, on the
+    /// card of the stage's plan (AD-18).
+    pub to_confirm: bool,
     pub questions: Vec<QuestionView>,
     pub answers: Vec<AnswerView>,
     pub failure: Option<StageFailure>,
-    /// The earlier stages it cannot stay without, by their places, while the
-    /// run waits for the user's word.
+    /// The stages built before it that it cannot stay without, by their
+    /// places, while the run waits for the user's word.
     pub rests_on: Vec<usize>,
 }
 
-/// For each stage of a run, the earlier ones it cannot stay without, directly
-/// or through another.
+/// For each stage of a run, those built before it that it cannot stay
+/// without, directly or through another.
 pub type Ties = Vec<Vec<usize>>;
 
 /// The ties of the run that waits, from what is staged on `path`. A stage
 /// that built nothing has none.
 pub fn ties(run: &Run, path: &CommandPath) -> Ties {
     let mut ties: Ties = vec![Vec::new(); run.stages.len()];
-    let built: Vec<usize> = run.built().collect();
+    let built = run.built_in_order();
     let calls: Vec<_> = built.iter().map(|&n| run.stages[n].calls.clone()).collect();
     let Ok(staged) = path.stages(&calls) else {
         // The core still refuses a choice that does not build.
@@ -127,8 +133,14 @@ pub fn ties(run: &Run, path: &CommandPath) -> Ties {
     ties
 }
 
-/// The run `run` for the window; `ties` are those of the one that waits.
-pub fn view(run: &Run, ties: &Ties) -> RunView {
+/// The run `run` of `chat` for the window; `ties` are those of the one that
+/// waits.
+pub fn view(run: &Run, chat: &Conversation, ties: &Ties) -> RunView {
+    let to_confirm = |stage: &Stage| {
+        let card = chat.plans().iter().find(|p| Some(p.reply) == stage.plan);
+        stage.state == StageState::Built
+            && card.is_some_and(|card| card.corrections.iter().any(|c| !c.accepted))
+    };
     let waits = run.state == RunState::Waiting;
     RunView {
         plan: run.plan,
@@ -157,6 +169,7 @@ pub fn view(run: &Run, ties: &Ties) -> RunView {
                 state: stage.state,
                 plan: stage.plan,
                 sound: stage.sound,
+                to_confirm: to_confirm(stage),
                 questions: stage.questions.iter().map(question).collect(),
                 answers: stage.answers.iter().map(answer).collect(),
                 failure: stage.failure,

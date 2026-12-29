@@ -235,6 +235,41 @@ test('a stop keeps what is finished, and the run goes on or ends', async ({ page
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
 });
 
+test('an answer after a stop waits for Go on, and a check to correct leaves its stage unticked', async ({ page }) => {
+  await openGearbox(page);
+  const question = { question: 'How thick is the cable?', default: '5 mm', options: [] };
+  // The clamp is the first of the plan here. It asks, and is built last.
+  const late = { ...PLAN, stages: [PLAN.stages[2], ...PLAN.stages.slice(0, 2)] };
+  await planned(page, late, { pieces: ['First.'], stage: { state: 'asked', questions: [question] } }, { ...sets('base_t', '6 mm'), stage: { to_confirm: true } }, { pieces: ['The ribs '], end: 'hang' });
+  await plans(page).getByRole('button', { name: 'Approve and start' }).click();
+  await expect(run(page).getByRole('status')).toHaveText('Stage 3 of 3');
+  await assistant(page).getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(run(page).getByRole('status')).toHaveText('Stopped, and waits for you');
+  const answer = run(page).getByRole('button', { name: 'Send answers' });
+  await expect(answer).toHaveAttribute('title', /once you choose Go on/);
+  await answer.click();
+  const stages = run(page).getByRole('list', { name: 'Stages' }).locator(':scope > li');
+  await expect(stages.nth(0)).toHaveAttribute('data-state', 'waiting');
+  await expect(run(page).getByRole('status')).toHaveText('Stopped, and waits for you');
+  expect(await sent(page, 'chat_run_go_on')).toEqual([]);
+
+  // The clamp uses the base, which was built before it.
+  await script(page, { ...sets('boss_d', '9 mm'), stage: { rests_on: ['base'] } }, sets('mount_h', '45 mm'));
+  await run(page).getByRole('button', { name: 'Go on' }).click();
+  await expect(run(page).getByRole('status')).toHaveText('Waits for your review');
+  await expect(stages.nth(1)).toContainText('A check waits for your yes, on its plan further up');
+  await expect(stages.nth(1)).toContainText('Without it, these go too: The clamp for the cable; Two ribs on the base');
+  const ticks = run(page).getByRole('checkbox');
+  for (const n of [0, 1, 2]) await expect(ticks.nth(n)).not.toBeChecked();
+  await ticks.nth(0).check();
+  await expect(ticks.nth(1)).toBeChecked();
+  await run(page).getByRole('button', { name: 'Accept 2 of 3' }).click();
+  await expect(run(page).getByRole('status')).toHaveText('Finished: you kept 2 of 3 stages');
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(steps(page).nth(0)).toContainText('Assistant: The clamp for the cable');
+  await expect(steps(page).nth(1)).toContainText('Assistant: A thicker base');
+});
+
 test('a run that reaches its limit says which, and waits with what is built', async ({ page }) => {
   await openGearbox(page);
   await planned(page, PLAN, sets('base_t', '6 mm'), {

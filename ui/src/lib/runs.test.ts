@@ -11,6 +11,7 @@ const stage = (id: string, rests_on: number[] = [], more: Partial<RunStage> = {}
   state: 'built',
   plan: null,
   sound: true,
+  to_confirm: false,
   questions: [],
   answers: [],
   failure: null,
@@ -45,6 +46,17 @@ describe('the stages the user keeps', () => {
     ]);
     // The lid cannot stay without the bed.
     expect([...ticked(mixed)]).toEqual([0]);
+    // A check of the frame waits for the user's yes, and the bed stands on it.
+    const asks = run([stage('frame', [], { to_confirm: true }), stage('bed', [0]), stage('hitch')]);
+    expect([...ticked(asks)]).toEqual([2]);
+  });
+
+  it('can rest on one further down, which was built first', () => {
+    const late = run([stage('frame', [2]), stage('bed', [0, 2]), stage('hitch')]);
+    expect([...ticked(late)]).toEqual([0, 1, 2]);
+    expect([...toggled(late, ticked(late), 2)]).toEqual([]);
+    expect([...toggled(late, new Set(), 1)].sort()).toEqual([0, 1, 2]);
+    expect(carried(late, 2)).toEqual([0, 1]);
   });
 
   it('go with what rests on them, and come with what they rest on', () => {

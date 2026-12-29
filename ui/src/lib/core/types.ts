@@ -3426,12 +3426,14 @@ export interface RunStage {
   state: StageState;
   /** The reply that proposed its own plan. */
   plan: number | null;
-  /** Its checks hold. */
+  /** Its checks hold, but for those `to_confirm` is about. */
   sound: boolean;
+  /** A check of it fails until the user says yes to its correction, on the card of its own plan (AD-18). */
+  to_confirm: boolean;
   questions: ChatQuestion[];
   answers: ChatAnswer[];
   failure: 'limit' | 'cut_off' | 'no_plan' | null;
-  /** The earlier stages it cannot stay without, by their places, while the run waits. */
+  /** The stages built before it that it cannot stay without, by their places, while the run waits. */
   rests_on: number[];
 }
 

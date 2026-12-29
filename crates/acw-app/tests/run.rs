@@ -345,6 +345,52 @@ fn an_open_question_waits_for_the_user_while_the_rest_is_built() {
     assert_eq!(slices["history"]["undo"], json!(["Plan"]));
 }
 
+/// A stage that waited for an answer is built after later ones, and may use
+/// what they made. The ties go that way too, all of it can be kept, and the
+/// undo steps stand in the order of the work.
+#[test]
+fn a_stage_built_late_can_rest_on_a_later_one_of_the_plan() {
+    let question = json!({ "questions": [
+        { "question": "How long is the frame?", "default": "300 mm", "options": [] }
+    ] });
+    let mut scripts = vec![
+        submitting(plan()),
+        Script::reply(&["One thing first."]).calling("ask_questions", question),
+    ];
+    scripts.extend(builds("hitch", "60 mm"));
+    scripts.extend(builds("frame", "hitch_length * 5"));
+    scripts.extend(builds("bed", "frame_length - 20 mm"));
+    let s = session(scripts);
+    let waits = s.run(&s.planned()["plans"][0]);
+    assert_eq!(states(&waits), ["asked", "waiting", "built"]);
+    s.invoke("chat_run_answer", json!({ "stage": 0, "answers": [null] }))
+        .unwrap();
+    let done = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "run");
+    assert_eq!(states(&done), ["built", "built", "built"]);
+    let stages = &done["runs"][0]["stages"];
+    let ties: Vec<&Value> = (0..3).map(|n| &stages[n]["rests_on"]).collect();
+    assert_eq!(ties, [&json!([2]), &json!([0, 2]), &json!([])]);
+
+    let accept = |stages: &[usize]| {
+        let stages: Vec<Value> = stages
+            .iter()
+            .map(|n| json!({ "stage": n, "label": format!("The {}", PARTS[*n]) }))
+            .collect();
+        s.invoke("chat_run_accept", json!({ "stages": stages }))
+    };
+    assert_eq!(accept(&[0, 1]).unwrap_err()["code"], "refused");
+    accept(&[0, 1, 2]).unwrap();
+    let slices = s.slices();
+    assert_eq!(
+        states(&slices["chat"]),
+        ["accepted", "accepted", "accepted"]
+    );
+    assert_eq!(
+        slices["history"]["undo"],
+        json!(["The bed", "The frame", "The hitch"])
+    );
+}
+
 /// Stop ends a run at once and keeps the finished stages. Go on starts the
 /// one it stopped anew, and does what is left (F-309).
 #[test]

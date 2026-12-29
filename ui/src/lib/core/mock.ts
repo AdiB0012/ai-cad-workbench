@@ -4766,7 +4766,9 @@ export function createMockCore(
       const given = asked.questions.map((q, i) => ({ question: q.question, answer: answers[i] ?? q.default, default: answers[i] == null }));
       const stages = theRun().stages.map((s, n): RunStage => (n === stage ? { ...s, state: 'waiting', questions: [], answers: [...s.answers, ...given] } : s));
       changeRun({ ...theRun(), stages });
-      if (running.at === null) goOn(running);
+      // One that was stopped, or is at a limit, starts again with Go on alone.
+      if (theRun().pause !== null) changeRun({ ...theRun(), can_go_on: nextStage(theRun(), running.input) !== null });
+      else if (running.at === null) goOn(running);
       return applied();
     },
     chat_run_go_on: () => {
@@ -4779,8 +4781,10 @@ export function createMockCore(
       const places = new Set(stages.map(({ stage }) => stage));
       const loose = stages.find(({ stage }) => theRun().stages[stage]!.rests_on.some((on) => !places.has(on)));
       if (loose) return fail('refused', `"${loose.label}" rests on a stage that is left out`);
-      for (const { stage, label } of stages) {
-        commit(madeBy(running.edits.get(stage) ?? [], modelNow()), label);
+      // In the order they were built.
+      for (const [n, calls] of running.edits) {
+        const kept = stages.find(({ stage }) => stage === n);
+        if (kept) commit(madeBy(calls, modelNow()), kept.label);
       }
       decideRun(places);
       return applied();

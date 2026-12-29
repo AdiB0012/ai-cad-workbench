@@ -516,7 +516,11 @@ pub fn view(
             .map(|p| proposal(p, planned))
             .collect(),
         offers: offers(chat),
-        runs: chat.runs().iter().map(|r| run::view(r, ties)).collect(),
+        runs: chat
+            .runs()
+            .iter()
+            .map(|r| run::view(r, chat, ties))
+            .collect(),
         mode: chat.mode(),
         can_run: chat.can_run(),
         waiting: chat.waiting().map(|w| match w {

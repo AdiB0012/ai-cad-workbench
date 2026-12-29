@@ -42,13 +42,14 @@ export function cardAt(chat: ChatView): Map<number, ChatRun> {
 export const carried = (run: ChatRun, n: number): number[] =>
   run.stages.flatMap((stage, at) => (stage.state === 'built' && stage.rests_on.includes(n) ? [at] : []));
 
-/** What is ticked before the user changes it: every stage that is built and whose checks hold, on ones that are ticked too. */
+/** What is ticked before the user changes it: every stage that is built and whose checks hold, on ones of which the same is true. */
 export function ticked(run: ChatRun): Set<number> {
-  const ticks = new Set<number>();
-  run.stages.forEach((stage, at) => {
-    if (stage.state === 'built' && stage.sound && stage.rests_on.every((on) => ticks.has(on))) ticks.add(at);
-  });
-  return ticks;
+  const good = (at: number): boolean => {
+    const stage = run.stages[at];
+    return stage?.state === 'built' && stage.sound && !stage.to_confirm;
+  };
+  // What a stage rests on may stand further down: it was built first when this one waited for an answer.
+  return new Set(run.stages.flatMap((stage, at) => ([at, ...stage.rests_on].every(good) ? [at] : [])));
 }
 
 /** `ticks` with the stage at `n` turned over, and with it the ones it rests on, or the ones that rest on it. */

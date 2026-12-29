@@ -1596,11 +1596,20 @@ impl CommandPath {
         self.transactions.staged_at(savepoint).map_err(from_core)
     }
 
-    /// What each of the `stages`, which follow one another, changed, and
-    /// which things of an earlier one it takes.
+    /// What each of the `stages` changed, and which things of an earlier one
+    /// it takes. They follow one another as they were built: out of order, an
+    /// earlier one would seem to rest on nothing.
     pub fn stages(&self, stages: &[Range<usize>]) -> Result<Vec<Staged>, ToolError> {
         let mut found: Vec<Staged> = Vec::new();
+        let mut from = 0;
         for calls in stages {
+            if calls.start < from || calls.end < calls.start {
+                return Err(ToolError::invalid(
+                    "stages",
+                    "the stages have to follow one another in the order they were built",
+                ));
+            }
+            from = calls.end;
             let before = self.staged_before(calls.start)?;
             let after = self.staged_before(calls.end)?;
             let change = before.diff(&after);
@@ -1621,7 +1630,8 @@ impl CommandPath {
     }
 
     /// Accept some stages of a run and drop the rest of the workspace: each
-    /// stage is an undo step of its own, in their order (F-215). A stage that
+    /// stage is an undo step of its own, in the order they were built, as
+    /// `stages` has to give them (F-215). A stage that
     /// stays can rest on none that goes, and what stays has to build. When it
     /// does not, nothing is accepted and the workspace stays as it was, for
     /// the user to choose again.

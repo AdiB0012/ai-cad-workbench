@@ -288,6 +288,20 @@ impl Run {
         stages.filter_map(|(n, s)| (s.state == StageState::Built).then_some(n))
     }
 
+    /// The same stages in the order they were built in. One that waited for
+    /// an answer comes after later ones that did not.
+    pub fn built_in_order(&self) -> Vec<usize> {
+        let mut built: Vec<usize> = self.built().collect();
+        built.sort_by_key(|&n| (self.stages[n].calls.start, self.stages[n].calls.end));
+        built
+    }
+
+    /// Whether it has used what the user allows it.
+    fn is_over_cost(&self) -> bool {
+        self.cost_usd
+            .is_some_and(|cost| cost >= self.limits.cost_usd)
+    }
+
     /// What the model reads of the run in place of its replies: what each
     /// stage came to (F-307).
     fn report(&self) -> String {
@@ -508,15 +522,16 @@ impl Conversation {
 
     /// The user answers what the stage `n` asked, one answer each in their
     /// order; one left out or blank takes the question's default (F-203). The
-    /// stage gets its turn: at once when the run waits, and otherwise after
-    /// the stage under way.
+    /// stage gets its turn: at once when the run waits for nothing else, and
+    /// otherwise after the stage under way. A run that was stopped or is at a
+    /// limit starts again with [`Conversation::go_on`] alone.
     pub fn answer_stage(
         &mut self,
         n: usize,
         answers: &[Option<String>],
         host: &mut impl Host,
     ) -> Result<Option<(u64, ChatRequest)>, AgentError> {
-        let waits = self.run_waiting().is_some();
+        let resumes = self.run_waiting().is_some_and(|run| run.pause.is_none());
         let stage = self
             .stage_mut(n)
             .filter(|stage| stage.state == StageState::Asked)
@@ -530,32 +545,39 @@ impl Conversation {
         let questions = std::mem::take(&mut stage.questions);
         stage.answers.extend(crate::answered(questions, answers));
         stage.state = StageState::Waiting;
-        if !waits {
+        if !resumes {
             return Ok(None);
         }
         Ok(self.resume(host))
     }
 
     /// The user lets a run that waits go on: with the stage it was stopped
-    /// in, or the next one. It has the approved minutes anew, and after its
-    /// cost limit that sum once more.
-    pub fn go_on(&mut self, host: &mut impl Host) -> Result<(u64, ChatRequest), AgentError> {
+    /// in, or the next one. It has the approved minutes anew, and once the
+    /// approved sum is used up, that sum once more. `None` when it waits
+    /// again at once.
+    pub fn go_on(
+        &mut self,
+        host: &mut impl Host,
+    ) -> Result<Option<(u64, ChatRequest)>, AgentError> {
         if self.turn.is_some() {
             return Err(AgentError::TurnRunning);
         }
         if !self.run_waiting().is_some_and(Run::can_go_on) {
             return Err(AgentError::NoRun);
         }
-        self.resume(host).ok_or(AgentError::NoRun)
+        if let Some(run) = self.run_mut()
+            && run.is_over_cost()
+        {
+            // The last reply may have cost more than was left.
+            let used = run.cost_usd.unwrap_or(0.0);
+            run.limits.cost_usd = used + run.approved.cost_usd;
+        }
+        Ok(self.resume(host))
     }
 
     fn resume(&mut self, host: &mut impl Host) -> Option<(u64, ChatRequest)> {
         let run = self.run_mut()?;
-        if let Some(Pause::Limit(reached)) = run.pause.take()
-            && reached.limit == Limit::RunCost
-        {
-            run.limits.cost_usd += run.approved.cost_usd;
-        }
+        run.pause = None;
         run.state = RunState::Working;
         run.verdict = None;
         self.waiting = None;
@@ -611,7 +633,8 @@ impl Conversation {
     }
 
     /// Starts the next stage that can start. Without one, the run waits for
-    /// the user, with the checks of the whole plan measured once. `clicked`:
+    /// the user, with the checks of the whole plan measured once. So it does
+    /// at the limit of what it may cost, or of the month's budget. `clicked`:
     /// the user's click starts it, so it takes the model, the price and the
     /// budget that hold now; a stage that follows another keeps them.
     fn next_stage(&mut self, clicked: bool, host: &mut impl Host) -> Option<(u64, ChatRequest)> {
@@ -622,6 +645,10 @@ impl Conversation {
                 self.end_run(None, host);
                 return None;
             };
+            if let Some(pause) = self.over_run(clicked) {
+                self.end_run(Some(pause), host);
+                return None;
+            }
             // What the user decided stays as it was when the run started.
             if let Some(mut summary) = host.summary() {
                 if let Some(before) = self.summary.take() {
@@ -689,7 +716,7 @@ impl Conversation {
                 self.waiting = waiting;
                 return finished;
             }
-            Some(Waiting::Approval) => self.build_stage(n, id),
+            Some(Waiting::Approval) => self.build_stage(n, id, host),
             Some(Waiting::Answers) => {
                 let questions = self
                     .asked_before(self.entries.len())
@@ -718,8 +745,41 @@ impl Conversation {
     }
 
     /// Builds the plan the stage `n` submitted with the reply `id`: the user
-    /// approved the whole.
-    fn build_stage(&mut self, n: usize, id: u64) -> Option<(u64, ChatRequest)> {
+    /// approved the whole. At a limit of the run, the stage starts anew once
+    /// it goes on. One whose plan leaves no room to build it is over, and the
+    /// run goes on without it (F-307).
+    fn build_stage(
+        &mut self,
+        n: usize,
+        id: u64,
+        host: &mut impl Host,
+    ) -> Option<(u64, ChatRequest)> {
+        if let Some(pause) = self.over_run(false) {
+            self.card_ends(id, PlanState::SetAside);
+            self.stage_mut(n)?.state = StageState::Waiting;
+            self.end_run(Some(pause), host);
+            return None;
+        }
+        if let Some(started) = self.start_build(n, id) {
+            return Some(started);
+        }
+        self.card_ends(id, PlanState::Stopped);
+        let stage = self.stage_mut(n)?;
+        stage.state = StageState::Failed;
+        stage.failure = Some(Failure::Limit);
+        self.next_stage(false, host)
+    }
+
+    /// The card of a stage's plan, from the reply `id`, stands as `state`:
+    /// nothing was built from it.
+    fn card_ends(&mut self, id: u64, state: PlanState) {
+        if let Some(card) = self.plans.iter_mut().find(|p| p.reply == id) {
+            card.state = state;
+            self.plan_changed(id);
+        }
+    }
+
+    fn start_build(&mut self, n: usize, id: u64) -> Option<(u64, ChatRequest)> {
         let card = self.plans.last_mut().filter(|p| p.reply == id)?;
         card.state = PlanState::Building;
         card.approved = Some(card.proposed.clone());
@@ -823,10 +883,21 @@ impl Conversation {
 
     /// The run has cost what the user allows it.
     pub(crate) fn run_over_cost(&self) -> bool {
-        self.stage.is_some()
-            && self
-                .run()
-                .is_some_and(|run| run.cost_usd.is_some_and(|cost| cost >= run.limits.cost_usd))
+        self.run().is_some_and(Run::is_over_cost)
+    }
+
+    /// What keeps the run from its next request: its own sum, or the month's
+    /// budget (F-305). The limits of a stage end that stage alone. `clicked`:
+    /// the app looked at the budget when the user clicked.
+    fn over_run(&self, clicked: bool) -> Option<Pause> {
+        let limit = if self.run_over_cost() {
+            Limit::RunCost
+        } else if !clicked && self.over_month() {
+            Limit::Budget
+        } else {
+            return None;
+        };
+        Some(Pause::Limit(self.reached(limit)))
     }
 
     /// What the run may cost, and what it has.

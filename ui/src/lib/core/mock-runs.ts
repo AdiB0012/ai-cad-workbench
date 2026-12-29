@@ -10,6 +10,8 @@ export interface MockStageEnd {
   questions?: ChatQuestion[];
   /** Whether its checks hold. */
   sound?: boolean;
+  /** A check of it waits for the user's yes to its correction. */
+  to_confirm?: boolean;
   failure?: RunStage['failure'];
   /** Earlier stages it takes something from, by id. Default: those it needs. */
   rests_on?: string[];
@@ -53,6 +55,7 @@ export function newRun(plan: number, input: PlanInput, limits: RunLimits): ChatR
       state: 'waiting',
       plan: null,
       sound: false,
+      to_confirm: false,
       questions: [],
       answers: [],
       failure: null,
@@ -66,7 +69,16 @@ export function newRun(plan: number, input: PlanInput, limits: RunLimits): ChatR
 export function endStage(run: ChatRun, input: PlanInput, n: number, end: MockStageEnd): ChatRun {
   const state = end.state ?? 'built';
   const stages: RunStage[] = run.stages.map((stage, at) =>
-    at === n ? { ...stage, state, sound: state === 'built' && (end.sound ?? true), questions: end.questions ?? [], failure: end.failure ?? null } : stage,
+    at === n
+      ? {
+          ...stage,
+          state,
+          sound: state === 'built' && (end.sound ?? true),
+          to_confirm: end.to_confirm ?? false,
+          questions: end.questions ?? [],
+          failure: end.failure ?? null,
+        }
+      : stage,
   );
   stages.forEach((stage, at) => {
     const gone = needs(input, at).some((need) => {
@@ -94,17 +106,18 @@ export function needs(input: PlanInput, n: number): number[] {
 
 /** `run` as it waits for the user: which stages rest on which, and whether there is something to go on with. */
 export function waits(run: ChatRun, input: PlanInput, pause: ChatRun['pause'], ends: ReadonlyMap<number, MockStageEnd>): ChatRun {
-  const ties: number[][] = [];
-  run.stages.forEach((stage, n) => {
+  const built = (n: number): boolean => run.stages[n]!.state === 'built';
+  /** All that `n` rests on, directly or not. */
+  const under = (n: number): number[] => {
     const named = ends.get(n)?.rests_on;
-    const on = (named ? named.map((id) => run.stages.findIndex((s) => s.id === id)) : needs(input, n)).filter((at) => run.stages[at]!.state === 'built');
-    ties.push(stage.state === 'built' ? [...new Set(on.flatMap((at) => [...ties[at]!, at]))].sort((a, b) => a - b) : []);
-  });
+    const on = (named ? named.map((id) => run.stages.findIndex((s) => s.id === id)) : needs(input, n)).filter(built);
+    return on.flatMap((at) => [at, ...under(at)]);
+  };
   return {
     ...run,
     state: 'waiting',
     pause,
     can_go_on: nextStage(run, input) !== null,
-    stages: run.stages.map((stage, n) => ({ ...stage, rests_on: ties[n]! })),
+    stages: run.stages.map((stage, n) => ({ ...stage, rests_on: built(n) ? [...new Set(under(n))].sort((a, b) => a - b) : [] })),
   };
 }
