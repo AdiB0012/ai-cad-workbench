@@ -313,7 +313,7 @@ STEP is the exchange format for exact geometry, and 3MF is the format for printi
 | F-701 | Import 3MF, OBJ, DXF and SVG. | Should | R2 |
 | F-702 | Export STEP, STL and 3MF. The project pins how closely the triangles of STL and 3MF follow the true surfaces: within 0.01 mm, as every project starts, 0.05 mm or 0.1 mm. The app shows what a part comes to at each, as triangles and file size. | Must | R1 |
 | F-703 | Export DXF, SVG and glTF. | Should | R2 |
-| F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. It is seen, selected and measured, and a sketch or a part can stand on its flat faces. It is in no volume, no check and no export. A STEP file is brought in the same way. | Should | R2 |
+| F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. It is seen, selected and measured, and a sketch or a part can stand on its flat faces. It is in no volume, no check and no export. A STEP file is brought in the same way. A smooth, hollow body of the user's own can be laid over it, made of ordinary features, so the file itself is never changed or printed. | Should | R2 |
 | F-705 | Drawing or photo as input: the AI reads a dimensioned sketch and proposes features. | Could | R3 |
 | F-706 | Bill of materials: printed parts (material, grams, time), bought components and automatically counted fasteners. Export as CSV and XLSX. | Must | R2 |
 | F-707 | Technical drawings: 2D views with key dimensions, as PDF or SVG. | Should | R3 |

@@ -137,7 +137,7 @@ pub fn view(model: &ProjectState, missing: &BTreeSet<String>) -> ImportsView {
                 source: known.source.clone(),
                 license: known.license.clone(),
                 may_share: known.may_share,
-                missing: missing.contains(file),
+                missing: missing.contains(file) && acw_tools::references::is_shown(model, file),
                 parts: holds
                     .iter()
                     .filter(|(_, files)| files.contains(&file))

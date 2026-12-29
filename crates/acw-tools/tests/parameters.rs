@@ -730,7 +730,9 @@ fn every_quantity_of_a_tool_is_known() {
     let mut seen = 0;
     for tool in all["tools"].as_array().unwrap() {
         let name = tool["name"].as_str().unwrap();
-        if !name.starts_with("add_") {
+        // `add_body_over` has no feature of its own: its wall becomes a shell's
+        // `thickness`, and its other lengths take no parameter.
+        if !name.starts_with("add_") || name == "add_body_over" {
             continue;
         }
         let mut found = Vec::new();

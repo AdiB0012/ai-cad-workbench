@@ -2026,6 +2026,10 @@ impl Executor for Routed<'_> {
             Call::AddJoint(input) => {
                 crate::joints::add(&mut self.gate.borrow_mut(), model, ctx, input)
             }
+            // The body follows outlines the worker reads off the model (F-704).
+            Call::AddBodyOver(input) => {
+                crate::body_over::add(&mut self.gate.borrow_mut(), model, ctx, input)
+            }
             // What the user accepts is what the check finds now (F-900).
             Call::AcceptWarning(input) => {
                 crate::acceptance::accept_warning(&mut self.gate.borrow_mut(), model, input)

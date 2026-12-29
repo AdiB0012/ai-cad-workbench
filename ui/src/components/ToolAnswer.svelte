@@ -1,5 +1,5 @@
 <script lang="ts">
-  // What stands below the fields of an import form, however far they scroll:
+  // What stands below the fields of a form that has a draft, however far they scroll:
   // the core's answer to the values as they are, why the form cannot send
   // them now, and its buttons.
   import { getContext, type Snippet } from 'svelte';
@@ -13,7 +13,21 @@
   import Notice from './Notice.svelte';
   import Working from './Working.svelte';
 
-  let { draft, children, height = $bindable(0) }: { draft: Draft; children?: Snippet; height?: number } = $props();
+  let {
+    draft,
+    of = 'design.import',
+    working,
+    children,
+    height = $bindable(0),
+  }: {
+    draft: Draft;
+    /** What the ids of the buttons' actions start with: `apply` and `cancel`, and `look` where the user asks for the preview. */
+    of?: string;
+    /** What to say while the core works, where it takes long. */
+    working?: string;
+    children?: Snippet;
+    height?: number;
+  } = $props();
 
   const core = getContext<CoreState>('core');
   const menu = getContext<EditMenu>('menu');
@@ -25,12 +39,14 @@
     {#if draft.shown?.result}<EditResultLine result={draft.shown.result} />{/if}
     {#if draft.shown && !draft.shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
     {@render children?.()}
+    {#if working !== undefined}<Working busy={draft.looking || menu.sending} text={working} />{/if}
     {#if locked}<p class="hint" role="status">{t(locked)}</p>{/if}
   </div>
   <div class="buttons">
-    <Working busy={menu.sending} />
-    <ActionButton id="design.import.cancel" variant="text" tone="secondary" />
-    <ActionButton id="design.import.apply" variant="text" tone="primary" />
+    {#if working === undefined}<Working busy={menu.sending} />{/if}
+    <ActionButton id={`${of}.cancel`} variant="text" tone="secondary" />
+    {#if draft.onAsk}<ActionButton id={`${of}.look`} variant="text" tone="secondary" />{/if}
+    <ActionButton id={`${of}.apply`} variant="text" tone="primary" />
   </div>
 </div>
 
@@ -51,6 +67,7 @@
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
   }
