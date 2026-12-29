@@ -791,7 +791,7 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
 | `measure@1` | yes | read | safe | Exact measurements of faces, edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or one and a side. | F-109, F-201 |
 | `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
 | `find_faces@1` | yes | read | safe | Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that placed it. | F-106, F-110 |
-| `find_ready_parts@1` | yes | read | safe | The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first. | F-100 |
+| `find_ready_parts@1` | yes | read | safe | Ready-made parts (F-100): motor or servo mount, bearing block, wheel, tyre, wishbone, uprights, rocker, differential housing, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, its fields: ask only for measure_first. | F-100 |
 | `explain_value@1` | yes | read | safe | Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question. | F-208, F-207, F-501 |
 | `get_shopping_list@1` | yes | read | safe | What to print and buy, with counts and prices (F-706). | F-706, F-409 |
 
