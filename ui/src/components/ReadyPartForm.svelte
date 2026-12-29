@@ -3,7 +3,7 @@
   // "Ready-made parts"): what the part is called, what it holds, which
   // screws, how thick. The core answers what each field starts with, what
   // it may be and where its value comes from, so a size from the component
-  // library or from a wheel is there already. The view shows the part as a
+  // library, from a wheel or from the steering is there already. The view shows the part as a
   // ghost while the user types or slides; nothing is committed. "Add" makes
   // the whole part with the call the AI makes too, as one undo step
   // (F-105, AC-23). A refusal shows at its field, and the form stays open.
@@ -22,14 +22,18 @@
     fieldKey,
     READY_ID,
     freeName,
-    lengthText,
+    isAngle,
     namesOf,
+    numberOf,
+    numberText,
+    rangeOf,
     readyCall,
     readyForm,
     sliderOf,
     valuesOf,
     withAnswer,
     wordKey,
+    type Names,
     type ReadyField,
     type ReadyForm,
     type ReadyPart,
@@ -126,15 +130,15 @@
     typed = withAnswer(typed, ready, field.id, text, theirs);
   }
 
-  /** What a length's field shows: what the user typed, or the core's own value. */
+  /** What the field of a length or an angle shows: what the user typed, or the core's own value. */
   function shownText(field: ReadyField): string {
-    return typed[field.id] ?? lengthText(field);
+    return typed[field.id] ?? numberText(field);
   }
 
-  /** Where the slider of a length stands. It follows the pointer, not the core's answer for a position it has left. */
+  /** Where a slider stands. It follows the pointer, not the core's answer for a position it has left. */
   function slidTo(field: ReadyField): number | undefined {
     const text = typed[field.id]?.trim().replace(',', '.');
-    return text && Number.isFinite(Number(text)) ? Number(text) : field.value_mm;
+    return text && Number.isFinite(Number(text)) ? Number(text) : numberOf(field);
   }
 
   /** What the user reads for the word `word` of `field`. */
@@ -143,16 +147,19 @@
     if (own) return t(own);
     const names = namesOf(ready, field.id);
     if (names === 'part') return partName(word);
+    if (names === 'steering') return readable(word);
     const component = names === 'component' && core.components.components.find((c) => c.id === word);
     return component ? nameOf(component) : word;
   }
 
-  /** Where the value of a length comes from, when nobody typed it. */
+  /** Where the value of a field comes from, when nobody typed it. */
   function sourceText(field: ReadyField): string | null {
     if (typed[field.id]?.trim()) return null;
     if (field.measure_first) return t('ready.measure');
     if (!field.known) return null;
-    const from = form?.fields.find((other) => namesOf(ready, other.id) === 'part');
+    const of = (names: Names) => form?.fields.find((other) => namesOf(ready, other.id) === names);
+    if (of('steering')) return t('ready.known.steering');
+    const from = of('part');
     return from ? t('ready.known.part', { part: partName(from.value) }) : t('ready.known.library');
   }
 
@@ -237,6 +244,7 @@
     {#each form?.fields ?? [] as field (field.id)}
       {@const name = t(fieldKey(ready, field.id))}
       {@const slider = sliderOf(field)}
+      {@const range = rangeOf(field)}
       {@const source = sourceText(field)}
       {@const bad = wrong === field.id}
       <!-- A component has a long name, so its list takes the whole width. -->
@@ -265,13 +273,13 @@
               value={shownText(field)}
               oninput={(event) => set(field, event.currentTarget.value)}
               onblur={() => {
-                if (typed[field.id]?.trim() === '') set(field, lengthText(field));
+                if (typed[field.id]?.trim() === '') set(field, numberText(field));
               }}
             />
-            <span class="unit">mm</span>
+            <span class="unit">{isAngle(field) ? '°' : 'mm'}</span>
           {/if}
         </div>
-        {#if slider && field.range_mm}
+        {#if slider && range}
           <input
             class="slider"
             type="range"
@@ -280,8 +288,8 @@
             step={slider.step}
             value={slidTo(field)}
             aria-label={name}
-            aria-valuetext={`${lengthText(field)} mm`}
-            title={t('ready.range', { least: String(field.range_mm[0]), most: String(field.range_mm[1]) })}
+            aria-valuetext={isAngle(field) ? `${numberText(field)}°` : `${numberText(field)} mm`}
+            title={t(isAngle(field) ? 'ready.range.angle' : 'ready.range', { least: String(range[0]), most: String(range[1]) })}
             oninput={(event) => set(field, event.currentTarget.value)}
           />
         {/if}
@@ -296,6 +304,7 @@
       <div class="library"><ActionButton id="ready.library" variant="text" /></div>
     {/if}
     {#if (form?.makes.length ?? 1) > 1}<p class="hint wide">{t('ready.two')}</p>{/if}
+    {#if ready === 'front_upright'}<p class="hint wide">{t('ready.left')}</p>{/if}
     {#if ready === 'tyre'}<p class="hint wide">{t('ready.tpu')}</p>{/if}
     {#if told}<EditResultLine result={told} />{/if}
   </div>

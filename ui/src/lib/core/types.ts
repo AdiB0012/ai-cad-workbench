@@ -3794,7 +3794,8 @@ export interface ToolError {
 export type Why =
   | { kind: 'not_above_zero' | 'not_a_turn' | 'not_a_count'; value: string }
   | { kind: 'not_sides'; least: number; most: number }
-  | { kind: 'out_of_range'; least: string; most: string }
+  | { kind: 'out_of_range' | 'angle_out_of_range'; least: string; most: string }
+  | { kind: 'leans_too_far'; angle: 'camber' | 'toe' | 'caster' | 'kingpin_angle'; least: string; most: string }
   | { kind: 'radius_too_large' | 'lock_too_large'; largest: string }
   | { kind: 'lock_too_small'; smallest: string }
   | { kind: 'wrong_unit'; needs: 'length' | 'angle' | 'number' }

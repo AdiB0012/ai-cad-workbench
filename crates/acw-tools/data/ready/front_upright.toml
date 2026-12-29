@@ -18,7 +18,7 @@
 
 schema_version = 1
 id = "front_upright"
-about = "Holds the axle of a wheel that steers, in two ball bearings. It turns between two bought ball joints, one above and one below, and an arm takes the tie rod."
+about = "Holds the axle of a wheel that steers, in two ball bearings between two ball joints, with an arm for the tie rod. This is the left one, and the right one mirrors it. It stands turned as its wheel."
 design = "Drawn for AI CAD Workbench. No kit and no maker's part was copied."
 
 [[fields]]
@@ -39,7 +39,7 @@ why = { en = "The wall round the bearings", de = "Die Wand um die Lager" }
 [[fields]]
 id = "steering"
 ask.steering = { angles = { camber = [-5.0, 5.0], toe = [-5.0, 5.0], caster = [-15.0, 15.0], kingpin_angle = [-15.0, 15.0] } }
-why = { en = "The steering of the project that the arm is made for", de = "Die Lenkung des Projekts, für die der Arm gemacht ist" }
+why = { en = "The steering of the project that the arm is made for. In its place, turn the part by minus its camber about X and minus its toe about Z", de = "Die Lenkung des Projekts, für die der Hebel gemacht ist. An seinem Platz wird das Teil um minus den Sturz um X gedreht und um minus die Spur um Z" }
 
 [[fields]]
 id = "joint_h"
@@ -57,7 +57,7 @@ why = { en = "How far above the axle the ball of the tie rod lies, or below it w
 id = "side"
 given = "{steering.side}"
 ask.choice = { any = ["rear", "front"], default = "rear" }
-why = { en = "Whether the arm points to the rear or to the front", de = "Ob der Arm nach hinten oder nach vorne zeigt" }
+why = { en = "Whether the arm points to the rear or to the front", de = "Ob der Hebel nach hinten oder nach vorne zeigt" }
 
 # Outward, the block has to cover the ball joint at the end of the arm, since
 # the wheel keeps clear of the block. So a large joint lets it lean less.
@@ -65,18 +65,18 @@ why = { en = "Whether the arm points to the rear or to the front", de = "Ob der 
 id = "angle"
 given = "{steering.angle}"
 ask.angle = { min = "-min(25 deg, atan2(0.8 * (20.8 mm - {joint.thread_insert} / 2 - max({joint.thread_insert} / 2 + 1.7 mm, {joint.width} / 2)), {bearing.seat} / 2 + {wall} + {joint.width} / 2 + 5 mm))", max = 35.0, default = 0.0, step = 0.5 }
-why = { en = "How far the arm leans inward. In line with the middle of the rear axle, both front wheels roll about one point in a turn", de = "Wie weit sich der Arm nach innen neigt. In einer Linie mit der Mitte der Hinterachse rollen beide Vorderräder in der Kurve um einen Punkt" }
+why = { en = "How far the arm leans inward. In line with the middle of the rear axle, both front wheels roll about one point in a turn", de = "Wie weit sich der Hebel nach innen neigt. In einer Linie mit der Mitte der Hinterachse rollen beide Vorderräder in der Kurve um einen Punkt" }
 
 [[fields]]
 id = "arm"
 given = "{steering.arm}"
 ask.length = { min = "({bearing.seat} / 2 + {wall} + {joint.width} / 2 + 1.5 mm + abs({steer_z}) * (abs(tan({steering.caster})) + abs(tan({steering.kingpin_angle}) * sin({steering.toe})))) / cos(abs({angle}) + abs({steering.toe}))", max = "min(70 mm, (20.8 mm - {joint.thread_insert} / 2 - max({joint.thread_insert} / 2 + 1.7 mm, {joint.width} / 2)) / max(-sin({angle}), 0.01))", default = 28.0, step = 0.1 }
-why = { en = "How long the arm is, from the line through both ball joints to the ball of the tie rod, seen from above", de = "Wie lang der Arm ist, von der Linie durch beide Kugelgelenke bis zur Kugel der Spurstange, von oben gesehen" }
+why = { en = "How long the arm is, from the line through both ball joints to the ball of the tie rod, seen from above", de = "Wie lang der Hebel ist, von der Linie durch beide Kugelgelenke bis zur Kugel der Spurstange, von oben gesehen" }
 
 [[fields]]
 id = "depth"
 ask.length = { min = "max(2 * {bearing.width} + 2.5 mm, {joint.thread_insert} / 2 + 1.7 mm + max({joint.thread_insert} / 2 + 1.7 mm, {joint.width} / 2) + max({joint_h} * (abs(tan({steering.kingpin_angle})) + abs(tan({steering.caster}) * sin({steering.toe})) + abs(sin({steering.camber}))), abs({steer_z}) * (abs(tan({steering.kingpin_angle})) + abs(sin({steering.camber}))) + ({arm} + 3 mm) * abs(sin({steering.toe})) - {arm} * sin({angle})))", max = 30.0, default = 12.0, step = 0.5 }
-why = { en = "How deep it is along the axle, without what an arm that leans inward adds", de = "Wie tief er entlang der Achse ist, ohne das, was ein nach innen geneigter Arm dazugibt" }
+why = { en = "How deep it is along the axle, without what an arm that leans inward adds", de = "Wie tief er entlang der Achse ist, ohne das, was ein nach innen geneigter Hebel dazugibt" }
 
 [[sizes]]
 id = "round"
@@ -86,17 +86,17 @@ why = { en = "The radius of the block round the bearings", de = "Der Radius des 
 [[sizes]]
 id = "half"
 value = "{joint.thread_insert} / 2 + 1.7 mm"
-why = { en = "Half the width of the posts and the arm: an insert with a wall round it", de = "Die halbe Breite der Pfosten und des Arms: ein Gewindeeinsatz mit einer Wand darum" }
+why = { en = "Half the width of the posts and the arm: an insert with a wall round it", de = "Die halbe Breite der Pfosten und des Hebels: ein Gewindeeinsatz mit einer Wand darum" }
 
 [[sizes]]
 id = "camber"
 value = "{steering.camber}"
-why = { en = "How far the wheel leans: below 0 its top leans in. The upright stands turned by it", de = "Wie weit sich das Rad neigt: Unter 0 neigt es sich oben nach innen. Der Achsschenkel steht um so viel gedreht" }
+why = { en = "How far the wheel leans: below 0 its top leans in. In its place the upright is turned by minus this about X", de = "Wie weit sich das Rad neigt: Unter 0 neigt es sich oben nach innen. An seinem Platz ist der Achsschenkel um minus so viel um X gedreht" }
 
 [[sizes]]
 id = "toe"
 value = "{steering.toe}"
-why = { en = "How far the wheel points in at its front. The upright stands turned by it", de = "Wie weit das Rad vorne nach innen zeigt. Der Achsschenkel steht um so viel gedreht" }
+why = { en = "How far the wheel points in at its front. In its place the upright is turned by minus this about Z", de = "Wie weit das Rad vorne nach innen zeigt. An seinem Platz ist der Achsschenkel um minus so viel um Z gedreht" }
 
 [[sizes]]
 id = "caster"
@@ -153,22 +153,22 @@ why = { en = "How far inward the ball of the tie rod lies", de = "Wie weit innen
 [[sizes]]
 id = "arm_top"
 value = "{steer_z} * cos({camber}) - ({back} * sin({toe}) + {in} * cos({toe})) * sin({camber}) - {joint.eye} / 2"
-why = { en = "The upper side of the arm, where the ball of the tie rod sits", de = "Die Oberseite des Arms, wo die Kugel der Spurstange sitzt" }
+why = { en = "The upper side of the arm, where the ball of the tie rod sits", de = "Die Oberseite des Hebels, wo die Kugel der Spurstange sitzt" }
 
 [[sizes]]
 id = "arm_t"
 value = "{joint.thread_insert_depth} + 1.8 mm"
-why = { en = "How thick the arm is at its end: the insert goes in all the way", de = "Wie dick der Arm am Ende ist: Der Gewindeeinsatz geht ganz hinein" }
+why = { en = "How thick the arm is at its end: the insert goes in all the way", de = "Wie dick der Hebel am Ende ist: Der Gewindeeinsatz geht ganz hinein" }
 
 [[sizes]]
 id = "way"
 value = "{steer_x} / abs({steer_x})"
-why = { en = "Which way the arm points: 1 is to the rear, and -1 to the front", de = "Wohin der Arm zeigt: 1 ist nach hinten, und -1 nach vorne" }
+why = { en = "Which way the arm points: 1 is to the rear, and -1 to the front", de = "Wohin der Hebel zeigt: 1 ist nach hinten, und -1 nach vorne" }
 
 [[sizes]]
 id = "inner"
 value = "{half} + 0.6 mm + max({steer_y}, abs({post_y}))"
-why = { en = "How far inward the flat side lies that it prints on: as far as the arm and the posts need", de = "Wie weit innen die flache Seite liegt, auf der er gedruckt wird: so weit, wie der Arm und die Pfosten es brauchen" }
+why = { en = "How far inward the flat side lies that it prints on: as far as the arm and the posts need", de = "Wie weit innen die flache Seite liegt, auf der er gedruckt wird: so weit, wie der Hebel und die Pfosten es brauchen" }
 
 [[steps]]
 tool = "add_sketch"
@@ -257,7 +257,7 @@ tool = "add_sketch"
 [steps.input]
 part = "{part}"
 id = "arm_outline"
-intent = { en = "The arm for the tie rod, wide at the block and flat under the ball", de = "Der Arm für die Spurstange, breit am Block und flach unter der Kugel" }
+intent = { en = "The arm for the tie rod, wide at the block and flat under the ball", de = "Der Hebel für die Spurstange, breit am Block und flach unter der Kugel" }
 on = { plane = "XZ", offset_mm = "={inner}" }
 entities = [
   { id = "top", line = { from_mm = ["={way} * ({joint.width} / 2 + 1 mm) - {steer_x}", "={arm_top}"], to_mm = ["=-{steer_x} - {way} * {half}", "={arm_top}"] } },
@@ -273,7 +273,7 @@ tool = "add_extrude"
 [steps.input]
 part = "{part}"
 id = "arm"
-intent = { en = "The tie rod pulls and pushes at the end of this arm", de = "Die Spurstange zieht und drückt am Ende dieses Arms" }
+intent = { en = "The tie rod pulls and pushes at the end of this arm", de = "Die Spurstange zieht und drückt am Ende dieses Hebels" }
 profile = "arm_outline"
 distance_mm = "={inner} - {steer_y} + {half}"
 direction = "reverse"

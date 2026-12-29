@@ -5,7 +5,7 @@ import { createMockCore } from './core/mock';
 import recorded from './core/mock-ready.json';
 import de from './i18n/de.json';
 import en from './i18n/en.json';
-import { fieldKey, freeName, READY_PARTS, readyCall, readyForm, readyPicture, sliderOf, valuesOf, withAnswer, wordKey, type ReadyForm } from './ready';
+import { fieldKey, freeName, isAngle, numberText, READY_PARTS, readyCall, readyForm, readyPicture, sliderOf, valuesOf, withAnswer, wordKey, type ReadyForm } from './ready';
 
 /** What the core answers for each form as it starts, as a test of the core keeps it. */
 const FORMS = (recorded as unknown as { form: ReadyForm }[]).map(({ form }) => form);
@@ -32,8 +32,8 @@ describe('what the gallery shows of the core (ACW-150)', () => {
         expect(en, key).toHaveProperty([key]);
         expect(de, key).toHaveProperty([key]);
       }
-      // A size such as M3 and a number stand for themselves, and a component has its own name.
-      const words = fields.flatMap((field) => field.options ?? []).filter((word) => /^[a-z]+$/.test(word) && word !== 'wheel');
+      // A size such as M3 and a number stand for themselves. A component, a part and a steering have their own names.
+      const words = fields.flatMap((field) => field.options ?? []).filter((word) => /^[a-z]+$/.test(word) && !['wheel', 'steering'].includes(word));
       for (const word of words) expect(wordKey(word), word).not.toBeNull();
     }
   });
@@ -61,6 +61,10 @@ describe('the answers', () => {
     const typed = { ears: '55', holes_x: '49', wall: '5' };
     expect(withAnswer(typed, 'servo_mount', 'servo', 'other', theirs)).toEqual({ wall: '5', servo: 'other' });
     expect(withAnswer(typed, 'servo_mount', 'ear_screw', 'M2', theirs)).toEqual({ ...typed, ear_screw: 'M2' });
+    // The steering gives the arm of an upright, and the ball joint does not.
+    const arm = { arm: '30' };
+    expect(withAnswer(arm, 'front_upright', 'joint', 'other', new Set(['arm']))).toEqual({ arm: '30', joint: 'other' });
+    expect(withAnswer(arm, 'front_upright', 'steering', 'none', new Set(['arm']))).toEqual({ steering: 'none' });
     // The cup of an axle has nothing to do with the ball joint.
     const axle = { cup_d: '13.5', cup_y: '4' };
     expect(withAnswer(axle, 'rear_upright', 'joint', 'other', new Set(['cup_d', 'cup_y']))).toEqual({ ...axle, joint: 'other' });
@@ -70,6 +74,8 @@ describe('the answers', () => {
     const field = (range_mm: [number, number], step_mm: number) => ({ id: 'ears', about: '', value: '', value_mm: range_mm[0], range_mm, step_mm });
     expect(sliderOf(field([49.6, 80.6], 0.5))).toEqual({ min: 50, max: 80.5, step: 0.5 });
     expect(sliderOf(field([5.5, 19.8], 0.1))).toEqual({ min: 5.5, max: 19.8, step: 0.1 });
+    const angle = { id: 'angle', about: '', value: '', value_deg: 15.344623, range_deg: [-20.9, 35] as [number, number], step_deg: 0.5 };
+    expect([sliderOf(angle), numberText(angle), isAngle(angle)]).toEqual([{ min: -20.5, max: 35, step: 0.5 }, '15.345', true]);
     // Nothing to slide between.
     expect(sliderOf(field([3.1, 3.4], 0.5))).toBeNull();
     expect(sliderOf({ id: 'screw', about: '', value: 'M3', options: ['M3'] })).toBeNull();

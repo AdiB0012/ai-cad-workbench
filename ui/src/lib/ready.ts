@@ -46,14 +46,17 @@ export function readyPicture(id: ReadyPart): string | undefined {
 export interface ReadyField {
   id: string;
   about: string;
-  /** What it holds: a word, or a length with its unit or as an expression. */
+  /** What it holds: a word, or a length or an angle with its unit or as an expression. */
   value: string;
   value_mm?: number;
-  /** The words it takes. A length has none. */
+  value_deg?: number;
+  /** The words it takes. A length and an angle have none. */
   options?: string[];
   range_mm?: [number, number];
+  range_deg?: [number, number];
   step_mm?: number;
-  /** The component library or another part gives it. */
+  step_deg?: number;
+  /** The component library, another part or the steering gives it. */
   known?: boolean;
   /** The user has to measure it: the library should know it and does not, or it is a size of something the app does not have. */
   measure_first?: boolean;
@@ -74,13 +77,13 @@ export function readyForm(measure: Record<string, unknown>): ReadyForm | null {
   return form ?? null;
 }
 
-/** What the user typed, by field: a word picked from a list, or a length as text. */
+/** What the user typed, by field: a word picked from a list, or a length or an angle as text. */
 export type Typed = Readonly<Record<string, string>>;
 
 /** What `field` holds as a word that names something else in the app. */
-export type Names = 'component' | 'part' | null;
+export type Names = 'component' | 'part' | 'steering' | null;
 
-/** The fields that name a component of the library or a part of the project. Every other word has a text of its own, or is a size such as M3. */
+/** The fields that name a component of the library, or a part or a steering of the project. Every other word has a text of its own, or is a size such as M3. */
 const NAMES: Record<string, Names> = {
   'motor_mount.motor': 'component',
   'servo_mount.servo': 'component',
@@ -93,15 +96,19 @@ const NAMES: Record<string, Names> = {
   'battery_tray.battery': 'component',
   'electronics_box.holds': 'component',
   'tyre.wheel': 'part',
+  'front_upright.steering': 'steering',
 };
 
-/** Whether the words of the field `field` are components or parts. */
+/** Whether the words of the field `field` are components, parts or steerings. */
 export function namesOf(part: string, field: string): Names {
   return NAMES[`${part}.${field}`] ?? null;
 }
 
 /** What the user measures on something no field names, such as the cup of an axle: another component leaves it as it is. */
 const APART: ReadonlySet<string> = new Set(['rear_upright.cup_d', 'rear_upright.cup_y']);
+
+/** A component that gives no other field its value: the steering gives them. */
+const GIVES_NONE: ReadonlySet<string> = new Set(['front_upright.joint']);
 
 /** What the window calls the field `field` of the ready-made part `part`. */
 export function fieldKey(part: string, field: string): MessageKey {
@@ -134,30 +141,47 @@ export function valuesOf(typed: Typed, form: ReadyForm | null, parameters: reado
   return Object.fromEntries(given.map(([id, text]) => [id, words.has(id) ? text : quantityValue(text, parameters)]));
 }
 
+/** Whether `field` holds an angle, in degrees. Any other number of a form is a length, in mm. */
+export function isAngle(field: ReadyField): boolean {
+  return field.step_deg !== undefined;
+}
+
+/** What a length or an angle comes to, in mm or degrees. */
+export function numberOf({ value_mm, value_deg }: ReadyField): number {
+  return value_mm ?? value_deg ?? 0;
+}
+
+/** The least and the most of a length or an angle. */
+export function rangeOf({ range_mm, range_deg }: ReadyField): [number, number] | undefined {
+  return range_mm ?? range_deg;
+}
+
 /**
- * The slider of a length, on whole steps: a bound the core works out, such
- * as 49.6 mm, is none. `null` for a word, and where no two steps fit.
+ * The slider of a length or an angle, on whole steps: a bound the core works
+ * out, such as 49.6 mm, is none. `null` for a word, and where no two steps fit.
  */
-export function sliderOf({ range_mm, step_mm }: ReadyField): { min: number; max: number; step: number } | null {
-  if (!range_mm || !step_mm) return null;
-  const tidy = (steps: number) => Math.round(steps * step_mm * 1000) / 1000;
+export function sliderOf(field: ReadyField): { min: number; max: number; step: number } | null {
+  const [range, step] = [rangeOf(field), field.step_mm ?? field.step_deg];
+  if (!range || !step) return null;
+  const tidy = (steps: number) => Math.round(steps * step * 1000) / 1000;
   // A bound on a step may miss it by rounding alone.
-  const [min, max] = [tidy(Math.ceil(range_mm[0] / step_mm - 1e-6)), tidy(Math.floor(range_mm[1] / step_mm + 1e-6))];
-  return min < max ? { min, max, step: step_mm } : null;
+  const [min, max] = [tidy(Math.ceil(range[0] / step - 1e-6)), tidy(Math.floor(range[1] / step + 1e-6))];
+  return min < max ? { min, max, step } : null;
 }
 
-/** A length of the form as its field shows it, in mm. */
-export function lengthText(field: ReadyField): string {
-  return String(Math.round((field.value_mm ?? 0) * 1000) / 1000);
+/** A length or an angle of the form as its field shows it, in mm or degrees. */
+export function numberText(field: ReadyField): string {
+  return String(Math.round(numberOf(field) * 1000) / 1000);
 }
 
 /**
- * What the user typed once `field` holds `text`. Another component or
- * another wheel has other sizes, so what was typed of the one before goes:
- * the fields in `theirs`, which it gives or should give.
+ * What the user typed once `field` holds `text`. Another component, wheel or
+ * steering has other sizes, so what was typed of the one before goes: the
+ * fields in `theirs`, which it gives or should give.
  */
 export function withAnswer(typed: Typed, part: string, field: string, text: string, theirs: ReadonlySet<string>): Typed {
-  const kept = namesOf(part, field) === null ? typed : Object.fromEntries(Object.entries(typed).filter(([id]) => !theirs.has(id) || APART.has(`${part}.${id}`)));
+  const gives = namesOf(part, field) !== null && !GIVES_NONE.has(`${part}.${field}`);
+  const kept = !gives ? typed : Object.fromEntries(Object.entries(typed).filter(([id]) => !theirs.has(id) || APART.has(`${part}.${id}`)));
   return { ...kept, [field]: text };
 }
 
