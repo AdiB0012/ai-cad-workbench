@@ -180,6 +180,11 @@ fn a_suspension_is_moved_by_its_wheel_and_its_rack() {
         "{lift:?}"
     );
 
+    // A wheel that turns all the way round has no end to stay at.
+    let rolls = Way::together(steer, &found[2]);
+    assert_eq!(rolls.len(), 2);
+    assert!(rolls.iter().all(|way| way.drive == found[2]));
+
     let ways = Way::together(lift, steer);
     assert_eq!(ways.len(), 4);
     let up = |way: &&Way| way.drive == *steer && way.held.as_ref().unwrap().1 > 0.0;
@@ -227,6 +232,22 @@ fn a_loop_without_a_wheel_is_moved_by_the_joint_that_ends_it() {
     assert_eq!(names(&found), ["turn"]);
     let off = (found[0].lowest + 20.0).abs() + (found[0].highest - 20.0).abs();
     assert!(off < 1e-9, "{found:?}");
+
+    // The rocker has no range of its own, but that of the crank ends its way.
+    let track = Track::Joint {
+        joint: "swing".into(),
+        zero: 0.0,
+    };
+    let round = Drive {
+        track,
+        lowest: -ROUND_DEG,
+        highest: ROUND_DEG,
+        free: true,
+        ..found[0].clone()
+    };
+    let (swing, _) = travelled(&links, &places, &[], &round).unwrap();
+    assert!(swing.highest - swing.lowest < 180.0, "{swing:?}");
+    assert!(!swing.free && swing.ends().len() == 2);
 }
 
 #[test]

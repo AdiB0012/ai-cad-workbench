@@ -576,12 +576,13 @@ A wheel may stand free and still cut into the body at full lock (F-113). So the 
 
 - **Each joint by itself**, through its whole range, with every other one in its place. One that is free goes once round. A ball leans to eight sides, and round at its full tilt.
 - **A loop** moves as a whole ("Joints that close a loop"), so not each of its joints is a way of its own. Its wheels go up and down, and then the core takes the joints that still move something while the wheels stay where they are, first the ones whose own range ends their travel. For a front suspension these are the lift of the wheel and the steering rack.
-- **Two together**, such as steering and suspension: each goes through its travel while the other is held at either end of its own. Only the pairs of parts that both of them move past each other, and that could come near then, are looked at. What a joint does by itself is told once: a finding of two together is only for parts that no single joint runs into each other. Three at once are not looked at, and neither is a second one held half way.
+- **Two together**, such as steering and suspension: each goes through its travel while the other is held at either end of its own. What turns all the way round, and a ball, have no end to stay at. So these only go while the other one is held, and two of them are not looked at together. Only the pairs of parts that both of them move past each other, and that could come near then, are looked at. What a joint does by itself is told once: a finding of two together is only for parts that no single joint runs into each other. Three at once are not looked at, and neither is a second one held half way.
 - **In steps** so close that between two of them every part goes about as on a screw: 15° or 20 mm for one joint, 2° or 1 mm in a loop, and closer where a linkage near the end of its reach turns fast.
 
 **What the worker says** (`motion`, "Worker API"). For each two parts and each way: the first place on each side at which two items run into each other, or how near they come. Nothing slips through between two steps, since it works out how far any point can go on a stretch and halves the stretch until nothing on it can meet (Mirtich, "Impulse-based Dynamic Simulation of Rigid Body Systems", 1996, 2.3). It measures on meshes that stray from the surfaces by at most 0.05 mm.
 
 - **The first touch** is right within half a degree (AC-13), as a rule within 0.05°. The smallest gap is right within 0.1 mm or a tenth of it.
+- **A gap counts when the way makes it**, by getting smaller by more than 0.1 mm. One that stays, such as the play of a joint or the distance to a rail, hides no other: where faces of the two lie near each other and only slide along themselves, a strip of half the clearance beside these faces is left out, and the rest of both parts is measured. What comes near within such a strip is not told, and neither is a gap that never gets smaller than another one the two stood at.
 - **What only touches is no finding**: a wheel on its axle, a slide in its guide, a stop reached at the end of a range. Two parts that graze each other by less than 0.1 mm may go unseen.
 - **What a fit explains** is none either, as in "Collisions between placed parts". A pin that tilts in the hole of a ball joint counts nowhere inside the ball it needs for its tilt.
 - **What shares space in the places** is a collision there and not told a second time.
@@ -592,13 +593,13 @@ A wheel may stand free and still cut into the body at full lock (F-113). So the 
 | --- | --- |
 | Collision on the way | Two parts run into each other. Once for each joint and each side it goes to |
 | Too near on the way | They come nearer than the clearance, and nearer than they are in their places, and never touch |
-| Smallest gap | The least that a joint leaves between two parts, told below the clearance or 5 mm. Two parts that a joint holds together have none |
+| Smallest gap | The least that a joint leaves between two parts, told below the clearance or 5 mm. Two parts that a joint holds together are near each other as they are made, so theirs is told only below the clearance |
 
 A finding holds the joints that are not in their places and how far they are moved, so that the view can go there. Room that a component keeps free is not looked at on the way: a cable may bend, and a wheel may pass where air comes in.
 
 **What is kept.** An answer is kept under the two shapes, every step of how the second stands to the first, and the clearance. So a change asks only about the pairs whose way it alters, and an undo about none. The ways of the last three models are kept too: a proposal, the committed one, and the one before it.
 
-**When.** The app asks the worker of the checks, four ways at a time, after the collisions, the print checks and the order of assembly. Each way is worked out just before it is asked about, in small pieces, so that a command never waits for more than one. Measured on four cores: a front corner of ten parts, with wishbones, push rod, rocker, rack and shock, is done within 45 s of opening its project, the rebuild and the print checks included.
+**When.** The app asks the worker of the checks, four ways at a time, after the collisions, the print checks and the order of assembly. Each way is worked out just before it is asked about, in small pieces, so that a command never waits for more than one. Measured on four cores: a front corner of ten parts, with wishbones, push rod, rocker, rack and shock, is done within 50 s of opening its project, the rebuild and the print checks included.
 
 **What the assistant is told**
 
@@ -937,7 +938,7 @@ The request gives the parts as `collide` does, and two of them for each way:
 
 - `at` is how the second part stands to the first at every step, and `from` the step at which the joint is in its place. The worker goes from there up the steps and down them. Between two steps the part goes along a screw.
 - `met` has at most one entry for each side: the `step` of the first touch, which may lie between two, `at_mm`, and the two items with their faces, named as in `collide`. `standing` lists the items that share space at `from`, which are left out.
-- `gap` is there when nothing meets: `gap_mm` at `step`, the two points `from_mm` and `to_mm`, the faces, and `here_mm`, how near the two are at `from`. It is left out from `within_mm` on.
+- `gap` is there when nothing meets: `gap_mm` at `step`, the two points `from_mm` and `to_mm`, and the faces. It is left out from `within_mm` on, and when it is no smaller than at `from`.
 - `balls` gives the ball joints between the two: their middle in each part, and how far they tilt. `a_slide_mm` and `b_slide_mm` say how far the rod of a shock is out at each step.
 - Items that could not be looked at are listed under `failed`, and a part that does not replay fails the call and is named, as for `collide` (`workers/acw_geometry/motion.py`).
 

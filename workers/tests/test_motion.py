@@ -135,6 +135,17 @@ def test_what_only_touches_is_no_collision() -> None:
     assert 20 * (up["step"] - 1) == pytest.approx(10, abs=0.15)
 
 
+def test_a_round_wheel_that_spins_is_as_near_as_it_stands_and_one_with_a_valve_not() -> None:
+    wheel, post = disc("wheel", 40, 10), block("post", 21, -5, 30, 5, 10)
+    around = turned("z", [-180, -90, 0, 90, 180])
+    assert went(post, wheel, around, 2, within_mm=5.0) == {"met": [], "standing": []}
+    # A pin at its rim comes round to the post.
+    valve = [*wheel, *block("valve", -20.4, -1, -15, 1, 10)]
+    valve[3]["operation"] = "add"
+    gap = went(post, valve, around, 2, within_mm=5.0)["gap"]
+    assert gap["gap_mm"] == pytest.approx(21 - math.hypot(20.4, 1), abs=0.03)
+
+
 def test_round_faces_that_only_slide_along_themselves_still_end_somewhere() -> None:
     # A quarter of a flat ring turns under a pin that stands in its way, and
     # round and flat faces alone would never tell.
@@ -234,7 +245,6 @@ def test_the_smallest_gap_on_the_way_is_named_with_its_place() -> None:
     gap = answer["gap"]
     assert gap["gap_mm"] == pytest.approx(2.0, abs=0.1)
     assert -10 + 5 * gap["step"] == pytest.approx(13, abs=2.5)
-    assert gap["here_mm"] is None
     assert gap["a_faces"] == ["wall.side[wall_front]"]
     assert gap["b_faces"] == ["peg.side[rim]"]
     assert math.dist(gap["from_mm"], gap["to_mm"]) == pytest.approx(gap["gap_mm"], abs=1e-6)
@@ -242,11 +252,95 @@ def test_the_smallest_gap_on_the_way_is_named_with_its_place() -> None:
     assert "gap" not in went(wall, peg, way, 0, within_mm=1.5)
 
 
-def test_a_gap_that_stays_the_same_is_the_one_where_the_way_begins() -> None:
-    answer = went(disc("in", 30, 10), disc("out", 20, 5, low=11.0), turned("z", [-180, 0, 180]), 1,
-                  within_mm=5.0)
-    assert answer["gap"]["gap_mm"] == pytest.approx(1.0, abs=1e-6)
-    assert answer["gap"]["here_mm"] == pytest.approx(1.0, abs=1e-6)
+def test_a_gap_that_stays_the_same_is_none_of_the_way() -> None:
+    top, disc_ = disc("in", 30, 10), disc("out", 20, 5, low=11.0)
+    assert "gap" not in went(top, disc_, turned("z", [-180, 0, 180]), 1, within_mm=5.0)
+    # Nor is one that gets smaller by less than what the triangles may stray.
+    wall, near = block("wall", 0, 0, 10, 10, 10), block("near", 11, 0, 20, 10, 10)
+    assert "gap" not in went(wall, near, slid((1, 0, 0), [0, -0.05]), 0, within_mm=5.0)
+    assert went(wall, near, slid((1, 0, 0), [0, -0.4]), 0, within_mm=5.0)["gap"]["gap_mm"] \
+        == pytest.approx(0.6, abs=0.01)
+
+
+@pytest.mark.parametrize("bodies", [1, 2])
+@pytest.mark.parametrize("beside", [0.0, 0.5])
+def test_a_rail_beside_the_way_hides_no_stop_that_comes_near(bodies: int, beside: float) -> None:
+    # A slide goes along a rail, which it touches or keeps the same gap to,
+    # until it is 0.8 mm from the stop at the end.
+    rail = [*block("rail", -10, -10 - beside, 60, -beside, 10), *block("stop", 40.8, -5, 60, 20, 10)]
+    if bodies == 1:
+        rail[3]["operation"] = "add"
+    else:
+        rail[3]["body"] = "other"
+    slide = block("slide", 0, 0, 10, 10, 10)
+    gap = went(rail, slide, slid((1, 0, 0), [0, 15, 30]), 0, within_mm=2.0)["gap"]
+    assert gap["gap_mm"] == pytest.approx(0.8, abs=0.01)
+    assert gap["step"] == pytest.approx(2, abs=0.01)
+    assert gap["a_body"] == ("main" if bodies == 1 else "other")
+    assert gap["a_faces"] == ["stop.side[stop_left]"]
+
+
+def clevis(floor: float) -> Features:
+    """Two cheeks 6.4 mm apart with a pin of 4 mm across, on a floor whose top
+    is `floor` below the middle of the pin, all along Z."""
+    parts = [sketch("p", [circle("pin_rim", 0, 0, 4)], offset_mm=-7.0), extrude("pin", "p", 14.0),
+             *block("low", -5, -floor - 1, 5, 5, 4, low=-7.2), *block("high", -5, -floor - 1, 5, 5, 4, low=3.2),
+             *block("floor", -5, -floor - 5, 40, -floor, 14.4, low=-7.2)]
+    for feature in parts[3::2]:
+        feature["operation"] = "add"
+    return parts
+
+
+def arm() -> Features:
+    """An arm 6 mm thick with its hole of 4.2 mm at the origin."""
+    return [*block("arm", -4, -3, 30, 3, 6, low=-3.0), hole("bore", [("m", 0, 0)], 4.2, on="arm.end")]
+
+
+def test_the_play_of_a_joint_hides_nothing_and_is_nothing_itself() -> None:
+    # The arm has 0.2 mm to each cheek, and past the edges of these go more
+    # and more of its own on its way.
+    down = turned("z", [-20, -10, 0])
+    assert "gap" not in went(clevis(20), arm(), down, 2, within_mm=2.0)
+    # Its far lower corner comes nearest to the floor.
+    low = 30 * math.sin(math.radians(20)) + 3 * math.cos(math.radians(20))
+    gap = went(clevis(low + 0.7), arm(), down, 2, within_mm=2.0)["gap"]
+    assert gap["gap_mm"] == pytest.approx(0.7, abs=0.02)
+    assert gap["step"] == pytest.approx(0, abs=0.01)
+    assert gap["a_faces"] == ["floor.side[floor_back]"]
+
+
+@pytest.mark.parametrize("above", [0.0, 0.3])
+def test_a_slide_over_the_holes_of_its_guide_is_not_near_them(above: float) -> None:
+    guide = [*block("floor", -40, -10, 40, 10, 5),
+             hole("holes", [(f"m{n}", x, 0) for n, x in enumerate((-30, 20, 30))], 4, on="floor.end")]
+    slide = block("slide", -5, -5, 5, 5, 8, low=5.0 + above)
+    assert "gap" not in went(guide, slide, slid((1, 0, 0), [-30, 0, 30]), 1, within_mm=2.0)
+
+
+def test_a_crank_that_passes_under_an_arm_is_near_it_only_there() -> None:
+    # Its hub stands on a plate all the way round, and its far end goes under
+    # an arm of the same part with 0.3 mm between them.
+    plate = [*disc("plate", 20, 5), *block("post", 40, -5, 50, 5, 20), *block("arm", 25, -5, 50, 5, 5, low=10.3)]
+    plate[3]["body"] = "other"
+    plate[5].update(body="other", operation="add")
+    crank = block("crank", -5, -4, 32, 4, 5, low=5.0)
+    gap = went(plate, crank, turned("z", [-180, -90, 0, 90]), 0, within_mm=1.0)["gap"]
+    assert gap["gap_mm"] == pytest.approx(0.3, abs=0.01)
+    assert abs(-180 + 90 * gap["step"]) < 25
+
+
+def test_a_pin_in_its_ball_joint_is_not_near_the_edge_of_the_hole() -> None:
+    eye = [*disc("eye", 14, 6, low=-3.0), hole("bore", [("m", 0, 0)], 6.0, on="eye.end")]
+    pin = disc("pin", 4.0, 30, low=-15.0)
+    ball = [{"a_mm": [0, 0, 0], "b_mm": [0, 0, 0], "tilt_deg": 15.0}]
+    tilt = turned("x", [-15, 0, 15])
+    assert went(eye, pin, tilt, 1, within_mm=1.0, balls=ball) == {"met": [], "standing": []}
+    # A collar on the pin gets near its flat side: 7 mm out, 5 mm up.
+    collar = [*pin, *disc("collar", 20, 2, low=5.5)]
+    collar[3]["operation"] = "add"
+    gap = went(eye, collar, tilt, 1, within_mm=1.0, balls=ball)["gap"]
+    t = math.radians(15)
+    assert gap["gap_mm"] == pytest.approx(5.5 - 3 * math.cos(t) - 7 * math.sin(t), abs=0.05)
 
 
 # ---- The request -------------------------------------------------------------

@@ -101,10 +101,11 @@ impl Kernel {
         let nearest = (0..=last)
             .map(there)
             .min_by(|(_, x), (_, y)| x.1.total_cmp(&y.1))
-            .filter(|(_, (_, gap))| met.is_empty() && *gap < way["within_mm"].as_f64().unwrap());
+            .filter(|(_, (_, gap))| met.is_empty() && *gap < way["within_mm"].as_f64().unwrap())
+            // One that is there from the beginning is none of the way.
+            .filter(|(_, (_, gap))| *gap < here.1 - 0.1);
         let gap = nearest.map(|(step, ((low, high), gap))| {
-            with(json!({ "step": step, "gap_mm": gap, "here_mm": here.1,
-                         "from_mm": high, "to_mm": low }))
+            with(json!({ "step": step, "gap_mm": gap, "from_mm": high, "to_mm": low }))
         });
         json!({ "met": met, "standing": [], "gap": gap, "failed": [] })
     }
@@ -212,6 +213,10 @@ fn project(kernel: &Kernel) -> CommandPath {
         (
             "across",
             json!({ "axis": { "axis": "Y", "through_mm": [0, 0, 0] } }),
+        ),
+        (
+            "up",
+            json!({ "axis": { "axis": "Z", "through_mm": [0, 0, 0] } }),
         ),
     ] {
         let mut input = json!({ "name": name });
@@ -412,6 +417,78 @@ fn what_only_two_joints_together_bring_about_is_found() {
     let slides_last = near_end("cross", -30.0) && near_end("slide", 15.0);
     let crosses_last = near_end("slide", 25.0) && near_end("cross", -20.0);
     assert!(slides_last || crosses_last, "{asked:?}");
+}
+
+fn gap(of: &OnTheWay) -> f64 {
+    let Passes::Close { gap_mm, .. } = of.how else {
+        panic!("{of:?}");
+    };
+    gap_mm
+}
+
+/// A table that turns all the way round has no end to stay at, so it turns
+/// while what it carries is at either end.
+#[test]
+fn what_turns_all_the_way_round_goes_with_the_others_too() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    place(&mut path, "cart", "cart", [20.0, 0.0, 7.0]);
+    place(&mut path, "post", "post", [0.0, 34.0, 6.0]);
+    hand(
+        &mut path,
+        "set_moving_joint",
+        json!({ "name": "turn", "kind": "revolute", "moves": "table", "at": { "skeleton": "up" } }),
+    );
+    slide(&mut path, "reach", "cart", "along", [0.0, 0.5]);
+    // All the way out, a corner of the cart passes the post by 2 mm.
+    let near_it = settled(&mut path);
+    assert_eq!(near_it.findings, []);
+    let nearest = near_it.nearest.expect("it goes past the post");
+    assert_eq!(told(&nearest).2.len(), 2);
+    assert!((1.7..2.1).contains(&gap(&nearest)), "{nearest:?}");
+
+    slide(&mut path, "reach", "cart", "along", [0.0, 12.0]);
+    let found = settled(&mut path);
+    let [hit] = found.findings.as_slice() else {
+        panic!("{found:?}");
+    };
+    let (a, b, asked) = told(hit);
+    assert_eq!((a, b), ("cart", "post"));
+    let held = Asked::joint("reach", &[12.0]);
+    assert!(asked.len() == 2 && asked.contains(&held), "{asked:?}");
+}
+
+/// What a joint holds together is near each other as it is made, so only a
+/// clearance makes a gap between the two worth telling.
+#[test]
+fn two_parts_of_one_joint_are_held_to_the_clearance() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    hand(
+        &mut path,
+        "set_moving_joint",
+        json!({ "name": "slide", "kind": "slider", "moves": "cart", "on": "post",
+                "at": { "skeleton": "along" }, "range_mm": [-30, 13] }),
+    );
+    let free = settled(&mut path);
+    assert_eq!((free.findings.len(), free.nearest), (0, None));
+    for (clearance, findings) in [(2.0, 0), (3.0, 1)] {
+        hand(
+            &mut path,
+            "set_clearance",
+            json!({ "clearance_mm": clearance }),
+        );
+        let found = settled(&mut path).findings;
+        assert_eq!(found.len(), findings, "{clearance}: {found:?}");
+        if let [close] = found.as_slice() {
+            assert_eq!(
+                (close.a.place.as_str(), close.b.place.as_str()),
+                ("cart", "post")
+            );
+            assert!((gap(close) - 2.0).abs() < 1e-9, "{close:?}");
+            near(&close.asked, &[("slide", 13.0)]);
+        }
+    }
 }
 
 #[test]

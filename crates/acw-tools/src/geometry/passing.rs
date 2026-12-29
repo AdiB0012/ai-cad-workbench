@@ -639,12 +639,6 @@ impl Plan {
         let alone: Vec<(&Drive, &Looked)> = self
             .ways
             .iter()
-            .filter(|planned| {
-                let drive = &planned.way.drive;
-                // A wheel that spins is round, and a ball goes every way as
-                // it is.
-                !drive.free && matches!(drive.track, Track::Joint { .. } | Track::Lift { .. })
-            })
             .filter_map(|planned| Some((&planned.way.drive, planned.looked.as_ref()?)))
             .collect();
         let reach = self.origin.clearance_mm.unwrap_or(0.0);
@@ -718,11 +712,11 @@ fn look(
             passing.insert((i, j));
             let (balls, joined) = joints_between(origin, stage, i, j);
             let clearance = origin.clearance_mm.unwrap_or(0.0);
-            let within_mm = match (joined, way.drive.free) {
-                // What a joint holds together is as near as it is made.
-                (true, _) => 0.0,
-                (false, true) => clearance,
-                (false, false) => clearance.max(TOLD_MM),
+            // What a joint holds together is near each other as it is made.
+            let within_mm = if joined {
+                clearance
+            } else {
+                clearance.max(TOLD_MM)
             };
             if !one.meets(other, within_mm) {
                 continue;
@@ -938,8 +932,7 @@ fn read(
         };
         (walk.at(hit.step), OnTheWay { a, b, how, asked })
     });
-    let gap = swept.gap.as_ref().filter(|gap| gap.gets_smaller());
-    let gap = gap.map(|gap| {
+    let gap = swept.gap.as_ref().map(|gap| {
         let (asked, pose) = there(gap.step);
         let (a, b) = sides(&gap.items, &gap.a_faces, &gap.b_faces);
         let how = Passes::Close {

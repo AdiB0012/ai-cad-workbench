@@ -150,6 +150,35 @@ test('a joint goes back and forth by itself until it is stopped, and nothing is 
   expect(errors).toEqual([]);
 });
 
+test('a hand on a joint ends the finding that shows, and what is found next does not take the joint back', async ({ page }) => {
+  const { errors } = await openCorner(page);
+  await found(page, { findings: [HIT] });
+  const show = rowOf(page, 'way').getByRole('button', { name: 'Show' });
+  await show.click();
+  await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '22.5°');
+  await slider(page, 'steer').press('End');
+  await expect(card(page)).toHaveCount(0);
+  await expect(canvas(page)).not.toHaveAttribute('data-clash');
+  // The core goes on and finds more, with the same finding in it.
+  await found(page, { findings: [HIT], nearest: NEAR });
+  await expect(rowOf(page, 'nearest')).toHaveCount(1);
+  await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '30°');
+  await expect(card(page)).toHaveCount(0);
+
+  await show.click();
+  await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '22.5°');
+  await play(page, 'bump').click();
+  await expect(card(page)).toHaveCount(0);
+  await found(page, { findings: [HIT] });
+  await expect(rowOf(page, 'nearest')).toHaveCount(0);
+  await expect(pause(page, 'bump')).toBeVisible();
+  const bump = async () => Number.parseFloat((await slider(page, 'bump').getAttribute('aria-valuetext'))!);
+  const first = await bump();
+  await expect.poll(async () => Math.abs((await bump()) - first)).toBeGreaterThan(1);
+  await expect(slider(page, 'steer')).toHaveAttribute('aria-valuetext', '22.5°');
+  expect(errors).toEqual([]);
+});
+
 test('a linkage goes up and down as far as its joints let it, from the palette too', async ({ page }) => {
   const { errors } = await openCorner(page, 'wishbones', '5');
   const lift = project(page).getByRole('slider', { name: /Lift/ });

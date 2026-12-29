@@ -80,7 +80,7 @@ pub struct Drive {
     pub highest: f64,
     /// Its position is an angle.
     pub turns: bool,
-    /// It turns all the way round.
+    /// It turns all the way round, so its travel has no end.
     pub free: bool,
     /// Its joint is in a loop.
     in_loop: bool,
@@ -98,6 +98,17 @@ impl Drive {
             }
             Track::Round { joint, tilt_deg } => Asked::joint(joint, &[*tilt_deg, at, 0.0]),
         }
+    }
+
+    /// Where it can be held while another one moves: at the ends of its
+    /// travel, as long as these are elsewhere than its place. What turns all
+    /// the way round has none, and neither has a ball.
+    fn ends(&self) -> Vec<f64> {
+        if self.free || !matches!(self.track, Track::Joint { .. } | Track::Lift { .. }) {
+            return Vec::new();
+        }
+        let ends = [self.lowest, self.highest].into_iter();
+        ends.filter(|end| end.abs() > STAYS).collect()
     }
 
     /// The joint it is, or the place it lifts.
@@ -281,6 +292,8 @@ fn travelled(
         let drive = Drive {
             lowest,
             highest,
+            // The loop may end what its own range does not.
+            free: drive.free && highest - lowest > 2.0 * ROUND_DEG - STAYS,
             ..drive.clone()
         };
         (drive, far)
@@ -324,18 +337,15 @@ impl Way {
     }
 
     /// The ways of two drives together: each through its travel with the other
-    /// one at either end of its own.
+    /// one at either end of its own, if that has an end.
     pub fn together(one: &Drive, other: &Drive) -> Vec<Self> {
         let with = |drive: &Drive, held: &Drive| {
-            let ends = [held.lowest, held.highest].into_iter();
-            let ends = ends.filter(|end| end.abs() > STAYS);
-            let ways: Vec<Self> = ends
-                .map(|end| Self {
-                    drive: drive.clone(),
-                    held: Some((held.clone(), end)),
-                })
-                .collect();
-            ways
+            let ends = held.ends().into_iter();
+            let ways = ends.map(|end| Self {
+                drive: drive.clone(),
+                held: Some((held.clone(), end)),
+            });
+            ways.collect::<Vec<Self>>()
         };
         let mut ways = with(one, other);
         ways.extend(with(other, one));
