@@ -1,6 +1,6 @@
 //! `check_collisions@1`: which placed parts run into each other, or come
 //! nearer than a clearance, and which cannot be put in where they stand
-//! (F-112).
+//! (F-112), and what they meet while the joints move (F-113).
 
 use acw_rules::component::ZoneKind;
 use schemars::JsonSchema;
@@ -23,10 +23,13 @@ pub struct CheckCollisionsInput {
     /// Only these, against all the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub places: Option<List<Id, 1, ANY>>,
-    /// Default: the project's own.
+    /// Default: the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("minimum" = 0, "maximum" = 100))]
     pub clearance_mm: Option<f64>,
+    /// Also while the joints move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moving: bool,
 }
 
 impl Validate for CheckCollisionsInput {
@@ -206,6 +209,58 @@ pub struct PlacesNotCompared {
     pub reason: String,
 }
 
+/// What two parts do while a joint goes through its range, or two together,
+/// such as the steering and a wheel that goes up and down (F-113).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnTheWayFinding {
+    pub a: CollisionSide,
+    pub b: CollisionSide,
+    /// Where they first touch, or the middle of the gap, with the joints
+    /// where `moved` has them.
+    pub at_mm: [f64; 3],
+    /// How near they come. Left out for two that run into each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
+    /// Where the joints are then. Every other one is in its place.
+    pub moved: Vec<MovedTo>,
+}
+
+/// A joint at a position, or a part of a linkage that is lifted.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MovedTo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joint: Option<String>,
+    /// Degrees, or millimetres for one that slides. A ball: how far it tilts,
+    /// to which side, and how far it spins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// Along Z of the project; below 0 it goes down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_mm: Option<f64>,
+}
+
+/// What the parts meet while the joints move.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnTheWayMeasure {
+    /// The two that run into each other soonest first, then those that come
+    /// nearer than the clearance.
+    pub findings: Vec<OnTheWayFinding>,
+    /// The first 20 are listed.
+    pub finding_count: u32,
+    /// The smallest gap of all that a joint brings nearer to each other
+    /// without a collision, when it is a small one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nearest: Option<OnTheWayFinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_compared: Vec<PlacesNotCompared>,
+    pub not_compared_count: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CollisionsMeasure {
@@ -245,6 +300,11 @@ pub struct CollisionsMeasure {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_looked_at: Vec<PlacesNotCompared>,
     pub not_looked_at_count: u32,
+    /// With `moving`: what the parts meet while each joint goes through its
+    /// range, and two together where both move the same parts. What the
+    /// other lists say is so where the parts stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_the_way: Option<OnTheWayMeasure>,
 }
 
 pub struct CheckCollisions;
@@ -258,8 +318,8 @@ impl Tool for CheckCollisions {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407).",
-        requirements: &["F-112", "F-404", "F-407"],
+        summary: "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112, F-407).",
+        requirements: &["F-112", "F-113", "F-404", "F-407"],
         errors: &[
             ErrorCode::InvalidInput,
             ErrorCode::LimitExceeded,
@@ -271,7 +331,9 @@ impl Tool for CheckCollisions {
 
     fn example() -> Example {
         Example {
-            input: json!({ "places": ["wheel_fl", "wheel_fr"], "clearance_mm": 0.5 }),
+            input: json!({
+                "places": ["wheel_fl", "wheel_fr"], "clearance_mm": 0.5, "moving": true
+            }),
             measure: json!({
                 "clearance_mm": 0.5,
                 "findings": [
@@ -315,7 +377,20 @@ impl Tool for CheckCollisions {
                     }
                 ],
                 "stuck_count": 1,
-                "not_looked_at_count": 0
+                "not_looked_at_count": 0,
+                "on_the_way": {
+                    "findings": [{
+                        "a": { "place": "chassis", "part": "chassis", "faces": ["floor.side[s]"] },
+                        "b": { "place": "wheel_fr", "part": "wheel", "faces": ["rim.side[c]"] },
+                        "at_mm": [186.4, -74.0, 12.5],
+                        "moved": [
+                            { "place": "wheel_fr", "up_mm": 6.0 },
+                            { "joint": "steer", "position": [8.533] }
+                        ]
+                    }],
+                    "finding_count": 1,
+                    "not_compared_count": 0
+                }
             }),
             warnings: vec![json!({
                 "code": "PARTS_NOT_PLACED",

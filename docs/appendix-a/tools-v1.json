@@ -2344,9 +2344,10 @@
         "worker",
         "rules"
       ],
-      "summary": "Which placed parts overlap, are too close, fill a keep-out zone, do not fit their space or cannot be assembled (F-112, F-407).",
+      "summary": "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112, F-407).",
       "requirements": [
         "F-112",
+        "F-113",
         "F-404",
         "F-407"
       ],
@@ -2359,6 +2360,10 @@
             "description": "Default: the project's own.",
             "maximum": 100,
             "minimum": 0
+          },
+          "moving": {
+            "type": "boolean",
+            "description": "Also while the joints move (F-113). Without it, parts are compared in their places alone."
           },
           "places": {
             "type": "array",
@@ -2817,6 +2822,278 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "on_the_way": {
+            "additionalProperties": false,
+            "description": "With `moving`: what the parts meet while each joint goes through its range, and two together where both move the same parts. What the other lists say is so where the parts stand.",
+            "properties": {
+              "finding_count": {
+                "description": "The first 20 are listed.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "findings": {
+                "description": "The two that run into each other soonest first, then those that come nearer than the clearance.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "What two parts do while a joint goes through its range, or two together, such as the steering and a wheel that goes up and down (F-113).",
+                  "properties": {
+                    "a": {
+                      "additionalProperties": false,
+                      "description": "One of the two things that meet.",
+                      "properties": {
+                        "faces": {
+                          "description": "Its faces there, the one with the most to do with it first.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "item": {
+                          "description": "The bought part in it that meets the other, such as a screw; left out for the printed part itself.",
+                          "type": "string"
+                        },
+                        "part": {
+                          "type": "string"
+                        },
+                        "place": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "place",
+                        "part",
+                        "faces"
+                      ],
+                      "type": "object"
+                    },
+                    "at_mm": {
+                      "description": "Where they first touch, or the middle of the gap, with the joints where `moved` has them.",
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                    },
+                    "b": {
+                      "additionalProperties": false,
+                      "description": "One of the two things that meet.",
+                      "properties": {
+                        "faces": {
+                          "description": "Its faces there, the one with the most to do with it first.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "item": {
+                          "description": "The bought part in it that meets the other, such as a screw; left out for the printed part itself.",
+                          "type": "string"
+                        },
+                        "part": {
+                          "type": "string"
+                        },
+                        "place": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "place",
+                        "part",
+                        "faces"
+                      ],
+                      "type": "object"
+                    },
+                    "gap_mm": {
+                      "description": "How near they come. Left out for two that run into each other.",
+                      "type": "number"
+                    },
+                    "moved": {
+                      "description": "Where the joints are then. Every other one is in its place.",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "A joint at a position, or a part of a linkage that is lifted.",
+                        "properties": {
+                          "joint": {
+                            "type": "string"
+                          },
+                          "place": {
+                            "type": "string"
+                          },
+                          "position": {
+                            "description": "Degrees, or millimetres for one that slides. A ball: how far it tilts, to which side, and how far it spins.",
+                            "items": {
+                              "type": "number"
+                            },
+                            "type": "array"
+                          },
+                          "up_mm": {
+                            "description": "Along Z of the project; below 0 it goes down.",
+                            "type": "number"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "a",
+                    "b",
+                    "at_mm",
+                    "moved"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "nearest": {
+                "additionalProperties": false,
+                "description": "The smallest gap of all that a joint brings nearer to each other without a collision, when it is a small one.",
+                "properties": {
+                  "a": {
+                    "additionalProperties": false,
+                    "description": "One of the two things that meet.",
+                    "properties": {
+                      "faces": {
+                        "description": "Its faces there, the one with the most to do with it first.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "item": {
+                        "description": "The bought part in it that meets the other, such as a screw; left out for the printed part itself.",
+                        "type": "string"
+                      },
+                      "part": {
+                        "type": "string"
+                      },
+                      "place": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "place",
+                      "part",
+                      "faces"
+                    ],
+                    "type": "object"
+                  },
+                  "at_mm": {
+                    "description": "Where they first touch, or the middle of the gap, with the joints where `moved` has them.",
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                  },
+                  "b": {
+                    "additionalProperties": false,
+                    "description": "One of the two things that meet.",
+                    "properties": {
+                      "faces": {
+                        "description": "Its faces there, the one with the most to do with it first.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "item": {
+                        "description": "The bought part in it that meets the other, such as a screw; left out for the printed part itself.",
+                        "type": "string"
+                      },
+                      "part": {
+                        "type": "string"
+                      },
+                      "place": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "place",
+                      "part",
+                      "faces"
+                    ],
+                    "type": "object"
+                  },
+                  "gap_mm": {
+                    "description": "How near they come. Left out for two that run into each other.",
+                    "type": "number"
+                  },
+                  "moved": {
+                    "description": "Where the joints are then. Every other one is in its place.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A joint at a position, or a part of a linkage that is lifted.",
+                      "properties": {
+                        "joint": {
+                          "type": "string"
+                        },
+                        "place": {
+                          "type": "string"
+                        },
+                        "position": {
+                          "description": "Degrees, or millimetres for one that slides. A ball: how far it tilts, to which side, and how far it spins.",
+                          "items": {
+                            "type": "number"
+                          },
+                          "type": "array"
+                        },
+                        "up_mm": {
+                          "description": "Along Z of the project; below 0 it goes down.",
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "a",
+                  "b",
+                  "at_mm",
+                  "moved"
+                ],
+                "type": "object"
+              },
+              "not_compared": {
+                "items": {
+                  "additionalProperties": false,
+                  "description": "Places that could not be compared, with the reason.",
+                  "properties": {
+                    "places": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "places",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "not_compared_count": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "findings",
+              "finding_count",
+              "not_compared_count"
+            ],
+            "type": "object"
           }
         }
       },
@@ -2828,6 +3105,7 @@
       "example": {
         "input": {
           "clearance_mm": 0.5,
+          "moving": true,
           "places": [
             "wheel_fl",
             "wheel_fr"
@@ -2913,6 +3191,45 @@
             "nose"
           ],
           "not_placed_count": 1,
+          "on_the_way": {
+            "finding_count": 1,
+            "findings": [
+              {
+                "a": {
+                  "faces": [
+                    "floor.side[s]"
+                  ],
+                  "part": "chassis",
+                  "place": "chassis"
+                },
+                "at_mm": [
+                  186.4,
+                  -74.0,
+                  12.5
+                ],
+                "b": {
+                  "faces": [
+                    "rim.side[c]"
+                  ],
+                  "part": "wheel",
+                  "place": "wheel_fr"
+                },
+                "moved": [
+                  {
+                    "place": "wheel_fr",
+                    "up_mm": 6.0
+                  },
+                  {
+                    "joint": "steer",
+                    "position": [
+                      8.533
+                    ]
+                  }
+                ]
+              }
+            ],
+            "not_compared_count": 0
+          },
           "stuck": [
             {
               "by": [
@@ -3029,7 +3346,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The plan card. The core measures its assertions (F-204, AD-18), and refuses components that do not fit (F-407).",
+      "summary": "The plan card. The core measures its assertions (F-204), and refuses components that do not fit (F-407).",
       "requirements": [
         "F-204",
         "F-404",
@@ -3134,7 +3451,7 @@
                 },
                 "kind": {
                   "type": "string",
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm. position: likewise the middle of its box in the project, at `place`. hole: every hole of `feature`, or its hole at `point`, is built, of `hole_kind` and `size` where given. Only a plain hole takes min_mm and max_mm, its diameter: the app sizes the others. clearance: the shortest distance from face `ref` to face `to`, at least min_mm; no max_mm to the wall or floor of a hole the app sizes. axis_distance: as measure does, from the middle of the hole whose wall is `ref`. fits_target: the part fits its printer. checks_pass: no print check fails or warns: not where an overhang is meant, such as a snap hook's barb. no_collisions: no placed part, or not `part`, overlaps another or is nearer than min_mm. can_be_assembled: each can be put in, and a key reaches each screw.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm. position: likewise the middle of its box in the project, at `place`. hole: every hole of `feature`, or its hole at `point`, is built, of `hole_kind` and `size` where given. Only a plain hole takes min_mm and max_mm, its diameter: the app sizes the others. clearance: the shortest distance from face `ref` to face `to`, at least min_mm; no max_mm to the wall or floor of a hole the app sizes. axis_distance: as measure does, from the middle of the hole whose wall is `ref`. fits_target: the part fits its printer. checks_pass: no print check fails or warns: not where an overhang is meant, such as a snap hook's barb. no_collisions: no placed part, or not `part`, overlaps another or is nearer than min_mm. moves_freely: nor while the joints move. can_be_assembled: each can be put in, and a key reaches each screw.",
                   "enum": [
                     "size",
                     "hole",
@@ -3144,7 +3461,8 @@
                     "checks_pass",
                     "fits_target",
                     "no_collisions",
-                    "can_be_assembled"
+                    "can_be_assembled",
+                    "moves_freely"
                   ]
                 },
                 "max_mm": {

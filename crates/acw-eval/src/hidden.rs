@@ -126,6 +126,7 @@ pub fn name(check: &Check) -> String {
         Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
         Check::Clear { .. } => "clear".into(),
         Check::Assembled {} => "assembled".into(),
+        Check::MovesFreely { min_mm } => format!("moves_freely {min_mm} mm"),
         Check::InLine { parts, count, .. } => {
             format!("in_line {} to {} x{count}", parts[0], parts[1])
         }
@@ -628,6 +629,7 @@ impl<'a> Measurer<'a> {
             Check::Moves { .. } => Some(self.moves(check)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
             Check::Assembled {} => Some(self.assembled()),
+            Check::MovesFreely { min_mm } => Some(self.moves_freely(*min_mm)),
             Check::InLine {
                 parts,
                 holes,
@@ -709,6 +711,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::MovesFreely { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
             | Check::Held { .. }
@@ -836,6 +839,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::MovesFreely { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
             | Check::Held { .. }
@@ -1321,6 +1325,32 @@ impl<'a> Measurer<'a> {
             format!("{} is stuck: {by}", name(&one["what"]))
         });
         Err(stuck.collect::<Vec<_>>().join("; "))
+    }
+
+    /// Whether every part goes past the others with `min_mm` of air while the
+    /// joints move, as `check_collisions` finds it.
+    fn moves_freely(&mut self, min_mm: f64) -> Measured {
+        self.clear(0.0)?;
+        let call = json!({ "clearance_mm": min_mm, "moving": true });
+        let read = &self.read("check_collisions", call)?["on_the_way"];
+        if read["not_compared_count"] != 0 {
+            let not = &read["not_compared"];
+            return Err(format!("not every part was looked at on the way: {not}"));
+        }
+        let place = |side: &Value| side["place"].as_str().unwrap_or_default().to_string();
+        let found = read["findings"].as_array().into_iter().flatten().map(|f| {
+            let how = match f["gap_mm"].as_f64() {
+                Some(gap) => format!("come as near as {} mm", round(gap)),
+                None => "run into each other".into(),
+            };
+            let (a, b, moved) = (place(&f["a"]), place(&f["b"]), &f["moved"]);
+            format!("{a} and {b} {how} at {moved}")
+        });
+        let found: Vec<String> = found.collect();
+        if found.is_empty() {
+            return Ok("nothing is in the way while the joints move".into());
+        }
+        Err(found.join("; "))
     }
 
     /// Whether the first part, moved by `pull_mm` from each of its places,

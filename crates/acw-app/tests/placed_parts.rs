@@ -567,6 +567,22 @@ fn what_the_suspension_car_proposes_stands_free() {
     assert_eq!(order["findings"], json!([]), "{order}");
     assert_eq!(order["not_looked_at"], json!([]), "{order}");
 
+    // A shaft swings in its cup, and what they share there is none of it.
+    let of = |size: &str| json!({ "expr": size });
+    let pin = ["-wheelbase / 2", "kingpin_y - drive_shaft_l", "axle_h"].map(of);
+    let cup = json!({ "name": "cup", "point_mm": pin, "intent": "Where a shaft swings" });
+    car.edit("set_skeleton", cup);
+    car.edit(
+        "set_moving_joint",
+        json!({ "name": "swing", "kind": "ball", "moves": "drive_shaft_left", "tilt_deg": 8,
+                "at": { "skeleton": "cup" }, "intent": "The wheel goes up and down" }),
+    );
+    let done = |slices: &Value| slices["on_the_way"]["state"] == "checked";
+    let way = car.run.wait_for(done)["on_the_way"].clone();
+    assert_eq!(way["moving_count"], 1, "{way}");
+    assert_eq!(way["findings"], json!([]), "{way}");
+    assert_eq!(way["not_compared"], json!([]), "{way}");
+
     // Its end 3 mm from the middle, a shaft is where the gears are.
     let slot = slots.iter().find(|slot| slot["id"] == "drive_shaft_left");
     put(slot.unwrap(), json!({ "offset_mm": [0, 3, 0] }));
