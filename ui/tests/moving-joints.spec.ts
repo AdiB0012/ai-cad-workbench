@@ -445,8 +445,12 @@ test('the panel says how the wheel stands, and how that changes over its travel'
   await expect(stands).toBeVisible();
   await pick('wheel');
   await expect(other).toHaveCount(0);
-  // The panel is narrow: nothing runs out of it, in German either.
-  const over = (table: Locator) => table.evaluate((el) => el.getBoundingClientRect().right - el.parentElement!.getBoundingClientRect().right);
+  // The panel is narrow: nothing runs out of it, in German or in a wider font either.
+  const over = (table: Locator) =>
+    table.evaluate((el) => {
+      el.style.letterSpacing = '0.4px';
+      return el.getBoundingClientRect().right - el.parentElement!.getBoundingClientRect().right;
+    });
   expect(await over(stands)).toBeLessThanOrEqual(0.5);
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog').getByRole('combobox').fill('Deutsch');

@@ -92,8 +92,11 @@
   .line {
     width: 36px;
   }
+  /* The numbers need their room, more of it in a wide font: the line gives way. */
   svg {
     display: block;
+    width: 100%;
+    min-width: 12px;
   }
   polyline {
     fill: none;
