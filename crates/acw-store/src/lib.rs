@@ -10,7 +10,7 @@
 //! references.lock the source and license of each file it brought in, once there is one
 //! skeleton.json   shared planes, axes and points, once the project has one
 //! interfaces.json what two parts share where they meet, once some do
-//! assembly.json   where each part stands, once one is placed
+//! assembly.json   where each part stands and what moves, once one is placed
 //! blueprints.json the images laid on a plane at true scale, once there is one
 //! plan.json       the project plan, once the project has one
 //! layout.json     the slots and rules of the layout it started from, if any

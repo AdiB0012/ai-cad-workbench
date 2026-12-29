@@ -36,13 +36,16 @@ const LAYOUT: [RegExp, MessageKey][] = [
   [/^point_mm\[/, 'layout.at'],
   [/^offset(?:_mm)?\[/, 'layout.offset'],
   [/^turn(?:_deg)?\[/, 'layout.turn'],
+  [/^range_(?:deg|mm)\[0\]$/, 'moving.lowest'],
+  [/^range_(?:deg|mm)\[1\]$/, 'moving.highest'],
+  [/^tilt_deg$/, 'moving.tiltsBy'],
 ];
 
 /** A field of the layout, such as "At Y"; null for any other. */
 export function layoutPlace(path: string): string | null {
   const field = LAYOUT.find(([names]) => names.test(path))?.[1];
   if (!field) return null;
-  const axis = /\[([012])\]$/.exec(path)?.[1];
+  const axis = /^range_/.test(path) ? undefined : /\[([012])\]$/.exec(path)?.[1];
   return axis === undefined ? t(field) : t('layout.field', { field: t(field), axis: ['X', 'Y', 'Z'][Number(axis)]! });
 }
 
@@ -196,7 +199,9 @@ function group(value: Record<string, InputValue>, part: string): string {
     if (rest.offset_mm !== undefined && rest.offset_mm !== 0) notes.push(t('property.away', { value: quantity('offset_mm', rest.offset_mm) }));
   } else if (kind === 'component' && typeof main === 'string') {
     const where = featureName(part, main);
-    text = rest.item === 'shaft' ? t('property.shaftOf', { component: where }) : t('property.holesOf', { component: where });
+    if (rest.item === 'shaft') text = t('property.shaftOf', { component: where });
+    else if (typeof rest.item === 'string' && /^m\d+$/.test(rest.item)) text = t('property.holeOf', { hole: rest.item, component: where });
+    else text = t('property.holesOf', { component: where });
   } else if (kind === 'at_mm' || kind === 'shape') {
     text = describeOne(kind, main, part);
     if (rest.toward_deg !== undefined) notes.push(t('property.toward', { value: quantity('toward_deg', rest.toward_deg) }));

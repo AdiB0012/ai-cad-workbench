@@ -77,6 +77,8 @@
           {#each view.shapes as shape, k (k)}
             {#if shape.kind === 'rect'}
               <rect class={shape.role} x={shape.x} y={shape.y} width={shape.w} height={shape.h} />
+            {:else if shape.kind === 'polygon'}
+              <polygon class={shape.role} points={shape.points.map((p) => p.join(',')).join(' ')} />
             {:else}
               <circle class={shape.role} cx={shape.x} cy={shape.y} r={shape.r} />
             {/if}
@@ -101,6 +103,7 @@
   }
   rect,
   circle,
+  polygon,
   .face {
     vector-effect: non-scaling-stroke;
     stroke: var(--text);
@@ -116,6 +119,11 @@
   .boss,
   .shaft {
     fill: color-mix(in srgb, var(--muted) 50%, var(--well));
+  }
+  /* Seen through, since the housing and the rod run inside. */
+  .spring {
+    fill: color-mix(in srgb, var(--muted) 18%, transparent);
+    stroke-dasharray: 3 3;
   }
   .bore,
   .hole {

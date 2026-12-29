@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fromAbove, fromSide, holePlaces, sheet } from './component-drawing';
-import { copyOf, draftOf, formOf, type ComponentForm } from './component-form';
+import { copyOf, draftOf, fieldsOf, formOf, groupsOf, liesDown, type ComponentForm } from './component-form';
 import { byCategory } from './component-list';
-import { bodyText, componentTitle, electricalLines, holesText, sizeLines, sourcesOf, toMeasureText, unmeasuredText, zoneLines } from './component-text';
+import { bodyText, componentTitle, electricalLines, holesText, rangeOf, rangeText, sizeLines, sourcesOf, toMeasureText, unmeasuredText, zoneLines } from './component-text';
 import BUILT_IN from './core/mock-components.json';
 import { MockComponents } from './core/mock-components';
 import type { ComponentDraft, ComponentSpec, ComponentsView } from './core';
@@ -15,6 +15,7 @@ const spec = (id: string): ComponentSpec => {
   return found;
 };
 const MOTOR = 'hobbywing-quicrun-3652sl-g2';
+const SHOCK = 'rc4wd-king-dual-spring-110';
 
 /** The form of the motor after `change`. */
 function motor(change: (form: ComponentForm) => void = () => {}): ComponentForm {
@@ -132,6 +133,33 @@ describe('the form of a component', () => {
     expect(saved.unmeasured.filter((u) => u.basis === 'published')).toEqual([]);
   });
 
+  it('asks for what the kind of component has, and keeps what is there all the same', () => {
+    const groups = (id: string) => groupsOf(formOf(spec(id)));
+    expect(groups(MOTOR)).toEqual(['envelope', 'flange', 'boss', 'shaft', 'bore', 'mount', 'keep_out', 'mass', 'electrical']);
+    expect(groups(SHOCK)).toEqual(['envelope', 'span', 'eyes', 'rod', 'keep_out', 'mass', 'electrical']);
+    expect(groups('arrma-dboots-hoons-42-100')).toContain('hex');
+    expect(groups('hsp-02024-differential')).toContain('bearings');
+    const form = formOf(spec(SHOCK));
+    expect(fieldsOf(form, 'rod').map(({ key }) => key)).toEqual(['diameter_mm', 'housing_mm']);
+    // Its eyes say how high it lies.
+    expect(fieldsOf(form, 'envelope').map(({ key }) => key)).not.toContain('sinks_mm');
+    form.category = 'motor_brushless';
+    expect(groupsOf(form)).toEqual(expect.arrayContaining(['span', 'eyes', 'rod', 'mount']));
+    expect(fieldsOf(form, 'rod').map(({ key }) => key)).toContain('housing_mm');
+  });
+
+  it('takes the word of a bearing, and leaves out a thread that is not there', () => {
+    const form = formOf(spec('hsp-02024-differential'));
+    form.presence.bearings = 'known';
+    expect(draftOf(form).bad).toEqual(['bearings.size']);
+    form.text['bearings.size'] = ' 6800 ';
+    expect(draft(form).bearings).toEqual({ size: '6800', measured: false });
+    const joint = formOf(spec('bambu-lab-m3-rod-end'));
+    joint.text['rod.thread'] = '';
+    joint.text['rod.depth_mm'] = '';
+    expect(Object.keys(draft(joint).rod!)).toEqual(['diameter_mm', 'measured']);
+  });
+
   it('starts empty for a new component', () => {
     const { draft, bad } = draftOf(formOf(null));
     expect(draft).toBeNull();
@@ -159,13 +187,59 @@ describe('the drawing of a component', () => {
 
   it('hangs a servo below its ears, with the shaft at the far end', () => {
     const { shapes, box } = fromSide(SERVO);
-    expect(shapes.map((s) => [s.role, s.y])).toEqual([
+    expect(shapes.map((s) => [s.role, s.kind === 'rect' && s.y])).toEqual([
       ['body', -27],
       ['flange', 0],
       ['shaft', 10],
     ]);
     expect(box).toEqual({ x: -27, y: -27, w: 54, h: 41 });
     expect(fromAbove(SERVO).shapes.find((s) => s.role === 'shaft')).toEqual({ kind: 'circle', role: 'shaft', x: 10, y: 0, r: 3 });
+  });
+
+  it('lays a shock whose eyes nobody knows the same way, without them', () => {
+    const slim = spec('rc4wd-bilstein-sz-100');
+    const above = fromAbove(slim);
+    // Both ends are as wide as the body, since nobody knows how wide the eyes are.
+    expect(above.shapes.map((s) => s.role)).toEqual(['shaft', 'body', 'flange', 'flange']);
+    const far = above.shapes[3]!;
+    expect(far.kind === 'rect' && [far.x, far.w, far.h]).toEqual([expect.closeTo(95.4), expect.closeTo(9.2), 10]);
+    expect([above.box.x, above.box.w]).toEqual([expect.closeTo(-4.6), expect.closeTo(109.2)]);
+    expect(fromSide(slim).box).toMatchObject({ y: 0, h: 10 });
+    expect(fromSide(slim).sizes.map((d) => d.mm)).toEqual([10]);
+  });
+
+  it('stands a shock of unknown length on its mounting face, as the plain body it is', () => {
+    const { span: _, rod: __, ...rest } = spec('rc4wd-bilstein-sz-100');
+    const short: ComponentSpec = { ...rest, unknown: ['eyes', 'span', 'rod'] };
+    expect(fromSide(short).box).toEqual({ x: -5, y: 0, w: 10, h: 109.2 });
+    expect([liesDown(formOf(short)), liesDown(formOf(spec('rc4wd-bilstein-sz-100')))]).toEqual([false, true]);
+  });
+
+  it('lays a shock on the flat side of its eyes, as long as it goes', () => {
+    const above = fromAbove(spec(SHOCK));
+    expect(above.box.x).toBeCloseTo(-4.72);
+    expect(above.box.w).toBeCloseTo(119.44);
+    expect(above.shapes.filter((s) => s.role === 'hole').map((s) => s.kind === 'circle' && s.x)).toEqual([0, 110]);
+    // The housing ends before the far eye when the shock is pushed together.
+    const housing = above.shapes.find((s) => s.role === 'body')!;
+    expect(housing.kind === 'rect' && housing.x + housing.w).toBeLessThan(75 - 4.72);
+    expect(above.sizes.map((d) => d.mm)).toEqual(expect.arrayContaining([110, 75, 16.8]));
+    const side = fromSide(spec(SHOCK));
+    expect(side.shapes.find((s) => s.role === 'flange')).toMatchObject({ y: 0, h: 6.3 });
+    // A ball joint has one eye, and its shank ends where the length does.
+    const joint = fromAbove(spec('bambu-lab-m3-rod-end'));
+    expect(joint.shapes.filter((s) => s.role === 'hole')).toHaveLength(1);
+  });
+
+  it('draws the ends of a drive shaft, both axles of a differential, and the hex of a wheel', () => {
+    const shaft = fromSide(spec('rc4me-dogbone-8x150'));
+    expect(shaft.shapes.map((s) => s.role)).toEqual(['shaft', 'body', 'body']);
+    expect(shaft.box.h).toBeCloseTo(spec('rc4me-dogbone-8x150').envelope.length_mm);
+    const axles: ComponentDraft = { ...spec('hsp-02024-differential'), shaft: { diameter_mm: 6, length_mm: 9, side: 'both' } };
+    expect(fromSide(axles).shapes.filter((s) => s.role === 'shaft').map((s) => s.kind === 'rect' && s.y)).toEqual([-9, 47]);
+    const hex = fromAbove(spec('arrma-dboots-hoons-42-100')).shapes.find((s) => s.kind === 'polygon')!;
+    const ys = hex.kind === 'polygon' ? hex.points.map(([, y]) => y) : [];
+    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(17);
   });
 
   it('names the main sizes beside each view, the smaller of two nearer', () => {
@@ -285,6 +359,24 @@ describe('what the window says of a component', () => {
     expect(sizeLines({ ...SERVO, flange: { ...SERVO.flange!, measured: true } }).map((line) => line.measured)).toEqual([false, false, false, true]);
   });
 
+  it('says how a part of a suspension is joined, and what to measure', () => {
+    const said = (id: string) =>
+      sizeLines(spec(id)).map((line) => [line.group, line.unknown ? '?' : line.values.map((v) => [v.value, v.detail].filter(Boolean).join(' | ')).join('; ')]);
+    expect(said(SHOCK)).toEqual([
+      ['envelope', 'Ø16.8 × 119.44 mm'],
+      ['span', '110 mm | from middle to middle, 75 mm pushed together'],
+      ['eyes', 'M3, the screw goes through | Ø3 mm, 6.3 mm wide'],
+      ['rod', 'Ø3.97 mm | in a housing of Ø12.6 mm'],
+      ['mass', '28 g'],
+    ]);
+    expect(said('hsp-02024-differential')).toEqual(expect.arrayContaining([['shaft', '?'], ['bearings', '?']]));
+    expect(said('rc4wd-bilstein-sz-100')).toContainEqual(['eyes', '?']);
+    expect(said('arrma-dboots-hoons-42-100')).toContainEqual(['hex', '17 mm | across the flats']);
+    expect(rangeOf(spec(SHOCK))).toEqual([75, 110]);
+    expect(rangeOf(spec('rc4me-dogbone-8x150'))).toBeNull();
+    expect(rangeText([75, 110])).toBe('75 to 110 mm, from eye to eye. Empty: as long as it goes.');
+  });
+
   it('puts the holes of one kind together, and the voltage in one line', () => {
     const pair = { thread: 'M3', pitch_circle_mm: 16, count: 2, depth_mm: 4 };
     expect(holesText([pair, { ...pair, pitch_circle_mm: 19 }])).toBe('4 × M3, up to 4 mm deep');
@@ -333,6 +425,11 @@ describe('the list of the library', () => {
       ['servo', 1],
       ['receiver', 1],
       ['battery', 2],
+      ['wheel', 2],
+      ['shock', 2],
+      ['ball_joint', 1],
+      ['differential', 1],
+      ['drive_shaft', 1],
     ]);
   });
 

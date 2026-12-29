@@ -25,7 +25,7 @@ import type {
 const BUILT_IN = (BUILT_IN_VIEW as unknown as ComponentsView).components;
 
 /** The groups that say where they come from, and which of them are sizes. */
-const SIZES: ComponentSize[] = ['envelope', 'flange', 'boss', 'shaft', 'bore', 'mount'];
+const SIZES: ComponentSize[] = ['envelope', 'flange', 'boss', 'shaft', 'bore', 'rim', 'hex', 'bearings', 'span', 'eyes', 'rod', 'mount'];
 const GROUPS = [...SIZES, 'keep_out', 'mass', 'electrical'] as const;
 
 const titleOf = (spec: ComponentDraft) => `${spec.maker ?? ''} ${spec.model}`.trim();

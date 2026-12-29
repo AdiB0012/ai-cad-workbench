@@ -9,8 +9,8 @@
 //!
 //! - **Rename.** Every expression that uses the parameter follows: in the
 //!   other parameters, in the features, suppressed ones too, in the
-//!   skeleton, in the interfaces, in the places of parts (F-117, F-118) and in
-//!   the layout the project started from (F-413). Its intent record follows as
+//!   skeleton, in the interfaces, in the places of parts (F-117, F-118),
+//!   in the moving joints and in the layout the project started from (F-413). Its intent record follows as
 //!   well.
 //! - **Delete.** Refused while anything uses it, naming every user, so a
 //!   parameter in use is never lost.
@@ -59,6 +59,8 @@ pub struct Users {
     pub interfaces: Vec<String>,
     /// The places of parts, by their offset or turn.
     pub places: Vec<String>,
+    /// The moving joints, by how far they go (F-111).
+    pub joints: Vec<String>,
     /// The rules of the project's layout (F-413).
     pub rules: Vec<String>,
     /// The slots of the project's layout, by their offset or turn.
@@ -80,6 +82,7 @@ impl Users {
             of("the skeleton's ", &self.elements),
             of("the interface ", &self.interfaces),
             of("the place ", &self.places),
+            of("the moving joint ", &self.joints),
             of("the layout's rule ", &self.rules),
             of("the layout's slot ", &self.slots),
         ]
@@ -144,6 +147,11 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
     for (place, held) in model.placements() {
         for name in names_of(held.quantities()) {
             all.entry(name).or_default().places.push(place.to_string());
+        }
+    }
+    for (joint, held) in model.joints() {
+        for name in names_of(held.quantities()) {
+            all.entry(name).or_default().joints.push(joint.to_string());
         }
     }
     for (rule, quantity) in model.layout().quantities() {
@@ -289,6 +297,14 @@ pub fn rename_parameter(
             change = change.set_placement(place, renamed);
         }
     }
+    for joint in &used.joints {
+        if let Some(mut renamed) = model.joint(joint).cloned() {
+            for quantity in renamed.quantities_mut() {
+                *quantity = follow(quantity)?;
+            }
+            change = change.set_joint(joint, renamed);
+        }
+    }
     // A rule the user let go of follows as well, though it counts as no user.
     let mut layout = model.layout().clone();
     for quantity in layout.quantities_mut() {
@@ -316,6 +332,7 @@ pub fn rename_parameter(
         elements: used.elements,
         interfaces: used.interfaces,
         places: used.places,
+        joints: used.joints,
         rules: used.rules,
         slots: used.slots,
     });

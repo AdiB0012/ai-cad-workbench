@@ -28,6 +28,7 @@ export function withoutSize(plan: PlanInput, name: string): PlanInput {
             ...one,
             ...(one.at_mm ? { at_mm: all(one.at_mm) } : {}),
             ...(one.turn_deg ? { turn_deg: all(one.turn_deg) } : {}),
+            ...(one.length_mm === undefined ? {} : { length_mm: plain(one.length_mm) }),
           })),
         }
       : {}),

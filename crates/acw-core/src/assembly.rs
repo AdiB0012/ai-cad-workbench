@@ -158,13 +158,7 @@ impl Placement {
     /// The name the face that holds the part has in `state`'s rebuild of
     /// it: an alias stands for the face it points at (Appendix B, 5.1).
     pub fn face_in<'a>(&'a self, state: &'a ProjectState) -> Option<&'a str> {
-        let face = self.face()?;
-        Some(
-            state
-                .part(&self.part)
-                .and_then(|graph| graph.get("aliases")?.get(face)?.as_str())
-                .unwrap_or(face),
-        )
+        Some(named_face(state, &self.part, self.face()?))
     }
 
     /// Every expression of the placement, with the field it stands in.
@@ -323,12 +317,13 @@ impl Placement {
                 Fault::NoFace,
                 "the part has no face of this name".into(),
             )),
-            Found::One(frame) => Ok(frame),
+            Found::One(frame) if frame.kind != FrameKind::Point => Ok(frame),
             Found::Several(pieces) => Err(fault(
                 Fault::SeveralFaces,
                 format!("it names {pieces} faces that lie on no one plane or axis"),
             )),
-            Found::NoFrame => Err(Error::Placement {
+            // A ball has a middle, but no way to turn a part.
+            Found::One(_) | Found::NoFrame => Err(Error::Placement {
                 id: id.to_string(),
                 part: self.part.clone(),
                 field: "anchor.face".into(),
@@ -340,6 +335,15 @@ impl Placement {
             }),
         }
     }
+}
+
+/// The name `face` has in the rebuild of `part`: an alias stands for the face
+/// it points at (Appendix B, 5.1).
+pub(crate) fn named_face<'a>(state: &'a ProjectState, part: &str, face: &'a str) -> &'a str {
+    state
+        .part(part)
+        .and_then(|graph| graph.get("aliases")?.get(face)?.as_str())
+        .unwrap_or(face)
 }
 
 /// Where the part at the place `id` stands, without its rebuild, and what it
@@ -373,7 +377,7 @@ pub(crate) fn unbuilt(
 }
 
 /// What a face name comes to in a rebuild.
-enum Found {
+pub(crate) enum Found {
     None,
     One(Frame),
     /// More faces than one, on no one plane or axis.
@@ -386,7 +390,7 @@ enum Found {
 /// result and the standard parts in it (Appendix B, 4.3). The worker says
 /// for each name how many faces carry it (`names`) and, when they share
 /// one, their plane or axis (`frames`).
-fn find_face(rebuilt: Option<&Value>, name: &str) -> Found {
+pub(crate) fn find_face(rebuilt: Option<&Value>, name: &str) -> Found {
     let solids = ["bodies", "standard_parts"]
         .into_iter()
         .filter_map(|group| rebuilt?.get(group)?.as_object())
@@ -421,10 +425,12 @@ fn find_face(rebuilt: Option<&Value>, name: &str) -> Found {
 }
 
 fn same_frame(a: &Frame, b: &Frame) -> bool {
-    let (Some(way), Some(other)) = (a.direction, b.direction) else {
-        return false;
+    let ways = match (a.direction, b.direction) {
+        (Some(way), Some(other)) => near(way, other, ALIGNED),
+        (None, None) => true,
+        _ => false,
     };
-    a.kind == b.kind && near(a.point, b.point, ALIGNED) && near(way, other, ALIGNED)
+    a.kind == b.kind && ways && near(a.point, b.point, ALIGNED)
 }
 
 fn near(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
@@ -641,31 +647,36 @@ impl Mount {
 }
 
 /// Rows of a 3x3 matrix.
-type Matrix = [[f64; 3]; 3];
+pub(crate) type Matrix = [[f64; 3]; 3];
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn times(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn times(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
     m.map(|row| dot(row, v))
 }
 
-fn product(a: &Matrix, b: &Matrix) -> Matrix {
+pub(crate) fn product(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// The sine and the cosine of an angle, exact for quarter turns.
+pub(crate) fn sin_cos(degrees: f64) -> (f64, f64) {
+    match degrees.rem_euclid(360.0) {
+        0.0 => (0.0, 1.0),
+        90.0 => (1.0, 0.0),
+        180.0 => (0.0, -1.0),
+        270.0 => (-1.0, 0.0),
+        other => other.to_radians().sin_cos(),
+    }
 }
 
 /// The turn about the project's X (0), Y (1) or Z (2) by `degrees`. A
 /// quarter turn is exact, so a part turned by right angles keeps its flat
 /// sides level.
 fn about(axis: usize, degrees: f64) -> Matrix {
-    let (sin, cos) = match degrees.rem_euclid(360.0) {
-        0.0 => (0.0, 1.0),
-        90.0 => (1.0, 0.0),
-        180.0 => (0.0, -1.0),
-        270.0 => (-1.0, 0.0),
-        other => other.to_radians().sin_cos(),
-    };
+    let (sin, cos) = sin_cos(degrees);
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     let mut m = [[0.0; 3]; 3];
     m[axis][axis] = 1.0;
@@ -680,7 +691,7 @@ fn about(axis: usize, degrees: f64) -> Matrix {
 /// two are opposite, every half turn about a line square to them is as
 /// short: it is taken about the one nearest the project's Z, or about X
 /// for a vector along Z.
-fn shortest_turn(from: [f64; 3], to: [f64; 3]) -> Matrix {
+pub(crate) fn shortest_turn(from: [f64; 3], to: [f64; 3]) -> Matrix {
     let cos = dot(from, to);
     if cos < -1.0 + 1e-12 {
         let square = |axis: [f64; 3]| {

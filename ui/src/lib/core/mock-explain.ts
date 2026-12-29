@@ -160,4 +160,4 @@ export function mockExplain(question: WhyQuestion, records: Records): EditResult
   return answer(measure, [part.id]);
 }
 
-const NOBODY: ParameterView['used_by'] = { features: [], parameters: [], elements: [], interfaces: [], places: [], rules: [], slots: [] };
+const NOBODY: ParameterView['used_by'] = { features: [], parameters: [], elements: [], interfaces: [], places: [], joints: [], rules: [], slots: [] };

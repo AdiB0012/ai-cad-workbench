@@ -260,10 +260,23 @@
       "additionalProperties": false,
       "description": "What the project knows of a component that a call put in.",
       "properties": {
+        "bearings": {
+          "description": "The bearings it turns in, one on each side",
+          "type": "string"
+        },
         "body": {
           "type": "string"
         },
         "boss_d_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "ends": {
+          "description": "How a shock, a ball joint or a drive shaft goes from one end to the\nother",
+          "type": "string"
+        },
+        "hex_mm": {
+          "description": "The hex a wheel is turned by, across its flats",
           "format": "double",
           "type": "number"
         },
@@ -510,6 +523,10 @@
       "additionalProperties": false,
       "description": "One component of the library.",
       "properties": {
+        "bearings": {
+          "description": "The bearings it turns in, one on each side.",
+          "type": "string"
+        },
         "body": {
           "type": "string"
         },
@@ -525,9 +542,21 @@
             "gear",
             "spring",
             "shock",
+            "ball_joint",
+            "differential",
+            "drive_shaft",
             "other"
           ],
           "type": "string"
+        },
+        "ends": {
+          "description": "How a shock, a ball joint or a drive shaft goes from one end to the\nother.",
+          "type": "string"
+        },
+        "hex_mm": {
+          "description": "The hex a wheel is turned by, across its flats.",
+          "format": "double",
+          "type": "number"
         },
         "holes": {
           "description": "The mounting holes. None when the component has none, or nobody\nknows them.",
@@ -2527,7 +2556,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin (ISO 8734), so in its sizes: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, in the sizes of a dowel pin (ISO 8734): 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.",
       "version": 1
     },
     {
@@ -3169,6 +3198,10 @@
           "intent": {
             "$ref": "#/$defs/intent"
           },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye."
+          },
           "offset_mm": {
             "$ref": "#/$defs/length_mm",
             "description": "Along the plane's outward normal."
@@ -3201,6 +3234,9 @@
       "measure": {
         "additionalProperties": false,
         "properties": {
+          "bearings": {
+            "type": "string"
+          },
           "body": {
             "type": "string"
           },
@@ -3208,12 +3244,19 @@
             "format": "double",
             "type": "number"
           },
+          "ends": {
+            "type": "string"
+          },
           "faces_made": {
             "description": "Names the feature made (Appendix B, 5.1)",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "hex_mm": {
+            "format": "double",
+            "type": "number"
           },
           "holes": {
             "items": {
@@ -3249,7 +3292,7 @@
         "F-402"
       ],
       "risk": "safe",
-      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes.",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes.",
       "version": 1
     },
     {
@@ -4282,7 +4325,9 @@
                   "item": {
                     "enum": [
                       "mount.holes",
-                      "shaft"
+                      "shaft",
+                      "m1",
+                      "m2"
                     ],
                     "type": "string"
                   }
@@ -9152,6 +9197,13 @@
             },
             "type": "array"
           },
+          "joints_removed": {
+            "description": "The moving joints of these places, which go too.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "part": {
             "type": "string"
           },
@@ -9174,7 +9226,7 @@
         "F-209"
       ],
       "risk": "confirm",
-      "summary": "Remove a part file, and the part's places in the project.",
+      "summary": "Remove a part, with its places and moving joints in the project.",
       "version": 1
     },
     {
@@ -10534,7 +10586,7 @@
         "F-100"
       ],
       "risk": "safe",
-      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first.",
+      "summary": "The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and name it in the plan. With ready_part, what that asks: ask the user only for measure_first.",
       "version": 1
     },
     {
@@ -10723,7 +10775,7 @@
         "F-102"
       ],
       "risk": "safe",
-      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these, never a distance of your own.",
+      "summary": "How far apart the axes of two add_gear gears stand to run free (F-410). Writes parameters that follow the teeth: <name>_centre, to place them at; <name>_turn, the second gear's turn_deg; with pinion_teeth also <name>_centre_min and <name>_centre_max, the ends of the motor's slots. Use these.",
       "version": 1
     },
     {
@@ -10955,6 +11007,11 @@
           "interfaces": {
             "additionalProperties": true,
             "description": "What the parts share where they meet (F-118): each interface by name,\nin one line with the parts that take a side.",
+            "type": "object"
+          },
+          "joints": {
+            "additionalProperties": true,
+            "description": "What moves between the places (F-111): each moving joint by name, in\none line.",
             "type": "object"
           },
           "layout": {
@@ -12473,6 +12530,10 @@
           "intent": {
             "$ref": "#/$defs/intent"
           },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Of a shock, eye to eye."
+          },
           "offset_mm": {
             "description": "From there along the project's X, Y and Z, or the interface's own.",
             "items": {
@@ -13375,6 +13436,13 @@
           },
           "interfaces": {
             "description": "The interfaces that use it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "joints": {
+            "description": "The moving joints that go as far as it says.",
             "items": {
               "type": "string"
             },
@@ -14626,6 +14694,284 @@
     {
       "effect": "propose",
       "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "at": {
+            "face": "king_pin.wall"
+          },
+          "intent": "The front left wheel steers about its king pin",
+          "kind": "revolute",
+          "moves": "upright_fl",
+          "name": "steer_fl",
+          "range_deg": [
+            {
+              "expr": "-steer_max"
+            },
+            {
+              "expr": "steer_max"
+            }
+          ]
+        },
+        "measure": {
+          "carries": [
+            "wheel_fl"
+          ],
+          "direction_unit": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "kind": "revolute",
+          "name": "steer_fl",
+          "point_mm": [
+            215.0,
+            62.0,
+            30.0
+          ],
+          "range_deg": [
+            -30.0,
+            30.0
+          ]
+        }
+      },
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "set_moving_joint@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "additionalProperties": false,
+            "description": "One of: a face or axis of its part, a skeleton element, an interface.",
+            "properties": {
+              "axis": {
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z",
+                  null
+                ],
+                "type": "string"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name"
+              },
+              "interface": {
+                "$ref": "#/$defs/id"
+              },
+              "skeleton": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "type": "object"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "kind": {
+            "enum": [
+              "fixed",
+              "revolute",
+              "slider",
+              "ball",
+              null
+            ],
+            "type": "string"
+          },
+          "moves": {
+            "$ref": "#/$defs/id",
+            "description": "A place."
+          },
+          "name": {
+            "$ref": "#/$defs/id",
+            "description": "Such as steer_fl. A joint of this name is replaced."
+          },
+          "on": {
+            "$ref": "#/$defs/id",
+            "description": "The place it hangs on. Default: the project."
+          },
+          "on_at": {
+            "additionalProperties": false,
+            "description": "The same spot on the part of `on`: the two are brought together.",
+            "properties": {
+              "axis": {
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z",
+                  null
+                ],
+                "type": "string"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name"
+              },
+              "interface": {
+                "$ref": "#/$defs/id"
+              },
+              "skeleton": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "type": "object"
+          },
+          "range_deg": {
+            "description": "Default: all the way round.",
+            "items": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "range_mm": {
+            "items": {
+              "$ref": "#/$defs/length_mm"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "tilt_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "How far a ball goes to any side."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_moving_joint@1` reports.",
+        "properties": {
+          "carries": {
+            "description": "The places that go along, beside the one it moves.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "direction_unit": {
+            "description": "The axis there. It turns counter-clockwise seen from its tip.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "in_loop_with": {
+            "description": "The joints it closes a loop with: whoever moves one moves them all.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "What it is now; none once it is removed.",
+            "enum": [
+              "fixed",
+              "revolute",
+              "slider",
+              "ball",
+              null
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_mm": {
+            "description": "A point of the axis in the project, or the point a ball swings about,\nwhile every part stands in its place.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "range_deg": {
+            "description": "Its lowest and highest position, for a ball its tilt; none for a\nrevolute joint that turns all the way round.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "range_mm": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "travel_deg": {
+            "description": "How far it goes in that loop, which can be less than its range.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "travel_ends_at": {
+            "description": "What stops it at either end of the travel: another joint at its own\nend, or \"reach\" when the parts reach no further. None where its own\nrange ends first.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "travel_mm": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "carries"
+        ],
+        "type": "object"
+      },
+      "name": "set_moving_joint",
+      "requirements": [
+        "F-111",
+        "F-106",
+        "F-119"
+      ],
+      "risk": "safe",
+      "summary": "Let a placed part turn, slide or swing on another one or the project (F-111). Position 0 is where place_part puts it. Joints may close a loop. The name alone removes one.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
         "INVALID_INPUT"
       ],
       "example": {
@@ -14871,6 +15217,13 @@
           },
           "interfaces": {
             "description": "The interfaces that use it (F-118); left out when none does.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "joints": {
+            "description": "The moving joints that go as far as it says; left out when none does.",
             "items": {
               "type": "string"
             },
@@ -15462,6 +15815,13 @@
             },
             "type": "array"
           },
+          "joints": {
+            "description": "The moving joints at it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "kind": {
             "description": "What it is now; none once it is removed.",
             "enum": [
@@ -15665,7 +16025,7 @@
         "F-805"
       ],
       "risk": "confirm",
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts and sizes it changes.",
       "version": 1
     },
     {
@@ -16021,7 +16381,7 @@
             "type": "array"
           },
           "call_count": {
-            "description": "About how many calls the build takes: one per sketch, feature,\nparameter and place.",
+            "description": "About one per sketch, feature, parameter and place.",
             "format": "uint32",
             "maximum": 1000,
             "minimum": 1,
@@ -16048,6 +16408,10 @@
                 "held_by": {
                   "$ref": "#/$defs/id",
                   "description": "The part it is screwed to."
+                },
+                "length_mm": {
+                  "$ref": "#/$defs/positive_length_mm",
+                  "description": "Of a shock, eye to eye."
                 },
                 "part": {
                   "$ref": "#/$defs/id",
@@ -16194,6 +16558,7 @@
                 "set_feature",
                 "set_interface",
                 "set_layout_rule",
+                "set_moving_joint",
                 "set_name",
                 "set_orientation",
                 "set_parameter",

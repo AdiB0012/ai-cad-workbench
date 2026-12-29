@@ -3,6 +3,7 @@
   // sizes in one line each, and once, what is left to measure and where the
   // values come from. A group the component does not have is left out.
   import type { ComponentSpec, Unmeasured } from '../lib/core';
+  import { lies } from '../lib/component-drawing';
   import { electricalLines, sizeLines, sizeNumber, sourcesOf, toMeasureText, zoneLines } from '../lib/component-text';
   import { t } from '../lib/i18n/index.svelte';
   import ComponentDrawing from './ComponentDrawing.svelte';
@@ -34,7 +35,7 @@
 <div class="page">
   <section class="card drawn">
     <ComponentDrawing {spec} height={Math.round(Math.min(460, Math.max(260, tall * 0.42)))} />
-    <p class="note">{t('components.frameShort')}</p>
+    <p class="note">{t(lies(spec) ? 'components.frameLying' : 'components.frameShort')}</p>
   </section>
 
   <section class="card" aria-labelledby="component-sizes">

@@ -43,7 +43,7 @@
   import { Actions } from './lib/actions';
   import { landing } from './lib/analyze';
   import { registerAnalyzeActions, registerAnalyzeRows } from './lib/analyze-actions';
-  import { core, type AppInfo } from './lib/core';
+  import { core, type AppInfo, type Asked } from './lib/core';
   import { TREE_SECTIONS, type PanelId, type PanelView } from './lib/core/types';
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
@@ -229,6 +229,20 @@
     if (view.mode !== 'assemble' || coreState.pendingChange !== null) view.apart = null;
   });
 
+  // A joint in another position is a look too, and it ends the same way. While
+  // it lasts, the parts follow every change of the model (F-111).
+  $effect.pre(() => {
+    const away = view.mode !== 'assemble' || coreState.pendingChange !== null;
+    const there = (one: Asked) => ('joint' in one ? coreState.joints.some(({ joint }) => joint === one.joint) || coreState.places.some(({ shock }) => shock?.rod === one.joint) : coreState.places.some(({ place }) => place === one.place));
+    const left = away ? [] : view.moved.filter(there);
+    if (left.length !== view.moved.length) view.moved = left;
+  });
+  $effect(() => {
+    void coreState.places;
+    void coreState.joints;
+    coreState.moveJoints(view.moved);
+  });
+
   // A form of Assemble mode closes with what it is about, such as after an
   // undo, and with the mode.
   $effect.pre(() => {
@@ -241,6 +255,8 @@
           ? form.name === null || coreState.skeleton.some((e) => e.name === form.name)
           : form.kind === 'interface'
             ? form.name === null || coreState.interfaces.some((i) => i.name === form.name)
+          : form.kind === 'joint'
+            ? form.name === null || coreState.joints.some((j) => j.joint === form.name)
           : form.place !== null
             ? coreState.places.some((p) => p.place === form.place)
             : form.part === null || coreState.parts.some((p) => p.id === form.part));
@@ -261,6 +277,7 @@
       menu.naming = false;
       view.layoutForm = null;
       view.apart = null;
+      view.moved = [];
       view.pickedPlace = null;
       view.lastPart = null;
       // Every session of a project with a plan opens with it (F-901). The

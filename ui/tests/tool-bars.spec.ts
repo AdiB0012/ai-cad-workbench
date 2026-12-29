@@ -225,16 +225,17 @@ test('Escape takes only the card that the keyboard brought, and a grey tool can 
   await page.keyboard.press('Escape');
   await expect(form(page, 'Hole')).toHaveCount(0);
 
+  // The gearbox places no part, so there is nothing yet for a joint to move.
   await page.keyboard.press('Control+2');
   await tool(page, 'Place').focus();
   await page.keyboard.press('Tab');
   const joint = tool(page, 'Joint');
   await expect(joint).toBeFocused();
   await expect(joint).toBeDisabled();
-  await expect(joint).toHaveAccessibleDescription(/cannot be set up yet/);
+  await expect(joint).toHaveAccessibleDescription(/Place a part first/);
   const before = await page.evaluate(() => window.__acwMockCore!.calls.length);
   await page.keyboard.press('Enter');
-  await expect(card(page).locator('.why')).toHaveText('Joints that move, such as an axle in its bearings, cannot be set up yet.');
+  await expect(card(page).locator('.why')).toHaveText('A joint moves a part that stands in a place. Place a part first.');
   expect(await page.evaluate(() => window.__acwMockCore!.calls.length)).toBe(before);
   expect(errors).toEqual([]);
 });

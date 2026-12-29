@@ -24,7 +24,7 @@ use acw_rules::component::edit::Draft;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::analysis::{Analysis, Built};
-use crate::assembly::{ElementView, InterfaceView, PlaceView, Stood};
+use crate::assembly::{ElementView, InterfaceView, JointView, PlaceView, Stood};
 use crate::assembly_order::{AssemblyOrderView, OrderState};
 use crate::build_plates::BuildPlatesView;
 use crate::chat::{ChatView, to_agent};
@@ -114,6 +114,8 @@ pub struct Slices {
     pub interfaces: Vec<InterfaceView>,
     /// Where the parts stand, by the place's name (F-111).
     pub places: Vec<PlaceView>,
+    /// What turns, slides or swings between them, by name (F-111).
+    pub joints: Vec<JointView>,
     /// The layout the project started from (F-413). `None` when it started
     /// empty.
     pub layout: Option<LayoutView>,
@@ -971,6 +973,8 @@ pub struct Workbench {
     /// Where the parts of the model stand, and those of the ghost (F-111).
     stood: Vec<Stood>,
     ghost_stood: Vec<Stood>,
+    /// The moving joints of the model (F-111).
+    joints: Vec<JointView>,
     /// The checks of each part as a waiting change leaves it, while one
     /// waits (F-205, F-504).
     ghost_checks: Vec<crate::checks::PartChecksView>,
@@ -1207,6 +1211,7 @@ impl Workbench {
             ghost: Vec::new(),
             stood: Vec::new(),
             ghost_stood: Vec::new(),
+            joints: Vec::new(),
             ghost_checks: Vec::new(),
             slicing: Slicing::default(),
             trying: None,
@@ -2587,6 +2592,7 @@ impl Workbench {
         // what the last one showed.
         self.view.clear();
         self.stood.clear();
+        self.joints.clear();
         self.remade.clear();
         self.checks.clear();
         self.collisions = CollisionsView::default();
@@ -2837,6 +2843,7 @@ impl Workbench {
         self.save_error = None;
         self.view.clear();
         self.stood.clear();
+        self.joints.clear();
         self.remade.clear();
         self.checks.clear();
         self.collisions = CollisionsView::default();
@@ -4300,7 +4307,8 @@ impl Workbench {
         // will see, in two levels of detail, with the print checks' open
         // findings as the issues panel shows them. The context builder
         // takes the detail that fits the model's window.
-        let (checks, collisions, stood) = (&self.checks, &self.collisions, &self.stood);
+        let (checks, collisions) = (&self.checks, &self.collisions);
+        let (stood, joints) = (&self.stood, &self.joints);
         let order = &self.assembly_order;
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
@@ -4308,7 +4316,8 @@ impl Workbench {
                 let model = path.transactions().state();
                 let summary = inside_only(read.measure, model);
                 let summary = with_findings(summary, checks, detail == "features");
-                let summary = with_collisions(with_places(summary, stood), collisions, model);
+                let summary = with_joints(with_places(summary, stood), joints, stood);
+                let summary = with_collisions(summary, collisions, model);
                 with_order(summary, order, collisions)
             })
         };
@@ -4777,6 +4786,7 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     interfaces: crate::assembly::interfaces(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
+                    joints: self.joints.clone(),
                     layout: crate::layouts::view(state, &evaluation),
                     plates: on_plates(state, &self.view),
                     build_plates,
@@ -5085,8 +5095,8 @@ impl Workbench {
             self.view.clear();
             self.stood.clear();
             self.ghost.clear();
-            self.stood.clear();
             self.ghost_stood.clear();
+            self.joints.clear();
             return;
         };
         let (model, ghost, enough): (&[&str], &[&str], Enough<'_>) = match build {
@@ -5134,7 +5144,9 @@ impl Workbench {
         };
         let model = stopped(&self.view);
         let places = open.path.places();
+        let joints = open.path.joints(&places);
         let state = open.path.transactions().state();
+        self.joints = crate::assembly::joints(state, joints, &self.joints, &model);
         self.stood = crate::assembly::stood(state, places, &self.stood, &model);
         self.ghost_stood = match open.path.staged_places().filter(|_| reviewing) {
             Some(places) => {
@@ -5967,6 +5979,28 @@ fn with_places(mut summary: Value, stood: &[Stood]) -> Value {
     summary
 }
 
+/// The summary with the moving joints whose face is gone among its warnings,
+/// as [`with_places`] has the places (F-106, F-111). A joint that is nowhere
+/// because its part is has the part's own warning.
+fn with_joints(mut summary: Value, joints: &[JointView], stood: &[Stood]) -> Value {
+    let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
+        return summary;
+    };
+    for joint in joints {
+        let Some(why) = &joint.error else { continue };
+        let listed = warnings.iter().any(|warning| {
+            warning["code"] == json!("JOINT_ERROR") && warning["joint"] == json!(joint.joint)
+        });
+        let of_the_part = |at: &Stood| at.place == joint.moves && at.error.as_ref() == Some(why);
+        if !listed && why.code != "rebuild_stopped" && !stood.iter().any(of_the_part) {
+            warnings.push(json!({
+                "code": "JOINT_ERROR", "joint": joint.joint, "message": why.detail
+            }));
+        }
+    }
+    summary
+}
+
 /// The parts whose rebuild came to nothing, and why.
 fn failed_parts(parts: &[Viewed]) -> BTreeMap<String, Failure> {
     let failed = parts.iter().filter(|v| v.mesh.state == MeshState::Failed);
@@ -6265,6 +6299,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         skeleton,
         interfaces,
         places,
+        joints,
         layout,
         plates,
         build_plates,
@@ -12422,6 +12457,72 @@ mod tests {
         assert_eq!(place.error.unwrap().code, "rebuild_stopped");
     }
 
+    /// The window gets each joint with where it is and how far it goes
+    /// (F-111). A joint at a face waits for its part's rebuild, and says why
+    /// when that stops. Moved, it says where the parts then stand and
+    /// changes nothing. A part deleted takes its joint along.
+    #[test]
+    fn the_window_shows_the_joints_and_moves_them_without_a_change() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        while wb.build_view() {}
+        wb.publish();
+        placed(&mut wb);
+        let hinge = json!({ "name": "lift", "kind": "slider", "moves": "plate",
+                            "at": { "face": "body.start" }, "range_mm": [0, { "expr": "deck_h / 2" }],
+                            "intent": "The plate comes up for the battery" });
+        let result = clicked(&mut wb, "set_moving_joint", &hinge);
+        assert!(result.ok, "{:?}", result.error);
+        let slices = wb.snapshot().slices;
+        let lift = &slices.joints[0];
+        assert_eq!(
+            (lift.joint.as_str(), lift.moves.as_str()),
+            ("lift", "plate")
+        );
+        assert_eq!(lift.input["at"], json!({ "face": "body.start" }));
+        assert_eq!(lift.input["range_mm"][1], json!({ "expr": "deck_h / 2" }));
+        assert_eq!(lift.range.unwrap().highest, 25.0);
+        assert_eq!(lift.axle.unwrap().direction, [0.0, 0.0, 1.0]);
+        let intent = lift.intent.as_ref().unwrap();
+        assert_eq!(intent.text, "The plate comes up for the battery");
+
+        let far = [acw_core::motion::Asked::joint("lift", &[40.0])];
+        let up = crate::assembly::positions(&slices.places, &slices.joints, &far);
+        assert_eq!(up.positions["lift"], [25.0]);
+        assert_eq!(up.poses["plate"].move_mm, [12.0, 0.0, 75.0]);
+        assert!(wb.publish().is_none(), "a look changes nothing");
+
+        let folder = PathBuf::from(&project(&slices).folder);
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.joints.is_empty());
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        let lift = wb.snapshot().slices.joints[0].clone();
+        assert!(lift.waits && lift.axle.is_none() && lift.error.is_none());
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.joints, slices.joints);
+
+        let gone = clicked(&mut wb, "delete_part", &json!({ "part": "plate" }));
+        assert!(gone.ok, "{:?}", gone.error);
+        assert!(wb.snapshot().slices.joints.is_empty());
+        undo(&mut wb);
+        assert_eq!(wb.snapshot().slices.joints, slices.joints);
+
+        wb.close().unwrap();
+        let crash = ToolError::new(ErrorCode::WorkerCrashed, "the worker stopped");
+        *geometry.fail.lock().unwrap() = Some(crash);
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        while wb.build_view() {}
+        wb.publish();
+        let lift = wb.snapshot().slices.joints[0].clone();
+        assert!(!lift.waits && lift.axle.is_none());
+        assert_eq!(lift.error.unwrap().code, "rebuild_stopped");
+    }
+
     /// A build that only places a part rebuilds nothing. Its preview still
     /// names the element and the place, and says where the part will stand
     /// (F-205, F-119).
@@ -12481,6 +12582,52 @@ mod tests {
             summary["warnings"],
             json!([listed, { "code": "PLACE_ERROR", "place": "right", "part": "wheel",
                              "message": "right has no face" }])
+        );
+    }
+
+    /// It names each joint whose face is gone too, once, and not a second
+    /// time where the part itself stands nowhere (F-111).
+    #[test]
+    fn the_turns_summary_names_the_joints_whose_face_is_gone() {
+        let gone = Failure::new("REF_NOT_FOUND", "the wheel stands nowhere");
+        let at = |joint: &str, moves: &str, error: Failure| JointView {
+            joint: joint.into(),
+            kind: acw_core::motion::Kind::Revolute,
+            moves: moves.into(),
+            on: None,
+            carries: Vec::new(),
+            in_loop_with: Vec::new(),
+            input: Map::new(),
+            axle: None,
+            own_axle: None,
+            pieces: (moves.into(), None),
+            range: None,
+            waits: false,
+            error: Some(error),
+            intent: None,
+        };
+        let own = |code, joint: &str| Failure::new(code, format!("{joint} has no axis"));
+        let listed = json!({ "code": "JOINT_ERROR", "joint": "roll" });
+        let summary = with_joints(
+            json!({ "warnings": [listed.clone()] }),
+            &[
+                at("roll", "left", own("REF_NOT_FOUND", "roll")),
+                at("spin", "right", own("REF_NOT_FOUND", "spin")),
+                at("steer", "right", gone.clone()),
+                at("swing", "right", own("rebuild_stopped", "swing")),
+            ],
+            &[Stood {
+                place: "right".into(),
+                part: "wheel".into(),
+                pose: None,
+                waits: false,
+                error: Some(gone),
+            }],
+        );
+        assert_eq!(
+            summary["warnings"],
+            json!([listed, { "code": "JOINT_ERROR", "joint": "spin",
+                             "message": "spin has no axis" }])
         );
     }
 

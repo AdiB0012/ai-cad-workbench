@@ -3,17 +3,21 @@
 A placement may hold a part by one of its faces: a flat one by its plane, a
 round one, a cylinder or a cone, by its axis. So a rebuild says for each
 name whose faces share one plane or one axis where that is, as a point and a
-direction. The core puts the part in its place with them: the worker never
-hears of a placement.
+direction. The core puts the part in its place with them, and moves it about
+a joint there: the worker never hears of a placement or a joint.
 
 - A plane's direction is its outward normal. An axis has two ways to run,
   and the kernel's choice means nothing, so the largest part of its
   direction is positive; of two as large, the earlier of X, Y and Z.
 - The point is the one of the plane or the axis nearest the part's origin,
   so a face that only grows keeps it.
-- A name whose faces lie on different planes or axes, or are neither flat
-  nor round, is left out. The core tells the two apart by the number of
-  faces that carry the name.
+- An axis also says from where to where the faces go along it, counted from
+  that point. A ball joint in a bore sits halfway.
+- Faces of one ball have a middle and no direction: a joint can swing about
+  it, but it holds no part.
+- A name whose faces lie on different planes, axes or balls, or are none of
+  them, is left out. The core tells the two apart by the number of faces
+  that carry the name.
 
 `measure@1` finds a hole's axis the same way (F-109), and takes edges too: a
 round one has an axis, and a straight one lies on a line.
@@ -30,6 +34,7 @@ from OCP.GeomAbs import (
     GeomAbs_Cone,
     GeomAbs_Cylinder,
     GeomAbs_Line,
+    GeomAbs_Sphere,
 )
 from OCP.gp import gp_Ax1
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Face
@@ -103,16 +108,52 @@ def same_place(a: Place, b: Place) -> bool:
             and math.dist(a[2], b[2]) <= SAME_WAY_RAD)
 
 
-def frames(names: Names) -> dict[str, dict[str, Any]]:
-    """Each name whose faces share one plane or axis, sorted, with it:
-    `{"kind": "plane" | "axis", "point": [...], "direction": [...]}`."""
-    found: dict[str, dict[str, Any]] = {}
-    for name in sorted(names.faces):
-        first, *rest = [face_place(face) for face in names.faces[name]]
-        if first is None or not all(p is not None and same_place(first, p) for p in rest):
-            continue
+def ball_middle(face: TopoDS_Face) -> Vec3 | None:
+    """The middle of the ball a face is part of."""
+    surface = BRepAdaptor_Surface(face)
+    if surface.GetType() != GeomAbs_Sphere:
+        return None
+    at = surface.Sphere().Location()
+    return at.X(), at.Y(), at.Z()
+
+
+def _ends(face: TopoDS_Face, point: Vec3, way: Vec3) -> tuple[float, float]:
+    """From where to where a cylinder or a cone goes along its axis `way`,
+    from `point` on it."""
+    surface = BRepAdaptor_Surface(face)
+    # Every line around the axis runs the same way along it.
+    around = surface.FirstUParameter()
+    first, last = (surface.Value(around, along)
+                   for along in (surface.FirstVParameter(), surface.LastVParameter()))
+    a, b = (_dot((at.X() - point[0], at.Y() - point[1], at.Z() - point[2]), way)
+            for at in (first, last))
+    return min(a, b), max(a, b)
+
+
+def _frame(faces: list[TopoDS_Face]) -> dict[str, Any] | None:
+    """The one plane, axis or ball that all `faces` lie on."""
+    first, *rest = map(face_place, faces)
+    if first is not None:
+        if not all(p is not None and same_place(first, p) for p in rest):
+            return None
         kind, point, way = first
         # Adding zero turns a negative zero into a plain one.
-        found[name] = {"kind": kind, "point": [c + 0.0 for c in point],
-                       "direction": [c + 0.0 for c in way]}
-    return found
+        frame = {"kind": kind, "point": [c + 0.0 for c in point],
+                 "direction": [c + 0.0 for c in way]}
+        if kind == "axis":
+            ends = [_ends(face, point, way) for face in faces]
+            frame["along_mm"] = [min(a for a, _ in ends) + 0.0, max(b for _, b in ends) + 0.0]
+        return frame
+    middle, *others = map(ball_middle, faces)
+    if middle is None or not all(other is not None and math.dist(middle, other) <= SAME_POINT_MM
+                                 for other in others):
+        return None
+    return {"kind": "point", "point": [c + 0.0 for c in middle]}
+
+
+def frames(names: Names) -> dict[str, dict[str, Any]]:
+    """Each name whose faces share one plane, axis or ball, sorted, with it:
+    `{"kind": "plane", "point": [...], "direction": [...]}`, for an axis with
+    `"along_mm": [from, to]`, and `{"kind": "point", "point": [...]}`."""
+    found = {name: _frame(names.faces[name]) for name in sorted(names.faces)}
+    return {name: frame for name, frame in found.items() if frame is not None}

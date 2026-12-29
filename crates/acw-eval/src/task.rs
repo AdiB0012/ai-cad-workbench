@@ -283,6 +283,25 @@ pub struct SizeBounds {
     pub max_mm: f64,
 }
 
+/// How a joint lets a part move, in the words of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    Turns,
+    Slides,
+    Swings,
+}
+
+impl Way {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Turns => "turns",
+            Self::Slides => "slides",
+            Self::Swings => "swings",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Axis {
     X,
@@ -473,6 +492,24 @@ pub enum Check {
         part: PartName,
         mm: [f64; 3],
         middles_mm: Vec<[f64; 3]>,
+        #[serde(default = "default_tol_mm")]
+        tol_mm: f64,
+    },
+    /// A joint moves the placed part whose box in the project is `mm` along
+    /// X, Y and Z, `way` as it says, about or along the line through
+    /// `through_mm` that runs along `axis`, or about that point for `swings`
+    /// (F-111). It goes from the first to the second of `range`, in degrees
+    /// or millimetres, and all the way round without one. The parts whose
+    /// boxes are `with_mm` go along, and no other.
+    Moves {
+        mm: [f64; 3],
+        way: Way,
+        axis: Axis,
+        through_mm: [f64; 3],
+        #[serde(default)]
+        range: Option<[f64; 2]>,
+        #[serde(default)]
+        with_mm: Vec<[f64; 3]>,
         #[serde(default = "default_tol_mm")]
         tol_mm: f64,
     },
@@ -780,6 +817,7 @@ impl Check {
             Self::PrintCheck { .. } => "print_check",
             Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",
+            Self::Moves { .. } => "moves",
             Self::Clear { .. } => "clear",
             Self::Assembled {} => "assembled",
             Self::InLine { .. } => "in_line",
@@ -824,6 +862,11 @@ impl Check {
             }
             .wrong(),
             Self::Spacing { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::Moves {
+                way: Way::Slides | Way::Swings,
+                range: None,
+                ..
+            } => Some("only a turn goes on without an end: say the range"),
             Self::InLine { count: 0, .. } => Some("holes in line are one or more"),
             Self::InLine { parts, .. } if parts[0] == parts[1] => {
                 Some("holes in line are those of two parts")
@@ -1297,6 +1340,20 @@ mod tests {
         assert_eq!(wrong(&format!("{two}\npull_mm = [2, 0, 0]")), None);
         assert!(wrong(&format!("{two}\npull_mm = [0, 0, 0]")).is_some());
         assert!(wrong("parts = [\"front\", \"front\"]\npull_mm = [2, 0, 0]").is_some());
+    }
+
+    #[test]
+    fn only_a_turn_goes_all_the_way_round() {
+        let wrong = |fields: &str| {
+            let at = "mm = [1, 2, 3]\naxis = \"Z\"\nthrough_mm = [0, 0, 0]";
+            let check: Check =
+                toml::from_str(&format!("kind = \"moves\"\n{at}\n{fields}")).unwrap();
+            check.wrong()
+        };
+        assert_eq!(wrong("way = \"turns\""), None);
+        assert_eq!(wrong("way = \"slides\"\nrange = [0, 12]"), None);
+        assert!(wrong("way = \"slides\"").is_some());
+        assert!(wrong("way = \"swings\"").is_some());
     }
 
     #[test]

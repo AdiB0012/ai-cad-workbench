@@ -31,10 +31,12 @@ pub struct Carried<'s> {
     pub feature: &'s str,
     /// The component's id in `components.lock`.
     pub component: &'s str,
+    /// How far apart its two ends are, as its feature says.
+    pub length: Option<&'s str>,
 }
 
 /// The component that the part `part` of `state` is, if it is one: its only
-/// feature places a component as it comes.
+/// feature places a component as it comes, or a shock pushed together.
 pub fn carried<'s>(state: &'s ProjectState, part: &'s str) -> Option<Carried<'s>> {
     of_graph(part, state.part(part)?)
 }
@@ -55,6 +57,7 @@ pub fn of_graph<'s>(part: &'s str, graph: &'s Value) -> Option<Carried<'s>> {
         part,
         feature: feature["id"].as_str()?,
         component: feature["component"].as_str()?,
+        length: feature["length"].as_str(),
     })
 }
 
@@ -97,6 +100,16 @@ pub fn spec_at(state: &ProjectState, place: &str) -> Result<component::Spec, Str
         .component(id)
         .ok_or_else(|| format!("components.lock has no component {id:?}"))?;
     component::pinned(id, spec)
+}
+
+/// As [`spec_at`], with its two ends as far apart as they are there.
+pub fn set_at(
+    state: &ProjectState,
+    values: &Evaluation,
+    place: &str,
+) -> Result<component::Spec, String> {
+    let length = at(state, place)?.length;
+    component::at_length(spec_at(state, place)?, length, values)
 }
 
 /// Where the component at `place` stands in the project, without any rebuild.

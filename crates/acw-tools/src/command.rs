@@ -42,7 +42,7 @@ use crate::edit::position;
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::explain::explain_value;
-use crate::geometry::{Enough, Gate, Geometry, NoWorker, Placed, Shown};
+use crate::geometry::{Enough, Gate, Geometry, Jointed, NoWorker, Placed, Shown};
 use crate::layout::Tried;
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::optimize::Optimization;
@@ -472,6 +472,7 @@ impl CommandPath {
         } else {
             gate.check_places(before, after)?
         };
+        warnings.extend(gate.loops_opened(before, after));
         if let Some(at) = envelope.measure_from.take() {
             match gate.measure(before, after, &at) {
                 Ok(measure) => {
@@ -491,8 +492,13 @@ impl CommandPath {
                 }
             }
         }
-        if let Some(place) = envelope.measure_place.take() {
-            match gate.measure_place(after, &place) {
+        let placed = envelope.measure_place.take();
+        let joined = envelope.measure_joint.take();
+        let stands = placed.map(|place| gate.measure_place(after, &place));
+        if let Some(measured) =
+            stands.or_else(|| joined.map(|joint| gate.measure_joint(after, &joint)))
+        {
+            match measured {
                 Ok(measure) => {
                     envelope.measure.extend(measure);
                     registry.conform_measure(tool, envelope);
@@ -551,6 +557,12 @@ impl CommandPath {
     /// [`Gate::places`].
     pub fn places(&mut self) -> Vec<(String, Placed)> {
         self.gate.places(self.transactions.state())
+    }
+
+    /// What the moving joints of the committed model come to, with the parts
+    /// where `placed` says (F-111): see [`Gate::joints`].
+    pub fn joints(&mut self, placed: &[(String, Placed)]) -> Vec<(String, Jointed)> {
+        self.gate.joints(self.transactions.state(), placed)
     }
 
     /// Where the parts of the staged workspace stand, for the ghost

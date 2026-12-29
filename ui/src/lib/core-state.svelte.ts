@@ -30,6 +30,10 @@ import type {
   ExportSize,
   ElementView,
   InterfaceView,
+  Asked,
+  JointsMoved,
+  LiftTravel,
+  JointView,
   ExportKind,
   Failure,
   FeatureView,
@@ -106,6 +110,7 @@ import { NO_ORDER } from './assembly-order';
 import { NO_COLLISIONS } from './collisions';
 import { locale, type MessageKey } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
+import { Coalescer } from './edit/coalesce';
 import { decisionsOf, sameList, type DecisionsChange } from './decisions';
 import { plateKey } from './plates';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
@@ -122,6 +127,9 @@ const RESYNC_TRIES = 3;
  * answer of the command that caused it.
  */
 const PATCH_WAIT_MS = 250;
+
+/** Every part in its place: no joint is moved. */
+const IN_PLACE: JointsMoved = { positions: {}, poses: {} };
 
 function isFailure(value: unknown): value is Failure {
   return (
@@ -146,6 +154,10 @@ export class CoreState {
   interfaces = $state.raw<InterfaceView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
   places = $state.raw<PlaceView[]>([]);
+  /** What turns, slides or swings between them (F-111): the core's joints slice. */
+  joints = $state.raw<JointView[]>([]);
+  /** Where the joints and the parts are while the user looks at a joint in another position: the core's answer to {@link moveJoints}. */
+  jointsMoved = $state.raw<JointsMoved>(IN_PLACE);
   /** Which placed parts run into each other (F-112): the core's collisions slice. */
   collisions = $state.raw<CollisionsView>(NO_COLLISIONS);
   /** Whether the placed parts can be put together (F-112): the core's assembly_order slice. */
@@ -483,6 +495,7 @@ export class CoreState {
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.interfaces !== undefined) this.interfaces = set.interfaces;
     if (set.places !== undefined) this.places = set.places;
+    if (set.joints !== undefined) this.joints = set.joints;
     if (set.layout !== undefined) this.layout = set.layout;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
@@ -940,6 +953,39 @@ export class CoreState {
         return null;
       }
     });
+  }
+
+  /**
+   * Shows the parts where the joints put them once they are moved as `asked`,
+   * or as they stand for an empty list (F-111). The core is asked for that
+   * too: a loop of joints brings its parts together. It does not queue
+   * behind the commands, as nothing changes, and a fast drag skips the
+   * positions the core cannot keep up with. A failed look shows nowhere.
+   */
+  moveJoints(asked: Asked[]): void {
+    this.looksAtJoints = this.joints.length > 0;
+    if (this.looksAtJoints) {
+      this.moving.push(asked);
+    } else {
+      this.moving.drop();
+      this.jointsMoved = IN_PLACE;
+    }
+  }
+
+  private looksAtJoints = false;
+  private readonly moving = new Coalescer<Asked[]>(async (asked) => {
+    const moved = await this.core.invoke('joint_positions', { asked });
+    // Another project may be open meanwhile, without a joint.
+    if (this.looksAtJoints) this.jointsMoved = moved;
+  });
+
+  /** How far down and up the part at `place` goes with the other joints as `asked` (F-111). `null` when it is on no loop, or the core cannot say. */
+  async liftTravel(place: string, asked: Asked[]): Promise<LiftTravel | null> {
+    try {
+      return await this.core.invoke('lift_travel', { asked, place });
+    } catch {
+      return null;
+    }
   }
 
   /**

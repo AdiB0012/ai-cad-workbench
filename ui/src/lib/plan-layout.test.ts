@@ -21,8 +21,8 @@ describe('the places on a plan card (F-204, F-407)', () => {
     const draft = layoutDraft(PLAN);
     expect(draft).toEqual({
       components: [
-        { space: '', at: ['motor_x', '0', '22'], turn: ['0', '90', '0'] },
-        { space: 'bay', at: ['0', '0', '0'], turn: ['0', '0', '0'] },
+        { space: '', at: ['motor_x', '0', '22'], turn: ['0', '90', '0'], length: '' },
+        { space: 'bay', at: ['0', '0', '0'], turn: ['0', '0', '0'], length: '' },
       ],
       spaces: [{ from: ['-60', '-25', '4'], to: ['80', '25', '34'] }],
     });
@@ -34,7 +34,7 @@ describe('the places on a plan card (F-204, F-407)', () => {
     const draft = layoutDraft(PLAN);
     draft.components[0]!.at = ['motor_x - 5', '0', '24,5'];
     draft.components[0]!.turn = ['0', '0', '0'];
-    draft.components[1] = { space: '', at: ['0', '0', '0'], turn: ['0', '0', '90'] };
+    draft.components[1] = { space: '', at: ['0', '0', '0'], turn: ['0', '0', '90'], length: '' };
     draft.spaces[0]!.to = ['80', 'deck_w / 2', '34'];
     expect(withLayout(PLAN, draft)).toMatchObject({
       steps: ['Build'],
@@ -46,6 +46,24 @@ describe('the places on a plan card (F-204, F-407)', () => {
     });
     expect(withLayout(PLAN, draft).components![0]).not.toHaveProperty('turn_deg');
     expect(withLayout(PLAN, draft).components![1]).not.toHaveProperty('space');
+  });
+
+  it('keep how long a shock is there, and an empty field gives it its own length back (ACW-244)', () => {
+    const shock = { part: 'shock', component: 'my-shock', at_mm: [0, 0, 20], length_mm: { expr: 'arm / 2' }, held_by: 'tower' };
+    const plan: PlanInput = { ...PLAN, parameters: [{ name: 'arm', value: '180 mm' }], components: [shock] };
+    const draft = layoutDraft(plan);
+    expect(draft.components[0]!.length).toBe('arm / 2');
+    expect(withLayout(plan, draft)).toEqual(plan);
+    draft.components[0]!.at = ['5', '0', '20'];
+    expect(withLayout(plan, draft).components).toEqual([{ ...shock, at_mm: [5, 0, 20] }]);
+    draft.components[0]!.length = '92,5';
+    expect(withLayout(plan, draft).components![0]).toMatchObject({ length_mm: 92.5 });
+    draft.components[0]!.length = '';
+    expect(isTyped(draft)).toBe(true);
+    expect(withLayout(plan, draft).components![0]).not.toHaveProperty('length_mm');
+    const taken = layoutWithout(layoutDraft(plan), 'arm', '180 mm');
+    expect(taken.components[0]!.length).toBe('(180 mm) / 2');
+    expect(withLayout(withoutSize(plan, 'arm'), taken).components).toEqual([{ ...shock, length_mm: { expr: '(180 mm) / 2' } }]);
   });
 
   it('wait while a field is empty', () => {

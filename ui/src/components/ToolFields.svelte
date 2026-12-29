@@ -7,7 +7,7 @@
   // (F-902, AC-23). A refusal shows here and the form stays open.
   import { getContext, onMount, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import { componentTitle, holesText, unmeasuredText } from '../lib/component-text';
+  import { componentTitle, holesText, rangeOf, rangeText, unmeasuredText } from '../lib/component-text';
   import type { EditResult, InputValue } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
@@ -28,6 +28,7 @@
     startValues,
     stillOffered,
     takesPick,
+    type ComponentPoints,
     type ShownField,
     type ToolForm,
     type Values,
@@ -85,12 +86,16 @@
   const part = $derived(core.parts.find((p) => p.id === form.target.part));
   /** The points of the components a hole can be made for: in the part, or by themselves in the project. */
   const points = $derived(componentPoints(part, core.components.components, core));
-  const values = $derived<Values>({ ...startValues(form, part, name), ...stillOffered(form, part, typed, points) });
-  const fields = $derived(shownFields(form, values));
-  const moved = $derived(movedFrom(form, values, part));
-  const input = $derived(inputOf(form, values, core.parameters.map((p) => p.name)));
   /** The library's components that can be read (F-400). */
   const library = $derived(core.components.components.flatMap(({ id, spec, unmeasured }) => (spec ? [{ id, spec, unmeasured }] : [])));
+  const filled = $derived<Values>({ ...startValues(form, part, name), ...stillOffered(form, part, typed, points) });
+  /** How long the picked component can stand, when its place decides (F-404). */
+  const range = $derived(rangeOf(library.find((c) => c.id === filled.component)?.spec));
+  const fixedLength = $derived(form.tool.name === 'add_component' && range === null);
+  const values = $derived<Values>(fixedLength ? { ...filled, length_mm: '' } : filled);
+  const fields = $derived(shownFields(form, values).filter((field) => !(fixedLength && field.name === 'length_mm')));
+  const moved = $derived(movedFrom(form, values, part));
+  const input = $derived(inputOf(form, values, core.parameters.map((p) => p.name)));
   const own = $derived((form.tool.input.properties ?? {}) as Record<string, unknown>);
   /** The form is gone, such as after a change of mode: a late answer closes nothing else. */
   let gone = false;
@@ -139,6 +144,7 @@
     if (kind.kind === 'sketch' && choicesOf('sketch', form, part).length === 0) return t('form.noSketch');
     if (kind.kind === 'sketch' && beside && text(field) === '') return t('form.pickSketch');
     if (kind.kind === 'component') return componentHint(text(field));
+    if (field === 'length_mm' && form.tool.name === 'add_component' && range) return rangeText(range);
     if (kind.kind === 'base' && text(field) === '') return t(kind.takes === 'edge' ? 'form.orEdge' : 'form.orFace');
     if (field === 'height_mm') return t('form.capital');
     if (field === 'diametral_pitch') return t('form.perInch');
@@ -158,11 +164,19 @@
     return open.length > 0 ? unmeasuredText(open) : null;
   }
 
+  const POINTS: Record<ComponentPoints['item'], MessageKey> = {
+    'mount.holes': 'form.atHoles',
+    m1: 'form.atFirst',
+    m2: 'form.atSecond',
+    shaft: 'form.atShaft',
+  };
+
   /** What the line under a field of positions says while it holds a component's points: which screws go there. */
   function pointsHint(word: string): string {
     const at = points.find((p) => p.word === word);
-    const holes = at?.item === 'mount.holes' ? library.find((c) => c.id === at.component)?.spec.mount?.holes : undefined;
-    return holes ? holesText(holes) : t('form.atComponentHint');
+    const spec = at?.item !== 'shaft' ? library.find((c) => c.id === at?.component)?.spec : undefined;
+    if (spec?.eyes) return t('component.holesPlain', { thread: spec.eyes.thread });
+    return spec?.mount ? holesText(spec.mount.holes) : t('form.atComponentHint');
   }
 
   /** Whether faces or edges of the part are selected that the form cannot take. */
@@ -351,7 +365,7 @@
             <option value="">{t('form.atTyped')}</option>
             {#each points as { word, feature, alone, item } (word)}
               {@const what = alone === null ? featureName(form.target.part, feature) : placeName(feature, alone)}
-              <option value={word}>{t(item === 'shaft' ? 'form.atShaft' : 'form.atHoles', { feature: what })}</option>
+              <option value={word}>{t(POINTS[item], { feature: what })}</option>
             {/each}
           </select>
         {/if}

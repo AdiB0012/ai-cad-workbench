@@ -77,8 +77,8 @@ test('a hollow body is laid over an imported model, seen first and added in one 
   // The part is one to make now, and the file stays known for its license.
   const row = panel(page).locator('li[data-part="reference"]');
   await expect(row).not.toContainText('Imported');
-  await feature(page, 'reference_1').click();
-  await page.keyboard.press('Delete');
+  await feature(page, 'reference_1').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
   await expect(feature(page, 'reference_1')).toHaveCount(0);
   await expect(file(page)).toContainText('In Reference');
   await expect(file(page).getByRole('button', { name: 'Build a body over it…' })).toHaveCount(0);

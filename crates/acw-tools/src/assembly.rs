@@ -21,6 +21,7 @@ use crate::core_executor::{author, from_core};
 use crate::edit::{input_quantity, to_graph};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::motion::{joints_that, nothing_turns};
 use crate::policy::Context;
 use crate::tools::place_part::{PlaceMeasure, PlacePartInput};
 use crate::tools::set_skeleton::{ElementKind, ElementMeasure, SetSkeletonInput};
@@ -42,6 +43,7 @@ pub fn set_skeleton(
         size_mm: None,
         places: Vec::new(),
         interfaces: Vec::new(),
+        joints: Vec::new(),
     };
     let mut change = ChangeSet::default();
     match element(input)? {
@@ -64,6 +66,7 @@ pub fn set_skeleton(
             measure.direction_unit = frame.direction;
             measure.places = places;
             measure.interfaces = interfaces_on(model, name);
+            measure.joints = joints_that(model, |joint| joint.is_at_element(name));
             change = change.set_element(name, element);
         }
         None => {
@@ -113,6 +116,7 @@ pub fn set_skeleton(
                 err.field = Some("name".into());
                 return Err(err);
             }
+            nothing_turns(model, name, "name", |joint| joint.is_at_element(name))?;
             change = change.remove_element(name);
         }
     }
@@ -190,6 +194,7 @@ pub fn place_part(
                 .in_part(part));
             }
             nothing_follows(model, place, "place")?;
+            nothing_turns(model, place, "place", |joint| joint.names(place))?;
             change = change.remove_placement(place);
         }
     }
@@ -228,6 +233,11 @@ fn carry(
     library: &[Spec],
 ) -> Result<(ChangeSet, Spec), ToolError> {
     let (change, spec) = component::chosen(ChangeSet::default(), model, library, id)?;
+    let length = input.length_mm.as_ref();
+    let length = length.map(|length| to_graph("length_mm", &json!(length)));
+    if let Some(length) = &length {
+        component::long_enough(&spec, length, model)?;
+    }
     let Some(graph) = model.part(part) else {
         let name = crate::add::new_part_name(model, part, None)?;
         let why = crate::add::feature_record(model, part, part);
@@ -238,14 +248,17 @@ fn carry(
         if let Some(name) = name {
             graph["name"] = json!(name);
         }
+        set_length(&mut graph, length);
         let change = change.set_part(part, graph).add_intent(&why, said);
         return Ok((change, spec));
     };
     match carried::carried(model, part) {
-        Some(now) if now.component == id => Ok((change, spec)),
+        // It keeps the length it has, unless the call gives another.
+        Some(now) if now.component == id && length.is_none() => Ok((change, spec)),
         Some(_) => {
             let mut graph = graph.clone();
             graph["features"][0]["component"] = json!(id);
+            set_length(&mut graph, length);
             Ok((change.set_part(part, graph), spec))
         }
         None => Err(ToolError::invalid(
@@ -256,6 +269,15 @@ fn carry(
             ),
         )
         .in_part(part)),
+    }
+}
+
+/// Let the component that is the whole part of `graph` have the length
+/// `length`, or its own without one.
+pub(crate) fn set_length(graph: &mut Value, length: Option<Value>) {
+    if let Some(feature) = graph["features"][0].as_object_mut() {
+        feature.remove("length");
+        feature.extend(length.map(|length| ("length".to_string(), length)));
     }
 }
 
@@ -346,9 +368,10 @@ fn placement(input: &PlacePartInput) -> Result<Option<Placement>, ToolError> {
         return Ok(None);
     }
     let mut fields = fields_of(input);
-    fields.remove("place");
-    fields.remove("intent");
-    fields.remove("component");
+    // The place's name, and what the part is rather than where.
+    for field in ["place", "intent", "component", "length"] {
+        fields.remove(field);
+    }
     // Zeros say nothing, so the file leaves them out.
     for (field, zero) in [("offset", "0 mm"), ("turn", "0 deg")] {
         if fields

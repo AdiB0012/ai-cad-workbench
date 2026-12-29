@@ -272,6 +272,8 @@ export interface Users {
   interfaces: string[];
   /** Places of parts, by their offset or turn. */
   places: string[];
+  /** Moving joints, by how far they go (F-111). */
+  joints: string[];
   /** Rules of the layout the project started from (F-413). */
   rules: string[];
   /** Its places for bought parts, by their offset or turn. */
@@ -772,6 +774,8 @@ export interface Slices {
   interfaces: InterfaceView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
+  /** What turns, slides or swings between them, by name (F-111). */
+  joints: JointView[];
   /** The layout the project started from, with its slots and rules (F-413); `null` in one that started empty. */
   layout: LayoutView | null;
   /** Which placed parts run into each other or come too near (F-112). */
@@ -1853,6 +1857,8 @@ export interface PreviewView {
   interfaces: InterfaceChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
+  /** Each moving joint the change adds, removes or alters (F-111). */
+  joints: JointChange[];
   /** Each rule of the project's layout the change lets go of or takes up again (F-413). */
   rules: RuleChange[];
   /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
@@ -2033,6 +2039,96 @@ export interface PlaceView {
   /** Why the part stands nowhere: a tool's error code, or `rebuild_stopped`. */
   error: Failure | null;
   intent: IntentView | null;
+  /** How long the shock is that stands there, when the part is one. */
+  shock?: ShockView;
+}
+
+/** How a joint moves: not at all, about an axis, along one, or about a point to any side. */
+export type MotionKind = 'fixed' | 'revolute' | 'slider' | 'ball';
+
+/** One moving joint between placed parts (F-111). */
+export interface JointView {
+  joint: string;
+  kind: MotionKind;
+  /** The place that moves. */
+  moves: string;
+  /** The place it hangs on, or `null` for the project itself. */
+  on: string | null;
+  /** The places that go along when it moves, beside the one it moves. */
+  carries: string[];
+  /** The joints it closes a loop with: whoever moves one moves them all. */
+  in_loop_with: string[];
+  /** The joint as `set_moving_joint@1` takes it, without its name. */
+  input: Record<string, InputValue>;
+  /** Where it is on the part it hangs on, while every part stands in its place: a point, and the way it turns about or slides along. */
+  axle: { point: Vec3; direction: Vec3 } | null;
+  /** How far it goes from there, in degrees or, for a slider, in millimetres. `free` is all the way round. */
+  range: { lowest: number; highest: number; free: boolean } | null;
+  /** A rebuild says where it is, and that is still to come. */
+  waits: boolean;
+  /** Why nothing moves by it: a tool's error code, or `rebuild_stopped`. */
+  error: Failure | null;
+  intent: IntentView | null;
+}
+
+/** A joint in another position than the parts stand in: one number, and for a ball how far it tilts, to which side, and how far it spins. */
+export interface JointPosition {
+  joint: string;
+  position: number[];
+}
+
+/** A shock at a place: its rod goes in and out of the housing (F-111). */
+export interface ShockView {
+  /** What the joints call its rod, and the joint by which it slides. */
+  rod: string;
+  /** From eye to eye, as it stands in its place, and how far that goes. */
+  length_mm: number;
+  shortest_mm: number;
+  longest_mm: number;
+  /** The faces that go along with the rod, and those of the spring, which gets shorter with it: what follows the feature's name in each. */
+  rod_faces: string[];
+  spring_faces: string[];
+}
+
+/** A place on a loop of joints that is lifted by so much from where its part stands, or let down. */
+export interface Lift {
+  place: string;
+  up_mm: number;
+}
+
+/** What the user looks at in another position. */
+export type Asked = JointPosition | Lift;
+
+/** What ends the travel: a joint at its own end, or parts that reach no further. */
+export type Stopped = { joint: { joint: string; highest: boolean } } | 'reach';
+
+/** A loop of joints whose parts do not meet, however they are turned. */
+export interface OpenLoop {
+  /** The joint whose two sides stay furthest apart, and by how much. */
+  joint: string;
+  gap_mm: number;
+  gap_deg: number;
+  places: string[];
+}
+
+/** What the core makes of joints that are moved in the view: where each joint is, and each place that stands elsewhere. */
+export interface JointsMoved {
+  positions: Record<string, number[]>;
+  poses: Record<string, Pose>;
+  /** How far up each place went that can be lifted. */
+  lifts?: Record<string, number>;
+  /** The joints of a loop that only go along: nothing can be asked of them. */
+  follows?: string[];
+  /** Why what was moved last did not go all the way. */
+  stopped?: Stopped;
+  open?: OpenLoop[];
+}
+
+/** How far a place goes down and up in its loop, and what ends it there. */
+export interface LiftTravel {
+  lowest: number;
+  highest: number;
+  ends: [Stopped | null, Stopped | null];
 }
 
 /** One of two things that meet: a placed part's body, or a bought part in it (F-112). */
@@ -2257,6 +2353,17 @@ export interface InterfaceChange {
   name: string;
   change: 'added' | 'changed' | 'removed';
   /** Each value written otherwise, and each hole as `holes.<id>`. */
+  fields: FieldChange[];
+}
+
+/** A moving joint a waiting change adds, removes or alters (F-111, F-205). */
+export interface JointChange {
+  joint: string;
+  kind: MotionKind;
+  /** The place that moves by it. */
+  moves: string;
+  change: 'added' | 'changed' | 'removed';
+  /** Each value written otherwise. */
   fields: FieldChange[];
 }
 
@@ -2537,10 +2644,13 @@ export type ComponentCategory =
   | 'gear'
   | 'spring'
   | 'shock'
+  | 'ball_joint'
+  | 'differential'
+  | 'drive_shaft'
   | 'other';
 
 /** What a component can have beside its body. Its size may be unknown. */
-export type ComponentFeature = 'flange' | 'boss' | 'shaft' | 'bore' | 'mount';
+export type ComponentFeature = 'flange' | 'boss' | 'shaft' | 'bore' | 'rim' | 'hex' | 'bearings' | 'span' | 'eyes' | 'rod' | 'mount';
 
 /** A group of a component's sizes. */
 export type ComponentSize = 'envelope' | ComponentFeature;
@@ -2603,13 +2713,25 @@ export interface ComponentDraft {
     | (Provenance & {
         diameter_mm: number;
         length_mm: number;
-        side: 'mount' | 'away';
+        side: 'mount' | 'away' | 'both';
         offset_mm?: number;
         flat_mm?: number;
         flat_length_mm?: number;
       })
     | null;
   bore?: (Provenance & { diameter_mm: number }) | null;
+  /** The room inside a wheel's rim, down to its hub. */
+  rim?: (Provenance & { diameter_mm: number }) | null;
+  /** The hex a wheel is turned by: its nut on the axle goes in. */
+  hex?: (Provenance & { across_mm: number; depth_mm?: number }) | null;
+  /** The ball bearing it turns in, one on each side, by its size, such as `6800`. */
+  bearings?: (Provenance & { size: string }) | null;
+  /** From the middle of one end to the middle of the other; `shortest_mm` where it can be pushed together. */
+  span?: (Provenance & { longest_mm: number; shortest_mm?: number }) | null;
+  /** The balls at the ends of a shock or a ball joint, which a screw goes through. */
+  eyes?: (Provenance & { hole_mm: number; width_mm: number; thread: string; tilt_deg?: number }) | null;
+  /** The round bar between the ends; a shock's slides into its housing, and a ball joint's may have a thread. */
+  rod?: (Provenance & { diameter_mm: number; housing_mm?: number; thread?: string; depth_mm?: number }) | null;
   mount?: (Provenance & { holes: ComponentHoles[] }) | null;
   keep_out?: (Provenance & { zones: ComponentZone[] }) | null;
   mass?: (Provenance & { g: number }) | null;
@@ -3134,6 +3256,8 @@ export interface PlanComponent {
   at_mm?: InputValue[];
   /** About X, then Y, then Z. */
   turn_deg?: InputValue[];
+  /** How long a shock is there, eye to eye: as long as it goes without it. */
+  length_mm?: InputValue;
   /** The part it is screwed to. */
   held_by?: string;
 }
@@ -3754,6 +3878,10 @@ export interface Commands {
   app_info: { args: NoArgs; result: AppInfo };
   ui_ready: { args: NoArgs; result: number };
   project_snapshot: { args: NoArgs; result: Snapshot };
+  /** Where the parts stand with the joints moved as `asked`, the last one moved at the end (F-111). It changes nothing. */
+  joint_positions: { args: { asked: Asked[] }; result: JointsMoved };
+  /** How far down and up the part at `place` goes with the other joints as `asked` (F-111); `null` for one on no loop. It changes nothing. */
+  lift_travel: { args: { asked: Asked[]; place: string }; result: LiftTravel | null };
   /** The system's folder picker; `null` when the user cancels. */
   project_pick_folder: { args: { title: string }; result: string | null };
   project_create: { args: { folder: string; layout?: LayoutStart }; result: Applied };

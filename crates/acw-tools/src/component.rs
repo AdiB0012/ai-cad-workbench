@@ -18,12 +18,14 @@
 use std::collections::BTreeSet;
 
 pub use acw_core::component::Spec;
+use acw_core::component::at_length;
 use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
-use acw_rules::component::{Basis, MountingHole, Shape, Side, Unmeasured};
+use acw_rules::component::{Basis, Category, MountingHole, ShaftSide, Shape, Side, Unmeasured};
 use serde_json::{Value, json};
 
 use crate::add::{added, rebuilt};
+use crate::edit::to_graph;
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::policy::Context;
@@ -96,10 +98,16 @@ fn listed(spec: &Spec) -> FoundComponent {
         category: ComponentCategory::from(spec.category),
         body: body(spec),
         holes: (!holes.is_empty()).then(|| holes.join("; ")),
-        shaft: spec
-            .shaft
-            .as_ref()
-            .map(|s| format!("{} mm round, {} mm long", s.diameter_mm, s.length_mm)),
+        shaft: spec.shaft.as_ref().map(|s| {
+            let sides = match s.side {
+                ShaftSide::Both => ", on both sides",
+                _ => "",
+            };
+            format!("{} mm round, {} mm long{sides}", s.diameter_mm, s.length_mm)
+        }),
+        ends: ends(spec),
+        hex_mm: spec.hex.as_ref().map(|hex| hex.across_mm),
+        bearings: spec.bearings.as_ref().map(|on| on.size.clone()),
         keeps_free: keeps_free(spec),
         not_measured: words(open),
         not_known: words(unknown),
@@ -114,6 +122,54 @@ fn body(spec: &Spec) -> String {
         Shape::Cylinder => format!("{x} mm round, {tall} mm long"),
         Shape::Box => format!("{x} x {y} x {tall} mm"),
     }
+}
+
+/// How a component with two ends goes from one to the other, in words: how
+/// far, what its eyes take, and what is between them. None for any other.
+fn ends(spec: &Spec) -> Option<String> {
+    let [shortest, longest] = spec.lengths_mm()?;
+    let far = if shortest < longest {
+        format!("{shortest} to {longest} mm, as length_mm sets it,")
+    } else {
+        format!("{longest} mm")
+    };
+    let joint = spec.category == Category::BallJoint;
+    // An eye nobody knows has no hole to name.
+    let [one, other] = match &spec.eyes {
+        Some(_) => ["m1", "m2"],
+        None => ["one eye", "the other"],
+    };
+    let mut words = vec![if spec.lies() {
+        let other = if joint { "the end of its shank" } else { other };
+        format!("{far} from {one}, at its origin, to {other} on its +X")
+    } else {
+        format!("{far} between the middles of its two ends, along its +Z")
+    }];
+    if spec.lies() && spec.eyes.is_none() {
+        words.push(
+            "nobody knows its eyes: ask the user to measure them before anything holds it".into(),
+        );
+    }
+    if let Some(eyes) = &spec.eyes {
+        let tilt = eyes.tilt_deg.map(|deg| format!(" and swings {deg}°"));
+        words.push(format!(
+            "the ball for the {} screw is {} mm thick{}",
+            eyes.thread,
+            eyes.width_mm,
+            tilt.unwrap_or_default()
+        ));
+    }
+    if let Some(rod) = &spec.rod {
+        let thread = rod.thread.as_ref().map(|t| format!(" with an {t} thread"));
+        let housing = rod.housing_mm.map(|d| format!(" in a housing of {d} mm"));
+        words.push(format!(
+            "its bar is {} mm round{}{}",
+            rod.diameter_mm,
+            housing.unwrap_or_default(),
+            thread.unwrap_or_default()
+        ));
+    }
+    Some(words.join("; "))
 }
 
 /// The mounting holes, those of one kind together.
@@ -167,6 +223,9 @@ pub fn add(
     let id = input.component.as_str();
     let mut added = added("component", input, ctx, model)?;
     let (change, spec) = chosen(added.change, model, library, id)?;
+    if let Some(length) = &input.length_mm {
+        long_enough(&spec, &to_graph("length_mm", &json!(length)), model)?;
+    }
     added.change = change;
     let mut outcome = rebuilt(added, false);
     if let Some(at) = &mut outcome.measure_from {
@@ -193,6 +252,9 @@ pub(crate) fn made(spec: &Spec) -> ComponentMade {
         holes: groups(&spec.mounting_holes()),
         shaft_d_mm: spec.shaft.as_ref().map(|shaft| shaft.diameter_mm),
         boss_d_mm: spec.boss.as_ref().map(|boss| boss.diameter_mm),
+        ends: ends(spec),
+        hex_mm: spec.hex.as_ref().map(|hex| hex.across_mm),
+        bearings: spec.bearings.as_ref().map(|on| on.size.clone()),
         keeps_free: keeps_free(spec),
     }
 }
@@ -215,7 +277,7 @@ fn keeps_free(spec: &Spec) -> Vec<String> {
             let high = match (zone.from_mm, zone.to_mm) {
                 (None, None) => String::new(),
                 (from, to) => {
-                    let [low, high] = spec.envelope.span_mm();
+                    let [_, _, [low, high]] = spec.extent_mm();
                     format!(
                         ", {} to {} mm above its mounting face",
                         from.unwrap_or(low),
@@ -272,6 +334,17 @@ pub(crate) fn chosen(
     }
     let spec = in_library(library, id)?;
     Ok((change.set_component(id, written(spec)?), spec.clone()))
+}
+
+/// Refuse a length that `spec` cannot have, in the form the graph stores.
+pub(crate) fn long_enough(
+    spec: &Spec,
+    length: &Value,
+    model: &ProjectState,
+) -> Result<(), ToolError> {
+    at_length(spec.clone(), length.as_str(), &model.params().evaluate())
+        .map(drop)
+        .map_err(|why| ToolError::invalid("length_mm", why))
 }
 
 /// What to know about the component that `feature` of `part` places: which
@@ -336,7 +409,10 @@ pub fn unmeasured(spec: &Spec, who: &str) -> Option<String> {
 /// nothing that is built.
 pub fn newer<'l>(spec: &Spec, library: &'l [Spec]) -> Option<&'l Spec> {
     let now = library.iter().find(|entry| entry.id == spec.id)?;
+    // What of the sizes no shape shows.
+    let told = |spec: &Spec| (ends(spec), made(spec).hex_mm, made(spec).bearings);
     let same = now.solid().ok() == spec.solid().ok()
+        && told(now) == told(spec)
         && now.mounting_holes() == spec.mounting_holes()
         && now.unmeasured() == spec.unmeasured()
         && now.unknown == spec.unknown;

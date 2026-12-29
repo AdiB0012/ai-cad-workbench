@@ -7,11 +7,12 @@ import { clashDetail, clashLabel, clashStatus, roomDetail, roomLabel, roomStatus
 import type { InputValue, PlanInput, PlanTried } from './core';
 import { inlined } from './plan-size';
 
-/** Where a component of the plan stands, as typed: `space` is empty for none. */
+/** Where a component of the plan stands, as typed: `space` is empty for none, and `length` for one that has its own. */
 export interface PlacedDraft {
   space: string;
   at: string[];
   turn: string[];
+  length: string;
 }
 
 /** The corners of a room of the plan, as typed. */
@@ -30,7 +31,12 @@ const three = (values: InputValue[] | undefined): string[] => [0, 1, 2].map((i) 
 /** The fields for what `plan` puts in place, in its order. */
 export function layoutDraft({ components = [], spaces = [] }: PlanInput): LayoutDraft {
   return {
-    components: components.map(({ space = '', at_mm, turn_deg }) => ({ space, at: three(at_mm), turn: three(turn_deg) })),
+    components: components.map(({ space = '', at_mm, turn_deg, length_mm }) => ({
+      space,
+      at: three(at_mm),
+      turn: three(turn_deg),
+      length: length_mm === undefined ? '' : shown(length_mm),
+    })),
     spaces: spaces.map(({ from_mm, to_mm }) => ({ from: three(from_mm), to: three(to_mm) })),
   };
 }
@@ -43,7 +49,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export function withLayout(plan: PlanInput, draft: LayoutDraft): PlanInput {
   const before = layoutDraft(plan);
   const components = (plan.components ?? []).map((one, i) => {
-    const { space, at, turn } = draft.components[i]!;
+    const { space, at, turn, length } = draft.components[i]!;
     if (same(draft.components[i], before.components[i])) return one;
     const { part, component, held_by } = one;
     return {
@@ -52,6 +58,7 @@ export function withLayout(plan: PlanInput, draft: LayoutDraft): PlanInput {
       ...(space === '' ? {} : { space }),
       ...(some(at) || space === '' ? { at_mm: at.map(quantity) } : {}),
       ...(some(turn) ? { turn_deg: turn.map(quantity) } : {}),
+      ...(length.trim() === '' ? {} : { length_mm: quantity(length) }),
       ...(held_by === undefined ? {} : { held_by }),
     };
   });
@@ -68,12 +75,12 @@ export function withLayout(plan: PlanInput, draft: LayoutDraft): PlanInput {
 export function layoutWithout({ components, spaces }: LayoutDraft, name: string, value: string): LayoutDraft {
   const all = (texts: string[]) => texts.map((text) => inlined(text, name, value));
   return {
-    components: components.map(({ space, at, turn }) => ({ space, at: all(at), turn: all(turn) })),
+    components: components.map(({ space, at, turn, length }) => ({ space, at: all(at), turn: all(turn), length: inlined(length, name, value) })),
     spaces: spaces.map(({ from, to }) => ({ from: all(from), to: all(to) })),
   };
 }
 
-/** Whether every field holds something: an empty one is still being typed. */
+/** Whether every field holds something: an empty one is still being typed, but for a length, which a shock has by itself. */
 export function isTyped({ components, spaces }: LayoutDraft): boolean {
   const fields = [...components.flatMap(({ at, turn }) => [...at, ...turn]), ...spaces.flatMap(({ from, to }) => [...from, ...to])];
   return fields.every((text) => text.trim() !== '');

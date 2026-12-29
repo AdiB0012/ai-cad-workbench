@@ -93,6 +93,9 @@ pub struct ParameterMeasure {
     /// The places whose offset or turn uses it; left out when none does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<String>,
+    /// The moving joints that go as far as it says; left out when none does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<String>,
 }
 
 impl Tool for SetParameter {

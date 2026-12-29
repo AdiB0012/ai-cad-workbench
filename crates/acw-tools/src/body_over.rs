@@ -1,5 +1,5 @@
 //! `add_body_over@1`: a smooth body over a model the user brought in (F-704,
-//! F-101; Appendix A, 2.47).
+//! F-101; Appendix A, 2.48).
 //!
 //! The model is a reference and stays one. The geometry worker looks at it once
 //! and gives smooth outlines at even steps along it (`query`, `sections`); a

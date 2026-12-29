@@ -22,6 +22,7 @@
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
   import { parseMesh, SMOOTH_LINES, type ParsedMesh, type SmoothLines } from '../lib/viewport/mesh';
+  import { stretched } from '../lib/viewport/stroke';
   import { Cutting } from '../lib/viewport/cutting.svelte';
   import { BOUGHT_KINDS, PART_COLORS } from '../lib/viewport/cut';
   import {
@@ -58,6 +59,7 @@
   import type { PieceId, PieceView, SelectTarget, Selected, Sheet, SizeChange, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
+  import { elsewhere, markedJoint } from '../lib/moving';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
@@ -1271,12 +1273,45 @@
     scene?.setReplaced(besideOthers(view.mode) ? [...replaced, ...aside] : replaced);
   });
 
+  /** The parts where the joints put them that the user moved in the panel, on the bodies of this view (F-111). */
+  const jointed = $derived(view.mode === 'assemble' && drafted === null && view.apart === null ? core.jointsMoved.poses : null);
+  $effect(() => {
+    void drawn;
+    const current = scene;
+    const poses = jointed;
+    if (!current) return;
+    untrack(() => {
+      const places = poses && sceneMode === 'assemble' ? shownStands() : [];
+      current.setMoved(new Map(places.flatMap(({ key, place }) => (place !== null && poses?.[place] ? [[key, poses[place]] as const] : []))), shocksIn(places));
+      cutting.follow(current, false);
+      // The parts move through the plane, which cuts them elsewhere then.
+      keepPicks();
+    });
+  });
+  /** The meshes of the shocks at `places` that the joints pushed together or pulled apart, by their keys. */
+  function shocksIn(places: Stand[]): Map<string, ParsedMesh> {
+    const shocks = new Map(core.places.flatMap(({ place, shock }) => (shock ? [[place, shock] as const] : [])));
+    return new Map(
+      places.flatMap(({ key, handle, place, faces }) => {
+        const shock = place === null ? undefined : shocks.get(place);
+        const by = shock ? (core.jointsMoved.positions[shock.rod]?.[0] ?? shock.length_mm) - shock.length_mm : 0;
+        const mesh = by === 0 ? undefined : loadedBodies.find((body) => body.handle === handle)?.mesh;
+        return shock && mesh ? [[key, stretched(mesh, faces, shock, by)] as const] : [];
+      }),
+    );
+  }
+
+  /** Why the view shows a part elsewhere than in its place, if it does. */
+  const away = $derived(jointed === null ? null : elsewhere(core, view));
+  /** The joint whose axis shows, which is another object only when the core says something new of it. */
+  const marksJoint = $derived(markedJoint(core, view));
+
   // F-117: the skeleton shows while the parts stand on it, sized to them.
   $effect(() => {
     void drawn;
     void ghosted;
     // Parts that are apart stand on it no more.
-    scene?.setSkeleton(view.mode === 'assemble' && apart.spreads === null ? skeletonMarks(core, view) : []);
+    scene?.setSkeleton(view.mode === 'assemble' && apart.spreads === null ? skeletonMarks(core, view, marksJoint) : []);
     elements = scene?.elements ?? 0;
   });
 
@@ -1676,6 +1711,7 @@
     data-skeleton={elements}
     data-blueprints={sheeted}
     data-apart={apartNow}
+    data-moved={away ?? undefined}
     data-clash={clashing ? Object.values(clashing).join() : undefined}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
@@ -1753,12 +1789,13 @@
           </ul>
           <Measurements {lines} />
           {#if view.apart !== null}<p>{t('layout.apartMeasure')}</p>{/if}
+          {#if away !== null}<p>{t(away === 'moved' ? 'moving.measure' : 'moving.meetMeasure')}</p>{/if}
           <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1857,6 +1894,14 @@
           <span class="share">{t('layout.apartValue', { share: Math.round(view.apart * 100) })}</span>
         </label>
         <ActionButton id="layout.together" variant="text" tone="secondary" />
+      </div>
+    {/if}
+    {#if away === 'meet'}
+      <div class="apart" role="note">{t('moving.meet')}</div>
+    {:else if away === 'moved'}
+      <div class="apart" role="group" aria-label={t('moving.view')}>
+        <span>{t('moving.view')}</span>
+        <ActionButton id="layout.jointsBack" variant="text" tone="secondary" />
       </div>
     {/if}
     {#if clash}

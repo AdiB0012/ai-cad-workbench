@@ -1,18 +1,18 @@
 // What Assemble mode's inspector says of the thing that is picked (F-111,
 // F-117 to F-119): a part at its place, an element of the skeleton, an
-// interface between parts, a parameter the layout hangs on, or a kind of
-// bought part. The core works out every number (AD-04); this file finds what
-// is picked and puts it into the shape the panel draws. Joints that move and
-// gear pairs get their own lines here once the core has them (ACW-122,
-// ACW-97).
+// interface between parts, a moving joint, a parameter the layout hangs on, or
+// a kind of bought part. The core works out every number (AD-04); this file
+// finds what is picked and puts it into the shape the panel draws. Gear pairs
+// get their own lines here once the core has them (ACW-97).
 import { elementFields, elementKind, INTERFACE, onName, placeFields, standsOn, unplaced } from './assembly';
-import type { Bought, ElementView, Frame, InterfaceView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
+import type { Bought, ElementView, Frame, InterfaceView, JointView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { madeBy } from './fits';
 import { boughtKey, boughtName } from './gist';
 import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { interfaceFields, interfaceWord, jointWord, outlineWord, sideWord } from './interfaces';
+import { anchorName, calledAt, FACE, jointFields, jointName, rangeWords } from './moving';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
 import { instead, sizeText } from './references';
@@ -210,11 +210,46 @@ function shared(core: CoreState, one: InterfaceView): Inspected {
   };
 }
 
+function moving(core: CoreState, one: JointView): Inspected {
+  const fields = jointFields(one, '', '', '');
+  const called = (place: string) => calledAt(place, core.places);
+  const spot = (at: string, face: string, place: string) =>
+    at === FACE ? face : at.startsWith('axis.') ? t('moving.axisOf', { axis: anchorName(at), place: called(place) }) : anchorName(at);
+  const where = spot(fields.at, fields.face, one.moves);
+  const range = rangeWords(one);
+  const along = one.carries;
+  return {
+    ...EMPTY,
+    key: `joint ${one.joint}`,
+    title: one.joint,
+    subtitle: t('moving.joint'),
+    inputs: {
+      lines: [
+        [t('moving.moves'), called(one.moves)],
+        [t('moving.on'), one.on === null ? t('moving.project') : called(one.on)],
+        [t('moving.kindOf'), t(`moving.kind.${one.kind}`)],
+        ...(one.kind === 'fixed' ? [] : ([[t(one.kind === 'slider' ? 'moving.along' : 'moving.about'), where]] as Line[])),
+        ...(fields.onAt === '' ? [] : ([[t('moving.onAt'), spot(fields.onAt, fields.onFace, one.on ?? '')]] as Line[])),
+      ],
+      edit: `layout.joint.${one.joint}`,
+    },
+    result: {
+      main: one.axle ? [t('inspector.goesThrough'), pointText(one.axle.point)] : null,
+      error: one.error?.detail ?? (one.waits ? t('inspector.waits') : null),
+      lines: [...(range === null ? [] : ([[t('moving.goes'), range]] as Line[])), ...(one.in_loop_with.length === 0 ? [] : ([[t('moving.loopWith'), one.in_loop_with.map((name) => jointName(name, core.places)).join(', ')]] as Line[]))],
+    },
+    table: along.length > 0 ? { title: t('moving.goesAlong', { place: called(one.moves) }), columns: [t('inspector.place'), t('layout.part')], rows: along.map((place) => [called(place), partName(core.places.find((p) => p.place === place)?.part ?? place)]) } : null,
+    reason: one.intent?.text ?? null,
+    note: t('moving.note'),
+  };
+}
+
 function parameter({ name, expression, value, error, used_by }: ParameterView): Inspected {
   const users: string[][] = [
     ...used_by.elements.map((user) => [user, t('layout.skeleton')]),
     ...used_by.interfaces.map((user) => [user, t('layout.interfaces')]),
     ...used_by.places.map((user) => [user, t('inspector.place')]),
+    ...used_by.joints.map((user) => [user, t('moving.joint')]),
     ...used_by.features.map((user) => [pathName(user), t('inspector.feature')]),
     ...used_by.parameters.map((user) => [user, t('inspector.parameterKind')]),
     ...used_by.rules.map((user) => [user, t('inspector.rule')]),
@@ -272,6 +307,10 @@ export function inspected(core: CoreState, view: View): Inspected | null {
     if (form.kind === 'interface') {
       const one = core.interfaces.find((i) => i.name === form.name);
       return one ? shared(core, one) : null;
+    }
+    if (form.kind === 'joint') {
+      const one = core.joints.find((j) => j.joint === form.name);
+      return one ? moving(core, one) : null;
     }
     if (form.kind === 'parameter') {
       const one = core.parameters.find((p) => p.name === form.name);

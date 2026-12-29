@@ -185,6 +185,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::app_info,
             commands::ui_ready,
             commands::project_snapshot,
+            commands::joint_positions,
+            commands::lift_travel,
             commands::project_pick_folder,
             commands::project_create,
             commands::layouts_offered,
@@ -632,6 +634,8 @@ mod tests {
         wait.recv().unwrap();
         let asked = Instant::now();
         assert_eq!(bench.snapshot().revision, 0);
+        // A joint's slider asks this at every step (F-111).
+        assert_eq!(bench.joint_positions(&[]), Default::default());
         assert!(
             asked.elapsed() < Duration::from_millis(100),
             "{:?}",

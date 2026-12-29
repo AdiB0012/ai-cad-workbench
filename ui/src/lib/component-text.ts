@@ -73,6 +73,16 @@ export function bodyText({ envelope: body }: Pick<ComponentDraft, 'envelope'>): 
   return body.shape === 'cylinder' ? round(body.diameter_mm, body.length_mm) : across(body.length_mm, body.width_mm, body.height_mm);
 }
 
+/** From the shortest to the longest a component can stand, or none for one of a single length. */
+export function rangeOf(spec: Pick<ComponentDraft, 'span'> | null | undefined): [number, number] | null {
+  const span = spec?.span;
+  return span?.shortest_mm === undefined ? null : [span.shortest_mm, span.longest_mm];
+}
+
+/** What a field for its length says, such as "75 to 110 mm, from eye to eye." */
+export const rangeText = ([shortest, longest]: readonly [number, number]): string =>
+  t('component.range', { shortest: sizeNumber(shortest), longest: sizeNumber(longest) });
+
 /** Where a group's holes sit, such as "on a 25.4 mm circle". */
 function layoutText(holes: ComponentHoles): string {
   if (holes.pitch_circle_mm !== undefined) return t('components.holes.onCircle', { size: across(holes.pitch_circle_mm) });
@@ -92,11 +102,25 @@ export interface SizeLine {
 }
 
 /** The groups the page shows as sizes, what a mount needs first. */
-const SIZES = ['envelope', 'mount', 'shaft', 'boss', 'flange', 'bore', 'mass'] as const satisfies readonly GroupId[];
+const SIZES = [
+  'envelope',
+  'span',
+  'eyes',
+  'rod',
+  'mount',
+  'shaft',
+  'bearings',
+  'boss',
+  'flange',
+  'bore',
+  'hex',
+  'rim',
+  'mass',
+] as const satisfies readonly GroupId[];
 
 function valuesOf(spec: ComponentDraft, group: (typeof SIZES)[number]): SizeLine['values'] {
   const details = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(', ');
-  const { envelope, flange, boss, shaft, bore, mount, mass } = spec;
+  const { envelope, flange, boss, shaft, bore, rim, hex, bearings, span, eyes, rod, mount, mass } = spec;
   switch (group) {
     case 'envelope': {
       const sinks = envelope.sinks_mm && t('components.sinksBy', { size: across(envelope.sinks_mm) });
@@ -119,6 +143,32 @@ function valuesOf(spec: ComponentDraft, group: (typeof SIZES)[number]): SizeLine
       return flange ? [{ value: across(flange.length_mm, flange.width_mm, flange.thickness_mm), detail: '' }] : [];
     case 'bore':
       return bore ? [{ value: round(bore.diameter_mm), detail: '' }] : [];
+    case 'rim':
+      return rim ? [{ value: round(rim.diameter_mm), detail: '' }] : [];
+    case 'hex': {
+      if (!hex) return [];
+      const deep = hex.depth_mm && t('components.deep', { size: across(hex.depth_mm) });
+      return [{ value: across(hex.across_mm), detail: details(t('components.hex.flats'), deep || undefined) }];
+    }
+    case 'bearings':
+      return bearings ? [{ value: t('components.bearings.two', { size: bearings.size }), detail: t('components.bearings.sides') }] : [];
+    case 'span': {
+      if (!span) return [];
+      const short = span.shortest_mm && t('components.span.down', { size: across(span.shortest_mm) });
+      return [{ value: across(span.longest_mm), detail: details(t('components.span.middles'), short || undefined) }];
+    }
+    case 'eyes': {
+      if (!eyes) return [];
+      const tilt = eyes.tilt_deg && t('components.eyes.swings', { angle: sizeNumber(eyes.tilt_deg) });
+      const value = t('component.holesPlain', { thread: eyes.thread });
+      return [{ value, detail: details(round(eyes.hole_mm), t('components.eyes.wide', { size: across(eyes.width_mm) }), tilt || undefined) }];
+    }
+    case 'rod': {
+      if (!rod) return [];
+      const housing = rod.housing_mm && t('components.rod.inHousing', { size: round(rod.housing_mm) });
+      const thread = rod.thread && (rod.depth_mm === undefined ? rod.thread : t('component.holesThreaded', { thread: rod.thread, depth: sizeNumber(rod.depth_mm) }));
+      return [{ value: round(rod.diameter_mm), detail: details(housing || undefined, thread || undefined) }];
+    }
     case 'mass':
       return mass ? [{ value: `${sizeNumber(mass.g)} ${t('components.unit.g')}`, detail: '' }] : [];
   }
@@ -127,15 +177,16 @@ function valuesOf(spec: ComponentDraft, group: (typeof SIZES)[number]): SizeLine
 /**
  * The sizes of `spec`, one line each. What the component does not have is
  * left out, except the mounting holes: a mount needs to know that there are
- * none.
+ * none. Eyes are mounting holes too.
  */
 export function sizeLines(spec: ComponentDraft): SizeLine[] {
+  const hasEyes = Boolean(spec.eyes) || spec.unknown?.includes('eyes');
   return SIZES.map((group) => ({
     group,
     values: valuesOf(spec, group),
     unknown: spec.unknown?.includes(group as ComponentFeature) ?? false,
     measured: spec[group]?.measured ?? false,
-  })).filter((line) => line.values.length > 0 || line.unknown || line.group === 'mount');
+  })).filter((line) => line.values.length > 0 || line.unknown || (line.group === 'mount' && !hasEyes));
 }
 
 /** The electrical data and the zones to keep free, each as a label with its value. */
@@ -197,7 +248,7 @@ export function valueText(name: string, value: number | string): string {
   if (group === 'mount') return withUnit(value, key === 'count' ? null : key === 'first_deg' ? 'components.unit.degrees' : 'components.unit.mm');
   const field = FIELDS[group as keyof typeof FIELDS]?.find((f) => f.key === key);
   const choice = field?.options?.find((o) => o.value === value);
-  return choice ? t(choice.label) : withUnit(value, field?.unit ?? null);
+  return choice?.label ? t(choice.label) : withUnit(value, field?.unit ?? null);
 }
 
 /** The words of a datasheet that hold a value, with their page. */

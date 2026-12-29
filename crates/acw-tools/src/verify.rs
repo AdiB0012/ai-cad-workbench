@@ -215,7 +215,7 @@ pub fn verify(
             .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
             .collect();
         checks.extend(crate::mounting::checks(&named, before, state, gate));
-        checks.extend(crate::layout::checks(plan, state));
+        checks.extend(crate::layout::checks(plan, before, state));
         let held_by = crate::layout::held_by(plan);
         checks.extend(crate::mounting::beside(
             &named, &held_by, before, state, gate,

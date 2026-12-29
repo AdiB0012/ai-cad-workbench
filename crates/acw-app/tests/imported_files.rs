@@ -662,6 +662,7 @@ fn a_hollow_body_is_laid_over_a_model_and_stays_without_it() {
     let based_on = app.revision();
     let done = app.wb.edit_all(&by_hand("body"), "Add", based_on, AT);
     let done = done.unwrap();
+    app.wb.publish();
     assert!(done.ok, "{:?}", done.error);
     assert!(done.warnings.is_empty(), "{:?}", done.warnings);
     let mm = |key: &str| done.measure[key].as_f64().unwrap();

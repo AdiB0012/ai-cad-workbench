@@ -12,7 +12,8 @@
 //! - **Not every mounting hole needs one**, since a motor with two hole
 //!   patterns is held by one of them. But a single screw where the component
 //!   has several holes lets it turn, so that fails, and so does a motor or a
-//!   servo that no screw holds.
+//!   servo that no screw holds. A shock is meant to turn: each of its eyes
+//!   hangs on another part.
 //! - **What a strap or tape may hold**, such as a speed controller, and a
 //!   component without mounting holes, such as a battery, only has to have
 //!   its room.
@@ -228,7 +229,12 @@ fn held_at(
 ) -> (Vec<String>, Judged) {
     let mut round = Vec::new();
     let judged = (|| {
+        let values = state.params().evaluate();
         let spec = spec(state, carried.component)?;
+        let spec = match acw_core::component::at_length(spec, carried.length, &values) {
+            Ok(spec) => spec,
+            Err(why) => return Ok(Err(why)),
+        };
         let screws = screws(spec.mounting_holes())?;
         let stands: BTreeMap<String, Placed> = gate.places(state).into_iter().collect();
         let Some(Placed::At(here)) = stands.get(place) else {
@@ -439,7 +445,7 @@ fn judge(
             _ => without.push(id),
         }
     }
-    if wrong.is_empty() && open.len() == 1 && screws.len() > 1 {
+    if wrong.is_empty() && open.len() == 1 && screws.len() > 1 && !spec.lies() {
         wrong.push(format!(
             "only {} of its {} mounting holes has a hole in the part, and one screw lets it turn",
             open[0],
@@ -469,6 +475,10 @@ fn judge(
         ("ears", "ears go"),
         ("boss", "boss goes"),
         ("shaft", "shaft goes"),
+        ("shaft_far", "shaft at its far end goes"),
+        ("housing", "housing goes"),
+        ("spring", "spring goes"),
+        ("rod", "rod goes"),
     ] {
         if let Some(volume) = found.in_the_way_mm3.get(name)
             && *volume > ROOM_MM3

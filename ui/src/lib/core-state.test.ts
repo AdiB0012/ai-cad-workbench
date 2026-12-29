@@ -22,6 +22,7 @@ const EMPTY: Slices = {
   skeleton: [],
   interfaces: [],
   places: [],
+  joints: [],
   layout: null,
   collisions: NO_COLLISIONS,
   assembly_order: NO_ORDER,

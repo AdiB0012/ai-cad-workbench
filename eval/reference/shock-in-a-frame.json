@@ -1,0 +1,254 @@
+{
+  "replies": [
+    {
+      "text": "I look the shock up in your library first.",
+      "calls": [{"tool": "find_components", "input": {"text": "RC4WD King Off-Road"}}]
+    },
+    {
+      "text": "The library says that it can be 75 to 110 mm long, so 90 mm fits. Its spring is 16.8 mm thick and hangs 24 mm wide in the window.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A flat frame of 140 x 40 x 5 mm with a window for the spring, and the shock on top of it, 90 mm long from eye to eye",
+            "parameters": [{"name": "shock_length", "value": "90 mm"}],
+            "components": [
+              {
+                "part": "shock",
+                "component": "rc4wd-king-dual-spring-110",
+                "at_mm": [{"expr": "-shock_length / 2"}, 0, 5],
+                "length_mm": {"expr": "shock_length"},
+                "held_by": "frame"
+              }
+            ],
+            "steps": [
+              "The shock in its place, 90 mm long",
+              "The plate with the window, which is 10 mm shorter than the shock",
+              "A clearance hole under each eye"
+            ],
+            "tools": [
+              "set_parameter",
+              "set_skeleton",
+              "place_part",
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "frame_x",
+                "kind": "size",
+                "part": "frame",
+                "axis": "X",
+                "min_mm": 139.95,
+                "max_mm": 140.05
+              },
+              {
+                "id": "frame_y",
+                "kind": "size",
+                "part": "frame",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "frame_z",
+                "kind": "size",
+                "part": "frame",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "near_hole",
+                "kind": "hole",
+                "part": "frame",
+                "feature": "near_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "far_hole",
+                "kind": "hole",
+                "part": "frame",
+                "feature": "far_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "clear", "kind": "no_collisions"},
+              {"id": "prints", "kind": "checks_pass", "part": "frame"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "First the shock, on a point that keeps its middle over X = 0 at any length.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "shock_length", "value": "90 mm"}},
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "first_eye",
+            "point_mm": [{"expr": "-shock_length / 2"}, 0, 5],
+            "intent": "The first eye of the shock, half its length from the middle"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "shock",
+            "component": "rc4wd-king-dual-spring-110",
+            "on": {"skeleton": "first_eye"},
+            "length_mm": {"expr": "shock_length"},
+            "intent": "The shock whose springs the user tries"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now the frame under it, and a hole at each of its eyes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "frame"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "frame",
+            "id": "outline",
+            "intent": "The plate, with a window under the spring",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 140, "width_mm": 40}},
+              {
+                "id": "window",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": {"expr": "shock_length - 10 mm"},
+                  "width_mm": 24
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "frame",
+            "id": "plate",
+            "intent": "The plate that holds the shock",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {"name": "ground", "plane": {"plane": "XY"}, "intent": "The frame lies on it"}
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "frame",
+            "on": {"skeleton": "ground"},
+            "intent": "The plate's underside is at Z = 0"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "frame",
+            "id": "near_screw",
+            "intent": "The screw through the first eye",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "size": "M3",
+            "at": {"component": "shock", "item": "m1"}
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "frame",
+            "id": "far_screw",
+            "intent": "The screw through the far eye",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "size": "M3",
+            "at": {"component": "shock", "item": "m2"}
+          }
+        }
+      ]
+    },
+    {
+      "text": "The frame is built, with the shock on top of it at 90 mm and a hole under each eye. Turn an M3 screw through each eye by hand first: nobody has measured the eyes on your shock yet."
+    },
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The shock 100 mm long, with its holes and the window going along",
+            "parameters": [{"name": "shock_length", "value": "100 mm"}],
+            "steps": [
+              "The length of the shock to 100 mm: its place, its holes and the window follow"
+            ],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "frame_x",
+                "kind": "size",
+                "part": "frame",
+                "axis": "X",
+                "min_mm": 139.95,
+                "max_mm": 140.05
+              },
+              {
+                "id": "frame_y",
+                "kind": "size",
+                "part": "frame",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "frame_z",
+                "kind": "size",
+                "part": "frame",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "near_hole",
+                "kind": "hole",
+                "part": "frame",
+                "feature": "near_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "far_hole",
+                "kind": "hole",
+                "part": "frame",
+                "feature": "far_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "clear", "kind": "no_collisions"},
+              {"id": "prints", "kind": "checks_pass", "part": "frame"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One size carries it all.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "shock_length", "value": "100 mm"}}]
+    },
+    {
+      "text": "The shock is 100 mm long now, and its middle is where it was. The holes stand 100 mm apart, the window is 90 mm long, and the plate kept its size."
+    }
+  ]
+}
