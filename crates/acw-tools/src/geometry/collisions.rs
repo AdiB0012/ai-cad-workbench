@@ -195,8 +195,6 @@ pub(super) struct Solid {
     zones: BTreeMap<String, Vec<ZoneKind>>,
     /// It holds bought parts.
     bought: bool,
-    /// The component the part is, when it is one that turns a wheel.
-    turns: Option<Component>,
 }
 
 /// A part at a place.
@@ -208,6 +206,8 @@ pub(super) struct Standing {
     boxes: Vec<([f64; 3], [f64; 3])>,
     /// The same with the room its components keep free.
     reaches: Vec<([f64; 3], [f64; 3])>,
+    /// The component it is, when it is one that turns a wheel.
+    turns: Option<Component>,
 }
 
 /// The pairs to compare in one state of the model.
@@ -400,6 +400,7 @@ impl Gate {
                         solid: digest.clone(),
                         boxes,
                         reaches,
+                        turns: turning(state, &placement.part),
                     });
                     continue;
                 }
@@ -551,7 +552,6 @@ impl Gate {
             reaches,
             zones: zones.collect(),
             bought,
-            turns: turning(state, part),
         });
         let known = (known_as, solid.clone());
         self.solids.insert(part.to_string(), known);
@@ -603,9 +603,8 @@ impl Gate {
                     message: err.message.clone(),
                 }),
                 Some(Ok(compared)) => {
-                    let turns = [one, other].map(|at| wanted.solids[&at.solid].turns.as_ref());
                     for met in &compared.found {
-                        if in_its_cup(met, [one, other], turns) {
+                        if in_its_cup(met, one, other) {
                             let item = |item: &Option<String>| (item.clone(), None);
                             out.touching.push(Touch {
                                 a: side(one, &item(&met.a), &[]),
@@ -743,12 +742,13 @@ fn turning(state: &ProjectState, part: &str) -> Option<Component> {
 
 /// Whether two parts share no more than the end of a drive shaft in an output
 /// of a differential, which is what the output is for.
-fn in_its_cup(met: &Met, at: [&Standing; 2], turns: [Option<&Component>; 2]) -> bool {
-    let (How::Overlap { at_mm, .. }, [Some(one), Some(other)]) = (&met.how, turns) else {
+fn in_its_cup(met: &Met, one: &Standing, other: &Standing) -> bool {
+    let (How::Overlap { at_mm, .. }, Some(a), Some(b)) = (&met.how, &one.turns, &other.turns)
+    else {
         return false;
     };
-    let beside = at[0].pose.seen_from(&at[1].pose).apply(*at_mm);
-    one.takes_end_of(other, *at_mm, beside) || other.takes_end_of(one, beside, *at_mm)
+    let beside = one.pose.seen_from(&other.pose).apply(*at_mm);
+    a.takes_end_of(b, *at_mm, beside) || b.takes_end_of(a, beside, *at_mm)
 }
 
 /// Lists what two items come to, in the project's space.
