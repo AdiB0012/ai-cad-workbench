@@ -1440,6 +1440,7 @@ impl Bench {
             places: &slices.places,
             joints: &slices.joints,
             skeleton: &slices.skeleton,
+            steering: &slices.steering,
         })
     }
 

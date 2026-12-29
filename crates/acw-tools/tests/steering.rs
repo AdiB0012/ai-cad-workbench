@@ -16,8 +16,8 @@ use acw_core::{Pose, ProjectState, Transactions, Why};
 use acw_rules::steering::{Car, Drive, Linkage, TopView};
 use acw_tools::steering::steerings;
 use acw_tools::{
-    CommandPath, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Registry, Request, Sinks,
-    ToolError,
+    Actor, CommandPath, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Registry, Request,
+    Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -610,6 +610,23 @@ fn a_lock_the_servo_cannot_reach_names_the_largest_it_can() {
         json!({ "name": "steering_lock", "value": "30 deg" }),
     );
     assert_eq!(largest(&err), most);
+    for (value, why) in [
+        (
+            "70 deg",
+            Why::LockTooLarge {
+                largest: most.to_string(),
+            },
+        ),
+        (
+            "0 deg",
+            Why::LockTooSmall {
+                smallest: "1".into(),
+            },
+        ),
+    ] {
+        let input = json!({ "name": "steering_lock", "value": value });
+        assert_eq!(bench.refused("set_parameter", input).why, Some(why));
+    }
     // Without a horn of its own the servo gets one that reaches.
     let made = bench.done("set_steering", rack());
     assert!(made.measure["horn_mm"].as_f64().unwrap() > 12.0);
@@ -806,7 +823,8 @@ fn the_window_finds_the_call_that_made_a_steering() {
         let [steering] = shown(&bench).try_into().unwrap();
         assert_eq!(steering.name, "steering");
         assert_eq!(json!(steering.measure), json!(made.measure));
-        let found = steering.input.unwrap();
+        assert!(steering.as_made);
+        let found = steering.input;
         let share = input
             .get("ackermann_pct")
             .map_or(100.0, |pct| pct.as_f64().unwrap());
@@ -821,12 +839,179 @@ fn the_window_finds_the_call_that_made_a_steering() {
             assert!(same(value, &wanted[field]), "{field}: {value}");
         }
     }
-    // One whose arms were turned by hand is still shown, but no call makes it.
+    // One whose arms were turned by hand is still shown, and its call still
+    // says what was asked for, but does not make it as it is.
     let mut bench = sprung();
     bench.done("set_steering", rack());
     bench.parameter("steering_angle", "12 deg");
     let [steering] = shown(&bench).try_into().unwrap();
-    assert!(steering.input.is_none() && steering.measure.is_some());
+    assert!(!steering.as_made && steering.measure.is_some());
+    assert_eq!(steering.input["lock_deg"].as_f64(), Some(30.0));
+    assert_eq!(steering.input["rear"], "rear_axle");
+    // Without its rack line, no call can name it.
+    bench.done("set_skeleton", json!({ "name": "rack_line" }));
+    let [steering] = shown(&bench).try_into().unwrap();
+    assert!(!steering.as_made && !steering.input.contains_key("at"));
+}
+
+/// A line of the skeleton along `way` through `at`.
+fn line(name: &str, way: &str, at: Value) -> Value {
+    json!({ "name": name, "axis": { "axis": way, "through_mm": at } })
+}
+
+/// The steering stands at the elements it was asked for: one that moves
+/// takes it along, in the same undo step (F-412).
+#[test]
+fn a_steering_follows_the_elements_it_stands_at() {
+    let moved_to = |bench: &mut Bench, behind: f64| {
+        let at = json!([{ "expr": format!("wheelbase / 2 - {behind} mm") }, 0, 45]);
+        bench.done("set_skeleton", line("rack_line", "Y", at))
+    };
+    let mut bench = Bench::car();
+    let wanted = patched(rack(), json!({ "intent": "Tight turns" }));
+    bench.done("set_steering", wanted.clone());
+    let record = |bench: &Bench| bench.state().intent("parameter.steering_lock").cloned();
+    let was = (bench.value("steering_arm"), record(&bench));
+    moved_to(&mut bench, 52.0);
+    let arm = bench.value("steering_arm");
+    assert!(arm > was.0 + 5.0, "{arm}");
+    assert_eq!(bench.value("steering_lock"), 30.0);
+    assert_eq!(record(&bench), was.1, "the reason for the lock stays");
+    near(
+        bench.point("steering_rod_left")[0],
+        379.0 / 2.0 - 52.0,
+        1e-9,
+    );
+    // It is the steering that a new call makes there.
+    let same = bench.done("set_steering", wanted);
+    assert_eq!(
+        same.measure["arm_mm"].as_f64().map(f64::round),
+        Some(arm.round())
+    );
+    assert_eq!(bench.value("steering_arm"), arm);
+    // Back in one undo step for both.
+    let before = bench.state().clone();
+    moved_to(&mut bench, 40.0);
+    near(bench.value("steering_arm"), was.0, 1e-9);
+    let based_on = bench.0.transactions().revision();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    bench.0.undo(Actor::User, based_on, AT, &mut sinks).unwrap();
+    assert_eq!(bench.state(), &before);
+    // The king pins and the rear axle take it along too, also as numbers.
+    for (name, way, at) in [
+        ("rear_axle", "Y", json!([-150, 0, 50])),
+        (
+            "kingpin_left",
+            "Z",
+            json!([{ "expr": "wheelbase / 2" }, 110, 50]),
+        ),
+        (
+            "kingpin_right",
+            "Z",
+            json!([{ "expr": "wheelbase / 2" }, -110, 50]),
+        ),
+    ] {
+        let arm = bench.value("steering_arm");
+        bench.done("set_skeleton", line(name, way, at));
+        assert!((bench.value("steering_arm") - arm).abs() > 0.01, "{name}");
+        let values = bench.state().params().evaluate();
+        assert!(steerings(bench.state(), &values)[0].as_made, "{name}");
+    }
+    // Where the lock cannot be, it is refused with the largest one there.
+    let near_pins = json!([{ "expr": "wheelbase / 2 - 1 mm" }, 0, 45]);
+    let err = bench.refused("set_skeleton", line("rack_line", "Y", near_pins));
+    assert_eq!(err.field.as_deref(), Some("axis"));
+    assert!(
+        err.message.starts_with("steering would fail there: "),
+        "{}",
+        err.message
+    );
+    // Another scale changes the car's sizes, and the steering with them.
+    let arm = bench.value("steering_arm");
+    let scale = json!({ "one_to": 0.95, "follow": ["wheelbase", "wishbone_l"] });
+    bench.done("set_scale", scale);
+    assert!((bench.value("steering_arm") - arm).abs() > 0.01);
+    let values = bench.state().params().evaluate();
+    assert!(steerings(bench.state(), &values)[0].as_made);
+    // One that was changed by hand stays as it is.
+    bench.parameter("steering_angle", "12 deg");
+    let arm = bench.value("steering_arm");
+    moved_to(&mut bench, 60.0);
+    assert_eq!(bench.value("steering_arm"), arm);
+}
+
+/// What the user named like a part of the steering is neither taken away nor
+/// written over.
+#[test]
+fn what_no_steering_made_stays() {
+    let mut bench = sprung();
+    bench.done("set_steering", rack());
+    for (name, value) in [
+        ("steering_servo", "20 mm"),
+        ("steering_apart", "12 mm"),
+        ("steering_camber", "-1 deg"),
+        ("steering_wheelbase", "379 mm"),
+    ] {
+        bench.parameter(name, value);
+    }
+    let point = json!({ "name": "steering_lower_left", "point_mm": [1, 2, 3] });
+    bench.done("set_skeleton", point);
+    let made = bench.done("set_steering", patched(rack(), json!({ "lock_deg": 25 })));
+    let listed = made.measure["parameters"].as_array().unwrap();
+    assert!(!listed.contains(&json!("steering_servo")), "{listed:?}");
+    for (name, value) in [
+        ("servo", 20.0),
+        ("apart", 12.0),
+        ("camber", -1.0),
+        ("wheelbase", 379.0),
+    ] {
+        assert_eq!(bench.value(&format!("steering_{name}")), value);
+    }
+    assert_eq!(bench.point("steering_lower_left"), [1.0, 2.0, 3.0]);
+    let values = bench.state().params().evaluate();
+    let [steering] = steerings(bench.state(), &values).try_into().unwrap();
+    assert!(steering.as_made && !steering.input.contains_key("camber_deg"));
+    // A call that needs such a name says so and changes nothing.
+    for (patch, name) in [
+        (json!({ "horn_mm": 30 }), "steering_servo"),
+        (json!({ "toe_deg": 1 }), "steering_camber"),
+        (
+            json!({ "at": "rocker_pin", "rod_mm": null, "apart_mm": 20 }),
+            "steering_apart",
+        ),
+    ] {
+        let (field, why) = bench.no(patch);
+        assert_eq!(field, "name");
+        assert!(why.contains(name) && why.contains("rename it"), "{why}");
+    }
+    // Neither does taking the steering away.
+    bench.done("set_steering", json!({ "name": "steering" }));
+    assert!(!bench.has("steering_arm") && !bench.has("steering_lock"));
+    assert!(bench.has("steering_servo") && bench.has("steering_camber"));
+    assert_eq!(bench.point("steering_lower_left"), [1.0, 2.0, 3.0]);
+    // What the steering made goes with it, the ball joints too.
+    let mut bench = sprung();
+    let leant = json!({ "balls": ["lower_hinge", "upper_hinge"], "caster_deg": 8 });
+    bench.done("set_steering", patched(rack(), leant));
+    bench.done("set_steering", patched(rack(), json!({ "horn_mm": 30 })));
+    assert!(!bench.has("steering_caster") && !bench.has("steering_toe"));
+    assert!(
+        bench
+            .state()
+            .skeleton_element("steering_upper_right")
+            .is_none()
+    );
+    bench.done("set_steering", json!({ "name": "steering" }));
+    assert!(
+        bench
+            .state()
+            .params()
+            .names()
+            .all(|name| !name.starts_with("steering_"))
+    );
 }
 
 /// The neutral car with suspension that a project can start from has all a
@@ -896,5 +1081,5 @@ fn the_suspension_car_gets_its_steering() {
     // The axis of the motor's shaft meets the rear axle, and is not named for it.
     let values = bench.state().params().evaluate();
     let shown = steerings(bench.state(), &values);
-    assert_eq!(shown[0].input.as_ref().unwrap()["rear"], "rear_axle");
+    assert_eq!(shown[0].input["rear"], "rear_axle");
 }

@@ -20,6 +20,7 @@ use acw_core::{Evaluation, ProjectState};
 use acw_tools::assembly::{element_input, place_input};
 use acw_tools::interfaces::interface_input;
 use acw_tools::motion::joint_input;
+use acw_tools::steering::Steering;
 use acw_tools::{Jointed, Placed};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -321,11 +322,12 @@ pub struct Slices<'s> {
     pub places: &'s [PlaceView],
     pub joints: &'s [JointView],
     pub skeleton: &'s [ElementView],
+    pub steering: &'s [Steering],
 }
 
 impl Slices<'_> {
     /// Where the parts stand with the joints moved as `asked` (F-111). It
-    /// reads three slices and nothing else, so a slider moves the parts while
+    /// reads these slices and nothing else, so a slider moves the parts while
     /// a rebuild runs (NF-05).
     pub fn positions(&self, asked: &[Asked]) -> JointsMoved {
         let (links, stand) = (links(self.places, self.joints), poses(self.places));
@@ -379,13 +381,19 @@ impl Slices<'_> {
     }
 
     /// Which way the vehicle drives, by the names its layout gives its axles
-    /// (F-413).
+    /// (F-413), or by the ones its steering was asked for with.
     fn forward(&self) -> Option<[f64; 3]> {
         let at = |name: &str| {
             let element = self.skeleton.iter().find(|element| element.name == name)?;
             Some(element.frame.as_ref()?.point)
         };
-        drives([at("rear_axle")?, at("front_axle")?])
+        let named = || drives([at("rear_axle")?, at("front_axle")?]);
+        let steered = |steering: &Steering| {
+            let pin = steering.input.get("kingpins")?.get(0)?;
+            let rear = steering.input.get("rear")?;
+            drives([at(rear.as_str()?)?, at(pin.as_str()?)?])
+        };
+        named().or_else(|| self.steering.iter().find_map(steered))
     }
 }
 
@@ -724,6 +732,46 @@ mod tests {
             )
             .unwrap();
         state
+    }
+
+    /// The names of the layout say which way the car drives, and else its
+    /// steering does (F-412).
+    #[test]
+    fn a_car_drives_from_its_rear_axle_to_its_steered_wheels() {
+        let point = |x: f64| {
+            let at = [format!("{x} mm"), "0 mm".into(), "0 mm".into()];
+            serde_json::from_value(json!({ "kind": "point", "at": at })).unwrap()
+        };
+        let mut state = ProjectState::new();
+        let change = ChangeSet::default()
+            .set_element("back", point(200.0))
+            .set_element("pin", point(-100.0));
+        state.apply(&change).unwrap();
+        let input = json!({ "kingpins": ["pin", "pin_right"], "rear": "back" });
+        let steering = Steering {
+            name: "steering".into(),
+            input: input.as_object().unwrap().clone(),
+            as_made: true,
+            measure: None,
+        };
+        let forward = |state: &ProjectState, steering: &[Steering]| {
+            let skeleton = skeleton(state, &state.params().evaluate());
+            let slices = Slices {
+                places: &[],
+                joints: &[],
+                skeleton: &skeleton,
+                steering,
+            };
+            slices.forward()
+        };
+        let steered = [steering];
+        assert_eq!(forward(&state, &[]), None);
+        assert_eq!(forward(&state, &steered), Some([-1.0, 0.0, 0.0]));
+        let change = ChangeSet::default()
+            .set_element("rear_axle", point(0.0))
+            .set_element("front_axle", point(300.0));
+        state.apply(&change).unwrap();
+        assert_eq!(forward(&state, &steered), Some([1.0, 0.0, 0.0]));
     }
 
     fn at(x: f64) -> Vec<Stood> {

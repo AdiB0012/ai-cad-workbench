@@ -12810,6 +12810,7 @@ mod tests {
             places: &slices.places,
             joints: &slices.joints,
             skeleton: &slices.skeleton,
+            steering: &slices.steering,
         };
         let up = standing.positions(&far).moved;
         assert_eq!(up.positions["lift"], [25.0]);
@@ -12882,7 +12883,8 @@ mod tests {
             panic!("{shown:?}")
         };
         assert_eq!(one.name, "steering");
-        let call = one.input.clone().unwrap();
+        assert!(one.as_made);
+        let call = one.input.clone();
         for (field, given) in input.as_object().unwrap() {
             let found = call.get(field).map(|value| {
                 value

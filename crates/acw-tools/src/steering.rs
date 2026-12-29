@@ -21,8 +21,14 @@
 //! king pins where they cross that plane.
 //!
 //! **What belongs to a steering** is known by its arms: the parameter
-//! `<name>_arm` holds a call of such a function. A call with the same name
-//! writes all of it anew, and takes away what it has no use for.
+//! `<name>_arm` holds a call of such a function, and that call says which
+//! others there are ([`Own`]). A call with the same name writes all of it
+//! anew, and takes away what it has no use for. A name the user gave to
+//! something else is never written over, nor taken away.
+//!
+//! **It stands at elements of the skeleton**, whose coordinates its formulas
+//! take over. So a change of such an element works the steering out anew
+//! ([`follow`]).
 
 use acw_core::component::{self};
 use acw_core::expr::{self, Expr, Func, Length};
@@ -63,7 +69,8 @@ const PARAMETERS: [(&str, &str); 19] = [
     ("wheelbase", "How far apart the axles are"),
     (
         "angle",
-        "How far the steering arms lean inward: they point at the middle of the rear axle",
+        "Which way the steering arms point: 0 is straight back, and above 0 leans inward. They \
+         point at the middle of the rear axle, or away from it in front of the king pins",
     ),
     (
         "outer",
@@ -147,7 +154,7 @@ pub fn set_steering(
     let name = input.name.as_str();
     if input.removes() {
         let drafts = Drafts::new(name, model);
-        if !drafts.known {
+        if drafts.own.is_none() {
             return Err(invalid(
                 "name",
                 format!(
@@ -286,10 +293,12 @@ fn drafted<'m>(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Steering {
     pub name: String,
-    /// The call that makes it as it is, with the servo's turn in place of the
-    /// servo. None once something of it was changed by hand so that no call
-    /// does.
-    pub input: Option<Map<String, Value>>,
+    /// The call that makes it, as far as its parameters and its points say
+    /// it, with the servo's turn in place of the servo.
+    pub input: Map<String, Value>,
+    /// Whether that call makes it as it is. False once something of it was
+    /// changed by hand: then it stays as it is when the car changes.
+    pub as_made: bool,
     /// None while a value of it does not evaluate.
     pub measure: Option<SteeringMeasure>,
 }
@@ -300,32 +309,83 @@ pub fn steerings(model: &ProjectState, values: &Evaluation) -> Vec<Steering> {
         .params()
         .names()
         .filter_map(|name| name.strip_suffix("_arm"));
-    arms.filter(|name| steers(model, name).is_some())
-        .map(|name| Steering {
+    arms.filter_map(|name| {
+        let input = asked(name, model)?;
+        Some(Steering {
             name: name.to_string(),
-            input: asked(name, model, values),
+            as_made: call_of(&input, model, values).is_some(),
+            input,
             measure: measured(name, model, values).ok(),
         })
-        .collect()
+    })
+    .collect()
 }
 
-/// The call that makes the steering `name` as it is. The elements of the
-/// skeleton it names are found by what the steering's own points and
-/// parameters say of them: two that say the same make the same steering.
-fn asked(name: &str, model: &ProjectState, values: &Evaluation) -> Option<Map<String, Value>> {
+/// `input` as a call, when making it would change nothing.
+fn call_of(
+    input: &Map<String, Value>,
+    model: &ProjectState,
+    values: &Evaluation,
+) -> Option<SetSteeringInput> {
+    let call: SetSteeringInput = serde_json::from_value(Value::Object(input.clone())).ok()?;
+    let nothing = drafted(&call, model, values).ok()?.changes_nothing();
+    nothing.then_some(call)
+}
+
+/// `change` with the steerings that stand at the element `moved` worked out
+/// anew for where the change puts it. One that somebody changed by hand stays
+/// as it is.
+pub(crate) fn follow(
+    change: ChangeSet,
+    moved: &str,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<ChangeSet, (String, ToolError)> {
+    let values = model.params().evaluate();
+    let at_it = steerings(model, &values).into_iter().filter(|steering| {
+        let named = |field: &str| match steering.input.get(field) {
+            Some(Value::Array(ids)) => ids.iter().any(|id| id == moved),
+            Some(id) => id == moved,
+            None => false,
+        };
+        steering.as_made && ["kingpins", "rear", "at", "balls"].into_iter().any(named)
+    });
+    let mut change = change;
+    for steering in at_it {
+        let fails = |err: ToolError| (steering.name.clone(), err);
+        let not_read = |err: String| fails(invalid("name", err));
+        let mut after = model.clone();
+        after
+            .apply(&change)
+            .map_err(|err| not_read(err.to_string()))?;
+        let call: SetSteeringInput = serde_json::from_value(Value::Object(steering.input.clone()))
+            .map_err(|err| not_read(err.to_string()))?;
+        let drafts = drafted(&call, &after, &after.params().evaluate()).map_err(fails)?;
+        (change, _) = drafts.onto(change, None, ctx).map_err(fails)?;
+    }
+    Ok(change)
+}
+
+/// The call that made the steering `name`, as far as the project says it, or
+/// None when there is no such steering. The elements of the skeleton it names
+/// are found by what the steering's own points and parameters say of them:
+/// two that say the same make the same steering. What cannot be told, as
+/// after a change by hand, is left out.
+fn asked(name: &str, model: &ProjectState) -> Option<Map<String, Value>> {
+    let own = Own::of(name, model)?;
     let source = |role: &str| model.params().source(&format!("{name}_{role}"));
     let point = |role: &str| match model.skeleton_element(&format!("{name}_{role}"))? {
         Element::Point { at } => Some(at),
         _ => None,
     };
-    let own = |id: &str| {
+    let is_own = |id: &str| {
         let role = id.strip_prefix(name).and_then(|id| id.strip_prefix('_'));
-        role.is_some_and(|role| POINTS.iter().any(|(own, _)| *own == role))
+        role.is_some_and(|role| own.points.contains(&role))
     };
     // The axes first: a rear axle says more than a king pin that stands there.
     let mut others: Vec<(&str, &Point3, Option<BaseAxis>)> = model
         .skeleton()
-        .filter(|(id, _)| !own(id))
+        .filter(|(id, _)| !is_own(id))
         .filter_map(|(id, element)| match element {
             Element::Axis { axis, through } => Some((id, through, Some(*axis))),
             Element::Point { at } => Some((id, at, None)),
@@ -351,46 +411,62 @@ fn asked(name: &str, model: &ProjectState, values: &Evaluation) -> Option<Map<St
             .filter(|(_, at, axis)| matches!(axis, None | Some(BaseAxis::Z)) && starts(at, arm));
         from.max_by_key(|(_, at, _)| at[0].len() + at[1].len())
     };
-    let (left, right) = (pin("left")?, pin("right")?);
-    let (length, with) = steers(model, name)?;
-    let is_rack = length == Length::RackArm;
-    let rod = point("rod_left")?;
-    let (at, _, _) = others.iter().find(|(_, at, axis)| {
-        at[2] == rod[2]
-            && match axis {
-                Some(BaseAxis::X) => is_rack && at[1] == rod[1],
-                Some(BaseAxis::Y) => is_rack && at[0] == rod[0],
-                Some(BaseAxis::Z) => !is_rack && starts(at, rod),
-                None => false,
-            }
-    })?;
-    let Some(Expr::Name(wheelbase)) = with.get(1) else {
-        return None;
-    };
-    let wheelbase = source("wheelbase").unwrap_or(wheelbase);
-    let behind = others.iter().filter(|(_, at, _)| {
-        (0..2).any(|i| {
-            let pin = &left.1[i];
-            [difference(pin, &at[i]), difference(&at[i], pin)].contains(&wheelbase.to_string())
+    let (left, right) = (pin("left"), pin("right"));
+    let is_rack = own.length == Length::RackArm;
+    let at = point("rod_left").and_then(|rod| {
+        others.iter().find(|(_, at, axis)| {
+            at[2] == rod[2]
+                && match axis {
+                    Some(BaseAxis::X) => is_rack && at[1] == rod[1],
+                    Some(BaseAxis::Y) => is_rack && at[0] == rod[0],
+                    Some(BaseAxis::Z) => !is_rack && starts(at, rod),
+                    None => false,
+                }
         })
     });
-    // The shaft that drives the axle may meet it there, and runs along the car.
-    let across = if left.1[0] == right.1[0] {
-        BaseAxis::Y
-    } else {
-        BaseAxis::X
+    let wheelbase = match own.with.get(1) {
+        Some(Expr::Name(wheelbase)) => source("wheelbase")
+            .filter(|_| own.parameters.contains(&"wheelbase"))
+            .or(Some(wheelbase.as_str())),
+        _ => None,
     };
-    let (rear, _, _) = behind.min_by_key(|(_, _, axis)| *axis != Some(across))?;
+    let rear = left
+        .zip(right)
+        .zip(wheelbase)
+        .and_then(|((left, right), wheelbase)| {
+            let behind = others.iter().filter(|(_, at, _)| {
+                (0..2).any(|i| {
+                    let pin = &left.1[i];
+                    let ways = [difference(pin, &at[i]), difference(&at[i], pin)];
+                    ways.iter().any(|way| way == wheelbase)
+                })
+            });
+            // The shaft that drives the axle may meet it there, and runs along
+            // the car.
+            let across = if left.1[0] == right.1[0] {
+                BaseAxis::Y
+            } else {
+                BaseAxis::X
+            };
+            behind.min_by_key(|(_, _, axis)| *axis != Some(across))
+        });
     let mut input = Map::new();
     let mut put = |field: &str, value: Value| input.insert(field.into(), value);
     put("name", json!(name));
-    put("kingpins", json!([left.0, right.0]));
-    put("rear", json!(rear));
-    put("at", json!(at));
-    let share: f64 = source("ackermann")?.parse().ok()?;
-    put("ackermann_pct", json!(rounded(share * 100.0)));
+    if let Some((left, right)) = left.zip(right) {
+        put("kingpins", json!([left.0, right.0]));
+    }
+    for (field, element) in [("rear", rear), ("at", at)] {
+        if let Some((id, _, _)) = element {
+            put(field, json!(id));
+        }
+    }
+    let share: Option<f64> = source("ackermann").and_then(|share| share.parse().ok());
+    if let Some(share) = share {
+        put("ackermann_pct", json!(rounded(share * 100.0)));
+    }
     // A bought horn turns as far as its rack needs, and the servo can more.
-    let bought = source("servo").is_some();
+    let bought = own.parameters.contains(&"servo");
     let turn = if bought { "servo" } else { "turn" };
     let quantities = [
         ("lock_deg", "lock", true),
@@ -399,27 +475,30 @@ fn asked(name: &str, model: &ProjectState, values: &Evaluation) -> Option<Map<St
         ("horn_mm", HORN, bought),
         ("apart_mm", "apart", !is_rack),
     ];
-    let angles = ANGLES.map(|(role, field)| (field, role, source(role).is_some()));
+    let angles = ANGLES.map(|(role, field)| (field, role, own.parameters.contains(&role)));
     for (field, role, is_asked) in quantities.into_iter().chain(angles) {
-        if is_asked {
+        if let Some(source) = source(role).filter(|_| is_asked) {
             let unit = &field[field.len() - 3..];
-            let value = input_quantity(&json!(source(role)?), unit.trim_start_matches('_'));
-            put(field, value);
+            put(
+                field,
+                input_quantity(&json!(source), unit.trim_start_matches('_')),
+            );
         }
     }
-    if let (Some(lower), Some(upper)) = (point("lower_left"), point("upper_left")) {
+    if let (Some(lower), Some(upper)) = (point("lower_left"), point("upper_left"))
+        && own.points.contains(&"lower_left")
+    {
         let level = |ball: &Point3| {
             let mut level = others
                 .iter()
                 .filter(|(_, _, axis)| *axis != Some(BaseAxis::Z));
             level.find(|(_, at, _)| at[2] == ball[2])
         };
-        put("balls", json!([level(lower)?.0, level(upper)?.0]));
+        if let (Some(lower), Some(upper)) = (level(lower), level(upper)) {
+            put("balls", json!([lower.0, upper.0]));
+        }
     }
-    // It is the call only when it would change nothing.
-    let call: SetSteeringInput = serde_json::from_value(Value::Object(input.clone())).ok()?;
-    let drafts = drafted(&call, model, values).ok()?;
-    drafts.changes_nothing().then_some(input)
+    Some(input)
 }
 
 /// How far the servo of the call may turn each way, in degrees: what the
@@ -596,10 +675,60 @@ impl<'m> Site<'m> {
 struct Drafts<'m> {
     name: &'m str,
     model: &'m ProjectState,
-    /// There is a steering of this name already.
-    known: bool,
+    /// What a steering of this name made already.
+    own: Option<Own>,
     set: Vec<(String, String)>,
     points: Vec<(String, Element)>,
+}
+
+/// What of the project a steering made itself, by what follows its name, as
+/// the call in `<name>_arm` tells. The user can have named something else that
+/// way, such as a `steering_servo` of a steering without a bought horn.
+struct Own {
+    length: Length,
+    /// What the function in `<name>_arm` is given.
+    with: Vec<Expr>,
+    parameters: Vec<&'static str>,
+    points: Vec<&'static str>,
+}
+
+impl Own {
+    fn of(name: &str, model: &ProjectState) -> Option<Self> {
+        let (length, with) = steers(model, name)?;
+        let own = |role: &str| format!("{name}_{role}");
+        let given = |role: &str| with.contains(&Expr::Name(own(role)));
+        // The ball joints stand by the angle of the king pins.
+        let leans = ["lower_left", "lower_right", "upper_left", "upper_right"]
+            .into_iter()
+            .any(|role| match model.skeleton_element(&own(role)) {
+                Some(Element::Point { at }) => {
+                    let tall = own("balls");
+                    at.iter().any(|at| {
+                        expr::parse(at).is_ok_and(|at| at.names().contains(tall.as_str()))
+                    })
+                }
+                _ => false,
+            });
+        let there = |role: &str| model.params().source(&own(role)).is_some();
+        let has = |role: &str| match role {
+            "kingpins" | "wheelbase" | "behind" | "servo" | "apart" => given(role),
+            "travel" | "rack" => length == Length::RackArm,
+            // They come together.
+            "camber" | "toe" => leans || (there("camber") && there("toe")),
+            "caster" | "kingpin_angle" | "balls" => leans,
+            _ => true,
+        };
+        let parameters = PARAMETERS.iter().map(|(role, _)| *role).chain([HORN]);
+        let points = POINTS.iter().map(|(role, _)| *role);
+        Some(Self {
+            length,
+            parameters: parameters.filter(|role| has(role)).collect(),
+            points: points
+                .filter(|role| leans || role.starts_with("arm") || role.starts_with("rod"))
+                .collect(),
+            with,
+        })
+    }
 }
 
 /// What `<name>_arm` calls, for a steering.
@@ -616,33 +745,45 @@ impl<'m> Drafts<'m> {
         Self {
             name,
             model,
-            known: steers(model, name).is_some(),
+            own: Own::of(name, model),
             set: Vec::new(),
             points: Vec::new(),
         }
     }
 
+    /// Whether the parameter, or the point, `<name>_<role>` is the steering's.
+    fn made(&self, role: &str) -> bool {
+        let own = self.own.as_ref();
+        own.is_some_and(|own| own.parameters.contains(&role) || own.points.contains(&role))
+    }
+
     /// Whether the model has all of it already, and nothing it has no use for.
     fn changes_nothing(&self) -> bool {
-        let known = |role: &str| format!("{}_{role}", self.name);
+        let known = |role: &str| (self.made(role), format!("{}_{role}", self.name));
         let roles = PARAMETERS.iter().map(|(role, _)| *role).chain([HORN]);
-        roles.map(known).all(|name| {
+        roles.map(known).all(|(made, name)| {
             let set = self.set.iter().find(|(set, _)| *set == name);
-            self.model.params().source(&name) == set.map(|(_, source)| source.as_str())
-        }) && POINTS.iter().map(|(role, _)| known(role)).all(|name| {
-            let set = self.points.iter().find(|(set, _)| *set == name);
-            self.model.skeleton_element(&name) == set.map(|(_, point)| point)
-        })
+            let has = self.model.params().source(&name).filter(|_| made);
+            has == set.map(|(_, source)| source.as_str())
+        }) && POINTS
+            .iter()
+            .map(|(role, _)| known(role))
+            .all(|(made, name)| {
+                let set = self.points.iter().find(|(set, _)| *set == name);
+                let has = self.model.skeleton_element(&name).filter(|_| made);
+                has == set.map(|(_, point)| point)
+            })
     }
 
     /// Refuses a name that something else has already.
-    fn free(&self, name: &str, taken: bool, what: &str) -> Result<(), ToolError> {
-        if taken && !self.known {
+    fn free(&self, role: &str, taken: bool, what: &str) -> Result<(), ToolError> {
+        if taken && !self.made(role) {
+            let name = format!("{}_{role}", self.name);
             return Err(invalid(
                 "name",
                 format!(
-                    "there is {what} {name:?} already, which is not of a steering; give the \
-                     steering another name"
+                    "there is {what} {name:?} already that no steering made; rename it, or give \
+                     the steering another name"
                 ),
             ));
         }
@@ -653,7 +794,7 @@ impl<'m> Drafts<'m> {
     fn put(&mut self, role: &str, source: &str) -> Result<(), ToolError> {
         let name = format!("{}_{role}", self.name);
         let taken = self.model.params().source(&name).is_some();
-        self.free(&name, taken, "a parameter")?;
+        self.free(role, taken, "a parameter")?;
         if !taken {
             check_new_name(&name).map_err(|why| invalid("name", why))?;
         }
@@ -738,7 +879,7 @@ impl<'m> Drafts<'m> {
     fn point(&mut self, role: &str, at: Point3) -> Result<(), ToolError> {
         let name = format!("{}_{role}", self.name);
         let taken = self.model.skeleton_element(&name).is_some();
-        self.free(&name, taken, "an element")?;
+        self.free(role, taken, "an element")?;
         self.points.push((name, Element::Point { at }));
         Ok(())
     }
@@ -814,33 +955,55 @@ impl<'m> Drafts<'m> {
         input: &SetSteeringInput,
         ctx: &Context,
     ) -> Result<(ChangeSet, ProjectState), ToolError> {
-        let mut change = ChangeSet::default();
+        self.onto(ChangeSet::default(), Some(input), ctx)
+    }
+
+    /// The same after `change`, which the model has already. Without a call of
+    /// the user's, what stays as it is keeps its record.
+    fn onto(
+        self,
+        mut change: ChangeSet,
+        input: Option<&SetSteeringInput>,
+        ctx: &Context,
+    ) -> Result<(ChangeSet, ProjectState), ToolError> {
         let known = PARAMETERS.iter().copied();
         let horn = [(HORN, "How far from the servo's axis its rod is hinged")];
         for (role, what) in known.chain(horn) {
             let name = format!("{}_{role}", self.name);
+            let was = self.model.params().source(&name);
             if let Some((_, source)) = self.set.iter().find(|(set, _)| *set == name) {
-                let text = match &input.intent {
+                if input.is_none() && was == Some(source) {
+                    continue;
+                }
+                change = change.set_parameter(&name, source);
+                if input.is_none() && was.is_some() {
+                    continue;
+                }
+                let text = match input.and_then(|input| input.intent.as_ref()) {
                     Some(why) if role == "lock" => {
                         format!("{}. {what}", why.as_str().trim_end_matches('.'))
                     }
                     _ => what.to_string(),
                 };
-                change = change
-                    .set_parameter(&name, source)
-                    .add_intent(&intent_record(&name), record(None, &text, ctx));
-            } else if self.known && self.model.params().source(&name).is_some() {
+                change = change.add_intent(&intent_record(&name), record(None, &text, ctx));
+            } else if was.is_some() && self.made(role) {
                 change = change.remove_parameter(&name);
                 change.intents.insert(intent_record(&name), None);
             }
         }
         for (role, what) in POINTS {
             let name = format!("{}_{role}", self.name);
+            let was = self.model.skeleton_element(&name);
             if let Some((_, point)) = self.points.iter().find(|(set, _)| *set == name) {
-                change = change
-                    .set_element(&name, point.clone())
-                    .add_intent(&format!("skeleton.{name}"), record(None, what, ctx));
-            } else if self.known && self.model.skeleton_element(&name).is_some() {
+                if input.is_none() && was == Some(point) {
+                    continue;
+                }
+                change = change.set_element(&name, point.clone());
+                if input.is_some() || was.is_none() {
+                    let about = format!("skeleton.{name}");
+                    change = change.add_intent(&about, record(None, what, ctx));
+                }
+            } else if was.is_some() && self.made(role) {
                 self.unused(&name)?;
                 change = change.remove_element(&name);
                 change.intents.insert(format!("skeleton.{name}"), None);
@@ -982,8 +1145,9 @@ fn measured(
     model: &ProjectState,
     values: &Evaluation,
 ) -> Result<SteeringMeasure, ToolError> {
-    let linkage = linkage_of(name, model, values)
-        .ok_or_else(|| invalid("name", "the steering does not come out"))?;
+    let not_out = || invalid("name", "the steering does not come out");
+    let linkage = linkage_of(name, model, values).ok_or_else(not_out)?;
+    let own = Own::of(name, model).ok_or_else(not_out)?;
     let value = |role: &str, dimension: Dimension| {
         let value = values.value(&format!("{name}_{role}"))?;
         (value.dimension == dimension).then(|| rounded(value.value))
@@ -992,9 +1156,10 @@ fn measured(
         |role| value(role, Dimension::LENGTH),
         |role| value(role, Dimension::ANGLE),
     );
-    let is_rack = mm("rack").is_some();
-    let written = |roles: &mut dyn Iterator<Item = &str>, there: &dyn Fn(&str) -> bool| {
-        let mut names: Vec<String> = roles.map(|role| format!("{name}_{role}")).collect();
+    let is_rack = own.length == Length::RackArm;
+    let written = |roles: &[&str], there: &dyn Fn(&str) -> bool| {
+        let names = roles.iter().map(|role| format!("{name}_{role}"));
+        let mut names: Vec<String> = names.collect();
         names.retain(|name| there(name));
         names.sort_unstable();
         names
@@ -1013,17 +1178,14 @@ fn measured(
         // outward by the same angle.
         arm_deg: Some(rounded(linkage.arm_deg())),
         rod_mm: mm("rod"),
-        rack_mm: mm("rack"),
-        travel_mm: mm("travel"),
+        rack_mm: mm("rack").filter(|_| is_rack),
+        travel_mm: mm("travel").filter(|_| is_rack),
         horn_mm: mm(HORN),
         turn_deg: deg("turn"),
-        parameters: written(
-            &mut PARAMETERS.iter().map(|(role, _)| *role).chain([HORN]),
-            &|name| model.params().source(name).is_some(),
-        ),
-        points: written(&mut POINTS.iter().map(|(role, _)| *role), &|name| {
-            model.skeleton_element(name).is_some()
+        parameters: written(&own.parameters, &|name| {
+            model.params().source(name).is_some()
         }),
+        points: written(&own.points, &|name| model.skeleton_element(name).is_some()),
         top_view: Some(linkage.top_view().rounded(10.0)),
     })
 }

@@ -4,7 +4,7 @@
   // of the loop goes where its joints put it. The core says how far that goes
   // and which joint ends it. The button beside the slider moves it up and down
   // by itself (F-113). Below it stand the angles of the wheel that goes along
-  // (F-412); one that hangs on no loop shows them too. A loop whose parts do not meet is named here,
+  // (F-412), and of a picked one that no loop lifts. A loop whose parts do not meet is named here,
   // with what is missing.
   import { getContext, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -48,9 +48,10 @@
   const far = $derived(travel !== null && travel.place === place ? travel.of : null);
   const knob = $derived<Knob | null>(far && far.highest - far.lowest >= 0.005 ? { name: null, unit: 'mm', stops: stopsOf(far.lowest, far.highest, 'mm') } : null);
   const up = $derived(place === null ? 0 : (lifts[place] ?? 0));
-  /** The wheel to show on joints that close no loop: the one the user picked, or the first. */
   const wheels = $derived(Object.keys(core.jointsMoved.wheels ?? {}).sort());
-  const alone = $derived(chosen !== null && wheels.includes(chosen) ? chosen : wheels[0]);
+  const picked = $derived(chosen !== null && wheels.includes(chosen) ? chosen : undefined);
+  /** The wheel to show that no loop lifts: the one the user picked, or the first where nothing is lifted. */
+  const alone = $derived(place === null ? (picked ?? wheels[0]) : picked !== undefined && !places.includes(picked) ? picked : undefined);
   /** A change that waits for the user shows the parts where they stand. */
   const held = $derived(core.pendingChange !== null);
 
@@ -120,9 +121,8 @@
       {#if far.wheel}<WheelAngles place={far.wheel.place} {up} way={far.wheel.at} />{/if}
     {/if}
   </div>
-{:else if alone !== undefined}
-  <div class="lift"><WheelAngles place={alone} /></div>
 {/if}
+{#if alone !== undefined}<div class="lift"><WheelAngles place={alone} /></div>{/if}
 
 <style>
   .lift {

@@ -3,8 +3,11 @@
 //! measured where the parts stand.
 //!
 //! **A wheel** is a place that turns all the way round about a near level
-//! axis, on a part that itself moves: its upright. A gear turns that way too,
-//! but on a part that stays.
+//! axis, on a part that a joint moves and can turn about another axis than the
+//! wheel's own: its upright. A gear turns that way too, but on a part that
+//! stays, or on a motor mount that swings about an axis beside it or slides.
+//! A part that no joint moves stays where it is ([`moved`](super::moved)), so
+//! it is no upright.
 //!
 //! **Its steering axis** is the upright one that its upright turns about. That
 //! is a joint of its own, or the line through the two balls that hold it on
@@ -37,6 +40,10 @@ use crate::assembly::{Pose, dot, times};
 /// How much a wheel's axis may lean from level where the parts stand, as the
 /// sine of 30 degrees.
 const LEVEL: f64 = 0.5;
+
+/// How far apart two directions are that count as one, as the sine of 0.06
+/// degrees.
+const SAME: f64 = 1e-3;
 
 /// Two wheels are on one axle when one is no further ahead than this, in mm.
 const BESIDE_MM: f64 = 20.0;
@@ -96,10 +103,10 @@ pub fn wheel_angles(
             let (_, axle) = link.axles?;
             let turns = link.kind == Kind::Revolute && link.range.is_some_and(|range| range.free);
             let level = axle.direction[2].abs() <= LEVEL;
-            let hangs = links
+            let tilts = links
                 .iter()
-                .any(|other| other.kind != Kind::Fixed && touches(other, on) && !is_on(other, on));
-            (turns && level && hangs).then(|| (link, on, there(on, axle)))
+                .any(|other| other.moves == on && tilts(other, axle.direction));
+            (turns && level && tilts).then(|| (link, on, there(on, axle)))
         })
         .collect();
     let forward = forward.unwrap_or_else(|| {
@@ -165,11 +172,19 @@ fn clean(degrees: f64) -> f64 {
 }
 
 fn touches(link: &Link, piece: &str) -> bool {
-    link.moves == piece || is_on(link, piece)
+    link.moves == piece || link.on.as_deref() == Some(piece)
 }
 
-fn is_on(link: &Link, piece: &str) -> bool {
-    link.on.as_deref() == Some(piece)
+/// Whether `link` can turn a wheel with this axis to another direction.
+fn tilts(link: &Link, wheel: [f64; 3]) -> bool {
+    match link.kind {
+        Kind::Fixed | Kind::Slider => false,
+        Kind::Ball => true,
+        Kind::Revolute => link.axles.is_none_or(|(own, _)| {
+            let along = dot(own.direction, wheel);
+            1.0 - along * along > SAME * SAME
+        }),
+    }
 }
 
 /// The axis the upright `piece` steers about, where it is now. None for one
@@ -455,6 +470,63 @@ mod tests {
             wheel_angles(&links, &placed, &there, None),
             wheel_angles(&links, &placed, &there, FORWARD)
         );
+    }
+
+    /// The two halves of a joint may be named either way round. A part that
+    /// only carries others and that no joint moves stays, so it is no upright.
+    #[test]
+    fn an_upright_is_a_part_that_a_joint_moves() {
+        let reversed = |names: &[&str]| {
+            let mut links = wishbones();
+            for link in &mut links {
+                if names.contains(&link.name.as_str()) {
+                    let on = link.on.replace(link.moves.clone());
+                    link.moves = on.unwrap();
+                    link.axles = link.axles.map(|(own, on)| (on, own));
+                }
+            }
+            links
+        };
+        let up = [Asked::joint("low_in", &[4.0])];
+        let wanted = at(&wishbones(), &up)["wheel"];
+        for one in ["low_out", "high_out"] {
+            let wheel = at(&reversed(&[one]), &up)["wheel"];
+            near(wheel.camber_deg, wanted.camber_deg, 1e-6);
+            near(
+                wheel.kingpin_deg.unwrap(),
+                wanted.kingpin_deg.unwrap(),
+                1e-6,
+            );
+        }
+        let both = reversed(&["low_out", "high_out"]);
+        let there = moved(&both, &places(&both), &up);
+        assert!(!there.poses.contains_key("upright") && !there.lifts.contains_key("wheel"));
+        assert!(at(&both, &[]).is_empty());
+    }
+
+    /// The pinion of a motor on a mount that swings beside it or slides, to
+    /// set how the gears mesh.
+    #[test]
+    fn a_gear_on_a_motor_mount_is_no_wheel() {
+        let across = [0.0, 1.0, 0.0];
+        let on = |kind, way| {
+            let links = vec![
+                joint(kind, "mount", ("mount", ""), [30.0, 0.0, 20.0], way),
+                joint(
+                    Kind::Revolute,
+                    "spin",
+                    ("pinion", "mount"),
+                    [0.0, 10.0, 40.0],
+                    across,
+                ),
+            ];
+            at(&links, &[]).len()
+        };
+        assert_eq!(on(Kind::Revolute, across), 0);
+        assert_eq!(on(Kind::Slider, [1.0, 0.0, 0.0]), 0);
+        // One that swings about another axis leans what it carries.
+        assert_eq!(on(Kind::Revolute, [1.0, 0.0, 0.0]), 1);
+        assert_eq!(on(Kind::Revolute, unit([0.0, 1.0, 0.01])), 1);
     }
 
     /// A gear on the chassis turns all the way round and is no wheel, and a

@@ -65,12 +65,11 @@ pub enum Error {
     },
     /// A steering cannot be made (F-412): the message says why, and `field`
     /// which of the values asked for is wrong, by the name `set_steering`
-    /// gives it. `largest` is the largest lock that would do, in degrees,
-    /// where the lock is what is wrong.
+    /// gives it. `lock` is what would do where the lock is what is wrong.
     Steering {
         field: &'static str,
         message: String,
-        largest: Option<String>,
+        lock: Option<Lock>,
     },
     /// The app's letters do not read: a broken build (ACW-99).
     Lettering { message: String },
@@ -81,6 +80,13 @@ pub enum Error {
     Feedback { message: String },
     /// A part's mass properties cannot be estimated from these values.
     Mass { message: String },
+}
+
+/// The nearest lock of the front wheels that a steering can have, in degrees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lock {
+    AtLeast(String),
+    AtMost(String),
 }
 
 impl fmt::Display for Error {

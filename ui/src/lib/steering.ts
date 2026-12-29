@@ -112,11 +112,13 @@ function wishbone(pin: ElementView | undefined, inner: ElementView | undefined):
   if (!pin || !inner) return '';
   // A wishbone's hinge runs along the car.
   const across = axisOf(inner) === 'Y' ? 0 : 1;
-  const [outside, inside] = [pointOf(pin)[across], pointOf(inner)[across]];
-  if (outside === undefined || inside === undefined) return '';
-  if (typeof outside === 'number' && typeof inside === 'number') return String(Math.abs(outside - inside));
+  const ends = [pin, inner].map((element) => ({ typed: pointOf(element)[across], at: element.frame?.point[across] ?? 0 }));
+  // The side the king pin is on, left or right, says which is taken from which.
+  const [more, less] = ends[0]!.at < ends[1]!.at ? [ends[1]!.typed, ends[0]!.typed] : [ends[0]!.typed, ends[1]!.typed];
+  if (more === undefined || less === undefined) return '';
+  if (typeof more === 'number' && typeof less === 'number') return String(Math.abs(more - less));
   const one = (value: InputValue) => (typeof value === 'number' ? `${value} mm` : term(shown(value)));
-  return `${one(outside)} - ${one(inside)}`;
+  return `${one(more)} - ${one(less)}`;
 }
 
 /** The first of `base`, `base_2` and so on that no parameter's name starts with. */
@@ -181,31 +183,32 @@ function guessed({ skeleton, steering, parameters, bought }: Around): SteeringFi
 
 /**
  * What the form of `steering` starts with: its own values, and what a new one
- * would have where it has none, such as the rods of one with a rocker.
+ * would have where it has none, such as the rods of one with a rocker, or
+ * where a change by hand hides them.
  */
 export function steeringFields(steering: SteeringView | null, around: Around): SteeringFields {
   const guess = guessed(around);
   if (!steering) return guess;
   const { name, input: was } = steering;
-  // Somebody changed it so that no call makes it: it is worked out anew.
-  if (!was) return { ...guess, name };
   const text = (field: string) => (was[field] === undefined ? '' : shown(was[field]));
-  const [left = '', right = ''] = (was.kingpins as string[] | undefined) ?? [];
+  const [left, right] = (was.kingpins as [string, string] | undefined) ?? [guess.left, guess.right];
   const [lower, upper] = (was.balls as [string, string] | undefined) ?? [guess.lower, guess.upper];
   const typed = Object.fromEntries(QUANTITIES.map(([field, called]) => [field, text(called)])) as Record<(typeof QUANTITIES)[number][0], string>;
   return {
     ...guess,
     ...typed,
+    lock: typed.lock || guess.lock,
     rod: typed.rod || guess.rod,
     apart: typed.apart || guess.apart,
     name,
     left,
     right,
-    rear: String(was.rear),
-    at: String(was.at),
+    // The core leaves out what it cannot tell.
+    rear: String(was.rear ?? guess.rear),
+    at: String(was.at ?? guess.at),
     servo: '',
-    turn: text('turn_deg'),
-    ackermann: text('ackermann_pct'),
+    turn: text('turn_deg') || String(USUAL_TURN_DEG),
+    ackermann: text('ackermann_pct') || guess.ackermann,
     lower,
     upper,
   };

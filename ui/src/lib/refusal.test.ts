@@ -40,6 +40,7 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
       { kind: 'not_sides', least: 3, most: 100 },
       { kind: 'radius_too_large', largest: '20' },
       { kind: 'lock_too_large', largest: '47.3' },
+      { kind: 'lock_too_small', smallest: '1' },
       { kind: 'no_steering' },
       { kind: 'wrong_unit', needs: 'length' },
       { kind: 'wrong_unit', needs: 'angle' },

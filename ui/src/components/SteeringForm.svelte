@@ -24,7 +24,7 @@
   const offers = $derived(offersOf(core.skeleton, core.steering));
   const servos = $derived(servosOf(core.bought));
   const input = $derived(steeringCall(fields, core.skeleton));
-  const was = $derived(steering?.input ? steeringCall(start, core.skeleton) : null);
+  const was = $derived(steering?.as_made ? steeringCall(start, core.skeleton) : null);
   const name = $derived(fields.name.trim());
   const rocker = $derived(isRocker(fields.at, core.skeleton));
   /** Whether the fields still say what the steering is: then its own picture stays. */
@@ -82,7 +82,7 @@
   label={t(steering ? 'edit.setSteering' : 'edit.addSteering', { name })}
   remove={steering && { input: { name: steering.name }, label: t('edit.removeSteering', { name: steering.name }), text: 'layout.remove' }}
 >
-  {#if steering && !steering.input}<p class="hint">{t('steering.byHand')}</p>{/if}
+  {#if steering && !steering.as_made}<p class="hint">{t('steering.byHand')}</p>{/if}
   {#if !steering}
     <div class="field">
       <label for="steering-name">{t('layout.name')}</label>

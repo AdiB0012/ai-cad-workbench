@@ -56,7 +56,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::error::{Error, Lock};
 
 /// The locks a front wheel takes, in degrees.
 pub const LOCKS_DEG: (f64, f64) = (1.0, 60.0);
@@ -199,7 +199,19 @@ impl Car {
                 ));
             }
         }
-        range("lock_deg", "the lock", self.lock_deg, LOCKS_DEG, "°")?;
+        // One that is too large is refused with the largest there is.
+        if self.lock_deg.is_nan() || self.lock_deg < LOCKS_DEG.0 {
+            return Err(Error::Steering {
+                field: "lock_deg",
+                message: format!(
+                    "the lock is {}°, and it must be {} to {}°",
+                    short(self.lock_deg),
+                    LOCKS_DEG.0,
+                    LOCKS_DEG.1
+                ),
+                lock: Some(Lock::AtLeast(LOCKS_DEG.0.to_string())),
+            });
+        }
         range(
             "ackermann_pct",
             "the share of the Ackermann condition",
@@ -295,24 +307,10 @@ impl Linkage {
     /// The lengths that meet the condition straight ahead and at full lock
     /// both ways, or why there are none.
     pub fn new(car: Car, drive: Drive) -> Result<Self, Error> {
-        if let Some(found) = Self::find(car, drive)? {
-            return Ok(found);
-        }
-        let most = largest_lock(car, |car| matches!(Self::find(car, drive), Ok(Some(_))));
-        Err(too_far(
-            format!(
-                "no rods turn both wheels to a lock of {}° here: at least one would pull along \
-                 its arm before. {}",
-                short(car.lock_deg),
-                match most {
-                    Some(most) => format!("The largest lock is {most}°"),
-                    None => "Move the steering further from the king pins, or change the length \
-                             of the rods"
-                        .into(),
-                }
-            ),
-            most,
-        ))
+        Self::find(car, drive)?.ok_or_else(|| {
+            let fits = |car| matches!(Self::find(car, drive), Ok(Some(_)));
+            no_rods(car, largest_lock(car, fits))
+        })
     }
 
     /// The lengths, or none when no rods reach this lock.
@@ -322,6 +320,7 @@ impl Linkage {
             Drive::Rack { rod_mm } => rack(&car, rod_mm)?,
             Drive::Rocker { apart_mm, turn_deg } => rocker(&car, apart_mm, turn_deg)?,
         };
+        let found = found.filter(|_| car.lock_deg <= LOCKS_DEG.1);
         Ok(found
             .map(|(arm_mm, rod_mm, reach_mm, travel)| Self {
                 car,
@@ -480,14 +479,19 @@ pub fn driven_rack(car: Car, rod_mm: f64, horn_mm: f64, most_deg: f64) -> Result
     let reaches = |linkage: &Linkage| {
         horn_turn_deg(linkage.travel, horn_mm).is_some_and(|turn| turn <= most_deg + 1e-9)
     };
-    let linkage = Linkage::new(car, drive)?;
+    // The largest lock is one that both the rods and the horn reach.
+    let most = || {
+        let fits =
+            |car| matches!(Linkage::find(car, drive), Ok(Some(linkage)) if reaches(&linkage));
+        largest_lock(car, fits)
+    };
+    let Some(linkage) = Linkage::find(car, drive)? else {
+        return Err(no_rods(car, most()));
+    };
     if reaches(&linkage) {
         return Ok(linkage);
     }
-    let most = largest_lock(
-        car,
-        |car| matches!(Linkage::find(car, drive), Ok(Some(linkage)) if reaches(&linkage)),
-    );
+    let most = most();
     Err(too_far(
         format!(
             "a lock of {}° needs the rack to slide {} mm each way, and a horn of {} mm on a servo \
@@ -517,7 +521,9 @@ pub fn largest_lock(car: Car, fits: impl Fn(Car) -> bool) -> Option<f64> {
     if !fits(at(good)) {
         return None;
     }
-    let mut bad = (good + 1..=600).find(|tenths| f64::from(*tenths) / 10.0 >= car.lock_deg)?;
+    let mut bad = (good + 1..=600)
+        .find(|tenths| f64::from(*tenths) / 10.0 >= car.lock_deg)
+        .unwrap_or(600);
     if fits(at(bad)) {
         return Some(f64::from(bad) / 10.0);
     }
@@ -717,8 +723,31 @@ fn refused(field: &'static str, message: String) -> Error {
     Error::Steering {
         field,
         message,
-        largest: None,
+        lock: None,
     }
+}
+
+/// No linkage turns the wheels as far as `car` asks; `most` is the largest
+/// lock there is.
+fn no_rods(car: Car, most: Option<f64>) -> Error {
+    too_far(
+        format!(
+            "no rods turn both wheels to a lock of {}° here{}. {}",
+            short(car.lock_deg),
+            if car.lock_deg > LOCKS_DEG.1 {
+                format!(": a front wheel turns by {}° at most", LOCKS_DEG.1)
+            } else {
+                ": at least one would pull along its arm before".into()
+            },
+            match most {
+                Some(most) => format!("The largest lock is {most}°"),
+                None => "Move the steering further from the king pins, or change the length of \
+                         the rods"
+                    .into(),
+            }
+        ),
+        most,
+    )
 }
 
 /// A lock that is too large, with the largest one there is.
@@ -726,7 +755,7 @@ fn too_far(message: String, largest: Option<f64>) -> Error {
     Error::Steering {
         field: "lock_deg",
         message,
-        largest: largest.map(|deg| deg.to_string()),
+        lock: largest.map(|deg| Lock::AtMost(deg.to_string())),
     }
 }
 
@@ -767,7 +796,7 @@ mod tests {
         let Error::Steering {
             field: "lock_deg",
             message,
-            largest: Some(largest),
+            lock: Some(Lock::AtMost(largest)),
         } = error
         else {
             panic!("{error:?}")
@@ -956,6 +985,14 @@ mod tests {
         // One that moves nothing says so.
         let (_, text) = message(driven_rack(CAR, rod, 0.1, 60.0).unwrap_err());
         assert!(text.ends_with("less than a degree"), "{text}");
+        // Where the rods end the lock before the horn does, the largest one
+        // is still one that both reach.
+        for (lock_deg, horn, turn) in [(55.0, 20.0, 45.0), (60.0, 12.0, 60.0), (75.0, 20.0, 45.0)] {
+            assert!(Linkage::new(at(lock_deg), Drive::Rack { rod_mm: rod }).is_err());
+            let most = largest(driven_rack(at(lock_deg), rod, horn, turn).unwrap_err());
+            assert!(driven_rack(at(most), rod, horn, turn).is_ok(), "{most}");
+            assert!(driven_rack(at(most + 0.1), rod, horn, turn).is_err());
+        }
     }
 
     #[test]
@@ -974,33 +1011,39 @@ mod tests {
             let most = largest(Linkage::new(far, drive).unwrap_err());
             let at = |lock_deg| Linkage::new(Car { lock_deg, ..CAR }, drive);
             assert!(at(most).is_ok() && at(most + 0.1).is_err(), "{most}");
+            // Beyond what any front wheel turns, it is the same one.
+            for beyond in [60.1, 70.0, 200.0] {
+                assert_eq!(largest(at(beyond).unwrap_err()), most);
+            }
         }
+        // Rods that reach every lock leave the limit of the wheels.
+        let easy = Car {
+            share: 0.0,
+            behind_mm: 20.0,
+            lock_deg: 60.0,
+            ..CAR
+        };
+        let drive = Drive::Rack { rod_mm: 60.0 };
+        assert!(Linkage::new(easy, drive).is_ok());
+        let beyond = Car {
+            lock_deg: 61.0,
+            ..easy
+        };
+        assert_eq!(largest(Linkage::new(beyond, drive).unwrap_err()), 60.0);
     }
 
     #[test]
     fn values_that_make_no_steering_are_named() {
         let rack = Drive::Rack { rod_mm: 56.0 };
         let field = |car, drive| message(Linkage::new(car, drive).unwrap_err()).0;
-        assert_eq!(
-            field(
-                Car {
-                    lock_deg: 0.0,
-                    ..CAR
-                },
-                rack
-            ),
-            "lock_deg"
-        );
-        assert_eq!(
-            field(
-                Car {
-                    lock_deg: 61.0,
-                    ..CAR
-                },
-                rack
-            ),
-            "lock_deg"
-        );
+        for lock_deg in [0.0, 0.9, -30.0, f64::NAN] {
+            let small = Linkage::new(Car { lock_deg, ..CAR }, rack).unwrap_err();
+            assert!(matches!(
+                &small,
+                Error::Steering { field: "lock_deg", lock: Some(Lock::AtLeast(least)), .. }
+                    if least == "1"
+            ));
+        }
         assert_eq!(field(Car { share: 1.6, ..CAR }, rack), "ackermann_pct");
         assert_eq!(
             field(

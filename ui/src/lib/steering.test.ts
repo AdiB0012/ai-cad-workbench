@@ -129,8 +129,19 @@ describe('the form of a steering (F-412)', () => {
     // Another one gets another name, since their parameters start with it.
     const more = { ...now, parameters: [...PARAMETERS, parameter('steering_arm', '32 mm')] };
     expect(steeringFields(null, more).name).toBe('steering_2');
-    // One that somebody changed by hand keeps its name, and is worked out anew.
-    expect(steeringFields({ ...steering, input: null }, more)).toMatchObject({ name: 'steering', left: 'kingpin_front_left' });
+    // One that somebody changed by hand keeps what its parameters still say. The form finds the rest.
+    const { rear: _rear, at: _at, kingpins: _pins, ...said } = steering.input;
+    const byHand = steeringFields({ ...steering, input: { ...said, lock_deg: 42 }, as_made: false }, more);
+    expect(byHand).toEqual({ ...fields, lock: '42' });
+  });
+
+  it('takes the rods for as long as the wishbones whichever way the car drives', () => {
+    // It drives toward -X, so its left side is at the lower end of Y.
+    const left = { kingpin_front_left: axis('Z', 379, { expr: '-kingpin_y' }, 50), kingpin_front_right: axis('Z', 379, { expr: 'kingpin_y' }, 50) };
+    const turned = { ...CAR, skeleton: { ...CAR.skeleton, ...left, lower_hinge_left: axis('X', 0, { expr: '-width / 4' }, 30) } };
+    expect(steeringFields(null, around(turned)).rod).toBe('(-width / 4) - (-kingpin_y)');
+    const typed = { ...turned, skeleton: { ...turned.skeleton, kingpin_front_left: axis('Z', 379, -104, 50), lower_hinge_left: axis('X', 0, -48, 30) } };
+    expect(steeringFields(null, around(typed)).rod).toBe('56');
   });
 });
 

@@ -4,6 +4,7 @@
 //! window says it in the user's language, so it gets the reason in parts and
 //! never reads it out of the message.
 
+use acw_rules::error::Lock;
 use serde::Serialize;
 
 use crate::error::Error;
@@ -41,6 +42,8 @@ pub enum Why {
     /// A steering cannot turn its wheels that far; `largest` degrees is the
     /// most (F-412).
     LockTooLarge { largest: String },
+    /// A front wheel turns by `smallest` degrees at least.
+    LockTooSmall { smallest: String },
     /// No steering has these sizes.
     NoSteering,
     /// No number comes out, as after a division by zero.
@@ -118,10 +121,10 @@ impl Why {
             },
             Error::Steering(why) => match &**why {
                 acw_rules::Error::Steering {
-                    largest: Some(largest),
-                    ..
-                } => Self::LockTooLarge {
-                    largest: largest.clone(),
+                    lock: Some(lock), ..
+                } => match lock.clone() {
+                    Lock::AtMost(largest) => Self::LockTooLarge { largest },
+                    Lock::AtLeast(smallest) => Self::LockTooSmall { smallest },
                 },
                 _ => Self::NoSteering,
             },

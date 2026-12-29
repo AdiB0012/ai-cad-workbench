@@ -2153,8 +2153,10 @@ export interface WheelAngles {
 /** A steering of the project: the parameters and points that `set_steering@1` wrote under one name (F-412). */
 export interface SteeringView {
   name: string;
-  /** The call that makes it as it is now, or `null` when somebody changed it so that none does. */
-  input: Record<string, InputValue> | null;
+  /** The call that makes it, as far as its parameters and points say it. */
+  input: Record<string, InputValue>;
+  /** Whether that call makes it as it is now: not once somebody changed something of it by hand. */
+  as_made: boolean;
   /** `null` while its lengths do not come out, such as after a change of the car. */
   measure: SteeringMeasure | null;
 }
@@ -3794,6 +3796,7 @@ export type Why =
   | { kind: 'not_sides'; least: number; most: number }
   | { kind: 'out_of_range'; least: string; most: string }
   | { kind: 'radius_too_large' | 'lock_too_large'; largest: string }
+  | { kind: 'lock_too_small'; smallest: string }
   | { kind: 'wrong_unit'; needs: 'length' | 'angle' | 'number' }
   | { kind: 'no_parameter' | 'taken' | 'upstream'; name: string }
   | { kind: 'loop'; names: string[] }

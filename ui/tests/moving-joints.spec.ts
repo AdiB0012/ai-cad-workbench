@@ -411,14 +411,14 @@ test('parts that their joints bring together are drawn beside their places, and 
 
 test('the panel says how the wheel stands, and how that changes over its travel', async ({ page }) => {
   const { errors, outside } = await open(page);
-  // The arms of the mock never lean the wheel: here it says they do.
+  // The arms of the mock never lean the wheel: here it says they do, and that another part is a wheel that no loop lifts.
   await page.evaluate(() => {
     const mock = window.__acwMockCore!;
     const real = mock.invoke.bind(mock);
     const angles = (up_mm: number) => ({ camber_deg: -up_mm / 10, toe_deg: 0.5, caster_deg: 5, kingpin_deg: 8 + up_mm / 10 });
     mock.invoke = (async (command: string, args: { asked: { up_mm?: number }[]; place: string }) => {
       const answer = await real(command as 'project_snapshot', args as never);
-      if (command === 'joint_positions') return { ...answer, wheels: { wheel: angles(args.asked.at(-1)?.up_mm ?? 0) } };
+      if (command === 'joint_positions') return { ...answer, wheels: { chassis: angles(20), wheel: angles(args.asked.at(-1)?.up_mm ?? 0) } };
       if (command !== 'lift_travel') return answer;
       const { lowest, highest } = answer as unknown as { lowest: number; highest: number };
       return { ...answer, wheel: { place: 'wheel', at: [lowest, 0, highest].map((up_mm) => ({ up_mm, ...angles(up_mm) })) } };
@@ -433,6 +433,18 @@ test('the panel says how the wheel stands, and how that changes over its travel'
   await joints(page).getByRole('slider', { name: 'Lift Wheel' }).press('End');
   await expect(row('Camber')).toHaveText(['-2.5°', '+1.7°', '', '-2.5°']);
   await expect(row('Toe')).toHaveText(['+0.5°', '+0.5°', '', '+0.5°']);
+  // The other wheel shows its angles once it is picked, below the one that is lifted.
+  const other = joints(page).getByRole('table', { name: 'How Chassis stands' });
+  const pick = async (place: string) => {
+    await project(page).locator(`[data-place="${place}"]`).getByRole('button').first().click({ button: 'right' });
+    await page.keyboard.press('Escape');
+  };
+  await expect(other).toHaveCount(0);
+  await pick('chassis');
+  await expect(other.locator('[data-angle="camber"] td')).toHaveText('-2.0°');
+  await expect(stands).toBeVisible();
+  await pick('wheel');
+  await expect(other).toHaveCount(0);
   // The panel is narrow: nothing runs out of it, in German either.
   const over = (table: Locator) => table.evaluate((el) => el.getBoundingClientRect().right - el.parentElement!.getBoundingClientRect().right);
   expect(await over(stands)).toBeLessThanOrEqual(0.5);

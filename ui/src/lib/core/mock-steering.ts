@@ -141,6 +141,6 @@ export function mockSetSteering(args: Input, layout: MockLayout, parameters: Par
 export function mockSteerings(layout: MockLayout, parameters: ParameterView[]): SteeringView[] {
   return Object.entries(layout.steerings ?? {}).map(([name, input]) => {
     const measure = measured(name, input, layout, parameters);
-    return { name, input: { name, ackermann_pct: 100, turn_deg: 45, ...input }, measure: 'code' in measure ? null : measure };
+    return { name, input: { name, ackermann_pct: 100, turn_deg: 45, ...input }, as_made: true, measure: 'code' in measure ? null : measure };
   });
 }

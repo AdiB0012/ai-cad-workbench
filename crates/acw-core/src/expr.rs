@@ -856,11 +856,11 @@ mod tests {
             behind_mm: 40.0,
         };
         let rack = Linkage::new(car, Drive::Rack { rod_mm: 56.0 }).unwrap();
-        let of = |lock: &str| format!("rack_arm(208 mm, 379 mm, 1, {lock}, 40 mm, 56 mm)");
-        assert_eq!(mm(&of("30 deg")), rack.arm_mm);
-        assert_eq!(mm(&of("tilt")), rack.arm_mm);
-        assert_ne!(mm(&of("tilt - 5 deg")), rack.arm_mm);
-        assert_eq!(mm(&of("tilt").replace("arm", "travel")), rack.travel);
+        let of_rack = |lock: &str| format!("rack_arm(208 mm, 379 mm, 1, {lock}, 40 mm, 56 mm)");
+        assert_eq!(mm(&of_rack("30 deg")), rack.arm_mm);
+        assert_eq!(mm(&of_rack("tilt")), rack.arm_mm);
+        assert_ne!(mm(&of_rack("tilt - 5 deg")), rack.arm_mm);
+        assert_eq!(mm(&of_rack("tilt").replace("arm", "travel")), rack.travel);
         let drive = Drive::Rocker {
             apart_mm: 20.0,
             turn_deg: 45.0,
@@ -878,6 +878,9 @@ mod tests {
             Why::of(&err),
             Some(Why::LockTooLarge { largest }) if largest.parse::<f64>().is_ok()
         ));
+        let err = eval(&of_rack("0 deg")).unwrap_err();
+        let smallest = "1".to_string();
+        assert_eq!(Why::of(&err), Some(Why::LockTooSmall { smallest }));
         let err = eval("rack_arm(208 mm, 379 mm, 1, tilt, 40 mm, 560 mm)").unwrap_err();
         assert_eq!(Why::of(&err), Some(Why::NoSteering));
         // Too few values, too many and wrong units are said.
