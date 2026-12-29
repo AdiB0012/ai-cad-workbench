@@ -275,6 +275,7 @@ describe('mocked core', () => {
       tool: 'export',
       input: { part: 'motor_mount', format: 'step' },
       why: 'after_outside_text',
+      targets: [],
     });
     expect(waiting.messages[1]?.calls.map((c) => c.tool)).toEqual(['get_model_summary']);
     await expect(core.invoke('chat_send', { text: 'Hm?' })).rejects.toMatchObject({ code: 'confirmation_waiting' });

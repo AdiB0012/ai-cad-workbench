@@ -7,8 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use acw_core::ProjectState;
+use acw_core::{ChangeSet, ProjectState};
 use acw_print::{Catalog, NozzleMaterial, PrinterProfile, Selection, Target};
+use acw_tools::tools::Call;
 use serde::Serialize;
 
 /// The target a part or the project is made for.
@@ -227,7 +228,8 @@ impl TargetChoices {
     }
 }
 
-/// A target that a waiting change alters (F-205).
+/// A target that a waiting change alters (F-205), or a call that waits for
+/// the user's click would (F-209).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TargetChange {
     /// The part, or `None` for the project's default.
@@ -271,6 +273,27 @@ pub fn changes(committed: &ProjectState, staged: &ProjectState) -> Vec<TargetCha
         }
     }
     changes
+}
+
+/// What `call` would do to targets on `model`, the one it runs on once the
+/// user allows it (F-209). Nothing is changed or rebuilt here. Empty for a
+/// call of another tool than `set_target` and `apply_calibration`, and for
+/// one the tool refuses.
+pub fn changes_by(call: &Call, model: &ProjectState, catalog: &Catalog) -> Vec<TargetChange> {
+    let answer = match call {
+        Call::SetTarget(input) => acw_tools::target::set_target(input, model, catalog),
+        Call::ApplyCalibration(input) => {
+            acw_tools::calibration::apply_calibration(input, model, catalog)
+        }
+        _ => return Vec::new(),
+    };
+    let after = || {
+        let change: ChangeSet = serde_json::from_value(answer.ok()?.change?).ok()?;
+        let mut after = model.clone();
+        after.apply(&change).ok()?;
+        Some(after)
+    };
+    after().map_or_else(Vec::new, |after| changes(model, &after))
 }
 
 #[cfg(test)]

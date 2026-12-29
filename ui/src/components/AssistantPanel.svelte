@@ -13,8 +13,9 @@
   // accepted (F-901). What it offers to remember for the whole project stands
   // in a small card, and nothing waits for that (F-212).
   // A tool call that needs the user's click waits in a card under its reply,
-  // with Allow and Don't allow; Stop still ends the turn (F-209, NF-12). A
-  // turn that reached one of its limits says which (F-209).
+  // with Allow and Don't allow, and says in plain words what it does
+  // (`allow.ts`); Stop still ends the turn (F-209, NF-12). A turn that
+  // reached one of its limits says which (F-209).
   // F-302: the panel follows what the model in use can do. Without image
   // input the paperclip is off and a note says the conversation's images
   // stay behind; without tools a note says the model only talks; a reply
@@ -25,7 +26,8 @@
   // messages carry its name, and what the user answers goes to it.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatRetry } from '../lib/core';
+  import { asked, ownNames } from '../lib/allow';
+  import type { ChatCall, ChatImage, ChatMessage, ChatRetry } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { broke } from '../lib/failure';
   import { fixText } from '../lib/fixes';
@@ -35,7 +37,6 @@
   import { answers as somebodyAnswers } from '../lib/programs';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
-  import { ruleAsked } from '../lib/starting-layout';
   import { turnWait } from '../lib/turn-wait';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -374,30 +375,17 @@
     return t(waits ? 'chat.retried.busy' : 'chat.retried.wasBusy', { ...tries, seconds: wait_s.toString() });
   }
 
-  /**
-   * What the user allows. A rule of the layout to let go of stands there in
-   * its own words (F-413). Opening a part in the slicer starts a program, in
-   * a build with a part the user has not accepted yet, so it says that
-   * (F-509). The model wrote the part's id and may have named the part:
-   * only an id that reads as one is put into the sentence, and in its place
-   * a name of plain words. It stands in quotes, which it cannot hold itself,
-   * so neither reads as the app's own words.
-   */
-  function confirmText({ tool, input, why }: ChatConfirming): string {
-    const part = (input as { part?: unknown } | null)?.part;
-    const who = chat.program ?? t('chat.confirmWho');
-    if (tool.split('@')[0] === 'open_in_slicer' && typeof part === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(part)) {
-      const name = partName(part);
-      const shown = /^[\p{L}\p{N} _()-]+$/u.test(name) ? name : part;
-      // A plain request opens the part as it is; a build has its own version.
-      const building = chat.plans.at(-1)?.state === 'building';
-      return t(building ? 'chat.confirmSlicerBuild' : 'chat.confirmSlicer', { who, part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
-    }
-    const rule = ruleAsked(who, tool, input, core.layout?.rules ?? []);
-    if (rule !== null) return rule;
-    if (why !== 'risky' && chat.program !== null) return t('chat.confirmProgram', { tool, who });
-    return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool, who });
-  }
+  /** What the card says of the waiting call. */
+  const ask = $derived(
+    confirming &&
+      asked(confirming, {
+        program: chat.program,
+        building: chat.plans.at(-1)?.state === 'building',
+        slicer: core.slicer.in_use,
+        rules: core.layout?.rules ?? [],
+        own: ownNames(core.printers, core.materials),
+      }),
+  );
 
   /** Where a call failed, from the part to the face or edge it names. */
   function placeOf({ part, feature, reference }: NonNullable<ChatCall['place']>): (string | null | undefined)[] {
@@ -530,12 +518,17 @@
         {#each chat.proposals.filter((p) => p.reply === message.id) as proposal (proposal.reply)}
           <ProposalCard {proposal} />
         {/each}
-        {#if confirming && confirming.reply === message.id}
+        {#if confirming && ask && confirming.reply === message.id}
+          {@const call = inputText(confirming.input)}
           <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
-            <p class="ask">
-              {confirmText(confirming)}
-            </p>
-            <pre class="input" aria-label={t('chat.confirmInput')}>{inputText(confirming.input)}</pre>
+            <p class="ask">{ask.text}</p>
+            <!-- The call is what runs. It is folded where the text says all of it, for each call anew. -->
+            {#key `${confirming.tool} ${call}`}
+              <details open={!ask.whole}>
+                <summary>{t('chat.confirmCall', { tool: confirming.tool })}</summary>
+                <pre class="input" aria-label={t('chat.confirmInput')}>{call}</pre>
+              </details>
+            {/key}
             <div class="row">
               <span class="spacer"></span>
               <ActionButton id="chat.decline" variant="text" tone="secondary" />
@@ -959,8 +952,16 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  .confirm details {
+    font-size: 12px;
+  }
+  .confirm summary {
+    cursor: pointer;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
   .confirm .input {
-    margin: 0;
+    margin: 6px 0 0;
     max-height: 160px;
     overflow: auto;
     padding: 6px 8px;
