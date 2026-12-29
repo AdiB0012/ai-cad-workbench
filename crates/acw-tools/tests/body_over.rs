@@ -302,6 +302,52 @@ fn sections_along_the_other_axes_lie_where_the_model_does() {
     assert_eq!(on("b_1"), json!({ "plane": "XY", "offset": "5 mm" }));
 }
 
+/// F-103: over a model as large as the real thing the body holds the sizes of
+/// the real thing, so it stays on the model at another scale, wherever the
+/// model was put. The wall stays as thick as it is.
+#[test]
+fn a_body_over_a_full_size_model_follows_the_scale() {
+    let mut path = project(&Kernel::default(), true);
+    let state = |path: &CommandPath| path.transactions().state().clone();
+    let place = json!({ "part": "cover", "id": "car",
+        "set": { "full_size": true, "at_mm": [20, 0], "offset_mm": -5 } });
+    assert!(call(&mut path, "set_feature", place).ok);
+    assert!(call(&mut path, "set_scale", json!({ "one_to": 10 })).ok);
+    let more = json!({ "flat_at_mm": 12, "wall_mm": 1.6, "every_mm": 100 });
+    let made = call(&mut path, "add_body_over", over(more));
+    assert!(made.ok, "{:?}", made.error);
+
+    let made = features(&path);
+    // The model stands at (20, 0, -5), and that point stays.
+    assert_eq!(
+        made[0]["on"],
+        json!({ "plane": "YZ", "offset": "-1200 mm / scale + 20 mm" })
+    );
+    assert_eq!(
+        made[0]["entities"][0]["spline"]["points"],
+        json!([
+            ["600 mm / scale", "170 mm / scale - 5 mm"],
+            ["0 mm", "700 mm / scale - 5 mm"],
+            ["-600 mm / scale", "170 mm / scale - 5 mm"]
+        ])
+    );
+    assert_eq!(made[5]["thickness"], "1.6 mm");
+
+    let request = |path: &CommandPath| {
+        let state = state(path);
+        let values = state.params().evaluate();
+        let build = acw_core::rebuild::part_build(&state, "cover", &values);
+        build.unwrap().unwrap().request["features"].clone()
+    };
+    let before = request(&path);
+    assert!(call(&mut path, "set_scale", json!({ "one_to": 20 })).ok);
+    let after = request(&path);
+    assert_eq!(before[1]["on"]["offset_mm"], -100.0);
+    assert_eq!(after[1]["on"]["offset_mm"], -40.0);
+    assert_ne!(before[1]["entities"], after[1]["entities"]);
+    assert_eq!(before[6], after[6], "the wall is the same");
+}
+
 #[test]
 fn the_license_stays_when_the_model_goes() {
     let mut path = project(&Kernel::default(), false);

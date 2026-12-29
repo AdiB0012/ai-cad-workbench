@@ -61,6 +61,7 @@ pub mod recovery;
 pub mod references;
 pub mod registry;
 pub mod resolution;
+pub mod scale;
 pub mod shopping;
 pub mod sketch;
 pub mod slicer;

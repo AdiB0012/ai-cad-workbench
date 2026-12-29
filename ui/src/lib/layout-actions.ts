@@ -6,6 +6,7 @@ import type { Actions } from './actions';
 import { layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
+import { asText } from './menu/imports';
 import { partName, placeName } from './names.svelte';
 import { wayShown } from './on-the-way';
 import type { LayoutForm, View } from './view.svelte';
@@ -15,6 +16,7 @@ import { piecesOf, standsOf } from './viewport/stands';
 function isOpen(view: View, form: LayoutForm): boolean {
   const now = view.layoutForm;
   if (now?.kind !== form.kind) return false;
+  if (form.kind === 'scale' || now.kind === 'scale') return true;
   if (form.kind === 'place') return now.kind === 'place' && now.place === form.place && now.part === form.part;
   return now.kind !== 'place' && now.name === form.name;
 }
@@ -46,6 +48,17 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
       const waits = now?.kind === 'place' && now.place === null && core.skeleton.length === 0;
       view.openLayout({ kind: 'element', name: null, ...(waits ? { then: { ...now } } : {}) });
     },
+  });
+  actions.register({
+    id: 'layout.scale',
+    label: () => 'scale.action',
+    title: () => 'scale.actionTitle',
+    params: () => ({ one_to: asText(core.imports.one_to) }),
+    enabled: ready,
+    why: noProject,
+    pressed: () => isOpen(view, { kind: 'scale' }),
+    // A second click on it closes the form.
+    run: () => (view.mode === 'assemble' && isOpen(view, { kind: 'scale' }) ? (view.layoutForm = null) : view.openLayout({ kind: 'scale' })),
   });
   actions.register({
     id: 'layout.addPlace',

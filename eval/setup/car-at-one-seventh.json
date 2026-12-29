@@ -1,0 +1,174 @@
+[
+  {"tool": "set_scale", "input": {"one_to": 7}},
+  {"tool": "set_parameter", "input": {"name": "wheelbase", "value": "448 mm"}},
+  {"tool": "set_parameter", "input": {"name": "track", "value": "196 mm"}},
+  {"tool": "set_parameter", "input": {"name": "plate_l", "value": "2240 mm / scale"}},
+  {"tool": "set_parameter", "input": {"name": "plate_w", "value": "784 mm / scale"}},
+  {"tool": "set_parameter", "input": {"name": "plate_t", "value": "4 mm"}},
+  {"tool": "set_parameter", "input": {"name": "wheel_d", "value": "448 mm / scale"}},
+  {"tool": "set_parameter", "input": {"name": "wheel_w", "value": "168 mm / scale"}},
+  {"tool": "set_parameter", "input": {"name": "ride_height", "value": "56 mm / scale"}},
+  {"tool": "create_part", "input": {"part": "chassis"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "chassis",
+      "id": "outline",
+      "intent": "The outline of the plate",
+      "on": {"plane": "XY"},
+      "entities": [
+        {
+          "id": "plate",
+          "rect": {
+            "centre_mm": [0, 0],
+            "length_mm": {"expr": "plate_l"},
+            "width_mm": {"expr": "plate_w"}
+          }
+        }
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "chassis",
+      "id": "floor",
+      "intent": "The plate that carries the car",
+      "profile": "outline",
+      "distance_mm": {"expr": "plate_t"},
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "chassis",
+      "id": "mount",
+      "intent": "The screws of the battery holder go through",
+      "on": {"face": "floor.end"},
+      "kind": "clearance",
+      "size": "M3",
+      "at": [
+        {"id": "a", "at_mm": [{"expr": "plate_l / 4"}, 30]},
+        {"id": "b", "at_mm": [{"expr": "plate_l / 4"}, -30]},
+        {"id": "c", "at_mm": [{"expr": "-plate_l / 4"}, 30]},
+        {"id": "d", "at_mm": [{"expr": "-plate_l / 4"}, -30]}
+      ],
+      "depth_mm": "through"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "wheel"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "wheel",
+      "id": "outline",
+      "intent": "The outline of the wheel",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "rim", "circle": {"centre_mm": [0, 0], "d_mm": {"expr": "wheel_d"}}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "wheel",
+      "id": "tyre",
+      "intent": "The wheel, lying flat as it is printed",
+      "profile": "outline",
+      "distance_mm": {"expr": "wheel_w"},
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "wheel",
+      "id": "bore",
+      "intent": "The axle goes through it",
+      "on": {"face": "tyre.end"},
+      "kind": "plain",
+      "at": [{"id": "axle", "at_mm": [0, 0]}],
+      "diameter_mm": 8,
+      "depth_mm": "through"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "floor",
+      "plane": {"plane": "XY", "offset_mm": {"expr": "ride_height"}},
+      "intent": "The underside of the plate"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "front_axle",
+      "axis": {"axis": "Y", "through_mm": [{"expr": "wheelbase / 2"}, 0, {"expr": "wheel_d / 2"}]},
+      "intent": "The front wheels turn about it"
+    }
+  },
+  {
+    "tool": "set_skeleton",
+    "input": {
+      "name": "rear_axle",
+      "axis": {"axis": "Y", "through_mm": [{"expr": "-wheelbase / 2"}, 0, {"expr": "wheel_d / 2"}]},
+      "intent": "The rear wheels turn about it"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "chassis",
+      "on": {"skeleton": "floor"},
+      "anchor": {"face": "floor.start"},
+      "intent": "The plate under the car"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_front_left",
+      "on": {"skeleton": "front_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, {"expr": "(track - wheel_w) / 2"}, 0],
+      "intent": "The front left wheel"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_front_right",
+      "on": {"skeleton": "front_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, {"expr": "-(track - wheel_w) / 2"}, 0],
+      "intent": "The front right wheel",
+      "flip": true
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_rear_left",
+      "on": {"skeleton": "rear_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, {"expr": "(track - wheel_w) / 2"}, 0],
+      "intent": "The rear left wheel"
+    }
+  },
+  {
+    "tool": "place_part",
+    "input": {
+      "part": "wheel",
+      "place": "wheel_rear_right",
+      "on": {"skeleton": "rear_axle"},
+      "anchor": {"face": "bore[axle].wall"},
+      "offset_mm": [0, {"expr": "-(track - wheel_w) / 2"}, 0],
+      "intent": "The rear right wheel",
+      "flip": true
+    }
+  }
+]

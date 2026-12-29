@@ -1,0 +1,43 @@
+# A whole car in another scale (F-103). Some of its sizes follow the scale of
+# the project already and two do not, so the model has to look which. What a
+# printer or a shop decides stays: the thickness of the plate, the holes for the
+# screws and the one for the axle.
+id = "car-in-another-scale"
+group = "assembly"
+title = "A car from 1:7 to 1:8, with its plate, screws and axles as they were"
+covers = ["F-103", "F-102", "F-111", "F-411"]
+setup = "car-at-one-seventh"
+
+# On the real car the wheelbase is 3136 mm and the track 1372 mm, so 392 mm and
+# 171.5 mm at 1:8. The plate is 2240 by 784 mm there, a wheel 448 mm high and
+# 168 mm wide, and the plate hangs 56 mm above the ground.
+[[round]]
+say = "Make this car 1:8 instead of 1:7. The whole car gets smaller, wheelbase and track too. The plate stays as thick as it is, and all the holes stay as they are."
+
+  [[round.check]]
+  kind = "placed"
+  part = "wheel"
+  mm = [56, 21, 56]
+  middles_mm = [[196, 85.75, 28], [196, -85.75, 28], [-196, 85.75, 28], [-196, -85.75, 28]]
+
+  [[round.check]]
+  kind = "placed"
+  part = "chassis"
+  mm = [280, 98, 4]
+  middles_mm = [[0, 0, 9]]
+
+  [[round.check]]
+  kind = "hole"
+  part = "chassis"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 4
+
+  [[round.check]]
+  kind = "hole"
+  part = "wheel"
+  hole_kind = "plain"
+  diameter_mm = 8
+
+  [[round.check]]
+  kind = "clear"

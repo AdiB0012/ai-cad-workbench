@@ -136,7 +136,7 @@ function notFree(name: string, parameters: ParameterView[]): string | null {
   return taken ? `there is a parameter "${name}" already: ${taken.expression}` : null;
 }
 
-export function makeParameter<M extends Sized>(args: Record<string, unknown>, model: M, refuse: Refuse): Made<M> {
+export function makeParameter<M extends Sized & { brought?: { one_to: number } }>(args: Record<string, unknown>, model: M, refuse: Refuse): Made<M> {
   const tool = 'make_parameter';
   const [part, id, field, name] = [args.part, args.id, args.field, args.name].map(String) as [string, string, string, string];
   const feature = model.parts.find((p) => p.id === part)?.features.find((f) => f.id === id);
@@ -148,7 +148,7 @@ export function makeParameter<M extends Sized>(args: Record<string, unknown>, mo
   if (!line) return refuse(tool, 'INVALID_INPUT', `${id} has no number of its own at ${field}`, { part, feature: id, field: 'field' });
   const { value, centred } = sizeOf(line);
   for (const number of line) number.set({ expr: centred ? `${number.n < 0 ? '-' : ''}${name} / 2` : name });
-  const parameters = evaluated([...model.parameters, { name, expression: value, value: null, error: null, used_by: NO_USERS }]);
+  const parameters = evaluated([...model.parameters, { name, expression: value, value: null, error: null, used_by: NO_USERS }], model.brought?.one_to);
   const parts = model.parts.map((p) =>
     p.id === part ? { ...p, features: p.features.map((f) => (f.id === id ? { ...f, inputs } : f)) } : p,
   );

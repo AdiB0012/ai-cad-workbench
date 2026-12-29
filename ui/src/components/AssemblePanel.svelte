@@ -1,7 +1,7 @@
 <script lang="ts">
   // Assemble mode's part of the project panel, above the project tree
-  // (F-111, F-117; spec section 7): the skeleton with the parameters it
-  // hangs on, the interfaces, the moving joints with a slider each, the
+  // (F-111, F-117; spec section 7): the skeleton with the scale of the
+  // project (F-103) and the parameters it hangs on, the interfaces, the moving joints with a slider each, the
   // bought parts, and where each part stands, in the mockup's order, each
   // with its count. A click on a row opens its form
   // below it; something new has its form at the top of its section. What an
@@ -12,6 +12,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { interfaceWord } from '../lib/interfaces';
   import { t } from '../lib/i18n/index.svelte';
+  import { asText } from '../lib/menu/imports';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { calledAt, jointWords, rangeWords, shocksOf } from '../lib/moving';
   import { partName, placeName } from '../lib/names.svelte';
@@ -26,6 +27,7 @@
   import MovingJointForm from './MovingJointForm.svelte';
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
+  import ScaleForm from './ScaleForm.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -36,11 +38,11 @@
   const parameters = $derived(layoutParameters(core));
   const nowhere = $derived(unplaced(core.parts, core.places));
   /** The section each form opens in. */
-  const SECTION = { element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', joint: 'joints', place: 'places' } as const;
+  const SECTION = { scale: 'skeleton', element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', joint: 'joints', place: 'places' } as const;
   /** The sections the user folded away. A form that opens in one shows it again. */
   let folded = $state({ skeleton: false, interfaces: false, joints: false, places: false });
   const open = $derived({
-    skeleton: !folded.skeleton || form?.kind === 'element' || form?.kind === 'parameter',
+    skeleton: !folded.skeleton || form?.kind === 'element' || form?.kind === 'parameter' || form?.kind === 'scale',
     interfaces: !folded.interfaces || form?.kind === 'interface',
     joints: !folded.joints || form?.kind === 'joint',
     places: !folded.places || form?.kind === 'place',
@@ -71,6 +73,15 @@
       ontoggle={() => toggle('skeleton')}
     >
       <div class="rows">
+        <div class="line" data-scale>
+          <ActionButton id="layout.scale" variant="text">
+            <span class="name">{t('scale.action')}</span>
+            <span class="value num">{t('scale.to', { one_to: asText(core.imports.one_to) })}</span>
+          </ActionButton>
+        </div>
+        {#if form?.kind === 'scale'}
+          {#key core.imports.one_to}<ScaleForm />{/key}
+        {/if}
         {#if form?.kind === 'element' && form.name === null}<ElementForm element={null} />{/if}
         {#if core.skeleton.length === 0}<p class="empty">{t('layout.noSkeleton')}</p>{/if}
         <ul>

@@ -247,7 +247,7 @@ impl Tool for PlacePart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places, such as one wheel at four corners.",
+        summary: "Put a part in its place in the project, on an element of the skeleton or an interface, or take it out (F-111). A part may stand in several places.",
         requirements: &["F-111", "F-117", "F-119", "F-404", "F-407"],
         errors: &PLACING_ERRORS,
     };

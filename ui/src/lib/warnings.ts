@@ -82,6 +82,10 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('warn', t('warning.notKept.label'), t('failure.print_not_kept'));
     case 'JOINTS_OPEN':
       return say('warn', t('warning.jointsOpen.label'), t('warning.jointsOpen.text', { joint: readable(reference) }));
+    case 'VEHICLE_SIZE':
+      return say('warn', t('warning.vehicle.label'), t('warning.vehicle.text', { parameter: reference }));
+    case 'SCALED_SIZE':
+      return say('note', t('warning.scaled.label'), t('warning.scaled.text', names));
     case 'SLICER_NOT_OPENED':
       return say('warn', t('warning.slicer.label'), t('slicer.notOpened'));
     case 'MEASURE_MISSING':

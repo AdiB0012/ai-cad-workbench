@@ -2,7 +2,7 @@
 // F-103): what `acw-tools/src/references.rs`, `acw-core/src/blueprint.rs` and
 // `acw-app/src/imports.rs` do, as far as the window can tell.
 import type { Blueprint, BlueprintView, FeatureView, ImportsView, ParameterView, PartView, PickedFile, PickedModel, ReferenceFile, Sheet, Vec3 } from './types';
-import { resolve } from './mock-model';
+import { followers, resolve } from './mock-model';
 
 /** What `references.lock`, `blueprints.json` and the scale in `project.toml` hold. */
 export interface Brought {
@@ -77,12 +77,6 @@ export function mockKeep(args: Record<string, unknown>, brought: Brought): Broug
   return { brought: { ...brought, files }, measure: { file, file_count: Object.keys(files).length } };
 }
 
-/** `set_scale`. */
-export function mockScale({ one_to }: Record<string, unknown>, brought: Brought): BroughtChange {
-  if (!(typeof one_to === 'number' && one_to >= 0.01 && one_to <= 1000)) return { why: 'a scale is 1:0.01 to 1:1000', field: 'one_to' };
-  return { brought: { ...brought, one_to }, measure: { one_to, import_count: 0, blueprint_count: Object.values(brought.blueprints).filter((b) => b.full_size).length } };
-}
-
 /** `set_blueprint`. */
 export function mockLay({ id, blueprint }: Record<string, unknown>, brought: Brought): BroughtChange {
   const { [String(id)]: _was, ...others } = brought.blueprints;
@@ -138,9 +132,10 @@ export function mockBlueprints({ blueprints, one_to }: Brought): BlueprintView[]
 }
 
 /** The imports slice. `missing` are the files the folder lacks. */
-export function mockImports(brought: Brought, parts: PartView[], missing: ReadonlySet<string>): ImportsView {
+export function mockImports(brought: Brought, { parts, parameters }: { parts: PartView[]; parameters: ParameterView[] }, missing: ReadonlySet<string>): ImportsView {
   return {
     one_to: brought.one_to,
+    followed: followers(parameters).size > 0,
     files: Object.entries(brought.files)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([file, known]) => ({

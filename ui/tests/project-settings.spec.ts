@@ -41,17 +41,12 @@ test('the page says what holds for the whole project and leads to where it chang
   await expect(target).toContainText('0.4 mm nozzle');
   await expect(target).toContainText('Default, not calibrated');
 
-  // The scale is one undo step (F-103).
-  const scale = project.getByRole('textbox', { name: 'Scale of the project' });
-  await expect(scale).toHaveValue('1');
-  await scale.fill('7');
-  await scale.press('Enter');
-  await expect.poll(async () => (await sent(page, 'edit_call')).at(-1)).toMatchObject({ tool: 'set_scale', input: { one_to: 7 } });
-  await scale.fill('0');
-  await scale.press('Enter');
-  await expect(project.getByRole('status')).toHaveText('A project is 1 : 0.01 to 1 : 1000.');
-
-  // What has its own place opens there, with the settings out of the way.
+  // What has its own place opens there, with the settings out of the way. The scale's lists what another one changes (F-103).
+  await expect(project).toContainText('1 : 1');
+  await project.getByRole('button', { name: 'Change…' }).click();
+  await expect(settings(page)).toBeHidden();
+  await expect(panel(page).getByRole('group', { name: 'Scale of the project', exact: true }).getByLabel('Scale', { exact: true })).toBeFocused();
+  await openSettings(page);
   await target.getByRole('button', { name: 'Change…' }).click();
   await expect(settings(page)).toBeHidden();
   await expect(page.getByRole('dialog', { name: 'What the project is made for' })).toBeVisible();
