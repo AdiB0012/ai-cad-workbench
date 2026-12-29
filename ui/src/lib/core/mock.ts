@@ -5089,7 +5089,7 @@ export function createMockCore(
     },
     build_pictures: () => {
       if (!state.project) return fail('no_project', 'no project is open');
-      if (state.chat.waiting !== 'review') {
+      if (state.chat.waiting !== 'review' && state.chat.waiting !== 'run') {
         return fail('no_review', 'no change of the assistant waits for a decision');
       }
       return drawn && 'code' in drawn ? Promise.reject(drawn) : Promise.resolve(drawn ?? mockPictures(state.preview));

@@ -118,8 +118,9 @@
   const standing = $derived.by((): string => {
     if (run.state === 'lost') return t('plan.state.lost');
     if (run.state === 'decided') return t('run.state.decided', { kept: String(kept), all: String(run.stages.length) });
-    if (run.state === 'waiting') return t(run.pause === null ? 'run.state.waiting' : `run.state.${run.pause}`);
-    return at > 0 ? t('run.state.working', { n: String(at), all: String(run.stages.length) }) : t('run.state.asks');
+    if (run.state === 'working') return t('run.state.working', { n: String(at), all: String(run.stages.length) });
+    if (run.pause !== null) return t(`run.state.${run.pause}`);
+    return t(run.stages.some((stage) => stage.state === 'asked') ? 'run.state.asks' : 'run.state.waiting');
   });
 
   function stands({ state, sound, failure }: RunStage): string {
@@ -156,7 +157,12 @@
     <span class="title">{t('run.title')}</span>
     <span class="state" role="status">{standing}</span>
   </header>
-  <ol class="stages" aria-label={t('run.stages')}>
+  {#if waits && built > 0}
+    <!-- Above the ticks, so that these stay beside the buttons they are for. -->
+    <PreviewList />
+    {#if plan}<BuildPictures plan={{ ...plan, seen }} />{/if}
+  {/if}
+  <ol class="stages" class:divided={waits && built > 0} aria-label={t('run.stages')}>
     {#each run.stages as stage, n (stage.id)}
       {@const rests = carried(run, n)}
       <li data-stage={stage.id} data-state={stage.state} data-sound={stage.sound}>
@@ -201,10 +207,6 @@
     </p>
   {/if}
   {#if waits}
-    {#if built > 0}
-      <PreviewList />
-      {#if plan}<BuildPictures plan={{ ...plan, seen }} />{/if}
-    {/if}
     <p class="hint">
       {t(built > 0 ? 'run.reviewHint' : 'run.nothingHint')}{#if left > 0}{` ${t(built > 0 ? 'run.endsHint' : 'run.endsHintNothing')}`}{/if}
     </p>
@@ -330,8 +332,12 @@
   .limit {
     color: var(--warn);
   }
-  .hint {
+  .verified + .hint {
     padding-top: 8px;
+  }
+  /* Below the pictures. */
+  .divided {
+    border-top: 1px solid var(--divider);
   }
   .verified {
     display: flex;

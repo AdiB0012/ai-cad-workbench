@@ -30,7 +30,7 @@
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { asked, ownNames } from '../lib/allow';
-  import type { ChatCall, ChatImage, ChatMessage, ChatRetry } from '../lib/core';
+  import type { ChatCall, ChatImage, ChatMessage, ChatRetry, ChatRun } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { broke } from '../lib/failure';
   import { fixText } from '../lib/fixes';
@@ -83,8 +83,6 @@
   const locked = $derived(chat.waiting === 'review');
   /** The run that waits for the user: no message until they decide on its stages. */
   const run = $derived(chat.waiting === 'run' ? openRun(chat) : null);
-  /** Where the card of each run stands. */
-  const runs = $derived(cardAt(chat));
   /** What to do first while something else is in the preview. */
   const LOCKED = { fix: 'fix.locked', optimize: 'optimize.locked', version: 'versions.locked' } as const;
   let deciding = $state(false);
@@ -439,6 +437,20 @@
   /** What the conversation shows: all but the app's own yes to the plan of a stage. */
   const messages = $derived(chat.messages.filter((message) => message.stage === null || message.approval === null));
 
+  type Row = { key: string; message: ChatMessage; i: number; run?: undefined } | { key: string; run: ChatRun };
+  /**
+   * The rows of the conversation: the messages, and the card of each run. The
+   * card is a row of its own, so it stays the same one, with what the user
+   * typed or ticked in it, while messages come in above it (F-215).
+   */
+  const rows = $derived.by((): Row[] => {
+    const cards = cardAt(chat);
+    return messages.flatMap((message, i): Row[] => {
+      const run = cards.get(message.id);
+      return [{ key: `${message.id}`, message, i }, ...(run ? [{ key: `run-${run.plan}`, run }] : [])];
+    });
+  });
+
   /** The programs from outside that gave this conversation a task (F-310). */
   const programs = $derived(new Set(chat.messages.flatMap((message) => message.by ?? [])));
 
@@ -452,157 +464,158 @@
 <div class="chat" bind:this={panel}>
   <ProgramStrip />
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
-    {#each messages as message, i (message.id)}
-      {@const head = stageHead(message)}
-      <li class="message {message.role}" class:stage={head !== null} data-state={message.state}>
-        {#if message.role === 'assistant' && message.model !== null}
-          <!-- UC-08: the model can change in mid-conversation, so each reply names its own. -->
-          <p class="from" class:who={namedAbove(message, i)} title={message.model}>
-            <span class="who">{t('chat.fromAssistant')}</span>
-            <span class="by" aria-hidden="true"></span>{modelLabel(core.models, message.model)}
-          </p>
-        {:else if message.role === 'assistant'}
-          <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.assistant')}</p>
-        {:else if message.by !== null}
-          <!-- F-310: a program from outside wrote it, not the user. -->
-          <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.fromProgram', { program: message.by })}</p>
-        {:else if head !== null}
-          <h3 class="head">{head}</h3>
-        {:else}
-          <span class="who">{t('chat.fromUser')}</span>
-        {/if}
-        {#if message.selection.length > 0}
-          <ul class="chips" aria-label={t('chat.withSelection')}>
-            {#each message.selection as selected, i (i)}<li class="chip">{selectionLabel(selected)}</li>{/each}
-          </ul>
-        {/if}
-        {#if message.images.length > 0}
-          <ul class="chips" aria-label={t('chat.images')}>
-            {#each message.images as image (image.id)}
-              <li class="chip" title={image.kept ? undefined : t('chat.imageGoneTitle')}>
-                <Icon name="image" size={12} />{image.name}{#if !image.kept}<span class="gone">{t('chat.imageGone')}</span>{/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if message.answers.length > 0}
-          <dl class="answers" aria-label={t('chat.answers')}>
-            {#each message.answers as given, i (i)}
-              <dt>{given.question}</dt>
-              <dd>
-                {given.answer}{#if given.default}<span class="proposal">{t('chat.tookProposal')}</span>{/if}
-              </dd>
-            {/each}
-          </dl>
-        {/if}
-        {#if message.approval}
-          <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
-        {/if}
-        {#if message.asks_stages}<p class="text">{t('chat.asksStages')}</p>{/if}
-        {#if head !== null || message.asks_stages}
-          <!-- The app wrote the rest for the model. -->
-        {:else if message.role === 'user' && message.text !== ''}
-          <!-- What the user typed shows as they typed it. -->
-          <p class="text">{message.text}</p>
-        {:else if message.state === 'streaming' || message.text !== ''}
-          {@const streaming = message.state === 'streaming'}
-          <div class="text" aria-busy={streaming || undefined}>
-            <ReplyText text={core.textOf(message)} open={message.state !== 'done'}>
-              {#snippet end()}
-                {#if streaming}{#if core.thinkingOf(message)}<span class="thinking">{t('chat.thinking')}</span>{/if}<span class="caret" aria-hidden="true"></span>{/if}
-              {/snippet}
-            </ReplyText>
-          </div>
-        {/if}
-        {#if message.calls.length > 0}
-          <!-- F-202: the tools the reply called, and what came of each. -->
-          <ul class="calls" aria-label={t('chat.calls')}>
-            <!-- The model names the ids, so they may repeat: the list is keyed by place. -->
-            {#each message.calls as call, i (i)}
-              <li class="call" data-state={call.state} title={call.detail ?? ''}>
-                <Icon name="tool" size={12} /><span class="tool">{call.tool}</span>
-                <span class="outcome">{outcome(call)}</span>
-                {#if call.detail}<span class="detail">{call.detail}</span>{/if}
-                <!-- F-214: where it failed, and the fixes the core gave the model to choose from. -->
-                {#if call.place}
-                  <span class="detail">{placeOf(call.place).filter(Boolean).join(' · ')}</span>
-                {/if}
-                {#if call.fixes.length > 0}
-                  <ul class="offered" aria-label={t('fix.offered')}>
-                    {#each call.fixes as fix, n (n)}<li>{fixText(call.place?.part ?? '', fix, t)}</li>{/each}
-                  </ul>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if message.verdict}
-          {@const held = message.verdict.checks.filter((c) => c.status === 'passed').length}
-          {@const all = message.verdict.checks.length}
-          <!-- AD-18: the app's own word on the build, set apart from the
-               assistant's text so it never reads as part of it. -->
-          <p class="verdict" data-all-hold={held === all}>
-            {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
-            <span>{t('chat.verdict', { held: String(held), all: String(all) })}</span>
-          </p>
-        {/if}
-        <!-- F-206: the app's word on the pictures, too. -->
-        {#if message.looked.length > 0}
-          <p class="note looked">{t('chat.looked', { parts: partNames(message.looked).join(', ') })}</p>
-        {/if}
-        {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
-        {#each chat.offers.filter((o) => o.reply === message.id) as offer (offer.at)}
-          <OfferCard {offer} />
-        {/each}
-        {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
-          <PlanCard {plan} onstart={toReply} />
-        {/each}
-        {#each chat.proposals.filter((p) => p.reply === message.id) as proposal (proposal.reply)}
-          <ProposalCard {proposal} />
-        {/each}
-        {#if confirming && ask && confirming.reply === message.id}
-          {@const call = inputText(confirming.input)}
-          <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
-            <p class="ask">{ask.text}</p>
-            <!-- The call is what runs. It is folded where the text says all of it, for each call anew. -->
-            {#key `${confirming.tool} ${call}`}
-              <details open={!ask.whole}>
-                <summary>{t('chat.confirmCall', { tool: confirming.tool })}</summary>
-                <pre class="input" aria-label={t('chat.confirmInput')}>{call}</pre>
-              </details>
-            {/key}
-            <div class="row">
-              <span class="spacer"></span>
-              <ActionButton id="chat.decline" variant="text" tone="secondary" />
-              <ActionButton id="chat.allow" variant="text" tone="primary" />
+    {#each rows as row (row.key)}
+      {#if row.run}
+        <li><RunCard run={row.run} plan={chat.plans.find((p) => p.reply === row.run.plan) ?? null} onstart={toReply} /></li>
+      {:else}
+        {@const { message, i } = row}
+        {@const head = stageHead(message)}
+        <li class="message {message.role}" class:stage={head !== null} data-state={message.state}>
+          {#if message.role === 'assistant' && message.model !== null}
+            <!-- UC-08: the model can change in mid-conversation, so each reply names its own. -->
+            <p class="from" class:who={namedAbove(message, i)} title={message.model}>
+              <span class="who">{t('chat.fromAssistant')}</span>
+              <span class="by" aria-hidden="true"></span>{modelLabel(core.models, message.model)}
+            </p>
+          {:else if message.role === 'assistant'}
+            <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.assistant')}</p>
+          {:else if message.by !== null}
+            <!-- F-310: a program from outside wrote it, not the user. -->
+            <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.fromProgram', { program: message.by })}</p>
+          {:else if head !== null}
+            <h3 class="head">{head}</h3>
+          {:else}
+            <span class="who">{t('chat.fromUser')}</span>
+          {/if}
+          {#if message.selection.length > 0}
+            <ul class="chips" aria-label={t('chat.withSelection')}>
+              {#each message.selection as selected, i (i)}<li class="chip">{selectionLabel(selected)}</li>{/each}
+            </ul>
+          {/if}
+          {#if message.images.length > 0}
+            <ul class="chips" aria-label={t('chat.images')}>
+              {#each message.images as image (image.id)}
+                <li class="chip" title={image.kept ? undefined : t('chat.imageGoneTitle')}>
+                  <Icon name="image" size={12} />{image.name}{#if !image.kept}<span class="gone">{t('chat.imageGone')}</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if message.answers.length > 0}
+            <dl class="answers" aria-label={t('chat.answers')}>
+              {#each message.answers as given, i (i)}
+                <dt>{given.question}</dt>
+                <dd>
+                  {given.answer}{#if given.default}<span class="proposal">{t('chat.tookProposal')}</span>{/if}
+                </dd>
+              {/each}
+            </dl>
+          {/if}
+          {#if message.approval}
+            <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
+          {/if}
+          {#if message.asks_stages}<p class="text">{t('chat.asksStages')}</p>{/if}
+          {#if head !== null || message.asks_stages}
+            <!-- The app wrote the rest for the model. -->
+          {:else if message.role === 'user' && message.text !== ''}
+            <!-- What the user typed shows as they typed it. -->
+            <p class="text">{message.text}</p>
+          {:else if message.state === 'streaming' || message.text !== ''}
+            {@const streaming = message.state === 'streaming'}
+            <div class="text" aria-busy={streaming || undefined}>
+              <ReplyText text={core.textOf(message)} open={message.state !== 'done'}>
+                {#snippet end()}
+                  {#if streaming}{#if core.thinkingOf(message)}<span class="thinking">{t('chat.thinking')}</span>{/if}<span class="caret" aria-hidden="true"></span>{/if}
+                {/snippet}
+              </ReplyText>
             </div>
-          </div>
-        {/if}
-        {#if questions && questions.reply === message.id}
-          <div class="questions card" role="group" aria-label={t('chat.questions')}>
-            <p class="note">{t('chat.questionsHint')}</p>
-            <QuestionFields items={questions.items} of={String(message.id)} bind:answers onenter={() => actions.run('chat.answer')} />
-            <div class="row">
-              <span class="spacer"></span>
-              <ActionButton id="chat.answerDefaults" variant="text" tone="secondary" />
-              <ActionButton id="chat.answer" variant="text" tone="primary" />
+          {/if}
+          {#if message.calls.length > 0}
+            <!-- F-202: the tools the reply called, and what came of each. -->
+            <ul class="calls" aria-label={t('chat.calls')}>
+              <!-- The model names the ids, so they may repeat: the list is keyed by place. -->
+              {#each message.calls as call, i (i)}
+                <li class="call" data-state={call.state} title={call.detail ?? ''}>
+                  <Icon name="tool" size={12} /><span class="tool">{call.tool}</span>
+                  <span class="outcome">{outcome(call)}</span>
+                  {#if call.detail}<span class="detail">{call.detail}</span>{/if}
+                  <!-- F-214: where it failed, and the fixes the core gave the model to choose from. -->
+                  {#if call.place}
+                    <span class="detail">{placeOf(call.place).filter(Boolean).join(' · ')}</span>
+                  {/if}
+                  {#if call.fixes.length > 0}
+                    <ul class="offered" aria-label={t('fix.offered')}>
+                      {#each call.fixes as fix, n (n)}<li>{fixText(call.place?.part ?? '', fix, t)}</li>{/each}
+                    </ul>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if message.verdict}
+            {@const held = message.verdict.checks.filter((c) => c.status === 'passed').length}
+            {@const all = message.verdict.checks.length}
+            <!-- AD-18: the app's own word on the build, set apart from the
+                 assistant's text so it never reads as part of it. -->
+            <p class="verdict" data-all-hold={held === all}>
+              {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
+              <span>{t('chat.verdict', { held: String(held), all: String(all) })}</span>
+            </p>
+          {/if}
+          <!-- F-206: the app's word on the pictures, too. -->
+          {#if message.looked.length > 0}
+            <p class="note looked">{t('chat.looked', { parts: partNames(message.looked).join(', ') })}</p>
+          {/if}
+          {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
+          {#each chat.offers.filter((o) => o.reply === message.id) as offer (offer.at)}
+            <OfferCard {offer} />
+          {/each}
+          {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
+            <PlanCard {plan} onstart={toReply} />
+          {/each}
+          {#each chat.proposals.filter((p) => p.reply === message.id) as proposal (proposal.reply)}
+            <ProposalCard {proposal} />
+          {/each}
+          {#if confirming && ask && confirming.reply === message.id}
+            {@const call = inputText(confirming.input)}
+            <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
+              <p class="ask">{ask.text}</p>
+              <!-- The call is what runs. It is folded where the text says all of it, for each call anew. -->
+              {#key `${confirming.tool} ${call}`}
+                <details open={!ask.whole}>
+                  <summary>{t('chat.confirmCall', { tool: confirming.tool })}</summary>
+                  <pre class="input" aria-label={t('chat.confirmInput')}>{call}</pre>
+                </details>
+              {/key}
+              <div class="row">
+                <span class="spacer"></span>
+                <ActionButton id="chat.decline" variant="text" tone="secondary" />
+                <ActionButton id="chat.allow" variant="text" tone="primary" />
+              </div>
             </div>
-          </div>
-        {/if}
-        {#if ending(message)}
-          <p class="note" title={message.state === 'retried' ? message.error?.detail : undefined}>{ending(message)}</p>
-        {/if}
-        {#if message.state === 'failed' && message.error}
-          <p class="note failed" role="alert">
-            {failureMessage(message.error.code)}
-            <span class="detail">{message.error.detail}</span>
-          </p>
-          {#if broke(message.error.code)}<ReportLink />{/if}
-        {/if}
-      </li>
-      {@const under = runs.get(message.id)}
-      {#if under}
-        <li><RunCard run={under} plan={chat.plans.find((p) => p.reply === under.plan) ?? null} onstart={toReply} /></li>
+          {/if}
+          {#if questions && questions.reply === message.id}
+            <div class="questions card" role="group" aria-label={t('chat.questions')}>
+              <p class="note">{t('chat.questionsHint')}</p>
+              <QuestionFields items={questions.items} of={String(message.id)} bind:answers onenter={() => actions.run('chat.answer')} />
+              <div class="row">
+                <span class="spacer"></span>
+                <ActionButton id="chat.answerDefaults" variant="text" tone="secondary" />
+                <ActionButton id="chat.answer" variant="text" tone="primary" />
+              </div>
+            </div>
+          {/if}
+          {#if ending(message)}
+            <p class="note" title={message.state === 'retried' ? message.error?.detail : undefined}>{ending(message)}</p>
+          {/if}
+          {#if message.state === 'failed' && message.error}
+            <p class="note failed" role="alert">
+              {failureMessage(message.error.code)}
+              <span class="detail">{message.error.detail}</span>
+            </p>
+            {#if broke(message.error.code)}<ReportLink />{/if}
+          {/if}
+        </li>
       {/if}
     {:else}
       <li class="start">

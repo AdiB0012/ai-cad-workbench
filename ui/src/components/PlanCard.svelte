@@ -521,7 +521,7 @@
 
 <!-- Built in one go or alone in stages, why, and what a run may take (F-215). -->
 {#snippet howBuilt()}
-  <div class="way" role="group" aria-label={t('plan.way')}>
+  <div class="way" data-testid="plan-build">
     <div class="row">
       <span class="who">{t('plan.way')}</span>
       <ModeButtons
