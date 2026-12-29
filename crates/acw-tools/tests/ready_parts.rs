@@ -747,6 +747,57 @@ fn a_front_upright_takes_its_arm_from_the_steering_and_follows_it() {
     }
 }
 
+/// The arm follows its rod up and down too, whoever moves it: the rack by
+/// itself, or another call for the steering.
+#[test]
+fn a_front_upright_follows_the_height_of_its_rod() {
+    let balls_at = json!(["lower_hinge_left", "upper_hinge_left"]);
+    let leaning = json!({ "balls": balls_at, "camber_deg": -1.5, "toe_deg": 0.5,
+                          "caster_deg": 8, "kingpin_deg": 6 });
+    for more in [json!({}), leaning] {
+        let mut bench = Bench::car();
+        bench.steers(&more);
+        bench.does(
+            "add_ready_part",
+            json!({ "ready_part": "front_upright", "part": "upright" }),
+        );
+        let holds = |bench: &Bench, height: f64| {
+            let [_, _, rod] = balls(bench, "upright").map(|at| bench.in_the_car("upright", at));
+            meet("the tie rod", rod, bench.point("steering_arm_left"));
+            assert!((rod[2] - height).abs() < 1e-9, "{rod:?}, {height}, {more}");
+        };
+        let was = bench.point("steering_line");
+        holds(&bench, was[2]);
+        let up = json!([was[0], 0, was[2] + 4.0]);
+        let line = json!({ "name": "steering_line", "axis": { "axis": "Y", "through_mm": up } });
+        bench.does("set_skeleton", line);
+        holds(&bench, was[2] + 4.0);
+        let up = json!([was[0], 0, was[2] - 3.0]);
+        let line = json!({ "name": "lower_line", "axis": { "axis": "Y", "through_mm": up } });
+        bench.does("set_skeleton", line);
+        let mut lower = more.clone();
+        lower["at"] = json!("lower_line");
+        bench.steers(&lower);
+        holds(&bench, was[2] - 3.0);
+    }
+}
+
+/// Where nothing says how high the front axle is, the form asks for the height
+/// of the rod.
+#[test]
+fn a_front_upright_asks_for_a_height_that_no_steering_knows() {
+    let mut bench = Bench::car();
+    bench.does("set_skeleton", json!({ "name": "front_axle" }));
+    bench.steers(&json!({}));
+    let form = bench.form("front_upright", json!({}));
+    let height = field(&form, "steer_z");
+    assert!(height.get("known").is_none(), "{height}");
+    assert_eq!(field(&form, "arm")["known"], true);
+    // The same start as without any steering.
+    let without = bench.form("front_upright", json!({ "steering": "none" }));
+    assert_eq!(height, field(&without, "steer_z"));
+}
+
 /// The part stands as its wheel does: the axle in its bearings has the camber
 /// and the toe of the steering.
 #[test]
@@ -822,6 +873,13 @@ fn a_steering_no_upright_is_made_for_says_so_at_its_field() {
         field(&form, "steering")["options"],
         json!(["steering", "with_room", "none"])
     );
+    // An arm that is too long counts as well as an angle.
+    bench.steers(&json!({ "name": "a_long", "at": "rack_ahead" }));
+    let form = bench.form("front_upright", json!({}));
+    assert_eq!(field(&form, "steering")["value"], "with_room");
+    bench.does("add_ready_part", add);
+    let arm = bench.state().params().source("upright_arm");
+    assert_eq!(arm, Some("with_room_arm"));
 }
 
 /// An angle is typed as a number of degrees or as an expression.

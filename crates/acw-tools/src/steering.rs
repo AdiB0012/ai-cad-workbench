@@ -53,7 +53,7 @@ use crate::types::Id;
 
 /// What a steering can write: its parameters, by what follows its name, and
 /// what each of them is.
-const PARAMETERS: [(&str, &str); 19] = [
+const PARAMETERS: [(&str, &str); 20] = [
     ("lock", "How far the inner front wheel turns"),
     (
         "ackermann",
@@ -65,6 +65,7 @@ const PARAMETERS: [(&str, &str); 19] = [
     ("rod", "How long the rods are, from hinge to hinge"),
     ("apart", "How far apart the two holes of the rocker are"),
     ("behind", "How far the steering is behind the king pins"),
+    ("rise", "How far the rods are above the front axle"),
     ("kingpins", "How far apart the king pins are"),
     ("wheelbase", "How far apart the axles are"),
     (
@@ -129,6 +130,8 @@ struct Site<'m> {
     /// The heights of an upright's two ball joints, the lower one first, once
     /// the call names them.
     balls: Option<[&'m str; 2]>,
+    /// How high the front axle is, as far as anything says it.
+    axle: Option<String>,
     /// The axis across the car, 0 for X and 1 for Y, and the one along it.
     across: usize,
     along: usize,
@@ -168,22 +171,41 @@ pub fn set_steering(
         outcome.change = serde_json::to_value(&change).ok();
         return Ok(outcome);
     }
-    let drafts = drafted(input, model, &model.params().evaluate())?;
+    let drafts = drafted(input, Axle::Found, model, &model.params().evaluate())?;
     let (change, after) = drafts.done(input, ctx)?;
     let mut outcome = Outcome::measured(&measured(name, &after, &after.params().evaluate())?);
     outcome.change = serde_json::to_value(&change).ok();
     Ok(outcome)
 }
 
+/// Where the height of the front axle comes from. No call names that axle.
+enum Axle {
+    /// The skeleton is searched for it, and without one it stays as it was.
+    Found,
+    /// It is known from a steering that is there. One that has none gets none.
+    Kept(Option<String>),
+}
+
 /// The parameters and the points that `input` asks for.
 fn drafted<'m>(
     input: &'m SetSteeringInput,
+    axle: Axle,
     model: &'m ProjectState,
     values: &Evaluation,
 ) -> Result<Drafts<'m>, ToolError> {
     let name = input.name.as_str();
     let mut drafts = Drafts::new(name, model);
     let mut site = Site::of(input, model, values)?;
+    let middle = |[low, high]: [&str; 2]| format!("(({low}) + ({high})) / 2");
+    site.axle = match axle {
+        Axle::Found => (site.balls.map(middle))
+            .or_else(|| front_axle(input, model, values))
+            .or_else(|| axle_of(name, model)),
+        Axle::Kept(axle) => axle.map(|axle| site.balls.map_or(axle, middle)),
+    };
+    if let Some(axle) = &site.axle {
+        drafts.put("rise", &difference(&site.at[2], axle))?;
+    }
     let source = |field: &str, value: &serde_json::Value| {
         let written = to_graph(field, value);
         written.as_str().unwrap_or_default().to_string()
@@ -372,58 +394,90 @@ fn for_upright(name: &str, model: &ProjectState, values: &Evaluation) -> Option<
         _ if angle > 0.0 => ("front", format!("180 deg - {}", p("angle"))),
         _ => ("front", format!("-180 deg - {}", p("angle"))),
     };
-    let point = |role: &str| match model.skeleton_element(&p(role))? {
-        Element::Point { at } => Some(at),
-        _ => None,
-    };
-    let leans = own.points.contains(&"lower_left");
-    let balls = || Some((&point("lower_left")?[2], &point("upper_left")?[2]));
-    let axle = match balls().filter(|_| leans) {
-        Some((low, high)) => Some(format!("(({low}) + ({high})) / 2")),
-        None => axle_height(name, model),
-    };
+    let has = |role: &str| own.parameters.contains(&role).then(|| p(role));
     Some(ForUpright {
         name: name.to_string(),
         side,
         arm: p("arm"),
         angle,
-        height: point("arm_left")
-            .zip(axle)
-            .map(|(arm, axle)| difference(&arm[2], &axle)),
-        joint_h: leans.then(|| format!("{} / 2", p("balls"))),
+        height: has("rise"),
+        joint_h: has("balls").map(|balls| format!("{balls} / 2")),
         leans: ANGLES
             .iter()
-            .filter(|(role, _)| own.parameters.contains(role))
-            .map(|(role, _)| (*role, p(role)))
+            .filter_map(|(role, _)| Some((*role, has(role)?)))
             .collect(),
     })
 }
 
-/// How high the front axle is: the axis across the car through the king pins,
-/// or without one the point of the king pin.
-fn axle_height(name: &str, model: &ProjectState) -> Option<String> {
-    let call = asked(name, model)?;
-    let pin = |i: usize| {
-        let id = call.get("kingpins")?.get(i)?.as_str()?;
-        match model.skeleton_element(id)? {
-            Element::Axis { through, .. } => Some(through),
-            Element::Point { at } => Some(at),
-            _ => None,
-        }
+/// Where an axis or a point of the skeleton is.
+fn through(element: &Element) -> Option<&Point3> {
+    match element {
+        Element::Axis { through, .. } => Some(through),
+        Element::Point { at } => Some(at),
+        Element::Plane { .. } | Element::Space { .. } => None,
+    }
+}
+
+/// What can be the front axle of `call`, each with its height: the axes across
+/// the car through the king pins, and the king pins themselves where they are
+/// points. One that is an axis is at every height.
+fn front_axles<'m>(
+    call: &SetSteeringInput,
+    model: &'m ProjectState,
+    values: &Evaluation,
+) -> [Vec<(&'m str, &'m str, f64)>; 2] {
+    let stands = |id: &str| Some(model.skeleton_element(id)?.resolve(id, values).ok()?.point);
+    let pins = call
+        .kingpins
+        .as_ref()
+        .map(|pins| pins.each_ref().map(Id::as_str));
+    let Some((ids, Some(left), Some(right))) =
+        pins.map(|ids| (ids, stands(ids[0]), stands(ids[1])))
+    else {
+        return [Vec::new(), Vec::new()];
     };
-    let (left, right) = (pin(0)?, pin(1)?);
-    let (across, along) = if left[0] == right[0] {
-        (BaseAxis::Y, 0)
-    } else {
-        (BaseAxis::X, 1)
+    let across = across(left, right);
+    let taken = [&call.at, &call.rear].map(|id| id.as_ref().map(Id::as_str));
+    let there = |of: &dyn Fn(&str, &Element) -> bool| {
+        let known = model.skeleton().filter(|(id, element)| of(id, element));
+        let high = known.filter_map(|(id, element)| {
+            let at = stands(id).filter(|at| (at[1 - across] - left[1 - across]).abs() < 1e-6)?;
+            Some((id, through(element)?[2].as_str(), at[2]))
+        });
+        high.collect()
     };
-    let axle = model.skeleton().find_map(|(_, element)| match element {
-        Element::Axis { axis, through } if *axis == across && through[along] == left[along] => {
-            Some(through)
-        }
-        _ => None,
-    });
-    Some(axle.unwrap_or(left)[2].clone())
+    [
+        there(&|id, element| {
+            let way = [BaseAxis::X, BaseAxis::Y][across];
+            matches!(element, Element::Axis { axis, .. } if *axis == way)
+                && !taken.contains(&Some(id))
+        }),
+        there(&|id, element| matches!(element, Element::Point { .. }) && ids.contains(&id)),
+    ]
+}
+
+/// How high the front axle of `call` is. None when nothing says it, and when
+/// two axles there are not at one height.
+fn front_axle(
+    call: &SetSteeringInput,
+    model: &ProjectState,
+    values: &Evaluation,
+) -> Option<String> {
+    let axles = front_axles(call, model, values);
+    let axles = axles.iter().find(|axles| !axles.is_empty())?;
+    let (_, height, at) = axles[0];
+    let level = axles.iter().all(|(_, _, other)| (other - at).abs() < 1e-6);
+    level.then(|| height.to_string())
+}
+
+/// How high the front axle is for the steering `name`, as its arms are
+/// written.
+fn axle_of(name: &str, model: &ProjectState) -> Option<String> {
+    let Element::Point { at } = model.skeleton_element(&format!("{name}_arm_left"))? else {
+        return None;
+    };
+    let axle = at[2].strip_suffix(&format!(" + {name}_rise"))?;
+    Some(axle.to_string())
 }
 
 /// The steerings of `model`, by name.
@@ -451,13 +505,14 @@ fn call_of(
     values: &Evaluation,
 ) -> Option<SetSteeringInput> {
     let call: SetSteeringInput = serde_json::from_value(Value::Object(input.clone())).ok()?;
-    let nothing = drafted(&call, model, values).ok()?.changes_nothing();
+    let axle = Axle::Kept(axle_of(call.name.as_str(), model));
+    let nothing = drafted(&call, axle, model, values).ok()?.changes_nothing();
     nothing.then_some(call)
 }
 
 /// `change` with the steerings that stand at the element `moved` worked out
-/// anew for where the change puts it. One that somebody changed by hand stays
-/// as it is.
+/// anew for where the change puts it, also those whose front axle it is. One
+/// that somebody changed by hand stays as it is.
 pub(crate) fn follow(
     change: ChangeSet,
     moved: &str,
@@ -465,25 +520,38 @@ pub(crate) fn follow(
     model: &ProjectState,
 ) -> Result<ChangeSet, (String, ToolError)> {
     let values = model.params().evaluate();
-    let at_it = steerings(model, &values).into_iter().filter(|steering| {
+    let as_made = steerings(model, &values)
+        .into_iter()
+        .filter(|it| it.as_made);
+    let mut change = change;
+    for steering in as_made {
+        let fails = |err: ToolError| (steering.name.clone(), err);
+        let not_read = |err: String| fails(invalid("name", err));
+        let call: SetSteeringInput = serde_json::from_value(Value::Object(steering.input.clone()))
+            .map_err(|err| not_read(err.to_string()))?;
+        let mut axle = axle_of(&steering.name, model);
+        let is_axle = front_axles(&call, model, &values)
+            .iter()
+            .flatten()
+            .any(|(id, height, _)| *id == moved && axle.as_deref() == Some(height));
         let named = |field: &str| match steering.input.get(field) {
             Some(Value::Array(ids)) => ids.iter().any(|id| id == moved),
             Some(id) => id == moved,
             None => false,
         };
-        steering.as_made && ["kingpins", "rear", "at", "balls"].into_iter().any(named)
-    });
-    let mut change = change;
-    for steering in at_it {
-        let fails = |err: ToolError| (steering.name.clone(), err);
-        let not_read = |err: String| fails(invalid("name", err));
+        if !is_axle && !["kingpins", "rear", "at", "balls"].into_iter().any(named) {
+            continue;
+        }
         let mut after = model.clone();
         after
             .apply(&change)
             .map_err(|err| not_read(err.to_string()))?;
-        let call: SetSteeringInput = serde_json::from_value(Value::Object(steering.input.clone()))
-            .map_err(|err| not_read(err.to_string()))?;
-        let drafts = drafted(&call, &after, &after.params().evaluate()).map_err(fails)?;
+        if is_axle {
+            let now = after.skeleton_element(moved).and_then(through);
+            axle = now.map(|at| at[2].clone());
+        }
+        let values = after.params().evaluate();
+        let drafts = drafted(&call, Axle::Kept(axle), &after, &values).map_err(fails)?;
         (change, _) = drafts.onto(change, None, ctx).map_err(fails)?;
     }
     Ok(change)
@@ -663,6 +731,11 @@ fn most_turn(input: &SetSteeringInput, model: &ProjectState) -> Result<f64, Tool
     }
 }
 
+/// The axis on which the two king pins are apart, 0 for X and 1 for Y.
+fn across(left: [f64; 3], right: [f64; 3]) -> usize {
+    usize::from((left[1] - right[1]).abs() >= (left[0] - right[0]).abs())
+}
+
 impl<'m> Site<'m> {
     fn of(
         input: &SetSteeringInput,
@@ -709,7 +782,7 @@ impl<'m> Site<'m> {
                 ));
             }
         }
-        let across = usize::from((left[1] - right[1]).abs() >= (left[0] - right[0]).abs());
+        let across = across(left, right);
         let along = 1 - across;
         let word = ["X", "Y"][across];
         if (left[along] - right[along]).abs() > 1e-6 {
@@ -782,6 +855,7 @@ impl<'m> Site<'m> {
             pins: [left_pin.clone(), right_pin.clone()],
             at: at_point,
             balls,
+            axle: None,
             across,
             along,
             forward,
@@ -833,9 +907,12 @@ impl Own {
                 _ => false,
             });
         let there = |role: &str| model.params().source(&own(role)).is_some();
+        // The arms are that much above the axle.
+        let rises = axle_of(name, model).is_some();
         let has = |role: &str| match role {
             "kingpins" | "wheelbase" | "behind" | "servo" | "apart" => given(role),
             "travel" | "rack" => length == Length::RackArm,
+            "rise" => rises,
             // They come together.
             "camber" | "toe" => leans || (there("camber") && there("toe")),
             "caster" | "kingpin_angle" | "balls" => leans,
@@ -1007,7 +1084,8 @@ impl<'m> Drafts<'m> {
         Ok(())
     }
 
-    /// The two ends of each rod, at the height of the rack or the rocker.
+    /// The two ends of each rod, at the height of the rack or the rocker. The
+    /// arms have it as what they are above the front axle, where that is known.
     fn points(&mut self, site: &Site<'_>, behind: &str) -> Result<(), ToolError> {
         let p = |role: &str| format!("{}_{role}", self.name);
         let plus = |sign: f64| if sign > 0.0 { "+" } else { "-" };
@@ -1017,6 +1095,9 @@ impl<'m> Drafts<'m> {
             ("right", &site.pins[1], -site.left),
         ] {
             let mut arm = site.at.clone();
+            if let Some(axle) = &site.axle {
+                arm[2] = format!("{axle} + {}", p("rise"));
+            }
             arm[site.along] = format!(
                 "{} {} {} * cos({})",
                 pin[site.along],

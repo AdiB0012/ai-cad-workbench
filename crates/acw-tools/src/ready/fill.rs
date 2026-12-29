@@ -101,6 +101,9 @@ pub struct Form<'r, 'm> {
     recipe: &'r Recipe,
     making: Making<'m>,
     misfits: Misfits,
+    /// The steering the part can be made for, where the caller names none and
+    /// there are several.
+    fits: Option<String>,
     answers: BTreeMap<String, Answer>,
     pub fields: Vec<Filled<'r>>,
     pub parameters: Vec<Parameter>,
@@ -130,27 +133,31 @@ pub fn fill<'r, 'm>(
         ));
     }
     let library = crate::component::in_project(library, model);
-    let mut form = Form {
+    let form = |misfits, fits| Form {
         recipe,
         making,
         misfits,
+        fits,
         answers: BTreeMap::new(),
         fields: Vec::new(),
         parameters: Vec::new(),
         model: model.clone(),
     };
-    for field in &recipe.fields {
-        if form.holds(field.when.as_deref())? {
-            form.ask(field, values.get(&field.id), &library)?;
-        }
+    let steered = |field: &&Field| matches!(field.ask, Ask::Steering { .. });
+    let asked = recipe.fields.iter().find(steered);
+    let steerings = match asked.filter(|field| !values.contains_key(&field.id)) {
+        Some(_) => steering::for_uprights(model),
+        None => Vec::new(),
+    };
+    let mut fits = None;
+    if steerings.len() > 1 {
+        // Whether one fits shows only with all the other answers.
+        fits = steerings.into_iter().map(|one| one.name).find(|name| {
+            let tried = form(Misfits::Refused, Some(name.clone()));
+            tried.filled_in(values, &library).is_ok()
+        });
     }
-    for size in &recipe.sizes {
-        if form.holds(size.when.as_deref())? {
-            let value = settled(form.text(&size.value)?);
-            form.keep(&size.id, value, &size.why)?;
-        }
-    }
-    Ok(form)
+    form(misfits, fits).filled_in(values, &library)
 }
 
 /// The refusal of the value of `field`.
@@ -176,6 +183,27 @@ impl Form<'_, '_> {
 }
 
 impl<'r> Form<'r, '_> {
+    /// The form with every field and every size.
+    fn filled_in(
+        mut self,
+        values: &BTreeMap<String, ReadyValue>,
+        library: &[Component],
+    ) -> Result<Self, ToolError> {
+        let recipe = self.recipe;
+        for field in &recipe.fields {
+            if self.holds(field.when.as_deref())? {
+                self.ask(field, values.get(&field.id), library)?;
+            }
+        }
+        for size in &recipe.sizes {
+            if self.holds(size.when.as_deref())? {
+                let value = settled(self.text(&size.value)?);
+                self.keep(&size.id, value, &size.why)?;
+            }
+        }
+        Ok(self)
+    }
+
     /// Fills in one field.
     fn ask(
         &mut self,
@@ -353,8 +381,9 @@ impl<'r> Form<'r, '_> {
     }
 
     /// A steering of the project (F-412): the caller's, or the first by name
-    /// whose `angles` the part can be drawn with. Without one of those it is
-    /// the first there is, so that the user reads why it does not fit.
+    /// that the part can be made for. Without one of those it is the first
+    /// whose `angles` it can be drawn with, or the first there is, so that the
+    /// user reads why it does not fit.
     fn steering(
         &mut self,
         field: &'r Field,
@@ -373,8 +402,10 @@ impl<'r> Form<'r, '_> {
                 None => return Err(no_choice(&field.id, &name, &options)),
             },
             None => {
-                let fits = made.iter().find(|one| misfit(one).is_none());
-                fits.or(made.first())
+                let fits = self.fits.as_ref();
+                let fits = made.iter().find(|one| Some(&one.name) == fits);
+                fits.or_else(|| made.iter().find(|one| misfit(one).is_none()))
+                    .or(made.first())
             }
         };
         if let Some(why) = picked.and_then(misfit)

@@ -143,7 +143,7 @@ test('a ready-made front upright takes its arm from the steering (F-404)', async
   await card.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(card).toHaveCount(0);
   const kept = await page.evaluate(async () => (await window.__acwMockCore!.invoke('project_snapshot')).slices.parameters.map((p) => [p.name, p.expression]));
-  expect(Object.fromEntries(kept)).toMatchObject({ front_upright_arm: 'steering_arm', front_upright_angle: 'steering_angle' });
+  expect(Object.fromEntries(kept)).toMatchObject({ front_upright_arm: 'steering_arm', front_upright_angle: 'steering_angle', front_upright_steer_z: 'steering_rise' });
   expect(errors).toEqual([]);
 });
 

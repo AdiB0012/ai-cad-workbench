@@ -943,6 +943,94 @@ fn a_steering_follows_the_elements_it_stands_at() {
     assert_eq!(bench.value("steering_arm"), arm);
 }
 
+/// `steering_rise` is how far the rods are above the front axle, and the arms
+/// stand by it. An axis along Z is at every height, so its point says nothing
+/// of the axle.
+#[test]
+fn a_steering_says_how_far_its_rods_are_above_the_front_axle() {
+    let source = |bench: &Bench, name: &str| {
+        let source = bench.state().params().source(name);
+        source.map(str::to_string)
+    };
+    let as_made = |bench: &Bench| {
+        let values = bench.state().params().evaluate();
+        steerings(bench.state(), &values)[0].as_made
+    };
+    let front = |height: Value| line("front_axle", "Y", json!([189.5, 0, height]));
+    let up = |bench: &mut Bench, height: f64| {
+        let at = json!([{ "expr": "wheelbase / 2 - steer_x" }, 0, height]);
+        bench.done("set_skeleton", line("rack_line", "Y", at));
+    };
+    let mut bench = Bench::car();
+    let made = bench.done("set_steering", rack());
+    assert!(!bench.has("steering_rise"));
+    let listed = |made: &Envelope| {
+        let names = made.measure["parameters"].as_array().unwrap();
+        names.contains(&json!("steering_rise"))
+    };
+    assert!(!listed(&made));
+    // A name that is the user's stays the user's.
+    bench.parameter("steering_rise", "7 mm");
+    up(&mut bench, 47.0);
+    let made = bench.done("set_steering", rack());
+    assert!(!listed(&made) && as_made(&bench));
+    assert_eq!(bench.value("steering_rise"), 7.0);
+    bench.done("delete_parameter", json!({ "name": "steering_rise" }));
+
+    // The axle is found by where it is, however that is written. One that
+    // comes later changes nothing by itself.
+    bench.done("set_skeleton", front(json!({ "expr": "axle_h" })));
+    assert!(as_made(&bench) && !bench.has("steering_rise"));
+    assert!(listed(&bench.done("set_steering", rack())));
+    assert_eq!(
+        source(&bench, "steering_rise").as_deref(),
+        Some("-axle_h + 47 mm")
+    );
+    let stands = |bench: &Bench, rise: f64, arm: f64| {
+        near(bench.value("steering_rise"), rise, 1e-9);
+        near(bench.point("steering_arm_left")[2], arm, 1e-9);
+        near(bench.point("steering_arm_right")[2], arm, 1e-9);
+        assert!(as_made(bench));
+    };
+    stands(&bench, -3.0, 47.0);
+    // It follows the rack and the axle, also as numbers.
+    up(&mut bench, 52.0);
+    stands(&bench, 2.0, 52.0);
+    bench.parameter("axle_h", "51 mm");
+    stands(&bench, 1.0, 52.0);
+    bench.done("set_skeleton", front(json!(49)));
+    stands(&bench, 3.0, 52.0);
+    // Another axis there could be the axle too, so the one it has stays.
+    let other = line("roll_bar", "Y", json!([189.5, 0, 80]));
+    bench.done("set_skeleton", other);
+    stands(&bench, 3.0, 52.0);
+    bench.done("set_steering", patched(rack(), json!({ "lock_deg": 25 })));
+    stands(&bench, 3.0, 52.0);
+    bench.done("set_skeleton", json!({ "name": "roll_bar" }));
+    // So does the height of an axle that is gone.
+    bench.done("set_skeleton", json!({ "name": "front_axle" }));
+    up(&mut bench, 53.0);
+    stands(&bench, 4.0, 53.0);
+    bench.done("set_steering", json!({ "name": "steering" }));
+    assert!(!bench.has("steering_rise"));
+
+    // A king pin that is a point is at the height of the axle, and two ball
+    // joints are as far above it as below.
+    for side in ["left", "right"] {
+        let y = if side == "left" { 104 } else { -104 };
+        let pin = json!({ "name": format!("kingpin_{side}"), "point_mm": [189.5, y, 48] });
+        bench.done("set_skeleton", pin);
+    }
+    bench.done("set_steering", rack());
+    stands(&bench, 5.0, 53.0);
+    let mut bench = sprung();
+    let leant = json!({ "balls": ["lower_hinge", "upper_hinge"], "caster_deg": 8 });
+    bench.done("set_steering", patched(rack(), leant));
+    let middle = f64::midpoint(bench.point("lower_hinge")[2], bench.point("upper_hinge")[2]);
+    let arm = bench.point("rack_line")[2];
+    stands(&bench, arm - middle, arm);
+}
+
 /// What the user named like a part of the steering is neither taken away nor
 /// written over.
 #[test]
