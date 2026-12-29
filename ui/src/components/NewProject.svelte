@@ -10,7 +10,7 @@
   import type { Failure, OfferedLayouts } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { pictureOf } from '../lib/starting-layout';
+  import { numberAt, pictureOf } from '../lib/starting-layout';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -149,7 +149,7 @@
               <svg viewBox={picture.viewBox} role="img" aria-label={t('layouts.picture', { name: offer.name })}>
                 {#each picture.boxes as { kind, slot, x, y, width, height }, at (at)}
                   <rect class={kind} {x} {y} {width} {height} rx={kind === 'tyre' ? 8 : kind === 'plate' ? 6 : 2} />
-                  {#if slot !== null}<text x={x + width / 2} y={y + height / 2} dy="0.36em">{numbers.get(slot)}</text>{/if}
+                  {#if slot !== null}<text {...numberAt(picture.boxes, at)} dy="0.36em">{numbers.get(slot)}</text>{/if}
                 {/each}
               </svg>
               <figcaption>{t('layouts.fromAbove')}</figcaption>
@@ -351,6 +351,16 @@
     font-size: 15px;
     font-weight: 600;
     text-anchor: middle;
+  }
+  /* A line of a narrow shape does not run through its number. */
+  .slot + text {
+    paint-order: stroke;
+    stroke: var(--accent-soft);
+    stroke-width: 4;
+  }
+  /* A wheel is dark in both themes. */
+  .tyre + text {
+    fill: var(--on-accent);
   }
   figcaption {
     margin-top: 4px;

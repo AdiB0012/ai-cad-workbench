@@ -25,10 +25,10 @@ use std::sync::Arc;
 
 use acw_checks::collisions::{self, Compared, Counts, How, Met};
 use acw_checks::spaces::{Free, Of, Remedy, remedy};
-use acw_core::ProjectState;
 use acw_core::assembly::Pose;
 use acw_core::rebuild::as_modeled;
-use acw_rules::component::ZoneKind;
+use acw_core::{ProjectState, carried};
+use acw_rules::component::{Category, Component, ZoneKind};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -127,6 +127,9 @@ pub struct Collision {
 pub struct Touch {
     pub a: Side,
     pub b: Side,
+    /// They share room where the one is made to take the other in.
+    #[serde(skip)]
+    pub taken_in: bool,
 }
 
 /// A place, or two, that could not be compared, and why.
@@ -203,6 +206,8 @@ pub(super) struct Standing {
     boxes: Vec<([f64; 3], [f64; 3])>,
     /// The same with the room its components keep free.
     reaches: Vec<([f64; 3], [f64; 3])>,
+    /// The component it is, when it is one that turns a wheel.
+    turns: Option<Component>,
 }
 
 /// The pairs to compare in one state of the model.
@@ -395,6 +400,7 @@ impl Gate {
                         solid: digest.clone(),
                         boxes,
                         reaches,
+                        turns: turning(state, &placement.part),
                     });
                     continue;
                 }
@@ -598,6 +604,15 @@ impl Gate {
                 }),
                 Some(Ok(compared)) => {
                     for met in &compared.found {
+                        if in_its_cup(met, one, other) {
+                            let item = |item: &Option<String>| (item.clone(), None);
+                            out.touching.push(Touch {
+                                a: side(one, &item(&met.a), &[]),
+                                b: side(other, &item(&met.b), &[]),
+                                taken_in: true,
+                            });
+                            continue;
+                        }
                         place_met(met, one, other, &side, &zone, &mut out);
                         if let Some((place, item, free)) = room_of(met, one, other) {
                             rooms
@@ -717,6 +732,25 @@ fn kept_free(
         .collect()
 }
 
+/// The component that `part` is, when it is a differential or a drive shaft.
+fn turning(state: &ProjectState, part: &str) -> Option<Component> {
+    let id = carried::carried(state, part)?.component;
+    let spec = acw_core::component::pinned(id, state.component(id)?).ok()?;
+    let turns = matches!(spec.category, Category::Differential | Category::DriveShaft);
+    turns.then_some(spec)
+}
+
+/// Whether two parts share no more than the end of a drive shaft in an output
+/// of a differential, which is what the output is for.
+fn in_its_cup(met: &Met, one: &Standing, other: &Standing) -> bool {
+    let (How::Overlap { at_mm, .. }, Some(a), Some(b)) = (&met.how, &one.turns, &other.turns)
+    else {
+        return false;
+    };
+    let beside = one.pose.seen_from(&other.pose).apply(*at_mm);
+    a.takes_end_of(b, *at_mm, beside) || b.takes_end_of(a, beside, *at_mm)
+}
+
 /// Lists what two items come to, in the project's space.
 fn place_met(
     met: &Met,
@@ -807,6 +841,7 @@ fn place_met(
         How::Gap { .. } => out.touching.push(Touch {
             a: side(one, &a, &[]),
             b: side(other, &b, &[]),
+            taken_in: false,
         }),
     }
 }

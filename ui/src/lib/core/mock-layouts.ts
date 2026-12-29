@@ -30,13 +30,17 @@ export interface MockStart {
 
 interface Recorded {
   offers: Record<TextLanguage, LayoutOffer[]>;
-  started: {
-    parameters: { name: string; expression: string; value: string }[];
-    skeleton: Record<string, Record<string, InputValue>>;
-    interfaces: Record<string, Record<string, InputValue>>;
-    plan: ProjectPlan;
-    layout: MockStart;
-  };
+  /** By the id of the layout. */
+  started: Record<
+    string,
+    {
+      parameters: { name: string; expression: string; value: string }[];
+      skeleton: Record<string, Record<string, InputValue>>;
+      interfaces: Record<string, Record<string, InputValue>>;
+      plan: ProjectPlan;
+      layout: MockStart;
+    }
+  >;
 }
 const { offers, started } = recorded as unknown as Recorded;
 
@@ -90,8 +94,8 @@ export class MockOwnLayouts {
 
 /** What a project that starts from `layout` holds, or `null` when there is no such layout. Its texts are the English ones. */
 export function mockStarted(layout: string): { parameters: Pick<ParameterView, 'name' | 'expression' | 'value'>[]; layout: MockLayout; plan: ProjectPlan; start: MockStart } | null {
-  if (!offers.en.some((offer) => offer.id === layout)) return null;
-  const { parameters, skeleton, interfaces, plan, layout: start } = structuredClone(started);
+  if (!Object.hasOwn(started, layout)) return null;
+  const { parameters, skeleton, interfaces, plan, layout: start } = structuredClone(started[layout]!);
   const entries = (all: Record<string, Record<string, InputValue>>) => Object.fromEntries(Object.entries(all).map(([name, input]) => [name, { input, intent: null }]));
   return {
     parameters,
