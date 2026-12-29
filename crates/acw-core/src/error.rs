@@ -43,6 +43,9 @@ pub enum Error {
         function: &'static str,
         message: String,
     },
+    /// A steering of these sizes cannot be made (F-412): the rules engine
+    /// says why.
+    Steering(Box<acw_rules::Error>),
     /// An expression divides by zero.
     DivisionByZero,
     /// A result is not a finite number, such as the square root of a
@@ -308,6 +311,7 @@ impl fmt::Display for Error {
                 write!(f, "this needs {expected}, but the value is {found}")
             }
             Self::WrongArguments { function, message } => write!(f, "{function}(): {message}"),
+            Self::Steering(why) => write!(f, "{why}"),
             Self::DivisionByZero => write!(f, "the expression divides by zero"),
             Self::NotFinite => write!(f, "the result is not a finite number"),
             Self::PowerOutOfRange => write!(f, "the unit power is out of range"),

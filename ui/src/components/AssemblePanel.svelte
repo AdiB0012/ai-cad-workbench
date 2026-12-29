@@ -1,8 +1,8 @@
 <script lang="ts">
   // Assemble mode's part of the project panel, above the project tree
   // (F-111, F-117; spec section 7): the skeleton with the scale of the
-  // project (F-103) and the parameters it hangs on, the interfaces, the moving joints with a slider each, the
-  // bought parts, and where each part stands, in the mockup's order, each
+  // project (F-103) and the parameters it hangs on, the interfaces, the moving
+  // joints with a slider each and the car's steering (F-412), the bought parts, and where each part stands, in the mockup's order, each
   // with its count. A click on a row opens its form
   // below it; something new has its form at the top of its section. What an
   // undo or a build changes under an open form starts that form again, so
@@ -14,7 +14,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { asText } from '../lib/menu/imports';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { calledAt, jointWords, rangeWords, shocksOf } from '../lib/moving';
+  import { calledAt, jointWords, positionText, rangeWords, shocksOf } from '../lib/moving';
   import { partName, placeName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -28,6 +28,8 @@
   import PanelSection from './PanelSection.svelte';
   import PlaceForm from './PlaceForm.svelte';
   import ScaleForm from './ScaleForm.svelte';
+  import SteeringFacts from './SteeringFacts.svelte';
+  import SteeringForm from './SteeringForm.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -38,13 +40,13 @@
   const parameters = $derived(layoutParameters(core));
   const nowhere = $derived(unplaced(core.parts, core.places));
   /** The section each form opens in. */
-  const SECTION = { scale: 'skeleton', element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', joint: 'joints', place: 'places' } as const;
+  const SECTION = { scale: 'skeleton', element: 'skeleton', parameter: 'skeleton', interface: 'interfaces', joint: 'joints', steering: 'joints', place: 'places' } as const;
   /** The sections the user folded away. A form that opens in one shows it again. */
   let folded = $state({ skeleton: false, interfaces: false, joints: false, places: false });
   const open = $derived({
     skeleton: !folded.skeleton || form?.kind === 'element' || form?.kind === 'parameter' || form?.kind === 'scale',
     interfaces: !folded.interfaces || form?.kind === 'interface',
-    joints: !folded.joints || form?.kind === 'joint',
+    joints: !folded.joints || form?.kind === 'joint' || form?.kind === 'steering',
     places: !folded.places || form?.kind === 'place',
   });
 
@@ -144,7 +146,7 @@
       id="layout-joints"
       title={t('moving.joints')}
       hint={t('moving.jointsTitle')}
-      count={core.joints.length}
+      count={core.joints.length + core.steering.length}
       open={open.joints}
       ontoggle={() => toggle('joints')}
     >
@@ -177,6 +179,26 @@
           {/each}
         </ul>
         <span class="add"><ActionButton id="layout.joint" variant="text">{t('moving.add')}</ActionButton></span>
+        <ul>
+          {#each core.steering as steering (steering.name)}
+            {@const edited = form?.kind === 'steering' && form.name === steering.name}
+            <li data-steering={steering.name}>
+              <ActionButton id={`layout.steering.${steering.name}`} variant="text">
+                <span class="name">{steering.name}</span>
+                {#if steering.measure}<span class="value">{t('steering.lockIs', { lock: positionText(steering.measure.lock_deg, '°') })}</span>{/if}
+              </ActionButton>
+              {#if edited}
+                {#key JSON.stringify(steering.input)}<SteeringForm {steering} />{/key}
+              {:else if steering.measure}
+                <SteeringFacts measure={steering.measure} />
+              {:else}
+                <p class="why">{t('steering.broken')}</p>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if form?.kind === 'steering' && form.name === null}<SteeringForm steering={null} />{/if}
+        <span class="add"><ActionButton id="layout.steering" variant="text">{t('steering.add')}</ActionButton></span>
       </div>
     </PanelSection>
     <BoughtList />

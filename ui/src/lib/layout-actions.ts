@@ -87,6 +87,15 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     run: () => view.openLayout({ kind: 'joint', name: null }),
   });
   actions.register({
+    id: 'layout.steering',
+    label: () => 'steering.add',
+    title: () => 'steering.addTitle',
+    enabled: ready,
+    why: noProject,
+    pressed: () => isOpen(view, { kind: 'steering', name: null }),
+    run: () => view.openLayout({ kind: 'steering', name: null }),
+  });
+  actions.register({
     id: 'layout.jointsBack',
     label: () => 'moving.back',
     title: () => 'moving.backTitle',
@@ -170,9 +179,9 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
   });
 }
 
-/** Registers the row of each element, interface, joint, place, part without a place and parameter of the layout. */
+/** Registers the row of each element, interface, joint, steering, place, part without a place and parameter of the layout. */
 export function registerLayoutRows(actions: Actions, core: CoreState, view: View): () => void {
-  const row = (id: string, label: 'layout.elementTitle' | 'layout.interfaceRow' | 'moving.row' | 'layout.parameter' | 'layout.place' | 'layout.placePart', name: string, form: LayoutForm) =>
+  const row = (id: string, label: 'layout.elementTitle' | 'layout.interfaceRow' | 'moving.row' | 'steering.row' | 'layout.parameter' | 'layout.place' | 'layout.placePart', name: string, form: LayoutForm) =>
     actions.register({
       id,
       label: () => label,
@@ -188,6 +197,7 @@ export function registerLayoutRows(actions: Actions, core: CoreState, view: View
     ...core.skeleton.map(({ name }) => row(`layout.element.${name}`, 'layout.elementTitle', name, { kind: 'element', name })),
     ...core.interfaces.map(({ name }) => row(`layout.interface.${name}`, 'layout.interfaceRow', name, { kind: 'interface', name })),
     ...core.joints.map(({ joint }) => row(`layout.joint.${joint}`, 'moving.row', joint, { kind: 'joint', name: joint })),
+    ...core.steering.map(({ name }) => row(`layout.steering.${name}`, 'steering.row', name, { kind: 'steering', name })),
     ...core.places.map(({ place, part }) => row(`layout.place.${place}`, 'layout.place', placeName(place, part), { kind: 'place', place, part, face: null })),
     ...unplaced(core.parts, core.places).map(({ id }) =>
       row(`layout.part.${id}`, 'layout.placePart', partName(id), { kind: 'place', place: null, part: id, face: null }),

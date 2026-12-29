@@ -93,6 +93,7 @@ pub mod set_prices;
 pub mod set_project_plan;
 pub mod set_scale;
 pub mod set_skeleton;
+pub mod set_steering;
 pub mod set_target;
 pub mod split_joint;
 pub mod start_layout;
@@ -238,6 +239,7 @@ catalogue! {
     PlacePart => place_part::PlacePart,
     MirrorPart => mirror_part::MirrorPart,
     SetMovingJoint => set_moving_joint::SetMovingJoint,
+    SetSteering => set_steering::SetSteering,
     SetInterface => set_interface::SetInterface,
     ApplyInterface => apply_interface::ApplyInterface,
     SetClearance => set_clearance::SetClearance,

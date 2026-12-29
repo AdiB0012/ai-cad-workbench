@@ -5,6 +5,9 @@ import type { Asked, ElementView, InterfaceView, JointsMoved, JointView, PlaceVi
 import type { CoreState } from './core-state.svelte';
 import {
   anchorOf,
+  angleLine,
+  angleRows,
+  angleText,
   anchorsFor,
   elsewhere,
   firstLifted,
@@ -276,10 +279,10 @@ describe('the mocked core', () => {
     await core.invoke('project_open', { folder: '/projects/wishbones' });
     const { places, joints } = (await core.invoke('project_snapshot')).slices;
     expect(joints.find(({ joint: name }) => name === 'lower_in')).toMatchObject({ in_loop_with: ['lower_out', 'upper_in', 'upper_out'], carries: ['upright', 'wheel'] });
-    const travel = mockLiftTravel(joints, 'wheel')!;
+    const travel = mockLiftTravel(places, joints, [], 'wheel')!;
     expect(travel.ends).toEqual([{ joint: { joint: 'lower_in', highest: false } }, { joint: { joint: 'upper_in', highest: true } }]);
     expect([travel.lowest, travel.highest]).toEqual([expect.closeTo(-50 * Math.sin(Math.PI / 9), 6), expect.closeTo(25, 6)]);
-    expect(mockLiftTravel(joints, 'chassis')).toBeNull();
+    expect(mockLiftTravel(places, joints, [], 'chassis')).toBeNull();
     const up = mockJointPositions(places, joints, [{ place: 'wheel', up_mm: 25 }]);
     expect(up.poses.wheel!.move_mm[2]).toBeCloseTo(50, 6);
     expect(up.positions.lower_in![0]).toBeCloseTo(30, 6);
@@ -290,5 +293,47 @@ describe('the mocked core', () => {
     const open = mockJointPositions(longer.places, longer.joints, []);
     expect(open.open).toEqual([{ joint: 'upper_out', gap_mm: expect.closeTo(2, 6), gap_deg: 0, places: ['lower_arm', 'upper_arm', 'upright'] }]);
     expect([open.poses, open.lifts]).toEqual([{}, undefined]);
+  });
+
+  it('says how the wheel stands: a steered one turns its toe, and one on two equal arms stays upright', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/steered' });
+    const { places, joints } = (await core.invoke('project_snapshot')).slices;
+    const turned = (degrees: number) => mockJointPositions(places, joints, [{ joint: 'steer', position: [degrees] }]).wheels;
+    expect(turned(0)).toEqual({ wheel: { camber_deg: 0, toe_deg: 0, caster_deg: 0, kingpin_deg: 0 } });
+    // The left wheel, turned to the left, points out.
+    expect(turned(30)).toEqual({ wheel: { camber_deg: 0, toe_deg: -30, caster_deg: 0, kingpin_deg: 0 } });
+    await core.invoke('project_open', { folder: '/projects/wishbones' });
+    const corner = (await core.invoke('project_snapshot')).slices;
+    const { wheel } = mockLiftTravel(corner.places, corner.joints, [], 'upright')!;
+    expect(wheel!.place).toBe('wheel');
+    expect(wheel!.at.map(({ up_mm, ...angles }) => [Math.round(up_mm), Object.values(angles)])).toEqual([[-17, [0, 0, 0, 0]], [0, [0, 0, 0, 0]], [25, [0, 0, 0, 0]]]);
+  });
+});
+
+describe('the angles of a wheel', () => {
+  const at = [
+    { up_mm: -10, camber_deg: 0.5, toe_deg: 0 },
+    { up_mm: 0, camber_deg: 0, toe_deg: 0.02 },
+    { up_mm: 10, camber_deg: -1.5, toe_deg: 0 },
+  ];
+
+  it('are listed with their way, and an angle the wheel does not have is left out', () => {
+    const rows = angleRows({ camber_deg: 0, toe_deg: 0.02 }, at);
+    expect(rows.map(({ angle, now }) => [angle, now])).toEqual([['camber', 0], ['toe', 0.02]]);
+    expect(rows[0]!.way).toEqual([{ up: -10, is: 0.5 }, { up: 0, is: 0 }, { up: 10, is: -1.5 }]);
+    expect(angleRows({ camber_deg: 0, toe_deg: 0, caster_deg: 5, kingpin_deg: 8 }, [])[3]).toEqual({ angle: 'kingpin', now: 8, way: [] });
+  });
+
+  it('make a line from edge to edge, with the wheel on it where it stands', () => {
+    const [camber, toe] = angleRows({ camber_deg: 0, toe_deg: 0.02 }, at);
+    expect(angleLine(camber!, 0, 60, 16)).toEqual({ points: '0,0 30,4 60,16', dot: { x: 30, y: 4 } });
+    // Two hundredths of a degree stay as flat as they are.
+    expect(angleLine(toe!, 25, 60, 16)).toEqual({ points: '0,8.16 30,7.84 60,8.16', dot: { x: 60, y: 7.84 } });
+    expect(angleLine({ ...camber!, way: [] }, 0, 60, 16)).toBeNull();
+  });
+
+  it('are written to a tenth of a degree, with their sign', () => {
+    expect([1.46, -0.04, 0, -12.26].map(angleText)).toEqual(['+1.5°', '0.0°', '0.0°', '-12.3°']);
   });
 });

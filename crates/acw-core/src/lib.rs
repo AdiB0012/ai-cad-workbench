@@ -8,6 +8,7 @@
 //!
 //! - [`units`]: dimensions, units and quantities.
 //! - [`expr`]: the expression language: parse, evaluate, list the names used.
+//! - [`linear`]: the difference of two expressions, without what cancels out.
 //! - [`params`]: a project's parameter set, evaluated in dependency order, and
 //!   the index of which features a parameter change rebuilds.
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
@@ -79,6 +80,7 @@ pub mod graph;
 pub mod interface;
 pub mod layout;
 pub mod lifecycle;
+pub mod linear;
 pub mod linkage;
 mod memo;
 pub mod mirrored;

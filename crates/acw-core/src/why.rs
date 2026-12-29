@@ -4,6 +4,7 @@
 //! window says it in the user's language, so it gets the reason in parts and
 //! never reads it out of the message.
 
+use acw_rules::error::Lock;
 use serde::Serialize;
 
 use crate::error::Error;
@@ -38,6 +39,13 @@ pub enum Why {
     MixedUnits,
     /// A function got the wrong number or kind of values.
     BadArguments { function: String },
+    /// A steering cannot turn its wheels that far; `largest` degrees is the
+    /// most (F-412).
+    LockTooLarge { largest: String },
+    /// A front wheel turns by `smallest` degrees at least.
+    LockTooSmall { smallest: String },
+    /// No steering has these sizes.
+    NoSteering,
     /// No number comes out, as after a division by zero.
     NoNumber,
     /// The parameters of `names` depend on each other, in a loop.
@@ -121,6 +129,15 @@ impl Why {
             },
             Error::WrongArguments { function, .. } => Self::BadArguments {
                 function: (*function).to_string(),
+            },
+            Error::Steering(why) => match &**why {
+                acw_rules::Error::Steering {
+                    lock: Some(lock), ..
+                } => match lock.clone() {
+                    Lock::AtMost(largest) => Self::LockTooLarge { largest },
+                    Lock::AtLeast(smallest) => Self::LockTooSmall { smallest },
+                },
+                _ => Self::NoSteering,
             },
             Error::DivisionByZero | Error::NotFinite | Error::PowerOutOfRange => Self::NoNumber,
             Error::Cycle { path } => Self::Loop {

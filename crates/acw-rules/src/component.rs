@@ -585,6 +585,10 @@ pub struct Electrical {
     /// A battery's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity_mah: Option<f64>,
+    /// How far a servo turns each way from its middle, with the signal its
+    /// maker names (F-412).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_deg: Option<f64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub measured: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1409,6 +1413,7 @@ impl Electrical {
             ("nominal_voltage_v", self.nominal_voltage_v),
             ("current_a", self.current_a),
             ("capacity_mah", self.capacity_mah),
+            ("turn_deg", self.turn_deg),
         ];
         if values.iter().all(|(_, value)| value.is_none()) {
             return Err("electrical holds no value".into());
@@ -1417,6 +1422,9 @@ impl Electrical {
             if let Some(value) = value {
                 positive(&format!("electrical.{name}"), value)?;
             }
+        }
+        if self.turn_deg.is_some_and(|deg| deg > 180.0) {
+            return Err("electrical.turn_deg is more than half a turn each way".into());
         }
         if let (Some(min), Some(max)) = (self.min_voltage_v, self.max_voltage_v)
             && min > max
