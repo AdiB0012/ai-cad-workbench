@@ -774,7 +774,19 @@ A version keeps the design of the whole project, and a variant is another idea t
 A layout is a proven arrangement that a new project starts from (F-413). What one holds, and how its rules are checked, is in the architecture, "Layouts to start from". A layout brings no part, so no geometry is built.
 
 - **`start_layout`** gives an empty project its parameters, its skeleton, the slots, the interfaces, the rules, the scale and the project plan with its open questions, as one undo step. It is `never_ai`: what a project starts from is the user's choice, in "New project". `language` picks the language of the names, reasons and questions, which are the user's to edit from then on. A project that holds anything already is `INVALID_INPUT` at `layout`, and so is one without a manufacturing target, since the fits come from it.
-- **The assistant reads it** in `get_model_summary`, as `layout`: each slot with its place and the component in it, or the one that is proposed, and each rule in a sentence. A broken rule says what is wrong, and one that was let go of says why. The rest is in the parameters, the skeleton, the interfaces and the plan. `place_part` fills a slot when its place is named like the slot (F-404).
+- **The assistant reads it** in `get_model_summary`, as `layout`: each slot with its place and the component in it, or the one that is proposed, and each rule in a sentence. A broken rule says what is wrong, and one that was let go of says why. The rest is in the parameters, the skeleton, the interfaces and the plan. `place_part` fills a slot when its place is named like the slot (F-404). A slot whose component a part brings along names that part as `in`.
+- **What follows from a filled slot** comes with the change that fills it, whichever tool makes it (ACW-247). Each is a warning in the answer, and `reference` names the slot unless it says otherwise:
+
+  | Code | What it says |
+  | --- | --- |
+  | `SLOT_SIZES` | Parameters of the layout took their size from the component that is in the slot now. The message lists them |
+  | `SLOT_SIZES_WAIT` | They stay as they are, since another component in the car could not be as long or as short as they would say |
+  | `SLOT_SIZE_KEPT` | A parameter was set by hand and stays, though the component has another size. `reference` names the parameter |
+  | `SLOT_SIZE_UNKNOWN` | The library has no such size for the new component yet, so a parameter keeps that of the one before. `reference` names the parameter |
+  | `SLOT_BROUGHT` | `part` brings the component along, so the one that stood there by itself was taken out |
+  | `SLOT_TWICE` | `part` brings the component along, and the one that stands there by itself stays: something hangs on it, or a model made the change, which has to call `delete_part` for it and wait for the click (F-209) |
+
+  A component that is put into a slot whose component a part brings is `INVALID_INPUT` at `component`.
 - **Every change is held against the rules** (F-411), whichever tool makes it. A model's change that breaks one is refused with `CHECK_FAILED` and `reference` naming the rule. The user's own goes through with a `LAYOUT_RULE` warning for each. A rule that was broken before counts for neither.
 - **`set_layout_rule`** lets go of a rule or keeps it again. It is `confirm`, so the user clicks before the assistant leaves a rule. To let go takes `why`, which stays with the rule.
 - **`gear_mesh`** (2.40) takes over the parameters of a pair that the layout has planned, when the call uses that pair's name, such as `drive`.

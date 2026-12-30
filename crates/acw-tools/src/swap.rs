@@ -18,6 +18,8 @@
 //!   smaller, and it stays in the middle.
 //! - A shock stands as far pushed together as its place needs.
 //! - A ready-made part is made again for the new one ([`crate::ready::again`]).
+//! - In a project that started from a layout, its sizes ([`crate::slots`]).
+//!   They go first: a shock that follows one of them is as long as that says.
 //!
 //! The numbers are those of the two specs and the rules engine (AD-04).
 //!
@@ -147,6 +149,14 @@ pub(crate) fn follow(
         owns: BTreeSet::new(),
         warnings: Vec::new(),
     };
+    // First the sizes of the layout, since what follows may go by them.
+    if let Some(slots) = crate::slots::follow(model, &swap.change, ctx)? {
+        swap.after = model.clone();
+        swap.change = ChangeSet::default();
+        swap.apply(slots.change)?;
+        swap.warnings = slots.notes;
+        outcome.affected.extend(slots.gone);
+    }
     swap.length()?;
     swap.made_again()?;
     swap.holes()?;

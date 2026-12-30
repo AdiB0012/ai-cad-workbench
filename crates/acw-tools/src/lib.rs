@@ -69,6 +69,7 @@ pub mod scale;
 pub mod shopping;
 pub mod sketch;
 pub mod slicer;
+pub mod slots;
 pub mod spaces;
 pub mod spec;
 pub mod split;

@@ -970,25 +970,14 @@ fn the_ready_made_suspension_holds_what_is_bought_for_it() {
         let args = json!({ "id": id, "draft": draft, "files_url": null });
         car.run.invoke("components_save", args).unwrap();
     }
-    let wheel = "arrma-dboots-hoons-42-100";
+    // Everything goes where the layout has it, the differential too, and its
+    // sizes follow what was measured (ACW-247).
     let slots = car.run.slices()["layout"]["slots"].clone();
-    // The housing brings its differential along.
-    for slot in slots
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|slot| slot["id"] != "differential")
-    {
+    for slot in slots.as_array().unwrap() {
         let mut call = slot["input"].clone();
         call["part"] = slot["id"].clone();
         call["component"] = slot["proposed"].clone();
         call["intent"] = json!("What the layout proposes");
-        // The rim reaches over the upright, and its inner side stays where it is.
-        if call["component"] == wheel {
-            let y = call["offset_mm"][1]["expr"].as_str().unwrap().to_owned();
-            let out = if y.starts_with('-') { "-" } else { "+" };
-            call["offset_mm"][1] = json!({ "expr": format!("{y} {out} 14 mm") });
-        }
         car.edit("place_part", call);
     }
 
@@ -1096,6 +1085,26 @@ fn the_ready_made_suspension_holds_what_is_bought_for_it() {
     );
     stand("gearbox", "gearbox", "rear_axle", json!({}));
     stand("gearbox_lid", "gearbox_lid", "rear_axle", json!({}));
+
+    // The housing brings its differential along, so the one that stood there
+    // by itself is gone and the slot is as full as the others.
+    let now = car.run.slices();
+    let slots = now["layout"]["slots"].as_array().unwrap();
+    assert_eq!(slots.len(), 16);
+    for slot in slots {
+        assert_eq!(slot["component"], slot["proposed"], "{slot}");
+        let by = (slot["id"] == "differential").then_some("gearbox");
+        assert_eq!(slot["brought_by"], json!(by), "{slot}");
+    }
+    let parts = now["parts"].as_array().unwrap();
+    assert!(parts.iter().all(|part| part["id"] != "differential"));
+    let rules = now["layout"]["rules"].as_array().unwrap();
+    assert_eq!(rules.len(), 13);
+    let broken: Vec<&Value> = rules
+        .iter()
+        .filter(|rule| !rule["miss"].is_null())
+        .collect();
+    assert!(broken.is_empty(), "{broken:?}");
 
     let compared = car.compared();
     assert_eq!(compared["findings"], json!([]), "{compared}");

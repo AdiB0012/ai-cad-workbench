@@ -27,6 +27,9 @@ export interface Shown {
   layout: LayoutView | null;
 }
 
+/** What the project calls a slot of its layout. */
+const slotName = (layout: LayoutView | null, id: string) => layout?.slots.find((slot) => slot.id === id)?.name ?? id;
+
 export function warningNote(warning: ToolWarning, { checks, parts, layout }: Shown): Note {
   const { code, part = '', feature: id = '', reference = '', message = '' } = warning;
   const row = checks.find((c) => c.part === part);
@@ -78,6 +81,19 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       const rule = layout?.rules.find((r) => r.id === reference)?.text;
       return say('warn', t('warning.layoutRule.label'), rule === undefined ? t('warning.layoutRule.any') : t('warning.layoutRule.text', { rule }));
     }
+    // What came into a slot of the layout (F-413).
+    case 'SLOT_SIZES':
+      return say('note', t('warning.slotSizes.label'), t('warning.slotSizes.text', { slot: slotName(layout, reference) }));
+    case 'SLOT_SIZES_WAIT':
+      return say('warn', t('warning.slotSizesWait.label'), t('warning.slotSizesWait.text', { slot: slotName(layout, reference) }));
+    case 'SLOT_SIZE_KEPT':
+      return say('warn', t('warning.slotSizeKept.label'), t('warning.slotSizeKept.text', { parameter: reference }));
+    case 'SLOT_SIZE_UNKNOWN':
+      return say('warn', t('warning.slotSizeUnknown.label'), t('warning.slotSizeUnknown.text', { parameter: reference }));
+    case 'SLOT_BROUGHT':
+      return say('note', t('warning.slotBrought.label'), t('warning.slotBrought.text', { ...names, slot: slotName(layout, reference) }));
+    case 'SLOT_TWICE':
+      return say('warn', t('warning.slotTwice.label'), t('warning.slotTwice.text', { ...names, slot: slotName(layout, reference) }));
     case 'KEPT_BROKEN':
       return say('warn', t('warning.keptBroken.label'), t('warning.keptBroken.text', names));
     case 'VERSION_NOT_KEPT':

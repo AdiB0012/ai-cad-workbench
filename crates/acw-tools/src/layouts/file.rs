@@ -12,7 +12,9 @@
 //! - `{motor.length}` is a size of the component proposed for the slot
 //!   `motor`, from the component library, and `{motor.name}` what it is
 //!   called. Its sizes have the names of `component_size` in
-//!   [`crate::ready::fill`].
+//!   [`crate::ready::fill`]. A parameter whose value is one size and nothing
+//!   else follows what comes into the slot ([`crate::slots`]). A sum with one
+//!   in it keeps the proposal's, so give each size a parameter of its own.
 //! - `{fit.loose}` is the clearance on each side of that fit, from the fit
 //!   table of what the project is made for (AD-04).
 //! - `{play}` is what the gears of the mesh rule stand further apart than
