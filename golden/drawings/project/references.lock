@@ -1,0 +1,19 @@
+{
+  "files": {
+    "3f4a056469c5df361677f6ab86793aec9159288f2998220484936b4e198cf37e.dxf": {
+      "bytes": 1114,
+      "license": "Apache-2.0",
+      "may_share": true,
+      "name": "plate.dxf",
+      "source": "Drawn for this repository"
+    },
+    "65a65caeec37762dfb71281e53ef5c84ff5dd52453d4b1e3b1ef3e728d9e4b90.svg": {
+      "bytes": 1151,
+      "license": "Apache-2.0",
+      "may_share": true,
+      "name": "badge.svg",
+      "source": "Drawn for this repository"
+    }
+  },
+  "schema_version": 1
+}

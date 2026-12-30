@@ -3,9 +3,20 @@
   // with it (F-709): the last fields of the import forms, and the form of
   // the list of imported files. The app cannot know either, so it asks.
   import { t } from '../lib/i18n/index.svelte';
-  import { TEXT_CHARS, type Origin } from '../lib/menu/imports';
+  import { isDrawing, TEXT_CHARS, type Origin } from '../lib/menu/imports';
 
-  let { origin, onchange, id }: { origin: Origin; onchange: (change: Partial<Origin>) => void; id: string } = $props();
+  let {
+    origin,
+    onchange,
+    id,
+    file,
+  }: {
+    origin: Origin;
+    onchange: (change: Partial<Origin>) => void;
+    id: string;
+    /** The file by its name in the project. A part keeps the outlines of a drawing, and nothing of any other. */
+    file: string;
+  } = $props();
 </script>
 
 <div class="origin">
@@ -29,7 +40,7 @@
     <input type="checkbox" checked={origin.may_share} onchange={(event) => onchange({ may_share: event.currentTarget.checked })} />
     <span>{t('import.mayShare')}</span>
   </label>
-  <p class="hint">{t(origin.may_share ? 'import.sharedHint' : 'import.keptHint')}</p>
+  <p class="hint">{t(origin.may_share ? 'import.sharedHint' : isDrawing(file) ? 'drawing.keptHint' : 'import.keptHint')}</p>
 </div>
 
 <style>

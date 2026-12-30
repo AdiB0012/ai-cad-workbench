@@ -1,0 +1,6 @@
+{"schema_version":1,"id":"feature.carbon.drawing","part":"carbon","feature":"drawing","text":"The plate as it is cut","author":"user","at":"2026-12-30T10:00:00Z"}
+{"schema_version":1,"id":"feature.carbon.plate","part":"carbon","feature":"plate","text":"The plate, 2 mm carbon","author":"user","at":"2026-12-30T10:00:00Z"}
+{"schema_version":1,"id":"feature.lid.badge","part":"lid","feature":"badge","text":"The badge of the club","author":"user","at":"2026-12-30T10:00:00Z"}
+{"schema_version":1,"id":"feature.lid.engraving","part":"lid","feature":"engraving","text":"The badge, engraved","author":"user","at":"2026-12-30T10:00:00Z"}
+{"schema_version":1,"id":"feature.lid.lid_outline","part":"lid","feature":"lid_outline","text":"The outline of the lid","author":"user","at":"2026-12-30T10:00:00Z"}
+{"schema_version":1,"id":"feature.lid.plate","part":"lid","feature":"plate","text":"The lid","author":"user","at":"2026-12-30T10:00:00Z"}

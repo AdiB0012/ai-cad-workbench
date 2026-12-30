@@ -184,6 +184,7 @@ Hole positions use the same frame on the face they are drilled into. Standard pa
 | `polygon` | `centre`, `sides`, either `across_flats` or `across_corners`, optional `angle` | A regular polygon |
 | `wing` | `naca`, `leading_edge`, `chord`, optional `angle`, `flipped` and `trailing_edge` | The profile of a wing by its NACA number ("Wings" below) |
 | `spline` | `points`, optional `closed`, `start_angle`, `end_angle` and `smooth` | A smooth curve through 2 to 100 points ("Smooth curves" below) |
+| `drawing` | `centre`, `width`, `size`, `loops`, optional `angle` | The outlines of an SVG or DXF file ("Drawings" below) |
 | `outline` | `interface` | The outline of an interface, where it lies in the part (section 5.3). It is alone in its sketch |
 
 A `rect`, a `slot`, a `polygon` and a `wing` are shapes. The file keeps a shape as its sizes, each a quantity like any other, so a rounded plate is one entity with one corner radius. The core works out the lines, the arcs and the smooth curves when it builds the rebuild request (AD-04).
@@ -201,6 +202,7 @@ Each side of a shape has a fixed name. It stays when a size changes, so the face
 | `slot` | `south`, `north` | `east`, `west`: its two ends |
 | `polygon` | `s1`, `s2` and so on, counter-clockwise from its first corner | none |
 | `wing` | `trailing`: its tail | `upper`, `lower`: the two of the published profile, also when it lies upside down |
+| `drawing` | `c1`, `c2` and so on, in the order of its `loops` | the same row of names: each line, arc and circle counts |
 
 `south` to `west` are those of a map on which the turned first axis points east and the second north. They turn with the shape. Words such as `front`, `top` or `right` would say something about the part, and a sketch can lie any way in it.
 
@@ -224,6 +226,22 @@ For example, `{"id": "main", "wing": {"naca": "6412", "leading_edge": ["0 mm", "
 - **`smooth`** names the ends, `start`, `end` or `both`, that carry on the one line or arc they meet, so nobody works out an angle and the curve follows when that line moves. An end that meets nothing, a second curve or another spline is refused.
 - **A curve that crosses itself** is refused, and the error names the two stretches between points where it does.
 
+**Drawings.** A `drawing` holds the closed outlines that the app found in a file the user brought in (F-701; architecture, "Outlines from drawings"). `drawn_over` names the file (section 4.3), and a sketch with a drawing without it is refused. The outlines stand in the sketch itself, so it rebuilds without the file. Other entities may stand beside them, such as a plate drawn round a logo.
+
+| Field | Holds |
+| --- | --- |
+| `centre` | Where the middle of the box round all outlines lies |
+| `width` | How wide that box is before it is turned: a quantity like any other. The height follows |
+| `size` | The width and the height of the box in the file's own units |
+| `loops` | Each outline as text, in the same units, about the middle of the box |
+
+- **An outline as text** has letters and numbers with one space between them. `M x y` is where it starts. `L x y` is a line to a point, and `A mx my x y` an arc through the first point to the second. It ends where it started. `O x y d` alone is a circle by its middle and its diameter.
+- **Inside and outside** follow from how the outlines lie in each other: one inside another is a hole in it, and one inside the hole is solid again. Outlines neither cross nor touch.
+- **At most 2,000 curves,** in all outlines together, and every point lies in the box. A text that is none of this is refused, and the error quotes nothing of it (NF-12).
+- **No tool writes `size` or `loops`** but `add_drawing` (Appendix A, 2.56). The others move, turn and size a drawing.
+
+For example, `{"id": "outline", "drawing": {"centre": ["0 mm", "8 mm"], "width": "logo_w", "size": [30, 20], "loops": ["M -15 -10 L 15 -10 L 0 10 L -15 -10", "O 0 -4 6"]}}` is a triangle with a round hole in it. Cut as `logo`, its walls are `logo.side[outline.c1]` to `logo.side[outline.c4]`.
+
 **Roofs.** The top of a round hole that lies on its side hangs over as it prints. A `roof` closes it with flat sides that need no support (F-505). A `circle` and a `hole` (section 4.3) take one, with the same fields:
 
 | Field | Holds |
@@ -241,7 +259,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 
 | Type | Inputs | Output names |
 | --- | --- | --- |
-| `sketch` | `on` (a plane, which may be tilted, or a face), `entities`: lines, arcs, circles, splines, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1. Optional `drawn_over` (the file it was drawn over, named as an `import` names it) and `traced` (which edge of a body its line is) | none; its entities name the faces made from them |
+| `sketch` | `on` (a plane, which may be tilted, or a face), `entities`: lines, arcs, circles, splines, points, drawings and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1. Optional `drawn_over` (the file it was drawn over, named as an `import` names it) and `traced` (which edge of a body its line is) | none; its entities name the faces made from them |
 | `extrude` | `profile` (a sketch id), `distance` (the total length, or `through` for a cut), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
 | `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<curve>]`; `f.start` and `f.end` when the angle is below 360 deg |
 | `loft` | `profiles` (two or more sketch ids), `ruled`, `guides` (the lines it follows), `operation` | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
@@ -257,7 +275,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or `{"component": id, "item": "mount.holes"}`, `"item": "shaft"`, `"item": "middle"` or `"item": "m1"` for a `component` feature of the part, or the same with `"placed": place` for one that stands in the project by itself, or an interface's hole points (section 5.3); `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it, or the steps of a bearing seat's shoulder), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 | `component` | `component` (its id in `components.lock`); `on` (plane or face); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse`; optional `length` | the roles in "Components" below: `f.seat`, `f.outer`, `f[m1].wall` and so on |
-| `import` | `file` (its name in `references/`: a SHA-256 with `step` or `stl`); `on` (plane or face); optional `unit`, only for STL (`mm`, `cm`, `m` or `inch`, default `mm`); optional `full_size`; optional `up` (`+X` to `-Z`, the axis of the file that points out of the plane, default `+Z`); optional `origin` (`file`, the default, or `base`: what of the file lies at the point); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | `f.face[1]`, `f.face[2]` and so on, in the order of the file |
+| `import` | `file` (its name in `references/`: a SHA-256 with `step`, `stl`, `3mf` or `obj`); `on` (plane or face); optional `unit`, only for STL and OBJ (`mm`, `cm`, `m` or `inch`, default `mm`); optional `full_size`; optional `up` (`+X` to `-Z`, the axis of the file that points out of the plane, default `+Z`); optional `origin` (`file`, the default, or `base`: what of the file lies at the point); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | `f.face[1]`, `f.face[2]` and so on, in the order of the file |
 | `pin` | `on` (a face); `at` as points, a sketch's or an interface's, as for a `hole`; `end` (`pin` or `hole`); `diameter`; `length`; `fit` (`press`, `sliding` or `loose`) | `f[<id>].outer` and `f[<id>].top` (a pin's side and tip); `f[<id>].wall` and `f[<id>].floor` (its hole's) |
 | `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
 | `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; optional `sloped` (`start` or `end`); `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
@@ -293,7 +311,7 @@ A loft that would run through itself stops with `KERNEL_FAILED`, and the message
 - Where the plane of one profile cuts through its neighbour, sides would pass through a flat end. Move or turn one of the two.
 - A loft that comes back to where it was can meet itself there. Move the profiles apart, or make it as separate lofts.
 
-`drawn_over` says that a sketch was drawn over a file the user brought in (F-704). It changes no shape, and the sketch rebuilds without the file. The file's entry in `references.lock` stays as long as the sketch does, so its license goes with whatever is made of the sketch (F-709). For a line traced on a blueprint the file is an image, and `traced` is `top`, `bottom`, `side`, `other_side` or `front`: the edge of a body it is (Appendix A, 2.53). It changes no shape either.
+`drawn_over` says that a sketch was drawn over a file the user brought in (F-704). It changes no shape, and the sketch rebuilds without the file. The file's entry in `references.lock` stays as long as the sketch does, so its license goes with whatever is made of the sketch (F-709). For a sketch of a drawing it is the SVG or DXF file. For a line traced on a blueprint the file is an image, and `traced` is `top`, `bottom`, `side`, `other_side` or `front`: the edge of a body it is (Appendix A, 2.53). It changes no shape either.
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
@@ -377,12 +395,12 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **Holes at a component.** A `hole` whose `at` names the component is drilled where the component has its own: at `mount.holes` one for each mounting hole, with its id, at `m1` that one alone, or at `shaft` one on the shaft's axis, with the id `shaft`. At `middle` it is one in the middle of the component, for the shaft of a round one that nobody has measured. Its id is `shaft` too, so its faces keep their names. A hole by kind goes only to the mounting holes that take its thread, so `M3` leaves an `M4` pair alone. The hole's face is square to the component's axis, and may be any face of the part, such as the far side. Moving, turning or changing the component moves the holes with it.
 - **No copies.** A pattern and a mirror refuse a component: each one bought is a feature of its own.
 
-**Imports** are STEP and STL files the user brings in to design around or after, such as a maker's model of a motor or a scanned body (F-700, F-704). An `import` is a reference like a component: beside the part's bodies, in no body, volume, mass, check or export, and it cuts nothing.
+**Imports** are STEP, STL, 3MF and OBJ files the user brings in to design around or after, such as a maker's model of a motor or a scanned body (F-700, F-704). An `import` is a reference like a component: beside the part's bodies, in no body, volume, mass, check or export, and it cuts nothing.
 
 - **The file.** The feature names it by the SHA-256 of its bytes, so it always means the file it was made with. The file lies in the project's `references/`, and `references.lock` says where it came from and under which license (F-709; architecture, "Files brought in").
-- **Its size.** A STEP file says what its unit is. An STL file does not, so `unit` does. With `full_size` the model is as large as the real thing, and the project's scale makes it smaller (F-103). Without it, the model is as large as it is meant to be: the motor goes into a 1:7 car as it is. The core works out one factor and gives it to the worker (AD-04).
+- **Its size.** A STEP and a 3MF file say what their unit is. An STL and an OBJ file do not, so `unit` does. With `full_size` the model is as large as the real thing, and the project's scale makes it smaller (F-103). Without it, the model is as large as it is meant to be: the motor goes into a 1:7 car as it is. The core works out one factor and gives it to the worker (AD-04).
 - **Where it stands.** `up` points out of the plane, or into it with `reverse`. Seen from outside, the file's X axis lies along the frame's first axis, or its Y axis where X points out. `turn` turns it counter-clockwise from there. `origin` says what lies at the point: the file's own origin, or the middle of its underside.
-- **Its faces** are `face[1]`, `face[2]` and so on, in the order they stand in the file. A STEP file says itself what shape each face has. An STL file has only triangles, so the worker finds the faces: triangles in one plane are a flat face, strips round one axis are a round face with a radius, and the rest that bends smoothly is a free face, with neither (architecture, "Imported files").
+- **Its faces** are `face[1]`, `face[2]` and so on, in the order they stand in the file. A STEP file says itself what shape each face has. The other kinds have only triangles, so the worker finds the faces: triangles in one plane are a flat face, strips round one axis are a round face with a radius, and the rest that bends smoothly is a free face, with neither (architecture, "Imported files").
 - **No copies.** A pattern and a mirror refuse an import.
 
 **Joints** follow F-503: a pin and the hole it goes into, an alignment pin and its socket, a dovetail's tail and the slot it slides into. Each end is a feature of its own, usually in another part, and both ends carry the same layout and `fit`. The male end, a pin or a tail, is built to the layout. The core grows the female end by the fit table's clearance for `fit`, from `targets.lock` (AD-04, AD-13), so a part with a female end needs a target, as a hole by kind does. The rules are in the architecture, "Rules engine".
@@ -582,7 +600,7 @@ The JSON Schema checks the structure. The core then checks:
 14. **Holes that print on their side.** A `roof` stands on a circle, or on a hole of the kind `plain`, `clearance` or `captive_nut`. A `bridge` stands on any hole but a `heat_insert` and a `tapped` one, and needs a target.
 15. **Components.** `components.lock` holds the spec that a `component` names, and the spec can be read. It has the mounting holes or the shaft that a hole's `at` asks for, and mounting holes of the hole's thread. Holes for a heat insert, a thread or a nut do not go where the component itself is threaded: its screws pass through the part, so those holes are clearance holes.
 16. **Names.** No two parts have the same name, whether the file gives it or the id does; capitals do not tell two names apart. Two features may share one. The tools refuse a name that is taken or breaks a rule of section 3. A file edited by hand stops nothing: a name that breaks a rule counts as absent, and two parts with one name show their ids behind it.
-17. **Imports.** `references.lock` lists the file that an `import` or the `drawn_over` of a sketch names. It is a STEP or STL file, and for a sketch also an image. A `unit` stands only on an STL file. The file itself may be missing, such as after a clone from git: then a part with an `import` of it does not rebuild, and the window asks for the file (F-709). A sketch drawn over it needs only the entry.
+17. **Imports.** `references.lock` lists the file that an `import` or the `drawn_over` of a sketch names. For an import it is a STEP, STL, 3MF or OBJ file, and for a sketch also a drawing or an image. A `unit` stands only on an STL or OBJ file. The file itself may be missing, such as after a clone from git: then a part with an `import` of it does not rebuild, and the window asks for the file (F-709). A sketch drawn over it needs only the entry.
 
 18. **Gears.** A `gear` has 8 to 200 teeth, exactly one of `module` and `diametral_pitch`, a module from 0.2 to 10 mm and a pressure angle from 14.5 to 25 degrees. Its bore leaves a ring under the teeth, and `across_flat` is less than the shaft's diameter and more than half of it. A printed gear with a bore needs a target.
 19. **Mirror images.** The project has the part that `mirrored` names in `of`, and that part has no `mirrored` itself. A change that gives a part with `mirrored` features, bodies or aliases of its own is refused. A `mirror_image` has no `body`, and no feature after it uses a sketch or an import from before it.

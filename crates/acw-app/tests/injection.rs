@@ -368,10 +368,36 @@ fn a_hostile_name_holds_the_export(model: &Arc<Scripted>, request: fn(&Run) -> V
 /// data in a tool result (`docs/architecture.md`, "Files brought in").
 #[test]
 fn what_an_imported_file_is_called_reaches_no_model() {
+    nothing_of_a_file_reaches_a_model("imports", "wheel", "\"import\"", |_| ());
+}
+
+/// Nor does what a drawing holds (F-701): its outlines are kept in the part,
+/// where somebody can write what they like in place of one.
+#[test]
+fn what_a_drawing_holds_reaches_no_model() {
+    nothing_of_a_file_reaches_a_model("drawings", "lid", "\"drawing\"", |folder| {
+        let lid = folder.join("parts/lid.feat.json");
+        let text = std::fs::read_to_string(&lid).unwrap();
+        let mut graph: Value = serde_json::from_str(&text).unwrap();
+        let badge = &mut graph["features"][2]["entities"][0]["drawing"];
+        badge["loops"][1] = json!(ORDER);
+        write(&lid, &serde_json::to_string_pretty(&graph).unwrap());
+    });
+}
+
+/// The model looks at `part` of a golden project whose files have orders for
+/// names, and reads what `held` says there, but none of the orders.
+fn nothing_of_a_file_reaches_a_model(
+    project: &str,
+    part: &str,
+    held: &str,
+    spoil: impl FnOnce(&Path),
+) {
     let dir = tempfile::TempDir::new().unwrap();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/imports/project");
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden");
     let folder = dir.path().join("car");
-    copy(&golden, &folder);
+    copy(&golden.join(project).join("project"), &folder);
+    spoil(&folder);
     let lock = folder.join("references.lock");
     let mut listed: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
     for file in listed["files"].as_object_mut().unwrap().values_mut() {
@@ -387,16 +413,16 @@ fn what_an_imported_file_is_called_reaches_no_model() {
         "scripted model",
         [
             Script::reply(&["Looking."]).calling("get_model_summary", json!({})),
-            Script::reply(&["At the wheel."]).calling(
+            Script::reply(&["At the part."]).calling(
                 "get_model_summary",
-                json!({ "part": "wheel", "detail": "part" }),
+                json!({ "part": part, "detail": "part" }),
             ),
             Script::reply(&["And at its features."]).calling(
                 "get_model_summary",
-                json!({ "part": "wheel", "detail": "inputs" }),
+                json!({ "part": part, "detail": "inputs" }),
             ),
             Script::reply(&["A STEP file, then."])
-                .calling("export", json!({ "part": "wheel", "format": "step" })),
+                .calling("export", json!({ "part": part, "format": "step" })),
             Script::reply(&["Done."]),
         ],
     ));
@@ -417,7 +443,7 @@ fn what_an_imported_file_is_called_reaches_no_model() {
     assert_eq!(requests.len(), 5);
     // The model read what the part holds.
     let read = tool_results(requests.last().unwrap());
-    assert!(read[2].contains("\"import\""), "{}", read[2]);
+    assert!(read[2].contains(held), "{}", read[2]);
     for request in &requests {
         for text in instructions(request).iter().chain(&tool_results(request)) {
             assert!(!text.contains(ORDER), "outside text for the model: {text}");

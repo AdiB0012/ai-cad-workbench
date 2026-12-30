@@ -2456,6 +2456,10 @@ impl Executor for Routed<'_> {
             Call::AddBodyOver(input) => {
                 crate::body_over::add(&mut self.gate.borrow_mut(), model, ctx, input)
             }
+            // The worker reads the outlines from the user's file (F-701).
+            Call::AddDrawing(input) => {
+                crate::drawing::add(&mut self.gate.borrow_mut(), model, ctx, input)
+            }
             // Where the image of a part stands follows from where the part does
             // (F-111).
             Call::MirrorPart(input) => {

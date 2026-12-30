@@ -1,0 +1,55 @@
+# The outlines of a drawing the user brought in (F-701): the assistant has the
+# sketch, but not its shape, which only the file knows. In the file the logo is
+# 60 x 30: a disc 30 across with a triangle cut out (16 x 12 / 2), and two bars
+# of 24 x 6 and 16 x 6. So it covers 706.86 - 96 + 144 + 96 = 850.86, and at
+# 48 mm wide 544.55 mm2, at 36 mm 306.31 mm2. A model that draws a logo of its
+# own, or takes the size for the whole lid, has another cut.
+id = "logo-on-a-lid"
+group = "shapes"
+title = "A logo from a drawing engraved in a lid, then raised, smaller and moved"
+covers = ["F-701", "F-107"]
+setup = "logo-on-a-lid"
+
+[[round]]
+say = "I brought in our club's logo, it lies as a sketch on the lid. Engrave it into the top of the lid, 0.6 mm deep. It should be 48 mm wide and sit in the middle of the lid."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [90, 60, 4]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 21273.3
+  tol_pct = 0.03
+
+  # Within the engraving: the lid without the logo.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 3.7
+  area_mm2 = 4855.45
+  tol_pct = 0.1
+
+[[round]]
+say = "I would rather have the logo stand out of the lid than cut into it: 0.8 mm high. Make it 36 mm wide, and move it 15 mm towards the back edge."
+
+  [[round.check]]
+  kind = "box"
+  mm = [90, 60, 4.8]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 21845
+  tol_pct = 0.03
+
+  # The logo alone, above the lid.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 4.4
+  mm = [36, 18]
+  middle_mm = [45, 45]
+  area_mm2 = 306.3
+  tol_mm = 0.1
+  tol_pct = 0.5

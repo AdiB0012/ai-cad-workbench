@@ -14,6 +14,7 @@ const MOTOR: PickedFile = {
   bytes: 28_079,
   size_px: null,
   model: { size_mm: [28, 28, 38], solids: 1, faces: 14, triangles: 1_204 },
+  drawing: null,
   restored: false,
 };
 

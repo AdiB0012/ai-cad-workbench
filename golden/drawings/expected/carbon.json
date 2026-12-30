@@ -1,0 +1,131 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "area_inertia_mm4": [
+        1580795.772311,
+        6637949.396631,
+        8203417.995998,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 8244.377017,
+      "bbox_mm": {
+        "max": [
+          46.0,
+          24.0,
+          2.0
+        ],
+        "min": [
+          -46.0,
+          -24.0,
+          0.0
+        ],
+        "size": [
+          92.0,
+          48.0,
+          2.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "edges": 87,
+      "faces": 31,
+      "inertia_mm5": [
+        1336512.695557,
+        5809146.059037,
+        7140743.293794,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "plate.end": 1,
+        "plate.side[outline.c10]": 1,
+        "plate.side[outline.c11]": 1,
+        "plate.side[outline.c12]": 1,
+        "plate.side[outline.c13]": 1,
+        "plate.side[outline.c14]": 1,
+        "plate.side[outline.c15]": 1,
+        "plate.side[outline.c16]": 1,
+        "plate.side[outline.c17]": 1,
+        "plate.side[outline.c18]": 1,
+        "plate.side[outline.c19]": 1,
+        "plate.side[outline.c1]": 1,
+        "plate.side[outline.c20]": 1,
+        "plate.side[outline.c21]": 1,
+        "plate.side[outline.c22]": 1,
+        "plate.side[outline.c23]": 1,
+        "plate.side[outline.c24]": 1,
+        "plate.side[outline.c25]": 1,
+        "plate.side[outline.c26]": 1,
+        "plate.side[outline.c27]": 1,
+        "plate.side[outline.c28]": 1,
+        "plate.side[outline.c29]": 1,
+        "plate.side[outline.c2]": 1,
+        "plate.side[outline.c3]": 1,
+        "plate.side[outline.c4]": 1,
+        "plate.side[outline.c5]": 1,
+        "plate.side[outline.c6]": 1,
+        "plate.side[outline.c7]": 1,
+        "plate.side[outline.c8]": 1,
+        "plate.side[outline.c9]": 1,
+        "plate.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 7373.1912
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "drawing"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[outline.c10]",
+        "plate.side[outline.c11]",
+        "plate.side[outline.c12]",
+        "plate.side[outline.c13]",
+        "plate.side[outline.c14]",
+        "plate.side[outline.c15]",
+        "plate.side[outline.c16]",
+        "plate.side[outline.c17]",
+        "plate.side[outline.c18]",
+        "plate.side[outline.c19]",
+        "plate.side[outline.c1]",
+        "plate.side[outline.c20]",
+        "plate.side[outline.c21]",
+        "plate.side[outline.c22]",
+        "plate.side[outline.c23]",
+        "plate.side[outline.c24]",
+        "plate.side[outline.c25]",
+        "plate.side[outline.c26]",
+        "plate.side[outline.c27]",
+        "plate.side[outline.c28]",
+        "plate.side[outline.c29]",
+        "plate.side[outline.c2]",
+        "plate.side[outline.c3]",
+        "plate.side[outline.c4]",
+        "plate.side[outline.c5]",
+        "plate.side[outline.c6]",
+        "plate.side[outline.c7]",
+        "plate.side[outline.c8]",
+        "plate.side[outline.c9]",
+        "plate.start"
+      ],
+      "id": "plate"
+    }
+  ],
+  "part": "carbon",
+  "references": []
+}

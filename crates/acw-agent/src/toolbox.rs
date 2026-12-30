@@ -41,6 +41,7 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
                 say_once_of_fields(&mut input_schema);
                 match spec.name {
                     EDIT_SKETCH => entities_as_added(&mut input_schema),
+                    ADD_SKETCH => without_drawings(&mut input_schema),
                     SET_MOVING_JOINT => both_spots_alike(&mut input_schema),
                     SPLIT_PART => without_the_joints_own(&mut input_schema),
                     SUGGEST_MATERIAL => without_the_pickers_own(&mut input_schema),
@@ -97,7 +98,7 @@ const ALWAYS: [&str; 7] = [
     "set_parameter",
     "delete_feature",
     "create_part",
-    "add_sketch",
+    ADD_SKETCH,
     "add_extrude",
 ];
 
@@ -105,6 +106,7 @@ const ALWAYS: [&str; 7] = [
 /// older plan or a small model's may.
 const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
 
+const ADD_SKETCH: &str = "add_sketch";
 const EDIT_SKETCH: &str = "edit_sketch";
 const SET_MOVING_JOINT: &str = "set_moving_joint";
 pub(crate) const SUGGEST_MATERIAL: &str = "suggest_material";
@@ -247,10 +249,21 @@ fn without_the_joints_own(schema: &mut Value) {
 const FAR: u64 = 50;
 
 /// `edit_sketch` takes an entity as `add_sketch` does, and every list with
-/// one holds the other, so its shapes are not listed twice.
+/// one holds the other, so its shapes are not listed twice. A drawing it takes
+/// alone.
 fn entities_as_added(schema: &mut Value) {
     if let Some(items) = schema.pointer_mut("/properties/upsert/items") {
-        *items = json!({ "type": "object", "description": "As add_sketch takes it." });
+        let said = "As add_sketch takes it, or a drawing's centre_mm, width_mm, angle_deg.";
+        *items = json!({ "type": "object", "description": said });
+    }
+}
+
+/// Only the user brings a drawing into a sketch (F-701), so `add_sketch` does
+/// not list one for a model.
+fn without_drawings(schema: &mut Value) {
+    let shapes = schema.pointer_mut("/properties/entities/items/properties");
+    if let Some(shapes) = shapes.and_then(Value::as_object_mut) {
+        shapes.remove("drawing");
     }
 }
 
@@ -856,11 +869,21 @@ mod tests {
                 );
             }
         }
-        // `edit_sketch` points to the tool that lists the shapes.
+        // `edit_sketch` points to the tool that lists the shapes. A drawing is
+        // the user's to bring in, so it is there alone (F-701).
         let edit = tool(Phase::Act, "edit_sketch").input_schema;
-        assert_eq!(
-            edit["properties"]["upsert"]["items"]["description"],
-            "As add_sketch takes it."
+        let shapes = edit["properties"]["upsert"]["items"]["description"].as_str();
+        assert!(
+            shapes.is_some_and(|said| said.starts_with("As add_sketch takes it, or a drawing's"))
+        );
+        let shapes = &tool(Phase::Act, "add_sketch").input_schema["properties"]["entities"];
+        assert!(
+            shapes["items"]["properties"]["wing"].is_object(),
+            "{shapes}"
+        );
+        assert!(
+            shapes["items"]["properties"]["drawing"].is_null(),
+            "{shapes}"
         );
         // The spot on the other part is named as the one beside it.
         let joint = tool(Phase::Act, "set_moving_joint").input_schema;

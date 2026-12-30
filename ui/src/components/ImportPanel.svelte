@@ -2,7 +2,7 @@
   // The Design tool bar's Import (F-700, F-704; docs/architecture.md,
   // "Files brought in"): the user picks a file in the system's dialog, the
   // core reads it and looks at it, and the form for what it is follows: a
-  // STEP or STL file goes into a part, an image onto a plane. Nothing of the
+  // model or a drawing goes into a part, an image onto a plane. Nothing of the
   // project changes before the user adds it. The list of imported files
   // opens the form of a blueprint there is here, too.
   import { getContext, onMount, tick, untrack } from 'svelte';
@@ -14,6 +14,7 @@
   import { KINDS } from '../lib/menu/imports';
   import ActionButton from './ActionButton.svelte';
   import BlueprintForm from './BlueprintForm.svelte';
+  import DrawingForm from './DrawingForm.svelte';
   import ImportForm from './ImportForm.svelte';
   import Notice from './Notice.svelte';
   import ToolPanel from './ToolPanel.svelte';
@@ -88,7 +89,7 @@
   </ToolPanel>
 {:else}
   {#key read.file}
-    {#if read.size_px}<BlueprintForm laid={null} picked={{ ...read, size_px: read.size_px }} />{:else}<ImportForm picked={read} />{/if}
+    {#if read.size_px}<BlueprintForm laid={null} picked={{ ...read, size_px: read.size_px }} />{:else if read.drawing}<DrawingForm picked={{ ...read, drawing: read.drawing }} />{:else}<ImportForm picked={read} />{/if}
   {/key}
 {/if}
 

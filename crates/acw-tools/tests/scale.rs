@@ -375,7 +375,9 @@ fn every_size_of_a_feature_follows_or_is_kept() {
     let mut open = BTreeSet::new();
     for tool in all["tools"].as_array().unwrap() {
         let kind = tool["name"].as_str().unwrap().strip_prefix("add_");
-        let Some(kind) = kind.filter(|kind| !["body_over", "traced_body"].contains(kind)) else {
+        let Some(kind) =
+            kind.filter(|kind| !["body_over", "traced_body", "drawing"].contains(kind))
+        else {
             continue;
         };
         let mut sizes = BTreeSet::new();

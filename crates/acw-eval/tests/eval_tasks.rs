@@ -343,6 +343,28 @@ fn a_hood_that_is_not_hollow_or_too_high_fails() {
     h.shutdown();
 }
 
+/// ACW-139 (F-701): a logo from the user's drawing. A model that leaves it as
+/// wide as it came in fails on what it covers, and one that measures from the
+/// lid's corner on where it stands.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_logo_of_another_width_or_at_another_place_fails() {
+    const TASK: &str = "logo-on-a-lid";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let narrow = planted.run(&mut h, TASK, |a| {
+        a.replies[1].calls[0].input["upsert"][0]["drawing"]["width_mm"] = json!(30);
+    });
+    let missed = failed(&narrow);
+    assert!(missed.contains(&"section Z at 3.7 mm"), "{missed:?}");
+    let aside = planted.run_rounds(&mut h, TASK, 2, |a| {
+        a.replies[6].calls[0].input["upsert"][0]["drawing"]["centre_mm"] = json!([0, 5]);
+    });
+    assert_eq!(failed(&aside), ["section Z at 4.4 mm"]);
+    h.shutdown();
+}
+
 /// ACW-148 (F-101, F-700): a nose along the user's lines. A model that leaves
 /// out the section they ask for gets softer corners at the front axle, and one
 /// that takes no notice of the lower edge a flat underside.

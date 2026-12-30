@@ -1,0 +1,53 @@
+{
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "drawn_over": "3f4a056469c5df361677f6ab86793aec9159288f2998220484936b4e198cf37e.dxf",
+      "entities": [
+        {
+          "drawing": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "loops": [
+              "M -40 -24 L -18 -24 L -10 -18 L 10 -18 L 18 -24 L 40 -24 A 44.242641 -22.242641 46 -18 L 46 18 A 44.242641 22.242641 40 24 L 18 24 L 10 18 L -10 18 L -18 24 L -40 24 A -44.242641 22.242641 -46 18 L -46 -18 A -44.242641 -22.242641 -40 -24",
+              "O -38 -16 3.2",
+              "O -38 16 3.2",
+              "O 38 -16 3.2",
+              "O 38 16 3.2",
+              "O 0 0 16",
+              "M -28.5 -2.5 L -19.5 -2.5 A -17 0 -19.5 2.5 L -28.5 2.5 A -31 0 -28.5 -2.5",
+              "M 19.5 -2.5 L 28.5 -2.5 A 31 0 28.5 2.5 L 19.5 2.5 A 17 0 19.5 -2.5"
+            ],
+            "size": [
+              92.0,
+              48.0
+            ],
+            "width": "92 mm"
+          },
+          "id": "outline"
+        }
+      ],
+      "id": "drawing",
+      "intent": "feature.carbon.drawing",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "2 mm",
+      "id": "plate",
+      "intent": "feature.carbon.plate",
+      "operation": "new",
+      "profile": "drawing",
+      "type": "extrude"
+    }
+  ],
+  "name": "Carbon plate",
+  "part": "carbon",
+  "schema_version": 1
+}

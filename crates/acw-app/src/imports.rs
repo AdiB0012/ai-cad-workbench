@@ -1,9 +1,9 @@
-//! The files the user brings into the open project (F-700, F-704, F-709,
-//! F-103; architecture, "Files brought in").
+//! The files the user brings into the open project (F-700, F-701, F-704,
+//! F-709, F-103; architecture, "Files brought in").
 //!
 //! The user picks a file in the system's dialog. The core reads it, puts a
-//! copy into the project's `.cache/import/` and looks at it: a STEP or STL
-//! file on the second geometry worker, whose crash or time-out costs the
+//! copy into the project's `.cache/import/` and looks at it: a model or a
+//! drawing on the second geometry worker, whose crash or time-out costs the
 //! project nothing, and an image here. Only then does the window show the
 //! form, which asks where the file comes from and where it goes. Nothing of
 //! the project changes before the user adds it.
@@ -11,7 +11,7 @@
 //! The file's name, its source and its license are text from outside: the
 //! window shows them, and no model reads them (NF-12).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -26,13 +26,13 @@ use acw_store::references;
 use acw_tools::geometry::guided::Kept;
 use acw_tools::traced::{self, Line};
 use acw_workers::{Supervisor, WorkerError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::geometry::{CHECKS, KERNEL_WAIT, Kernel, files_dirs, kernel_state};
+use crate::geometry::{CHECKS, KERNEL_WAIT, Kernel, OUTLINES, files_dirs, kernel_state};
 use crate::workbench::Failure;
 
-/// The worker's method that says what a STEP or STL file holds.
+/// The worker's method that says what a file with a model holds.
 pub const LOOK: &str = "read_import";
 
 /// How long a file may take to read. A rebuild has 60 seconds, and one with
@@ -44,7 +44,9 @@ pub const LOOK_LIMIT: Duration = Duration::from_secs(45);
 const LOOKS: u32 = 5;
 
 /// The extensions the file dialog offers.
-pub const EXTENSIONS: [&str; 7] = ["step", "stp", "stl", "png", "jpg", "jpeg", "webp"];
+pub const EXTENSIONS: [&str; 11] = [
+    "step", "stp", "stl", "3mf", "obj", "svg", "dxf", "png", "jpg", "jpeg", "webp",
+];
 
 /// A file the user picked, as the form shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -56,22 +58,46 @@ pub struct Picked {
     pub bytes: u64,
     /// An image's width and height.
     pub size_px: Option<[u32; 2]>,
-    /// What a STEP or STL file holds.
+    /// What a file with a model holds.
     pub model: Option<Model>,
+    /// The outlines of an SVG or DXF file.
+    pub drawing: Option<Drawing>,
     /// It is a file the project lists and did not have: it is back in its
     /// place, and there is nothing left to ask.
     pub restored: bool,
 }
 
-/// What a STEP or STL file holds, at the size its numbers say.
+/// What a file with a model holds, at the size its numbers say.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Model {
-    /// Along the file's own X, Y and Z. An STL file has no unit: this takes
-    /// its numbers for millimetres.
+    /// Along the file's own X, Y and Z. An STL or OBJ file has no unit: this
+    /// takes its numbers for millimetres.
     pub size_mm: [f64; 3],
     pub solids: u64,
     pub faces: u64,
     pub triangles: u64,
+}
+
+/// The closed outlines of an SVG or DXF file as the worker found them, which
+/// `add_drawing@1` puts into a sketch (F-701).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Drawing {
+    /// How wide and how high they are, in the units of the file.
+    pub size: [f64; 2],
+    /// The same without the outline that goes round all others, where there is
+    /// one.
+    pub inside: Option<[f64; 2]>,
+    /// How long a unit of the file is in mm, where the file says so.
+    pub unit_mm: Option<f64>,
+    /// How many lines, arcs and circles they are made of.
+    pub curves: u64,
+    /// Each of them, as a sketch keeps it (`acw_core::graph::Drawing`).
+    pub loops: Vec<String>,
+    /// What cannot be used and still has a place, such as an open line, for
+    /// the picture.
+    pub left: Vec<String>,
+    /// How many things of each kind cannot be used, such as `text`.
+    pub left_out: BTreeMap<String, u64>,
 }
 
 /// What the project brought in, for the window.
@@ -359,7 +385,7 @@ pub fn read(path: &Path) -> Result<(String, Vec<u8>), Failure> {
 }
 
 /// What `bytes` are. What the file says of itself counts, and its extension
-/// only for an STL file, which may start with anything.
+/// only for a kind that may start with anything, such as an STL file.
 pub fn format_of(name: &str, bytes: &[u8]) -> Result<Format, Failure> {
     let head = &bytes[..bytes.len().min(1024)];
     let extension = name.rsplit_once('.').map(|(_, ending)| ending);
@@ -372,14 +398,28 @@ pub fn format_of(name: &str, bytes: &[u8]) -> Result<Format, Failure> {
         Ok(Format::Webp)
     } else if head.windows(12).any(|w| w == b"ISO-10303-21") {
         Ok(Format::Step)
-    } else if is("stl") {
-        Ok(Format::Stl)
+    } else if head.windows(4).any(|w| w == b"<svg") {
+        Ok(Format::Svg)
+    } else if head.starts_with(b"PK\x03\x04") {
+        // Every packed file starts so, such as one of a word processor.
+        is("3mf").then_some(Format::ThreeMf).ok_or_else(other_kind)
     } else {
-        Err(Failure::new(
-            "import_kind",
-            "the file is no STEP or STL file and no PNG, JPEG or WebP image",
-        ))
+        let by_name = [
+            ("stl", Format::Stl),
+            ("obj", Format::Obj),
+            ("svg", Format::Svg),
+            ("dxf", Format::Dxf),
+        ];
+        let named = by_name.into_iter().find(|(ending, _)| is(ending));
+        named.map(|(_, format)| format).ok_or_else(other_kind)
     }
+}
+
+fn other_kind() -> Failure {
+    Failure::new(
+        "import_kind",
+        "the file is no STEP, STL, 3MF, OBJ, SVG or DXF file and no PNG, JPEG or WebP image",
+    )
 }
 
 /// An image's width and height as it is shown: a photo a camera took on its
@@ -495,7 +535,21 @@ impl Looker {
             .ok_or_else(|| Failure::new("io", "the system gives the app no folder for its cache"))
     }
 
-    /// What the STEP or STL file `file`, which waits in the project at
+    /// The closed outlines of the drawing `file`, which waits in the project
+    /// at `root`, and what no sketch can use of it.
+    pub async fn outlines(&self, root: &Path, file: &str) -> Result<Drawing, Failure> {
+        let request = json!({ "file": file, "files_dirs": files_dirs(root) });
+        let found = self.look_with(OUTLINES, &request).await;
+        let found = found.map_err(|failure| match failure.code {
+            // What a model has too many of are faces.
+            "import_faces" => Failure::new("import_curves", failure.detail),
+            _ => failure,
+        })?;
+        serde_json::from_value(found)
+            .map_err(|_| Failure::new("import_broken", "the worker did not say what was drawn"))
+    }
+
+    /// What the file `file` with a model, which waits in the project at
     /// `root`, holds.
     pub async fn look(&self, root: &Path, file: &str) -> Result<Model, Failure> {
         let request = json!({ "file": file, "files_dirs": files_dirs(root) });
@@ -590,6 +644,7 @@ fn refused(err: &WorkerError) -> Failure {
                 Some("size") => "import_size",
                 Some("missing") => "import_unreadable",
                 Some("locked") => "import_locked",
+                Some("binary") => "import_binary",
                 Some(_) => "import_broken",
                 None => "no_geometry",
             };
@@ -642,10 +697,15 @@ pub async fn take(
         tauri::async_runtime::spawn_blocking(move || references::stage(&folder, format, &bytes))
             .await
             .map_err(|err| Failure::new("io", err.to_string()))??;
-    let model = if format.is_image() {
-        None
-    } else {
+    let model = if format.is_model() {
         Some(looker.look(&root, &file).await?)
+    } else {
+        None
+    };
+    let drawing = if format.is_drawing() {
+        Some(looker.outlines(&root, &file).await?)
+    } else {
+        None
     };
     Ok(Picked {
         file,
@@ -653,6 +713,7 @@ pub async fn take(
         bytes: count,
         size_px,
         model,
+        drawing,
         restored: false,
     })
 }
@@ -738,7 +799,23 @@ mod tests {
             ("wheel.StL", b"\0\0\0\0", Some(Format::Stl)),
             ("wheel", b"solid x", None),
             ("motor.step", b"PK\x03\x04", None),
-            ("view.svg", b"<svg/>", None),
+            ("letter.docx", b"PK\x03\x04", None),
+            ("motor.3MF", b"PK\x03\x04", Some(Format::ThreeMf)),
+            ("motor.3mf", b"solid x", None),
+            ("horn.obj", b"# a horn\nv 0 0 0", Some(Format::Obj)),
+            ("logo.svg", b"<svg/>", Some(Format::Svg)),
+            (
+                "logo.xml",
+                b"<?xml version='1.0'?>\n<svg/>",
+                Some(Format::Svg),
+            ),
+            (
+                "logo.SVG",
+                b"<?xml version='1.0'?><!-- long -->",
+                Some(Format::Svg),
+            ),
+            ("plate.dxf", b"  0\r\nSECTION\r\n", Some(Format::Dxf)),
+            ("plate.txt", b"  0\r\nSECTION\r\n", None),
             ("", b"", None),
         ] {
             assert_eq!(format_of(name, bytes).ok(), is, "{name}");
@@ -761,6 +838,7 @@ mod tests {
             (says(json!("size")), "import_size"),
             (says(json!("missing")), "import_unreadable"),
             (says(json!("locked")), "import_locked"),
+            (says(json!("binary")), "import_binary"),
             (says(json!("broken")), "import_broken"),
             (says(json!("something new")), "import_broken"),
             // The kernel did not load: nothing is wrong with the file.

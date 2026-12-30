@@ -512,6 +512,9 @@ pub const REBUILD: &str = "rebuild_part";
 /// The worker's method that measures a part (`measure@1`, F-109).
 pub const QUERY: &str = "query";
 
+/// The worker's method that reads the outlines of an SVG or DXF file (F-701).
+pub const OUTLINES: &str = "read_drawing";
+
 /// The worker's method that runs a part's print checks (F-504).
 pub const CHECK: &str = "check";
 
@@ -802,6 +805,13 @@ impl Geometry for WorkerGeometry {
     /// nothing a search for the crashing feature could find.
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.call_method(QUERY, request.clone(), Tries::Two)
+            .map_err(|err| tool_error(&err))
+    }
+
+    /// It writes nothing, and the second worker has read the file before
+    /// ([`crate::imports`]). A crash is tried once more, as for a query.
+    fn outlines(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.call_method(OUTLINES, request.clone(), Tries::Two)
             .map_err(|err| tool_error(&err))
     }
 

@@ -1,6 +1,6 @@
-//! The files a project refers to: STEP and STL models brought in as
-//! reference bodies, and the images its blueprints show (F-700, F-704,
-//! F-709; architecture, "Files brought in").
+//! The files a project refers to: models brought in as reference bodies, the
+//! images its blueprints show, and the drawings whose outlines its sketches
+//! hold (F-700, F-701, F-704, F-709; architecture, "Files brought in").
 //!
 //! A file lies in the project's `references/` folder under the SHA-256 of
 //! its bytes, and `references.lock` holds what is known of it: the name it
@@ -51,34 +51,73 @@ pub fn ratio(one_to: f64) -> String {
     format!("1:{one_to}")
 }
 
+/// How a file is named, as a message says it.
+pub const NAMED: &str =
+    "a file is named by its SHA-256 and step, stl, 3mf, obj, svg, dxf, png, jpg or webp";
+
 /// What a file is, by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
     Step,
     Stl,
+    #[serde(rename = "3mf")]
+    ThreeMf,
+    Obj,
+    Svg,
+    Dxf,
     Png,
     Jpg,
     Webp,
 }
 
 impl Format {
-    pub const ALL: [Self; 5] = [Self::Step, Self::Stl, Self::Png, Self::Jpg, Self::Webp];
+    pub const ALL: [Self; 9] = [
+        Self::Step,
+        Self::Stl,
+        Self::ThreeMf,
+        Self::Obj,
+        Self::Svg,
+        Self::Dxf,
+        Self::Png,
+        Self::Jpg,
+        Self::Webp,
+    ];
 
     /// The extension its files have in `references/`.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Step => "step",
             Self::Stl => "stl",
+            Self::ThreeMf => "3mf",
+            Self::Obj => "obj",
+            Self::Svg => "svg",
+            Self::Dxf => "dxf",
             Self::Png => "png",
             Self::Jpg => "jpg",
             Self::Webp => "webp",
         }
     }
 
-    /// Whether it is a picture, for a blueprint, and not a model.
+    /// Whether it is a picture, for a blueprint.
     pub fn is_image(self) -> bool {
         matches!(self, Self::Png | Self::Jpg | Self::Webp)
+    }
+
+    /// Whether it is a drawing of lines, whose outlines a sketch takes
+    /// (F-701).
+    pub fn is_drawing(self) -> bool {
+        matches!(self, Self::Svg | Self::Dxf)
+    }
+
+    /// Whether it is a model, which stands in a part as a reference body.
+    pub fn is_model(self) -> bool {
+        !self.is_image() && !self.is_drawing()
+    }
+
+    /// Whether it is a model whose numbers have no unit of their own.
+    pub fn takes_unit(self) -> bool {
+        matches!(self, Self::Stl | Self::Obj)
     }
 
     /// The format of the file named `file` in `references/`:
@@ -123,7 +162,7 @@ impl ReferenceFile {
     /// nothing of the record.
     pub fn problem(&self, file: &str) -> Option<&'static str> {
         let Some(format) = Format::of(file) else {
-            return Some("a file is named by its SHA-256 and step, stl, png, jpg or webp");
+            return Some(NAMED);
         };
         let one_line = |text: &str, most: usize| {
             !text.trim().is_empty()
@@ -142,7 +181,7 @@ impl ReferenceFile {
         } else if !(1..=MAX_BYTES).contains(&self.bytes) {
             Some("a file has 1 byte to 64 MB")
         } else if format.is_image() != self.pixels.is_some() {
-            Some("an image has a width and a height in pixels, and a model has none")
+            Some("an image has a width and a height in pixels, and no other file has")
         } else if self
             .pixels
             .is_some_and(|size| size.iter().any(|side| !(1..=MAX_PIXELS).contains(side)))
