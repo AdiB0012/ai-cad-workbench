@@ -13,6 +13,7 @@
   import { findingAction, nameLabels, openFindings, ownLabels, ownTitle, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import { OnModel, type Picked as SizedPick } from '../lib/edit/on-model.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
+  import { farthest } from '../lib/menu/trace';
   import { versionName } from '../lib/versions';
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
@@ -40,6 +41,7 @@
   import { pictureKey, pictureStands } from '../lib/viewport/picture';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
   import { NO_MARKS, type Marks } from '../lib/viewport/marks';
+  import { NO_TRACES, type TraceDrawing } from '../lib/viewport/traces';
   import { MAP_COLORS, printWay } from '../lib/viewport/overhang';
   import {
     analyzeGhost,
@@ -79,6 +81,8 @@
   import ImportPanel from './ImportPanel.svelte';
   import Measurements from './Measurements.svelte';
   import MirrorForm from './MirrorForm.svelte';
+  import TracedBodyForm from './TracedBodyForm.svelte';
+  import TraceForm from './TraceForm.svelte';
   import ReadyPartForm from './ReadyPartForm.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
@@ -152,6 +156,18 @@
   });
   $effect(() => {
     if (menu.bar === 'mirrored' && !mirrored && !menu.sending) menu.bar = null;
+  });
+
+  /** The blueprint the open form traces a line on, with the line it draws anew. The blueprint can go meanwhile, and the form with it. */
+  const tracedOn = $derived(core.imports.blueprints.find(({ id }) => id === menu.trace?.blueprint));
+  const redrawn = $derived(menu.trace?.line ? (core.imports.traces.find(({ part, feature }) => part === menu.trace?.line?.part && feature === menu.trace.line.feature) ?? null) : null);
+  $effect(() => {
+    if (menu.bar === 'trace' && !tracedOn && !menu.sending) menu.bar = null;
+  });
+  /** The part whose lines the open form lays a body along, while it has some. */
+  const bodyPart = $derived(core.imports.traces.find(({ part }) => part === menu.traced)?.part);
+  $effect(() => {
+    if (menu.bar === 'traced' && !bodyPart && !menu.sending) menu.bar = null;
   });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
@@ -1389,6 +1405,29 @@
       return size_px ? [{ id, file: blueprint.file, sheet, size_px, opacity_pct: blueprint.opacity_pct, points }] : [];
     }),
   );
+
+  // F-101: the lines traced on them, where the user models the parts. A line
+  // goes out of sight with its blueprint and with its part.
+  const drawnTraces = $derived.by((): TraceDrawing => {
+    if (view.mode !== 'design') return NO_TRACES;
+    const hidden = hiddenParts();
+    const { laying } = menu;
+    const lines = (drafted?.traces ?? core.imports.traces).filter(({ part, blueprint }) => !hidden.has(part) && (blueprint === null || !view.hiddenSheets.has(blueprint)));
+    const picked = (part: string, id: string) => core.selection?.part === part && core.selection.feature.id === id;
+    /** Whether the open form makes the body: the part has none of that name yet. */
+    const coming = (part: string, body: string) => part === menu.traced && !core.parts.find(({ id }) => id === part)?.features.some(({ id }) => id === body);
+    const sheet = sheets.find(({ id }) => id === laying?.id)?.sheet;
+    return {
+      lines: lines.map(({ part, feature, curve_mm }) => ({
+        along_mm: curve_mm,
+        stands_out: laying?.line ? laying.line.part === part && laying.line.feature === feature : picked(part, feature),
+      })),
+      dots: laying?.dots && sheet ? { sheet, ...laying.dots } : null,
+      // A body says how near it is while its form is open, and later once it or a line of it is picked.
+      tags: farthest(lines, ({ part, feature }, body) => (menu.bar === 'traced' ? coming(part, body) : picked(part, feature) || picked(part, body))),
+    };
+  });
+  $effect(() => scene?.setTraces(drawnTraces));
   /** How many blueprints the view draws, for tests. */
   let sheeted = $state(0);
   /** Where the view was before a blueprint's form turned to its image, and the image as it lay last. */
@@ -1447,10 +1486,16 @@
     return laid && !laid.blueprint.locked && actions.isEnabled(`blueprint.edit.${laid.id}`) ? laid.id : null;
   }
 
+  /** How near to a point a click is on it, in CSS pixels. */
+  const ON_POINT_PX = 8;
+
   /** Sets the next point of the blueprint whose form is open, where the user clicked on its image. */
   function pointAt(x: number, y: number): void {
     const at = scene?.pickSheet(x, y);
-    if (at && at.id === menu.laying?.id) menu.laying.onpoint?.(at.px);
+    if (!at || at.id !== menu.laying?.id) return;
+    // How many pixels of the image one of the screen is, there.
+    const beside = scene?.pickSheet(x + 1, y) ?? scene?.pickSheet(x - 1, y);
+    menu.laying.onpoint?.(at.px, beside ? ON_POINT_PX * Math.hypot(beside.px[0] - at.px[0], beside.px[1] - at.px[1]) : 0);
   }
 
   // F-600: where the model balances, which way a part prints, and which of
@@ -1953,6 +1998,10 @@
           {#key menu.ready}<ReadyPartForm ready={menu.ready} />{/key}
         {:else if menu.bar === 'over'}
           {#if overModel && menu.over}{#key `${menu.over.part}.${menu.over.feature}`}<BodyOverForm part={menu.over.part} model={overModel} />{/key}{/if}
+        {:else if menu.bar === 'trace'}
+          {#if tracedOn}{#key menu.opened}<TraceForm laid={tracedOn} line={redrawn} />{/key}{/if}
+        {:else if menu.bar === 'traced'}
+          {#if bodyPart}{#key bodyPart}<TracedBodyForm part={bodyPart} />{/key}{/if}
         {:else if menu.bar === 'mirrored'}
           {#if mirrored}{#key `${mirrored.of.id}.${mirrored.image?.id}`}<MirrorForm of={mirrored.of} image={mirrored.image} />{/key}{/if}
         {:else}

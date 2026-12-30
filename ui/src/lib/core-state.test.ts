@@ -53,7 +53,7 @@ const EMPTY: Slices = {
   materials: { materials: [], editable: false, error: null },
   components: { components: [], editable: false, error: null },
   component_files: { open: false, over: false, step_file: null, datasheet: null, refused: null, fields: [], loose: [] },
-  imports: { one_to: 1, followed: false, files: [], blueprints: [] },
+  imports: { one_to: 1, followed: false, files: [], blueprints: [], traces: [] },
   versions: { variants: [], versions: [], comparing: null },
   targets: { printers: [], materials: [] },
   checks: [],

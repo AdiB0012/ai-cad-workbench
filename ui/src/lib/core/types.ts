@@ -966,6 +966,8 @@ export interface ImportsView {
   followed: boolean;
   files: ReferenceFile[];
   blueprints: BlueprintView[];
+  /** The lines the user traced on them, by part. */
+  traces: TraceView[];
 }
 
 /** A file the project holds, by what its owner said of it (F-709). */
@@ -1019,6 +1021,25 @@ export interface BlueprintView {
   id: string;
   blueprint: Blueprint;
   sheet: Sheet;
+}
+
+/** The edge of a body that a line on a blueprint traces: the upper and the lower one on a side view, a side on a top view, and half the outline on a front view. */
+export type TraceEdge = 'top' | 'bottom' | 'side' | 'other_side' | 'front';
+
+/** A line the user traced on a blueprint (F-700, F-101). */
+export interface TraceView {
+  part: string;
+  /** Its sketch. */
+  feature: string;
+  edge: TraceEdge;
+  /** The blueprint to draw it anew on, or `null` once that is gone. */
+  blueprint: string | null;
+  /** The places it runs through, in pixels of that image. */
+  points_px: [number, number][];
+  /** Places all along it, in the part, to draw it by. */
+  curve_mm: Vec3[];
+  /** The bodies that follow it, by their lofts: the largest distance between the two, and where on the line that is. */
+  bodies: { feature: string; off_mm: number; at_mm: Vec3 }[];
 }
 
 /** A file the user picked to bring in, as the core read it (F-700). */
@@ -1881,6 +1902,8 @@ export interface PreviewView {
   rules: RuleChange[];
   /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
   blueprints: BlueprintView[] | null;
+  /** All lines traced on them as the change leaves them, or `null` when it changes none, nor how near a body stays to one. */
+  traces: TraceView[] | null;
   /** How the change lays each part of its model on the plate. */
   plates: OnPlate[];
   /** The print checks of each part of `parts` that the change adds or alters, as it leaves the part (F-504). */
@@ -3911,6 +3934,13 @@ export type Why =
   | { kind: 'still_mirrored'; place: string; other: string }
   | { kind: 'mirrored_across'; place: string }
   | { kind: 'lies_with'; other: string }
+  | { kind: 'other_view'; needs: 'side' | 'top' | 'front' }
+  | { kind: 'turns_round'; first: number; second: number }
+  | { kind: 'no_line'; edge: TraceEdge }
+  | { kind: 'several_lines'; edge: TraceEdge; lines: string }
+  | { kind: 'lines_too_close'; along: string; at: string; least: string }
+  | { kind: 'same_side'; first: string; second: string }
+  | { kind: 'not_from_the_middle' | 'no_shared_stretch' }
   | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */

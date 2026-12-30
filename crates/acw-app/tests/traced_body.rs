@@ -344,3 +344,32 @@ fn a_body_follows_a_line_that_is_drawn_anew() {
     let section = cut(&app.solid(), 0, -10.3);
     assert_eq!(heights(&section, 0.0).len(), 2);
 }
+
+/// The calls the window's two forms make, which `ui/src/lib/menu/trace.test.ts`
+/// holds them to: a line into a new part, one beside it, and a body with a
+/// section the user named.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn what_the_forms_send_makes_a_body() {
+    let text = include_str!("../../../ui/tests/traced-by-hand.json");
+    let by_hand: Value = serde_json::from_str(text).unwrap();
+    let steps = |of: &Value| serde_json::from_value::<Vec<EditCall>>(of.clone()).unwrap();
+    let mut app = App::new();
+    let laid = blueprints(&app.picture);
+    app.done(&laid);
+    let sent = [&by_hand["lines"][0], &by_hand["lines"][1], &by_hand["body"]];
+    for calls in sent.map(steps) {
+        let draft = app.wb.preview_all(&calls, app.revision(), AT).unwrap();
+        assert!(draft.result.ok, "{:?}", draft.result.error);
+        let done = app.wb.edit_all(&calls, "By hand", app.revision(), AT);
+        assert!(done.unwrap().ok);
+        app.wb.publish();
+    }
+    let slices = app.settle();
+    let near = |line: &TraceView| (line.part == "body").then_some(line.bodies.len());
+    let near: Vec<_> = slices.imports.traces.iter().map(near).collect();
+    assert_eq!(near, [Some(1), Some(1)]);
+    let part = slices.parts.iter().find(|part| part.id == "body").unwrap();
+    let ids: Vec<&str> = part.features.iter().map(|f| f.id.as_str()).collect();
+    assert!(ids.contains(&"body_front_of_cockpit"), "{ids:?}");
+}

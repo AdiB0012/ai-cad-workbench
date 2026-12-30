@@ -10,7 +10,7 @@ import type { CoreState } from '../core-state.svelte';
 import { t, type MessageKey } from '../i18n/index.svelte';
 import { READY_PARTS, type ReadyPart } from '../ready';
 import type { View } from '../view.svelte';
-import type { EditMenu } from './edit-menu.svelte';
+import type { EditMenu, OtherForm } from './edit-menu.svelte';
 
 /** One thing a button makes: a tool, with the group of fields its form asks for where the tool takes one of several. */
 export interface Way {
@@ -103,12 +103,25 @@ export function openMirror(window: Window, of: string, image: string | null, sta
   openTool(window, 'mirrored', stands ? 'assemble' : 'design');
 }
 
+/** Opens the form that traces a line on `blueprint`, or the one that draws `line` anew (F-101). */
+export function openTrace(window: Window, blueprint: string, line: { part: string; feature: string } | null = null): void {
+  window.view.hiddenSheets.delete(blueprint);
+  window.menu.trace = { blueprint, line };
+  openTool(window, 'trace');
+}
+
+/** Opens the form that lays a body along the lines traced in `part` (F-101). */
+export function openTraced(window: Window, part: string): void {
+  window.menu.traced = part;
+  openTool(window, 'traced');
+}
+
 /**
  * Opens the form of the button `id`. The bar is Design's, so another `mode`
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over' | 'mirrored', mode: 'design' | 'assemble' = 'design'): void {
+export function openTool({ actions, view, menu }: Window, id: DesignTool | OtherForm, mode: 'design' | 'assemble' = 'design'): void {
   view.mode = mode;
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');

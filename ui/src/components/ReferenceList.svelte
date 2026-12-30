@@ -13,7 +13,8 @@
   import { lockedBy } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { asText, keepCall, originOf, type Origin } from '../lib/menu/imports';
-  import { partName, readable } from '../lib/names.svelte';
+  import { isTraceable, tracesOf } from '../lib/menu/trace';
+  import { fullName, partName, readable } from '../lib/names.svelte';
   import { importsOf, originText } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -26,7 +27,9 @@
   const menu = getContext<EditMenu>('menu');
   const view = getContext<View>('view');
 
-  const { files, blueprints, one_to } = $derived(core.imports);
+  const { files, blueprints, traces, one_to } = $derived(core.imports);
+  /** The parts with the lines a body needs, which no body follows yet. */
+  const ready = $derived([...new Set(traces.map(({ part }) => part))].filter((part) => isTraceable(tracesOf(traces, part).filter(({ bodies }) => bodies.length === 0))));
   /** Whether anything in the project is as large as the real thing, so its scale means something. */
   const scaled = $derived(one_to !== 1 || blueprints.some((b) => b.blueprint.full_size) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
 
@@ -136,10 +139,25 @@
                 <ActionButton id={`blueprint.edit.${id}`}><Icon name="edit" size={12} /></ActionButton>
                 <ActionButton id={`blueprint.remove.${id}`}><Icon name="remove" size={12} /></ActionButton>
               </div>
+              {@const drawn = traces.filter((line) => line.blueprint === id)}
+              {#if drawn.length > 0}
+                <ul class="traces" aria-label={t('trace.on', { name: readable(id) })}>
+                  {#each drawn as line (`${line.part}.${line.feature}`)}
+                    <li class="line">
+                      <span class="name">{fullName(line.part, line.feature)}</span>
+                      <ActionButton id={`trace.redraw.${line.part}.${line.feature}`}><Icon name="edit" size={12} /></ActionButton>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+              <ActionButton id={`trace.line.${id}`} variant="text" tone="secondary" />
             {/each}
           </li>
         {/each}
       </ul>
+      {#each ready as part (part)}
+        <div class="ready"><ActionButton id={`trace.body.${part}`} variant="text" tone="secondary" /></div>
+      {/each}
     </div>
   </TreeSection>
 {/if}
@@ -178,6 +196,19 @@
   }
   .sheet {
     margin-left: -4px;
+  }
+  .traces {
+    max-height: none;
+    padding-left: 18px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .traces li {
+    padding: 0;
+    border: 0;
+  }
+  .ready {
+    padding-top: 6px;
   }
   .sheet.hidden .name,
   .lock {

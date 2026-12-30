@@ -68,6 +68,19 @@ export function whyText(why: Why): string {
       return t('refused.mirrored_across', { place: partName(why.place) });
     case 'lies_with':
       return t('refused.lies_with', { other: readable(why.other) });
+    // A line traced on a blueprint, or a body along such lines (F-700, F-101).
+    case 'other_view':
+      return t(`refused.other_view.${why.needs}`);
+    case 'turns_round':
+      return t('refused.turns_round', { first: why.first, second: why.second });
+    case 'no_line':
+      return t(`refused.no_line.${why.edge}`);
+    case 'several_lines':
+      return t('refused.several_lines', { edge: t(`trace.edge.${why.edge}`), lines: why.lines.split(', ').map(readable).join(', ') });
+    case 'lines_too_close':
+      return t('refused.lines_too_close', { along: why.along, at: number(why.at), least: number(why.least) });
+    case 'same_side':
+      return t('refused.same_side', { first: readable(why.first), second: readable(why.second) });
     case 'bad_arguments':
       return t('refused.bad_arguments', { function: why.function });
     default:
@@ -102,8 +115,8 @@ const NO_FIELDS = ['part', 'set', 'move_after', 'suppressed'];
  * as "At Y". Empty where the form holds one field only.
  */
 function place({ tool, part, feature, field: named }: ToolError): string {
-  // A split joint's `wall_mm` is a distance from the wall; here it is the wall itself.
-  const field = tool?.startsWith('add_body_over') && named === 'wall_mm' ? 'thickness_mm' : named;
+  // A split joint's `wall_mm` is a distance from the wall; that of a body is the wall itself.
+  const field = (tool?.startsWith('add_body_over') || tool?.startsWith('add_traced_body')) && named === 'wall_mm' ? 'thickness_mm' : named;
   const placeOf = tool?.startsWith('set_steering') ? steeringPlace : layoutPlace;
   if (!part) return (field && placeOf(field)) || '';
   const name = feature ? fullName(part, feature) : partName(part);

@@ -13,6 +13,9 @@ import type { DesignTool } from './design-bar';
 import type { Reference, Target, ToolForm } from './forms';
 import type { ShownFrom } from './imports';
 
+/** The forms beside the view that no button of the Design tool bar opens. */
+export type OtherForm = 'ready' | 'over' | 'mirrored' | 'trace' | 'traced';
+
 /** An open menu: about the selection or the picked feature, at a point of the window. */
 export interface OpenMenu {
   about: 'selection' | 'feature';
@@ -46,10 +49,13 @@ export interface Laying {
   size_px: [number, number];
   /** Where the image shows the model from: the view turns there when the form opens, and when that changes. */
   from: ShownFrom;
-  /** The two points its size goes by, in pixels of the image, or `null` for one that is not there yet. */
-  points: [[number, number] | null, [number, number] | null];
-  /** Takes the point the user clicks next, or `null` while a click means what it always does. */
-  onpoint: ((px: [number, number]) => void) | null;
+  /** The two points its size goes by, in pixels of the image, or `null` for one that is not there yet, and for both where the form asks for neither. */
+  points: [[number, number] | null, [number, number] | null] | null;
+  /** The line being traced on it, by its part and its sketch, its points, and which of them the core calls wrong (F-101). */
+  line?: { part: string; feature: string };
+  dots?: { at: [number, number][]; wrong: number[] };
+  /** Takes the point the user clicks next, or `null` while a click means what it always does. `reach` is how near to another point a click is on it, in pixels of the image. */
+  onpoint: ((px: [number, number], reach: number) => void) | null;
 }
 
 /** Where the menu of a row opens: at the pointer, or below the row for the keyboard's menu key. */
@@ -82,14 +88,18 @@ export class EditMenu {
   turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
-  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), or the one of a mirrored part (F-101). */
-  bar = $state<DesignTool | 'ready' | 'over' | 'mirrored' | null>(null);
+  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), or one of the two that shape a body from blueprints. */
+  bar = $state<DesignTool | OtherForm | null>(null);
   /** The ready-made part its form is for. */
   ready = $state<ReadyPart>('motor_mount');
   /** The imported model its form builds a body over. */
   over = $state.raw<{ part: string; feature: string } | null>(null);
   /** The part its form mirrors, and the mirror image it changes, or `null` for a new one. */
   mirror = $state.raw<{ of: string; image: string | null } | null>(null);
+  /** The blueprint its form traces a line on, and the line it draws anew, by its part and its sketch, or `null` for a new one (F-101). */
+  trace = $state.raw<{ blueprint: string; line: { part: string; feature: string } | null } | null>(null);
+  /** The part whose traced lines its form lays a body along. */
+  traced = $state<string | null>(null);
   /** The component the library sends to the bar's Component form, which takes it and clears it (F-404). */
   component = $state<string | null>(null);
   /** The blueprint whose form the bar's Import opens, which takes it and clears it; without one it asks for a file (F-700). */
