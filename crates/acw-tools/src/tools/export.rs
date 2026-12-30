@@ -91,7 +91,7 @@ impl Tool for Export {
         risk: Risk::Safe,
         executor: &[Runs::Worker],
         fit_critical: false,
-        summary: "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209).",
+        summary: "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it.",
         requirements: &["F-702", "F-509", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,

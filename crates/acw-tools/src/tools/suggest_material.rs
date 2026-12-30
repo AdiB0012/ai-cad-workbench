@@ -151,8 +151,7 @@ pub struct SuggestMaterialInput {
     /// A part whose own target counts, not the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    /// Another printer than the target's, as the target picker asks before
-    /// it is set.
+    /// Another printer than the target's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

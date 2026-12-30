@@ -30,6 +30,7 @@ use crate::units::Dimension;
 use acw_rules::component::Category;
 use acw_rules::joint::{DovetailEnd, PinEnd};
 use acw_rules::snap::SnapEnd;
+use acw_rules::standard::{Head, NutStyle};
 
 /// What a feature is, in one line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -150,6 +151,26 @@ pub fn bought(state: &ProjectState, values: &Evaluation) -> Vec<Bought> {
     all
 }
 
+/// The bought parts that stand in `part` once, by the feature whose solids
+/// they are in a rebuild: the one that places them, or the pattern or the
+/// mirror that copies them. Each kind comes with how many of it that is.
+pub fn stand_under(
+    state: &ProjectState,
+    part: &str,
+    values: &Evaluation,
+) -> BTreeMap<String, Vec<(Item, u32)>> {
+    let mut all: BTreeMap<String, Vec<(Item, u32)>> = BTreeMap::new();
+    for placed in Graph::of(state, part, values).placed() {
+        let Put::Bought { item, .. } = placed.put else {
+            continue;
+        };
+        for (feature, count) in placed.under {
+            all.entry(feature).or_default().push((item.clone(), count));
+        }
+    }
+    all
+}
+
 /// Counts what `holder` holds of `item` in `all`.
 pub(crate) fn add(all: &mut Vec<Bought>, item: Item, holder: Holder) {
     match all.iter_mut().find(|b| b.item == item) {
@@ -223,6 +244,31 @@ impl Item {
             say(&length.to_string());
         }
         key
+    }
+
+    /// What one of it weighs, in g (F-406). None for a component, whose spec
+    /// says it, for a bought gear, whose material nobody named, and for a size
+    /// or a length nobody knows.
+    pub fn mass_g(&self) -> Option<f64> {
+        let tables = acw_rules::standard::builtin().ok()?;
+        let size = self.size.as_deref()?;
+        let mass = match (self.kind, self.style) {
+            ("screw", style) => {
+                let head = match style {
+                    Some("button_head") => Head::ButtonHead,
+                    Some("countersunk") => Head::Countersunk,
+                    _ => Head::SocketHead,
+                };
+                tables.screw_g(head, size, self.length_mm?)
+            }
+            ("nut", Some("thin")) => tables.nut_g(NutStyle::Thin, size),
+            ("nut", _) => tables.nut_g(NutStyle::Hex, size),
+            ("heat_insert", _) => tables.insert_g(size),
+            ("bearing", _) => tables.bearing_g(size),
+            ("shaft", _) => tables.shaft_g(size, self.length_mm?),
+            _ => return None,
+        };
+        mass.ok()
     }
 
     /// Where it comes in the list: by kind, then the size as a number, so
@@ -614,9 +660,10 @@ impl<'a> Graph<'a> {
                         let sum = own.entry(at).or_default();
                         *sum = sum.saturating_add(more);
                     }
-                    for (&at, &more) in &own {
+                    for (&at, &more) in own.iter().filter(|(_, more)| **more > 0) {
                         if let Some(first) = placed.get_mut(at) {
                             first.count = first.count.saturating_add(more);
+                            first.under.push((common.id.to_string(), more));
                         }
                     }
                     adds.insert(common.id, own);
@@ -631,6 +678,7 @@ impl<'a> Graph<'a> {
                 feature: common.id.to_string(),
                 put,
                 count,
+                under: vec![(common.id.to_string(), count)],
             });
         }
         placed
@@ -658,6 +706,9 @@ pub(crate) struct Placed {
     pub feature: String,
     pub put: Put,
     pub count: u32,
+    /// The same count by the feature whose solids they are: its own, and those
+    /// of the patterns and mirrors that copy it.
+    pub under: Vec<(String, u32)>,
 }
 
 fn counted(n: usize) -> Option<u32> {

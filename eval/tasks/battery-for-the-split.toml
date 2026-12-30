@@ -1,0 +1,69 @@
+# Where the battery goes for the weight the user wants on the front wheels
+# (F-406). No size says where that is: the plate and the wheels are printed,
+# the motor and the battery weigh what the library says, and the balance puts
+# them together. By hand: the car weighs 548.4 g, the plate and the wheels are
+# as heavy in front as behind, and the motor's 160 g stand 80 mm behind the
+# middle. With 300 mm between the axles, the battery's 224 g give 45 % in front
+# at (12800 - 0.05 * 300 * 548.4) / 224 = 20.4 mm, and 48 % at 42.5 mm.
+id = "battery-for-the-split"
+group = "assembly"
+title = "The battery where the front wheels carry the wanted share, then a larger one"
+covers = ["F-404", "F-406", "F-111"]
+setup = "car-to-balance"
+
+[[round]]
+say = "This is my car so far: the plate, the wheels and the motor. Put my battery on the plate as well, the Gens Ace Redline 2S 5000: lying flat, lengthwise, centred between left and right. Find the place where the front wheels carry 45 % of the weight."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "balance"
+  front_pct = 45
+
+  # It lies flat on the plate, lengthwise and in the middle. Half a point is
+  # 3.7 mm of its way.
+  [[round.check]]
+  kind = "placed"
+  part = "battery"
+  mm = [139, 47, 18.5]
+  middles_mm = [[20.4, 0, 37.25]]
+  tol_mm = 4
+
+  # The motor stays where it was.
+  [[round.check]]
+  kind = "placed"
+  part = "motor"
+  mm = [35.8, 35.8, 50]
+  middles_mm = [[-80, 0, 53]]
+
+  [[round.check]]
+  kind = "clear"
+
+[[round]]
+say = "It still steers badly. I want 48 % on the front wheels."
+questions = "none"
+
+  [[round.check]]
+  kind = "balance"
+  front_pct = 48
+
+  # It lies flat on the plate, lengthwise and in the middle.
+  [[round.check]]
+  kind = "placed"
+  part = "battery"
+  mm = [139, 47, 18.5]
+  middles_mm = [[42.5, 0, 37.25]]
+  tol_mm = 4
+
+  # The motor stays where it was.
+  [[round.check]]
+  kind = "placed"
+  part = "motor"
+  mm = [35.8, 35.8, 50]
+  middles_mm = [[-80, 0, 53]]
+
+  [[round.check]]
+  kind = "clear"

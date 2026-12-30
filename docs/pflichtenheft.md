@@ -604,14 +604,15 @@ The plan of the whole build is the start page of a project (F-901). It takes the
 
 ### Analyze mode
 
-The mode answers questions about the model and changes nothing in it. Its tool bar has five buttons: Mass, Centre of mass, Strength, Overhang map and Compare. Strength is grey until F-601 is built.
+The mode answers questions about the model. Its tool bar has six buttons: Mass, Centre of mass, Balance, Strength, Overhang map and Compare. Strength is grey until F-601 is built. Only Balance can change the model, and only at the user's click: the wanted share, the place of a battery and the cables.
 
 - **Mass:** one part, or all printed parts with their sum (F-600).
 - **Centre of mass:** a marker in the view, for one part or for all parts where they stand.
+- **Balance:** the whole vehicle with its components and screws (F-406): what it weighs and what is missing from the sum, where its centre of mass is, what each axle carries, and how far that is from the share the user wants. The battery can be dragged ahead or back, and the split follows while it moves. The panel says whether the battery comes out without taking anything else off, and how long each cable has to be.
 - **Overhang map:** each part coloured by how far its faces lean out as it prints, with a legend that shows the limit (F-504). The colours can be told apart in both themes and by colour-blind users.
 - **Compare:** the size, the mass and the checks of two parts side by side, or of a part before and after a change that waits.
 
-Each result names what it assumes and how exact it is (F-608). None of the four needs a connected model.
+Each result names what it assumes and how exact it is (F-608). None of the five needs a connected model.
 
 ### Component library
 

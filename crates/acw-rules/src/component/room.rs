@@ -85,6 +85,36 @@ impl ZoneKind {
 }
 
 impl Block {
+    fn volume_mm3(&self) -> f64 {
+        match *self {
+            Self::Square { min_mm, max_mm } => (0..3).map(|i| max_mm[i] - min_mm[i]).product(),
+            Self::Round {
+                d_mm,
+                inner_d_mm,
+                from_mm,
+                to_mm,
+                ..
+            } => {
+                let hollow = inner_d_mm.unwrap_or_default();
+                std::f64::consts::PI / 4.0 * (d_mm * d_mm - hollow * hollow) * (to_mm - from_mm)
+            }
+        }
+    }
+
+    fn middle_mm(&self) -> [f64; 3] {
+        match *self {
+            Self::Square { min_mm, max_mm } => {
+                std::array::from_fn(|i| (min_mm[i] + max_mm[i]) / 2.0)
+            }
+            Self::Round {
+                at_mm: [x, y],
+                from_mm,
+                to_mm,
+                ..
+            } => [x, y, (from_mm + to_mm) / 2.0],
+        }
+    }
+
     /// How far the block reaches along the unit vector `way`, both ways, from
     /// the component's origin.
     pub fn reach(&self, way: [f64; 3]) -> [f64; 2] {
@@ -114,7 +144,67 @@ impl Block {
     }
 }
 
+/// Where a cable leaves the component, in its own frame (F-406).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Plug {
+    pub at_mm: [f64; 3],
+    /// The way out of it, a unit vector along an axis, and how far a plug or
+    /// a bend needs the room there. None where the spec says nothing of a
+    /// connector or of cables: the cable then starts at the middle.
+    pub out: Option<([f64; 3], f64)>,
+}
+
 impl Component {
+    /// Where its cable leaves it: at its connector, else where its spec keeps
+    /// room for cables, else nobody knows and it is the middle.
+    pub fn plug(&self) -> Plug {
+        let [across, along, [low, high]] = self.extent_mm();
+        let middle = |[a, b]: [f64; 2]| (a + b) / 2.0;
+        let (x, y, z) = (middle(across), middle(along), (low + high) / 2.0);
+        let zones = self.keep_out.iter().flat_map(|keep_out| &keep_out.zones);
+        let zone = zones
+            .filter(|zone| matches!(zone.zone, ZoneKind::Connector | ZoneKind::Cables))
+            .min_by_key(|zone| zone.zone != ZoneKind::Connector);
+        let Some(zone) = zone else {
+            return Plug {
+                at_mm: [x, y, z],
+                out: None,
+            };
+        };
+        let at = (zone.from_mm.unwrap_or(low) + zone.to_mm.unwrap_or(high)) / 2.0;
+        let (at_mm, way) = match zone.side {
+            Side::Mount => ([x, y, low], [0.0, 0.0, -1.0]),
+            Side::Away => ([x, y, high], [0.0, 0.0, 1.0]),
+            Side::East => ([across[1], y, at], [1.0, 0.0, 0.0]),
+            Side::West => ([across[0], y, at], [-1.0, 0.0, 0.0]),
+            Side::North => ([x, along[1], at], [0.0, 1.0, 0.0]),
+            Side::South => ([x, along[0], at], [0.0, -1.0, 0.0]),
+            // To any side: the way it takes is not known.
+            Side::Around => {
+                let at_mm = [x, y, at];
+                return Plug { at_mm, out: None };
+            }
+        };
+        Plug {
+            at_mm,
+            out: Some((way, zone.reach_mm)),
+        }
+    }
+
+    /// The middle of what it takes up, by volume: where its weight sits, as far
+    /// as its outside says. None for a component of no size (F-406).
+    pub fn middle_mm(&self) -> Option<[f64; 3]> {
+        let blocks = self.takes();
+        let each = blocks
+            .iter()
+            .map(|(_, block)| (block.volume_mm3(), block.middle_mm()));
+        let all: Vec<(f64, [f64; 3])> = each.collect();
+        let whole: f64 = all.iter().map(|(volume, _)| volume).sum();
+        (whole > 0.0).then(|| {
+            std::array::from_fn(|i| all.iter().map(|(v, at)| v * at[i]).sum::<f64>() / whole)
+        })
+    }
+
     /// What the component takes up. The sizes nobody knows are not in it.
     pub fn takes(&self) -> Vec<(Takes, Block)> {
         self.solid().map(|solid| takes(&solid)).unwrap_or_default()
@@ -299,6 +389,36 @@ mod tests {
         }
         let low = "side = \"east\"\nreach_mm = 5\nfrom_mm = -27\nto_mm = -20";
         assert_eq!(reaches(SQUARE, low)[2], [-27.0, -20.0]);
+    }
+
+    /// F-406: a cable starts at the middle of the side its zone is on, and
+    /// goes on as far as that zone reaches.
+    #[test]
+    fn a_cable_leaves_at_the_connector() {
+        let plug = |zone: &str| component(SQUARE, zone).plug();
+        let low = "side = \"west\"\nreach_mm = 5\nfrom_mm = -27\nto_mm = -21";
+        let west = Plug {
+            at_mm: [-20.0, 0.0, -24.0],
+            out: Some(([-1.0, 0.0, 0.0], 5.0)),
+        };
+        assert_eq!(plug(low), west);
+        let up = plug("side = \"away\"\nreach_mm = 8");
+        assert_eq!(up.at_mm, [0.0, 0.0, 10.0]);
+        assert_eq!(up.out, Some(([0.0, 0.0, 1.0], 8.0)));
+        // Nobody knows to which side it goes, or where it is at all.
+        let middle = Plug {
+            at_mm: [0.0, 0.0, -8.5],
+            out: None,
+        };
+        assert_eq!(plug("side = \"around\"\nreach_mm = 5"), middle);
+        let mut bare = component(SQUARE, low);
+        bare.keep_out = None;
+        assert_eq!(bare.plug(), middle);
+        // The connector says it before the room for the cables does.
+        let both = format!(
+            "{low}\n[[keep_out.zones]]\nzone = \"connector\"\nside = \"east\"\nreach_mm = 9"
+        );
+        assert_eq!(plug(&both).out, Some(([1.0, 0.0, 0.0], 9.0)));
     }
 
     /// The room all round leaves out the component itself, square or round.

@@ -127,6 +127,7 @@ pub fn name(check: &Check) -> String {
         Check::Clear { min_mm } if *min_mm > 0.0 => format!("clear {min_mm} mm"),
         Check::Clear { .. } => "clear".into(),
         Check::Assembled {} => "assembled".into(),
+        Check::Balance { front_pct, .. } => format!("balance {front_pct} % in front"),
         Check::MovesFreely { min_mm } => format!("moves_freely {min_mm} mm"),
         Check::InLine { parts, count, .. } => {
             format!("in_line {} to {} x{count}", parts[0], parts[1])
@@ -631,6 +632,10 @@ impl<'a> Measurer<'a> {
             Check::Moves { .. } => Some(self.moves(check)),
             Check::Clear { min_mm } => Some(self.clear(*min_mm)),
             Check::Assembled {} => Some(self.assembled()),
+            Check::Balance {
+                front_pct,
+                tol_points,
+            } => Some(self.balance(*front_pct, *tol_points)),
             Check::MovesFreely { min_mm } => Some(self.moves_freely(*min_mm)),
             Check::InLine {
                 parts,
@@ -718,6 +723,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::Balance { .. }
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
@@ -847,6 +853,7 @@ impl<'a> Measurer<'a> {
             | Check::Moves { .. }
             | Check::Clear { .. }
             | Check::Assembled {}
+            | Check::Balance { .. }
             | Check::MovesFreely { .. }
             | Check::InLine { .. }
             | Check::Together { .. }
@@ -1334,6 +1341,24 @@ impl<'a> Measurer<'a> {
             format!("{} is stuck: {by}", name(&one["what"]))
         });
         Err(stuck.collect::<Vec<_>>().join("; "))
+    }
+
+    /// Whether the front axle carries `front_pct` of all there is, within
+    /// `tol_points`.
+    fn balance(&mut self, front_pct: f64, tol_points: f64) -> Measured {
+        let read = self.read("check_balance", json!({}))?;
+        if read["complete"] != true {
+            return Err(format!("not in the sum: {}", read["not_counted"]));
+        }
+        let Some(is) = read["axles"]["front_pct"].as_f64() else {
+            return Err("there are no two axles".into());
+        };
+        let shown = format!("{is} % in front, {} g in all", read["mass_g"]);
+        if (is - front_pct).abs() <= tol_points {
+            Ok(shown)
+        } else {
+            Err(shown)
+        }
     }
 
     /// Whether every part goes past the others with `min_mm` of air while the

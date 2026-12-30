@@ -16,6 +16,7 @@ export const NO_ORDER: AssemblyOrderView = {
   state: 'nothing',
   findings: [],
   steps: [],
+  batteries: [],
   screw_count: 0,
   insert_count: 0,
   part_count: 0,

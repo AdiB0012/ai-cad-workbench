@@ -591,6 +591,14 @@ pub enum Check {
     /// straight way in (F-112). A part without a place fails it, and so does
     /// what could not be looked at.
     Assembled {},
+    /// The front axle carries `front_pct` of the weight, in %, within
+    /// `tol_points` of it (F-406). Something that is not in the sum fails it,
+    /// such as a part without a place: then the split is another one.
+    Balance {
+        front_pct: f64,
+        #[serde(default = "default_tol_points")]
+        tol_points: f64,
+    },
     /// No two placed parts run into each other while a joint goes through its
     /// range, or two joints together, and none comes nearer than `min_mm` on
     /// the way (F-113). A project whose joints move nothing fails it, and so
@@ -863,6 +871,10 @@ fn default_tol_mm() -> f64 {
     0.1
 }
 
+fn default_tol_points() -> f64 {
+    0.5
+}
+
 fn default_tol_pct() -> f64 {
     1.0
 }
@@ -900,6 +912,7 @@ impl Check {
             Self::Moves { .. } => "moves",
             Self::Clear { .. } => "clear",
             Self::Assembled {} => "assembled",
+            Self::Balance { .. } => "balance",
             Self::MovesFreely { .. } => "moves_freely",
             Self::InLine { .. } => "in_line",
             Self::Together { .. } => "together",

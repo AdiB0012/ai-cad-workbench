@@ -3,8 +3,9 @@
   // "Modes"): whether every part stands where the layout puts it, whether the
   // rules of the layout the project started from hold (F-411, F-413), whether
   // the wheels stand as far apart as they should and nothing hangs too low
-  // (F-411), which parts run into each other or come nearer than the user
-  // wants (F-112), which components lack the room they need (F-404, F-407),
+  // (F-411), whether the weight splits between the axles as wanted and each
+  // battery comes out (F-406), which parts run into each other or come
+  // nearer than the user wants (F-112), which components lack the room they need (F-404, F-407),
   // what the parts run into while the joints move (F-113), what no key, no
   // soldering iron and no straight way reaches (F-112), and what the app
   // cannot check yet, so that a green row is never taken for more than it
@@ -14,6 +15,7 @@
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { orderDetail, orderKey, orderLabel, orderSummary, toggleOrder } from '../lib/assembly-order';
+  import { balanceRows } from '../lib/balance';
   import { clashDetail, clashKey, clashLabel, clashStatus, clashSummary, mm, roomDetail, roomLabel, roomStatus, sideName, toggleClash, touchLine } from '../lib/collisions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
@@ -40,6 +42,8 @@
   const rules = $derived(core.layout && rulesCheck(core.layout));
   const partAt = (place: string) => core.places.find((one) => one.place === place)?.part ?? place;
   const vehicle = $derived(vehicleRows(core.vehicle, partAt).filter((row) => view.mode === 'assemble' || row.status === 'warn'));
+  /** The wanted split, and whether each battery comes out (F-406). */
+  const balance = $derived(balanceRows(core).filter((row) => view.mode === 'assemble' || row.status === 'warn'));
   const summary = $derived(clashSummary(core.collisions));
   const touching = $derived(touchLine(core.collisions));
   let all = $state(false);
@@ -177,6 +181,15 @@
       <span class="label">{row.label}</span>
       <span class="detail">{row.detail}</span>
       {#if row.place}<ActionButton id={`layout.place.${row.place}`} variant="text">{t('assembly.change')}</ActionButton>{/if}
+      <span class="status">{t(row.status === 'none' ? 'checks.status.notChecked' : `checks.status.${row.status}`)}</span>
+    </li>
+  {/each}
+  {#each balance as row (row.key)}
+    <li data-check={row.key} data-status={row.status}>
+      <span class={['badge', row.status]} aria-hidden="true"></span>
+      <span class="label">{row.label}</span>
+      <span class="detail">{row.detail}</span>
+      <ActionButton id="analyze.balance" variant="text">{t('clash.look')}</ActionButton>
       <span class="status">{t(row.status === 'none' ? 'checks.status.notChecked' : `checks.status.${row.status}`)}</span>
     </li>
   {/each}

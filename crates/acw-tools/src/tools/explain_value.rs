@@ -229,7 +229,7 @@ impl Tool for ExplainValue {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: false,
-        summary: "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question.",
+        summary: "Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer why.",
         requirements: &["F-208", "F-207", "F-501"],
         errors: &[ErrorCode::InvalidInput],
     };

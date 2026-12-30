@@ -1228,6 +1228,149 @@ fn a_wheel_in_a_corner_rolls_and_a_screw_under_the_plate_hangs_lowest() {
     car.run.stop();
 }
 
+/// ACW-167 (F-406): two controllers with a plug at one end sit on and under a
+/// plate, and the battery stands behind them. The plugs are where the room that
+/// the controllers keep free for them is, the weight is the sum, and a drag is
+/// seen before it is kept.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_car_is_weighed_and_its_cables_start_at_the_plugs() {
+    let dir = tempfile::tempdir().unwrap();
+    let car = Assembly::new(dir.path());
+    let controller = json!({
+        "maker": "", "model": "Controller", "category": "esc",
+        "envelope": { "shape": "box", "length_mm": 40, "width_mm": 30, "height_mm": 20,
+                      "measured": true },
+        "mass": { "g": 50, "measured": true },
+        "keep_out": { "zones": [{ "zone": "connector", "side": "east", "reach_mm": 15 }],
+                      "measured": true },
+    });
+    let saved = json!({ "id": null, "draft": controller });
+    let saved = car.run.invoke("components_save", saved).unwrap();
+    let controller = saved["id"].as_str().unwrap();
+    car.part("chassis", rect([0.0, 0.0], [200.0, 80.0]), 4.0);
+    for (id, on, at, turn) in [
+        ("esc", "body.end", [30, 10], 90),
+        ("radio", "body.start", [-40, 5], 30),
+    ] {
+        let held = json!({ "part": "chassis", "id": id, "component": controller,
+                           "on": { "face": on }, "at_mm": at, "turn_deg": turn,
+                           "intent": "It drives the motor" });
+        car.edit("add_component", held);
+    }
+    car.place("chassis", "chassis", [100.0, 0.0, 50.0], [0.0, 0.0, 90.0]);
+    let battery = json!({ "part": "battery", "component": "gens-ace-redline-2s-5000",
+                          "on": { "skeleton": "middle" }, "offset_mm": [-150, 0, 50],
+                          "intent": "It drives the car" });
+    car.edit("place_part", battery);
+    let ends = |from: Value, to: Value| json!({ "name": "power", "from": from, "to": to });
+    let held = |id: &str| json!({ "place": "chassis", "item": id });
+    car.edit("set_cable", ends(held("esc"), held("radio")));
+
+    let waits = |now: &Value| now["balance"]["waits"] == false;
+    let balance = car.run.wait_for(waits)["balance"].clone();
+    // 224 g, twice 50 g, and the plate in PLA: two walls of 0.42 mm on
+    // 34,240 mm² and 15 % infill in the rest are 34,047 mm³.
+    let whole = 324.0 + 34_047.4 * 1.24e-3;
+    let mass_g = balance["all"]["mass_g"].as_f64().unwrap();
+    assert!((mass_g - whole).abs() < 0.001, "{balance:#}");
+    assert_eq!(balance["missing"], json!([]));
+    assert_eq!(balance["axles"]["state"], "none");
+    let run = &balance["cables"][0]["run"];
+    assert_eq!(run["plugs_known"], true, "{balance:#}");
+    let corners: Vec<[f64; 3]> = serde_json::from_value(run["corners"].clone()).unwrap();
+
+    // On the plate: 20 mm from its middle to its east side, 10 mm up, and a
+    // quarter turn: at (30, 30, 14) in the plate, whose own quarter turn makes
+    // that (-30, 30). The cable goes on to where the plate's Y points: to -X.
+    let near = |at: [f64; 3], by_hand: [f64; 3]| {
+        let off = (0..3)
+            .map(|i| (at[i] - by_hand[i]).abs())
+            .fold(0.0, f64::max);
+        assert!(off < 1e-6, "{at:?}, by hand {by_hand:?}");
+    };
+    near(corners[0], [70.0, 30.0, 64.0]);
+    near(corners[1], [55.0, 30.0, 64.0]);
+
+    // Under the plate the frame is another one: there a small block tells.
+    // Halfway along the way out it is in the room for the connector.
+    let (last, before) = (corners[corners.len() - 1], corners[corners.len() - 2]);
+    assert!((last[2] - 40.0).abs() < 1e-6, "{last:?}");
+    let out: f64 = (0..3)
+        .map(|i| (before[i] - last[i]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    assert!((out - 15.0).abs() < 1e-6, "{out}");
+    car.part("probe", rect([0.0, 0.0], [2.0, 2.0]), 2.0);
+    let halfway: [f64; 3] = std::array::from_fn(|i| (last[i] + before[i]) / 2.0);
+    car.place(
+        "probe",
+        "probe",
+        [halfway[0], halfway[1], halfway[2] - 1.0],
+        [0.0; 3],
+    );
+    let found = car.compared()["findings"].clone();
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["kind"], "keep_out");
+    assert_eq!(
+        (&found[0]["a"]["item"], &found[0]["b"]["place"]),
+        (&json!("radio"), &json!("probe"))
+    );
+
+    // What a drag would do is seen while nothing is kept.
+    car.edit(
+        "set_cable",
+        ends(json!({ "place": "battery" }), held("esc")),
+    );
+    let long = |now: &Value| now["cables"][0]["run"]["way_mm"].as_f64().unwrap();
+    let before = car.run.wait_for(waits)["balance"].clone();
+    let push = json!([{ "tool": "nudge_part",
+                        "input": { "place": "battery", "by_mm": [10, 0, 0] } }]);
+    let based_on = car.run.slices()["project"]["revision"].clone();
+    let asked = json!({ "calls": push, "based_on": based_on });
+    let shown = car.run.invoke("edit_calls_preview", asked).unwrap();
+    let after = &shown["preview"]["balance"];
+    let centre = |now: &Value| now["all"]["centre_mm"][0].as_f64().unwrap();
+    let ahead = 10.0 * 224.0 / before["all"]["mass_g"].as_f64().unwrap();
+    assert!((centre(after) - centre(&before) - ahead).abs() < 1e-6);
+    assert!((long(&before) - long(after) - 10.0).abs() < 1e-6);
+    assert_eq!(car.run.slices()["balance"], before);
+
+    // In a tray the battery comes out at the top, without anything else taken
+    // off, until a lid is on it.
+    car.part("tray", rect([0.0, 0.0], [150.0, 56.0]), 24.0);
+    car.edit(
+        "add_sketch",
+        json!({ "part": "tray", "id": "room", "intent": "Room for the battery",
+                "on": { "face": "body.end" }, "entities": rect([0.0, 0.0], [141.0, 49.0]) }),
+    );
+    car.edit(
+        "add_extrude",
+        json!({ "part": "tray", "id": "pocket", "intent": "Room for the battery",
+                "profile": "room", "distance_mm": 22, "operation": "cut",
+                "direction": "reverse" }),
+    );
+    car.place("tray", "tray", [-150.0, 0.0, 48.0], [0.0; 3]);
+    let battery = || {
+        let order = car.put_together();
+        let batteries = order["batteries"].as_array().unwrap();
+        assert_eq!(batteries.len(), 1, "{order:#}");
+        assert_eq!(batteries[0]["what"]["place"], "battery");
+        batteries[0].clone()
+    };
+    let free = battery();
+    assert_eq!(free["way"], json!([0.0, 0.0, 1.0]), "{free:#}");
+    assert_eq!(free["by"], json!([]));
+    car.part("lid", rect([0.0, 0.0], [150.0, 56.0]), 2.0);
+    car.place("lid", "lid", [-150.0, 0.0, 72.0], [0.0; 3]);
+    let shut = battery();
+    let by = shut["by"].as_array().unwrap();
+    assert_eq!(by.len(), 1, "{shut:#}");
+    assert_eq!(by[0]["place"], "lid");
+    car.run.stop();
+}
+
 /// What cannot be put in: its kind, its place, which bought part it is, and
 /// the places in its way.
 fn stuck(order: &Value) -> Vec<Value> {

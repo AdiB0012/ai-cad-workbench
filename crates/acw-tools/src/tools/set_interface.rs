@@ -225,7 +225,7 @@ impl Tool for SetInterface {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: true,
-        summary: "What two parts share where they meet, defined once (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it.",
+        summary: "What two parts share where they meet (F-118): holes, joint and outline, on a plane of the skeleton. A change reaches both parts. What a call leaves out stays; the name alone removes it.",
         requirements: &["F-118", "F-119"],
         errors: &PLACING_ERRORS,
     };

@@ -3,6 +3,7 @@
 // in ./mock-interfaces. It is test data, not
 // CAD: a part is a box here, so only a box's faces can hold it. It is just
 // enough for the window to show parts that move when their layout does.
+import type { MockCable } from './mock-balance';
 import { mockSide, type MockBox } from './mock-mesh';
 import { resolve } from './mock-model';
 import type {
@@ -36,6 +37,8 @@ export interface MockLayout {
   steerings?: Record<string, Input>;
   /** The air the user wants between two placed parts (F-112). */
   clearance_mm?: number;
+  /** What is connected by a cable, by the cable's name (F-406): see ./mock-balance. */
+  cables?: Record<string, MockCable>;
 }
 
 export const NO_LAYOUT: MockLayout = { skeleton: {}, places: {} };

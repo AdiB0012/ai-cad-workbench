@@ -577,3 +577,80 @@ fn an_answer_that_does_not_fit_its_asks_is_refused() {
     wrong["asks"][1]["reach"][0]["free_mm"] = json!(-1.0);
     assert!(read(&wrong, &[true, false]).is_err());
 }
+
+impl Blocks {
+    /// How `item` comes out while everything else stays, once every answer it
+    /// asked for is there.
+    fn alone(&mut self, item: usize) -> (Option<usize>, Vec<usize>) {
+        let place = |part: &usize| Place {
+            part: *part,
+            size: 1.0,
+            ways: Vec::new(),
+        };
+        let places: Vec<Place> = self.parts.iter().map(place).collect();
+        let items = self.items.clone();
+        for _ in 0..100 {
+            if let Ok(alone) = out_alone(item, &items, &places, WAYS.len(), self) {
+                return (alone.way, alone.by);
+            }
+        }
+        panic!("it goes on asking");
+    }
+}
+
+/// F-406: a battery on the floor under a deck comes out to the side, and not
+/// once a wall stands there too. Nothing else is taken off for it, although a
+/// deck without screws would come off first.
+#[test]
+fn a_battery_comes_out_without_taking_anything_else_off() {
+    let mut car = Blocks::default();
+    car.place(0);
+    floor(&mut car);
+    car.place(1);
+    let battery = car.add(
+        Kind::Loose,
+        &[block([20.0, 20.0, 0.0], [60.0, 40.0, 20.0])],
+        None,
+    );
+    assert_eq!(car.alone(battery), (Some(0), vec![]));
+    car.place(2);
+    let deck = car.body(&[block([0.0, 0.0, 25.0], [100.0, 60.0, 28.0])]);
+    // Up is shut, and the first side is free.
+    assert_eq!(car.alone(battery), (Some(1), vec![]));
+    car.place(3);
+    let walls = car.body(&[
+        block([80.0, 0.0, 0.0], [83.0, 60.0, 25.0]),
+        block([0.0, 0.0, 0.0], [3.0, 60.0, 25.0]),
+        block([0.0, 0.0, 0.0], [100.0, 3.0, 25.0]),
+        block([0.0, 57.0, 0.0], [100.0, 60.0, 25.0]),
+    ]);
+    // Up there is one thing in its way, and so there is on every side.
+    assert_eq!(car.alone(battery), (Some(0), vec![deck]));
+    assert!(car.apart().findings.is_empty());
+    // A strap over it, on the same way.
+    car.place(4);
+    let strap = car.body(&[block([30.0, 15.0, 20.0], [40.0, 45.0, 22.0])]);
+    assert_eq!(car.alone(battery), (Some(1), vec![walls]));
+    assert_ne!(strap, walls);
+
+    // Slow answers come to the same.
+    car.slow = true;
+    car.asked.clear();
+    assert_eq!(car.alone(battery), (Some(1), vec![walls]));
+}
+
+/// What a screw goes through stays where it is until the screw is out.
+#[test]
+fn a_battery_that_is_screwed_down_does_not_come_out() {
+    let mut car = Blocks::default();
+    car.place(0);
+    let floor = floor(&mut car);
+    car.place(1);
+    let battery = car.add(
+        Kind::Loose,
+        &[block([20.0, 20.0, 0.0], [60.0, 40.0, 4.0])],
+        None,
+    );
+    let screw = car.screw([30.0, 30.0, 4.0], &[battery, floor]);
+    assert_eq!(car.alone(battery), (Some(0), vec![screw]));
+}

@@ -78,6 +78,7 @@ import type {
   PlaceView,
   SteeringView,
   VehicleView,
+  BalanceView,
   PlanInput,
   RunLimits,
   ChosenStage,
@@ -117,6 +118,7 @@ import type {
   WindowInfo,
 } from './core';
 import { NO_ORDER } from './assembly-order';
+import { NO_BALANCE } from './balance';
 import { NO_COLLISIONS } from './collisions';
 import { NO_WAYS } from './on-the-way';
 import { locale, type MessageKey } from './i18n/index.svelte';
@@ -179,6 +181,8 @@ export class CoreState {
   assemblyOrder = $state.raw<AssemblyOrderView>(NO_ORDER);
   /** The vehicle's measures beside their limits (F-411): the core's vehicle slice. */
   vehicle = $state.raw<VehicleView>({ measures: [], left_out: [] });
+  /** What the whole car weighs, where that sits, and its cables (F-406): the core's balance slice. */
+  balance = $state.raw<BalanceView>(NO_BALANCE);
   /** What the parts run into while the joints move (F-113): the core's on_the_way slice. */
   onTheWay = $state.raw<OnTheWayView>(NO_WAYS);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
@@ -525,6 +529,7 @@ export class CoreState {
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.assembly_order !== undefined) this.assemblyOrder = set.assembly_order;
     if (set.vehicle !== undefined) this.vehicle = set.vehicle;
+    if (set.balance !== undefined) this.balance = set.balance;
     if (set.on_the_way !== undefined) this.onTheWay = set.on_the_way;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.build_plates !== undefined) this.buildPlates = set.build_plates;

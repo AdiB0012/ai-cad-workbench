@@ -59,7 +59,7 @@ impl From<Category> for ComponentCategory {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FindComponentsInput {
-    /// Words of its kind, maker or model, such as servo.
+    /// Its kind, maker or model, such as servo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1, max = 100))]
     pub text: Option<String>,

@@ -94,6 +94,8 @@ pub struct Comparing {
 pub enum Also {
     Scale,
     Clearance,
+    /// Which components are connected, and with what margin (F-406).
+    Cables,
     Components,
     BuildPlates,
     ExportResolution,
@@ -399,6 +401,7 @@ fn also(change: &ChangeSet) -> Vec<Also> {
     [
         (change.scale.is_some(), Also::Scale),
         (change.clearance_mm.is_some(), Also::Clearance),
+        (!change.cables.is_empty(), Also::Cables),
         (!change.components.is_empty(), Also::Components),
         (change.plates.is_some(), Also::BuildPlates),
         (change.export_resolution.is_some(), Also::ExportResolution),
