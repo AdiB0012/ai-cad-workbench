@@ -214,6 +214,75 @@ def test_a_corner_sharper_than_45_degrees_is_a_thin_detail_and_a_blunter_one_is_
     assert blunt["smallest_feature"] == {"thinnest_mm": None, "faces": [], "unnamed": 0}
 
 
+def standing(points: list[tuple[float, float]]) -> dict[str, Any]:
+    """The wall answers of `points`, drawn on XZ and extruded 10 mm."""
+    return walls([sketch("s", outline("w", points), plane="XZ"), extrude("bar", "s", 10.0)])
+
+
+def lean(degrees: float, height: float) -> float:
+    """How far aside a line goes that leans by `degrees` over `height`."""
+    return height * math.tan(math.radians(degrees))
+
+
+def ridge(left_deg: float, right_deg: float) -> dict[str, Any]:
+    """A roof 10 mm high whose sides lean by so much from the vertical."""
+    return standing([(-lean(left_deg, 10), 0), (lean(right_deg, 10), 0), (0, 10)])
+
+
+@pytest.mark.parametrize(("left", "right"), [(25, 25), (30, 30), (44, 44), (5, 45), (20, 45)])
+def test_the_ridge_of_a_roof_is_a_corner_and_no_thin_wall(left: float, right: float) -> None:
+    # Both sides are walls, and a level ray leaves each within 45 degrees of
+    # facing it, but the two stand at more than that to each other. What is
+    # left are the rays from one gable to the other.
+    answer = ridge(left, right)
+    assert answer["min_wall"] == {"thinnest_mm": pytest.approx(10.0), "faces": [], "unnamed": 0}
+    assert answer["smallest_feature"]["faces"] == []
+
+
+@pytest.mark.parametrize(("left", "right"), [(15, 15), (0, 30), (0, 45), (20, 25), (-20, 45)])
+def test_a_ridge_of_45_degrees_or_less_is_a_thin_detail(left: float, right: float) -> None:
+    answer = ridge(left, right)
+    assert answer["smallest_feature"]["thinnest_mm"] < 0.01
+    assert answer["smallest_feature"]["faces"] == ["bar.side[w1]", "bar.side[w2]"]
+
+
+@pytest.mark.parametrize(("top", "thinnest"), [(0.6, 0.6), (0.3, 0.3), (3.0, 2.0)])
+def test_a_wall_that_leans_is_measured_as_one_that_stands(top: float, thinnest: float) -> None:
+    # 2 mm thick at its foot, or as even as it is thin.
+    foot = 0.6 if top == 0.6 else 2.0
+    aside = lean(40, 20)
+    answer = standing([(0, 0), (foot, 0), (aside + top, 20), (aside, 20)])
+    assert answer["min_wall"]["thinnest_mm"] == pytest.approx(thinnest, abs=0.002)
+    assert answer["min_wall"]["faces"] == ([] if thinnest == 2.0 else ["bar.side[w1]", "bar.side[w3]"])
+
+
+def test_a_neck_between_leaning_faces_is_measured() -> None:
+    # Two grooves of 60 degrees, one from each side, leave 0.3 mm between
+    # them. The faces stand as those of a ridge do, but the part goes on.
+    wide = 0.15 + lean(30, 5)
+    answer = standing([(-wide, 0), (wide, 0), (0.15, 5), (wide, 10), (-wide, 10), (-0.15, 5)])
+    assert answer["smallest_feature"]["thinnest_mm"] == pytest.approx(0.3, abs=0.02)
+    assert answer["smallest_feature"]["faces"] == [f"bar.side[w{i}]" for i in (1, 2, 4, 5)]
+
+
+@pytest.mark.parametrize("plate", [0.05, 0.2, 5.0])
+def test_a_neck_under_a_plate_is_measured_however_thin_the_plate(plate: float) -> None:
+    wide, top = 0.15 + lean(30, 5), 5 + plate
+    answer = standing([(-wide, 0), (wide, 0), (0.15, 5), (3, 5), (3, top), (-3, top), (-3, 5), (-0.15, 5)])
+    assert answer["smallest_feature"]["thinnest_mm"] == pytest.approx(0.3, abs=0.02)
+    assert answer["smallest_feature"]["faces"] == ["bar.side[w1]", "bar.side[w7]"]
+
+
+def test_a_rod_on_its_side_is_as_thick_as_its_middle() -> None:
+    # Its top is round: the sides of a layer near it lean as a ridge's do.
+    def rod(d: float) -> dict[str, Any]:
+        return walls([sketch("s", [{"id": "o", "circle": {"centre_mm": [0, 0], "d_mm": d}}], plane="XZ"),
+                      extrude("rod", "s", 10.0)])
+
+    assert rod(1.1)["min_wall"]["faces"] == []
+    assert rod(0.4)["smallest_feature"]["faces"] == ["rod.side[o]"]
+
+
 def test_a_large_part_spreads_its_points_to_stay_within_the_limit() -> None:
     # 250 × 250 × 200 mm of walls would take about 1.6 million points at
     # 0.5 mm; spread out, the walls are still measured whole.
