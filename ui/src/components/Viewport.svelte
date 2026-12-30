@@ -17,7 +17,7 @@
   import { versionName } from '../lib/versions';
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
-  import type { SheetDrawing, SheetImage } from '../lib/viewport/blueprints';
+  import { placeOf, type SheetDrawing, type SheetImage } from '../lib/viewport/blueprints';
   import { Framing } from '../lib/viewport/framing';
   import type { Point } from '../lib/viewport/label-places';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
@@ -41,7 +41,7 @@
   import { pictureKey, pictureStands } from '../lib/viewport/picture';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
   import { NO_MARKS, type Marks } from '../lib/viewport/marks';
-  import { NO_TRACES, type TraceDrawing } from '../lib/viewport/traces';
+  import { DOT_PX, NO_TRACES, type TraceDrawing } from '../lib/viewport/traces';
   import { MAP_COLORS, printWay } from '../lib/viewport/overhang';
   import {
     analyzeGhost,
@@ -749,7 +749,8 @@
     const was = before ?? { at: current.viewpoint, users: framing.users, revision: core.project?.revision ?? null };
     const parts = which((some) => plated || current.holds(keysOf(some)));
     if (parts.length === 0 || plated) return;
-    current.frameBodies(keysOf(parts));
+    // The user compares a body with the lines of a drawing, and clicks its sections there.
+    current.frameBodies(keysOf(parts), menu.bar === 'traced' ? formEdge() : 0);
     if (core.pendingChange !== null) before = was;
   }
 
@@ -1424,7 +1425,10 @@
       })),
       dots: laying?.dots && sheet ? { sheet, ...laying.dots } : null,
       // A body says how near it is while its form is open, and later once it or a line of it is picked.
-      tags: farthest(lines, ({ part, feature }, body) => (menu.bar === 'traced' ? coming(part, body) : picked(part, feature) || picked(part, body))),
+      tags: [
+        ...farthest(lines, ({ part, feature }, body) => (menu.bar === 'traced' ? coming(part, body) : picked(part, feature) || picked(part, body))),
+        ...(menu.placing?.marks ?? []),
+      ],
     };
   });
   $effect(() => scene?.setTraces(drawnTraces));
@@ -1461,13 +1465,17 @@
     // Another name is the same image.
     if (was && was.from === from && (was.sheet.mm_per_px === now.mm_per_px || current.followSheet(was.sheet, now))) return;
     // Beside the form, since the user clicks its two points.
-    const form = toolSlot?.firstElementChild?.getBoundingClientRect();
-    current.frameSheet(id, from, form && canvas ? form.right - canvas.getBoundingClientRect().left : 0);
+    current.frameSheet(id, from, formEdge());
     framing.move();
   }
 
   /** Where the forms of the Design tool bar stand. */
   let toolSlot = $state<HTMLElement>();
+  /** How much of the canvas an open form covers at its left, in CSS pixels. */
+  function formEdge(): number {
+    const form = toolSlot?.firstElementChild?.getBoundingClientRect();
+    return form && canvas ? form.right - canvas.getBoundingClientRect().left : 0;
+  }
 
   /** The form is gone. When it changed nothing, the view goes back to where it was, as after Reject. */
   function leaveSheet(current: ViewportScene): void {
@@ -1486,16 +1494,20 @@
     return laid && !laid.blueprint.locked && actions.isEnabled(`blueprint.edit.${laid.id}`) ? laid.id : null;
   }
 
-  /** How near to a point a click is on it, in CSS pixels. */
-  const ON_POINT_PX = 8;
-
   /** Sets the next point of the blueprint whose form is open, where the user clicked on its image. */
   function pointAt(x: number, y: number): void {
     const at = scene?.pickSheet(x, y);
     if (!at || at.id !== menu.laying?.id) return;
-    // How many pixels of the image one of the screen is, there.
+    // A click is on a point within its dot, however many pixels of the image that is.
     const beside = scene?.pickSheet(x + 1, y) ?? scene?.pickSheet(x - 1, y);
-    menu.laying.onpoint?.(at.px, beside ? ON_POINT_PX * Math.hypot(beside.px[0] - at.px[0], beside.px[1] - at.px[1]) : 0);
+    menu.laying.onpoint?.(at.px, beside ? (DOT_PX / 2) * Math.hypot(beside.px[0] - at.px[0], beside.px[1] - at.px[1]) : 0);
+  }
+
+  /** Tells the form that names the sections of a body which place on the model the user clicked, on a blueprint. */
+  function sectionAt(x: number, y: number): void {
+    const at = scene?.pickSheet(x, y);
+    const sheet = sheets.find(({ id }) => id === at?.id)?.sheet;
+    if (at && sheet) menu.placing?.onpoint(placeOf(sheet, at.px).toArray());
   }
 
   // F-600: where the model balances, which way a part prints, and which of
@@ -1782,7 +1794,7 @@
     data-shows={view.mode === 'analyze' ? subjectKey(subject) : undefined}
     data-pieces={buildPlate?.pieces.length}
     data-dragging={dragging || undefined}
-    class:measuring={measuring || joining || cutting.placing || menu.laying?.onpoint}
+    class:measuring={measuring || joining || cutting.placing || menu.laying?.onpoint || menu.placing}
     class:dragging
     onpointerdowncapture={takeHold}
     onpointermove={dragTo}
@@ -1810,6 +1822,8 @@
         pickAt(event.offsetX, event.offsetY);
       } else if (menu.laying?.onpoint) {
         pointAt(event.offsetX, event.offsetY);
+      } else if (menu.placing) {
+        sectionAt(event.offsetX, event.offsetY);
       } else {
         selectAt(event.offsetX, event.offsetY, event.shiftKey);
       }

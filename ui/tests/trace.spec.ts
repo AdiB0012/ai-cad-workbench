@@ -127,13 +127,22 @@ test('edges traced on two blueprints become a body that says how near it is to t
   await expect(body(page).getByLabel('Wall thickness')).toHaveValue('1.2');
   await expect(body(page).getByRole('checkbox', { name: 'Where it ends' })).toBeChecked();
   await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
-  await expect(body(page).getByRole('list', { name: 'Largest distance from each line' })).toContainText('Upper edge0.02 mm away');
+  await expect(body(page).getByRole('list', { name: 'Largest distance from each line' })).toContainText('Upper edge0.02 mm');
   // The view says it too, on the line, over the ghost.
   await expect.poll(async () => (await drawn(page)).tags.map(({ text }) => text)).toEqual(['0.02 mm away']);
   await body(page).getByRole('button', { name: 'Add a section' }).click();
   await expect(body(page).getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
+  // The body stays in view while a section still lacks its name or its place.
+  await expect(body(page)).toContainText('A section needs a name and a place.');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
   await body(page).getByLabel('Section 1, name').fill('Front of cockpit');
-  await body(page).getByLabel('Section 1, position along the body in mm').fill('60');
+  // A click on a drawing places it, and the view names it there.
+  await click(page, 'side_view', [[200, 100]]);
+  const at = body(page).getByLabel('Section 1, position along the body in mm');
+  await expect(at).toHaveValue(/^-?\d+(\.\d)?$/);
+  await expect.poll(async () => (await drawn(page)).tags.map(({ text }) => text)).toEqual(['0.02 mm away', 'Front of cockpit']);
+  await expect(body(page).getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+  await at.fill('60');
   await body(page).getByLabel('Section 1, shape').selectOption('Boxy');
   await body(page).getByRole('button', { name: 'Add', exact: true }).click();
   await expect(body(page)).toHaveCount(0);
@@ -145,7 +154,7 @@ test('edges traced on two blueprints become a body that says how near it is to t
   await expect(feature(page, 'body')).toHaveAttribute('aria-selected', 'true');
   await expect(feature(page, 'body_front_of_cockpit')).toBeVisible();
   const properties = panel(page).getByRole('region', { name: 'Properties' });
-  await expect(properties.getByRole('list', { name: 'Largest distance from each line' })).toContainText('Lower edge 0.02 mm away');
+  await expect(properties.getByRole('list', { name: 'Largest distance from each line' })).toContainText('Lower edge 0.02 mm');
   await expect.poll(async () => (await drawn(page)).tags.length).toBe(1);
   await expect(build).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();

@@ -336,6 +336,32 @@ fn a_hood_that_is_not_hollow_or_too_high_fails() {
     h.shutdown();
 }
 
+/// ACW-148 (F-101, F-700): a nose along the user's lines. A model that leaves
+/// out the section they ask for gets softer corners at the front axle, and one
+/// that takes no notice of the lower edge a flat underside.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_nose_without_its_section_or_its_lower_edge_fails() {
+    const TASK: &str = "nose-along-lines";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let cuts = ["section X at 65.5 mm", "section X at 108.4 mm"];
+    let soft = planted.run(&mut h, TASK, |a| {
+        let nose = input(a, "add_traced_body", None).as_object_mut().unwrap();
+        nose.remove("sections");
+    });
+    assert_eq!(failed(&soft), cuts);
+    let flat = planted.run(&mut h, TASK, |a| {
+        let nose = input(a, "add_traced_body", None);
+        nose["lines"] = json!(["upper_edge", "side_edge"]);
+        nose["flat_at_mm"] = json!(12);
+    });
+    let missed = failed(&flat);
+    assert!(cuts.iter().all(|cut| missed.contains(cut)), "{missed:?}");
+    h.shutdown();
+}
+
 /// ACW-155 (F-502): the user says what a part has to stand and names no
 /// filament. A model that asks nothing builds the plate for the project's
 /// PLA, which goes soft beside the motor, and the strip too stiff to bend.

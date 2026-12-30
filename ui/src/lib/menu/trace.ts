@@ -239,15 +239,51 @@ export function missingEdges(values: BodyValues, traces: readonly TraceView[]): 
 /** Whether the lines of a part are enough for a body: they say how high and how wide it is. */
 export const isTraceable = (traces: readonly TraceView[]): boolean => traces.some(({ edge }) => edge === 'top') && traces.some(({ edge }) => edge === 'side' || edge === 'other_side');
 
-/** The call for a body in `part`, with `parameters` the names an expression may use, or `null` while something it needs is missing. */
+/** Whether a section still lacks its name or its place. */
+export const isUnfinished = ({ name, at_mm }: SectionValues): boolean => partId(name) === '' || typeof lengthIn(at_mm) !== 'number';
+
+/** The line above a body that `values` describe: which axis it runs along, 0 for X and 1 for Y, and its places in that order. */
+function spine(values: BodyValues, traces: readonly TraceView[]): { axis: 0 | 1; places: Vec3[] } | null {
+  const places = followed(values, traces).find((line) => line.edge === 'top')?.curve_mm ?? [];
+  const [first, last] = [places[0], places.at(-1)];
+  if (!first || !last) return null;
+  const axis = Math.abs(last[0] - first[0]) >= Math.abs(last[1] - first[1]) ? 0 : 1;
+  return { axis, places: [...places].sort((a, b) => a[axis] - b[axis]) };
+}
+
+/** Where a section goes that the user places at `at_mm` on a drawing: how far along the body, to a tenth of a millimetre. */
+export function placedAt(at_mm: Vec3, values: BodyValues, traces: readonly TraceView[]): string | null {
+  const along = spine(values, traces);
+  return along && String(round(at_mm[along.axis]));
+}
+
+/** The names of the sections that have a place between the ends of the line above the body, each at its place on that line. */
+export function sectionMarks(values: BodyValues, traces: readonly TraceView[]): { at_mm: Vec3; text: string }[] {
+  const along = spine(values, traces);
+  if (!along) return [];
+  const { axis, places } = along;
+  return values.sections.flatMap(({ name, at_mm }, i) => {
+    const at = lengthIn(at_mm);
+    if (typeof at !== 'number') return [];
+    const next = places.findIndex((place) => place[axis] >= at);
+    const [a, b] = [places[next - 1] ?? places[next], places[next]];
+    if (!a || !b || at < a[axis]) return [];
+    const share = b[axis] === a[axis] ? 0 : (at - a[axis]) / (b[axis] - a[axis]);
+    const on = (n: 0 | 1 | 2) => a[n] + share * (b[n] - a[n]);
+    return [{ at_mm: [on(0), on(1), on(2)] as Vec3, text: name.trim() || t('trace.section', { n: i + 1 }) }];
+  });
+}
+
+/** The call for a body in `part`, without its unfinished sections, with `parameters` the names an expression may use, or `null` while something it needs is missing. */
 export function bodyCall(values: BodyValues, part: string, traces: readonly TraceView[], parameters: readonly string[]): EditCall | null {
   const [id, intent] = [values.id.trim(), values.intent.trim()];
   const flat = isFlat(values, traces);
   const used = flat ? (['flat_at_mm', 'from_mm', 'to_mm'] as const) : (['from_mm', 'to_mm'] as const);
   const lengths = Object.fromEntries(used.map((field) => [field, lengthIn(values[field])]));
-  const sections = values.sections.map(({ name, at_mm, shape }) => ({ id: partId(name), at_mm: lengthIn(at_mm), ...(shape !== '' && { shape }) }));
+  const sections = values.sections
+    .filter((section) => !isUnfinished(section))
+    .map(({ name, at_mm, shape }) => ({ id: partId(name), at_mm: lengthIn(at_mm), ...(shape !== '' && { shape }) }));
   if (id === '' || intent === '' || missingEdges(values, traces).length > 0 || Object.values(lengths).includes(undefined) || (flat && lengths.flat_at_mm === null)) return null;
-  if (sections.some((section) => section.id === '' || typeof section.at_mm !== 'number')) return null;
   const open = openingsOf(values, traces).flatMap(({ opening, ticked }) => (ticked ? [opening] : []));
   if (isHollow(values) && open.length === 0) return null;
   const lines = followed(values, traces).map((line) => line.feature);
@@ -271,9 +307,9 @@ function mm(value: number, digits = 1): string {
 }
 
 /** How far a body is from a line: below a hundredth of a millimetre it says so, since nobody can print or measure less. */
-export function offText(off_mm: number): string {
-  return off_mm < 0.01 ? t('trace.offLeast', { off: mm(0.01, 2) }) : t('trace.off', { off: mm(off_mm, 2) });
-}
+export const nearText = (off_mm: number): string => (off_mm < 0.01 ? `< ${mm(0.01, 2)} mm` : `${mm(off_mm, 2)} mm`);
+/** The same for the tag in the view, where nothing else says what the length is. */
+const offText = (off_mm: number): string => t('trace.off', { off: nearText(off_mm) });
 
 /** What the core measured of the body: how it runs, and what of the lines it leaves out where they are too near to each other. How near it stays to each line, the view and {@link nearTexts} say. */
 export function bodyLines({ ok, measure }: EditResult): string[] {
@@ -289,7 +325,7 @@ export function bodyLines({ ok, measure }: EditResult): string[] {
 export function nearTexts(traces: readonly TraceView[], part: string, body: string): { line: TraceView; text: string }[] {
   return tracesOf(traces, part).flatMap((line) => {
     const near = line.bodies.find((one) => one.feature === body);
-    return near ? [{ line, text: offText(near.off_mm) }] : [];
+    return near ? [{ line, text: nearText(near.off_mm) }] : [];
   });
 }
 

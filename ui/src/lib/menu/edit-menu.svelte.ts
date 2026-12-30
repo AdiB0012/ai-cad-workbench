@@ -58,6 +58,14 @@ export interface Laying {
   onpoint: ((px: [number, number], reach: number) => void) | null;
 }
 
+/** The sections an open form names along a body, for the viewport (F-101). */
+export interface Placing {
+  /** Where each one stands, on the line above it, with its name. */
+  marks: { at_mm: [number, number, number]; text: string }[];
+  /** Takes the place on the model that the user clicks on a drawing. */
+  onpoint: (at_mm: [number, number, number]) => void;
+}
+
 /** Where the menu of a row opens: at the pointer, or below the row for the keyboard's menu key. */
 export function menuPoint(event: MouseEvent): [number, number] {
   if (event.button === 2) return [event.clientX, event.clientY];
@@ -106,6 +114,8 @@ export class EditMenu {
   blueprint = $state<string | null>(null);
   /** The image whose blueprint form is open, for the viewport. */
   laying = $state.raw<Laying | null>(null);
+  /** The sections of the form that lays a body along lines, once it has one. */
+  placing = $state.raw<Placing | null>(null);
   /** How many times a form of the bar was asked for: an open one that is asked for again starts at what is selected. */
   opened = $state(0);
   /**

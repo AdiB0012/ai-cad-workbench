@@ -1628,14 +1628,15 @@ export class ViewportScene {
 
   /**
    * Looks at the bodies `keys` names, of the model and of the ghost, from
-   * where the camera looks now, close enough that they fill the view. With
+   * where the camera looks now, close enough that they fill what is left of
+   * the view beside a form that covers `covered` CSS pixels at its left. With
    * none of them in view, the camera stays.
    */
-  frameBodies(keys: ReadonlySet<string>): void {
+  frameBodies(keys: ReadonlySet<string>, covered = 0): void {
     const box = this.ghost.expand(this.boxOf(keys), keys);
     if (!box.isEmpty()) {
       const radius = box.getSize(new Vector3()).length() / 2;
-      this.place(box.getCenter(new Vector3()), this.direction(), this.distanceFor(Math.max(radius, 1)));
+      this.placeBeside(box.getCenter(new Vector3()), this.direction(), Math.max(radius, 1), { left: covered });
     }
   }
 

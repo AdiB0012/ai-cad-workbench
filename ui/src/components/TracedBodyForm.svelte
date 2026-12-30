@@ -4,14 +4,14 @@
   // every size; the user says what shape its sections have, names the places
   // where that changes, and how thick the wall is. The view shows the body
   // over the blueprints, with the largest distance from the lines.
-  import { getContext, onMount, untrack } from 'svelte';
+  import { getContext, onMount, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { lengthIn, type Opening } from '../lib/menu/body-over';
   import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { bodyCall, bodyLines, edgeName, hasOutline, isFlat, isHollow, missingEdges, nearTexts, openingsOf, SHAPES, startBody, tracesOf, type BodyValues, type SectionValues, type Shape } from '../lib/menu/trace';
+  import { bodyCall, bodyLines, edgeName, hasOutline, isFlat, isHollow, isUnfinished, missingEdges, nearTexts, openingsOf, placedAt, sectionMarks, SHAPES, startBody, tracesOf, type BodyValues, type SectionValues, type Shape } from '../lib/menu/trace';
   import { featureName, partName, readable } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -28,6 +28,8 @@
   let typed = $state.raw<Partial<BodyValues>>({});
   let frame = $state<HTMLElement>();
   let foot = $state(0);
+  /** The section the user worked on last: a click on a drawing is for it. */
+  let current = $state(0);
 
   const reason = untrack(() => t('trace.reason'));
   const features = $derived(core.parts.find((p) => p.id === part)?.features ?? []);
@@ -39,6 +41,7 @@
   const flat = $derived(isFlat(values, traces));
   const outlined = $derived(hasOutline(values, traces));
   const missing = $derived(missingEdges(values, traces));
+  const unfinished = $derived(values.sections.some(isUnfinished));
   const near = $derived(draft.shown?.result?.ok ? nearTexts(menu.draft?.traces ?? [], part, values.id.trim()) : []);
 
   function set(change: Partial<BodyValues>): void {
@@ -57,6 +60,23 @@
     set({ sections: values.sections.map((section, n) => (n === i ? { ...section, ...change } : section)) });
   }
 
+  function addSection(): void {
+    set({ sections: [...values.sections, { name: '', at_mm: '', shape: '' }] });
+    current = values.sections.length - 1;
+    void tick().then(() => frame?.querySelector<HTMLElement>('.section:last-of-type input')?.focus());
+  }
+
+  function removeSection(i: number): void {
+    set({ sections: values.sections.filter((_, n) => n !== i) });
+    current = Math.max(values.sections.length - 1, 0);
+  }
+
+  $effect(() => {
+    const marks = sectionMarks(values, traces);
+    menu.placing = values.sections.length === 0 ? null : { marks, onpoint: (at) => setSection(current, { at_mm: placedAt(at, values, traces) ?? '' }) };
+    return () => (menu.placing = null);
+  });
+
   function cancel(): void {
     if (!menu.sending) menu.bar = null;
   }
@@ -70,14 +90,14 @@
 
   $effect.pre(() => {
     const removes = [
-      actions.register({ id: 'traced.apply', label: () => 'form.add', palette: false, enabled: () => draft.ready, run: () => void apply() }),
+      actions.register({ id: 'traced.apply', label: () => 'form.add', palette: false, enabled: () => draft.ready && !unfinished, run: () => void apply() }),
       actions.register({ id: 'traced.cancel', label: () => 'form.cancel', palette: false, enabled: () => !menu.sending, run: cancel }),
       actions.register({
         id: 'traced.section',
         label: () => 'trace.addSection',
         title: () => 'trace.addSectionTitle',
         palette: false,
-        run: () => set({ sections: [...values.sections, { name: '', at_mm: '', shape: '' }] }),
+        run: addSection,
       }),
     ];
     return () => removes.forEach((remove) => remove());
@@ -100,7 +120,7 @@
   </ToolField>
 {/snippet}
 
-{#snippet tick(name: string, checked: boolean, change: (on: boolean) => void)}
+{#snippet box(name: string, checked: boolean, change: (on: boolean) => void)}
   <label class="tick">
     <input type="checkbox" {checked} onchange={(event) => change(event.currentTarget.checked)} />
     <span>{name}</span>
@@ -120,7 +140,7 @@
     <ToolField name={t('trace.lines')} now hint={missing.length > 0 ? t(`refused.no_line.${missing[0]!}`) : ''}>
       <div class="ticks">
         {#each traces as line (line.feature)}
-          {@render tick(featureName(part, line.feature), values.lines.includes(line.feature), (on) => follow(line.feature, on))}
+          {@render box(featureName(part, line.feature), values.lines.includes(line.feature), (on) => follow(line.feature, on))}
         {/each}
       </div>
     </ToolField>
@@ -144,7 +164,7 @@
       <ToolField name={t('over.openings')} now hint={openings.some(({ ticked }) => ticked) ? '' : t('over.openHint')}>
         <div class="ticks">
           {#each openings as { opening, ticked } (opening)}
-            {@render tick(t(`over.opening.${opening}`), ticked, (on) => open(opening, on))}
+            {@render box(t(`over.opening.${opening}`), ticked, (on) => open(opening, on))}
           {/each}
         </div>
       </ToolField>
@@ -152,15 +172,16 @@
     <div class="group" role="group" aria-label={t('field.sections')}>
       <p class="about">{t('trace.sectionsAbout')}</p>
       {#each values.sections as section, i (i)}
-        <div class="section">
-          <input type="text" spellcheck="false" autocomplete="off" placeholder={t('trace.sectionSuch')} aria-label={t('trace.sectionName', { n: i + 1 })} value={section.name} oninput={(event) => setSection(i, { name: event.currentTarget.value })} />
+        <div class="section" class:current={i === current && values.sections.length > 1} onfocusin={() => (current = i)}>
+          <input type="text" class="name" spellcheck="false" autocomplete="off" placeholder={t('trace.sectionSuch')} aria-label={t('trace.sectionName', { n: i + 1 })} value={section.name} oninput={(event) => setSection(i, { name: event.currentTarget.value })} />
           <input type="text" class="at" inputmode="decimal" spellcheck="false" autocomplete="off" placeholder="mm" aria-label={t('trace.sectionAt', { n: i + 1 })} value={section.at_mm} oninput={(event) => setSection(i, { at_mm: event.currentTarget.value })} />
           <select aria-label={t('trace.sectionShape', { n: i + 1 })} value={section.shape} onchange={(event) => setSection(i, { shape: event.currentTarget.value as Shape | '' })}>{@render shapes(t('trace.shape.own'))}</select>
-          <button type="button" class="ib" title={t('trace.removeSection', { n: i + 1 })} aria-label={t('trace.removeSection', { n: i + 1 })} onclick={() => set({ sections: values.sections.filter((_, n) => n !== i) })}>
+          <button type="button" class="ib" title={t('trace.removeSection', { n: i + 1 })} aria-label={t('trace.removeSection', { n: i + 1 })} onclick={() => removeSection(i)}>
             <Icon name="close" size={12} />
           </button>
         </div>
       {/each}
+      {#if values.sections.length > 0}<p class="about">{t(unfinished ? 'trace.sectionNeeds' : 'trace.sectionPlace')}</p>{/if}
       <ActionButton id="traced.section" variant="text" />
     </div>
     <details>
@@ -181,6 +202,7 @@
       {#each bodyLines(draft.shown.result) as line (line)}<p class="note" role="status">{line}</p>{/each}
     {/if}
     {#if near.length > 0}
+      <p class="about">{t('trace.near')}</p>
       <ul class="near" aria-label={t('trace.near')}>
         {#each near as { line, text } (line.feature)}<li><span>{t(edgeName(line.edge))}</span><span>{text}</span></li>{/each}
       </ul>
@@ -215,9 +237,18 @@
   }
   .section {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 52px minmax(0, 84px) 20px;
+    grid-template-columns: 72px minmax(0, 1fr) 20px;
     align-items: center;
     gap: 4px;
+  }
+  .section .name {
+    grid-column: span 2;
+  }
+  .section .ib {
+    grid-area: 1 / 3;
+  }
+  .section.current {
+    box-shadow: -6px 0 0 -4px var(--accent);
   }
   .near {
     list-style: none;

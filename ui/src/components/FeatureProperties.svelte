@@ -25,7 +25,7 @@
   import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
-  import { edgeName, nearTexts, offText } from '../lib/menu/trace';
+  import { edgeName, nearText, nearTexts } from '../lib/menu/trace';
   import { featureName, fullName } from '../lib/names.svelte';
   import { byline } from '../lib/intent';
   import { openedPart, openPart } from '../lib/project-tree';
@@ -56,7 +56,7 @@
   const near = $derived.by(() => {
     if (!selection) return [];
     const { part, feature } = selection;
-    if (traced) return traced.bodies.map((body) => ({ what: featureName(part, body.feature), text: offText(body.off_mm) }));
+    if (traced) return traced.bodies.map((body) => ({ what: featureName(part, body.feature), text: nearText(body.off_mm) }));
     return nearTexts(core.imports.traces, part, feature.id).map(({ line, text }) => ({ what: featureName(part, line.feature), text }));
   });
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */

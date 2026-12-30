@@ -34,7 +34,7 @@ export interface TraceColors {
 /** In CSS pixels: a line, the rim behind it, and a point. */
 const LINE_PX = 2;
 const RIM_PX = 5;
-const DOT_PX = 11;
+export const DOT_PX = 11;
 const DOT_SCALE = 3;
 /** Over the model and the marks of a blueprint: a line that a body covers is the one to compare it with. */
 const ORDER = 7;

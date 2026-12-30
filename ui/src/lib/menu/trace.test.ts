@@ -12,14 +12,17 @@ import {
   hasOutline,
   inOrder,
   isTraceable,
+  isUnfinished,
   lineCalls,
   lineTarget,
   MOST_POINTS,
+  nearText,
   nearTexts,
   nextEdge,
-  offText,
   openingsOf,
   partFor,
+  placedAt,
+  sectionMarks,
   startBody,
   startLine,
   turnsAt,
@@ -150,11 +153,33 @@ describe('the form of a body along lines (F-101)', () => {
 
   it('waits for what it needs', () => {
     const all = [top, bottom, side];
-    for (const typed of [{ lines: ['upper_edge', 'lower_edge'] }, { lines: ['side_edge'] }, { open: [] }, { from_mm: 'some' }, { sections: [{ name: '', at_mm: '4', shape: '' as const }] }, { sections: [{ name: 'tip', at_mm: '', shape: '' as const }] }, { id: ' ' }]) {
+    for (const typed of [{ lines: ['upper_edge', 'lower_edge'] }, { lines: ['side_edge'] }, { open: [] }, { from_mm: 'some' }, { id: ' ' }]) {
       expect(inputOf(typed, all), JSON.stringify(typed)).toBeUndefined();
     }
     expect(inputOf({})).toBeUndefined();
     expect([isTraceable([top]), isTraceable([top, side]), isTraceable([top, line('other_side')])]).toEqual([false, true, true]);
+  });
+
+  it('shows the body without a section until that has a name and a place', () => {
+    const [tip, unnamed, nowhere, wrong] = [['Tip', '6'], ['', '4'], ['Nose', ''], ['Nose', '4 or 5']].map(([name, at_mm]) => ({ name: name!, at_mm: at_mm!, shape: '' as const }));
+    expect([tip!, unnamed!, nowhere!, wrong!].map(isUnfinished)).toEqual([false, true, true, true]);
+    expect(inputOf({ sections: [unnamed!, tip!, nowhere!], flat_at_mm: '2' })).toMatchObject({ sections: [{ id: 'tip', at_mm: 6 }] });
+    expect(inputOf({ sections: [wrong!], flat_at_mm: '2' })).not.toHaveProperty('sections');
+  });
+
+  it('puts a section where a drawing was clicked, and names it on the line above', () => {
+    const section = (name: string, at_mm: string) => ({ name, at_mm, shape: '' as const });
+    const values = start({ sections: [section('Front of cockpit', '-105'), section('', '-160'), section('Tail', '20'), section('Nose', '')] });
+    expect(placedAt([-61.26, 0, 300], values, lines)).toBe('-61.3');
+    expect(sectionMarks(values, lines)).toEqual([
+      { at_mm: [-105, 0, 25], text: 'Front of cockpit' },
+      { at_mm: [-160, 0, 10], text: 'Section 2' },
+    ]);
+    // A blueprint from the left shows a body along Y, and its line may run backwards.
+    const across = [line('top', { curve_mm: [[0, 80, 30], [0, 0, 10]] }), side];
+    expect(placedAt([5, 40, 3], values, across)).toBe('40');
+    expect(sectionMarks(start({ sections: [section('Seat', '40')] }, across), across)).toEqual([{ at_mm: [0, 40, 20], text: 'Seat' }]);
+    expect([placedAt([5, 40, 3], values, [side]), sectionMarks(values, [side])]).toEqual([null, []]);
   });
 
   it('takes the other fields as they are typed', () => {
@@ -168,14 +193,14 @@ describe('the form of a body along lines (F-101)', () => {
     const result = { ok: true, measure: { along: 'X', from_mm: 4.02, to_mm: 200, left_out_mm: 4 } } as unknown as EditResult;
     expect(bodyLines(result)).toEqual(['Runs along X from 4 to 200 mm.', 'It is 4 mm shorter than the lines: at their ends they are too near to each other for a body.']);
     expect(bodyLines({ ...result, ok: false })).toEqual([]);
-    expect([offText(0.004), offText(0.123)]).toEqual(['less than 0.01 mm away', '0.12 mm away']);
+    expect([nearText(0.004), nearText(0.123)]).toEqual(['< 0.01 mm', '0.12 mm']);
     const traces = [followed(top, 0.02), followed(side, 0.31), bottom];
-    expect(nearTexts(traces, 'body', 'skin').map(({ line: { edge }, text }) => `${edge}: ${text}`)).toEqual(['top: 0.02 mm away', 'side: 0.31 mm away']);
+    expect(nearTexts(traces, 'body', 'skin').map(({ line: { edge }, text }) => `${edge}: ${text}`)).toEqual(['top: 0.02 mm', 'side: 0.31 mm']);
     expect(nearTexts(traces, 'nose', 'skin')).toEqual([]);
     // One tag for each body, at the line it is farthest from.
     expect(farthest(traces, () => true)).toEqual([{ at_mm: [-100, 0, 20], text: '0.31 mm away' }]);
     expect(farthest(traces, ({ edge }) => edge === 'top').map(({ text }) => text)).toEqual(['0.02 mm away']);
     setLocale('de');
-    expect(offText(0.31)).toBe('0,31 mm entfernt');
+    expect(farthest(traces, () => true)[0]?.text).toBe('0,31 mm entfernt');
   });
 });
