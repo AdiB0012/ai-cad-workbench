@@ -252,7 +252,7 @@ export class MockSplitting {
       else if (!seen.tooBig && this.tried.has(key)) this.declined.add(part.id);
       this.seen.set(part.id, { split, tooBig: fit.tooBig });
       if (!fit.tooBig || this.declined.has(part.id) || !free || this.mode === 'off' || this.offer) continue;
-      this.offer = { part: part.id, by_itself: this.mode === 'auto' && this.atWork && !this.tried.has(key), state: key };
+      this.offer = { part: part.id, by_itself: this.mode === 'auto' && this.atWork && !this.tried.has(key) && !part.cuts?.some(({ joint }) => joint), state: key };
     }
   }
 

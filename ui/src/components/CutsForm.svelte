@@ -15,7 +15,7 @@
   import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
-  import { buyLines } from '../lib/split-text';
+  import { buyLines, fitsOnce } from '../lib/split-text';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import CutCard from './CutCard.svelte';
@@ -164,7 +164,7 @@
     {/each}
     <div><ActionButton id="cuts.add" variant="text"><Icon name="plus" size={12} />{t('cuts.add')}</ActionButton></div>
   </div>
-  <ToolAnswer {draft} of="cuts" bind:height={foot}>
+  <ToolAnswer {draft} of="cuts" said={fitsOnce} bind:height={foot}>
     {#if lines.length > 0}<div class="said" role="status">{#each lines as line, i (i)}<p>{line}</p>{/each}</div>{:else if result === null && call !== null}<p class="about" role="status">{t('cuts.looking')}</p>{/if}
   </ToolAnswer>
 </ToolPanel>

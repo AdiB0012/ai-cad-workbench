@@ -1,7 +1,7 @@
 // What a split did, in words (F-803, F-507): how many pieces the part prints
 // in, what joins each two of them, and what there is to buy and print for it.
 // Every number is the core's (AD-04).
-import type { SplitMeasure } from './core/types';
+import type { EditResult, SplitMeasure, ToolWarning } from './core/types';
 import { t } from './i18n/index.svelte';
 import { jointName } from './joints/choice';
 import { partName } from './names.svelte';
@@ -25,4 +25,11 @@ export function splitLines({ pieces, joints, buy = [], print = [] }: SplitMeasur
     ...buyLines(buy),
     ...(listed ? [] : print).map(({ part, count }) => t('joint.print', { part: partName(part), count: String(count) })),
   ];
+}
+
+/** The answer with the note on default fits once: each joint of a split gives its own, and all say to print the same coupon. */
+export function fitsOnce(result: EditResult): EditResult {
+  const isFit = ({ code }: ToolWarning) => code === 'FIT_UNCALIBRATED';
+  const first = result.warnings.find(isFit);
+  return { ...result, warnings: result.warnings.filter((warning) => !isFit(warning) || warning === first) };
 }

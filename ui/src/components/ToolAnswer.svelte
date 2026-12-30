@@ -3,6 +3,7 @@
   // the core's answer to the values as they are, why the form cannot send
   // them now, and its buttons.
   import { getContext, type Snippet } from 'svelte';
+  import type { EditResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
@@ -17,6 +18,7 @@
     draft,
     of = 'design.import',
     working,
+    said = (result) => result,
     children,
     height = $bindable(0),
   }: {
@@ -25,6 +27,8 @@
     of?: string;
     /** What to say while the core works, where it takes long. */
     working?: string;
+    /** The core's answer as the form words it. */
+    said?: (result: EditResult) => EditResult;
     children?: Snippet;
     height?: number;
   } = $props();
@@ -36,7 +40,7 @@
 
 <div class="choices" bind:offsetHeight={height}>
   <div class="answer">
-    {#if draft.shown?.result}<EditResultLine result={draft.shown.result} />{/if}
+    {#if draft.shown?.result}<EditResultLine result={said(draft.shown.result)} />{/if}
     {#if draft.shown && !draft.shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
     {@render children?.()}
     {#if working !== undefined}<Working busy={draft.looking || menu.sending} text={working} />{/if}

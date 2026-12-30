@@ -605,7 +605,7 @@ A part that is too big for its printer is printed in pieces (F-803, F-804). The 
 - **The split mode** (F-804) says what the app does when a part, or a piece of one after an edit, is too big for its printer. It is a setting of the app: only say so, ask, which is the default, or split it by itself. A part that fits once it lies another way does not count, since it is turned and not cut.
   - The core names the part once its checks know and nothing waits for the user (`acw-app`, `splitting.rs`). The window sends the same `split_part` as its button does, so the app's own split is an undo step with a name in the user's language. It waits while a form or a dialog is open.
   - A card over the view asks, with "Not now", "Choose the cuts…" and "Split into pieces". After a split of the app's own it says so and offers Undo.
-  - What the user said no to, took back or put together again is left alone until the part has fitted once, or until they pick a mode. A split that was refused becomes a question with the reason. A project that only opens is not changed: the app asks first.
+  - What the user said no to, took back or put together again is left alone until the part has fitted once, or until they pick a mode. A split that was refused becomes a question with the reason, and a new split that would lose a joint the user picked is always one. A project that only opens is not changed: the app asks first.
 
 ### Components to build around
 

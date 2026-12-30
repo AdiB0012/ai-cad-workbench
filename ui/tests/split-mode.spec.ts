@@ -122,3 +122,23 @@ test('a split that the app could not make is a question with the reason (F-804)'
   await expect(card(page).getByRole('button', { name: 'Not now' })).toBeEnabled();
   expect(await splits(page)).toHaveLength(1);
 });
+
+test('the app asks before new cuts take a joint that the user picked (F-804, F-507)', async ({ page }) => {
+  await start(page);
+  await lengthen(page, 486);
+  const error = await page.evaluate(async () => {
+    const core = window.__acwMockCore!;
+    const { project } = (await core.invoke('project_snapshot')).slices;
+    const input = { part: 'motor_mount', cuts: [{ id: 'c1', across: 'X', at_mm: 243, joint: 'screw_flange' }] };
+    const { result } = await core.invoke('edit_call', { tool: 'split_part', input, label: 'Split', based_on: project!.revision } as never);
+    return result.error;
+  });
+  expect(error).toBeNull();
+  await expect(pieces(page).first()).toBeVisible();
+  const settings = await pickMode(page, 'Split it by itself');
+  await settings.getByRole('button', { name: 'Close' }).click();
+  await lengthen(page, 600);
+  await expect(card(page)).toContainText('A piece of Motor mount is too big for the Bambu Lab P1S now.');
+  await expect(card(page)).toContainText('To keep the ones you picked, move the cuts yourself.');
+  expect(await splits(page)).toEqual(['Split']);
+});

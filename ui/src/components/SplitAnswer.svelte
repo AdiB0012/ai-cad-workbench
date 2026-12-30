@@ -9,7 +9,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { wholeOf } from '../lib/pieces';
-  import { splitLines } from '../lib/split-text';
+  import { fitsOnce, splitLines } from '../lib/split-text';
   import type { View } from '../lib/view.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
@@ -34,7 +34,7 @@
       {#each lines as line, i (i)}<p>{line}</p>{/each}
     </div>
   {/if}
-  <EditResultLine {result} />
+  <EditResultLine result={fitsOnce(result)} />
 {/if}
 
 <style>

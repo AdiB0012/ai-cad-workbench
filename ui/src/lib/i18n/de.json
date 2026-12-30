@@ -1740,6 +1740,7 @@
   "split.ask": "Die App kann es in Stücke schneiden, die passen, sie verbinden und nummerieren.",
   "split.pieceTooBig": "Ein Stück von {part} ist jetzt zu groß für den {printer}.",
   "split.askAgain": "Die App kann neue Schnitte suchen.",
+  "split.askPicked": "Die App kann neue Schnitte suchen und wählt dann auch die Verbindungen neu. Um Ihre zu behalten, verschieben Sie die Schnitte selbst.",
   "split.byItself": "{part} war zu groß für den {printer}, deshalb hat die App es geteilt.",
   "split.notNow": "Jetzt nicht",
   "split.notNowTitle": "Das Teil bleibt, wie es ist. Die App fragt erst wieder, wenn es einmal gepasst hat und erneut zu groß wird",

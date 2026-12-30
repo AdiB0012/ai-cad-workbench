@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
-import type { PartView, PreviewView, SplitMeasure } from './core';
+import type { EditResult, PartView, PreviewView, SplitMeasure, ToolWarning } from './core';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { t } from './i18n/index.svelte';
@@ -11,7 +11,7 @@ import { registerPrintActions, registerPrintRows } from './print-actions';
 import { partOnPlate, printGroups } from './print-prep';
 import { registerExportActions } from './project-actions';
 import { registerSplitActions, splitEntries } from './split-actions';
-import { splitLines } from './split-text';
+import { fitsOnce, splitLines } from './split-text';
 import { View } from './view.svelte';
 import { registerPartVisibility } from './visibility';
 
@@ -254,5 +254,11 @@ describe('what a split did, in words', () => {
     expect(splitLines(measure, true)).toEqual(splitLines(measure).slice(0, -1));
     expect(splitLines({ part: 'floor', pieces: [], cuts: [], joints: [] })).toEqual([t('split.doneWhole')]);
     expect(splitLines({ ...measure, joints: [{ cut: 'c1', between: ['floor_1', 'floor_2'], kind: 'lap', count: 1 }], buy: [], print: [] })[1]).toBe('Floor 1 and Floor 2: Lap joint');
+  });
+
+  it('says once that the fits are not calibrated, and keeps the other notes', () => {
+    const warnings = ['FIT_UNCALIBRATED', 'JOINT_REPLACED', 'FIT_UNCALIBRATED'].map((code, i): ToolWarning => ({ code, feature: `f${i}` }));
+    const answer: EditResult = { ok: true, measure: {}, warnings, affected: [], rebuilt: [], moves: [], error: null };
+    expect(fitsOnce(answer).warnings).toEqual(warnings.slice(0, 2));
   });
 });
