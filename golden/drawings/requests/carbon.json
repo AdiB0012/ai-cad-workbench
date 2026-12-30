@@ -1,0 +1,421 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "outline.c1",
+          "line": {
+            "from_mm": [
+              -40.0,
+              -24.0
+            ],
+            "to_mm": [
+              -18.0,
+              -24.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c2",
+          "line": {
+            "from_mm": [
+              -18.0,
+              -24.0
+            ],
+            "to_mm": [
+              -10.0,
+              -18.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c3",
+          "line": {
+            "from_mm": [
+              -10.0,
+              -18.0
+            ],
+            "to_mm": [
+              10.0,
+              -18.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c4",
+          "line": {
+            "from_mm": [
+              10.0,
+              -18.0
+            ],
+            "to_mm": [
+              18.0,
+              -24.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c5",
+          "line": {
+            "from_mm": [
+              18.0,
+              -24.0
+            ],
+            "to_mm": [
+              40.0,
+              -24.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              40.0,
+              -24.0
+            ],
+            "through_mm": [
+              44.242641,
+              -22.242641
+            ],
+            "to_mm": [
+              46.0,
+              -18.0
+            ]
+          },
+          "id": "outline.c6"
+        },
+        {
+          "id": "outline.c7",
+          "line": {
+            "from_mm": [
+              46.0,
+              -18.0
+            ],
+            "to_mm": [
+              46.0,
+              18.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              46.0,
+              18.0
+            ],
+            "through_mm": [
+              44.242641,
+              22.242641
+            ],
+            "to_mm": [
+              40.0,
+              24.0
+            ]
+          },
+          "id": "outline.c8"
+        },
+        {
+          "id": "outline.c9",
+          "line": {
+            "from_mm": [
+              40.0,
+              24.0
+            ],
+            "to_mm": [
+              18.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c10",
+          "line": {
+            "from_mm": [
+              18.0,
+              24.0
+            ],
+            "to_mm": [
+              10.0,
+              18.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c11",
+          "line": {
+            "from_mm": [
+              10.0,
+              18.0
+            ],
+            "to_mm": [
+              -10.0,
+              18.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c12",
+          "line": {
+            "from_mm": [
+              -10.0,
+              18.0
+            ],
+            "to_mm": [
+              -18.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "outline.c13",
+          "line": {
+            "from_mm": [
+              -18.0,
+              24.0
+            ],
+            "to_mm": [
+              -40.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -40.0,
+              24.0
+            ],
+            "through_mm": [
+              -44.242641,
+              22.242641
+            ],
+            "to_mm": [
+              -46.0,
+              18.0
+            ]
+          },
+          "id": "outline.c14"
+        },
+        {
+          "id": "outline.c15",
+          "line": {
+            "from_mm": [
+              -46.0,
+              18.0
+            ],
+            "to_mm": [
+              -46.0,
+              -18.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -46.0,
+              -18.0
+            ],
+            "through_mm": [
+              -44.242641,
+              -22.242641
+            ],
+            "to_mm": [
+              -40.0,
+              -24.0
+            ]
+          },
+          "id": "outline.c16"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              -38.0,
+              -16.0
+            ],
+            "d_mm": 3.2
+          },
+          "id": "outline.c17"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              -38.0,
+              16.0
+            ],
+            "d_mm": 3.2
+          },
+          "id": "outline.c18"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              38.0,
+              -16.0
+            ],
+            "d_mm": 3.2
+          },
+          "id": "outline.c19"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              38.0,
+              16.0
+            ],
+            "d_mm": 3.2
+          },
+          "id": "outline.c20"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 16.0
+          },
+          "id": "outline.c21"
+        },
+        {
+          "id": "outline.c22",
+          "line": {
+            "from_mm": [
+              -28.5,
+              -2.5
+            ],
+            "to_mm": [
+              -19.5,
+              -2.5
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -19.5,
+              -2.5
+            ],
+            "through_mm": [
+              -17.0,
+              0.0
+            ],
+            "to_mm": [
+              -19.5,
+              2.5
+            ]
+          },
+          "id": "outline.c23"
+        },
+        {
+          "id": "outline.c24",
+          "line": {
+            "from_mm": [
+              -19.5,
+              2.5
+            ],
+            "to_mm": [
+              -28.5,
+              2.5
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -28.5,
+              2.5
+            ],
+            "through_mm": [
+              -31.0,
+              0.0
+            ],
+            "to_mm": [
+              -28.5,
+              -2.5
+            ]
+          },
+          "id": "outline.c25"
+        },
+        {
+          "id": "outline.c26",
+          "line": {
+            "from_mm": [
+              19.5,
+              -2.5
+            ],
+            "to_mm": [
+              28.5,
+              -2.5
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              28.5,
+              -2.5
+            ],
+            "through_mm": [
+              31.0,
+              0.0
+            ],
+            "to_mm": [
+              28.5,
+              2.5
+            ]
+          },
+          "id": "outline.c27"
+        },
+        {
+          "id": "outline.c28",
+          "line": {
+            "from_mm": [
+              28.5,
+              2.5
+            ],
+            "to_mm": [
+              19.5,
+              2.5
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              19.5,
+              2.5
+            ],
+            "through_mm": [
+              17.0,
+              0.0
+            ],
+            "to_mm": [
+              19.5,
+              -2.5
+            ]
+          },
+          "id": "outline.c29"
+        }
+      ],
+      "hash": "dd982692b8bbfe7a552887464ae6f1d2efe45a3a0419f0d63ae4d1ed6f0ad2df",
+      "id": "drawing",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 2.0,
+      "hash": "c1c42907092f38645c29c9b7be3a3a469ba828f585aeadb48d6ab959ff4af972",
+      "id": "plate",
+      "operation": "new",
+      "profile": "drawing",
+      "type": "extrude"
+    }
+  ],
+  "part": "carbon"
+}

@@ -77,7 +77,7 @@ def read(data: bytes, file_format: str) -> Raw:
         from acw_geometry import svg  # noqa: PLC0415 - a reader is loaded with its first file
 
         return svg.read(data)
-    from acw_geometry import dxf  # noqa: PLC0415 - its library takes half a second to load
+    from acw_geometry import dxf  # noqa: PLC0415 - as above
 
     return dxf.read(data)
 

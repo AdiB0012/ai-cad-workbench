@@ -1,10 +1,11 @@
-//! Files the user brings into a project, as the app does it: a STEP or STL
-//! file as a reference body, an image as a blueprint, and what is kept of
-//! where each comes from (F-700, F-704, F-709, F-103).
+//! Files the user brings into a project, as the app does it: a model as a
+//! reference body, an image as a blueprint, the outlines of a drawing as a
+//! sketch, and what is kept of where each comes from (F-700, F-701, F-704,
+//! F-709, F-103).
 //!
 //! The tests that read a model need the geometry worker's Python, named by
 //! `ACW_PYTHON` (see `rebuild.rs`). The files are those of the golden
-//! project `imports`, drawn for this repository.
+//! projects `imports` and `drawings`, drawn for this repository.
 
 // Tests may unwrap (.claude/rules/rust.md).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -32,7 +33,12 @@ const AT: &str = "2026-12-26T10:00:00Z";
 /// The golden file of `format`, as its bytes and the name the user has it
 /// under.
 fn file_of(format: Format) -> (String, Vec<u8>) {
-    let folder = golden("imports").join("references");
+    let project = if format.is_drawing() {
+        "drawings"
+    } else {
+        "imports"
+    };
+    let folder = golden(project).join("references");
     let path = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -41,6 +47,8 @@ fn file_of(format: Format) -> (String, Vec<u8>) {
     let name = match format {
         Format::Step => "motor.step",
         Format::Stl => "wheel.STL",
+        Format::Svg => "badge.svg",
+        Format::Dxf => "plate.dxf",
         _ => "side view.png",
     };
     (name.to_string(), std::fs::read(path).unwrap())
@@ -502,6 +510,247 @@ fn a_broken_file_gives_a_message_and_leaves_the_project_as_it_was() {
     assert!(!references::folder(&app.root).exists());
     // The worker takes the next file.
     assert!(app.pick_golden(Format::Step).model.is_some());
+}
+
+/// What the import form sends for a drawing: the file, a sketch of its
+/// outlines on `on`, and an extrusion `depth` deep.
+fn drawn(
+    picked: &Picked,
+    on: Value,
+    width: f64,
+    (operation, depth): (&str, f64),
+) -> Vec<(&'static str, Value)> {
+    let mut extrude = json!({ "part": "mount", "id": "drawn", "intent": "What the drawing makes",
+        "profile": "badge", "distance_mm": depth, "operation": operation });
+    if operation == "cut" {
+        extrude["direction"] = json!("reverse");
+    }
+    vec![
+        keep(picked),
+        (
+            "add_drawing",
+            json!({ "part": "mount", "id": "badge", "intent": "The badge of the club",
+                "file": picked.file, "on": on, "width_mm": width }),
+        ),
+        ("add_extrude", extrude),
+    ]
+}
+
+impl App {
+    fn measured(&mut self, what: &str, refs: &[&str]) -> Value {
+        let refs: Vec<Value> = refs.iter().map(|face| json!({ "face": face })).collect();
+        let input = json!({ "part": "mount", "what": what, "refs": refs });
+        let read = self.wb.read("measure", &input, AT).unwrap();
+        assert!(read.ok, "{what} {refs:?}: {:?}", read.error);
+        serde_json::to_value(read.measure).unwrap()
+    }
+}
+
+/// The ticket: "a logo from an SVG is engraved 0.6 mm deep into a flat face,
+/// at the width the user typed".
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_logo_is_engraved_as_deep_and_as_wide_as_the_user_typed() {
+    let mut app = App::with_worker();
+    let picked = app.pick_golden(Format::Svg);
+    let found = picked.drawing.clone().unwrap();
+    // A ring of 60 units with a wing and a star in it. A unit is half a mm.
+    assert_eq!((found.size, found.unit_mm), ([60.0, 60.0], Some(0.5)));
+    assert_eq!(found.inside, Some([54.0, 54.0]));
+    assert_eq!((found.loops.len(), found.left.len()), (6, 2));
+    let left: Vec<_> = found.left_out.iter().map(|(k, n)| (&**k, *n)).collect();
+    assert_eq!(left, [("open", 2), ("text", 1)]);
+    // Nothing of the project changed for the look.
+    assert!(!app.kept(&picked.file));
+
+    let plate = [
+        new_part(),
+        (
+            "add_sketch",
+            json!({ "part": "mount", "id": "s", "intent": "The lid's outline",
+                "on": { "plane": "XY" }, "entities": [{ "id": "r", "rect": {
+                    "centre_mm": [0, 0], "length_mm": 60, "width_mm": 50 } }] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "mount", "id": "lid", "intent": "The lid", "profile": "s",
+                "distance_mm": 3, "operation": "new" }),
+        ),
+    ];
+    let done = app.edit(&plate);
+    assert!(done.ok, "{:?}", done.error);
+    let done = app.edit(&drawn(
+        &picked,
+        json!({ "face": "lid.end" }),
+        40.0,
+        ("cut", 0.6),
+    ));
+    assert!(done.ok, "{:?}", done.error);
+    assert!(app.kept(&picked.file));
+    let slices = app.settle();
+    let mesh = &slices.meshes[0];
+    assert_eq!((mesh.state, &mesh.error), (MeshState::Ready, &None));
+
+    // The ring is the widest, and its wall as high as the badge is deep.
+    let ring = |app: &mut App| {
+        let wall = ["drawn.side[outline.c1]"];
+        let radius = app.measured("radius", &wall)["radius_mm"].as_f64();
+        let area = app.measured("area", &wall)["area_mm2"].as_f64();
+        let radius = radius.unwrap();
+        (radius, area.unwrap() / (std::f64::consts::TAU * radius))
+    };
+    let (radius, deep) = ring(&mut app);
+    assert!(
+        (radius - 20.0).abs() < 1e-9 && (deep - 0.6).abs() < 1e-6,
+        "{radius} {deep}"
+    );
+
+    // The assistant's tool makes it wider, and no deeper.
+    let wider = json!({ "part": "mount", "id": "badge", "upsert": [
+        { "id": "outline", "drawing": { "centre_mm": [0, 0], "width_mm": 48, "angle_deg": 30 } }] });
+    let done = app.edit(&[("edit_sketch", wider)]);
+    assert!(done.ok, "{:?}", done.error);
+    let (radius, deep) = ring(&mut app);
+    assert!(
+        (radius - 24.0).abs() < 1e-9 && (deep - 0.6).abs() < 1e-6,
+        "{radius} {deep}"
+    );
+
+    // The part needs the file no more, so nobody is told that it is gone.
+    std::fs::remove_file(references::folder(&app.root).join(&picked.file)).unwrap();
+    app.open_again();
+    let slices = app.settle();
+    assert_eq!(slices.meshes[0].state, MeshState::Ready);
+    assert!(!slices.imports.files[0].missing);
+    assert_eq!(slices.imports.files[0].parts, ["mount"]);
+    // Picked again, it can be brought in again, and is back in its place.
+    let again = app.pick_golden(Format::Svg);
+    assert!(!app.wb.import_back(&again.file).unwrap());
+    assert!(app.kept(&picked.file));
+}
+
+/// The ticket: "a DXF of a carbon plate becomes an extruded part with the
+/// right size".
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_carbon_plate_from_a_dxf_file_has_its_real_size() {
+    let mut app = App::with_worker();
+    let picked = app.pick_golden(Format::Dxf);
+    let found = picked.drawing.clone().unwrap();
+    assert_eq!((found.size, found.unit_mm), ([92.0, 48.0], Some(1.0)));
+
+    let mut calls = vec![new_part()];
+    calls.extend(drawn(
+        &picked,
+        json!({ "plane": "XY" }),
+        found.size[0],
+        ("new", 2.0),
+    ));
+    let done = app.edit(&calls);
+    assert!(done.ok, "{:?}", done.error);
+    let slices = app.settle();
+    assert_eq!(slices.meshes[0].state, MeshState::Ready);
+    let size = app.measured("bbox", &[]);
+    let size = &size["bbox_mm"]["size"];
+    for (i, mm) in [92.0, 48.0, 2.0].into_iter().enumerate() {
+        assert!((size[i].as_f64().unwrap() - mm).abs() < 1e-6, "{size}");
+    }
+    // Four holes for M3, one of 16 mm and the round ends of two slots.
+    let input = json!({ "part": "mount", "surface": "cylinder" });
+    let faces = app.wb.read("find_faces", &input, AT).unwrap();
+    let faces = faces.measure["faces"].as_array().unwrap().clone();
+    let mut radii: Vec<f64> = Vec::new();
+    for face in &faces {
+        let name = face["name"].as_str().unwrap();
+        let radius = app.measured("radius", &[name]);
+        radii.push(radius["radius_mm"].as_f64().unwrap());
+    }
+    let of = |radius: f64| radii.iter().filter(|r| (*r - radius).abs() < 1e-4).count();
+    assert_eq!(
+        (of(1.6), of(8.0), of(2.5), of(6.0)),
+        (4, 1, 4, 4),
+        "{radii:?}"
+    );
+}
+
+/// The ticket: "broken and very large files are refused with a reason".
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_broken_or_very_large_drawing_is_refused_with_a_reason() {
+    let app = App::with_worker();
+    let (_, svg) = file_of(Format::Svg);
+    let (_, dxf) = file_of(Format::Dxf);
+    let line = "  0\nLINE\n 10\n0\n 20\n0\n 11\n1\n 21\n1\n";
+    let head = "  0\nSECTION\n  2\nENTITIES\n";
+    let many = format!("{head}{}  0\nENDSEC\n  0\nEOF\n", line.repeat(60_000));
+    let huge = format!(
+        "<svg><!--{}--></svg>",
+        "-".repeat(17 << 20).replace("--", "- ")
+    );
+    let folds = "<g>".repeat(500);
+    let unpacked = br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="9"/></svg>"#;
+    for (name, bytes, code) in [
+        ("x.svg", &svg[..svg.len() / 2], "import_broken"),
+        ("x.svg", b"no drawing", "import_broken"),
+        ("x.svg", huge.as_bytes(), "import_curves"),
+        ("x.svg", format!("<svg>{folds}").as_bytes(), "import_curves"),
+        ("x.dxf", &dxf[..dxf.len() / 2], "import_broken"),
+        ("x.dxf", b"AutoCAD Binary DXF\r\n\x1a\0", "import_binary"),
+        ("x.dxf", many.as_bytes(), "import_curves"),
+        ("x.3mf", b"PK\x03\x04nothing", "import_broken"),
+        ("x.obj", b"# nothing", "import_empty"),
+    ] {
+        assert_eq!(app.pick(name, bytes), Err(code), "{name}");
+    }
+    // One without an outline is no fault of the file: the form says so.
+    let empty = app.pick("x.svg", unpacked).unwrap().drawing.unwrap();
+    assert!(empty.loops.is_empty());
+}
+
+/// F-701: a 3MF file the app wrote comes in at its size, and an OBJ file in
+/// centimetres stands beside it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_3mf_and_an_obj_file_come_in_as_reference_bodies() {
+    let mut app = App::with_golden();
+    app.settle();
+    let input = json!({ "part": "mount", "format": "3mf" });
+    let made = app.wb.export("export", &input, "Export", false, AT);
+    let made = made.unwrap().measure["file"].as_str().unwrap().to_owned();
+    let packed = std::fs::read(app.root.join(made)).unwrap();
+    let packed = app.pick("mount.3mf", &packed).unwrap();
+    let size = packed.model.clone().unwrap().size_mm;
+    assert!(
+        (size[0] - 60.0).abs() < 1e-6 && (size[1] - 40.0).abs() < 1e-6,
+        "{size:?}"
+    );
+    // A wedge of 2 x 1 x 1.
+    let wedge = b"v 0 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 0\nv 0 0 1\nv 2 0 1\n\
+        f 4 3 2 1\nf 1 2 6 5\nf 5 6 3 4\nf 1 5 4\nf 2 3 6\n";
+    let wedge = app.pick("wedge.obj", wedge).unwrap();
+    assert_eq!(wedge.model.clone().unwrap().size_mm, [2.0, 1.0, 1.0]);
+    let bring = |picked: &Picked, id: &str, more: Value| {
+        let mut input = json!({ "part": "wheel", "id": id, "intent": "To design around",
+            "file": picked.file, "on": { "plane": "XY" } });
+        for (key, value) in more.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        [keep(picked), ("add_import", input)]
+    };
+    for (calls, along) in [
+        (bring(&packed, "whole", json!({})), [60.0, 40.0]),
+        (
+            bring(&wedge, "wedge", json!({ "unit": "cm" })),
+            [20.0, 10.0],
+        ),
+    ] {
+        let done = app.edit(&calls);
+        assert!(done.ok, "{:?}", done.error);
+        let size = &done.measure["bbox_mm"]["size"];
+        for (i, mm) in along.into_iter().enumerate() {
+            assert!((size[i].as_f64().unwrap() - mm).abs() < 1e-6, "{size}");
+        }
+    }
 }
 
 /// The golden project opens with its imports in their places, and a sketch

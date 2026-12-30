@@ -86,8 +86,8 @@ KEEP_BYTES = 2 * MAX_BYTES
 class Unreadable(ValueError):
     """The file cannot be used; the text says why, without naming it. `why`
     says it in one word, from which the window makes the user's sentence:
-    `broken`, `empty`, `large` for too many faces, `size`, `locked` for a
-    password, or `missing`."""
+    `broken`, `empty`, `large` for too many faces or curves, `size`, `locked`
+    for a password, `binary` for a DXF file that is no text, or `missing`."""
 
     def __init__(self, text: str, why: str = "broken") -> None:
         super().__init__(text)

@@ -198,13 +198,19 @@ def test_what_cannot_be_used_is_counted_by_its_kind() -> None:
 
 
 @pytest.mark.parametrize("data", [
-    b"", b"not a file", b"0\nSECTION\nx\ny\n", b"AutoCAD Binary DXF\r\n\x1a\x00rest",
+    b"", b"not a file", b"0\nSECTION\nx\ny\n", file(circle(0, 0, 5), circle(30, 0, 5))[:-30],
     file(circle(0, 0, "wide")), file(circle(0, 0, "1e999")), file(circle(0, 0, "nan")),  # type: ignore[arg-type]
 ])
 def test_a_broken_file_is_refused(data: bytes) -> None:
     with pytest.raises(drawing.DrawingError) as stop:
         dxf.read(data)
     assert stop.value.why == "broken"
+
+
+def test_a_binary_file_is_refused_by_its_kind() -> None:
+    with pytest.raises(drawing.DrawingError) as stop:
+        dxf.read(b"AutoCAD Binary DXF\r\n\x1a\x00rest")
+    assert stop.value.why == "binary"
 
 
 def test_a_spline_that_does_not_add_up_is_left_out() -> None:

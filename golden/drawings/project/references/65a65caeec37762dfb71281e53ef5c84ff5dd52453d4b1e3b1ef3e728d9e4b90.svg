@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Drawn for this repository. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 120 60">
+  <title>Badge</title>
+  <style>.ink { fill: #1a1a1a; stroke: none }</style>
+  <g id="badge" class="ink">
+    <path id="ring" fill-rule="evenodd" d="M 60,0 A 30,30 0 0 1 60,60 A 30,30 0 0 1 60,0 Z M 60,3 A 27,27 0 0 0 60,57 A 27,27 0 0 0 60,3 Z"/>
+    <g id="wing">
+      <path d="M 44.0,24 C 55.90,16.50 69.50,17.50 78.00,19.00 C 71.20,23.50 59.30,27.75 46.00,26.75 Z"/>
+      <path d="M 44.0,33 C 54.15,25.50 65.75,26.50 73.00,28.00 C 67.20,32.50 57.05,36.75 46.00,35.75 Z"/>
+      <path d="M 44.0,42 C 51.70,34.50 60.50,35.50 66.00,37.00 C 61.60,41.50 53.90,45.75 46.00,44.75 Z"/>
+    </g>
+    <polygon transform="translate(47 14)" points="0.000,-4.200 0.999,-1.375 3.994,-1.298 1.617,0.525 2.469,3.398 0.000,1.700 -2.469,3.398 -1.617,0.525 -3.994,-1.298 -0.999,-1.375"/>
+  </g>
+  <path id="speed" d="M 4,24 H 24 M 8,36 H 24" style="fill:none;stroke:#1a1a1a;stroke-width:2"/>
+  <text x="98" y="34" font-family="sans-serif" font-size="10" class="ink">1:7</text>
+</svg>

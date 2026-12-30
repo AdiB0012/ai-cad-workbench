@@ -111,7 +111,7 @@ class File:
 
     def __init__(self, data: bytes) -> None:
         if data.startswith(BINARY):
-            raise DrawingError("it is a binary DXF file: save it as text (ASCII)")
+            raise DrawingError("it is a binary DXF file: save it as text (ASCII)", "binary")
         self.unit = 0
         self.hidden = {MARKS}
         self.blocks: dict[str, Block] = {}
@@ -124,8 +124,9 @@ class File:
         # The block that is being read, and the polyline whose points follow.
         block: Block | None = None
         line: Entity | None = None
-        found = False
+        found = whole = False
         for entity in _entities(data):
+            whole = entity.kind in ("ENDSEC", "EOF")
             if entity.kind == "SECTION":
                 section = entity.text(2)
                 found = True
@@ -158,6 +159,9 @@ class File:
                     to.append(entity)
         if not found:
             raise DrawingError("it is no DXF file, or it is broken")
+        # Half a plate must not pass for a plate.
+        if not whole:
+            raise DrawingError("the file ends too early, it is broken")
 
 
 def _entities(data: bytes) -> Iterator[Entity]:

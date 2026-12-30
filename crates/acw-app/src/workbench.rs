@@ -4042,6 +4042,10 @@ impl Workbench {
     /// lacks, or has only a changed copy of. It is then back in its place,
     /// and the parts that hold it are rebuilt. The model does not change, so
     /// there is no undo step (F-709).
+    ///
+    /// A sketch keeps the outlines of its drawing, so nothing lacked that file
+    /// (F-701). It goes back too, and the answer is no: the user picked it to
+    /// bring it in again.
     pub fn import_back(&mut self, file: &str) -> Result<bool, Failure> {
         if !self.missing.contains(file) {
             return Ok(false);
@@ -4058,7 +4062,11 @@ impl Workbench {
             .filter(|part| acw_tools::references::imported(model, part).contains(&file))
             .map(str::to_string)
             .collect();
+        let shown = acw_tools::references::is_shown(model, file);
         self.missing.remove(file);
+        if !shown {
+            return Ok(false);
+        }
         let Phase::Open(open) = &mut self.phase else {
             return Ok(true);
         };
