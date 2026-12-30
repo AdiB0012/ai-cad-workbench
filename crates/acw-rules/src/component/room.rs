@@ -85,6 +85,36 @@ impl ZoneKind {
 }
 
 impl Block {
+    fn volume_mm3(&self) -> f64 {
+        match *self {
+            Self::Square { min_mm, max_mm } => (0..3).map(|i| max_mm[i] - min_mm[i]).product(),
+            Self::Round {
+                d_mm,
+                inner_d_mm,
+                from_mm,
+                to_mm,
+                ..
+            } => {
+                let hollow = inner_d_mm.unwrap_or_default();
+                std::f64::consts::PI / 4.0 * (d_mm * d_mm - hollow * hollow) * (to_mm - from_mm)
+            }
+        }
+    }
+
+    fn middle_mm(&self) -> [f64; 3] {
+        match *self {
+            Self::Square { min_mm, max_mm } => {
+                std::array::from_fn(|i| (min_mm[i] + max_mm[i]) / 2.0)
+            }
+            Self::Round {
+                at_mm: [x, y],
+                from_mm,
+                to_mm,
+                ..
+            } => [x, y, (from_mm + to_mm) / 2.0],
+        }
+    }
+
     /// How far the block reaches along the unit vector `way`, both ways, from
     /// the component's origin.
     pub fn reach(&self, way: [f64; 3]) -> [f64; 2] {
@@ -159,6 +189,18 @@ impl Component {
             at_mm,
             out: Some((way, zone.reach_mm)),
         }
+    }
+
+    /// The middle of what it takes up, by volume: where its weight sits, as far
+    /// as its outside says. None for a component of no size (F-406).
+    pub fn middle_mm(&self) -> Option<[f64; 3]> {
+        let blocks = self.takes();
+        let each = blocks.iter().map(|(_, block)| (block.volume_mm3(), block.middle_mm()));
+        let all: Vec<(f64, [f64; 3])> = each.collect();
+        let whole: f64 = all.iter().map(|(volume, _)| volume).sum();
+        (whole > 0.0).then(|| {
+            std::array::from_fn(|i| all.iter().map(|(v, at)| v * at[i]).sum::<f64>() / whole)
+        })
     }
 
     /// What the component takes up. The sizes nobody knows are not in it.

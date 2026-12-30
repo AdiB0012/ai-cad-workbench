@@ -67,6 +67,7 @@ use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 mod answers;
 mod apart;
 mod aside;
+mod balance;
 mod checks;
 mod collisions;
 pub mod guided;
@@ -83,6 +84,10 @@ mod vehicle;
 
 pub use apart::{AssemblyOrder, AtPlace, ComesOut, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
+pub use balance::{
+    AxleLoads, Balance, Battery, CableNow, Centre, EndNow, HOLDS_POINTS, NoWeight, Run as CableRun,
+    Sum, Uncounted, WANTED as WANTED_FRONT,
+};
 pub use checks::PartChecked;
 pub(crate) use checks::rules;
 pub(crate) use collisions::components_in;

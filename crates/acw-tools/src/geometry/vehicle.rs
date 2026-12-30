@@ -210,20 +210,7 @@ impl Gate {
             return (Vehicle::default(), None);
         }
         let mut stands = self.all_that_stands(state, &values, never);
-        let of_skeleton = |name: &str| -> Option<Frame> {
-            let element = state.skeleton_element(name)?;
-            element.resolve(name, &values).ok()
-        };
-        let ground = of_skeleton(GROUND)
-            .filter(|frame| {
-                let level = frame.direction.is_some_and(|way| way[2].abs() > 0.5);
-                frame.kind == FrameKind::Plane && level
-            })
-            .map_or(0.0, |frame| frame.point[2]);
-        let ends = match AXLES.map(of_skeleton) {
-            [Some(rear), Some(front)] => Some([rear.point, front.point]),
-            _ => None,
-        };
+        let (ground, ends) = laid_out(state, &values);
         let wheels = axles(&stands.rounds, ground, ends);
         let mut asks = None;
         let mut measures = Vec::new();
@@ -339,6 +326,17 @@ impl Gate {
         }
     }
 
+    /// The axles of the wheels in `state`, as far as the kept rebuilds say.
+    pub(super) fn axles_of(
+        &mut self,
+        state: &ProjectState,
+        values: &Evaluation,
+        never: &BTreeSet<String>,
+    ) -> Axles {
+        let (ground, ends) = laid_out(state, values);
+        axles(&self.all_that_stands(state, values, never).rounds, ground, ends)
+    }
+
     /// The boxes of all that stands in `state`, and what is round of it. The
     /// parts `never` have no rebuild to wait for.
     fn all_that_stands(
@@ -422,6 +420,26 @@ impl Gate {
             })
             .collect()
     }
+}
+
+/// How high the ground lies, and where the rear and the front axle are, as the
+/// skeleton of `state` has them.
+pub(super) fn laid_out(state: &ProjectState, values: &Evaluation) -> (f64, Option<[[f64; 3]; 2]>) {
+    let of_skeleton = |name: &str| -> Option<Frame> {
+        let element = state.skeleton_element(name)?;
+        element.resolve(name, values).ok()
+    };
+    let ground = of_skeleton(GROUND)
+        .filter(|frame| {
+            let level = frame.direction.is_some_and(|way| way[2].abs() > 0.5);
+            frame.kind == FrameKind::Plane && level
+        })
+        .map_or(0.0, |frame| frame.point[2]);
+    let ends = match AXLES.map(of_skeleton) {
+        [Some(rear), Some(front)] => Some([rear.point, front.point]),
+        _ => None,
+    };
+    (ground, ends)
 }
 
 impl Thing {

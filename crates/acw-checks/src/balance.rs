@@ -81,6 +81,15 @@ impl Rests {
         self.base_mm().is_finite() && self.base_mm().abs() >= 1.0
     }
 
+    /// Whether something at `mm` along the way it drives is between the axles.
+    pub fn between(&self, mm: f64) -> bool {
+        let (low, high) = (
+            self.rear_mm.min(self.front_mm),
+            self.rear_mm.max(self.front_mm),
+        );
+        (low..=high).contains(&mm)
+    }
+
     /// How `loads` rest on the two axles.
     pub fn split(&self, loads: &[Load]) -> Option<Split> {
         let all = together(loads).filter(|_| self.stand_apart())?;
