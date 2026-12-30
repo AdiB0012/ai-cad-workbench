@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { PartChecks, PartView, ToolWarning } from './core/types';
+import type { LayoutView, PartChecks, PartView, ToolWarning } from './core/types';
 import { setLocale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
 import { type Shown, warningNote, warningNotes } from './warnings';
@@ -40,6 +40,10 @@ const CODES = [
   'VEHICLE_SIZE',
   'SCALED_SIZE',
   'LAYOUT_RULE',
+  'SLOT_SIZES',
+  'SLOT_SIZE_KEPT',
+  'SLOT_BROUGHT',
+  'SLOT_TWICE',
   'VERSION_NOT_KEPT',
   'LATER_CODE',
 ];
@@ -86,6 +90,18 @@ describe('the notes of an edit (F-900, ACW-216)', () => {
     const rules = [{ id: 'width', text: 'The wheels stay within the width of the car.', miss: null, left: null }];
     const note = warningNote({ code: 'LAYOUT_RULE', reference: 'width' }, { ...NOTHING, layout: { name: 'RC car', slots: [], rules, sources: [] } });
     expect(note).toMatchObject({ tone: 'warn', label: 'Rule of the layout', text: 'No longer holds: The wheels stay within the width of the car.' });
+  });
+
+  it('name a place of the layout as the project does, and the part that fills it', () => {
+    const slots = [{ id: 'floor.end', name: 'Bevel gears' }] as unknown as LayoutView['slots'];
+    const layout: LayoutView = { name: 'RC car', slots, rules: [], sources: [] };
+    const text = (code: string) => warningNote(warning(code), { ...NOTHING, layout }).text;
+    expect(text('SLOT_SIZES')).toContain(': Bevel gears.');
+    expect(text('SLOT_BROUGHT')).toBe('Front cover brings the component for this place along: Bevel gears. The one that stood there by itself was taken out.');
+    expect(text('SLOT_TWICE')).toContain('Bevel gears. Another one still stands there');
+    // The sizes and the exchange are what the user asked for; the rest is theirs to look at.
+    const tones = ['SLOT_SIZES', 'SLOT_BROUGHT', 'SLOT_SIZE_KEPT', 'SLOT_TWICE'].map((code) => warningNote(warning(code), NOTHING).tone);
+    expect(tones).toEqual(['note', 'note', 'warn', 'warn']);
   });
 
   it('use the words of the row in the Checks tab', () => {

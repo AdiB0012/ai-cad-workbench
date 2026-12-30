@@ -8,7 +8,13 @@
 //! `layout.json` keeps it.
 //!
 //! **A slot** says where one component goes, by the name of its place. It is
-//! filled while a component stands at that place ([`Slot::holds`]).
+//! filled while a component stands at that place ([`Slot::holds`]), or while a
+//! part that was made for one brings it along to there ([`Layout::brings`]),
+//! as a housing does its differential.
+//!
+//! **A parameter can be a size of what is in a slot** ([`SlotSize`]), such as
+//! how wide the tyres are. `acw_tools::slots` sets it again when another
+//! component comes there, or the same one with sizes the user has measured.
 //!
 //! **A rule is checked, not believed.** Its text is for the user and the
 //! model. What holds it are its [`Check`]s, over the parameters and the
@@ -16,15 +22,16 @@
 //! wrong at this one ([`Layout::misses`]). A rule the user let go of stays,
 //! with the reason, and holds nothing any more.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use acw_rules::component::Category;
+use acw_rules::component::{Category, ShaftSide};
 use acw_rules::gear::{self, GearSpec};
 use serde::{Deserialize, Serialize};
 
-use crate::assembly::Placement;
-use crate::carried;
+use crate::assembly::{Placement, Pose, about};
+use crate::carried::{self, Brought};
+use crate::component;
 use crate::display;
 use crate::error::Error;
 use crate::graph::{BaseAxis, Quantity};
@@ -40,6 +47,10 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// The most slots, rules and sources a layout has. A car takes about ten of
 /// each.
 pub const MAX_ENTRIES: usize = 50;
+
+/// The most parameters that are a size of what is in a slot. A component has
+/// about four.
+const MAX_SIZES: usize = 4 * MAX_ENTRIES;
 
 /// The most characters of a rule, and of the reason it was let go of.
 pub const MAX_TEXT_CHARS: usize = 300;
@@ -59,6 +70,9 @@ pub struct Layout {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<Slot>,
+    /// The parameters that are a size of what is in a slot, by their names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sizes: BTreeMap<String, SlotSize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<Rule>,
     /// Where its proportions were published.
@@ -89,6 +103,22 @@ pub struct Slot {
     /// The part that is to hold it, which may not exist yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_by: Option<String>,
+}
+
+/// A parameter that is one size of the component in a slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlotSize {
+    /// The slot. Those that propose the same component as this one take one
+    /// kind, such as the four wheels of a car, and any of them can say it.
+    pub slot: String,
+    /// Which size, as a layout's file names it, such as `diameter`.
+    pub size: String,
+    /// What the app wrote into the parameter. One that says something else
+    /// was set by hand, and stays.
+    pub value: Quantity,
+    /// The component it was taken from, as the parameter's reason calls it.
+    pub of: String,
 }
 
 /// What the layout relies on.
@@ -229,10 +259,54 @@ fn unreadable(message: impl Into<String>) -> Miss {
 }
 
 impl Slot {
-    /// The component in the slot: its id in `components.lock`, while one
-    /// stands at the slot's place.
+    /// The component that stands in the slot by itself: its id in
+    /// `components.lock`, while one stands at the slot's place.
     pub fn holds<'s>(&self, state: &'s ProjectState) -> Option<&'s str> {
         Some(carried::at(state, &self.id).ok()?.component)
+    }
+
+    /// How far along its axis what stands at the place `held` of the slot's
+    /// name is from where the slot has it, in mm, or None when it stands
+    /// elsewhere.
+    fn past(
+        &self,
+        held: &Placement,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Result<Option<f64>, Error> {
+        // The part the slot's place names may be called otherwise.
+        let mut place = self.place.clone();
+        place.part.clone_from(&held.part);
+        if (&held.on, &held.anchor) != (&place.on, &place.anchor) {
+            return Ok(None);
+        }
+        let there = held.mount(&self.id, state, values)?;
+        Ok(there.stands_as(&place.mount(&self.id, state, values)?))
+    }
+
+    /// How far along its axis `it` stands from the slot's place, in mm, when
+    /// that is where it stands.
+    fn takes(&self, it: &Brought, state: &ProjectState, values: &Evaluation) -> Option<f64> {
+        let spec = carried::spec_of(state, &it.component).ok()?;
+        if !self.kinds.contains(&spec.category) {
+            return None;
+        }
+        // Only a part has a place, and the one that brings it is there.
+        let mut place = self.place.clone();
+        place.part = it.part.to_string();
+        let mount = place.mount(&self.id, state, values).ok()?;
+        let anchor = place.anchored(&self.id, state, None).ok()?;
+        let through = spec.shaft.as_ref();
+        let through = through.is_some_and(|shaft| shaft.side == ShaftSide::Both);
+        let [low, high] = spec.envelope.span_mm();
+        let round = through.then(|| {
+            it.pose.then(&Pose {
+                rotation: about(0, 180.0),
+                move_mm: [0.0, 0.0, low + high],
+            })
+        });
+        let mut ways = std::iter::once(it.pose).chain(round);
+        ways.find_map(|pose| mount.stands_at(&anchor, &pose))
     }
 
     /// Every expression of the slot, with the field it is in.
@@ -256,6 +330,54 @@ impl Layout {
         self.rules.iter().find(|rule| rule.id == id)
     }
 
+    /// The id of the component in the slot `id`, whether it stands there by
+    /// itself or a part brings it along.
+    pub fn holds(&self, id: &str, state: &ProjectState, values: &Evaluation) -> Option<String> {
+        let alone = self.slot(id)?.holds(state).map(str::to_string);
+        alone.or_else(|| Some(self.brings(id, state, values)?.0.component))
+    }
+
+    /// The component that a part brings along to the slot `id`, and how far
+    /// along the slot's axis it is from the place there, in mm. It is of a
+    /// kind the slot takes and stands as one put there by itself would, but
+    /// for what the element leaves free
+    /// ([`stands_at`](crate::assembly::Mount::stands_at)). One whose shaft
+    /// comes out on both sides may be the other way round in the same room.
+    pub fn brings<'s>(
+        &self,
+        id: &str,
+        state: &'s ProjectState,
+        values: &Evaluation,
+    ) -> Option<(Brought<'s>, f64)> {
+        let brought = carried::brought(state, values).into_iter();
+        let here = brought.filter_map(|it| {
+            // On an axis with two slots it is in the nearer one.
+            let slots = self.slots.iter();
+            let (slot, past) = slots
+                .filter_map(|slot| Some((slot, slot.takes(&it, state, values)?)))
+                .min_by(|(_, one), (_, other)| one.total_cmp(other))?;
+            (slot.id == id).then_some((it, past))
+        });
+        here.min_by(|(_, one), (_, other)| one.total_cmp(other))
+    }
+
+    /// The slots with a component in them that stands there by itself, and
+    /// another one that a part brings along to the same place.
+    pub fn doubled<'s>(
+        &self,
+        state: &'s ProjectState,
+        values: &Evaluation,
+    ) -> Vec<(&Slot, Brought<'s>)> {
+        let slots = self.slots.iter().filter(|slot| {
+            let held = state.placement(&slot.id);
+            let there = held.map(|held| slot.past(held, state, values));
+            slot.holds(state).is_some() && matches!(there, Some(Ok(Some(_))))
+        });
+        slots
+            .filter_map(|slot| Some((slot, self.brings(&slot.id, state, values)?.0)))
+            .collect()
+    }
+
     /// What is wrong with the layout, in a sentence, or `None` when it can be
     /// kept.
     pub fn problem(&self) -> Option<String> {
@@ -268,15 +390,14 @@ impl Layout {
         if let Err(reason) = display::tidy(&self.name) {
             return Some(format!("its name: {reason}"));
         }
-        for (what, count) in [
-            ("slots", self.slots.len()),
-            ("rules", self.rules.len()),
-            ("sources", self.sources.len()),
+        for (what, count, most) in [
+            ("slots", self.slots.len(), MAX_ENTRIES),
+            ("sizes", self.sizes.len(), MAX_SIZES),
+            ("rules", self.rules.len(), MAX_ENTRIES),
+            ("sources", self.sources.len(), MAX_ENTRIES),
         ] {
-            if count > MAX_ENTRIES {
-                return Some(format!(
-                    "it has {count} {what}, and at most {MAX_ENTRIES} fit"
-                ));
+            if count > most {
+                return Some(format!("it has {count} {what}, and at most {most} fit"));
             }
         }
         let mut ids = BTreeSet::new();
@@ -298,6 +419,22 @@ impl Layout {
             }
             if let Some(reason) = slot.held_by.as_deref().and_then(part_id_problem) {
                 return Some(format!("what holds slot {id:?}: {reason}"));
+            }
+        }
+        for (name, size) in &self.sizes {
+            if !is_identifier(name) {
+                return Some(format!("size {name:?}: {NOT_AN_ID}"));
+            }
+            if self.slot(&size.slot).is_none() {
+                return Some(format!(
+                    "size {name:?} is of a slot {:?} that is not there",
+                    size.slot
+                ));
+            }
+            for text in [&size.size, &size.value, &size.of] {
+                if let Some(reason) = text_problem(text) {
+                    return Some(format!("size {name:?}: a text {reason}"));
+                }
             }
         }
         let mut ids = BTreeSet::new();
@@ -422,30 +559,31 @@ impl Layout {
                 let Some(slot) = self.slot(id) else {
                     return Err(unreadable(format!("the layout has no slot {id:?}")));
                 };
-                let Some(held) = state.placement(id) else {
-                    return Ok(());
-                };
-                // The part the slot's place names may be called otherwise.
-                let mut place = slot.place.clone();
-                place.part.clone_from(&held.part);
-                let mount = |place: &Placement| {
-                    let mount = place.mount(id, state, values);
-                    mount.map_err(|err| unreadable(err.to_string()))
-                };
-                let past = if (&held.on, &held.anchor) == (&place.on, &place.anchor) {
-                    mount(held)?.stands_as(&mount(&place)?)
-                } else {
-                    None
-                };
                 let most = slide.as_ref().map(length).transpose()?;
+                let (past, bought) = match state.placement(id) {
+                    Some(held) => {
+                        let past = slot.past(held, state, values);
+                        let past = past.map_err(|err| unreadable(err.to_string()))?;
+                        let there = carried::at(state, id).ok();
+                        let there = there
+                            .map(|it| (it.component.to_string(), it.length.map(str::to_string)));
+                        (past, there)
+                    }
+                    None => match self.brings(id, state, values) {
+                        Some((it, past)) => (Some(past), Some((it.component, it.length))),
+                        None => return Ok(()),
+                    },
+                };
                 if past.is_none_or(|past| most.is_some_and(|most| past > most + SLACK_MM)) {
                     return Err(Miss::Elsewhere { slot: id.clone() });
                 }
                 // A part of the user's own is as long as they drew it.
-                let (Some(asked), Some(_)) = (&slot.length, slot.holds(state)) else {
+                let (Some(asked), Some((bought, to))) = (&slot.length, bought) else {
                     return Ok(());
                 };
-                let set = carried::set_at(state, values, id).map_err(unreadable)?;
+                let whole = carried::spec_of(state, &bought).map_err(unreadable)?;
+                let ends_mm = whole.lengths_mm();
+                let set = component::at_length(whole, to.as_deref(), values).map_err(unreadable)?;
                 let asked = Some(length(asked)?);
                 // One whose ends nobody has measured is as long as it is.
                 let Some([_, is_mm]) = set.lengths_mm() else {
@@ -455,8 +593,7 @@ impl Layout {
                 let Some(travel) = travel else {
                     return Ok(());
                 };
-                let whole = carried::spec_at(state, id).map_err(unreadable)?;
-                let [shortest, longest] = whole.lengths_mm().unwrap_or([is_mm; 2]);
+                let [shortest, longest] = ends_mm.unwrap_or([is_mm; 2]);
                 let left = (is_mm - shortest).min(longest - is_mm);
                 bounded(left, Some(length(travel)?), None)
             }
@@ -921,6 +1058,134 @@ mod tests {
         assert_eq!(state.layout().misses(&state), []);
     }
 
+    /// A housing brings its differential to the slot that has one, wherever
+    /// the axle leaves it free to stand, and the rules hold it to the rest.
+    #[test]
+    fn a_part_brings_the_component_of_a_slot() {
+        let mut layout = layout();
+        let place = json!({ "part": "differential", "anchor": { "axis": "Z" },
+                            "on": { "skeleton": "rear_axle" },
+                            "offset": ["0 mm", "-3 * gap", "0 mm"] });
+        layout.slots.push(
+            serde_json::from_value(json!({ "id": "differential", "name": "Differential",
+                "kinds": ["differential"], "place": place }))
+            .unwrap(),
+        );
+        layout.rules.push(
+            serde_json::from_value(
+                json!({ "id": "differential", "text": "It sits in the middle.",
+                "checks": [{ "kind": "stands", "slot": "differential", "slide": "gap / 5" }] }),
+            )
+            .unwrap(),
+        );
+        let bought = |id: &str, side: &str| {
+            json!({ "schema_version": 1, "id": id, "maker": "", "model": id,
+                "category": "differential",
+                "envelope": { "shape": "cylinder", "diameter_mm": 38.0, "length_mm": 30.0,
+                              "measured": true },
+                "shaft": { "diameter_mm": 10.0, "length_mm": 8.5, "side": side,
+                           "measured": true } })
+        };
+        let mut state = state();
+        let motor = acw_rules::component::builtin_component("mabuchi-rs-540sh").unwrap();
+        let change = ChangeSet::default()
+            .set_layout(layout)
+            .set_component("diff", bought("diff", "both"))
+            .set_component("one-way", bought("one-way", "away"))
+            .set_component("motor", serde_json::to_value(motor.unwrap()).unwrap());
+        state.apply(&change).unwrap();
+        // The housing with `component` in it, standing `along` the axle.
+        let mut with = |component: serde_json::Value, along: &str| {
+            let mut feature = json!({ "id": "held", "type": "component", "intent": "why",
+                                      "component": "diff" });
+            let fields = feature.as_object_mut().unwrap();
+            fields.extend(component.as_object().unwrap().clone());
+            let sketch = json!({ "id": "s", "type": "sketch", "intent": "why",
+                "on": { "plane": "XY" }, "entities": [{ "id": "c", "circle": { "d": "5 mm" } }] });
+            let graph = json!({ "schema_version": 1, "part": "housing", "bodies": [],
+                                "features": [sketch, feature] });
+            let stands: Placement = serde_json::from_value(json!({ "part": "housing",
+                "on": { "skeleton": "rear_axle" }, "offset": ["0 mm", along, "0 mm"] }))
+            .unwrap();
+            let change = ChangeSet::default().set_part("housing", graph);
+            state
+                .apply(&change.set_placement("housing", stands))
+                .unwrap();
+            let values = state.params().evaluate();
+            let layout = state.layout();
+            let brought = layout.brings("differential", &state, &values);
+            let held = layout.holds("differential", &state, &values);
+            assert_eq!(held, brought.as_ref().map(|(it, _)| it.component.clone()));
+            let past = brought.map(|(it, past)| {
+                assert_eq!(
+                    (it.part, it.place, &*it.feature),
+                    ("housing", "housing", "held")
+                );
+                (past * 1e6).round() / 1e6
+            });
+            (past, layout.misses(&state).len())
+        };
+        // The plane XZ faces along -Y, so it is the other way round than in
+        // the slot, in the same room. Turned about the axle it is the same.
+        let xz = json!({ "plane": "XZ" });
+        let middle = json!({ "on": xz, "offset": "-15 mm" });
+        assert_eq!(with(middle.clone(), "0 mm"), (Some(0.0), 0));
+        let turned = json!({ "on": xz, "offset": "-3 * gap", "turn": "35 deg" });
+        assert_eq!(with(turned, "0 mm"), (Some(0.0), 0));
+        let as_there = json!({ "on": { "plane": "XZ", "offset": "10 mm" }, "offset": "5 mm",
+                               "reverse": true });
+        assert_eq!(with(as_there.clone(), "0 mm"), (Some(0.0), 0));
+        // Along the axle, as far as the rule lets it.
+        assert_eq!(with(middle.clone(), "0.9 mm"), (Some(0.9), 0));
+        assert_eq!(with(middle.clone(), "-4 mm"), (Some(4.0), 1));
+        // One whose shaft comes out on one side goes one way round.
+        let with_id = |mut component: serde_json::Value, id: &str| {
+            component["component"] = json!(id);
+            component
+        };
+        assert_eq!(with(with_id(as_there, "one-way"), "0 mm"), (Some(0.0), 0));
+        assert_eq!(with(with_id(middle.clone(), "one-way"), "0 mm"), (None, 0));
+        // Beside the axle, across it, of another kind, on a face or put away
+        // it is not the slot's.
+        for other in [
+            json!({ "on": xz, "offset": "-15 mm", "at": ["2 mm", "0 mm"] }),
+            json!({ "on": { "plane": "YZ" }, "offset": "-15 mm" }),
+            with_id(middle.clone(), "motor"),
+            with_id(middle.clone(), "nobody"),
+            json!({ "on": { "face": "body.end" }, "offset": "-15 mm" }),
+            json!({ "on": xz, "offset": "-15 mm", "suppressed": true }),
+            json!({ "on": xz, "offset": "nobody" }),
+        ] {
+            assert_eq!(with(other.clone(), "0 mm"), (None, 0), "{other}");
+        }
+
+        // Beside one that stands there by itself, there are two.
+        with(middle, "0 mm");
+        let values = state.params().evaluate();
+        assert_eq!(state.layout().doubled(&state, &values), []);
+        let alone = carried::graph("differential", "diff", "slot.why");
+        let stands: Placement = serde_json::from_value(place).unwrap();
+        let change = ChangeSet::default().set_part("differential", alone);
+        state
+            .apply(&change.set_placement("differential", stands.clone()))
+            .unwrap();
+        let twice = state.layout().doubled(&state, &values);
+        assert_eq!(twice.len(), 1);
+        assert_eq!(
+            (&*twice[0].0.id, twice[0].1.part),
+            ("differential", "housing")
+        );
+        // One that was put elsewhere is not in the slot.
+        let aside = Placement {
+            offset: Some(["90 mm", "0 mm", "0 mm"].map(str::to_string)),
+            ..stands
+        };
+        state
+            .apply(&ChangeSet::default().set_placement("differential", aside))
+            .unwrap();
+        assert_eq!(state.layout().doubled(&state, &values), []);
+    }
+
     #[test]
     fn a_rule_the_user_let_go_of_is_checked_no_more() {
         let mut left = layout();
@@ -957,27 +1222,38 @@ mod tests {
 
     #[test]
     fn a_layout_that_makes_no_sense_is_refused() {
-        let bad = |change: fn(&mut Layout)| {
+        let bad = |change: &dyn Fn(&mut Layout)| {
             let mut layout = layout();
             change(&mut layout);
             let err = ProjectState::new().apply(&ChangeSet::default().set_layout(layout));
             assert!(matches!(err, Err(Error::BadLayout { .. })), "{err:?}");
         };
-        bad(|l| l.id = "Car".into());
-        bad(|l| l.id = String::new());
-        bad(|l| l.name = " ".into());
-        bad(|l| l.slots.push(l.slots[0].clone()));
-        bad(|l| l.slots[0].place.part = "servo".into());
-        bad(|l| l.slots[0].held_by = Some("../mount".into()));
-        bad(|l| {
+        bad(&|l| l.id = "Car".into());
+        bad(&|l| l.id = String::new());
+        bad(&|l| l.name = " ".into());
+        bad(&|l| l.slots.push(l.slots[0].clone()));
+        bad(&|l| l.slots[0].place.part = "servo".into());
+        bad(&|l| l.slots[0].held_by = Some("../mount".into()));
+        bad(&|l| {
             l.slots[0].place.anchor = serde_json::from_value(json!({ "face": "a.end" })).unwrap();
         });
-        bad(|l| l.rules.push(l.rules[0].clone()));
-        bad(|l| l.rules[0].text = "x".repeat(MAX_TEXT_CHARS + 1));
-        bad(|l| l.rules[0].left = Some(" ".into()));
-        bad(|l| l.rules[0].checks.clear());
-        bad(|l| l.slots.clear());
-        bad(|l| l.rules = vec![l.rules[0].clone(); MAX_ENTRIES + 1]);
-        bad(|l| l.sources[0].url = "http://example.org".into());
+        let size = |slot: &str| SlotSize {
+            slot: slot.into(),
+            size: "diameter".into(),
+            value: "36 mm".into(),
+            of: "A motor".into(),
+        };
+        let mut sized = layout();
+        sized.sizes.insert("motor_d".into(), size("motor"));
+        assert_eq!(sized.problem(), None);
+        bad(&|l| drop(l.sizes.insert("motor_d".into(), size("servo"))));
+        bad(&|l| drop(l.sizes.insert("Motor".into(), size("motor"))));
+        bad(&|l| l.rules.push(l.rules[0].clone()));
+        bad(&|l| l.rules[0].text = "x".repeat(MAX_TEXT_CHARS + 1));
+        bad(&|l| l.rules[0].left = Some(" ".into()));
+        bad(&|l| l.rules[0].checks.clear());
+        bad(&|l| l.slots.clear());
+        bad(&|l| l.rules = vec![l.rules[0].clone(); MAX_ENTRIES + 1]);
+        bad(&|l| l.sources[0].url = "http://example.org".into());
     }
 }

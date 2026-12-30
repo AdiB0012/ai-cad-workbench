@@ -13,6 +13,16 @@ const rule = (page: Page, id: string) => page.locator(`[data-rule="${id}"]`);
 const sent = (page: Page, command: CommandName) =>
   page.evaluate((c) => window.__acwMockCore?.calls.filter((call) => call.command === c).map((call) => call.args) ?? [], command);
 
+async function edit(page: Page, tool: string, input: object) {
+  const error = await page.evaluate(async (call) => {
+    const core = window.__acwMockCore!;
+    const { project } = (await core.invoke('project_snapshot')).slices;
+    const { result } = await core.invoke('edit_call', { ...call, label: call.tool, based_on: project!.revision } as never);
+    return result.error;
+  }, { tool, input });
+  expect(error).toBeNull();
+}
+
 async function ask(page: Page) {
   const opened = await open(page);
   // By hand means with no model to help.
@@ -142,6 +152,22 @@ test('a place takes the component that is chosen, in one step', async ({ page })
   await expect(page.getByRole('complementary', { name: 'Inspector' }).or(page.getByRole('tabpanel')).first()).toBeVisible();
   await page.keyboard.press('Control+z');
   await expect(battery).toHaveAttribute('data-filled', 'false');
+  expect(errors).toEqual([]);
+});
+
+test('a part that brings its component along fills the place, and is what the row shows', async ({ page }) => {
+  const { errors } = await startCar(page, /1:8/);
+  const component = 'hsp-02024-differential';
+  await edit(page, 'create_part', { part: 'gearbox' });
+  await edit(page, 'add_component', { part: 'gearbox', id: 'differential', component, on: { plane: 'XZ' }, intent: 'The housing is made around it' });
+  const row = slot(page, 'differential');
+  await expect(row).toHaveAttribute('data-filled', 'false');
+  await edit(page, 'place_part', { part: 'gearbox', on: { skeleton: 'rear_axle' }, intent: 'On the axle' });
+  await expect(row).toHaveAttribute('data-filled', 'true');
+  await expect(row).toContainText('HSP Differential 38T (02024), in Gearbox');
+  await expect(row.getByRole('button', { name: /Put in/ })).toHaveCount(0);
+  await row.getByRole('button').click();
+  expect((await sent(page, 'selection_set')).at(-1)).toMatchObject({ target: { part: { part: 'gearbox' } } });
   expect(errors).toEqual([]);
 });
 

@@ -6,12 +6,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, RwLock};
 
 use acw_checks::vehicle::Measure;
 use acw_core::motion::{Asked, moved};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, Pose, ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_rules::component::Component;
 use acw_tools::assembly::slot_input;
 use acw_tools::geometry::Is;
 use acw_tools::layouts::{self, layouts};
@@ -19,14 +21,19 @@ use acw_tools::registry::Tool;
 use acw_tools::tools::add_ready_part::Language;
 use acw_tools::tools::start_layout::StartLayout;
 use acw_tools::{
-    Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
-    MemoryLog, Phase, Registry, Request, Sinks, ToolError, Warning, links, poses,
+    Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Executor,
+    Geometry, LibraryExecutor, MemoryLog, Phase, Registry, Request, Sinks, ToolError, Warning,
+    links, poses,
 };
 use serde_json::{Value, json};
 
 const AT: &str = "2026-12-28T10:00:00Z";
 const RC_CAR: &str = "rc_car";
 const SUSPENSION_CAR: &str = "suspension_car";
+const WHEEL: &str = "arrma-dboots-hoons-42-100";
+const WIDER_WHEEL: &str = "arrma-dboots-hoons-53-107";
+const SHORTER_SHOCK: &str = "rc4wd-bilstein-sz-100";
+const DIFFERENTIAL: &str = "hsp-02024-differential";
 
 /// No part has a feature here, so nothing is rebuilt.
 struct NoWorker;
@@ -58,16 +65,70 @@ struct Bench {
     path: CommandPath,
 }
 
+/// The library of a user who has measured the hub and the rim of the proposed
+/// wheel, and the case and the outputs of the differential.
+fn measured() -> Vec<Component> {
+    let mut library = acw_rules::component::builtin().unwrap();
+    for one in &mut library {
+        if one.id == WHEEL {
+            one.envelope.sinks_mm = Some(14.0);
+        }
+        if one.id == DIFFERENTIAL {
+            one.envelope.length_mm = 30.0;
+            let outputs = json!({ "diameter_mm": 10.0, "length_mm": 8.5, "side": "both",
+                                  "measured": true });
+            one.shaft = Some(serde_json::from_value(outputs).unwrap());
+            one.unknown.clear();
+        }
+    }
+    library
+}
+
 impl Bench {
     fn new(state: ProjectState) -> Self {
+        Self::by(state, Box::new(CoreExecutor))
+    }
+
+    fn by(state: ProjectState, executor: Box<dyn Executor + Send>) -> Self {
         Self {
             path: CommandPath::new(
                 Registry::new(),
-                Box::new(CoreExecutor),
+                executor,
                 Box::new(NoWorker),
                 Transactions::new(state, 1),
             ),
         }
+    }
+
+    /// `state` with the library of a user who has measured their parts.
+    fn measured(state: ProjectState) -> Self {
+        let catalog = Catalog::builtin().unwrap().with_components(measured());
+        let library = LibraryExecutor::new(Arc::new(RwLock::new(catalog)));
+        Self::by(state, Box::new(library))
+    }
+
+    /// The same car, with what the layout proposes in every slot of `slots`.
+    fn filled(&mut self, slots: &[&str]) {
+        for slot in slots {
+            let slot = self.state().layout().slot(slot).unwrap().clone();
+            self.fill(&slot.id, slot.proposed.as_ref().unwrap());
+        }
+    }
+
+    fn undo(&mut self) {
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        };
+        let revision = self.path.transactions().revision();
+        self.path
+            .undo(Actor::User, revision, AT, &mut sinks)
+            .unwrap();
+    }
+
+    fn why(&self, parameter: &str) -> &str {
+        let record = format!("parameter.{parameter}");
+        &self.state().intent(&record).unwrap().text
     }
 
     /// A project that started from the 1:10 RC car.
@@ -212,15 +273,7 @@ fn a_project_starts_from_every_layout() {
             }
             // Nothing is built yet, and one undo takes all of it out again.
             assert_eq!(state.part_ids().count(), 0);
-            let mut sinks = Sinks {
-                journal: &mut NoJournal,
-                log: &mut MemoryLog::default(),
-            };
-            let revision = bench.path.transactions().revision();
-            bench
-                .path
-                .undo(Actor::User, revision, AT, &mut sinks)
-                .unwrap();
+            bench.undo();
             assert_eq!(bench.state(), &empty());
         }
     }
@@ -604,7 +657,8 @@ fn the_assistant_does_not_get_round_a_rule() {
             let done = bench.asks(tool, input, false);
             assert!(done.ok, "{tool} {input}: {:?}", done.error);
         }
-        let err = bench.asks(last.0, &last.1, false).error.unwrap();
+        let err = bench.asks(last.0, &last.1, false).error;
+        let err = err.unwrap_or_else(|| panic!("{} goes through", last.1));
         assert_eq!(err.code, ErrorCode::CheckFailed, "{}", err.message);
         assert_eq!(err.reference.as_deref(), Some(rule), "{}", err.message);
     };
@@ -673,12 +727,6 @@ fn the_assistant_does_not_get_round_a_rule() {
             json!({ "turn_deg": [0, 0, 90] }),
             "shocks",
         ),
-        // As long there, but it comes to its end before the wheel does.
-        (
-            "shock_front_right",
-            json!({ "component": "rc4wd-bilstein-sz-100" }),
-            "shocks",
-        ),
         (
             "drive_shaft_left",
             json!({ "offset_mm": [0, 30, 0] }),
@@ -707,6 +755,11 @@ fn the_assistant_does_not_get_round_a_rule() {
     ] {
         refused(&[put(slot, change)], rule);
     }
+    // As long there, but it comes to its end before the wheel does. Alone, the
+    // car would be laid out for it.
+    let first = put("shock_front_left", json!({}));
+    let shorter = put("shock_front_right", json!({ "component": SHORTER_SHOCK }));
+    refused(&[first, shorter], "shocks");
 }
 
 /// F-413, "it asks before it leaves one of its rules".
@@ -784,7 +837,6 @@ fn the_proposed_components_fit_their_slots() {
     }
 }
 
-/// F-413, "the assistant reads the layout by tool".
 /// F-411: with the wheels the layout proposes in their slots, the car has the
 /// measures it was laid out with. Its lowest point is one of the bought parts
 /// while it has no plate.
@@ -819,6 +871,278 @@ fn the_suspension_car_is_measured_between_its_wheels() {
     assert!(full[3].1.ends_with("of 8.75, None"), "{full:?}");
 }
 
+/// The codes of `warnings` that a slot of the layout has, each with what it is
+/// about.
+fn slot_notes(envelope: &Envelope) -> Vec<(&str, &str)> {
+    let about = envelope.warnings.iter().map(|warning| {
+        let reference = warning.reference.as_deref().unwrap_or_default();
+        (warning.code.as_str(), reference)
+    });
+    about
+        .filter(|(code, _)| code.starts_with("SLOT_"))
+        .collect()
+}
+
+const WHEELS: [&str; 4] = [
+    "wheel_front_left",
+    "wheel_front_right",
+    "wheel_rear_left",
+    "wheel_rear_right",
+];
+
+/// ACW-247: a wheel with a deep hub and a differential without its outputs
+/// stand right in the car with suspension, whether they were measured before
+/// it was started or after. The rim reaches over the upright, and the hinges
+/// stay beside the outputs.
+#[test]
+fn the_car_with_suspension_follows_what_the_user_has_measured() {
+    // Measured before the start.
+    let mut before = Bench::measured(empty());
+    before.done("start_layout", json!({ "layout": SUSPENSION_CAR }));
+    // And after: the project started from the library's sizes.
+    let started = Bench::started_from(SUSPENSION_CAR);
+    let of_the_library = started.mm("hinge_y");
+    assert_eq!(started.mm("hub_depth"), 0.0);
+    assert_eq!(started.mm("differential_case"), 47.0);
+    let mut after = Bench::measured(started.state().clone());
+
+    let wheel = after.fill("wheel_rear_right", WHEEL);
+    assert_eq!(slot_notes(&wheel), [("SLOT_SIZES", "wheel_rear_right")]);
+    let said = wheel.warnings.iter().find(|one| one.code == "SLOT_SIZES");
+    let said = said.unwrap().message.as_deref().unwrap();
+    assert!(said.ends_with(": hub_depth 0 mm to 14 mm"), "{said}");
+    // One undo takes the wheel out and gives the size back.
+    after.undo();
+    assert_eq!(after.state(), started.state());
+
+    for bench in [&mut before, &mut after] {
+        let slots = bench.state().layout().slots.clone();
+        for slot in &slots {
+            bench.fill(&slot.id, slot.proposed.as_ref().unwrap());
+        }
+        assert_eq!(bench.broken(), Vec::<String>::new());
+        assert_eq!(bench.state().layout().rules.len(), 13);
+        assert_eq!(bench.mm("hub_depth"), 14.0);
+        assert_eq!(bench.mm("differential_case"), 30.0);
+        assert_eq!(bench.mm("differential_l"), 47.0);
+        assert_eq!(bench.mm("hinge_y"), of_the_library);
+        // The inner side of each rim is where it was, 14 mm inside the hub.
+        let values = bench.state().params().evaluate();
+        let inside = bench.mm("track") / 2.0 - bench.mm("tyre_w") / 2.0;
+        for (slot, side) in WHEELS.into_iter().zip([1.0, -1.0, 1.0, -1.0]) {
+            let stands = acw_core::carried::stands(bench.state(), &values, slot).unwrap();
+            let rim = stands.apply([0.0, 0.0, -14.0]);
+            assert!((rim[1] - side * inside).abs() < 1e-9, "{slot}: {rim:?}");
+        }
+        let there = acw_core::carried::stands(bench.state(), &values, "differential").unwrap();
+        assert!(there.apply([0.0, 0.0, 15.0])[1].abs() < 1e-9);
+        let found = bench.done("check_collisions", json!({}));
+        assert_eq!(found.measure.get("no_room"), None);
+    }
+    // What was put in before it was measured takes its new sizes over there,
+    // for all four at once, and the layout goes along.
+    let mut bench = Bench::started_from(SUSPENSION_CAR);
+    bench.filled(&WHEELS);
+    let mut bench = Bench::measured(bench.state().clone());
+    let now = json!({ "part": "wheel_rear_left", "feature": "wheel_rear_left",
+                      "set": { "component": WHEEL } });
+    let took = bench.done("set_feature", now);
+    assert_eq!(slot_notes(&took), [("SLOT_SIZES", "wheel_front_left")]);
+    assert_eq!(bench.mm("hub_depth"), 14.0);
+    assert_eq!(bench.broken(), Vec::<String>::new());
+
+    // It is the same car either way.
+    assert_eq!(before.state().params(), after.state().params());
+    assert_eq!(before.state().layout(), after.state().layout());
+}
+
+/// Another component in the slot gives its sizes, and the reason of each says
+/// whose they are. What the user set by hand stays, with a note.
+#[test]
+fn sizes_follow_another_component_but_not_the_hand() {
+    let mut bench = Bench::started_from(SUSPENSION_CAR);
+    let place = |bench: &mut Bench, slot: &str, component: &str| bench.fill(slot, component);
+    assert!(
+        bench
+            .why("tyre_d")
+            .ends_with("dBoots Hoons 42/100 2.9 (ARA550063)")
+    );
+    let put = place(&mut bench, "wheel_front_left", WIDER_WHEEL);
+    assert_eq!(slot_notes(&put), [("SLOT_SIZES", "wheel_front_left")]);
+    assert_eq!((bench.mm("tyre_d"), bench.mm("tyre_w")), (107.0, 53.0));
+    for size in ["tyre_d", "tyre_w", "hub_depth"] {
+        let why = bench.why(size);
+        assert!(
+            why.ends_with("ARRMA dBoots Hoons 53/107 2.9 (ARA550085)"),
+            "{why}"
+        );
+        assert!(!why.contains("42/100"), "{why}");
+    }
+    // The first of the four says it, whatever the others are.
+    let other = place(&mut bench, "wheel_rear_left", WHEEL);
+    assert_eq!(slot_notes(&other), []);
+    assert_eq!(bench.mm("tyre_d"), 107.0);
+    // The slot empties, and the sizes stay until something else is there.
+    bench.done("delete_part", json!({ "part": "wheel_rear_left" }));
+    bench.done("delete_part", json!({ "part": "wheel_front_left" }));
+    assert_eq!(bench.mm("tyre_d"), 107.0);
+
+    // Shorter shocks all round: what the wheels hang on moves with them.
+    for slot in [
+        "shock_front_left",
+        "shock_front_right",
+        "shock_rear_left",
+        "shock_rear_right",
+    ] {
+        place(&mut bench, slot, SHORTER_SHOCK);
+    }
+    assert_eq!(bench.mm("shock_l"), 86.0);
+    // The wide tyres alone leave too little room, for the drive shafts.
+    let broken = bench.broken();
+    assert!(
+        broken.len() == 1 && broken[0].starts_with("drive_shafts"),
+        "{broken:?}"
+    );
+
+    // By hand the user has other tyres on.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "tyre_w", "value": "40 mm" }),
+    );
+    let back = place(&mut bench, "wheel_front_right", WHEEL);
+    assert_eq!(
+        slot_notes(&back),
+        [
+            ("SLOT_SIZE_KEPT", "tyre_w"),
+            ("SLOT_SIZES", "wheel_front_right")
+        ]
+    );
+    assert_eq!((bench.mm("tyre_d"), bench.mm("tyre_w")), (100.0, 40.0));
+    assert!(!bench.why("tyre_d").contains("53/107"));
+    // Set to the component's own size again, it follows again.
+    bench.done(
+        "set_parameter",
+        json!({ "name": "tyre_w", "value": "42 mm" }),
+    );
+    place(&mut bench, "wheel_front_left", WIDER_WHEEL);
+    assert_eq!(bench.mm("tyre_w"), 53.0);
+
+    // Under another name it follows too, and a deleted one is gone from the
+    // layout.
+    bench.done(
+        "rename_parameter",
+        json!({ "name": "tyre_w", "to": "rubber_w" }),
+    );
+    place(&mut bench, "wheel_front_left", WHEEL);
+    assert_eq!(bench.mm("rubber_w"), 42.0);
+    assert!(!bench.state().layout().sizes.contains_key("tyre_w"));
+    bench.done(
+        "set_parameter",
+        json!({ "name": "shock_shortest", "value": "80 mm" }),
+    );
+    let mut plain = Bench::started();
+    assert!(plain.state().layout().sizes.contains_key("receiver_h"));
+    for name in ["receiver_h", "receiver_w", "receiver_l"] {
+        if plain.hand("delete_parameter", json!({ "name": name })).ok {
+            assert!(!plain.state().layout().sizes.contains_key(name));
+        }
+    }
+}
+
+/// The model's own step moves the sizes too, and is held to the rules with
+/// them: a wheel that makes the car too narrow for its drive shafts is
+/// refused.
+#[test]
+fn the_assistant_is_held_to_the_rules_with_the_sizes_that_follow() {
+    let mut bench = Bench::started_from(SUSPENSION_CAR);
+    bench.begin();
+    let mut input = slot_input(bench.state().layout().slot("wheel_front_left").unwrap());
+    input.insert("component".into(), json!(WIDER_WHEEL));
+    input.insert("intent".into(), json!("Wider tyres"));
+    let put = bench.asks("place_part", &json!(input), false);
+    let error = put.error.expect("the drive shafts are too long for it");
+    assert_eq!(error.code, ErrorCode::CheckFailed);
+    assert_eq!(error.reference.as_deref(), Some("drive_shafts"));
+    input.insert("component".into(), json!(WHEEL));
+    let put = bench.asks("place_part", &json!(input), false);
+    assert!(put.ok, "{:?}", put.error);
+}
+
+/// ACW-247, "a housing that brings its differential fills the slot instead of
+/// doubling it", whichever of the two comes first.
+#[test]
+fn a_housing_brings_the_differential_of_its_slot() {
+    let held = |bench: &Bench| {
+        let state = bench.state();
+        let values = state.params().evaluate();
+        state.layout().holds("differential", state, &values)
+    };
+    let housing = |bench: &mut Bench| {
+        bench.done("create_part", json!({ "part": "gearbox" }));
+        bench.done(
+            "add_component",
+            json!({ "part": "gearbox", "id": "held", "component": DIFFERENTIAL,
+                    "on": { "plane": "XZ" }, "offset_mm": -15, "intent": "It holds it" }),
+        );
+    };
+    let stands = json!({ "part": "gearbox", "on": { "skeleton": "rear_axle" },
+                         "intent": "On the axle" });
+
+    // The housing first: its differential is the slot's.
+    let started = Bench::started_from(SUSPENSION_CAR);
+    let mut bench = Bench::measured(started.state().clone());
+    housing(&mut bench);
+    assert_eq!(held(&bench), None);
+    assert_eq!(bench.mm("differential_case"), 47.0);
+    let put = bench.done("place_part", stands.clone());
+    assert_eq!(slot_notes(&put), [("SLOT_SIZES", "differential")]);
+    assert_eq!(held(&bench).as_deref(), Some(DIFFERENTIAL));
+    assert_eq!(bench.mm("differential_case"), 30.0);
+    assert_eq!(bench.mm("differential_l"), 47.0);
+    assert_eq!(bench.broken(), Vec::<String>::new());
+    let summary = bench.done("get_model_summary", json!({}));
+    let slot = &summary.measure["layout"]["slots"]["differential"];
+    assert_eq!(slot["component"], DIFFERENTIAL);
+    assert_eq!(slot["in"], "gearbox");
+    assert_eq!(slot.get("proposed"), None);
+    // No second one goes in beside it.
+    let mut second = slot_input(bench.state().layout().slot("differential").unwrap());
+    second.insert("component".into(), json!(DIFFERENTIAL));
+    let err = bench.refused("place_part", json!(second));
+    assert_eq!(err.field.as_deref(), Some("component"));
+    assert!(err.message.contains("gearbox brings"), "{}", err.message);
+
+    // The other way round: the one that stood there by itself goes out, in
+    // the same step.
+    let mut bench = Bench::measured(started.state().clone());
+    bench.filled(&["differential"]);
+    housing(&mut bench);
+    let alone = bench.state().clone();
+    let put = bench.done("place_part", stands.clone());
+    assert_eq!(slot_notes(&put), [("SLOT_BROUGHT", "differential")]);
+    assert!(put.affected.contains(&"differential".to_string()));
+    assert!(bench.state().part("differential").is_none());
+    assert!(bench.state().placement("differential").is_none());
+    assert!(bench.state().component(DIFFERENTIAL).is_some());
+    assert_eq!(held(&bench).as_deref(), Some(DIFFERENTIAL));
+    assert_eq!(bench.broken(), Vec::<String>::new());
+    bench.undo();
+    assert_eq!(bench.state(), &alone);
+
+    // One that turns about a joint stays, and the app says that there are two.
+    let joint = json!({ "name": "spin", "kind": "revolute", "moves": "differential",
+                        "at": { "skeleton": "rear_axle" }, "intent": "It turns" });
+    bench.done("set_moving_joint", joint);
+    let put = bench.done("place_part", stands);
+    assert_eq!(slot_notes(&put), [("SLOT_TWICE", "differential")]);
+    assert!(bench.state().part("differential").is_some());
+    // It is said once.
+    let moved = json!({ "part": "gearbox", "on": { "skeleton": "rear_axle" },
+                        "offset_mm": [0, 0.5, 0] });
+    assert_eq!(slot_notes(&bench.done("place_part", moved)), []);
+}
+
+/// F-413, "the assistant reads the layout by tool".
 #[test]
 fn the_summary_shows_the_slots_and_the_rules() {
     let mut bench = Bench::started();

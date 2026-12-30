@@ -1,11 +1,11 @@
 <script lang="ts">
   // The layout the project started from, in the project panel (F-413;
   // docs/architecture.md, "Layouts to start from"): a line for each bought
-  // component it has a place for, with what is in it or a choice of what the
-  // library has, and its rules, each with what it misses. The user can let
-  // go of a rule and says why, and can take it up again. A project may come
-  // from elsewhere, so its texts show as text (NF-12). A project that
-  // started empty has no such section.
+  // component it has a place for, with what is in it and which part brings it
+  // along, or a choice of what the library has, and its rules, each with what
+  // it misses. The user can let go of a rule and says why, and can take it up
+  // again. A project may come from elsewhere, so its texts show as text
+  // (NF-12). A project that started empty has no such section.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, RuleView, SlotView } from '../lib/core';
@@ -13,6 +13,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
+  import { partName } from '../lib/names.svelte';
   import { jumpTo } from '../lib/reveal';
   import { candidates, fillCall, missText, WHY_CHARS } from '../lib/starting-layout';
   import type { View } from '../lib/view.svelte';
@@ -156,7 +157,7 @@
         params: () => ({ slot: slotNow(id)?.name ?? id }),
         enabled: () => (slotNow(id)?.component ?? null) !== null,
         why: () => 'layouts.waits',
-        run: () => void core.selectTarget({ part: { part: String(slotNow(id)?.input.part) } }, false),
+        run: () => void core.selectTarget({ part: { part: slotNow(id)?.brought_by ?? String(slotNow(id)?.input.part) } }, false),
       }),
     ]);
     return () => removes.forEach((remove) => remove());
@@ -198,7 +199,7 @@
         <span class="mark ok"><Icon name="check" size={12} /></span>
         <span class="what">
           <span>{slot.name}</span>
-          <span class="note">{nameOf(slot.component)}</span>
+          <span class="note">{slot.brought_by === null ? nameOf(slot.component) : t('layouts.broughtBy', { component: nameOf(slot.component), part: partName(slot.brought_by) })}</span>
         </span>
       </button>
     {:else}

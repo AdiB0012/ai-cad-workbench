@@ -32,6 +32,8 @@ pub struct SlotView {
     pub kinds: Vec<Category>,
     /// The component in it, by its id. `None` while it waits for one.
     pub component: Option<String>,
+    /// The part that brings it along, when it does not stand there by itself.
+    pub brought_by: Option<String>,
     /// The component of the library that suits it, by its id.
     pub proposed: Option<String>,
     /// Its place as `place_part@1` takes it, without the component.
@@ -64,13 +66,25 @@ pub fn view(state: &ProjectState, evaluation: &Evaluation) -> Option<LayoutView>
     if layout.is_empty() {
         return None;
     }
-    let slots = layout.slots.iter().map(|slot| SlotView {
-        id: slot.id.clone(),
-        name: slot.name.clone(),
-        kinds: slot.kinds.clone(),
-        component: slot.holds(state).map(str::to_string),
-        proposed: slot.proposed.clone(),
-        input: slot_input(slot),
+    let slots = layout.slots.iter().map(|slot| {
+        let alone = slot.holds(state).map(str::to_string);
+        let brought = match alone {
+            None => layout.brings(&slot.id, state, evaluation),
+            Some(_) => None,
+        };
+        let (component, brought_by) = match brought {
+            Some((it, _)) => (Some(it.component), Some(it.part.to_string())),
+            None => (alone, None),
+        };
+        SlotView {
+            id: slot.id.clone(),
+            name: slot.name.clone(),
+            kinds: slot.kinds.clone(),
+            component,
+            brought_by,
+            proposed: slot.proposed.clone(),
+            input: slot_input(slot),
+        }
     });
     let rules = layout.rules.iter().map(|rule| RuleView {
         id: rule.id.clone(),

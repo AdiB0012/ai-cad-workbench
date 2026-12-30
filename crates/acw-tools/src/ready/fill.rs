@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::{ChangeSet, Dimension, Evaluation, ProjectState, Why, display, expr};
-use acw_rules::component::{Category, Component, MountingHole};
+use acw_rules::component::{Category, Component, MountingHole, ShaftSide};
 use acw_rules::fit::{FitClass, FitTable};
 use acw_rules::hole::{HoleKind, PinFit, hole, pin_hole_mm};
 use acw_rules::standard::{self, Head};
@@ -989,6 +989,9 @@ fn component_size(component: &Component, name: &str) -> Option<Known> {
         "width" => envelope.width_mm?,
         "height" => envelope.height_mm?,
         "sinks" => envelope.sinks_mm?,
+        // How far the body reaches below the face that holds it, as a wheel's
+        // rim does over its hub. Nothing while nobody has measured it.
+        "below" => envelope.sinks_mm.unwrap_or(0.0),
         "ears" => component.flange.as_ref()?.length_mm,
         "boss" => component.boss.as_ref()?.diameter_mm,
         "shaft" => component.shaft.as_ref()?.diameter_mm,
@@ -1008,6 +1011,12 @@ fn component_size(component: &Component, name: &str) -> Option<Known> {
         "case" => {
             component.shaft.as_ref()?;
             envelope.length_mm
+        }
+        // The same over both outputs, whether they are known or not.
+        "overall" => {
+            let shaft = component.shaft.as_ref();
+            let both = shaft.filter(|shaft| shaft.side == ShaftSide::Both);
+            envelope.length_mm + both.map_or(0.0, |shaft| 2.0 * shaft.length_mm)
         }
         // By the name the tables have for it, so a `6800ZZ` is a `6800`.
         "bearing" => {

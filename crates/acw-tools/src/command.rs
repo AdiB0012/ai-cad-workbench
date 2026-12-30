@@ -1074,10 +1074,13 @@ impl CommandPath {
         Ok(Some(change))
     }
 
-    /// `change` with what follows from it in the pieces of a split part, as
-    /// one step (F-804): their joints are laid out again where the cut is
-    /// another one now. The envelope gets the whole change and says what
-    /// moved.
+    /// `change` with what follows from it, as one step. The envelope gets the
+    /// whole change and says what followed.
+    ///
+    /// - In the layout the project started from: what comes into its slots
+    ///   (F-413).
+    /// - In the pieces of a split part (F-804): their joints are laid out
+    ///   again where the cut is another one now.
     fn followed(
         gate: &mut Gate,
         before: &ProjectState,
@@ -1087,7 +1090,17 @@ impl CommandPath {
         envelope: &mut Envelope,
     ) -> Result<ChangeSet, ToolError> {
         // A kept version comes back as it was.
-        if envelope.as_kept || !crate::split::any(before) {
+        if envelope.as_kept {
+            return Ok(change);
+        }
+        let mut change = change;
+        if let Some(followed) = crate::slots::follow(before, &change, ctx)? {
+            envelope.warnings.extend(followed.notes);
+            envelope.affected.extend(followed.gone);
+            envelope.change = serde_json::to_value(&followed.change).ok();
+            change = Self::change_of(envelope, at)?.unwrap_or(change);
+        }
+        if !crate::split::any(before) {
             return Ok(change);
         }
         let mut after = before.clone();

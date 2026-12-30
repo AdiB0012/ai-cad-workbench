@@ -821,6 +821,8 @@ export interface SlotView {
   kinds: ComponentCategory[];
   /** The component in it, by its id; `null` while it waits for one. */
   component: string | null;
+  /** The part that brings it along, as a housing does; `null` for one that stands there by itself. */
+  brought_by: string | null;
   /** The component of the library the layout proposes, by its id. */
   proposed: string | null;
   /** Its place as `place_part@1` takes it, without the component. */
