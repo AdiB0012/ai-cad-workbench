@@ -79,6 +79,18 @@ pub enum Error {
         part: String,
         original: String,
     },
+    /// A piece of a split part was given other features than the whole
+    /// part's (F-803).
+    Piece {
+        part: String,
+        whole: String,
+    },
+    /// A part and a piece of it would each have a feature of one id.
+    PieceHas {
+        piece: String,
+        whole: String,
+        feature: String,
+    },
     /// A manufacturing target of `targets.lock` is not allowed (F-800).
     BadTarget {
         name: String,
@@ -337,6 +349,20 @@ impl fmt::Display for Error {
                 f,
                 "part {part:?} is the mirror image of {original:?} and follows it: change \
                  {original:?}, or let {part:?} go its own way first"
+            ),
+            Self::Piece { part, whole } => write!(
+                f,
+                "part {part:?} is a piece of {whole:?} and takes its shape from there: change \
+                 {whole:?}"
+            ),
+            Self::PieceHas {
+                piece,
+                whole,
+                feature,
+            } => write!(
+                f,
+                "{piece:?}, a piece of {whole:?}, has a feature {feature:?} of its own; pick \
+                 another id"
             ),
             Self::BadTarget { name, reason } => write!(f, "target {name:?}: {reason}"),
             Self::BadComponent { id, reason } => write!(f, "component {id:?}: {reason}"),

@@ -23,7 +23,7 @@ use crate::graph::{
 };
 use crate::params::Evaluation;
 use crate::rebuild::THROUGH;
-use crate::shopping::pieces;
+use crate::shopping::{pieces, taken};
 use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
@@ -134,7 +134,9 @@ pub fn bought(state: &ProjectState, values: &Evaluation) -> Vec<Bought> {
     for part in state.part_ids() {
         let times = pieces.get(part).copied().unwrap_or(1);
         for placed in Graph::of(state, part, values).placed() {
-            if let Put::Bought { item, .. } = placed.put {
+            if let Put::Bought { item, .. } = placed.put
+                && !taken(state, part, &placed.feature)
+            {
                 let holder = Holder {
                     part: part.to_string(),
                     feature: placed.feature,

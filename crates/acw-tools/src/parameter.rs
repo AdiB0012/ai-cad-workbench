@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use acw_core::{ChangeSet, Dimension, Intent, ProjectState, Quantity, expr};
+use acw_core::{ChangeSet, Dimension, Intent, ProjectState, Quantity, expr, pieces};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -103,11 +103,9 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
                 .push(user.to_string());
         }
     }
-    // A part that follows another one has the other's features.
-    let own = |part: &&str| acw_core::mirrored::original(model, part).is_none();
-    for part in model.part_ids().filter(own) {
-        let features = model.part(part).and_then(|graph| graph.get("features"));
-        for feature in features.and_then(Value::as_array).into_iter().flatten() {
+    for part in model.part_ids() {
+        // A part that follows another one has the other's features.
+        for feature in pieces::own(model, part) {
             let Some(id) = feature.get("id").and_then(Value::as_str) else {
                 continue;
             };
@@ -121,6 +119,13 @@ pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
                     .or_default()
                     .features
                     .push(format!("{part}/{id}"));
+            }
+        }
+        let cuts = model.part(part).and_then(pieces::Split::read);
+        for cut in cuts.into_iter().flat_map(|split| split.cuts) {
+            for name in names_in(&cut.at) {
+                let of = &mut all.entry(name).or_default().features;
+                of.push(format!("{part}/{}", cut.id));
             }
         }
     }
@@ -280,6 +285,13 @@ pub fn rename_parameter(
         }
         if let Some(err) = failed {
             return Err(err);
+        }
+        // Where the part is cut (F-803).
+        if let Some(mut split) = pieces::Split::read(&graph) {
+            for cut in &mut split.cuts {
+                cut.at = follow(&cut.at)?;
+            }
+            graph[pieces::SPLIT] = json!(split);
         }
         change = change.set_part(&part, graph);
     }

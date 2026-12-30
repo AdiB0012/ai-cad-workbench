@@ -97,7 +97,7 @@ impl Tool for AddReadyPart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "A whole part from one of the app's ready-made ones (F-100), with parameters, to change as any other.",
+        summary: "One of the app's ready-made parts (F-100), with parameters, to change as any other.",
         requirements: &["F-100", "F-101", "F-102", "F-404", "F-503"],
         errors: &FEATURE_ERRORS,
     };

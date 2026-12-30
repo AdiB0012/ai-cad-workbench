@@ -69,6 +69,7 @@ pub mod sketch;
 pub mod slicer;
 pub mod spaces;
 pub mod spec;
+pub mod split;
 pub mod steering;
 pub mod story;
 pub mod target;

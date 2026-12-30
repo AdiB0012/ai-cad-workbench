@@ -374,12 +374,9 @@ fn named(part: &str, id: &str) -> String {
 /// Every gear of the project, with the part it is in.
 fn gears(model: &ProjectState) -> impl Iterator<Item = (&str, &Value)> {
     model.part_ids().flat_map(|part| {
-        let features = model.part(part).and_then(|graph| graph.get("features"));
-        let features = features.and_then(Value::as_array);
-        let gears = features
-            .into_iter()
-            .flatten()
-            .filter(|f| f["type"] == "gear");
+        // A piece has the gears of the whole part, which names them.
+        let features = model.part(part).map_or(&[][..], acw_core::pieces::own_in);
+        let gears = features.iter().filter(|f| f["type"] == "gear");
         gears.map(move |gear| (part, gear))
     })
 }

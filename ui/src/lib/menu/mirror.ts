@@ -49,8 +49,8 @@ export function textsOf({ features }: Pick<PartView, 'features'>): PartText[] {
   );
 }
 
-/** Whether the app can make a mirror image of `part`: one the user makes, with something to mirror, that follows no other one itself. */
-export const canMirror = (part: PartView): boolean => part.follows === undefined && part.features.length > 0 && isMade(part);
+/** Whether the app can make a mirror image of `part`: one the user makes, with something to mirror, that follows no other one itself and is no piece of one. */
+export const canMirror = (part: PartView): boolean => part.follows === undefined && part.piece === undefined && part.features.length > 0 && isMade(part);
 
 /** The parts that follow `part`. */
 export const imagesOf = (parts: readonly PartView[], part: string): PartView[] => parts.filter(({ follows }) => follows === part);

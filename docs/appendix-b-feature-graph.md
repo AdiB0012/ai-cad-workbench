@@ -47,6 +47,8 @@ It never holds:
 | `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
 | `features` | The features, in rebuild order | Yes |
 | `mirrored` | Whose mirror image the part is, and that it follows that part (F-111). Absent, it follows none | No |
+| `split` | Where the part is cut into the pieces it is printed in, and what joins them (F-803). Absent, it prints in one piece | No |
+| `piece` | Which piece of which part this one is (F-803). Absent, it is a part of its own | No |
 
 `orientation` turns nothing in the model: the print checks and the file for the slicer turn the finished part. So it is no feature, and it does not count in the part's version (AD-14). It holds:
 
@@ -78,6 +80,24 @@ The core compares `found` with what the check gives now (Appendix A, 2.28). An e
 | `texts` | What a text of the original says here instead, by the text's id, such as `{"side_mark": "R"}`. Absent, every text says the same |
 
 The file of such a part has empty `bodies` and `features` and no `aliases`. After every change the core gives it those of the original, with its own texts, and a last feature `mirror_image` (architecture, "Mirrored parts"). A part that goes its own way keeps these features in its file and loses `mirrored`.
+
+`split` stands on a part that is printed in pieces. It holds where the part is cut, and which joint holds which two pieces together:
+
+| Key | Holds |
+| --- | --- |
+| `cuts` | Up to 12 cuts. Each has an `id`, the axis of the part it is square to (`across`: `X`, `Y` or `Z`), where on that axis it lies (`at`, an expression), and maybe `within`: on which side of which earlier cuts it goes through the part, such as `{"c1": "after"}`. Without `within` it goes through wherever it meets the part |
+| `joints` | The joints between the pieces. Each has an `id`, its `cut`, the two pieces it is `between` (the one before the cut first), and its `kind`, as `split_joint` names them. `named` says that somebody picked the kind, else the app did. `count`, `screw` and `flip` are what the caller asked for, and `loose` is the part of its own the joint takes, such as a pin |
+
+`piece` stands on each part that is a piece of another one:
+
+| Key | Holds |
+| --- | --- |
+| `of` | The id of the whole part, which is no piece itself |
+| `number` | The number engraved on it, from 1 on |
+| `sides` | On which side of which cuts it lies, `before` or `after`, by the cut's id. A cut that does not reach it is not named |
+| `intent` | The id of the reason in `intent.jsonl` (F-207) |
+
+The file of a piece holds only the features that are its own: its ends of the joints, the text `piece_number`, and what somebody added to this piece alone. After every change the core puts the whole part's features before them, and a feature `cut_piece` between the two (architecture, "Split parts"). Its `bodies` may be empty, since the whole part makes them.
 
 The file is pretty-printed with stable key order, so a git diff shows only what changed (F-100).
 
@@ -209,6 +229,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
 | `mirror_image` | `plane` (`XY`, `XZ` or `YZ`): the whole part, as the features before it made it | none; every face keeps its name |
+| `cut_piece` | `sides`: the cuts that bound the piece, each with its `cut` id, `across`, `at` and the `side` that stays | `f[<cut id>].face`: the flat face each cut makes; every other face keeps its name |
 | `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or `{"component": id, "item": "mount.holes"}`, `"item": "shaft"` or `"item": "m1"` for a `component` feature of the part, or the same with `"placed": place` for one that stands in the project by itself, or an interface's hole points (section 5.3); `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it, or the steps of a bearing seat's shoulder), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 | `component` | `component` (its id in `components.lock`); `on` (plane or face); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse`; optional `length` | the roles in "Components" below: `f.seat`, `f.outer`, `f[m1].wall` and so on |
@@ -382,6 +403,13 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **What is no mirror image.** Letters are drawn so that they read right after it, from the same side as on the original. Standard parts keep their right-handed threads. A component is bought, so it is moved and not mirrored: it stands where its image would, along the mirrored first axis. One whose mounting holes are alike front to back and not side to side is turned half round, so its holes meet the ones in the part. One whose holes meet them neither way misses them, and the tool layer warns of it (Appendix A, 2.50).
 - **What comes after it** works on the mirrored part. A sketch or an import from before it lies where the part was, so nothing after it uses one.
 
+**A piece of a part.** A `cut_piece` keeps what of the part lies between its cuts, as the features before it made it. It works on every body, so it has no `body`.
+
+- **It must leave one solid.** Cuts that leave nothing, or bits that hang on nothing, stop the rebuild and name the piece.
+- **A face at a cut has one name,** also where the cut runs through two walls of the part. A joint sits on it.
+- **A standard part or a component** goes to the piece its middle lies in.
+- **What comes after it** works on what is left. As with the image of a whole part, nothing after it uses a sketch or an import from before it.
+
 **Gears.** A `gear` holds the pitch, the teeth and the shaft (F-410). Its outline and its bore come from the rules engine (architecture, "Rules engine").
 
 - **Where it is.** Its first face, `f.start`, lies on the plane, and it stands out along the normal by its `width`, or the other way with `reverse`. Its axis goes through `at`. A `turn` of 0 puts the middle of a tooth on the first axis of the plane's frame.
@@ -530,6 +558,7 @@ The JSON Schema checks the structure. The core then checks:
 
 18. **Gears.** A `gear` has 8 to 200 teeth, exactly one of `module` and `diametral_pitch`, a module from 0.2 to 10 mm and a pressure angle from 14.5 to 25 degrees. Its bore leaves a ring under the teeth, and `across_flat` is less than the shaft's diameter and more than half of it. A printed gear with a bore needs a target.
 19. **Mirror images.** The project has the part that `mirrored` names in `of`, and that part has no `mirrored` itself. A change that gives a part with `mirrored` features, bodies or aliases of its own is refused. A `mirror_image` has no `body`, and no feature after it uses a sketch or an import from before it.
+20. **Pieces.** The project has the part that `piece` names in `of`, that part is no piece itself, and its `split` has every cut that `sides` names. The ids of the cuts in a `split` are unique, `within` names earlier cuts, and `between` names two pieces of the part. A `cut_piece` has no `body`, no tool writes one, and no feature after it uses a sketch or an import from before it.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 

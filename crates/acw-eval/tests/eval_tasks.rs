@@ -1355,6 +1355,68 @@ fn a_right_pod_that_is_no_mirror_image_or_does_not_follow_fails() {
     h.shutdown();
 }
 
+/// F-803, F-804: pieces that nothing holds together fail, and so do pieces
+/// that the edit of the whole part passes by.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_tray_whose_pieces_are_only_cut_or_do_not_follow_fails() {
+    const TASK: &str = "tray-in-pieces";
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    // Two halves the model makes itself: the tray, and it once more, each half
+    // as long.
+    let result = planted.run_rounds(&mut h, TASK, 1, |a| {
+        input(a, "submit_plan", None)["tools"] =
+            json!(["create_part", "add_sketch", "add_extrude", "add_shell"]);
+        input(a, "submit_plan", None)["assertions"] = json!([{
+            "id": "fits", "kind": "fits_target", "part": "tray_2"
+        }]);
+        let setup = planted.suite.setup("long-tray").unwrap();
+        let halves = ["tray_1", "tray_2"].into_iter().flat_map(|half| {
+            let setup = setup.clone();
+            let of_the_tray = setup
+                .into_iter()
+                .filter(|call| call.input["part"] == "tray");
+            of_the_tray.map(move |mut call| {
+                call.input["part"] = json!(half);
+                if call.tool == "add_sketch" {
+                    call.input["entities"][0]["rect"]["length_mm"] = json!(243);
+                }
+                call
+            })
+        });
+        let build = (a.replies.iter_mut()).find(|r| r.calls.iter().any(|c| c.tool == "split_part"));
+        build.unwrap().calls = halves.collect();
+    });
+    assert_eq!(failed(&result), ["pieces of tray x2"]);
+
+    // Made whole again, right before the edit.
+    let result = planted.run_rounds(&mut h, TASK, 2, |a| {
+        let mut calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let plan = calls.rfind(|c| c.tool == "submit_plan");
+        let plan = &mut plan.unwrap().input;
+        plan["tools"] = json!(["split_part", "set_parameter", "add_hole"]);
+        // Verify would find that the tray does not fit, so the plan does not
+        // promise it.
+        let promised = plan["assertions"].as_array_mut().unwrap();
+        promised.retain(|check| !["fits", "prints"].contains(&check["id"].as_str().unwrap()));
+        let build = a
+            .replies
+            .iter_mut()
+            .find(|r| r.calls.iter().any(|c| c.tool == "add_hole"));
+        build.unwrap().calls.insert(
+            0,
+            Call {
+                tool: "split_part".into(),
+                input: json!({ "part": "tray", "cuts": [] }),
+            },
+        );
+    });
+    assert_eq!(failed(&result), ["pieces of tray x2"]);
+    h.shutdown();
+}
+
 /// ACW-126 (F-413): a rule of the layout is neither gone round, by changing
 /// what it is measured against, nor is another one let go of with it.
 #[test]

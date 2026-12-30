@@ -5139,7 +5139,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
+      "summary": "Add an empty part. set_target gives it a target of its own, if it needs one.",
       "requirements": [
         "F-100",
         "D-03"
@@ -5199,7 +5199,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "A whole part from one of the app's ready-made ones (F-100), with parameters, to change as any other.",
+      "summary": "One of the app's ready-made parts (F-100), with parameters, to change as any other.",
       "requirements": [
         "F-100",
         "F-101",
@@ -5679,7 +5679,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Remove a part, with its places and moving joints in the project.",
+      "summary": "Remove a part, with its places, moving joints and pieces.",
       "requirements": [
         "F-209"
       ],
@@ -5727,6 +5727,13 @@
           },
           "joints_removed": {
             "description": "The moving joints of these places, which go too.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pieces_removed": {
+            "description": "The pieces it was printed in, and the pins and keys between them (F-803).",
             "items": {
               "type": "string"
             },
@@ -6192,7 +6199,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves.",
+      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Everything that uses it follows.",
       "requirements": [
         "F-102",
         "F-107",
@@ -7288,7 +7295,7 @@
         "worker"
       ],
       "feature_type": "fillet",
-      "summary": "Round edges named by the two faces they lie between. Each edge reference has an id that names its faces (Appendix B, 4.3).",
+      "summary": "Round edges named by the two faces they lie between (Appendix B, 4.3).",
       "requirements": [
         "F-101",
         "F-106"
@@ -9613,7 +9620,7 @@
         "core",
         "worker"
       ],
-      "summary": "Make a whole part the mirror image of another, such as the right side pod of the left one, and stand it mirrored. It follows every change of the other.",
+      "summary": "Make a whole part the mirror image of another, and stand it mirrored. It follows every change of the other.",
       "requirements": [
         "F-101",
         "F-105",
@@ -11906,7 +11913,7 @@
           },
           "on": {
             "$ref": "#/$defs/face_ref",
-            "description": "The planar face the hooks stand on, or, for the catches, the face of the mating part that the arms slide along."
+            "description": "The flat face the hooks stand on, or, for the catches, the one the arms slide along."
           },
           "at": {
             "oneOf": [
@@ -12898,7 +12905,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places and sizes the joint, with its clearance. Ask suggest_joints first which kinds fit.",
+      "summary": "Joins two pieces where they meet (F-507): one call builds both sides, which the app places and sizes. Ask suggest_joints first which kinds fit.",
       "requirements": [
         "F-507",
         "F-503",
@@ -13755,7 +13762,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects.",
+      "summary": "From the user's fit reports on a part's prints, correct its holes, seats and joints, and report the same correction in the fit table with the parts it affects.",
       "requirements": [
         "F-904",
         "F-501"
@@ -14618,7 +14625,7 @@
         "core",
         "worker"
       ],
-      "summary": "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model. score_orientations says which way is best.",
+      "summary": "Lay a part on the plate: on a flat face, or with a direction of the model up (F-506). The model stays as it is. score_orientations says which way is best.",
       "requirements": [
         "F-506"
       ],
@@ -14881,6 +14888,404 @@
           ],
           "findings": []
         }
+      }
+    },
+    {
+      "name": "split_part",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "rules",
+        "core"
+      ],
+      "fit_critical": true,
+      "summary": "Prints a part too big for the plate in pieces, joined and numbered, that follow it (F-803).",
+      "requirements": [
+        "F-803",
+        "F-507"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "cuts": {
+            "description": "Default: the app picks them. Empty: whole again.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "across": {
+                  "enum": [
+                    "X",
+                    "Y",
+                    "Z"
+                  ],
+                  "type": "string"
+                },
+                "at_mm": {
+                  "$ref": "#/$defs/length_mm",
+                  "description": "Along that axis of the part."
+                },
+                "count": {
+                  "description": "How many pins, lugs, tabs, fingers, tails or keys.",
+                  "maximum": 12,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "flip": {
+                  "description": "true: on the other side of the plate, or open to it.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "joint": {
+                  "description": "Default: one that fits.",
+                  "enum": [
+                    "screw_flange",
+                    "pins",
+                    "glue_tabs",
+                    "lap",
+                    "scarf",
+                    "finger",
+                    "puzzle",
+                    "bow_tie",
+                    "dovetail",
+                    "slide_catch",
+                    "v_guide",
+                    "tongue_groove"
+                  ],
+                  "type": "string"
+                },
+                "screw": {
+                  "description": "The screw of a flange; M3 when left out.",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
+                  "type": "string"
+                },
+                "within": {
+                  "description": "Cut only there. Default: all the plane meets.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One side of an earlier cut.",
+                    "properties": {
+                      "cut": {
+                        "$ref": "#/$defs/id"
+                      },
+                      "side": {
+                        "description": "On which side of a cut something lies, along the cut's axis.",
+                        "enum": [
+                          "before",
+                          "after"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "cut",
+                      "side"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 12,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "across",
+                "at_mm"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `split_part@1` reports.",
+        "properties": {
+          "buy": {
+            "description": "Screws and heat inserts to buy.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "size": {
+                  "type": "string"
+                },
+                "what": {
+                  "description": "What a joint takes besides the two pieces.",
+                  "oneOf": [
+                    {
+                      "const": "screw",
+                      "description": "A socket head screw, such as M3x10.",
+                      "type": "string"
+                    },
+                    {
+                      "const": "heat_insert",
+                      "description": "A heat insert, such as M3x5.7.",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "what",
+                "size",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "cuts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "across": {
+                  "enum": [
+                    "X",
+                    "Y",
+                    "Z"
+                  ],
+                  "type": "string"
+                },
+                "at_mm": {
+                  "type": "number"
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "across",
+                "at_mm"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fit_sources": {
+            "description": "Where the joints' clearances came from.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "joints": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "between": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "cut": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "A kind of joint between two printed pieces.",
+                  "enum": [
+                    "screw_flange",
+                    "pins",
+                    "glue_tabs",
+                    "lap",
+                    "scarf",
+                    "finger",
+                    "puzzle",
+                    "bow_tie",
+                    "dovetail",
+                    "slide_catch",
+                    "v_guide",
+                    "tongue_groove"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cut",
+                "between",
+                "kind",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "part": {
+            "type": "string"
+          },
+          "pieces": {
+            "description": "None once the part is whole again.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A piece the part is printed in.",
+              "properties": {
+                "fits": {
+                  "type": "boolean"
+                },
+                "number": {
+                  "description": "The number engraved on it.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "numbered": {
+                  "description": "The face that carries the number; none had room when left out.",
+                  "type": "string"
+                },
+                "part": {
+                  "description": "A part of its own, that follows the whole one.",
+                  "type": "string"
+                },
+                "size_mm": {
+                  "description": "As it lies on the plate.",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "part",
+                "number",
+                "size_mm",
+                "fits"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "print": {
+            "description": "Pins and keys to print for the joints.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A part of its own that the joint needs, such as a bow-tie key or a pin.",
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "part": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "part",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "part",
+          "pieces",
+          "cuts",
+          "joints"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "REF_NOT_FOUND",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "part": "floor"
+        },
+        "measure": {
+          "cuts": [
+            {
+              "across": "X",
+              "at_mm": 243.0,
+              "id": "c1"
+            }
+          ],
+          "fit_sources": [
+            "default:bambu-lab-p1s/petg"
+          ],
+          "joints": [
+            {
+              "between": [
+                "floor_1",
+                "floor_2"
+              ],
+              "count": 4,
+              "cut": "c1",
+              "kind": "pins"
+            }
+          ],
+          "part": "floor",
+          "pieces": [
+            {
+              "fits": true,
+              "number": 1,
+              "numbered": "plate.start",
+              "part": "floor_1",
+              "size_mm": [
+                243.0,
+                180.0,
+                6.0
+              ]
+            },
+            {
+              "fits": true,
+              "number": 2,
+              "numbered": "plate.start",
+              "part": "floor_2",
+              "size_mm": [
+                243.0,
+                180.0,
+                6.0
+              ]
+            }
+          ],
+          "print": [
+            {
+              "count": 4,
+              "part": "floor_joint_1_2_pin"
+            }
+          ]
+        },
+        "warnings": [
+          {
+            "code": "FIT_UNCALIBRATED",
+            "feature": "floor_joint_1_2_holes_a",
+            "part": "floor_1"
+          }
+        ]
       }
     },
     {
@@ -15216,7 +15621,7 @@
           "size": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
-            "description": "Such as M3 for a screw, 608 for a bearing or 8 for a shaft. A size there is no table for is refused with the sizes there are."
+            "description": "Such as M3 for a screw, 608 for a bearing or 8 for a shaft. Another one is refused with the sizes there are."
           },
           "style": {
             "enum": [
@@ -16514,7 +16919,7 @@
         "core",
         "program"
       ],
-      "summary": "Opens a part in the user's slicer, such as Bambu Studio, as export_slicer_3mf writes it (F-509). The user prints there.",
+      "summary": "Opens a part in the user's slicer, as export_slicer_3mf writes it (F-509).",
       "requirements": [
         "F-509",
         "section 4.8",

@@ -68,7 +68,7 @@ impl Tool for AddFillet {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Round edges named by the two faces they lie between. Each edge reference has an id that names its faces (Appendix B, 4.3).",
+        summary: "Round edges named by the two faces they lie between (Appendix B, 4.3).",
         requirements: &["F-101", "F-106"],
         errors: &[
             ErrorCode::InvalidInput,

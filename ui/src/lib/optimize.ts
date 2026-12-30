@@ -10,12 +10,14 @@ import { capitalised } from './fits';
 import { fixable, fixText, listed, numberText } from './fixes';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { featureName, partName } from './names.svelte';
+import { printsInPieces } from './pieces';
 import { canOrient } from './print-prep';
 import { wayNote, wayText } from './orientation';
 import { filament, printTime, sliceState } from './slicing';
 
 /** Why the app cannot look for the best way to print `part` now, or `null` when it can. */
 export function cannotOptimize(core: CoreState, part: string): MessageKey | null {
+  if (printsInPieces(core, part)) return 'split.whyPieces';
   if (!canOrient(core.checks.find((row) => row.part === part))) return 'prep.whyNoOrient';
   // Its own preview is the way back to it.
   if (isUnderway(core, part)) return null;

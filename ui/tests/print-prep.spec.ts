@@ -228,7 +228,7 @@ test('a hole clicked on the plate is found in the fit report (F-904)', async ({ 
 test('what cannot run is grey and says why, and an empty plate says so', async ({ page }) => {
   const { errors } = await openPrep(page, 'turned');
   await expect(tool(page, 'Split')).toBeDisabled();
-  await expectReason(tool(page, 'Split'), 'Parts cannot be split for the printer yet.');
+  await expectReason(tool(page, 'Split'), 'The part fits the printer in one piece.');
   await expect(tool(page, 'Report fit')).toBeDisabled();
   await expectReason(tool(page, 'Report fit'), 'Print the part and mark it as printed first.');
 

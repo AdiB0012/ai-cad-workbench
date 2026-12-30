@@ -18,7 +18,7 @@ description: >-
 | A fresh cloud container | `bash tools/cloud_setup.sh`, half a minute, once |
 | While building | The one target the change touches: `cargo test --workspace --locked --test <target>` (with the geometry worker: "By hand" below), `cd ui && npx vitest run <file>`, `cd ui && npx playwright test <file>`, `cd workers && uv run --frozen pytest -q tests/<file>` |
 | Before the pull request | `python3.12 tools/run_tests.py lint --quiet` and the layers the change touches |
-| Before the merge, on the final version | `python3.12 tools/run_tests.py commit --quiet`, once: 6 to 8 minutes with a warm `target/` |
+| Before the merge, on the finished version | `python3.12 tools/run_tests.py commit --quiet`, once: 6 to 8 minutes with a warm `target/`. What to run if `main` moves after it: the ticket skill, "Merge" |
 
 `cargo test --workspace` alone leaves out every test with the real worker: those are the kernel suites of `golden`, `crash`, `recovery`, `workflow` and `feedback`. The runner takes several layers at once, and `--kind rust,kernel,slicer,python,ui` narrows them.
 

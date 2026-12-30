@@ -12,9 +12,10 @@
 //! print best (F-506, [`crate::orientation`]). They are scored after the
 //! part's checks, as a command of their own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::{Check, CheckResult, NotChecked, Status};
+use acw_core::pieces;
 use acw_print::Catalog;
 use acw_tools::acceptance::Covered;
 use acw_tools::geometry::Question;
@@ -81,7 +82,7 @@ pub struct PartChecksView {
     /// note, since it holds nothing.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `no_target`,
-    /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed`,
+    /// `target_unusable`, `in_pieces`, `not_built`, `rebuild_stopped`, `check_failed`,
     /// `worker_failed` and `orientation_lost`.
     pub error: Option<Failure>,
     /// A note, not a check: the part's fit-table numbers come from a
@@ -165,6 +166,9 @@ pub fn view(
     };
     let mut flags = crate::fit_flag::flags(state, catalog);
     let mut notes = crate::component_note::notes(state, catalog.components());
+    // The pieces of a split part lie on the plate, not itself (F-803).
+    let split = state.part_ids().filter(|id| pieces::is_split(state, id));
+    let split: BTreeSet<String> = split.map(Into::into).collect();
     let parts: Vec<(String, Option<MadeFor>, OrientationView, _)> = state
         .part_ids()
         .map(|id| {
@@ -179,6 +183,10 @@ pub fn view(
             let fits = flags.remove(&part);
             let components = notes.remove(&part).unwrap_or_default();
             let checks = match &made_for {
+                Some(_) if split.contains(&part) => Err(Failure::new(
+                    "in_pieces",
+                    format!("{part} is printed in pieces, and each of them is checked"),
+                )),
                 None => Err(Failure::new(
                     "no_target",
                     format!("{part} is made for no printer yet"),

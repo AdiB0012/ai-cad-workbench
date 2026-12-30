@@ -119,6 +119,10 @@ function sliceRows(part: string, was: PartSlicing | undefined, now: PartSlicing 
 /** What a text says on a mirrored part, by the text's id behind it (F-101). */
 const MIRROR_TEXT = 'mirrored.texts.';
 
+/** Where a part is cut, by the cut's id behind it, and of a piece which one it is of its part (F-803). */
+const CUT = 'split.';
+const PIECE_NUMBER = 'piece.number';
+
 /** A field's row: before and after, or a word when the value is a list. */
 function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow {
   const { field, before, after } = change;
@@ -137,6 +141,15 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
   if (field === 'mirrored.of') {
     const of = (part: InputValue) => (typeof part === 'string' ? partName(part) : null);
     return { label: t('preview.mirrorOf', { part: label }), before: of(before), after: of(after), note: after === null ? t('preview.ownWay') : null };
+  }
+  // Where a part is cut, and whose piece one is (F-803).
+  if (field.startsWith(CUT)) {
+    const said = (at: InputValue) => (at === null ? null : String(at));
+    return { label: t('preview.cut', { part: label, cut: field.slice(CUT.length) }), before: said(before), after: said(after), note: null };
+  }
+  if (field === 'piece.of') {
+    const of = (part: InputValue) => (typeof part === 'string' ? partName(part) : null);
+    return { label: t('preview.pieceOf', { part: label }), before: of(before), after: of(after), note: null };
   }
   if (field === 'suppressed') {
     const word = (off: InputValue) => t(off === true ? 'preview.suppressed' : 'preview.active');
@@ -354,6 +367,8 @@ export function previewRows(preview: PreviewView, t: Translate, slicing: readonl
       const { field, before, after } = change;
       // A mirrored part's plane follows from its place, which has a row of its own. One that goes its own way keeps its texts.
       if (field === 'mirrored.plane' || (freed && field.startsWith(MIRROR_TEXT))) continue;
+      // A piece is called by its number.
+      if (field === PIECE_NUMBER) continue;
       if (field.startsWith(MIRROR_TEXT)) {
         const text = featureName(part.part, field.slice(MIRROR_TEXT.length));
         rows.push({ label: t('preview.mirrorText', { part: name, text }), before: before === null ? null : String(before), after: after === null ? null : String(after), note: null });

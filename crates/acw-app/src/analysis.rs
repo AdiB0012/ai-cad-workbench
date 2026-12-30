@@ -97,7 +97,10 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
     let pieces = pieces(state, &state.params().evaluate());
     // Nothing of a file to design around or of a bought component is printed
     // (F-704, F-404).
-    for part in state.part_ids().filter(|part| is_made(state, part)) {
+    // A part that is printed in pieces counts as itself (F-803).
+    let counts =
+        |part: &&str| is_made(state, part) && acw_core::pieces::stands_for(state, part).is_none();
+    for part in state.part_ids().filter(counts) {
         let measured = measured(built, part);
         let weight = measured.and_then(|measured| weighed(&mut weigher, part, measured));
         let places: Vec<Option<Pose>> = stood

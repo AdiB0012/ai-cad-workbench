@@ -183,8 +183,8 @@ pub struct AddStandardPartInput {
     /// earlier add_hole feature's holes.
     pub at: PartAt,
     pub kind: PartKind,
-    /// Such as M3 for a screw, 608 for a bearing or 8 for a shaft. A size
-    /// there is no table for is refused with the sizes there are.
+    /// Such as M3 for a screw, 608 for a bearing or 8 for a shaft. Another
+    /// one is refused with the sizes there are.
     pub size: Size,
     /// A screw's head, socket_head by default, or a nut's height, hex by
     /// default.
