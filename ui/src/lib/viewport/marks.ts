@@ -1,7 +1,7 @@
 // What Analyze mode draws over the model (F-600, docs/architecture.md,
 // "Viewport"): where it balances, as the quartered circle drawings mark a
-// centre of mass with; which way it prints; and which of two parts beside
-// each other is which. The core says where each one is. None can be picked.
+// centre of mass with; which way it prints; which of two parts beside
+// each other is which; and the way of each cable. The core says where each one is. None can be picked.
 import { BufferGeometry, CanvasTexture, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, type Material, Sprite, SpriteMaterial, SRGBColorSpace, Vector3 } from 'three';
 import type { Vec3 } from '../core';
 import { clearDrawn, nameSprite, pixelAt } from './label';
@@ -11,11 +11,13 @@ export interface Marks {
   centre: { at: Vec3; bottom: number; label: string } | null;
   /** The direction a part prints in, with its name, drawn beside the box of the part. */
   up: { way: Vec3; label: string; min: Vec3; size: Vec3 } | null;
-  /** A name over a part: at the middle of its top. */
+  /** A name over a part: at the middle of its top. Balance names what an axle carries, where its load goes into the ground (F-406). */
   tags: { at: Vec3; label: string }[];
+  /** The way of each cable, corner by corner (F-406). */
+  ways: Vec3[][];
 }
 
-export const NO_MARKS: Marks = { centre: null, up: null, tags: [] };
+export const NO_MARKS: Marks = { centre: null, up: null, tags: [], ways: [] };
 
 /** The symbol's width on the screen, in CSS pixels, and how sharp it is drawn. */
 const SYMBOL_PX = 22;
@@ -71,7 +73,11 @@ export class MarkLayer {
 
   private draw(): void {
     clearDrawn(this.group);
-    const { centre, up, tags } = this.marks;
+    const { centre, up, tags, ways } = this.marks;
+    for (const way of ways) {
+      const steps = way.slice(1).flatMap((to, i) => [new Vector3(...way[i]!), new Vector3(...to)]);
+      if (steps.length > 0) this.lines(steps, new LineBasicMaterial({ color: this.colors.ink }));
+    }
     if (centre) this.drawCentre(new Vector3(...centre.at), centre.bottom, centre.label);
     if (up) this.drawArrow(up);
     for (const { at, label } of tags) this.name(label, new Vector3(...at), 'above');

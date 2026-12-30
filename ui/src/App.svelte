@@ -313,6 +313,7 @@
       view.plateAnswer = null;
       view.analyzeTool = 'mass';
       view.compared = [null, null];
+      view.pushed = null;
       view.reviewing = false;
       view.reviewed = null;
       menu.joint = null;
@@ -406,6 +407,8 @@
     void landsAt;
     untrack(() => {
       if (view.mode !== 'analyze' || lands === null) return;
+      // Balance shows a part that moves where it will stand, and what that does to the car (F-406).
+      if (lands.at === 'assemble' && view.analyzeTool === 'balance' && !view.reviewing) return;
       if (lands.at === 'review') view.reviewing = true;
       else view.mode = lands.at;
     });

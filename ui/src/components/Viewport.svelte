@@ -61,6 +61,8 @@
   import type { PieceId, PieceView, SelectTarget, Selected, Sheet, SizeChange, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
+  import { aheadOf, balanceThen, reachOf, thingAt } from '../lib/balance';
+  import { balanceMarks } from '../lib/viewport/balance-marks';
   import { elsewhere, markedJoint } from '../lib/moving';
   import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
@@ -95,6 +97,7 @@
   import OverhangLegend from './OverhangLegend.svelte';
   import PlateBar from './PlateBar.svelte';
   import PrintBar from './PrintBar.svelte';
+  import BatteryHandle from './BatteryHandle.svelte';
   import SectionHandle from './SectionHandle.svelte';
   import SectionPanel from './SectionPanel.svelte';
   import TargetLine from './TargetLine.svelte';
@@ -253,6 +256,8 @@
   });
   /** Whether the view shows the project put together: its parts at their places. */
   const together = $derived(view.mode === 'assemble' || (subject?.kind === 'all' && core.places.length > 0));
+  /** Balance shows the project put together, with a change on its way as Assemble mode shows it (F-406). */
+  const balancing = $derived(analyzing === 'balance');
   /** Names what the view shows: it is fitted when that changes. */
   const shows = $derived(view.mode === 'analyze' ? `analyze ${subjectKey(subject)}` : view.mode);
 
@@ -874,7 +879,7 @@
     new Set([...(drafted?.parts.map((p) => p.part) ?? []), ...(drafted?.meshes.map((m) => m.part) ?? [])]),
   );
   /** The saved model's bodies that a waiting change replaces. Analyze mode shows the saved model, and a part before a change beside the same after it. */
-  const replaced = $derived(view.mode === 'analyze' ? [] : replacedBy(stands, replacedParts, view.mode === 'assemble' ? (drafted?.places ?? []) : []));
+  const replaced = $derived(view.mode === 'analyze' && !balancing ? [] : replacedBy(stands, replacedParts, view.mode === 'assemble' || balancing ? (drafted?.places ?? []) : []));
 
   /**
    * The bodies that hid what a change shows when it came: they stay
@@ -1318,8 +1323,8 @@
     const change = drafted;
     if (!change) return { meshes: [], stands: [] };
     if (view.mode === 'print') return plateGhost(change.meshes, core.meshes, onPlate, plateOf(change.plates, shownPart?.id));
-    if (view.mode === 'analyze') return analyzeGhost(subject, change.meshes, core.meshes, beside);
-    return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places, (part, body) => importsOf(core, part).some(({ id }) => id === body));
+    if (view.mode === 'analyze' && !balancing) return analyzeGhost(subject, change.meshes, core.meshes, beside);
+    return ghostOf(balancing ? 'assemble' : view.mode, change.meshes, core.meshes, core.places, change.places, (part, body) => importsOf(core, part).some(({ id }) => id === body));
   });
   $effect(() => {
     const current = scene;
@@ -1564,6 +1569,8 @@
     if (at && sheet) menu.placing?.onpoint(placeOf(sheet, at.px).toArray());
   }
 
+  const axles = $derived(core.balance.axles);
+
   // F-600: where the model balances, which way a part prints, and which of
   // two parts is which. The core says all of it but how far a second part
   // stands aside.
@@ -1574,6 +1581,7 @@
       const at = subject.kind === 'all' ? core.analysis.centre_of_mass_mm : (part?.weight?.centre_of_mass_mm ?? null);
       return at ? { ...NO_MARKS, centre: { at, bottom: lowest ?? at[2], label: t('analyze.centre') } } : NO_MARKS;
     }
+    if (balancing) return balanceMarks(balanceThen(core, menu.draft) ?? core.balance, lowest);
     if (analyzing === 'overhang' && subject.kind === 'part') {
       const pose = plateOf(core.plates, subject.part)?.pose;
       const own = analysedOf(core, subject.part);
@@ -1894,6 +1902,20 @@
   {#if webgl}
     {#if scene}
       <SectionHandle {scene} {cutting} />
+      {#if balancing && view.showsResults && core.waits === null && axles.state === 'two'}
+        {#each core.balance.batteries.filter(({ moves }) => moves) as battery (battery.place)}
+          <BatteryHandle
+            {scene}
+            name={thingAt(core, battery)}
+            place={battery.place}
+            at={battery.at_mm}
+            way={aheadOf(axles)}
+            reach={reachOf(axles, battery)}
+            mm={view.pushed?.place === battery.place ? view.pushed.mm : 0}
+            push={(pushed) => (view.pushed = pushed)}
+          />
+        {/each}
+      {/if}
       {#if menu.slicing}<CutPlanes {scene} slicing={menu.slicing} />{/if}
       <ViewLabels {scene} {labels} {onModel} {clicked} locked={noEdit && t(noEdit)} quiet={measuring || joining || cutting.placing} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
@@ -2088,7 +2110,7 @@
     <div class="foot">
       <ul class="key" aria-label={t('viewport.key')}>
         {#if drawn.bodies > drawn.standardParts && mapLimit === null}<li><span class="swatch" aria-hidden="true"></span>{t('viewport.keyPart')}</li>{/if}
-        {#if drawn.standardParts > 0}<li><span class="swatch bought" aria-hidden="true"></span>{t(view.mode !== 'analyze' ? 'viewport.keyBought' : mapLimit === null ? 'analyze.keyBought' : 'analyze.keyBoughtMap')}</li>{/if}
+        {#if drawn.standardParts > 0}<li><span class="swatch bought" aria-hidden="true"></span>{t(view.mode !== 'analyze' || balancing ? 'viewport.keyBought' : mapLimit === null ? 'analyze.keyBought' : 'analyze.keyBoughtMap')}</li>{/if}
         {#if elements > 0}<li><span class="swatch line" aria-hidden="true"></span>{t('viewport.keySkeleton')}</li>{/if}
       </ul>
     </div>

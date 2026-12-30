@@ -278,6 +278,8 @@ fn mass_and_split_match_the_sum_worked_out_by_hand() {
         split: Some(split),
         centre: Some(centre),
         from_wheels: true,
+        rear_at_mm: [-135.0, 0.0, 0.0],
+        front_at_mm: [135.0, 0.0, 0.0],
         ..
     } = found.axles
     else {

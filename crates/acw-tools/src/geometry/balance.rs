@@ -149,6 +149,10 @@ pub enum AxleLoads {
     Two {
         #[serde(flatten)]
         rests: Rests,
+        /// Where each axle's load goes into the ground, in the middle of the
+        /// car.
+        rear_at_mm: [f64; 3],
+        front_at_mm: [f64; 3],
         /// Taken from the wheels, and not from the skeleton.
         from_wheels: bool,
         /// None while nothing weighs.
@@ -569,8 +573,15 @@ impl Gate {
             left_mm: (all.centre_mm[1 - rests.along] - middle) * left,
             above_mm: all.centre_mm[2] - ground,
         });
+        let foot = |mm: f64| {
+            let mut at = [ground; 3];
+            (at[rests.along], at[1 - rests.along]) = (mm, middle);
+            at
+        };
         AxleLoads::Two {
             rests,
+            rear_at_mm: foot(rests.rear_mm),
+            front_at_mm: foot(rests.front_mm),
             from_wheels,
             split: rests.split(loads),
             centre,
