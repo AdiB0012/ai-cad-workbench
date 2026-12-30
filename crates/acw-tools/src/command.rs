@@ -49,11 +49,12 @@ use crate::error::ToolError;
 use crate::explain::explain_value;
 use crate::geometry::{Enough, Gate, Geometry, Jointed, NoWorker, Placed, Shown};
 use crate::layout::Tried;
-use crate::log::{AcceptedStage, ActionLog, Event, redact, was_redacted};
+use crate::log::{AcceptedStage, ActionLog, Event, holds_redacted, redact, was_redacted};
 use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
 use crate::print_failure::FailureSearch;
 use crate::print_fixes::{self, FindingSearch};
+use crate::project_plan::{self, PlanAnswer};
 use crate::recovery::{Bench, FixCall, Search, Surroundings};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
@@ -114,6 +115,9 @@ pub struct Stage {
     /// What its undo step is called.
     pub label: String,
     pub calls: Range<usize>,
+    /// The answers to questions of the project plan it was built with. They
+    /// go into the plan in the same undo step (F-901).
+    pub answers: Vec<PlanAnswer>,
 }
 
 /// What a [`Stage`] came to.
@@ -1740,10 +1744,11 @@ impl CommandPath {
 
     /// Accept some stages of a run and drop the rest of the workspace: each
     /// stage is an undo step of its own, in the order they were built, as
-    /// `stages` has to give them (F-215). A stage that
-    /// stays can rest on none that goes, and what stays has to build. When it
-    /// does not, nothing is accepted and the workspace stays as it was, for
-    /// the user to choose again.
+    /// `stages` has to give them (F-215). A stage that stays can rest on none
+    /// that goes, and what stays has to build. When it does not, nothing is
+    /// accepted and the workspace stays as it was, for the user to choose
+    /// again. The answers a stage was built with go into the project plan
+    /// with it (F-901).
     pub fn accept_stages(
         &mut self,
         ctx: &Context,
@@ -1799,6 +1804,9 @@ impl CommandPath {
             self.gate.check(before, &after)?;
             self.gate.check_places(before, &after)?;
         }
+        // The answers change no shape, so what was built above still holds.
+        let answers = kept.iter().flatten().map(|stage| stage.answers.as_slice());
+        project_plan::answer_in(&mut steps, answers, before);
         let revisions = self
             .transactions
             .accept_steps(&steps, sinks.journal)
@@ -1813,6 +1821,7 @@ impl CommandPath {
                     label: stage.label.clone(),
                     from: stage.calls.start,
                     to: stage.calls.end,
+                    answers: stage.answers.clone(),
                     revision: *revision,
                 })
                 .collect(),
@@ -2082,11 +2091,21 @@ impl CommandPath {
                     }
                 }
                 Event::AcceptStages { at, by, stages } => {
+                    let given = stages.iter().flat_map(|stage| &stage.answers);
+                    let texts = given.flat_map(|given| [&given.question, &given.answer]);
+                    if texts.into_iter().any(|text| holds_redacted(text)) {
+                        return Err(diverged(
+                            "an answer held a secret, which the log replaced; it cannot be \
+                             replayed exactly"
+                                .into(),
+                        ));
+                    }
                     let accepted: Vec<Stage> = stages
                         .iter()
                         .map(|stage| Stage {
                             label: stage.label.clone(),
                             calls: stage.from..stage.to,
+                            answers: stage.answers.clone(),
                         })
                         .collect();
                     let now = self

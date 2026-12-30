@@ -614,6 +614,7 @@ impl Reader {
                         label: line.label,
                         from: 0,
                         to: workspace.calls.len(),
+                        answers: Vec::new(),
                         revision: line.revision,
                     }],
                     _ => line.stages,

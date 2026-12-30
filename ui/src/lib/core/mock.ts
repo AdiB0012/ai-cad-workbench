@@ -155,7 +155,7 @@ import { MockProblems } from './mock-problems';
 import { mockReadyCalls, mockReadyParts, type ReadyRefusal } from './mock-ready';
 import { MockRecent } from './mock-recent';
 import { mockResolution, mockResolutionTag, mockSetResolution, MOCK_EXPORT_SIZES } from './mock-resolution';
-import { endStage, newRun, nextStage, pickWay, waits, type MockStageEnd } from './mock-runs';
+import { askedOf, askPlan, endStage, newRun, nextStage, pickWay, waits, type MockRunOf, type MockStageEnd } from './mock-runs';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockArrange, mockBuildPlates, mockChangePlates, mockPlateKey, standing, type ChangePlates, type Laying, type MockBuildPlate } from './mock-build-plates';
 import { MockSlicing } from './mock-slicing';
@@ -191,7 +191,7 @@ import {
   withFits,
   type MockFeedback,
 } from './mock-feedback';
-import { CAR_PLAN, F1_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
+import { CAR_PLAN, F1_PLAN, mockAnswered, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
 import {
   BROUGHT,
   importBoxes,
@@ -3428,7 +3428,7 @@ export function createMockCore(
   /** How the user wants plans built (F-215). */
   let workMode: WorkMode = 'auto';
   /** The run that works or waits: its plan, the stage at work, what each stage did, and the staged model before that. */
-  let running: { input: PlanInput; at: number | null; ends: Map<number, MockStageEnd>; edits: Map<number, ChatCall[]>; before: Model } | null = null;
+  let running: (MockRunOf & { at: number | null; ends: Map<number, MockStageEnd>; edits: Map<number, ChatCall[]>; before: Model }) | null = null;
   const canRun = () => abilitiesNow().tools && guest === null;
   /** The pictures of a build that a test set, or why there are none. */
   let drawn: BuildPictures | Failure | null = null;
@@ -3622,7 +3622,7 @@ export function createMockCore(
   /** The questions of an `ask_questions` call's input. */
   function questionsOf(input: unknown): ChatQuestion[] {
     const asked = (input as { questions?: { question: string; default: string; options?: string[] }[] }).questions;
-    return (asked ?? []).map((q) => ({ question: q.question, default: q.default, options: q.options ?? [] }));
+    return (asked ?? []).map((q) => ({ question: q.question, default: q.default, options: q.options ?? [], planned: false }));
   }
 
   /** What `call` would do to targets, after the calls `before` it in its reply, as the core works it out for the Allow card (F-209). */
@@ -3825,11 +3825,11 @@ export function createMockCore(
 
   /** Starts the next stage of the run, or leaves the run to the user (F-215). */
   function goOn(run: NonNullable<typeof running>): void {
-    const n = nextStage(theRun(), run.input);
+    const n = nextStage(theRun(), run);
     run.at = n;
     if (n === null) {
       const done = theRun().stages.every(({ state }) => !['waiting', 'asked'].includes(state));
-      changeRun({ ...waits(theRun(), run.input, null, run.ends), verdict: done ? defaultVerdict(run.input) : null });
+      changeRun({ ...waits(theRun(), run, null, run.ends), verdict: done ? defaultVerdict(run.input) : null });
       changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
       return;
     }
@@ -3865,7 +3865,7 @@ export function createMockCore(
       run.at = null;
       const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'waiting' } : s));
       const pause = pauses ? 'limit' : ended === 'stopped' ? 'stopped' : 'failed';
-      changeRun({ ...waits({ ...theRun(), stages }, run.input, pause, run.ends), limit });
+      changeRun({ ...waits({ ...theRun(), stages }, run, pause, run.ends), limit });
       changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
     } else {
       const end: MockStageEnd = limit ? { state: 'failed', failure: 'limit' } : (script.stage ?? {});
@@ -3874,7 +3874,7 @@ export function createMockCore(
         run.edits.set(n, calls);
       }
       run.ends.set(n, end);
-      changeRun({ ...endStage(theRun(), run.input, n, end), cost_usd: costs.spent().cost_usd ?? theRun().cost_usd, tokens: costs.spent().tokens });
+      changeRun({ ...askPlan(endStage(theRun(), run.input, n, end), run.asked), cost_usd: costs.spent().cost_usd ?? theRun().cost_usd, tokens: costs.spent().tokens });
       goOn(run);
     }
     publish();
@@ -4899,21 +4899,15 @@ export function createMockCore(
       dropFixes();
       const yes: ChatMessage = { ...streaming(chatIds++), role: 'user', state: 'done', model: null, approval: { plan, edited: edited !== null } };
       staged = modelNow();
-      running = { input, at: null, ends: new Map(), edits: new Map(), before: staged };
+      // F-901: what the project plan still asks about a part waits for the user.
+      running = { input, asked: askedOf(input, state.plan), at: null, ends: new Map(), edits: new Map(), before: staged };
       state.chat = {
         ...state.chat,
         messages: [...state.chat.messages, yes],
         plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'running', approved: input, raises: null } : p)),
-        runs: [...state.chat.runs, newRun(plan, input, { ...most })],
+        runs: [...state.chat.runs, askPlan(newRun(plan, input, { ...most }), running.asked)],
         waiting: null,
       };
-      // F-901: what the project plan still asks about a part waits for the user.
-      theRun().stages.forEach((stage, n) => {
-        const open = state.plan.questions.filter((q) => q.answer === null && q.blocks.some((id) => id === stage.id || stage.parts.includes(id)));
-        if (open.length === 0) return;
-        const questions = open.map((q) => ({ question: q.question, default: q.proposal, options: [] }));
-        changeRun(endStage(theRun(), input, n, { state: 'asked', questions }));
-      });
       goOn(running);
       return applied();
     },
@@ -4922,10 +4916,13 @@ export function createMockCore(
       if (!running || asked?.state !== 'asked') return fail('no_questions', 'the assistant has asked no questions to answer');
       if (answers.length !== asked.questions.length) return fail('answers_mismatch', 'one answer for each question');
       const given = asked.questions.map((q, i) => ({ question: q.question, answer: answers[i] ?? q.default, default: answers[i] == null }));
-      const stages = theRun().stages.map((s, n): RunStage => (n === stage ? { ...s, state: 'waiting', questions: [], answers: [...s.answers, ...given] } : s));
+      const { asked: planned } = running;
+      const ofPlan = (at: number) => given.filter((_, i) => asked.questions[i]!.planned && planned.some((one) => one.planned.question === asked.questions[i]!.question && one.stages.includes(at)));
+      const stages = theRun().stages.map((s, n): RunStage => (n === stage ? { ...s, state: 'waiting', questions: [], answers: [...s.answers, ...given] } : { ...s, answers: [...s.answers, ...ofPlan(n)] }));
+      for (const one of planned) one.answer ??= given.find((_, i) => asked.questions[i]!.planned && asked.questions[i]!.question === one.planned.question)?.answer ?? null;
       changeRun({ ...theRun(), stages });
       // One that was stopped, or is at a limit, starts again with Go on alone.
-      if (theRun().pause !== null) changeRun({ ...theRun(), can_go_on: nextStage(theRun(), running.input) !== null });
+      if (theRun().pause !== null) changeRun({ ...theRun(), can_go_on: nextStage(theRun(), running) !== null });
       else if (running.at === null) goOn(running);
       return applied();
     },
@@ -4942,7 +4939,11 @@ export function createMockCore(
       // In the order they were built.
       for (const [n, calls] of running.edits) {
         const kept = stages.find(({ stage }) => stage === n);
-        if (kept) commit(madeBy(calls, modelNow()), kept.label);
+        if (!kept) continue;
+        const made = madeBy(calls, modelNow());
+        // F-901: the answers it was built with go into the project plan with it.
+        const answers = running.asked.flatMap(({ planned, stages: its, answer }) => (answer !== null && its.includes(n) ? [{ id: planned.id, answer }] : []));
+        commit(answers.length > 0 ? { ...made, plan: mockAnswered(whole(made.plan ?? null), answers) } : made, kept.label);
       }
       decideRun(places);
       return applied();

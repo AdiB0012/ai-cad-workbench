@@ -8,9 +8,13 @@
 //! A proposal names only what it adds or changes ([`merged`]). So the
 //! assistant cannot drop an entry by forgetting it, and never touches what
 //! only the user says: that a task is done.
+//!
+//! The third way into the plan is an answer the user gave to a run: it goes in
+//! with the stage that was built with it ([`answer_in`]).
 
 use acw_core::project_plan::{Item, ProjectPlan, Question};
 use acw_core::{ChangeSet, ProjectState, display};
+use serde::{Deserialize, Serialize};
 
 use crate::envelope::Outcome;
 use crate::error::ToolError;
@@ -246,6 +250,46 @@ fn propose_question(questions: &mut Vec<Question>, proposed: &ProposedQuestion) 
     }
 }
 
+/// The user's answer to a question of the project plan, given to a run (F-215).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanAnswer {
+    /// The question's id in the plan.
+    pub id: String,
+    /// Its words when it was answered: the answer belongs to no others.
+    pub question: String,
+    pub answer: String,
+}
+
+/// Puts the `answers` that each of `steps` was built with into the project
+/// plan, in that step's own change (F-901). The steps follow one another from
+/// the model `before`.
+///
+/// A plan changes as a whole, so a later step that changes it for its own
+/// reasons would take back what an earlier one answered: it gets those answers
+/// too. A question that is gone, or worded anew, stays as it is.
+pub(crate) fn answer_in<'a>(
+    steps: &mut [(String, ChangeSet)],
+    answers: impl Iterator<Item = &'a [PlanAnswer]>,
+    before: &ProjectState,
+) {
+    let mut plan = before.plan().clone();
+    let mut given: Vec<&PlanAnswer> = Vec::new();
+    for ((_, change), its) in steps.iter_mut().zip(answers) {
+        given.extend(its);
+        let mut after = change.plan.clone().unwrap_or_else(|| plan.clone());
+        for one in &given {
+            let mut asked = after.questions.iter_mut();
+            if let Some(asked) = asked.find(|q| q.id == one.id && q.question == one.question) {
+                asked.answer = Some(one.answer.clone());
+            }
+        }
+        if after != plan {
+            change.plan = Some(after.clone());
+        }
+        plan = after;
+    }
+}
+
 /// The plan's name for a new part `id` that is given none: the plan said
 /// what it is called before it was built. `None` when that is what the id
 /// says anyway, or another part has the name by now.
@@ -433,6 +477,57 @@ mod tests {
         assert_eq!(good.measure["part_count"], 3);
         assert_eq!(good.measure["task_count"], 1);
         assert_eq!(good.measure["open_question_count"], 0);
+    }
+
+    #[test]
+    fn an_answer_stays_when_a_later_step_changes_the_plan_for_its_own_reasons() {
+        let mut open = car();
+        open.questions[0].answer = None;
+        let mut model = ProjectState::new();
+        let first = ChangeSet::default().set_plan(open.clone());
+        model.apply(&first).unwrap();
+        // The second step took the plan as it was before any answer.
+        let mut renamed = open.clone();
+        renamed.items[1].name = Some("Floor plate".into());
+        let step = |change: ChangeSet| (String::new(), change);
+        let steps = || {
+            [
+                step(ChangeSet::default()),
+                step(ChangeSet::default().set_plan(renamed.clone())),
+                step(ChangeSet::default()),
+            ]
+        };
+        let given = |question: &str| PlanAnswer {
+            id: "motor".into(),
+            question: question.into(),
+            answer: "The 3652".into(),
+        };
+        let mut all = steps();
+        let answers = [given("Which motor?")];
+        answer_in(
+            &mut all,
+            [&answers[..], &[], &answers[..]].into_iter(),
+            &model,
+        );
+        let plans = all.each_ref().map(|(_, change)| change.plan.as_ref());
+        let answered = |plan: Option<&ProjectPlan>| plan?.questions[0].answer.clone();
+        assert_eq!(answered(plans[0]).as_deref(), Some("The 3652"));
+        assert_eq!(plans[0].unwrap().items, open.items);
+        assert_eq!(answered(plans[1]).as_deref(), Some("The 3652"));
+        assert_eq!(plans[1].unwrap().items, renamed.items);
+        // It was answered already, so there is nothing left to change.
+        assert_eq!(plans[2], None);
+
+        // The question was worded anew, or is gone.
+        for (other, id) in [("One motor or two?", "motor"), ("Which motor?", "battery")] {
+            let mut all = steps();
+            let answers = [PlanAnswer {
+                id: id.into(),
+                ..given(other)
+            }];
+            answer_in(&mut all, [&answers[..]].into_iter(), &model);
+            assert_eq!(all, steps());
+        }
     }
 
     #[test]

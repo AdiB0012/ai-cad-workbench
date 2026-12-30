@@ -333,6 +333,8 @@ fn an_open_question_waits_for_the_user_while_the_rest_is_built() {
     assert_eq!(done["runs"][0]["stages"][2]["answers"][0]["answer"], "8 mm");
     let asked = format!("{:?}", s.model.requests()[8].messages);
     assert!(asked.contains("8 mm"), "{asked}");
+    // ACW-250: nothing goes into the plan before the user's word.
+    assert_eq!(s.slices()["plan"]["questions"][0]["answer"], Value::Null);
 
     // Rejecting ends all of it, and leaves the project as it was.
     s.invoke("chat_reject", json!({})).unwrap();
@@ -343,6 +345,81 @@ fn an_open_question_waits_for_the_user_while_the_rest_is_built() {
     );
     assert!(s.parameters().is_empty());
     assert_eq!(slices["history"]["undo"], json!(["Plan"]));
+    assert_eq!(slices["plan"]["questions"][0]["answer"], Value::Null);
+}
+
+/// ACW-250, "Done when": the user answers a question of the project plan in
+/// the run and accepts, and the plan has the answer. One undo takes back the
+/// stage and the answer (F-901). The question holds up two parts: it is asked
+/// once, and neither is built without the answer.
+#[test]
+fn the_answer_to_a_plan_question_goes_into_the_plan_with_the_stage() {
+    let car = json!({
+        "items": [{ "id": "frame" }, { "id": "bed", "needs": ["frame"] }, { "id": "hitch" }],
+        "questions": [
+            { "id": "ball", "question": "Which tow ball does the car have?",
+              "proposal": "10 mm", "blocks": ["bed", "hitch"] },
+            { "id": "paint", "question": "Which colour?", "proposal": "Red", "blocks": [] }
+        ]
+    });
+    let mut scripts = vec![
+        Script::reply(&["Here is a plan."]).calling("propose_project_plan", car),
+        submitting(plan()),
+    ];
+    scripts.extend(builds("frame", "300 mm"));
+    scripts.extend(builds("bed", "280 mm"));
+    scripts.extend(builds("hitch", "60 mm"));
+    let s = session(scripts);
+    s.invoke("chat_send", json!({ "text": "Plan a trailer with me." }))
+        .unwrap();
+    let proposed = s.until(|chat| chat["waiting"] == "project_plan");
+    let card = &proposed["proposals"][0];
+    let based_on = s.slices()["project"]["revision"].clone();
+    s.invoke(
+        "chat_proposal_accept",
+        json!({ "reply": card["reply"], "plan": card["plan"], "label": "Plan", "based_on": based_on }),
+    )
+    .unwrap();
+
+    let waits = s.run(&s.planned()["plans"][0]);
+    assert_eq!(states(&waits), ["built", "asked", "waiting"]);
+    let stages = &waits["runs"][0]["stages"];
+    assert_eq!(stages[1]["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(stages[1]["questions"][0]["planned"], true);
+    assert_eq!(stages[2]["questions"], json!([]));
+    let answer = |text: &str| {
+        let args = json!({ "stage": 1, "answers": [text] });
+        s.invoke("chat_run_answer", args)
+    };
+    // The plan could not keep it, so nothing is built with it.
+    let err = answer(&"x".repeat(501)).unwrap_err();
+    assert_eq!(err["code"], "refused");
+    assert_eq!(states(&s.slices()["chat"]), ["built", "asked", "waiting"]);
+    answer("8 mm").unwrap();
+    let done = s.until(|chat| chat["turn"].is_null() && chat["waiting"] == "run");
+    assert_eq!(states(&done), ["built", "built", "built"]);
+    for request in [5, 8] {
+        let asked = format!("{:?}", s.model.requests()[request].messages);
+        assert!(asked.contains("8 mm"), "{request}: {asked}");
+    }
+
+    // The bed, which asked, goes. The hitch was built with the answer too.
+    let kept = json!([{ "stage": 0, "label": "The frame" }, { "stage": 2, "label": "The hitch" }]);
+    s.invoke("chat_run_accept", json!({ "stages": kept }))
+        .unwrap();
+    let questions = |s: &Session| {
+        let plan = &s.slices()["plan"];
+        [0, 1].map(|n| plan["questions"][n]["answer"].clone())
+    };
+    assert_eq!(questions(&s), [json!("8 mm"), Value::Null]);
+    let undo = |s: &Session| {
+        let revision = s.slices()["project"]["revision"].clone();
+        s.invoke("edit_undo", json!({ "based_on": revision, "to": null }))
+    };
+    undo(&s).unwrap();
+    assert_eq!(questions(&s), [Value::Null, Value::Null]);
+    assert_eq!(s.parameters(), ["frame_length"]);
+    assert_eq!(s.slices()["history"]["undo"], json!(["The frame", "Plan"]));
 }
 
 /// A stage that waited for an answer is built after later ones, and may use

@@ -4183,13 +4183,28 @@ impl Workbench {
     /// Answers what the stage `stage` of the run asked, one answer each; one
     /// left out takes the question's default. A run that waits for nothing
     /// else goes on with it, and one at work takes it in its turn. One that
-    /// was stopped or is at a limit goes on only when the user says so.
+    /// was stopped or is at a limit goes on only when the user says so. An
+    /// answer the project plan could not keep is refused here, before anything
+    /// is built with it.
     pub fn chat_run_answer(
         &mut self,
         stage: usize,
         answers: &[Option<String>],
         at: &str,
     ) -> Result<Option<ChatTurn>, Failure> {
+        let most = acw_core::project_plan::MAX_TEXT_CHARS;
+        let asking = self.chat.run().and_then(|run| run.stages.get(stage));
+        let questions = asking.iter().flat_map(|stage| &stage.questions);
+        let planned = questions
+            .zip(answers)
+            .filter(|(question, _)| question.planned.is_some());
+        let mut given = planned.filter_map(|(_, answer)| answer.as_deref());
+        if given.any(|answer| answer.trim().chars().count() > most) {
+            return Err(Failure::new(
+                "refused",
+                format!("an answer in the project plan has at most {most} characters"),
+            ));
+        }
         let run = self.chat.run_waiting();
         if run.is_some_and(|run| run.pause.is_none()) {
             return self.chat_step(at, false, true, |chat, _, host| {
@@ -4217,7 +4232,9 @@ impl Workbench {
     /// The user accepts the stages `chosen` of the run that waits, and rejects
     /// the others (F-205, F-215). Each becomes an undo step of its own, all of
     /// them or none: a choice the project does not build with is refused, and
-    /// everything waits as before.
+    /// everything waits as before. What the user answered to a question of the
+    /// project plan goes into the plan with the stage that was built with it
+    /// (F-901).
     pub fn chat_run_accept(&mut self, chosen: &[Chosen], at: &str) -> Result<(), Failure> {
         self.open_mut()?;
         let run = self
@@ -4242,8 +4259,9 @@ impl Workbench {
             .map(|one| acw_tools::Stage {
                 label: one.label.clone(),
                 calls: run.stages[one.stage].calls.clone(),
+                answers: crate::run::plan_answers(run, one.stage),
             })
-            .filter(|stage| !stage.calls.is_empty())
+            .filter(|stage| !stage.calls.is_empty() || !stage.answers.is_empty())
             .collect();
         let accepted: Vec<usize> = chosen.iter().map(|one| one.stage).collect();
         let Open {

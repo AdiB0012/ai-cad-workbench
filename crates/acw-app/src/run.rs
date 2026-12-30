@@ -8,6 +8,7 @@ use acw_agent::run::{
 use acw_agent::{Conversation, Limits, Mode, PlanInput, Question, mode};
 use acw_core::project_plan::ProjectPlan;
 use acw_tools::CommandPath;
+use acw_tools::project_plan::PlanAnswer;
 use acw_tools::verify::Verdict;
 use serde::{Deserialize, Serialize};
 
@@ -187,21 +188,37 @@ pub fn view(run: &Run, chat: &Conversation, ties: &Ties) -> RunView {
 /// their start (F-901): those that block a part the stage makes.
 pub fn asked(plan: &PlanInput, planned: &ProjectPlan) -> Vec<Asked> {
     let open = planned.questions.iter().filter(|q| q.answer.is_none());
-    let mut asked = Vec::new();
-    for open in open {
+    open.filter_map(|open| {
         let blocks = |part: &str| open.blocks.iter().any(|id| id == part);
-        // The first stage that makes the part asks for it.
-        let stage = plan.staged().position(|stage| stage.makes().any(blocks));
-        asked.extend(stage.map(|stage| Asked {
-            stage,
+        let stages = plan.staged().enumerate();
+        let stages: Vec<usize> = stages
+            .filter(|(_, stage)| stage.makes().any(blocks))
+            .map(|(n, _)| n)
+            .collect();
+        (!stages.is_empty()).then(|| Asked {
+            stages,
             question: Question {
                 question: open.question.clone(),
                 default: open.proposal.clone(),
                 options: Vec::new(),
+                planned: Some(open.id.clone()),
             },
-        }));
-    }
-    asked
+            answer: None,
+        })
+    })
+    .collect()
+}
+
+/// The answers the stage `n` of `run` was built with, as they go into the
+/// project plan when the user accepts it (F-901).
+pub fn plan_answers(run: &Run, n: usize) -> Vec<PlanAnswer> {
+    run.planned_answers(n)
+        .map(|(id, given)| PlanAnswer {
+            id: id.to_string(),
+            question: given.question.clone(),
+            answer: given.answer.clone(),
+        })
+        .collect()
 }
 
 /// A stage the user accepts, and what its undo step is called in the UI's

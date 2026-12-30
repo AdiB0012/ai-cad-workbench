@@ -4,6 +4,7 @@
   // model wrote the questions and options: they show as text (F-810).
   import type { ChatQuestion } from '../lib/core';
   import { t } from '../lib/i18n/index.svelte';
+  import { TEXT_MAX } from '../lib/project-plan';
 
   let {
     items,
@@ -40,7 +41,7 @@
         {/each}
       </div>
     {/if}
-    <input id={`answer-${of}-${i}`} type="text" bind:value={answers[i]} placeholder={item.default} {onkeydown} />
+    <input id={`answer-${of}-${i}`} type="text" bind:value={answers[i]} placeholder={item.default} maxlength={item.planned ? TEXT_MAX : undefined} {onkeydown} />
     <span class="proposed">{t('chat.proposed', { answer: item.default })}</span>
   </div>
 {/each}
