@@ -312,10 +312,11 @@ impl Gate {
                         item: held.item,
                     },
                     component: held.component,
-                    plug: held.plug.map_or(
-                        cable::Plug { at_mm, out: None },
-                        |(plug, seat)| in_project(&plug, &seat, &pose),
-                    ),
+                    plug: held
+                        .plug
+                        .map_or(cable::Plug { at_mm, out: None }, |(plug, seat)| {
+                            in_project(&plug, &seat, &pose)
+                        }),
                 });
             }
         }
@@ -433,14 +434,20 @@ impl Gate {
             let entry = rebuilt.as_ref().map(|r| &r["standard_parts"][feature]);
             let drawn = entry.and_then(|entry| point(entry.get("centre_mm")?));
             for (item, count) in items {
-                let spec = item.component.is_some().then(|| specs.get(feature)).flatten();
+                let spec = item
+                    .component
+                    .is_some()
+                    .then(|| specs.get(feature))
+                    .flatten();
                 let mass_g = match spec {
                     Some(spec) => spec.mass.as_ref().map(|mass| mass.g),
                     None => item.mass_g(),
                 };
                 let centre = drawn.or_else(|| spec.filter(|_| alone)?.middle_mm());
                 let (Some(mass_g), Some(centre_mm)) = (mass_g, centre) else {
-                    piece.missing.push(lacks(NoWeight::Unknown, Some(item), *count));
+                    piece
+                        .missing
+                        .push(lacks(NoWeight::Unknown, Some(item), *count));
                     continue;
                 };
                 // Copies of screws and nuts together have one middle, by their
@@ -634,9 +641,7 @@ impl Seat {
         Some(Self {
             pose: Pose {
                 rotation: std::array::from_fn(|i| [x[i], y[i], up[i]]),
-                move_mm: std::array::from_fn(|i| {
-                    x[i] * aside[0] + y[i] * aside[1] + up[i] * lift
-                }),
+                move_mm: std::array::from_fn(|i| x[i] * aside[0] + y[i] * aside[1] + up[i] * lift),
             },
             turned,
         })

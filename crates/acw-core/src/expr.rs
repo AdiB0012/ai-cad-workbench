@@ -210,20 +210,25 @@ pub fn plus_mm(source: &str, mm: f64) -> Option<String> {
     };
     // The last term, if it is a plain length: its sign, and where it begins.
     let last = match tokens.as_slice() {
-        [before @ .., (Token::Number(n), at), (Token::Name(name), _), _] => {
-            as_mm(*n, name).and_then(|mm| match before {
-                [] => Some((mm, *at)),
-                [(Token::Minus, from)] => Some((-mm, *from)),
-                [.., (Token::Number(_) | Token::Name(_) | Token::RParen, _), (sign, from)] => {
-                    match sign {
-                        Token::Plus => Some((mm, *from)),
-                        Token::Minus => Some((-mm, *from)),
-                        _ => None,
-                    }
-                }
+        [
+            before @ ..,
+            (Token::Number(n), at),
+            (Token::Name(name), _),
+            _,
+        ] => as_mm(*n, name).and_then(|mm| match before {
+            [] => Some((mm, *at)),
+            [(Token::Minus, from)] => Some((-mm, *from)),
+            [
+                ..,
+                (Token::Number(_) | Token::Name(_) | Token::RParen, _),
+                (sign, from),
+            ] => match sign {
+                Token::Plus => Some((mm, *from)),
+                Token::Minus => Some((-mm, *from)),
                 _ => None,
-            })
-        }
+            },
+            _ => None,
+        }),
         _ => None,
     };
     let (was, rest) = last.map_or((0.0, source), |(mm, from)| (mm, &source[..from]));
@@ -820,10 +825,18 @@ mod tests {
         let long = format!("{}a", "a + ".repeat(249));
         assert_eq!(plus_mm(&long, 1.0), None);
         let three = |name: &str| (name == "a").then_some(Quantity::new(3.0, Dimension::LENGTH));
-        for source in ["a - -2 mm", "-(a + 2 mm)", "a * -2 mm / a", "-a - 2 mm", "a / a * -2 mm"]
-        {
+        for source in [
+            "a - -2 mm",
+            "-(a + 2 mm)",
+            "a * -2 mm / a",
+            "-a - 2 mm",
+            "a / a * -2 mm",
+        ] {
             let value = |source: &str| parse(source).unwrap().eval(&three).unwrap().value;
-            assert!((value(&plus(source, 7.0)) - value(source) - 7.0).abs() < 1e-9, "{source}");
+            assert!(
+                (value(&plus(source, 7.0)) - value(source) - 7.0).abs() < 1e-9,
+                "{source}"
+            );
         }
     }
 

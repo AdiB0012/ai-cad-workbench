@@ -53,7 +53,10 @@ impl Validate for SetCableInput {
                 return Err(Problem::new("to", "say where the cable goes to as well"));
             }
             (None, Some(_)) => {
-                return Err(Problem::new("from", "say where the cable comes from as well"));
+                return Err(Problem::new(
+                    "from",
+                    "say where the cable comes from as well",
+                ));
             }
             (None, None) if self.margin_pct.is_some() => {
                 return Err(Problem::new(

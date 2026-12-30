@@ -43,7 +43,10 @@ pub fn together(loads: &[Load]) -> Option<Together> {
     Some(Together {
         mass_g,
         centre_mm: [share(0), share(1), share(2)],
-        off_g: loads.iter().map(|one| one.mass_g * one.off_pct / 100.0).sum(),
+        off_g: loads
+            .iter()
+            .map(|one| one.mass_g * one.off_pct / 100.0)
+            .sum(),
     })
 }
 

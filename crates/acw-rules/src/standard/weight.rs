@@ -106,8 +106,8 @@ impl StandardParts {
         let (_, thread) = self.thread(&insert.thread)?;
         // Its knurls stand out over a body as wide as its smooth end.
         let outside = (insert.outer_d_mm + insert.pilot_d_mm) / 4.0;
-        let volume = cylinder(outside, insert.length_mm)
-            - cylinder(pitch_d(thread) / 2.0, insert.length_mm);
+        let volume =
+            cylinder(outside, insert.length_mm) - cylinder(pitch_d(thread) / 2.0, insert.length_mm);
         Ok(self.weights.brass.weighs(volume))
     }
 

@@ -119,10 +119,7 @@ fn why(why: NoWeight) -> NotCountedWhy {
 }
 
 /// `set_cable@1`: a cable comes, changes or goes.
-pub(crate) fn set_cable(
-    input: &SetCableInput,
-    model: &ProjectState,
-) -> Result<Outcome, ToolError> {
+pub(crate) fn set_cable(input: &SetCableInput, model: &ProjectState) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
     let change = match (&input.from, &input.to) {
         (Some(from), Some(to)) => {
@@ -164,7 +161,12 @@ fn end(field: &str, given: &CableEnd, model: &ProjectState) -> Result<End, ToolE
     let alone = acw_core::carried::carried(model, part).is_some();
     let there = match item {
         None => alone,
-        Some(item) => !alone && components_in(model, part).iter().any(|(held, _)| held == item),
+        Some(item) => {
+            !alone
+                && components_in(model, part)
+                    .iter()
+                    .any(|(held, _)| held == item)
+        }
     };
     if !there {
         let why = match item {

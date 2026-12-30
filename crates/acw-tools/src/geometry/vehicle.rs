@@ -334,7 +334,11 @@ impl Gate {
         never: &BTreeSet<String>,
     ) -> Axles {
         let (ground, ends) = laid_out(state, values);
-        axles(&self.all_that_stands(state, values, never).rounds, ground, ends)
+        axles(
+            &self.all_that_stands(state, values, never).rounds,
+            ground,
+            ends,
+        )
     }
 
     /// The boxes of all that stands in `state`, and what is round of it. The

@@ -195,7 +195,9 @@ impl Component {
     /// as its outside says. None for a component of no size (F-406).
     pub fn middle_mm(&self) -> Option<[f64; 3]> {
         let blocks = self.takes();
-        let each = blocks.iter().map(|(_, block)| (block.volume_mm3(), block.middle_mm()));
+        let each = blocks
+            .iter()
+            .map(|(_, block)| (block.volume_mm3(), block.middle_mm()));
         let all: Vec<(f64, [f64; 3])> = each.collect();
         let whole: f64 = all.iter().map(|(volume, _)| volume).sum();
         (whole > 0.0).then(|| {
@@ -413,7 +415,9 @@ mod tests {
         bare.keep_out = None;
         assert_eq!(bare.plug(), middle);
         // The connector says it before the room for the cables does.
-        let both = format!("{low}\n[[keep_out.zones]]\nzone = \"connector\"\nside = \"east\"\nreach_mm = 9");
+        let both = format!(
+            "{low}\n[[keep_out.zones]]\nzone = \"connector\"\nside = \"east\"\nreach_mm = 9"
+        );
         assert_eq!(plug(&both).out, Some(([1.0, 0.0, 0.0], 9.0)));
     }
 

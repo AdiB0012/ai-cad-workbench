@@ -375,7 +375,11 @@ fn a_bearing_nobody_weighed_weighs_what_the_others_do() {
 #[test]
 fn a_weight_that_cannot_be_is_refused() {
     for (from, to, says) in [
-        ("density_g_cm3 = 7.9", "density_g_cm3 = 0.0079", "steel weighs no"),
+        (
+            "density_g_cm3 = 7.9",
+            "density_g_cm3 = 0.0079",
+            "steel weighs no",
+        ),
         ("ring_share = 0.66", "ring_share = 1.1", "between 0 and 1"),
         ("MR115ZZ = 1.4", "MR115ZZ = 3.1", "a solid ring 2.4 g"),
         ("MR115ZZ = 1.4", "MR999 = 1.4", "there is no bearing MR999"),

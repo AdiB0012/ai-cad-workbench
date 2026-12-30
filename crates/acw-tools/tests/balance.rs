@@ -84,15 +84,19 @@ impl Geometry for Scale {
                     "names": {}, "frames": {} });
             }
             "spoiler" => bodies["main"] = body(5_000.0, [0.0; 3], [60.0, 10.0, 1.0]),
-            BATTERY_PART => bought["battery"] = boxed("battery", [139.0, 47.0, 18.5], [0.0, 0.0, 9.25]),
+            BATTERY_PART => {
+                bought["battery"] = boxed("battery", [139.0, 47.0, 18.5], [0.0, 0.0, 9.25])
+            }
             other => panic!("no part {other} expected"),
         }
         let made = request["features"].as_array().unwrap().iter();
         let features: Vec<Value> = made
             .map(|one| json!({ "id": one["id"], "faces_made": [] }))
             .collect();
-        Ok(json!({ "part": request["part"], "bodies": bodies, "standard_parts": bought,
-                   "references": [], "features": features }))
+        Ok(
+            json!({ "part": request["part"], "bodies": bodies, "standard_parts": bought,
+                   "references": [], "features": features }),
+        )
     }
 }
 
@@ -103,7 +107,9 @@ fn read<T: serde::de::DeserializeOwned>(value: Value) -> T {
 }
 
 fn spec(id: &str) -> Component {
-    acw_rules::component::builtin_component(id).unwrap().unwrap()
+    acw_rules::component::builtin_component(id)
+        .unwrap()
+        .unwrap()
 }
 
 fn part(id: &str, more: &[Value]) -> Value {
@@ -140,8 +146,10 @@ fn car() -> ChangeSet {
     let axle = |x: &str| json!({ "kind": "axis", "axis": "Y", "through": [x, "0 mm", "30 mm"] });
     let plane = |z: &str| json!({ "kind": "plane", "plane": "XY", "offset": z });
     let wheel = |axle: &str, y: &str| {
-        read(json!({ "part": "wheel", "on": { "skeleton": axle }, "anchor": { "axis": "Z" },
-                     "offset": ["0 mm", y, "0 mm"] }))
+        read(
+            json!({ "part": "wheel", "on": { "skeleton": axle }, "anchor": { "axis": "Z" },
+                     "offset": ["0 mm", y, "0 mm"] }),
+        )
     };
     let held = |id: &str, component: &str| {
         json!({ "type": "component", "id": id, "intent": "why", "component": component,
@@ -168,7 +176,10 @@ fn car() -> ChangeSet {
         .add_intent("why", why)
         .set_part("wheel", part("wheel", &[]))
         .set_part("chassis", part("chassis", &more))
-        .set_part(BATTERY_PART, acw_core::carried::graph(BATTERY_PART, BATTERY, "why"))
+        .set_part(
+            BATTERY_PART,
+            acw_core::carried::graph(BATTERY_PART, BATTERY, "why"),
+        )
         .set_element("ground", read(plane("0 mm")))
         .set_element("floor", read(plane("5 mm")))
         .set_element("front_axle", read(axle("wheelbase / 2")))
@@ -259,11 +270,8 @@ fn mass_and_split_match_the_sum_worked_out_by_hand() {
     assert_eq!(found.standard.count, 4);
 
     // Moments about the rear axle, at x = -135 mm.
-    let moments = 2.0 * wheel * 270.0
-        + chassis * 135.0
-        + 39.0 * 75.0
-        + bolts * 235.0
-        + 224.0 * 115.0;
+    let moments =
+        2.0 * wheel * 270.0 + chassis * 135.0 + 39.0 * 75.0 + bolts * 235.0 + 224.0 * 115.0;
     let ahead = moments / whole; // 116.6 mm
     near(front_pct(&found), 100.0 * ahead / 270.0, 0.01); // 43.2 %
     let AxleLoads::Two {
@@ -279,11 +287,8 @@ fn mass_and_split_match_the_sum_worked_out_by_hand() {
     near(centre.ahead_mm, ahead, 0.02);
     // The speed controller lies 20 mm left of the middle, all else on it.
     near(centre.left_mm, 39.0 * 20.0 / whole, 0.01);
-    let heights = 4.0 * wheel * 30.0
-        + chassis * 6.5
-        + 39.0 * 17.0
-        + bolts * 7.0
-        + 224.0 * (5.0 + 18.5 / 2.0);
+    let heights =
+        4.0 * wheel * 30.0 + chassis * 6.5 + 39.0 * 17.0 + bolts * 7.0 + 224.0 * (5.0 + 18.5 / 2.0);
     near(centre.above_mm, heights / whole, 0.02);
 
     let missing: Vec<_> = (found.missing.iter())
@@ -306,14 +311,19 @@ fn the_assistant_reads_the_same_numbers() {
         at: AT,
     };
     let envelope = path.read(request, &mut log);
-    path.registry().conforms("check_balance", &envelope).unwrap();
+    path.registry()
+        .conforms("check_balance", &envelope)
+        .unwrap();
     let measure = envelope.measure;
     assert_eq!(measure["complete"], false);
     near(measure["mass_g"].as_f64().unwrap(), 349.9, 0.051);
     near(measure["axles"]["front_pct"].as_f64().unwrap(), 43.2, 0.051);
     let missing = &measure["not_counted"][0];
     assert_eq!(missing["why"], "unknown");
-    assert!(missing["item"].as_str().unwrap().contains("FS-iA6B"), "{missing}");
+    assert!(
+        missing["item"].as_str().unwrap().contains("FS-iA6B"),
+        "{missing}"
+    );
 
     let mut empty = CommandPath::new(
         Registry::new(),
@@ -423,9 +433,18 @@ fn what_a_place_follows_it_follows_after_a_push_too() {
     assert_eq!(kept.offset.as_ref().unwrap()[0], "-wheelbase / 10 + 5 mm");
 
     for (input, field) in [
-        (json!({ "place": "gone", "by_mm": [1.0, 0.0, 0.0] }), "place"),
-        (json!({ "place": "battery", "by_mm": [0.0, 0.0, 0.0] }), "by_mm"),
-        (json!({ "place": "battery", "by_mm": [0.0, 9e9, 0.0] }), "by_mm[1]"),
+        (
+            json!({ "place": "gone", "by_mm": [1.0, 0.0, 0.0] }),
+            "place",
+        ),
+        (
+            json!({ "place": "battery", "by_mm": [0.0, 0.0, 0.0] }),
+            "by_mm",
+        ),
+        (
+            json!({ "place": "battery", "by_mm": [0.0, 9e9, 0.0] }),
+            "by_mm[1]",
+        ),
     ] {
         let refused = hand(&mut path, "nudge_part", input).error.unwrap();
         assert_eq!(refused.field.as_deref(), Some(field), "{}", refused.message);
@@ -451,7 +470,11 @@ fn a_cable_is_as_long_as_its_way_and_a_margin() {
         .collect();
     assert_eq!(
         ends,
-        [("battery", None), ("chassis", Some("esc")), ("chassis", Some("receiver"))]
+        [
+            ("battery", None),
+            ("chassis", Some("esc")),
+            ("chassis", Some("receiver"))
+        ]
     );
     let run = found.cables[0].run.clone().unwrap();
     near(run.way_mm, 40.0 + 20.0 + (17.0 - 14.25), 1e-6);
@@ -469,7 +492,10 @@ fn a_cable_is_as_long_as_its_way_and_a_margin() {
     generous["margin_pct"] = json!(50);
     let set = done(&mut path, "set_cable", generous);
     assert_eq!(set.measure["margin_pct"], 50.0);
-    assert_eq!(balance(&mut path).cables[0].run.as_ref().unwrap().cut_mm, 50.0);
+    assert_eq!(
+        balance(&mut path).cables[0].run.as_ref().unwrap().cut_mm,
+        50.0
+    );
 
     // The battery goes, and the cable says that it ends nowhere.
     let leave = json!({ "part": "battery", "place": "battery" });
@@ -486,16 +512,39 @@ fn a_cable_needs_two_components() {
     let mut path = open(car());
     let battery = json!({ "place": "battery" });
     for (input, field) in [
-        (cable(battery.clone(), json!({ "place": "gone" })), "to.place"),
-        (cable(battery.clone(), json!({ "place": "chassis" })), "to.item"),
-        (cable(battery.clone(), json!({ "place": "chassis", "item": "bolts" })), "to.item"),
-        (cable(json!({ "place": "battery", "item": "battery" }), battery.clone()), "from.item"),
+        (
+            cable(battery.clone(), json!({ "place": "gone" })),
+            "to.place",
+        ),
+        (
+            cable(battery.clone(), json!({ "place": "chassis" })),
+            "to.item",
+        ),
+        (
+            cable(
+                battery.clone(),
+                json!({ "place": "chassis", "item": "bolts" }),
+            ),
+            "to.item",
+        ),
+        (
+            cable(
+                json!({ "place": "battery", "item": "battery" }),
+                battery.clone(),
+            ),
+            "from.item",
+        ),
         (cable(battery.clone(), battery.clone()), "to"),
         (json!({ "name": "power", "from": battery }), "to"),
         (json!({ "name": "power" }), "name"),
     ] {
         let refused = hand(&mut path, "set_cable", input.clone()).error.unwrap();
-        assert_eq!(refused.field.as_deref(), Some(field), "{input}: {}", refused.message);
+        assert_eq!(
+            refused.field.as_deref(),
+            Some(field),
+            "{input}: {}",
+            refused.message
+        );
     }
 }
 
@@ -510,7 +559,10 @@ fn a_car_without_wheels_rests_on_its_skeleton() {
     let found = balance(&mut path);
     assert!(matches!(
         found.axles,
-        AxleLoads::Two { from_wheels: false, .. }
+        AxleLoads::Two {
+            from_wheels: false,
+            ..
+        }
     ));
     // The wheels are parts that stand nowhere.
     assert!(found.missing.iter().any(|one| one.why == NoWeight::Nowhere));
