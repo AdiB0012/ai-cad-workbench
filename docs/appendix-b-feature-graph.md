@@ -125,7 +125,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 
 ### 4.2 Sketch frames and entities
 
-A sketch lies on a base plane (`XY`, `XZ`, `YZ`) with an optional offset, or on a planar face.
+A sketch lies on a base plane (`XY`, `XZ`, `YZ`) with an optional offset and an optional tilt, or on a planar face.
 
 A base plane's frame has the part origin as its origin. Its axes, and the normal that an offset and an extrude's `normal` direction follow, are:
 
@@ -136,6 +136,30 @@ A base plane's frame has the part origin as its origin. Its axes, and the normal
 | `YZ` | +Y | +Z | +X |
 
 The normal is the first axis crossed with the second, so every frame is right-handed.
+
+**Tilt.** A sketch's base plane can be turned about a line that lies in it, as a door on its hinge. Each section of a bent tube or of a handle is such a sketch:
+
+```json
+"on": {"plane": "XY", "offset": "rise", "tilt": {"about": "Y", "angle": "bend / 2", "hinge": "bend_r"}}
+```
+
+| Field | Holds |
+| --- | --- |
+| `about` | The part's axis that the hinge runs along: one of the two in the plane |
+| `angle` | How far the plane turns, right-handed about `about`. Any angle |
+| `hinge` | Where the hinge crosses the plane's other axis. Absent, it runs through the origin |
+
+With a positive angle the plane leans toward:
+
+| Plane | About its first axis | About its second axis |
+| --- | --- | --- |
+| `XY` | −Y | +X |
+| `XZ` | −Z | +X |
+| `YZ` | −Z | +Y |
+
+- **The offset comes first.** It moves the plane along the base plane's normal, and then the plane turns. What is drawn on the hinge stays where it would be without the tilt.
+- **The frame goes round with the plane,** its origin and both axes. So the sections of a bend are one sketch with other angles: the hinge is the middle of the bend, and its distance from the origin the radius. One parameter then bends the part.
+- **Only a sketch takes a tilt.** A mirror, a standard part, a component, an import and a gear stand on a base plane as it is, and a line traced on a blueprint lies flat on it.
 
 On a face, the frame is fixed by rules, never by the kernel:
 
@@ -217,7 +241,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 
 | Type | Inputs | Output names |
 | --- | --- | --- |
-| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, splines, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1. Optional `drawn_over` (the file it was drawn over, named as an `import` names it) and `traced` (which edge of a body its line is) | none; its entities name the faces made from them |
+| `sketch` | `on` (a plane, which may be tilted, or a face), `entities`: lines, arcs, circles, splines, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1. Optional `drawn_over` (the file it was drawn over, named as an `import` names it) and `traced` (which edge of a body its line is) | none; its entities name the faces made from them |
 | `extrude` | `profile` (a sketch id), `distance` (the total length, or `through` for a cut), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
 | `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<curve>]`; `f.start` and `f.end` when the angle is below 360 deg |
 | `loft` | `profiles` (two or more sketch ids), `ruled`, `guides` (the lines it follows), `operation` | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
@@ -479,7 +503,7 @@ Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[fron
 | --- | --- | --- |
 | Face | `{"face": "floor.end"}` | One face. Add `"expect": "all"` to accept every piece of a split face |
 | Edge | `{"edge": ["floor.end", "floor.side[e_nose]"]}` | The edge the two faces share. `expect` as for faces |
-| Plane | `{"plane": "XY", "offset": "4 mm"}`, or a face reference to a planar face | A sketch plane or mirror plane |
+| Plane | `{"plane": "XY", "offset": "4 mm"}`, or a face reference to a planar face. Only a sketch's plane takes a `tilt` (section 4.2) | A sketch plane or mirror plane |
 | Axis | `{"axis": "Z"}`, an edge reference to a straight edge, or `{"sketch_line": "outline.e_axis"}`: a line of a sketch, or a straight side of a shape as `"outline.plate.south"`. `"reverse": true` turns any of them round | A revolve, pattern or direction axis |
 
 A reference may only name a feature that comes earlier in the list.
@@ -564,6 +588,7 @@ The JSON Schema checks the structure. The core then checks:
 19. **Mirror images.** The project has the part that `mirrored` names in `of`, and that part has no `mirrored` itself. A change that gives a part with `mirrored` features, bodies or aliases of its own is refused. A `mirror_image` has no `body`, and no feature after it uses a sketch or an import from before it.
 20. **Pieces.** The project has the part that `piece` names in `of`, that part is no piece itself, and its `split` has every cut that `sides` names. The ids of the cuts in a `split` are unique, `within` names earlier cuts, and `between` names two pieces of the part. A `cut_piece` has no `body`, no tool writes one, and no feature after it uses a sketch or an import from before it.
 21. **Guides.** Each `line` of a loft is an earlier sketch of the part and none of the loft's profiles. No two guides lie on the same side, a mirrored one counting for both, and a loft with `guides` has no `ruled`.
+22. **Tilts.** The `about` of a tilt is one of the two axes that lie in its plane. A sketch with `traced` has no tilt.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 

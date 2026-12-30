@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::graph::{Entity, Feature, PartGraph, SlotRun};
+use crate::graph::{Entity, Feature, PartGraph, SketchOn, SlotRun};
 use crate::interface::{Outline, named_in};
 use crate::names::{FaceName, Role, Tail};
 use crate::params::Evaluation;
@@ -336,13 +336,16 @@ impl<'a> SizedPart<'a> {
     fn sketch(&self, id: &str, request: &Value) -> Vec<Resized> {
         let users = self.users(id);
         let mut sizes = Vec::new();
-        if let Some(offset) = request["on"]["offset_mm"].as_f64() {
-            let places = users.iter().map(|user| user.cap()).collect();
-            sizes.push(size(id, "on.offset_mm", offset, places));
-        }
         let Some(Feature::Sketch(sketch)) = self.written(id) else {
             return sizes;
         };
+        // The request of a tilted plane holds only where it ends up.
+        if let SketchOn::Base(on) = &sketch.on
+            && let Some(offset) = on.offset.as_ref().map_or(Some(0.0), |at| self.length(at))
+        {
+            let places = users.iter().map(|user| user.cap()).collect();
+            sizes.push(size(id, "on.offset_mm", offset, places));
+        }
         let drawn = request["entities"].as_array();
         let drawn: BTreeMap<&str, &Value> = drawn
             .into_iter()

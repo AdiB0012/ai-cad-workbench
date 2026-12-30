@@ -11,6 +11,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { partName, readable } from '../lib/names.svelte';
+  import { AXES_IN } from '../lib/edit/fields';
   import { optionName } from '../lib/menu/actions';
   import { lockedBy } from '../lib/menu/design-bar';
   import { Draft } from '../lib/menu/draft.svelte';
@@ -224,7 +225,21 @@
           </p>
         {/if}
       </div>
-      {#if values.on !== 'face'}{@render size('offset', 'field.plane.offset_mm', values.offset_mm, (text) => set({ offset_mm: text }), 'mm', true)}{/if}
+      {#if values.on !== 'face'}
+        {@render size('offset', 'field.plane.offset_mm', values.offset_mm, (text) => set({ offset_mm: text }), 'mm', true)}
+        {@render size('tilt', 'shape.tilt', values.tilt_deg, (text) => set({ tilt_deg: text }), '°', true)}
+        {#if values.tilt_deg.trim() !== ''}
+          <div class="field">
+            <label for="shape-about">{t('shape.about')}</label>
+            <div class="value">
+              <select id="shape-about" value={values.about} onchange={(event) => set({ about: event.currentTarget.value })}>
+                {#each AXES_IN[values.on] as axis (axis)}<option value={axis}>{axis}</option>{/each}
+              </select>
+            </div>
+          </div>
+          {@render size('hinge', 'shape.hinge', values.hinge_mm, (text) => set({ hinge_mm: text }), 'mm', true, 'shape.hingeHint')}
+        {/if}
+      {/if}
       <div class="field">
         <span class="name" id="shape-kind">{t('shape.shape')}</span>
         <div class="ways" role="radiogroup" aria-labelledby="shape-kind">

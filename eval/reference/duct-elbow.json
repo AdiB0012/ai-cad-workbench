@@ -1,0 +1,547 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A duct bend of 90 degrees with a 2 mm wall, from 40 mm across at the ground to 24 mm at the end toward +X",
+            "steps": [
+              "Parameters for the bend, its radius, both widths and the wall",
+              "Create the part duct_bend",
+              "Five round sections on planes tilted round the bend, and a smooth loft through them",
+              "The same five sections less the wall, and a loft that cuts the way through"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_loft"
+            ],
+            "assertions": [
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "duct_bend",
+                "axis": "X",
+                "min_mm": 69.5,
+                "max_mm": 70.5
+              },
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "duct_bend",
+                "axis": "Y",
+                "min_mm": 39.5,
+                "max_mm": 40.5
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "duct_bend",
+                "axis": "Z",
+                "min_mm": 61.7,
+                "max_mm": 62.7
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sizes the user may change come first.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "bend",
+            "value": "90 deg",
+            "intent": "How far the bend turns the air"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "bend_r",
+            "value": "50 mm",
+            "intent": "The radius of the duct's middle line"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wide_d",
+            "value": "40 mm",
+            "intent": "Across the duct at the ground, outside"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "narrow_d",
+            "value": "24 mm",
+            "intent": "Across the duct at its other end, outside"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wall_t",
+            "value": "2 mm",
+            "intent": "The duct's wall"
+          }
+        },
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "duct_bend"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The outside: five sections round the bend, then one smooth surface.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "skin_1",
+            "intent": "The outside 0 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "0 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 0 * (narrow_d - wide_d) / 4"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "skin_2",
+            "intent": "The outside 1 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "1 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 1 * (narrow_d - wide_d) / 4"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "skin_3",
+            "intent": "The outside 2 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "2 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 2 * (narrow_d - wide_d) / 4"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "skin_4",
+            "intent": "The outside 3 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "3 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 3 * (narrow_d - wide_d) / 4"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "skin_5",
+            "intent": "The outside 4 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "4 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 4 * (narrow_d - wide_d) / 4"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "duct_bend",
+            "id": "tube",
+            "intent": "The outside of the duct",
+            "profiles": [
+              "skin_1",
+              "skin_2",
+              "skin_3",
+              "skin_4",
+              "skin_5"
+            ],
+            "operation": "new"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The way through, 2 mm inside it.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "way_1",
+            "intent": "The way through 0 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "0 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 0 * (narrow_d - wide_d) / 4 - 2 * wall_t"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "way_2",
+            "intent": "The way through 1 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "1 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 1 * (narrow_d - wide_d) / 4 - 2 * wall_t"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "way_3",
+            "intent": "The way through 2 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "2 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 2 * (narrow_d - wide_d) / 4 - 2 * wall_t"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "way_4",
+            "intent": "The way through 3 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "3 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 3 * (narrow_d - wide_d) / 4 - 2 * wall_t"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "duct_bend",
+            "id": "way_5",
+            "intent": "The way through 4 quarters round the bend",
+            "on": {
+              "plane": "XY",
+              "tilt": {
+                "about": "Y",
+                "angle_deg": {
+                  "expr": "4 * bend / 4"
+                },
+                "hinge_mm": {
+                  "expr": "bend_r"
+                }
+              }
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": {
+                    "expr": "wide_d + 4 * (narrow_d - wide_d) / 4 - 2 * wall_t"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "duct_bend",
+            "id": "bore",
+            "intent": "The air's way through the duct",
+            "profiles": [
+              "way_1",
+              "way_2",
+              "way_3",
+              "way_4",
+              "way_5"
+            ],
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The bend is built: 40 mm across at the ground and 24 mm at the end that looks toward +X. Its angle is the parameter `bend`."
+    },
+    {
+      "text": "One parameter turns every section.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The same duct with a bend of 60 degrees",
+            "steps": [
+              "Set the parameter bend to 60 degrees"
+            ],
+            "tools": [
+              "set_parameter"
+            ],
+            "assertions": [
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "duct_bend",
+                "axis": "X",
+                "min_mm": 50.5,
+                "max_mm": 51.5
+              },
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "duct_bend",
+                "axis": "Y",
+                "min_mm": 39.5,
+                "max_mm": 40.5
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "duct_bend",
+                "axis": "Z",
+                "min_mm": 53.2,
+                "max_mm": 54.2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The angle of the bend.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "bend",
+            "value": "60 deg"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The duct bends by 60 degrees now. Both ends are as wide as they were."
+    }
+  ]
+}

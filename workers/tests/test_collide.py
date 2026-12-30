@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_bounds import barrel
 from test_component import MOTOR, SHOCK, component, screws
 from test_export import project
 from test_holes_patterns import circle, hole, linear
@@ -135,6 +136,14 @@ def test_two_parts_that_touch_say_no_more(x: float) -> None:
               "kind": "gap", "gap_mm": 0.0}]
     assert found(CHASSIS, block, at(x)) == touch
     assert found(CHASSIS, block, at(x), clearance_mm=0.0) == touch
+
+
+def test_a_bulge_that_reaches_a_wall_is_not_passed_over() -> None:
+    # The barrel reaches 15 mm from its axis and the wall begins at 14.981 mm:
+    # they touch. By the kernel's own box the barrel ends at 14.969 mm.
+    block = [sketch("side", rect("e", -30.0, -20.0, -14.981, 20.0)), extrude("wall", "side", 30.0)]
+    (one,) = found(barrel()["features"], block, at(), clearance_mm=0.0)
+    assert (one["kind"], one["gap_mm"]) == ("gap", 0.0)
 
 
 def test_a_part_wholly_inside_another_is_an_overlap() -> None:

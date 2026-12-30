@@ -54,6 +54,14 @@ function isGroup(value: InputValue): value is { [key: string]: InputValue } {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && !isExpr(value);
 }
 
+/** The fields of a group; none for any other value. */
+const groupOf = (value: InputValue | undefined): { [key: string]: InputValue } => (value !== undefined && isGroup(value) ? value : {});
+
+export const BASE_PLANES = ['XY', 'XZ', 'YZ'] as const;
+
+/** The axes that lie in each base plane, which a sketch's plane can be tilted about (Appendix B, 4.2). */
+export const AXES_IN: Record<(typeof BASE_PLANES)[number], readonly string[]> = { XY: ['X', 'Y'], XZ: ['X', 'Z'], YZ: ['Y', 'Z'] };
+
 /** One row of the properties panel: a field, or one field of a group. */
 export interface PropertyRow {
   /** Its path in the inputs: `distance_mm`, or `linear.count` in a group. `fieldLabel` gives it a name. */
@@ -62,12 +70,18 @@ export interface PropertyRow {
   /** The field inside the group, or `null` for a field of its own. */
   key: string | null;
   value: InputValue;
+  /** On a field the feature has not got yet: the other fields of its group, as they are or as they start. */
+  beside?: Record<string, InputValue>;
 }
+
+/** Where a sketch's plane says how it is tilted. */
+const TILT = 'on.tilt';
 
 /**
  * A feature's inputs as rows. A group's fields get rows of their own, so a
  * pattern's count is edited like any number. The id is left out: the panel
- * names the feature already.
+ * names the feature already. The tilt of a sketch's plane is a group in a
+ * group, and has its rows too.
  */
 export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] {
   const rows: PropertyRow[] = [];
@@ -77,7 +91,10 @@ export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] 
     }
     if (isGroup(value)) {
       for (const [key, inner] of Object.entries(value)) {
-        rows.push({ path: `${field}.${key}`, field, key, value: inner });
+        const path = `${field}.${key}`;
+        const own = path === TILT ? Object.entries(groupOf(inner)) : [];
+        if (own.length === 0) rows.push({ path, field, key, value: inner });
+        for (const [last, value] of own) rows.push({ path: `${path}.${last}`, field, key: last, value });
       }
     } else {
       rows.push({ path: field, field, key: null, value });
@@ -86,11 +103,33 @@ export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] 
   return rows;
 }
 
+/**
+ * The rows of a sketch on a base plane, with one more for what its tilt has
+ * not got yet, at the 0 that holds without it. On a flat plane that is the
+ * angle: the first one tilts it about the plane's first axis, which has a
+ * row of its own from then on. On a tilted one it is the hinge.
+ */
+export function withTilt(rows: PropertyRow[], inputs: Record<string, InputValue>): PropertyRow[] {
+  const on = groupOf(inputs.on);
+  const plane = BASE_PLANES.find((name) => name === on.plane);
+  if (plane === undefined) return rows;
+  const missing = (key: string, beside: Record<string, InputValue>): PropertyRow[] => {
+    const after = rows.map((row) => row.field).lastIndexOf('on') + 1;
+    return [...rows.slice(0, after), { path: `${TILT}.${key}`, field: 'on', key, value: 0, beside }, ...rows.slice(after)];
+  };
+  if (on.tilt === undefined) return missing('angle_deg', { about: AXES_IN[plane][0]! });
+  const tilt = groupOf(on.tilt);
+  return tilt.hinge_mm === undefined ? missing('hinge_mm', tilt) : rows;
+}
+
+/** The `set` that gives the field of `row` the value `value`, with the group around it when the feature has none yet. */
+export function setRow(inputs: Record<string, InputValue>, row: PropertyRow, value: InputValue): Record<string, InputValue> {
+  const group = row.path.slice(0, row.path.lastIndexOf('.'));
+  return setAt(row.beside ? { ...inputs, ...setAt(inputs, group, row.beside) } : inputs, row.path, value);
+}
+
 /** The steps of a path into a feature's inputs: `entities[r].rect.length_mm` is `entities`, `[r]`, `rect` and `length_mm`. */
 const stepsTo = (path: string): string[] => path.split(/\.|(?=\[)/);
-
-/** The fields of a group; none for any other value. */
-const groupOf = (value: InputValue | undefined): { [key: string]: InputValue } => (value !== undefined && isGroup(value) ? value : {});
 
 /** Which entry of the list `items` the step `[…]` of a path names: by its id, or by its place. */
 function entryAt(items: InputValue[], step: string): number {

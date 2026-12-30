@@ -1,0 +1,134 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        14.257968,
+        0.0,
+        45.742032
+      ],
+      "area_inertia_mm4": [
+        1186127.954986,
+        2059146.848164,
+        1186127.954986,
+        0.0,
+        -822073.265872,
+        0.0
+      ],
+      "area_mm2": 5827.943862,
+      "bbox_mm": {
+        "max": [
+          40.0,
+          8.0,
+          68.0
+        ],
+        "min": [
+          -8.0,
+          -8.0,
+          20.0
+        ],
+        "size": [
+          48.0,
+          16.0,
+          48.0
+        ]
+      },
+      "centre_mm": [
+        14.121711,
+        0.0,
+        45.878289
+      ],
+      "edges": 6,
+      "faces": 4,
+      "inertia_mm5": [
+        889089.847081,
+        1539602.106517,
+        889089.847081,
+        0.0,
+        -615520.578983,
+        0.0
+      ],
+      "names": {
+        "tube.end": 1,
+        "tube.side[skin]": 1,
+        "tube.start": 1,
+        "way.side[bore]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 4546.066838
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "skin_1"
+    },
+    {
+      "faces_made": [],
+      "id": "skin_2"
+    },
+    {
+      "faces_made": [],
+      "id": "skin_3"
+    },
+    {
+      "faces_made": [],
+      "id": "skin_4"
+    },
+    {
+      "faces_made": [],
+      "id": "skin_5"
+    },
+    {
+      "faces_made": [
+        "tube.end",
+        "tube.side[skin]",
+        "tube.start"
+      ],
+      "id": "tube",
+      "swing": {
+        "between": [
+          "skin_2",
+          "skin_3"
+        ],
+        "mm": 0.018,
+        "thickness_mm": 15.922956
+      }
+    },
+    {
+      "faces_made": [],
+      "id": "way_1"
+    },
+    {
+      "faces_made": [],
+      "id": "way_2"
+    },
+    {
+      "faces_made": [],
+      "id": "way_3"
+    },
+    {
+      "faces_made": [],
+      "id": "way_4"
+    },
+    {
+      "faces_made": [],
+      "id": "way_5"
+    },
+    {
+      "faces_made": [
+        "way.side[bore]"
+      ],
+      "id": "way",
+      "swing": {
+        "between": [
+          "way_2",
+          "way_3"
+        ],
+        "mm": 0.018,
+        "thickness_mm": 12.738365
+      }
+    }
+  ],
+  "part": "elbow",
+  "references": []
+}

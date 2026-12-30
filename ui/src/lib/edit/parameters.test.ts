@@ -33,6 +33,8 @@ describe('a name for a parameter', () => {
     expect(suggestName('plate', sketch, size('entities[p].rect.corner_radius_mm'), [])).toBe('outline_corner_radius');
     expect(suggestName('plate', sketch, size('entities[n].polygon.sides'), [])).toBe('outline_sides');
     expect(suggestName('plate', sketch, size('entities[w].wing.chord_mm'), [])).toBe('outline_chord');
+    expect(suggestName('plate', sketch, size('on.tilt.angle_deg'), [])).toBe('outline_tilt');
+    expect(suggestName('plate', sketch, size('on.tilt.hinge_mm'), [])).toBe('outline_hinge');
     expect(suggestName('plate', sketch, size('entities[w].wing.leading_edge_mm[1]', y), [])).toBe('outline_spacing_y');
     expect(suggestName('plate', holes, size('at[a].at_mm[0]', x), [])).toBe('holes_spacing_x');
     expect(suggestName('plate', holes, size('at[a].at_mm[1]', { axis: 'y' }), [])).toBe('holes_y');

@@ -97,6 +97,7 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.bounds import box_of
 from acw_geometry.component import pieces
 from acw_geometry.errors import RebuildError
 from acw_geometry.freeform import volume_of
@@ -357,8 +358,7 @@ class _Called:
 
 
 def _item(name: str | None, body: str | None, shape: TopoDS_Shape, called: _Called) -> Item:
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    box = box_of([shape])
     across = 0.0 if box.IsVoid() else box.CornerMin().Distance(box.CornerMax())
     strays = min(max(SORT_SHARE * across, SORT_MM[0]), SORT_MM[1])
     BRepMesh_IncrementalMesh(shape, strays, False, SORT_RAD, False)
@@ -687,8 +687,7 @@ def _room(placed: Placed, stands: TopLoc_Location,
             if _solid(common).Mass() <= NOISE_MM3:
                 ways.append(None)
                 continue
-            box = Bnd_Box()
-            BRepBndLib.AddOptimal_s(common, box, False, False)
+            box = box_of([common])
             ends = box.CornerMin(), box.CornerMax()
             reach = [(end.X(), end.Y(), end.Z())[axis] - middle[axis] for end in ends]
             ways.append(max(min(way * r for r in reach), 0.0))

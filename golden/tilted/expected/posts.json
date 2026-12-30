@@ -1,0 +1,157 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        -0.131822,
+        1.478698,
+        7.161384
+      ],
+      "area_inertia_mm4": [
+        5889706.719379,
+        10214554.743178,
+        14008192.127276,
+        -22685.223682,
+        -145792.877853,
+        -336614.163533
+      ],
+      "area_mm2": 15047.745109,
+      "bbox_mm": {
+        "max": [
+          41.628275,
+          31.628275,
+          33.013051
+        ],
+        "min": [
+          -40.0,
+          -30.0,
+          0.0
+        ],
+        "size": [
+          81.628275,
+          61.628275,
+          33.013051
+        ]
+      },
+      "centre_mm": [
+        1.074926,
+        1.566661,
+        6.042875
+      ],
+      "edges": 60,
+      "faces": 26,
+      "inertia_mm5": [
+        12178439.946611,
+        21481259.345014,
+        30081536.49103,
+        22721.576601,
+        -685633.158487,
+        -774392.74574
+      ],
+      "names": {
+        "end_fin.end": 1,
+        "end_fin.side[fin.east]": 1,
+        "end_fin.side[fin.north]": 1,
+        "end_fin.side[fin.west]": 1,
+        "end_fin.start": 1,
+        "fin.end": 1,
+        "fin.side[fin.east]": 1,
+        "fin.side[fin.north]": 1,
+        "fin.side[fin.west]": 1,
+        "fin.start": 1,
+        "floor.end": 1,
+        "floor.side[floor.east]": 1,
+        "floor.side[floor.north]": 1,
+        "floor.side[floor.south]": 1,
+        "floor.side[floor.west]": 1,
+        "floor.start": 1,
+        "post_x.end": 1,
+        "post_x.side[foot.east]": 1,
+        "post_x.side[foot.north]": 1,
+        "post_x.side[foot.south]": 1,
+        "post_x.side[foot.west]": 1,
+        "post_y.end": 1,
+        "post_y.side[foot.east]": 1,
+        "post_y.side[foot.north]": 1,
+        "post_y.side[foot.south]": 1,
+        "post_y.side[foot.west]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 36037.08012
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "floor.end",
+        "floor.side[floor.east]",
+        "floor.side[floor.north]",
+        "floor.side[floor.south]",
+        "floor.side[floor.west]",
+        "floor.start"
+      ],
+      "id": "floor"
+    },
+    {
+      "faces_made": [],
+      "id": "foot_x"
+    },
+    {
+      "faces_made": [
+        "post_x.end",
+        "post_x.side[foot.east]",
+        "post_x.side[foot.north]",
+        "post_x.side[foot.south]",
+        "post_x.side[foot.west]"
+      ],
+      "id": "post_x"
+    },
+    {
+      "faces_made": [],
+      "id": "foot_y"
+    },
+    {
+      "faces_made": [
+        "post_y.end",
+        "post_y.side[foot.east]",
+        "post_y.side[foot.north]",
+        "post_y.side[foot.south]",
+        "post_y.side[foot.west]"
+      ],
+      "id": "post_y"
+    },
+    {
+      "faces_made": [],
+      "id": "side"
+    },
+    {
+      "faces_made": [
+        "fin.end",
+        "fin.side[fin.east]",
+        "fin.side[fin.north]",
+        "fin.side[fin.west]",
+        "fin.start"
+      ],
+      "id": "fin"
+    },
+    {
+      "faces_made": [],
+      "id": "end"
+    },
+    {
+      "faces_made": [
+        "end_fin.end",
+        "end_fin.side[fin.east]",
+        "end_fin.side[fin.north]",
+        "end_fin.side[fin.west]",
+        "end_fin.start"
+      ],
+      "id": "end_fin"
+    }
+  ],
+  "part": "posts",
+  "references": []
+}

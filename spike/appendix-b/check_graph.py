@@ -238,6 +238,11 @@ class Rules:
             ids = [e["id"] for e in f["entities"]]
             if len(ids) != len(set(ids)):
                 self.error(fid, "duplicate entity id in the sketch")
+            if tilt := f["on"].get("tilt"):  # rule 22
+                if tilt["about"] not in f["on"]["plane"]:
+                    self.error(fid, f"on.tilt.about: {tilt['about']} does not lie in the plane")
+                if "traced" in f:
+                    self.error(fid, "on.tilt: a traced line lies flat on its blueprint")
         for key in ("profile", "path"):
             if key in f:
                 self.need(fid, key, f[key], here, {"sketch"})

@@ -387,6 +387,52 @@ fn a_sketch_edit_keeps_what_the_add_tool_cannot_write() {
     assert_eq!(outline["on"], json!({ "plane": "XY" }));
 }
 
+/// F-101: a sketch on a base plane is tilted and laid flat again by hand.
+#[test]
+fn a_sketch_s_plane_takes_a_tilt() {
+    let mut path = project(Box::new(Kernel::default()));
+    let mut on = |on: Value| {
+        let set = json!({ "part": "plate", "id": "outline", "set": { "on": on } });
+        let envelope = hand(&mut path, set, &mut MemoryLog::default());
+        (envelope, feature(&path, "outline")["on"].clone())
+    };
+    let tilt = json!({ "about": "X", "angle_deg": { "expr": "t / 1 mm * 5 deg" }, "hinge_mm": 10 });
+    let (edited, tilted) = on(json!({ "plane": "XY", "offset_mm": 3, "tilt": tilt }));
+    assert!(edited.ok, "{:?}", edited.error);
+    assert_eq!(
+        tilted,
+        json!({ "plane": "XY", "offset": "3 mm",
+                "tilt": { "about": "X", "angle": "t / 1 mm * 5 deg", "hinge": "10 mm" } })
+    );
+    for (refused, field) in [
+        // It turns about a line that lies in it.
+        (
+            json!({ "plane": "XY", "tilt": { "about": "Z", "angle_deg": 5 } }),
+            "on.tilt.about",
+        ),
+        (
+            json!({ "plane": "XY", "tilt": { "about": "X" } }),
+            "set.on.tilt.angle_deg",
+        ),
+        (
+            json!({ "plane": "XY", "tilt": { "about": "X", "angle_deg": 5, "by": 1 } }),
+            "set.on.tilt.by",
+        ),
+        // A face stands as it does.
+        (
+            json!({ "face": "body.end", "tilt": { "about": "X", "angle_deg": 5 } }),
+            "set.on",
+        ),
+    ] {
+        let (refused, kept) = on(refused);
+        assert_eq!(error(&refused).field.as_deref(), Some(field));
+        assert_eq!(kept, tilted);
+    }
+    let (edited, flat) = on(json!({ "plane": "XY" }));
+    assert!(edited.ok, "{:?}", edited.error);
+    assert_eq!(flat, json!({ "plane": "XY" }));
+}
+
 #[test]
 fn suppressing_a_feature_leaves_it_out_of_the_rebuild() {
     let kernel = Kernel::default();

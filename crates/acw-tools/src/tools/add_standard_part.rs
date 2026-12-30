@@ -175,9 +175,8 @@ pub struct AddStandardPartInput {
     pub id: Id,
     pub intent: Intent,
     /// The plane the parts stand on, seen from outside. A socket or button
-    /// head rests on it with the shank going in; a countersunk head, a heat
-    /// insert and a shaft go in flush with it; a nut and a bearing stand
-    /// on it.
+    /// head rests on it, its shank in; a countersunk head, a heat insert and
+    /// a shaft go in flush; a nut and a bearing stand on it.
     pub on: PlaneRef,
     /// Points in the plane's frame, a sketch's points, or the centres of an
     /// earlier add_hole feature's holes.

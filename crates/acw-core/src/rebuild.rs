@@ -32,14 +32,14 @@ use crate::error::Error;
 use crate::expr::parse;
 use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits, TailUse};
 use crate::graph::{
-    self, AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation,
-    Chamfer, Circle, CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail,
-    DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass,
-    FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Import, InterfaceRef, Loft, MAIN_BODY,
-    Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon,
-    Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SlotRun,
-    Smooth, SnapEnd, SnapFit, SplineEntity, SplitEnd, SplitJoint, SplitShape, StandardAt,
-    StandardPart, Sweep, Text, TextStyle, Up, Wing,
+    self, AlignmentPin, AxisRef, BaseAxis, BasePlane, Boolean, BooleanOperation, Chamfer, Circle,
+    CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail, DovetailEnd, Entity, Expect,
+    Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind,
+    HolePoint, Import, InterfaceRef, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph,
+    Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION,
+    Shell, ShellDirection, Sketch, SketchOn, SketchPlane, Slot, SlotRun, Smooth, SnapEnd, SnapFit,
+    SplineEntity, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
+    TextStyle, Tilt, Up, Wing,
 };
 use crate::interface::{self, Drawn, HOLE_POINTS, Interface, Made, Outline};
 use crate::memo::{Around, Memo};
@@ -49,6 +49,7 @@ use crate::params::Evaluation;
 use crate::pieces;
 use crate::reference::Format;
 use crate::shape::{self, Across, Curve};
+use crate::sketch_frame::{SketchFrame, in_plane};
 use crate::spline::{self, Spline};
 use crate::standard;
 use crate::state::ProjectState;
@@ -1578,20 +1579,9 @@ impl<'g> Resolver<'g> {
     }
 
     /// A sketch point in part space, when the sketch lies on a base plane
-    /// (Appendix B, 4.2: the frames of XY, XZ and YZ).
-    fn plane_point(&self, sketch: &Sketch, [a, b]: [f64; 2]) -> Option<[f64; 3]> {
-        let PlaneRef::Base(base) = &sketch.on else {
-            return None;
-        };
-        let offset = match &base.offset {
-            Some(source) => self.values.resolve(source, Dimension::LENGTH).ok()?,
-            None => 0.0,
-        };
-        Some(match base.plane {
-            BasePlane::Xy => [a, b, offset],
-            BasePlane::Xz => [a, -offset, b],
-            BasePlane::Yz => [offset, a, b],
-        })
+    /// (Appendix B, 4.2: the frames of XY, XZ and YZ), also on a tilted one.
+    fn plane_point(&self, sketch: &Sketch, at: [f64; 2]) -> Option<[f64; 3]> {
+        Some(SketchFrame::of(&sketch.on, self.values)?.point(at))
     }
 
     /// A fillet's or a chamfer's names: `face` for every new face, and
@@ -2132,11 +2122,14 @@ impl<'g> Resolver<'g> {
         }
         let body = f.body.as_deref().unwrap_or(MAIN_BODY);
         let on = match &f.on {
-            PlaneRef::Base(base) => {
+            SketchOn::Base(base) => {
                 self.listed(id, body)?;
-                self.base_plane(id, "on", base)?
+                match &base.tilt {
+                    Some(tilt) => self.tilted_plane(f, base, tilt)?,
+                    None => self.base_plane(id, "on", base.plane, &base.offset)?,
+                }
             }
-            PlaneRef::Face(face) => {
+            SketchOn::Face(face) => {
                 // A sketch on a face reads that body's faces. The reference
                 // is checked first: it says more when its feature is gone.
                 let on = self.face(id, "on.face", face)?;
@@ -3057,7 +3050,7 @@ impl<'g> Resolver<'g> {
             ));
         }
         let plane = match &f.plane {
-            PlaneRef::Base(base) => self.base_plane(id, "plane", base)?,
+            PlaneRef::Base(base) => self.base_plane(id, "plane", base.plane, &base.offset)?,
             PlaneRef::Face(face) => {
                 let on = self.face(id, "plane.face", face)?;
                 if !self.on_standard(&on["face"]) && !self.standard.contains(id) {
@@ -4017,7 +4010,7 @@ impl<'g> Resolver<'g> {
         }
         self.standard.insert(id);
         let on = match &f.on {
-            PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
+            PlaneRef::Base(base) => self.base_plane(id, "on", base.plane, &base.offset)?,
             PlaneRef::Face(face) => self.face(id, "on.face", face)?,
         };
         let refused = |err: standard::Refused| self.slip(id, err.field, err.message);
@@ -4030,10 +4023,7 @@ impl<'g> Resolver<'g> {
             Some(source) => self.out_of_range(id, err.field, source, err.message),
             None => refused(err),
         })?;
-        let offset = match &f.offset {
-            Some(source) => self.quantity(id, "offset", source, Dimension::LENGTH)?,
-            None => 0.0,
-        };
+        let offset = self.length_or_0(id, "offset", &f.offset)?;
         let mut out = json!({
             "id": id, "type": "standard_part", "kind": standard::kind_name(f.kind), "on": on,
             "offset_mm": offset, "reverse": f.reverse, "nominal": nominal,
@@ -4114,7 +4104,7 @@ impl<'g> Resolver<'g> {
         reverse: bool,
     ) -> Result<Value, Error> {
         let on = match on {
-            PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
+            PlaneRef::Base(base) => self.base_plane(id, "on", base.plane, &base.offset)?,
             PlaneRef::Face(face) => self.face(id, "on.face", face)?,
         };
         let turn = match turn {
@@ -4123,10 +4113,7 @@ impl<'g> Resolver<'g> {
                 .rem_euclid(FULL_TURN_DEG),
             None => 0.0,
         };
-        let offset = match offset {
-            Some(source) => self.quantity(id, "offset", source, Dimension::LENGTH)?,
-            None => 0.0,
-        };
+        let offset = self.length_or_0(id, "offset", offset)?;
         let at = match at {
             Some(at) => self.place(id, "at", at)?,
             None => [0.0, 0.0],
@@ -4480,14 +4467,60 @@ impl<'g> Resolver<'g> {
     }
 
     /// A base plane with its offset, as the worker gets it.
-    fn base_plane(&self, id: &str, field: &str, base: &BasePlaneRef) -> Result<Value, Error> {
-        let offset = match &base.offset {
-            Some(source) => {
-                self.quantity(id, &format!("{field}.offset"), source, Dimension::LENGTH)?
-            }
-            None => 0.0,
-        };
-        Ok(json!({ "plane": plane_name(base.plane), "offset_mm": offset }))
+    fn base_plane(
+        &self,
+        id: &str,
+        field: &str,
+        plane: BasePlane,
+        offset: &Option<graph::Quantity>,
+    ) -> Result<Value, Error> {
+        let offset = self.length_or_0(id, &format!("{field}.offset"), offset)?;
+        Ok(json!({ "plane": plane_name(plane), "offset_mm": offset }))
+    }
+
+    /// A sketch's tilted plane, as the worker gets it: its origin, its first
+    /// axis and the way it faces, worked out here (Appendix B, 4.2).
+    fn tilted_plane(&self, f: &Sketch, base: &SketchPlane, tilt: &Tilt) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.traced.is_some() {
+            return Err(self.slip(
+                id,
+                "on.tilt",
+                "a line traced on a blueprint lies flat on it; leave tilt out",
+            ));
+        }
+        let offset = self.length_or_0(id, "on.offset", &base.offset)?;
+        let degrees = self.quantity(id, "on.tilt.angle", &tilt.angle, Dimension::ANGLE)?;
+        let hinge = self.length_or_0(id, "on.tilt.hinge", &tilt.hinge)?;
+        let frame = SketchFrame::tilted(base.plane, offset, tilt.about, degrees, hinge);
+        let frame = frame.ok_or_else(|| {
+            let [first, second] = in_plane(base.plane).map(|axis| format!("{axis:?}"));
+            let message = format!(
+                "the plane {} turns about an axis that lies in it, {first} or {second}; {:?} is \
+                 square to it",
+                plane_name(base.plane),
+                tilt.about,
+            );
+            let choices = vec![first, second];
+            self.slip(id, "on.tilt.about", message)
+                .because(Why::NotAChoice { choices })
+        })?;
+        Ok(json!({
+            "frame": { "origin_mm": frame.origin, "x": frame.x, "normal": frame.normal }
+        }))
+    }
+
+    /// A length that is 0 when the file leaves it out.
+    fn length_or_0(
+        &self,
+        id: &str,
+        field: &str,
+        source: &Option<graph::Quantity>,
+    ) -> Result<f64, Error> {
+        match source {
+            Some(source) => self.quantity(id, field, source, Dimension::LENGTH),
+            None => Ok(0.0),
+        }
     }
 
     /// The body a feature changes, which an earlier feature made.

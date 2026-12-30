@@ -312,6 +312,24 @@ fn a_lofts_profiles_act_at_the_ends_and_sides_they_shape() {
     );
 }
 
+/// A tilt is a turn and no size, like every other angle. What its plane
+/// stands off is a size, though the worker gets only where the plane ends up.
+#[test]
+fn a_tilted_plane_keeps_its_offset_as_a_size() {
+    let post = |offset: &str, angle: &str| {
+        let on = json!({ "plane": "XY", "offset": offset,
+                         "tilt": { "about": "Y", "angle": angle, "hinge": "30 mm" } });
+        let round = json!([{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "8 mm" } }]);
+        state(json!([
+            sketch("s", on, round),
+            extrude("post", "s", "10 mm", "new")
+        ]))
+    };
+    let listed = |offset, angle| listed(&changed(&post("5 mm", "20 deg"), &post(offset, angle)));
+    assert_eq!(listed("7 mm", "20 deg"), ["s on.offset_mm 5.00 7.00"]);
+    assert!(listed("5 mm", "35 deg").is_empty());
+}
+
 /// A sweep's profile names its sides, and a longer path moves its end.
 #[test]
 fn a_sweeps_path_acts_at_its_end() {
