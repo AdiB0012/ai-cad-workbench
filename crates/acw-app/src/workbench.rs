@@ -5904,12 +5904,13 @@ impl Workbench {
     }
 
     /// Opens the print dialog for `of`, or closes it. It is sliced each time
-    /// the dialog opens, with the slicer's settings as they are then.
+    /// the dialog opens, with the slicer's settings as they are then, and a
+    /// file for the slicer that failed is written again, since the user asks.
     pub fn print(&mut self, of: Option<PrintOf>) -> Result<(), Failure> {
         self.slicing.forget_print();
         self.printing = None;
         if of.is_some() {
-            self.open_mut()?;
+            self.open_mut()?.path.forget_slicer_files();
             self.printing = of;
         }
         Ok(())
@@ -10150,6 +10151,34 @@ mod tests {
 
     fn slice_all(wb: &mut Workbench) -> Vec<String> {
         slice_with(wb, |order| Ok(print_of(order)))
+    }
+
+    /// F-807: a worker that stopped once while it wrote the file for the
+    /// slicer does not end the print: "Try again" has it written again.
+    #[test]
+    fn a_print_that_had_no_file_can_be_tried_again() {
+        let dir = TempDir::new().unwrap();
+        let (geometry, _) = exporting();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        run_checks(&mut wb);
+        let of = PrintOf::Part("plate".into());
+        wb.print(Some(of.clone())).unwrap();
+        wb.publish();
+        while let NextCheck::Ask(_, question) = wb.next_check() {
+            let stopped = ToolError::new(acw_tools::ErrorCode::WorkerCrashed, "it stopped");
+            wb.check_answered(&question, Err(stopped));
+            wb.publish();
+        }
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        let dialog = |wb: &Workbench| wb.snapshot().slices.print.unwrap();
+        assert_eq!(dialog(&wb).not_sliced.unwrap().code, "no_file");
+
+        wb.print(Some(of)).unwrap();
+        wb.publish();
+        assert_eq!(slice_all(&mut wb), ["print plate"]);
+        assert!(dialog(&wb).job.is_some());
     }
 
     /// The one part's time in seconds and its cost.
