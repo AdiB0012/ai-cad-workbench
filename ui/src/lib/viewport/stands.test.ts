@@ -52,7 +52,7 @@ describe('where the parts stand in the view (F-111)', () => {
 });
 
 describe('the pieces on a build plate (F-511)', () => {
-  const piece = (part: string, copy: number, pose: Pose | null) => ({ part, copy, pose, at_mm: [0, 0], size_mm: null, turn_deg: 0, in_the_way: [] }) as PieceView;
+  const piece = (part: string, copy: number, pose: Pose | null) => ({ part, copy, pose, at_mm: [0, 0], size_mm: null, turn_deg: 0, supports: false, in_the_way: [] }) as PieceView;
 
   it('stand where they lie there, each with a key of its own', () => {
     const wheel = mesh('wheel', 'w');

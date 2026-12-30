@@ -119,6 +119,34 @@ export function plateNotes(plate: BuildPlateView, core: CoreState): PlateNote[] 
   return [...notes.values()].sort((a, b) => Number(b.stops) - Number(a.stops));
 }
 
+/** What to do about supports in the slicer's own window, and how, where there is more to say than to turn them on. */
+export interface SupportNote {
+  text: string;
+  how: string | null;
+}
+
+/**
+ * The note for a file with several `pieces`, where some need supports. The
+ * file carries no settings (F-509), and pieces that need none may lie nearer
+ * to each other than supports reach: with supports on for the whole plate,
+ * these grow into the next piece, or into a hole whose fit a test piece is
+ * for. So it names the pieces to turn them on for, unless that is all of them.
+ * A slicer lists each copy of a part by itself, so it says how many there are.
+ */
+export function supportNote(pieces: { name: string; supports: boolean | null }[]): SupportNote | null {
+  const copies = new Map<string, number>();
+  const needy = pieces.filter(({ supports }) => supports);
+  for (const { name } of needy) copies.set(name, (copies.get(name) ?? 0) + 1);
+  if (needy.length === 0) return null;
+  if (needy.length === pieces.length) return { text: t('checks.supports'), how: null };
+  const named = [...copies].map(([name, count]) => (count === 1 ? name : t('plates.copies', { part: name, count })));
+  return { text: t('plates.supports', { parts: listed(named) }), how: t('plates.supportsHow') };
+}
+
+/** The note for `plate`; none while a check of a part on it waits. */
+export const plateSupportNote = ({ supports, pieces }: BuildPlateView): SupportNote | null =>
+  supports ? supportNote(pieces.map((piece) => ({ name: partName(piece.part), supports: piece.supports }))) : null;
+
 /** The parts `arrange_plates` found no plate for. */
 export function leftOver(measure: Record<string, unknown>): string | null {
   const left = Array.isArray(measure.left) ? (measure.left as { part: string }[]) : [];

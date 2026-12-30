@@ -501,6 +501,8 @@ export interface TestPieceView {
     /** What it is cut round; `null` for a pin or a key, which prints whole. */
     feature: string | null;
     size_mm: [number, number, number];
+    /** It hangs over, so it prints with supports. */
+    supports: boolean;
     /** The block as it lies on the plate: a PNG file in base64 with nothing behind it. `null` when it cannot be drawn. */
     png: string | null;
   }[];
@@ -512,8 +514,6 @@ export interface TestPieceView {
   left_out: SideId | null;
   /** Printer, nozzle, material and plate. */
   made_for: string | null;
-  /** A block hangs over, so it prints with supports. */
-  supports: boolean;
   /** Why there is none. */
   error: ToolError | null;
 }
@@ -2777,6 +2777,8 @@ export interface PieceView extends PieceId {
   turn_deg: number;
   /** Where the part's own mesh lies, as {@link OnPlate.pose}. */
   pose: Pose | null;
+  /** It prints with supports. `null` while its part's print checks wait, and for one that has no body. */
+  supports: boolean | null;
   /** What keeps it from lying there: past the plate's edge, in another piece, or nearer to one than a slicer puts them, which prints all the same. */
   in_the_way: { what: 'plate' | 'piece' | 'too_near'; piece: PieceId | null }[];
 }

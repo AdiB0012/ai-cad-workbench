@@ -263,6 +263,10 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
             "F-511 plate {} of {material}: {pieces:.0?}",
             plate["number"]
         );
+        // Its check found an overhang on this one alone.
+        for piece in plate["pieces"].as_array().unwrap() {
+            assert_eq!(piece["supports"], piece["part"] == "motor_mount", "{piece}");
+        }
         // One material per plate (F-800).
         for (part, _) in &pieces {
             assert_eq!(material == "PETG", part == "bumper", "{part}");

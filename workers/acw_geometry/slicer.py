@@ -94,7 +94,8 @@ def plate_request(params: object) -> None:
     with a `name` and its `pieces`, and `metadata`. A piece has a `center_mm`
     and is turned by `turn_deg`, a quarter turn or several. With a `cut`, an
     entry is a block of the part, so the part may be there for each of its
-    blocks."""
+    blocks. With `supports`, true or false, an entry says whether its pieces
+    get them, and then each entry does."""
     if not isinstance(params, dict) or not isinstance(params.get("parts"), list) \
             or not params["parts"]:
         raise ValueError("export_plate takes parts, metadata and a folder")
@@ -112,6 +113,9 @@ def plate_request(params: object) -> None:
         seen.add(piece_key(part))
         if not _is_text(part.get("name")):
             raise ValueError(f"parts[{i}].name is text of at most {MAX_TEXT} characters")
+        if ("supports" in part) != ("supports" in params["parts"][0]) \
+                or not isinstance(part.get("supports", False), bool):
+            raise ValueError(f"parts[{i}].supports is true or false, for each part or for none")
         pieces = part.get("pieces")
         if not isinstance(pieces, list) or not pieces:
             raise ValueError(f"parts[{i}].pieces is a list of pieces")
