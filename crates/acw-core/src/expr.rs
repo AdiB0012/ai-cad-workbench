@@ -196,6 +196,49 @@ pub fn with_unit(source: &str, dimension: Dimension) -> Option<String> {
         .find(|written| value_of(written) == Some(Quantity::new(number.value, dimension)))
 }
 
+/// `source`, a length, made `mm` longer with the rest left as it was written:
+/// `track / 2` becomes `track / 2 + 10 mm`, and by another 5 mm
+/// `track / 2 + 15 mm`. What a hand moves in steps that way stays as short as
+/// one move (F-406). None for a source that is no expression, or gets too
+/// long for one.
+pub fn plus_mm(source: &str, mm: f64) -> Option<String> {
+    parse(source).ok()?;
+    let tokens = lex(source).ok()?;
+    let as_mm = |number: f64, name: &str| {
+        let made = unit(name).filter(|unit| unit.dimension == Dimension::LENGTH)?;
+        Some(number * made.factor)
+    };
+    // The last term, if it is a plain length: its sign, and where it begins.
+    let last = match tokens.as_slice() {
+        [before @ .., (Token::Number(n), at), (Token::Name(name), _), _] => {
+            as_mm(*n, name).and_then(|mm| match before {
+                [] => Some((mm, *at)),
+                [(Token::Minus, from)] => Some((-mm, *from)),
+                [.., (Token::Number(_) | Token::Name(_) | Token::RParen, _), (sign, from)] => {
+                    match sign {
+                        Token::Plus => Some((mm, *from)),
+                        Token::Minus => Some((-mm, *from)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+        }
+        _ => None,
+    };
+    let (was, rest) = last.map_or((0.0, source), |(mm, from)| (mm, &source[..from]));
+    let rest = rest.trim();
+    // A step of a micrometre is finer than any part is placed.
+    let sum = ((was + mm) * 1000.0).round() / 1000.0;
+    let made = match (rest, sum) {
+        ("", sum) => format!("{} mm", sum + 0.0),
+        (rest, 0.0) => rest.to_string(),
+        (rest, sum) if sum < 0.0 => format!("{rest} - {} mm", -sum),
+        (rest, sum) => format!("{rest} + {sum} mm"),
+    };
+    parse(&made).ok().map(|_| made)
+}
+
 impl Expr {
     /// The parameter names the expression uses.
     pub fn names(&self) -> BTreeSet<String> {
@@ -753,6 +796,35 @@ mod tests {
         let q = eval(source).unwrap();
         assert_eq!(q.dimension, Dimension::LENGTH, "{source}");
         q.value
+    }
+
+    #[test]
+    fn a_length_grows_by_its_last_term_alone() {
+        let plus = |source: &str, mm: f64| plus_mm(source, mm).unwrap();
+        assert_eq!(plus("0 mm", 10.0), "10 mm");
+        assert_eq!(plus("-25 mm", 10.0), "-15 mm");
+        assert_eq!(plus("10 mm", -10.0), "0 mm");
+        assert_eq!(plus("1 in", 0.6), "26 mm");
+        assert_eq!(plus("track / 2", 10.0), "track / 2 + 10 mm");
+        assert_eq!(plus("track / 2 + 10 mm", 5.0), "track / 2 + 15 mm");
+        assert_eq!(plus("track / 2 + 10 mm", -12.5), "track / 2 - 2.5 mm");
+        assert_eq!(plus("track / 2 - 2.5 mm", 2.5), "track / 2");
+        // What is no term of its own stays.
+        assert_eq!(plus("track - 2 * 5 mm", 1.0), "track - 2 * 5 mm + 1 mm");
+        assert_eq!(plus("max(a, 5 mm)", 1.0), "max(a, 5 mm) + 1 mm");
+        assert_eq!(plus("5 mm / 2", 1.0), "5 mm / 2 + 1 mm");
+        // Steps add up without a tail of digits.
+        assert_eq!(plus("0.1 mm", 0.2), "0.3 mm");
+        assert_eq!(plus_mm("track /", 1.0), None);
+        assert_eq!(plus_mm(&"a + ".repeat(249), 1.0), None);
+        let long = format!("{}a", "a + ".repeat(249));
+        assert_eq!(plus_mm(&long, 1.0), None);
+        let three = |name: &str| (name == "a").then_some(Quantity::new(3.0, Dimension::LENGTH));
+        for source in ["a - -2 mm", "-(a + 2 mm)", "a * -2 mm / a", "-a - 2 mm", "a / a * -2 mm"]
+        {
+            let value = |source: &str| parse(source).unwrap().eval(&three).unwrap().value;
+            assert!((value(&plus(source, 7.0)) - value(source) - 7.0).abs() < 1e-9, "{source}");
+        }
     }
 
     #[test]
