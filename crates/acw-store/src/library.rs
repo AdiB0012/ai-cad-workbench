@@ -468,14 +468,15 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 8);
-        assert_eq!(schema_version(), 8);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 9);
+        assert_eq!(schema_version(), 9);
         assert!(library.ledger_month("2026-12").unwrap().is_empty());
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());
         assert!(library.printers().unwrap().is_empty());
         assert!(library.components().unwrap().is_empty());
         assert!(library.recent_projects().unwrap().is_empty());
+        assert!(library.benchmark_runs().unwrap().is_empty());
     }
 
     fn calibration(printer: &str, material: &str, toml: &str) -> CalibrationRow {

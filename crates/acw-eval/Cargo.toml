@@ -29,3 +29,5 @@ serde_json = "1.0.157"
 [dev-dependencies]
 acw-tools = { path = "../acw-tools" }
 tempfile = "3.27.0"
+# Waits for the replies of the model that a test serves on this computer.
+tokio = { version = "1.54.2", features = ["rt"] }

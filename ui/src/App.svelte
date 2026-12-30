@@ -65,6 +65,7 @@
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
   import { registerProgramActions } from './lib/programs';
+  import { registerBenchmarkActions } from './lib/benchmark';
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
   import { registerMirrorActions } from './lib/mirror-actions';
@@ -91,6 +92,7 @@
   registerShellActions(actions, view);
   registerProjectActions(actions, coreState, view);
   registerProgramActions(actions, coreState, view);
+  registerBenchmarkActions(actions, coreState, view);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
   registerRename(actions, coreState, view);

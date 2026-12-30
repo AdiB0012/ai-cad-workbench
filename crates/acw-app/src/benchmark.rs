@@ -990,3 +990,497 @@ fn why(result: &TaskResult) -> Option<Why> {
         None => Why::Unfinished,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use acw_gateway::claude_code::Status;
+
+    use super::*;
+    use crate::evaluation::report::{ACCEPTED, Finding, RoundResult};
+    use crate::settings::PriceSettings;
+
+    const AT: &str = "2026-12-30T12:00:00Z";
+    const HERE: &str = "http://127.0.0.1:11434/v1";
+    const THERE: &str = "https://models.example.org/v1";
+
+    /// What the app knows, for an offer.
+    struct Known {
+        models: ModelSettings,
+        keys: KeyStatus,
+        claude_code: ClaudeCodeFound,
+        local_only: bool,
+        costs: Costs,
+    }
+
+    impl Known {
+        fn new() -> Self {
+            let mut models = ModelSettings::default();
+            models.anthropic.model = "claude-sonnet-5-6".into();
+            models.openai_compatible.model = "qwen3-vl:8b".into();
+            models.openai_compatible.base_url = HERE.into();
+            Self {
+                models,
+                keys: KeyStatus {
+                    saved: [("anthropic".to_owned(), true)].into(),
+                    error: None,
+                },
+                claude_code: ClaudeCodeFound {
+                    looked: true,
+                    program: Some("claude".into()),
+                    status: None,
+                },
+                local_only: false,
+                costs: Costs::default(),
+            }
+        }
+
+        fn facts(&self) -> Facts<'_> {
+            Facts {
+                models: &self.models,
+                keys: &self.keys,
+                claude_code: &self.claude_code,
+                local_only: self.local_only,
+                costs: &self.costs,
+            }
+        }
+
+        /// The month has cost `usd` with Claude on the API.
+        fn spent(&mut self, usd: f64) {
+            let row = acw_store::LedgerRow {
+                at: AT.into(),
+                provider: "anthropic".into(),
+                model: "claude-sonnet-5-6".into(),
+                project: "/car".into(),
+                input_tokens: 1,
+                output_tokens: 1,
+                cost_usd: Some(usd),
+            };
+            self.costs.record(Err("not open"), row, None);
+        }
+    }
+
+    fn benchmark() -> Benchmark {
+        let mut benchmark = Benchmark::default();
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        benchmark.set_installed(Installed::read(&repository));
+        benchmark
+    }
+
+    fn offer(benchmark: &Benchmark, known: &Known, provider: &str) -> Offer {
+        let offers = benchmark.view(known.facts()).offers;
+        offers.into_iter().find(|o| o.provider == provider).unwrap()
+    }
+
+    fn click(offer: &Offer, set: TaskSet) -> Asked {
+        let of = offer.sets.iter().find(|s| s.set == set).unwrap();
+        Asked {
+            provider: offer.provider.into(),
+            model: offer.model.clone(),
+            set,
+            about_usd: of.about_usd.unwrap_or(0.0),
+            stop_at_usd: of.stop_at_usd,
+        }
+    }
+
+    fn begin(
+        benchmark: &mut Benchmark,
+        known: &Known,
+        asked: &Asked,
+    ) -> Result<Order, &'static str> {
+        let store = acw_net::keychain::testing::MemoryStore::default();
+        let keychain = Keychain::with_store(Arc::new(store));
+        let net = Net::new(false, crate::clock::now).unwrap();
+        benchmark
+            .begin(
+                asked,
+                known.facts(),
+                Some(Arc::new(net)),
+                Some(keychain),
+                AT,
+            )
+            .map_err(|why| why.code)
+    }
+
+    /// The result of the task `id`, which took ten replies in 100 s.
+    fn ended(id: &str, passed: bool) -> Heard {
+        Heard::Ended(Box::new(TaskResult {
+            id: id.into(),
+            group: Group::Simple,
+            title: id.into(),
+            passed,
+            rounds: vec![RoundResult {
+                say: String::new(),
+                ended: ACCEPTED.into(),
+                behaviour: Vec::new(),
+                checks: vec![if passed {
+                    Finding::pass("box", "")
+                } else {
+                    Finding::fail("box", "too long")
+                }],
+                passed,
+            }],
+            usage: Usage {
+                requests: 10,
+                tool_calls: 5,
+                failed_calls: 1,
+                seconds: 100.0,
+                cost_usd: Some(0.0),
+                ..Usage::default()
+            },
+            error: None,
+        }))
+    }
+
+    #[test]
+    fn an_offer_names_the_cost_the_stop_and_the_time() {
+        let (benchmark, mut known) = (benchmark(), Known::new());
+        let paid = offer(&benchmark, &known, "anthropic");
+        assert_eq!(
+            (paid.model.as_str(), &paid.blocked),
+            ("claude-sonnet-5-6", &None)
+        );
+        let [short, whole] = paid.sets.as_slice() else {
+            panic!("{paid:?}")
+        };
+        assert_eq!((short.set, short.tasks), (TaskSet::Short, 5));
+        assert_eq!((whole.set, whole.tasks), (TaskSet::Whole, 69));
+        let about = short.about_usd.unwrap();
+        // The whole suite cost Claude Sonnet about $7 in the estimate of
+        // 2026-12-27; five tasks cost less than a tenth of it.
+        assert!((0.2..1.5).contains(&about), "{about}");
+        assert!(whole.about_usd.unwrap() > 8.0 * about);
+        assert_eq!(short.stop_at_usd, Some(about * STOP_AT));
+        assert!(short.guess && (120.0..1200.0).contains(&short.seconds));
+
+        // Nothing per token: Claude on the plan, and a model on this
+        // computer, which takes longer for a reply.
+        let plan = offer(&benchmark, &known, "claude_code");
+        let local = offer(&benchmark, &known, "openai_compatible");
+        for free in [&plan, &local] {
+            assert_eq!(free.sets[0].about_usd, Some(0.0));
+            assert_eq!(free.sets[0].stop_at_usd, None);
+        }
+        assert_eq!(local.sets[0].seconds, 3.0 * short.seconds);
+        // The app starts no run of several stages with Claude Code.
+        assert_eq!((plan.sets[1].tasks, local.sets[1].tasks), (68, 69));
+
+        // The month's budget stops it sooner.
+        known
+            .models
+            .set_monthly_budget_usd(ProviderKind::Anthropic, Some(10.0));
+        known.spent(9.9);
+        let held = offer(&benchmark, &known, "anthropic");
+        let left = held.sets[0].stop_at_usd.unwrap();
+        assert!((left - 0.1).abs() < 1e-9, "{left}");
+        assert_eq!(held.blocked, None);
+        known.spent(0.2);
+        let used = offer(&benchmark, &known, "anthropic").blocked.unwrap();
+        assert_eq!(used.code, "budget_reached");
+    }
+
+    #[test]
+    fn an_offer_says_why_no_test_can_start() {
+        let benchmark = benchmark();
+        let blocked = |known: &Known, provider: &str| {
+            offer(&benchmark, known, provider)
+                .blocked
+                .map(|why| why.code)
+        };
+        let mut known = Known::new();
+        known.local_only = true;
+        assert_eq!(blocked(&known, "claude_code"), Some("local_only"));
+        assert_eq!(blocked(&known, "anthropic"), Some("local_only"));
+        assert_eq!(blocked(&known, "openai_compatible"), None);
+
+        let mut known = Known::new();
+        known.keys.saved.insert("anthropic".into(), false);
+        known.claude_code.status = Some(Ok(Status {
+            version: "2.1.0".into(),
+            signed_in: Some(false),
+        }));
+        known.models.openai_compatible.model = " ".into();
+        assert_eq!(blocked(&known, "anthropic"), Some("benchmark_no_key"));
+        assert_eq!(blocked(&known, "claude_code"), Some("benchmark_signed_out"));
+        assert_eq!(
+            blocked(&known, "openai_compatible"),
+            Some("benchmark_no_model")
+        );
+        known.claude_code.program = None;
+        assert_eq!(blocked(&known, "claude_code"), Some("benchmark_no_program"));
+
+        // A model on another computer: its price is the user's to say, also
+        // that it is nothing.
+        let mut known = Known::new();
+        known.models.openai_compatible.base_url = THERE.into();
+        assert_eq!(
+            blocked(&known, "openai_compatible"),
+            Some("benchmark_no_price")
+        );
+        let price = PriceSettings {
+            input_usd_per_mtok: 0.0,
+            output_usd_per_mtok: 0.0,
+        };
+        let prices = &mut known.models.openai_compatible.prices;
+        prices.insert("qwen3-vl:8b".into(), price);
+        assert_eq!(blocked(&known, "openai_compatible"), None);
+
+        let mut without = Benchmark::default();
+        without.set_installed(Installed::read(Path::new("/nowhere")));
+        let offer = offer(&without, &Known::new(), "anthropic");
+        assert_eq!(offer.blocked.unwrap().code, "benchmark_missing");
+        assert_eq!(offer.sets, []);
+    }
+
+    /// F-312: a paid model never runs without the click that names the cost.
+    #[test]
+    fn a_click_starts_only_what_it_named() {
+        let (mut benchmark, mut known) = (benchmark(), Known::new());
+        let asked = click(&offer(&benchmark, &known, "anthropic"), TaskSet::Short);
+        let mut refused = |known: &Known, asked: &Asked| {
+            let why = begin(&mut benchmark, known, asked).err();
+            assert!(benchmark.running.is_none());
+            why
+        };
+        // Free, by a window that shows another model or an old price.
+        let free = Asked {
+            about_usd: 0.0,
+            stop_at_usd: None,
+            ..asked.clone()
+        };
+        assert_eq!(refused(&known, &free), Some("benchmark_changed"));
+        let unlimited = Asked {
+            stop_at_usd: None,
+            ..asked.clone()
+        };
+        assert_eq!(refused(&known, &unlimited), Some("benchmark_changed"));
+        known.models.anthropic.model = "claude-opus-5-6".into();
+        assert_eq!(refused(&known, &asked), Some("benchmark_changed"));
+        let renamed = Asked {
+            model: "claude-opus-5-6".into(),
+            ..asked.clone()
+        };
+        assert_eq!(refused(&known, &renamed), Some("benchmark_changed"));
+
+        let mut known = Known::new();
+        // It never costs more than the click said, also when the budget
+        // was raised since.
+        let little = Asked {
+            stop_at_usd: Some(0.05),
+            ..asked.clone()
+        };
+        begin(&mut benchmark, &known, &little).unwrap();
+        let running = benchmark.view(known.facts()).running.unwrap();
+        assert_eq!(running.stop_at_usd, Some(0.05));
+        assert_eq!((running.of, running.done, running.task), (5, 0, None));
+        // One at a time.
+        assert_eq!(
+            begin(&mut benchmark, &known, &asked).err(),
+            Some("benchmark_running")
+        );
+        known.local_only = true;
+        let mut other = self::benchmark();
+        assert_eq!(begin(&mut other, &known, &asked).err(), Some("local_only"));
+    }
+
+    #[test]
+    fn a_test_stops_at_its_cost_and_keeps_the_tasks_that_ended() {
+        let library = Library::in_memory().unwrap();
+        let (mut benchmark, known) = (benchmark(), Known::new());
+        let asked = click(&offer(&benchmark, &known, "anthropic"), TaskSet::Short);
+        let order = begin(&mut benchmark, &known, &asked).unwrap();
+        let halt = order.halt();
+        benchmark.heard(order.id, ended("plate-two-holes", true), true, Ok(&library));
+        // From the first task on, a crash loses none that ended.
+        let kept = library.benchmark_runs().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            (kept[0].1.model.as_str(), kept[0].1.started.as_str()),
+            ("claude-sonnet-5-6", AT)
+        );
+        assert!(
+            kept[0].1.result.contains("app_closed"),
+            "{}",
+            kept[0].1.result
+        );
+        benchmark.heard(order.id, ended("insert-block", false), true, Ok(&library));
+
+        // A million output tokens cost Claude Sonnet $10.
+        let reply = |output_tokens| {
+            Heard::Replied(ReplyUsage {
+                output_tokens,
+                ..ReplyUsage::default()
+            })
+        };
+        benchmark.heard(order.id, reply(1_000), true, Ok(&library));
+        assert!(!halt.held());
+        benchmark.heard(order.id, reply(1_000_000), true, Ok(&library));
+        assert!(halt.held(), "it goes on over its cost");
+        let running = benchmark.view(known.facts()).running.unwrap();
+        assert!(running.stopping);
+        assert_eq!((running.done, running.passed), (2, 1));
+        assert!((running.cost_usd - 10.01).abs() < 1e-9);
+
+        benchmark.heard(
+            order.id,
+            Heard::Over(Ok(Some(Stopped::Halted))),
+            true,
+            Ok(&library),
+        );
+        let view = benchmark.view(known.facts());
+        assert_eq!((view.running, view.error), (None, None));
+        let run = &view.runs[0];
+        assert_eq!((run.passed, run.gave.tasks.len(), run.gave.of), (1, 2, 5));
+        assert_eq!(run.gave.stopped, Some(Stop::Cost));
+        assert_eq!(run.gave.tasks[1].why, Some(Why::Wrong));
+        assert_eq!(
+            (run.gave.usage.tool_calls, run.gave.usage.failed_calls),
+            (10, 2)
+        );
+        assert_eq!(
+            run.groups,
+            [GroupView {
+                group: Group::Simple,
+                passed: 1,
+                tasks: 2
+            }]
+        );
+
+        // The library gives the same after a restart, and the next offer
+        // goes by the model's own pace: 10 s for a reply.
+        let mut again = self::benchmark();
+        again.load(Ok(&library));
+        let view = again.view(known.facts());
+        assert_eq!(view.runs, [run.clone()]);
+        let offer = offer(&again, &known, "anthropic");
+        let guessed = 2.0 * self::offer(&self::benchmark(), &known, "anthropic").sets[0].seconds;
+        assert!(!offer.sets[0].guess);
+        assert!((offer.sets[0].seconds - guessed).abs() < 1e-6);
+        again.remove(run.id, Ok(&library)).unwrap();
+        assert_eq!(again.view(known.facts()).runs, []);
+        assert_eq!(library.benchmark_runs().unwrap(), []);
+    }
+
+    #[test]
+    fn a_test_says_why_it_is_not_whole() {
+        let known = Known::new();
+        let run = |over: Result<Option<Stopped>, Failure>, before: &dyn Fn(&mut Benchmark)| {
+            let library = Library::in_memory().unwrap();
+            let mut benchmark = benchmark();
+            let asked = click(&offer(&benchmark, &known, "claude_code"), TaskSet::Short);
+            let order = begin(&mut benchmark, &known, &asked).unwrap();
+            benchmark.heard(order.id, ended("plate-two-holes", true), true, Ok(&library));
+            before(&mut benchmark);
+            benchmark.heard(order.id, Heard::Over(over), true, Ok(&library));
+            let view = benchmark.view(known.facts());
+            (view.runs[0].gave.stopped, view.error.map(|why| why.code))
+        };
+        let nothing = |_: &mut Benchmark| {};
+        assert_eq!(run(Ok(None), &nothing), (None, None));
+        let halted = || Ok(Some(Stopped::Halted));
+        assert_eq!(run(halted(), &Benchmark::stop), (Some(Stop::User), None));
+        // Nobody told it to stop but the app's end.
+        assert_eq!(run(halted(), &nothing), (Some(Stop::AppClosed), None));
+        let gone = Stopped::NoReply {
+            tasks: 2,
+            why: "no credit".into(),
+        };
+        assert_eq!(
+            run(Ok(Some(gone)), &nothing),
+            (Some(Stop::NoReply), Some("benchmark_no_reply"))
+        );
+        let broken = Err(Failure::new("benchmark_failed", "no worker"));
+        assert_eq!(
+            run(broken, &nothing),
+            (Some(Stop::Failed), Some("benchmark_failed"))
+        );
+        // The month's budget is used up, also by the assistant's own turns.
+        let used_up = |benchmark: &mut Benchmark| {
+            let reply = Heard::Replied(ReplyUsage::default());
+            benchmark.heard(benchmark.started, reply, false, Err("not open"));
+        };
+        assert_eq!(run(halted(), &used_up), (Some(Stop::Budget), None));
+    }
+
+    #[test]
+    fn a_test_without_a_task_leaves_no_result() {
+        let library = Library::in_memory().unwrap();
+        let (mut benchmark, known) = (benchmark(), Known::new());
+        let asked = click(
+            &offer(&benchmark, &known, "openai_compatible"),
+            TaskSet::Whole,
+        );
+        let order = begin(&mut benchmark, &known, &asked).unwrap();
+        // A model with a small window has no part in some tasks.
+        let left_out = Heard::LeftOut(vec!["rover-built-alone".into()]);
+        benchmark.heard(order.id, left_out, true, Ok(&library));
+        assert_eq!(benchmark.view(known.facts()).running.unwrap().of, 68);
+        benchmark.stop();
+        benchmark.heard(
+            order.id,
+            Heard::Over(Ok(Some(Stopped::Halted))),
+            true,
+            Ok(&library),
+        );
+        let view = benchmark.view(known.facts());
+        assert_eq!((view.running, view.runs.len(), view.error), (None, 0, None));
+        assert_eq!(library.benchmark_runs().unwrap(), []);
+        // What a test before it tells late changes nothing.
+        begin(&mut benchmark, &known, &asked).unwrap();
+        benchmark.heard(order.id, ended("plate-two-holes", true), true, Ok(&library));
+        assert_eq!(benchmark.view(known.facts()).running.unwrap().done, 0);
+    }
+
+    #[test]
+    fn a_test_the_library_cannot_keep_stays_until_the_app_ends() {
+        let (mut benchmark, known) = (benchmark(), Known::new());
+        let asked = click(&offer(&benchmark, &known, "claude_code"), TaskSet::Short);
+        let order = begin(&mut benchmark, &known, &asked).unwrap();
+        let closed = || Err("the disk is full");
+        benchmark.heard(order.id, ended("plate-two-holes", true), true, closed());
+        benchmark.heard(order.id, Heard::Over(Ok(None)), true, closed());
+        let view = benchmark.view(known.facts());
+        assert_eq!(view.error.unwrap().code, "library");
+        assert_eq!(view.runs.len(), 1);
+        benchmark.remove(view.runs[0].id, closed()).unwrap();
+        assert_eq!(benchmark.view(known.facts()).runs, []);
+    }
+
+    #[test]
+    fn a_task_that_fails_says_what_was_missing() {
+        let Heard::Ended(result) = ended("t", false) else {
+            unreachable!()
+        };
+        assert_eq!(why(&result), Some(Why::Wrong));
+        let with = |change: &dyn Fn(&mut TaskResult)| {
+            let mut result = (*result).clone();
+            change(&mut result);
+            why(&result)
+        };
+        assert_eq!(with(&|r| r.passed = true), None);
+        assert_eq!(
+            with(&|r| r.error = Some("no credit".into())),
+            Some(Why::NoReply)
+        );
+        assert_eq!(
+            with(&|r| r.rounds[0].ended = "no plan".into()),
+            Some(Why::Unfinished)
+        );
+        assert_eq!(with(&|r| r.rounds.clear()), Some(Why::Unfinished));
+        assert_eq!(
+            with(&|r| r.rounds[0].checks = vec![Finding::fail("a note", "").as_note()]),
+            Some(Why::Way)
+        );
+    }
+
+    #[test]
+    fn a_test_works_in_a_folder_of_its_own() {
+        let cache = tempfile::tempdir().unwrap();
+        let folder = work_folder(cache.path(), 7).unwrap();
+        std::fs::write(folder.join("left"), "").unwrap();
+        // The same test again starts with an empty one.
+        assert_eq!(work_folder(cache.path(), 7).unwrap(), folder);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        let other = work_folder(cache.path(), 8).unwrap();
+        assert!(folder.exists() && other.exists() && folder != other);
+    }
+}

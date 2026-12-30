@@ -1376,15 +1376,12 @@ mod tests {
                  [[round.check]]\nkind = \"slot\"\nwidth_mm = 4\nbetween_mm = 8\n{volume}"
             ))
             .unwrap();
-            suite
-                .validate(&task, Path::new("t.toml"))
-                .unwrap_err()
-                .to_string()
+            let wrong = suite.validate(&task, Path::new("t.toml")).err();
+            wrong.map_or_else(String::new, |wrong| wrong.to_string())
         };
         assert!(validated("").contains("needs a volume check"));
         let of_another = "[[round.check]]\nkind = \"volume\"\npart = \"lid\"\nmm3 = 9\n";
         assert!(validated(of_another).contains("needs a volume check"));
-        // With it, the next thing missing is the reference solution.
         let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
         assert!(!validated(beside).contains("volume"));
     }
@@ -1400,8 +1397,8 @@ mod tests {
                 "id = \"t\"\ngroup = \"planning\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{round}"
             ))
             .unwrap();
-            let wrong = suite.validate(&task, Path::new("t.toml")).unwrap_err();
-            wrong.to_string()
+            let wrong = suite.validate(&task, Path::new("t.toml")).err();
+            wrong.map_or_else(String::new, |wrong| wrong.to_string())
         };
         let check = "[[round.check]]\nkind = \"project_plan\"\nparts = [[\"nose\"]]\n";
         assert!(said(check).contains("go together"));
@@ -1411,8 +1408,7 @@ mod tests {
         for parts in ["parts = []", "parts = [[]]", "parts = [[\" \"]]"] {
             assert!(said(&format!("{empty}{parts}\n")).contains("names its parts"));
         }
-        // With both, the next thing missing is the reference solution.
-        assert!(said(&format!("plans_project = true\n{check}")).contains("no_such_suite"));
+        assert_eq!(said(&format!("plans_project = true\n{check}")), "");
     }
 
     #[test]
@@ -1426,8 +1422,8 @@ mod tests {
                 "id = \"t\"\ngroup = \"memory\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{round}"
             ))
             .unwrap();
-            let wrong = suite.validate(&task, Path::new("t.toml")).unwrap_err();
-            wrong.to_string()
+            let wrong = suite.validate(&task, Path::new("t.toml")).err();
+            wrong.map_or_else(String::new, |wrong| wrong.to_string())
         };
         let parts = "[[round.check]]\nkind = \"parts\"\ncount = 1\n";
         let kept = "[[round.check]]\nkind = \"decisions\"\nsays = [[\"M3\"]]\n";
@@ -1442,12 +1438,11 @@ mod tests {
         ] {
             assert!(said(&wrong).contains("and asked for"), "{wrong}");
         }
-        // With all of it, the next thing missing is the reference solution.
         for right in [
             format!("keeps = true\n{kept}"),
             format!("questions = \"asked\"\n{open}{parts}"),
         ] {
-            assert!(said(&right).contains("no_such_suite"), "{right}");
+            assert_eq!(said(&right), "", "{right}");
         }
     }
 

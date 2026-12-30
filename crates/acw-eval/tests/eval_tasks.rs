@@ -13,9 +13,10 @@
 
 use std::path::{Path, PathBuf};
 
+use acw_app::evaluation::estimate::Needs;
 use acw_eval::harness::{Harness, Window};
 use acw_eval::models::ModelSpec;
-use acw_eval::report::TaskResult;
+use acw_eval::report::{TaskResult, Usage};
 use acw_eval::setup::Setup;
 use acw_eval::task::{Call, Group, Reference, ReferenceReply, Suite};
 use serde_json::{Value, json};
@@ -213,6 +214,36 @@ fn a_run_builds_the_parts_of_a_plan_while_the_user_is_away() {
     let mut small = harness_with(dir.path(), Window::Tokens(32_768));
     assert!(!small.can_run());
     small.shutdown();
+}
+
+/// F-312: the app names the cost of a test before the click that starts it,
+/// from what the reference solutions took once. Longer instructions, tool
+/// lists or summaries make each request larger.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_cost_the_app_names_is_still_what_the_tasks_take() {
+    let suite = Suite::load(&root()).unwrap();
+    let needs = Needs::read(&suite.root).unwrap();
+    let dir = TempDir::new().unwrap();
+    let mut harness = harness_with(dir.path(), Window::Detected);
+    let tasks = suite.short().unwrap();
+    let taken = tasks.iter().map(|t| harness.run_task(&suite, t).usage);
+    let mut now = Usage::default();
+    taken.for_each(|usage| now.add(&usage));
+    harness.shutdown();
+    let recorded = needs.sum(&tasks);
+    for (what, now, then) in [
+        ("replies", now.requests, recorded.replies),
+        ("input tokens", now.input_tokens, recorded.input_tokens),
+        ("output tokens", now.output_tokens, recorded.output_tokens),
+    ] {
+        let ratio = now as f64 / then as f64;
+        assert!(
+            (0.85..=1.15).contains(&ratio),
+            "{now} {what} now, {then} in eval/needs.json: record it again with \
+             `acw-eval estimate --record` and `--group car`"
+        );
+    }
 }
 
 #[test]

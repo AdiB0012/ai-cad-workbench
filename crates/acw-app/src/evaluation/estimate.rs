@@ -146,3 +146,51 @@ impl Needs {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evaluation::task::Suite;
+
+    fn need(replies: u64) -> Need {
+        Need {
+            replies,
+            input_tokens: 100_000 * replies,
+            cache_read_tokens: 80_000 * replies,
+            cache_write_tokens: 10_000 * replies,
+            output_tokens: 1_000 * replies,
+        }
+    }
+
+    #[test]
+    fn a_run_costs_the_tokens_of_its_tasks_and_lasts_as_long_as_their_replies() {
+        let price = Price {
+            input_usd_per_mtok: 2.0,
+            output_usd_per_mtok: 10.0,
+            cache_read_usd_per_mtok: 0.1,
+            cache_write_usd_per_mtok: 2.5,
+            long_prompt: None,
+        };
+        let need = need(10);
+        // 0.1M input at $2, 0.8M read at $0.10, 0.1M written at $2.50 and
+        // 0.01M output at $10, as Claude counts them.
+        let usd = (0.2 + 0.08 + 0.25 + 0.1) * COUNTED;
+        assert!((need.least_usd(price) - usd).abs() < 1e-9);
+        assert!((need.planning_usd(price) - usd * MORE_REPLIES).abs() < 1e-9);
+        assert!((need.seconds(5.0) - 50.0 * MORE_REPLIES).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_task_the_file_does_not_know_counts_as_the_average_of_the_others() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval");
+        let suite = Suite::load(&root).unwrap();
+        let tasks: Vec<&Task> = suite.tasks.iter().take(3).collect();
+        let mut needs = Needs::default();
+        assert_eq!(needs.sum(&tasks), Need::default());
+        needs.0.insert(tasks[0].id.clone(), need(10));
+        needs.0.insert(tasks[1].id.clone(), need(20));
+        assert_eq!(needs.sum(&tasks[..2]), need(30));
+        assert_eq!(needs.sum(&tasks), need(45));
+        assert_eq!(needs.sum(&[]), Need::default());
+    }
+}

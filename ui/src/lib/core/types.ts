@@ -929,6 +929,8 @@ export interface Slices {
   fits: FitsView;
   /** What the assistant's replies cost, the budgets and the prices (F-305). */
   costs: CostsView;
+  /** What a test of each model takes, the one under way, and what the others gave (F-312). */
+  benchmark: BenchmarkView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
   /** The built-in printers, the ones imported from a slicer, and the one new projects start with (F-500). */
@@ -4155,6 +4157,112 @@ export interface CostsView {
   error: Failure | null;
 }
 
+/** Which evaluation tasks a test of a model runs (F-312): five that take minutes, or all of them. */
+export type TaskSet = 'short' | 'whole';
+
+/** The groups of the evaluation tasks. */
+export type TaskGroup =
+  | 'simple'
+  | 'fits'
+  | 'print_fix'
+  | 'parametric'
+  | 'shapes'
+  | 'assembly'
+  | 'pictures'
+  | 'measuring'
+  | 'components'
+  | 'planning'
+  | 'exports'
+  | 'memory'
+  | 'reasons'
+  | 'materials'
+  | 'optimizing'
+  | 'recovery'
+  | 'runs'
+  | 'car';
+
+/** What a test with one set of tasks takes. */
+export interface SetOffer {
+  set: TaskSet;
+  tasks: number;
+  /** What it costs in US dollars, to plan with; `null` while the model's price is unknown. */
+  about_usd: number | null;
+  /** The cost it stops at; `null` for a model that costs nothing. */
+  stop_at_usd: number | null;
+  seconds: number;
+  /** The time is a guess: no test of this model is kept. */
+  guess: boolean;
+}
+
+/** What a test of one provider's model takes. */
+export interface BenchmarkOffer {
+  provider: ModelProvider;
+  model: string;
+  /** Why no test of it can start now. */
+  blocked: Failure | null;
+  /** The short set first; empty until the app has read the tasks. */
+  sets: SetOffer[];
+}
+
+/** The test of a model that is under way. */
+export interface BenchmarkRunning {
+  provider: ModelProvider;
+  model: string;
+  set: TaskSet;
+  /** How many tasks ended, and how many of them passed. */
+  done: number;
+  passed: number;
+  of: number;
+  /** The English title of the task it works on; `null` while the model gets ready. */
+  task: string | null;
+  cost_usd: number;
+  stop_at_usd: number | null;
+  seconds_left: number;
+  stopping: boolean;
+}
+
+/** One task of a test that ended. */
+export interface BenchmarkTask {
+  id: string;
+  /** In English. */
+  title: string;
+  group: TaskGroup;
+  /** Why it did not pass; `null` for one that did. */
+  why: 'wrong' | 'way' | 'unfinished' | 'no_reply' | null;
+}
+
+/** What a test of a model gave. */
+export interface BenchmarkRun {
+  id: number;
+  /** RFC 3339 in UTC. */
+  started: string;
+  provider: ModelProvider;
+  model: string;
+  set: TaskSet;
+  /** The app's version. */
+  app: string;
+  passed: number;
+  /** How many tasks the set has for the model: the test is whole when all of them ran. */
+  of: number;
+  tasks: BenchmarkTask[];
+  groups: { group: TaskGroup; passed: number; tasks: number }[];
+  /** What its tasks used together. */
+  usage: { tool_calls: number; failed_calls: number; seconds: number };
+  spent_usd: number;
+  /** Why it is not whole. */
+  stopped: 'user' | 'cost' | 'budget' | 'no_reply' | 'app_closed' | 'failed' | null;
+}
+
+/** The benchmark slice (F-312). */
+export interface BenchmarkView {
+  offers: BenchmarkOffer[];
+  running: BenchmarkRunning | null;
+  /** The newest first. */
+  runs: BenchmarkRun[];
+  /** Why the last test gave nothing, or why the library cannot keep one. */
+  error: Failure | null;
+}
+
 /** What the model in use can do (F-302). */
 export interface ChatAbilities {
   /** It reads images: the paperclip takes them, and earlier messages' images go with the conversation. */
@@ -4665,6 +4773,15 @@ export interface Commands {
   price_set: { args: { provider: ModelProvider; model: string; price: Price | null }; result: Applied };
   /** Sets what a provider's replies may cost in a month, in US dollars, or no budget with `null` (F-305). */
   budget_set: { args: { provider: ModelProvider; usd: number | null }; result: Applied };
+  /** Starts a test of a model at the costs that the window named: the core starts nothing that costs more (`benchmark_changed`, F-312). */
+  benchmark_start: {
+    args: { provider: ModelProvider; model: string; set: TaskSet; about_usd: number; stop_at_usd: number | null };
+    result: Applied;
+  };
+  /** Stops the test under way. It keeps the tasks that ended. */
+  benchmark_stop: { args: NoArgs; result: Applied };
+  /** Removes what the test `id` gave. */
+  benchmark_remove: { args: { id: number }; result: Applied };
   /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
   chat_attach_image: { args: { title: string; images: string }; result: Applied };
   chat_detach_image: { args: { id: number }; result: Applied };
@@ -4832,6 +4949,9 @@ export type ChangeCommand =
   | 'looks_set'
   | 'price_set'
   | 'budget_set'
+  | 'benchmark_start'
+  | 'benchmark_stop'
+  | 'benchmark_remove'
   | 'chat_attach_image'
   | 'chat_detach_image'
   | 'privacy_set_local_only'

@@ -85,6 +85,12 @@ export class MockCosts {
     return { ...view('built_in', list), long_prompt: list.long ?? null, source: SOURCE };
   }
 
+  /** What is left of `provider`'s budget for the month; `null` without one. */
+  left(provider: ModelProvider): number | null {
+    const allowed = this.budgets[provider];
+    return allowed === undefined ? null : Math.max(0, allowed - (this.month.get(provider)?.cost_usd ?? 0));
+  }
+
   /** The slice, with the project in `folder`. */
   view(models: ModelsView, folder: string | null, error: Failure | null): CostsView {
     return {
