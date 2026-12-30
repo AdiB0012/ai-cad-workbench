@@ -27,11 +27,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # No debug information. With it the test programs fill the disk of a Linux
-  # machine, and while so much is written after a link, each file that a test
-  # saves waits for the disk.
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
   # Linux packages Tauri needs to build the app and its WebKitGTK webview.
   TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
   # The layers of each commit, or every layer of a release.
@@ -46,6 +41,13 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      # No debug information on Linux. With it the test programs fill the
+      # disk, and while so much is written after a link, each file that a test
+      # saves waits for the disk. Windows needs it for the names of the
+      # functions in a crash report (crates/acw-app/tests/problem_report.rs).
+      CARGO_PROFILE_DEV_DEBUG: ${{ startsWith(matrix.os, 'ubuntu') && '0' || 'full' }}
+      CARGO_PROFILE_TEST_DEBUG: ${{ startsWith(matrix.os, 'ubuntu') && '0' || 'full' }}
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages

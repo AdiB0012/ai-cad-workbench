@@ -80,7 +80,7 @@ LOGS = ROOT / "target" / "test-logs"
 SHOWN_LINES, SHOWN_WIDTH = 60, 300
 # What a cloud container needs. All test programs with debug information take
 # over 80 GB and fill its disk, which the linker reports as "signal 7 [Bus
-# error]"; without it they take 20 GB. CI sets the same (ci.yml).
+# error]"; without it they take 20 GB. CI sets the same on Linux (ci.yml).
 CLOUD_ENV = {
     "CARGO_INCREMENTAL": "0",
     "CARGO_PROFILE_DEV_DEBUG": "0",
