@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::error::ErrorCode;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_traced_body::LineKept;
 use crate::types::*;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -14,8 +15,8 @@ use crate::types::*;
 pub struct SetFeatureInput {
     pub part: Id,
     pub id: Id,
-    /// Fields of the feature's add tool, with their new values, by that
-    /// tool's rules. null leaves a field out.
+    /// Fields of the feature's add tool, by that tool's rules. null leaves a
+    /// field out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("minProperties" = 1))]
     pub set: Option<serde_json::Map<String, serde_json::Value>>,
@@ -66,7 +67,8 @@ impl Validate for SetFeatureInput {
 }
 
 /// What `set_feature@1` measures: what every edit does and, for a smooth
-/// loft, how far it strays, as `add_loft@1` says it.
+/// loft, how far it strays, as `add_loft@1` says it, or how near it stays to
+/// the lines it follows, as `add_traced_body@1` does.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -84,6 +86,8 @@ pub struct SetFeatureMeasure {
     pub stray_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stray_between: Option<[Id; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<LineKept>>,
 }
 
 pub struct SetFeature;

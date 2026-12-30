@@ -231,6 +231,7 @@ mod tests {
                 area_inertia_mm4: [0.0; 6],
             }],
             swings: Vec::new(),
+            kept: Vec::new(),
         }
     }
 

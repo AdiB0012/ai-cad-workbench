@@ -140,6 +140,7 @@ import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './moc
 import { MockSplitting, mockAsFar, mockChecksInPieces, mockJointsAt, mockOfThePieces, mockSplit } from './mock-split';
 import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
+import { mockTrace, mockTracedBody, mockTraces } from './mock-trace';
 import { mockBought, mockGist } from './mock-gist';
 import { MockComponentFiles, type MockFiles, type MockReading } from './mock-component-files';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
@@ -460,6 +461,8 @@ const EDITS = [
   'create_part',
   'add_ready_part',
   'add_body_over',
+  'trace_line',
+  'add_traced_body',
   'mirror_part',
   'split_part',
   'set_name',
@@ -701,6 +704,10 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return addReadyPart(args, model, context);
     case 'add_body_over':
       return addBodyOver(args, model);
+    case 'trace_line':
+      return traced(tool, args, model, mockTrace);
+    case 'add_traced_body':
+      return traced(tool, args, model, mockTracedBody);
     case 'mirror_part':
       return mirrorPart(args, model);
     case 'split_part':
@@ -958,6 +965,20 @@ function addBodyOver(args: Record<string, unknown>, model: Model): Proposed {
   const sketches = made.features.flatMap((one) => (one.kind === 'sketch' ? [one.id] : []));
   const over = [...(brought.over ?? []), { part: part.id, sketches, file: made.file }];
   const done = withFeatures(tool, part, [...part.features, ...added], { ...model, brought: { ...brought, over } });
+  return done.model ? { ...done, result: { ...done.result, measure: { ...done.result.measure, ...made.measure } } } : done;
+}
+
+/** `trace_line` and `add_traced_body`: what `make` gives the part, in one step. A line it has by that name is drawn anew (F-101). */
+function traced(tool: string, args: Record<string, unknown>, model: Model, make: typeof mockTrace | typeof mockTracedBody): Proposed {
+  const [id, intent] = [String(args.id), String(args.intent)];
+  const part = model.parts.find((p) => p.id === args.part);
+  if (!part) return refusal(tool, 'INVALID_INPUT', `there is no part "${String(args.part)}"`, { field: 'part' });
+  const made = make(args, part, model.brought ?? NOTHING_BROUGHT, model.parameters);
+  if ('message' in made) return readyRefusal(tool, made, { part: part.id, feature: id });
+  const fresh = made.features.map((one) => feature(one.id, one.kind, one.inputs, intent, 'user'));
+  const kept = part.features.map((f) => fresh.find((one) => one.id === f.id) ?? f);
+  const added = fresh.filter((one) => !part.features.some((f) => f.id === one.id));
+  const done = withFeatures(tool, part, [...kept, ...added], { ...model, brought: made.brought });
   return done.model ? { ...done, result: { ...done.result, measure: { ...done.result.measure, ...made.measure } } } : done;
 }
 
@@ -2940,7 +2961,7 @@ function emptySlices(): Slices {
     shopping: noShopping(),
     plan: NO_PLAN,
     decisions: [],
-    imports: { one_to: 1, followed: false, files: [], blueprints: [] },
+    imports: { one_to: 1, followed: false, files: [], blueprints: [], traces: [] },
     history: { undo: [], redo: [], stamp: 0, reading: false },
     versions: { variants: [], versions: [], comparing: null },
     recovery: null,
@@ -3949,8 +3970,15 @@ export function createMockCore(
       joints: mockJointChanges(state.joints, laidOut(change).joints),
       rules: mockRuleChanges(start, change.start ?? null),
       blueprints: movedBlueprints(change.brought ?? NOTHING_BROUGHT),
+      traces: movedTraces(change),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
     };
+  }
+
+  /** All traced lines as a change leaves them, or `null` when it changes none (F-101). */
+  function movedTraces(after: Model): PreviewView['traces'] {
+    const [was, now] = [mockTraces(brought, state.parts), mockTraces(after.brought ?? NOTHING_BROUGHT, after.parts)];
+    return JSON.stringify(was) === JSON.stringify(now) ? null : now;
   }
 
   /** All blueprints as a change leaves them, or `null` when it moves none (F-700). */
@@ -4302,7 +4330,7 @@ export function createMockCore(
       shopping: noShopping(),
       plan: NO_PLAN,
       decisions: [],
-      imports: { one_to: 1, followed: false, files: [], blueprints: [] },
+      imports: { one_to: 1, followed: false, files: [], blueprints: [], traces: [] },
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       versions: { variants: [], versions: [], comparing: null },
       recovery: null,

@@ -3,6 +3,7 @@
 // `acw-app/src/imports.rs` do, as far as the window can tell.
 import type { Blueprint, BlueprintView, FeatureView, ImportsView, ParameterView, PartView, PickedFile, PickedModel, ReferenceFile, Sheet, Vec3 } from './types';
 import { followers, resolve } from './mock-model';
+import { mockTraces, type Along, type Traced } from './mock-trace';
 
 /** What `references.lock`, `blueprints.json` and the scale in `project.toml` hold. */
 export interface Brought {
@@ -11,6 +12,9 @@ export interface Brought {
   blueprints: Record<string, Blueprint>;
   /** The sketches drawn over a file: they keep it when the import goes (F-709). */
   over?: { part: string; sketches: string[]; file: string }[];
+  /** The lines traced on blueprints, and the bodies along them (`mock-trace.ts`). */
+  lines?: Traced[];
+  along?: Along[];
 }
 
 export const NOTHING_BROUGHT: Brought = { one_to: 1, files: {}, blueprints: {} };
@@ -145,6 +149,7 @@ export function mockImports(brought: Brought, { parts, parameters }: { parts: Pa
         parts: parts.filter((part) => filesOf(part, brought).includes(file)).map((part) => part.id),
       })),
     blueprints: mockBlueprints(brought),
+    traces: mockTraces(brought, parts),
   };
 }
 

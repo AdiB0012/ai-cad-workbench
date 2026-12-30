@@ -103,6 +103,19 @@ export function openMirror(window: Window, of: string, image: string | null, sta
   openTool(window, 'mirrored', stands ? 'assemble' : 'design');
 }
 
+/** Opens the form that traces a line on `blueprint`, or the one that draws `line` anew (F-101). */
+export function openTrace(window: Window, blueprint: string, line: { part: string; feature: string } | null = null): void {
+  window.view.hiddenSheets.delete(blueprint);
+  window.menu.trace = { blueprint, line };
+  openTool(window, 'trace');
+}
+
+/** Opens the form that lays a body along the lines traced in `part` (F-101). */
+export function openTraced(window: Window, part: string): void {
+  window.menu.traced = part;
+  openTool(window, 'traced');
+}
+
 /** Opens the form that moves the cuts of `part`, or cuts it for the first time (F-803). */
 export function openCuts(window: Window, part: string): void {
   window.menu.cut = part;

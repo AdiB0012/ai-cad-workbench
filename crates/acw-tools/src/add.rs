@@ -607,6 +607,7 @@ pub fn edit_sketch(
             format!("{id:?} is a {kind}, not a sketch; set_feature changes it"),
         ));
     }
+    crate::traced::the_users_own(feature, ctx)?;
     let entities = feature
         .get_mut("entities")
         .and_then(Value::as_array_mut)
@@ -679,7 +680,7 @@ pub(crate) fn rebuilt(added: Added, whole_part: bool) -> Outcome {
 }
 
 /// An intent record of `ctx`'s actor, stamped by the command path.
-fn record(part: &str, feature: &str, text: &str, ctx: &Context) -> Intent {
+pub(crate) fn record(part: &str, feature: &str, text: &str, ctx: &Context) -> Intent {
     Intent {
         part: Some(part.to_string()),
         feature: Some(feature.to_string()),

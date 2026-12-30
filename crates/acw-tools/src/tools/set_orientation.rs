@@ -77,8 +77,8 @@ pub struct SetOrientationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<Upward>,
     /// The axis the part is mainly loaded along, for score_orientations and
-    /// the check of sharp corners. auto, as at the start: the longer a side,
-    /// the more load along it, and no such check.
+    /// the check of sharp corners. auto: the longer a side, the more load
+    /// along it, and no such check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<MainLoad>,
 }

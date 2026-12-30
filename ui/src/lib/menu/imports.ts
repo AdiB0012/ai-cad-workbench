@@ -204,6 +204,10 @@ const LIES: Record<ShownFrom, { plane: BasePlane; reverse: boolean; turn: number
   bottom: { plane: 'XY', reverse: true, turn: 180 },
 };
 
+/** From where a blueprint shows the model. */
+export const shownFrom = ({ plane, reverse = false }: Pick<Blueprint, 'plane' | 'reverse'>): ShownFrom =>
+  SHOWN_FROM.find((view) => LIES[view].plane === plane && LIES[view].reverse === reverse)!;
+
 /** A point of the image, in pixels from its left and top edge, as typed or clicked. */
 export type Spot = [string, string];
 
@@ -249,7 +253,7 @@ export function startBlueprint(laid: BlueprintView | null, file: string, imports
     };
   }
   const { blueprint } = laid;
-  const from = SHOWN_FROM.find((view) => LIES[view].plane === blueprint.plane && LIES[view].reverse === (blueprint.reverse ?? false))!;
+  const from = shownFrom(blueprint);
   const spot = ([x, y]: [number, number]): Spot => [asText(x), asText(y)];
   return {
     ...shared,

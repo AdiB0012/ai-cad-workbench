@@ -1,0 +1,79 @@
+[
+  {"tool": "create_part", "input": {"part": "nose"}},
+  {"tool": "set_scale", "input": {"one_to": 7}},
+  {
+    "tool": "keep_reference",
+    "input": {
+      "file": "29c67e72ccd24ce06aaa9515e0a5f6d734aa4f6b9ac581ca9c549506982ebabc.png",
+      "name": "car.png",
+      "bytes": 18393,
+      "size_px": [1600, 940],
+      "source": "Drawn for this repository",
+      "license": "Apache-2.0",
+      "may_share": true
+    }
+  },
+  {
+    "tool": "set_blueprint",
+    "input": {
+      "id": "side_view",
+      "blueprint": {
+        "file": "29c67e72ccd24ce06aaa9515e0a5f6d734aa4f6b9ac581ca9c549506982ebabc.png",
+        "plane": "XZ",
+        "from_px": [330, 400],
+        "to_px": [1250, 400],
+        "apart_mm": 1840,
+        "full_size": true,
+        "opacity_pct": 60
+      }
+    }
+  },
+  {
+    "tool": "set_blueprint",
+    "input": {
+      "id": "top_view",
+      "blueprint": {
+        "file": "29c67e72ccd24ce06aaa9515e0a5f6d734aa4f6b9ac581ca9c549506982ebabc.png",
+        "plane": "XY",
+        "from_px": [330, 710],
+        "to_px": [1250, 710],
+        "apart_mm": 1840,
+        "full_size": true,
+        "opacity_pct": 60
+      }
+    }
+  },
+  {
+    "tool": "trace_line",
+    "input": {
+      "part": "nose",
+      "id": "upper_edge",
+      "intent": "The upper edge, traced on the blueprint Side view",
+      "blueprint": "side_view",
+      "edge": "top",
+      "points_px": [[100, 330], [106, 309], [130, 288], [200, 262], [330, 238], [500, 219], [640, 206]]
+    }
+  },
+  {
+    "tool": "trace_line",
+    "input": {
+      "part": "nose",
+      "id": "lower_edge",
+      "intent": "The lower edge, traced on the blueprint Side view",
+      "blueprint": "side_view",
+      "edge": "bottom",
+      "points_px": [[100, 330], [107, 345], [140, 355], [230, 362], [640, 366]]
+    }
+  },
+  {
+    "tool": "trace_line",
+    "input": {
+      "part": "nose",
+      "id": "side_edge",
+      "intent": "One side, traced on the blueprint Top view",
+      "blueprint": "top_view",
+      "edge": "side",
+      "points_px": [[100, 710], [106, 686], [130, 663], [200, 636], [330, 610], [500, 592], [640, 584]]
+    }
+  }
+]

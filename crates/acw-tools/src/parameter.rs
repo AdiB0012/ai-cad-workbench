@@ -618,6 +618,7 @@ pub fn make_parameter(
     free(model, "name", name)?;
 
     let feature = &features[index];
+    crate::traced::the_users_own(feature, ctx)?;
     let mut fields = to_input(feature);
     let mut lines = lines(feature, &fields);
     let field = input.field.as_str();

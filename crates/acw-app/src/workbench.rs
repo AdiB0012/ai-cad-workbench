@@ -899,6 +899,8 @@ struct OfModel {
     /// Whether a size of the model follows its scale (F-103).
     followed: bool,
     bought: Shared<Vec<Bought>>,
+    /// The lines traced on its blueprints, each with its part (F-700).
+    traced: Vec<(String, acw_tools::traced::Line)>,
 }
 
 impl OfModel {
@@ -948,6 +950,7 @@ impl OfModel {
             features: features.collect(),
             parameters: parameters.into(),
             bought: gist::bought(state, &evaluation).into(),
+            traced: crate::imports::lines(state),
         }
     }
 }
@@ -5289,7 +5292,16 @@ impl Workbench {
                     assembly_order: self.assembly_order.clone(),
                     vehicle: self.vehicle.clone(),
                     on_the_way: self.on_the_way.clone(),
-                    imports: crate::imports::view(state, of_model.followed, &self.missing),
+                    imports: crate::imports::view(
+                        state,
+                        of_model.followed,
+                        &self.missing,
+                        crate::imports::traces(state, &of_model.traced, |part| {
+                            let shown = self.view.iter().find(|v| v.mesh.part == part);
+                            let measured = shown.and_then(|v| v.measured.as_ref());
+                            measured.map_or(&[], |measured| &measured.kept)
+                        }),
+                    ),
                     slicing: SlicingView::default(),
                     splitting: SplittingView::default(),
                     rebuild: self.meter.view(),

@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { createMockCore, MOCK_MODEL, type MockCore } from './mock';
 import { withNotes } from '../problem-notes';
 import { tauriCore } from './tauri';
+import type { TraceDrawing } from '../viewport/traces';
 import type { Core, Sheet } from './types';
 
 export type * from './types';
@@ -28,6 +29,8 @@ declare global {
       readonly marksShown: { centre: { at: number[]; label: string } | null; up: { way: number[]; label: string } | null; tags: { at: number[]; label: string }[] };
       /** The blueprints in view, with where each image lies. */
       readonly sheets: { id: string; sheet: Sheet; opacity_pct: number }[];
+      /** The lines traced on them that are drawn, with the texts beside them. */
+      readonly traced: TraceDrawing;
       picture(bodies: unknown[]): Promise<HTMLCanvasElement | null>;
     };
   }

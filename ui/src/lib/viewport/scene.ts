@@ -52,6 +52,7 @@ import { type Axis, clipPlane, hides, type Section, wayOf } from './section';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
 import { type ShapeEdges, Shapes } from './shapes';
 import { edgeSpots, faceSpots, type Spot } from './spots';
+import { TraceLayer, type TraceDrawing } from './traces';
 import { TrailLayer } from './trails';
 import { directionOf, showing, viewOf, type StandardView } from './views';
 
@@ -366,6 +367,7 @@ export class ViewportScene {
   private readonly plate = new PlateLayer();
   /** The images the user laid on planes, to model along (F-700). */
   private readonly blueprints = new BlueprintLayer();
+  private readonly traces = new TraceLayer();
   /** Where the model balances, how it prints and which part is which, in Analyze mode (F-600). */
   private readonly marks = new MarkLayer();
   /** The faces in steps of colour by how far they lean out, in Analyze mode (F-600). */
@@ -431,7 +433,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.blueprints.group, this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group, this.cut.group);
+    this.scene.add(this.blueprints.group, this.traces.group, this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group, this.cut.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -699,6 +701,17 @@ export class ViewportScene {
   setBlueprints(drawings: SheetDrawing[], images: ReadonlyMap<string, SheetImage>): void {
     this.blueprints.set(drawings, images);
     this.requestRender();
+  }
+
+  /** Draws the lines traced on blueprints and what goes with them, and nothing else of them (F-101). */
+  setTraces(drawing: TraceDrawing): void {
+    this.traces.set(drawing);
+    this.requestRender();
+  }
+
+  /** What it draws of them, for tests. */
+  get traced(): TraceDrawing {
+    return this.traces.shown;
   }
 
   /** The blueprints in view, for tests. */
@@ -1552,6 +1565,7 @@ export class ViewportScene {
     this.ghost.setColor(colors.ghost);
     this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
     this.blueprints.setColors(colors.picked, colors.label);
+    this.traces.setColors({ line: colors.skeleton, stands_out: colors.picked, wrong: colors.overlap, behind: colors.label });
     this.trails.setColor(colors.skeleton);
     this.clash.setColors(colors.overlap, colors.close, colors.label);
     this.clashFaces.color.set(colors[this.clash.shown?.kind ?? 'close']);
@@ -1614,14 +1628,15 @@ export class ViewportScene {
 
   /**
    * Looks at the bodies `keys` names, of the model and of the ghost, from
-   * where the camera looks now, close enough that they fill the view. With
+   * where the camera looks now, close enough that they fill what is left of
+   * the view beside a form that covers `covered` CSS pixels at its left. With
    * none of them in view, the camera stays.
    */
-  frameBodies(keys: ReadonlySet<string>): void {
+  frameBodies(keys: ReadonlySet<string>, covered = 0): void {
     const box = this.ghost.expand(this.boxOf(keys), keys);
     if (!box.isEmpty()) {
       const radius = box.getSize(new Vector3()).length() / 2;
-      this.place(box.getCenter(new Vector3()), this.direction(), this.distanceFor(Math.max(radius, 1)));
+      this.placeBeside(box.getCenter(new Vector3()), this.direction(), Math.max(radius, 1), { left: covered });
     }
   }
 
@@ -1805,6 +1820,7 @@ export class ViewportScene {
     this.camera.updateProjectionMatrix();
     this.skeleton.setScreen(height, this.camera.fov);
     this.blueprints.setScreen(height, this.camera.fov);
+    this.traces.setScreen(height, this.camera.fov);
     this.clash.setScreen(height, this.camera.fov);
     this.plate.setScreen(height, this.camera.fov);
     this.marks.setScreen(height, this.camera.fov);
@@ -1898,6 +1914,7 @@ export class ViewportScene {
     this.ghost.dispose();
     this.skeleton.dispose();
     this.blueprints.dispose();
+    this.traces.dispose();
     this.clash.dispose();
     this.trails.dispose();
     this.plate.dispose();
