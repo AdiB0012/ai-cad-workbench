@@ -368,10 +368,12 @@
 
   // A change that only touches the layout shows in Assemble mode alone, and
   // one that places several parts would lay them into each other anywhere
-  // else, so the window goes there when one arrives (F-111, F-205).
+  // else, so the window goes there when one arrives (F-111, F-205). Balance
+  // shows it as well, with what it does to the car (F-406).
+  const balancing = () => view.mode === 'analyze' && view.analyzeTool === 'balance' && !view.reviewing;
   const showsPlaced = $derived(coreState.pendingChange !== null && isLaidOut(coreState.pendingChange));
   $effect.pre(() => {
-    if (showsPlaced) untrack(() => (view.mode = 'assemble'));
+    if (showsPlaced) untrack(() => (view.mode = balancing() ? 'analyze' : 'assemble'));
   });
 
   // The pieces of a part stand nowhere by themselves, so a change that cuts
@@ -407,8 +409,7 @@
     void landsAt;
     untrack(() => {
       if (view.mode !== 'analyze' || lands === null) return;
-      // Balance shows a part that moves where it will stand, and what that does to the car (F-406).
-      if (lands.at === 'assemble' && view.analyzeTool === 'balance' && !view.reviewing) return;
+      if (lands.at === 'assemble' && balancing()) return;
       if (lands.at === 'review') view.reviewing = true;
       else view.mode = lands.at;
     });
