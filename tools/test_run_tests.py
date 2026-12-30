@@ -315,6 +315,32 @@ class Quiet(unittest.TestCase):
         self.assertIn("line 99", shown)
         self.assertNotIn("line 39\n", shown)
 
+    def test_a_red_rust_test_is_shown_though_other_targets_ran_after_it(self) -> None:
+        log = """
+running 2 tests
+thread 'a::panics_as_it_should' (7) panicked at crates/a/src/lib.rs:1:1:
+on purpose
+test a::panics_as_it_should ... ok
+test a::adds ... FAILED
+
+failures:
+
+---- a::adds stdout ----
+
+thread 'a::adds' (8) panicked at crates/a/src/lib.rs:9:5:
+assertion failed: one == two
+
+failures:
+    a::adds
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+"""
+        _, shown = self.run_it(f"import sys; print({log!r}, *['more'] * 100, sep='\\n'); sys.exit(1)")
+        self.assertTrue(
+            shown.startswith("red: a::adds\n    crates/a/src/lib.rs:9:5:\n    assertion failed: one == two\nThe last "),
+            shown,
+        )
+
 
 class Cloud(unittest.TestCase):
     def test_a_cloud_container_builds_without_debug_information(self) -> None:

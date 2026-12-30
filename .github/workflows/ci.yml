@@ -41,6 +41,13 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      # No debug information on Linux. With it the test programs fill the
+      # disk, and while so much is written after a link, each file that a test
+      # saves waits for the disk. Windows needs it for the names of the
+      # functions in a crash report (crates/acw-app/tests/problem_report.rs).
+      CARGO_PROFILE_DEV_DEBUG: ${{ startsWith(matrix.os, 'ubuntu') && '0' || 'full' }}
+      CARGO_PROFILE_TEST_DEBUG: ${{ startsWith(matrix.os, 'ubuntu') && '0' || 'full' }}
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages

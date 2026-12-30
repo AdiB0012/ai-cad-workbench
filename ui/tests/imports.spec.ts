@@ -267,6 +267,7 @@ test('a blueprint is hidden, changed, unlocked and removed from the list (F-704)
   // Hiding changes nothing of the project.
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
   await row(page).getByRole('button', { name: 'Show the blueprint “Side view”' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-blueprints', '1');
 
   // Locked, a click goes through it.
   await page.keyboard.press('1');
