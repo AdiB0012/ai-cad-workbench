@@ -461,6 +461,26 @@ fn a_hole_for_one_eye_names_one_there_is() {
     }
 }
 
+/// F-405: whatever nobody knows of its shaft, a component has a middle. The
+/// hole there is the shaft's, so what hangs on its wall stays when somebody
+/// measures it. How wide it has to be is not known either, so any will do.
+#[test]
+fn a_hole_in_the_middle_needs_no_shaft() {
+    let bore = |item: &str| {
+        let at = json!({ "component": "damper", "item": item });
+        holes(json!({ "id": "bore", "kind": "plain", "size": null, "diameter": "1 mm", "at": at }))
+    };
+    let with = |item: &str| state(&[spec(SHOCK)], vec![shock(json!({})), bore(item)]);
+    assert!(refused(&with("shaft")).2.contains("has no shaft"));
+    assert_eq!(
+        feature(&with("middle"), "bore")["points"],
+        json!([{ "id": "shaft", "at_mm": [0.0, 0.0] }])
+    );
+    let (_, field, why) = refused(&with("top"));
+    assert_eq!(field, "at.item");
+    assert!(why.contains("\"middle\""), "{why}");
+}
+
 /// F-404: a wheel, a drive shaft and a differential turn about the middle of
 /// their mounting face, so that is where a mount has its hole.
 #[test]
