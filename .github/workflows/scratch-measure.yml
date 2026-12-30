@@ -1,4 +1,4 @@
-# Scratch, removed before the merge (ACW-254): how fast GitHub's machines are.
+# Scratch, removed before the merge (ACW-254): the window tests on a slowed browser.
 name: Scratch measure
 on:
   push:
@@ -8,32 +8,33 @@ permissions:
 concurrency:
   group: scratch-${{ github.ref }}
   cancel-in-progress: true
-env:
-  TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
-  CARGO_INCREMENTAL: 0
 jobs:
-  speed:
-    name: speed ${{ matrix.shard }}
+  slow:
+    name: slowed ${{ matrix.shard }}
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ui
     steps:
       - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-node@v5
         with:
-          python-version: "3.12"
-      - run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
-      - run: python workers/stage_runtime.py --target x86_64-unknown-linux-gnu --out target/python-runtime
-      - run: cargo test --workspace --locked --test assembly_time --no-run
-      - name: Times
-        env:
-          ACW_PYTHON: ${{ github.workspace }}/target/python-runtime/python/bin/python3
-        run: |
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 - <<'PY'
+          p = 'tests/app.ts'
+          t = open(p).read()
+          a = "  const outside: string[] = [];"
+          assert a in t
+          t = t.replace(a, "  const cdp = await page.context().newCDPSession(page);\n  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 5 });\n" + a, 1)
+          open(p, 'w').write(t)
+          PY
           grep -m1 "model name" /proc/cpuinfo
-          for n in 1 2; do cargo test --workspace --locked --test assembly_time -- --ignored --nocapture a_car_of_150 || true; done
+          npx playwright test --reporter line --shard ${{ matrix.shard }}/10 2>&1 | grep -v "^\[[0-9]*/[0-9]*\]"

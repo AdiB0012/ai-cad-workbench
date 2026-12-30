@@ -79,8 +79,8 @@ PYTHON_SET = "ACW_TEST_PYTHON_CHECKED"
 LOGS = ROOT / "target" / "test-logs"
 SHOWN_LINES, SHOWN_WIDTH = 60, 300
 # What a cloud container needs. All test programs with debug information take
-# about 50 GB and fill its disk, which the linker reports as "signal 7 [Bus
-# error]"; without it they take 8 GB.
+# over 80 GB and fill its disk, which the linker reports as "signal 7 [Bus
+# error]"; without it they take 20 GB. CI sets the same (ci.yml).
 CLOUD_ENV = {
     "CARGO_INCREMENTAL": "0",
     "CARGO_PROFILE_DEV_DEBUG": "0",
@@ -176,7 +176,8 @@ class Layer:
     pending: Optional[str] = None
 
 
-CARGO_TEST = ("cargo", "test", "--workspace", "--locked")
+# A red target keeps none of those after it from running.
+CARGO_TEST = ("cargo", "test", "--workspace", "--locked", "--no-fail-fast")
 
 LAYERS: tuple[Layer, ...] = (
     Layer(
@@ -578,13 +579,37 @@ def for_this_computer(env: dict[str, str]) -> dict[str, str]:
     return {**added, **env}
 
 
+def red_tests(lines: Sequence[str]) -> list[str]:
+    """The red tests of every Rust target in the log `lines`, each with where it
+    panicked and what it said."""
+    names: list[str] = []
+    listed: list[str] = []
+    for line in lines:
+        if line == "failures:":
+            listed = []
+        elif line.startswith("test result: FAILED"):
+            names += listed
+        elif re.fullmatch(r" {4}\S+", line):
+            listed.append(line.strip())
+    out = []
+    for name in names:
+        out.append(f"red: {name}")
+        for line, reason in zip(lines, [*lines[1:], ""]):
+            if line.startswith(f"thread '{name}'") and "panicked at " in line:
+                out += [f"    {line.partition('panicked at ')[2]}", f"    {reason}"]
+    return out
+
+
 def run_to_log(command: Sequence[str], folder: Path, env: dict[str, str], log: Path) -> int:
-    """Runs `command` with its output in `log`, and shows the end of it when it fails."""
+    """Runs `command` with its output in `log`. When it fails, shows its red Rust
+    tests, which may stand far from the end, and the end."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "wb") as out:
         code = subprocess.run(command, cwd=folder, env=env, stdout=out, stderr=subprocess.STDOUT).returncode
     if code != 0:
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line in red_tests(lines):
+            print(line[:SHOWN_WIDTH])
         print(f"The last {SHOWN_LINES} of {len(lines)} lines in {log}:")
         for line in lines[-SHOWN_LINES:]:
             print(line[:SHOWN_WIDTH])
