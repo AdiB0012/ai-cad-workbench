@@ -4,7 +4,7 @@
 // `crates/acw-tools/tests/ready_parts.rs` keeps them; the mocked core puts
 // the user's answers and the part's name in. It works no bound out again: a
 // field's range and its choices are those the form starts with.
-import type { ReadyForm } from '../ready';
+import type { ReadyField, ReadyForm } from '../ready';
 import { resolve } from './mock-model';
 import recorded from './mock-ready.json';
 import type { EditCall, InputValue, ParameterView, PartView, Why } from './types';
@@ -39,6 +39,17 @@ function wheels({ parts, parameters }: Made): string[] {
   return parts.map((part) => part.id).filter((id) => sizes.every((size) => fits(id, size)));
 }
 
+/** The steerings of the project (F-412): each has the arm that its name begins. */
+function steerings({ parameters }: Made): string[] {
+  return parameters.flatMap(({ name }) => (name.endsWith('_arm') && parameters.some((p) => p.name === `${name.slice(0, -4)}_lock`) ? [name.slice(0, -4)] : []));
+}
+
+/** The fields that take their choices from the project, and the name each stands for in the record. */
+const FROM_PROJECT: Record<string, { field: string; there: (model: Made) => string[] }> = {
+  tyre: { field: 'wheel', there: (model) => wheels(model).reverse() },
+  front_upright: { field: 'steering', there: steerings },
+};
+
 const round = (mm: number) => String(Math.round(mm * 1000) / 1000);
 
 /** What holds the id of a part or the name of a parameter. A feature keeps its id in every part. */
@@ -61,13 +72,18 @@ function filled(ready: string, values: Record<string, InputValue>, model: Made):
   const found = RECORDED.filter((it) => it.form.id === ready);
   if (found.length === 0) return { field: 'ready_part', message: `there is no ready-made "${ready}"` };
   // The last one is for a project that has what the form asks for.
-  const there = ready === 'tyre' ? wheels(model) : [];
-  const wheel = values.wheel === undefined ? (there.at(-1) ?? 'none') : String(values.wheel);
-  const { form, calls } = structuredClone(there.includes(wheel) ? renamed(found.at(-1)!, 'wheel', wheel, '{name}') : found[0]!);
+  const of = FROM_PROJECT[ready];
+  const there = of?.there(model) ?? [];
+  const picked = of && (values[of.field] === undefined ? (there[0] ?? 'none') : String(values[of.field]));
+  const { form, calls } = structuredClone(of && picked && there.includes(picked) ? renamed(found.at(-1)!, of.field, picked, '{name}') : found[0]!);
   for (const field of form.fields) {
-    if (ready === 'tyre' && field.id === 'wheel') field.options = [...there, 'none'];
+    if (field.id === of?.field) field.options = [...there, 'none'];
     const value = values[field.id];
-    if (value === undefined) continue;
+    if (value === undefined) {
+      if (field.known && !field.options) given(field, model.parameters);
+      written(calls, ready, field);
+      continue;
+    }
     const at = `values.${field.id}`;
     if (field.options) {
       if (!field.options.includes(String(value))) {
@@ -75,21 +91,41 @@ function filled(ready: string, values: Record<string, InputValue>, model: Made):
       }
       field.value = String(value);
     } else {
-      const mm = resolve(value, model.parameters);
-      if (mm === null) return { field: at, message: 'it takes a number of mm, or an expression as {"expr": "..."}', why: { kind: 'not_readable' } };
-      const [least, most] = field.range_mm!;
-      if (mm < least || mm > most) {
-        return { field: at, message: `it takes ${round(least)} mm to ${round(most)} mm, not ${round(mm)} mm`, why: { kind: 'out_of_range', least: round(least), most: round(most) } };
+      const [unit, key] = quantity(field);
+      const number = resolve(value, model.parameters);
+      if (number === null) return { field: at, message: `it takes a number of ${unit}, or an expression as {"expr": "..."}`, why: { kind: 'not_readable' } };
+      const [least, most] = (field.range_deg ?? field.range_mm)!;
+      if (number < least || number > most) {
+        const kind = field.range_deg ? 'angle_out_of_range' : 'out_of_range';
+        return { field: at, message: `it takes ${round(least)} ${unit} to ${round(most)} ${unit}, not ${round(number)} ${unit}`, why: { kind, least: round(least), most: round(most) } };
       }
-      field.value = typeof value === 'number' ? `${round(value)} mm` : (value as { expr: string }).expr;
-      field.value_mm = mm;
+      field.value = typeof value === 'number' ? `${round(value)} ${unit}` : (value as { expr: string }).expr;
+      field[key] = number;
     }
     delete field.known;
     delete field.measure_first;
-    const set = calls.find(([tool, input]) => tool === 'set_parameter' && input.name === `${ready}_${field.id}`);
-    if (set) set[1].value = field.value;
+    written(calls, ready, field);
   }
   return { form, calls };
+}
+
+/** The unit of a length or an angle, and where its number is. */
+function quantity(field: ReadyField) {
+  return field.range_deg ? (['deg', 'value_deg'] as const) : (['mm', 'value_mm'] as const);
+}
+
+/** What the project gives `field`, in this project. A number stands for what only the recorded one had, such as the height of its rack. */
+function given(field: ReadyField, parameters: ParameterView[]): void {
+  const [unit, key] = quantity(field);
+  const now = resolve({ expr: field.value }, parameters);
+  if (now === null) field.value = `${round(field[key]!)} ${unit}`;
+  else field[key] = now;
+}
+
+/** Puts what `field` holds now into the call that makes its parameter. */
+function written(calls: Recorded['calls'], ready: string, field: ReadyField): void {
+  const set = calls.find(([tool, input]) => tool === 'set_parameter' && input.name === `${ready}_${field.id}`);
+  if (set) set[1].value = field.value;
 }
 
 /** The measurement of `find_ready_parts`: every ready-made part, or the form of one. */

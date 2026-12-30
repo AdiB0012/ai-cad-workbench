@@ -24,7 +24,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use acw_core::{ChangeSet, ProjectState, Why, display};
+use acw_core::{ChangeSet, Dimension, ProjectState, Why, display};
 use acw_rules::component::Component;
 use serde_json::{Value, json};
 
@@ -41,7 +41,7 @@ use crate::tools::find_ready_parts::{FindReadyPartsInput, ReadyField, ReadyPart,
 pub mod fill;
 pub mod recipe;
 
-use fill::{Form, Making, Origin, Parameter};
+use fill::{Form, Making, Misfits, Origin, Parameter};
 use recipe::Recipe;
 
 /// The files, in the order the gallery shows them.
@@ -150,7 +150,8 @@ pub fn make(
         language: input.language.unwrap_or_default(),
     };
     let library = executor.components();
-    let form = fill::fill(recipe, making, &input.values, model, &library)?;
+    let refused = Misfits::Refused;
+    let form = fill::fill(recipe, making, &input.values, refused, model, &library)?;
     free(&form, model)?;
 
     let mut made = Made::new(model, ctx, executor);
@@ -358,16 +359,26 @@ pub fn find(
     let fields = form
         .fields
         .iter()
-        .map(|field| ReadyField {
-            id: field.field.id.clone(),
-            about: field.field.why.en.clone(),
-            value: field.text.clone(),
-            value_mm: field.mm,
-            options: field.options.clone(),
-            range_mm: field.range_mm,
-            step_mm: field.field.step_mm(),
-            known: field.origin == Origin::Given,
-            measure_first: field.not_known && field.origin == Origin::Default,
+        .map(|field| {
+            let of = |dimension: Dimension| {
+                let quantity = field.field.quantity();
+                quantity.filter(|(is, _)| *is == dimension)
+            };
+            let (mm, deg) = (of(Dimension::LENGTH), of(Dimension::ANGLE));
+            ReadyField {
+                id: field.field.id.clone(),
+                about: field.field.why.en.clone(),
+                value: field.text.clone(),
+                value_mm: mm.and(field.number),
+                value_deg: deg.and(field.number),
+                options: field.options.clone(),
+                range_mm: mm.and(field.range),
+                range_deg: deg.and(field.range),
+                step_mm: mm.map(|(_, step)| step),
+                step_deg: deg.map(|(_, step)| step),
+                known: field.origin == Origin::Given,
+                measure_first: field.not_known && field.origin == Origin::Default,
+            }
         })
         .collect();
     Ok(Outcome::measured(&ReadyPartList {
@@ -404,7 +415,8 @@ fn makes(recipe: &Recipe, form: &Form<'_, '_>) -> Result<Vec<MadePart>, ToolErro
 }
 
 /// `recipe`'s form with `values` in it, before the part has an id of its
-/// own: it goes by the recipe's.
+/// own: it goes by the recipe's. What the project gives and the part is not
+/// made for stays in it, beside what the field takes.
 pub fn form<'r>(
     recipe: &'r Recipe,
     values: &BTreeMap<String, ReadyValue>,
@@ -416,5 +428,5 @@ pub fn form<'r>(
         name: "",
         language: Default::default(),
     };
-    fill::fill(recipe, making, values, model, library)
+    fill::fill(recipe, making, values, Misfits::Shown, model, library)
 }

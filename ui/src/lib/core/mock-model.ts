@@ -14,7 +14,10 @@ interface Quantity {
 const TOKEN = /\s*(?:(\d+(?:\.\d+)?)\s*(mm|deg)?\b|([A-Za-z_]\w*)|([-+*/^(),]))/y;
 
 /** The functions of an expression, as far as the mocked core's parts use them. An angle is in degrees. */
-const FUNCTIONS: Record<string, (...of: number[]) => number> = { max: Math.max, min: Math.min, sqrt: Math.sqrt, sin: (deg) => Math.sin((deg * Math.PI) / 180) };
+const RAD = Math.PI / 180;
+/** Those of an angle, which give a plain number. */
+const OF_ANGLES: Record<string, (deg: number) => number> = { sin: (deg) => Math.sin(deg * RAD), cos: (deg) => Math.cos(deg * RAD), tan: (deg) => Math.tan(deg * RAD) };
+const FUNCTIONS: Record<string, (...of: number[]) => number> = { max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, ...OF_ANGLES };
 
 /** Evaluates `expression` with `lookup` for the names in it. Throws a message when it cannot. */
 function evaluate(expression: string, lookup: (name: string) => Quantity): Quantity {
@@ -63,7 +66,7 @@ function evaluate(expression: string, lookup: (name: string) => Quantity): Quant
       if (tokens[at++] !== ')') {
         throw new Error('a bracket is not closed');
       }
-      return { n: FUNCTIONS[token]!(...of.map((q) => q.n)), unit: token === 'sin' ? '' : of[0]!.unit };
+      return { n: FUNCTIONS[token]!(...of.map((q) => q.n)), unit: token in OF_ANGLES ? '' : of[0]!.unit };
     }
     throw new Error('the expression is incomplete');
   }

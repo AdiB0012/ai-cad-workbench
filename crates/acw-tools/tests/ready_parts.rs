@@ -12,10 +12,10 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use acw_core::transaction::NoJournal;
-use acw_core::{ProjectState, Transactions};
+use acw_core::{ProjectState, Transactions, Why};
 use acw_print::Catalog;
 use acw_rules::component::Component;
-use acw_tools::ready::fill::{Making, fill};
+use acw_tools::ready::fill::{Making, Misfits, fill};
 use acw_tools::ready::recipe::{Ask, Bound};
 use acw_tools::ready::{calls, make, recipe, recipes};
 use acw_tools::tools::add_ready_part::ReadyValue;
@@ -133,10 +133,56 @@ impl Bench {
         envelope.measure["ready_parts"][0].clone()
     }
 
-    /// The value a parameter has, in mm.
+    /// The value a parameter has, in mm or degrees.
     fn mm(&self, name: &str) -> f64 {
         let values = self.state().params().evaluate();
         values.values[name].value
+    }
+
+    /// The neutral car with suspension.
+    fn car() -> Self {
+        let mut bench = Self::new();
+        bench.does("start_layout", json!({ "layout": "suspension_car" }));
+        let ahead = json!({ "axis": "Y", "through_mm": [
+            { "expr": "wheelbase / 2 + 25 mm" }, 0, { "expr": "axle_h - 5 mm" }
+        ] });
+        bench.does(
+            "set_skeleton",
+            json!({ "name": "rack_ahead", "axis": ahead }),
+        );
+        bench
+    }
+
+    /// Gives the car a steering for a lock of 30 degrees, with `more` in its call.
+    fn steers(&mut self, more: &Value) {
+        let mut call = json!({
+            "name": "steering", "kingpins": ["kingpin_front_left", "kingpin_front_right"],
+            "rear": "rear_axle", "at": "steering_line", "lock_deg": 30, "turn_deg": 45,
+            "rod_mm": { "expr": "arm_l" }
+        });
+        for (key, value) in more.as_object().unwrap() {
+            call[key] = value.clone();
+        }
+        self.does("set_steering", call);
+    }
+
+    /// Where the point `at` of a left upright is in the car, once the upright
+    /// stands at its king pin, turned as its wheel is.
+    fn in_the_car(&self, upright: &str, at: [f64; 3]) -> [f64; 3] {
+        let of = |size: &str| self.mm(&format!("{upright}_{size}")).to_radians();
+        let (camber, toe) = (of("camber").sin_cos(), of("toe").sin_cos());
+        let [x, y, z] = at;
+        let [y, z] = [y * camber.1 + z * camber.0, z * camber.1 - y * camber.0];
+        let turned = [x * toe.1 + y * toe.0, y * toe.1 - x * toe.0, z];
+        let pin = self.point("kingpin_front_left");
+        [0, 1, 2].map(|i| pin[i] + turned[i])
+    }
+
+    /// Where an element of the skeleton is.
+    fn point(&self, name: &str) -> [f64; 3] {
+        let values = self.state().params().evaluate();
+        let element = self.state().skeleton_element(name).unwrap();
+        element.resolve(name, &values).unwrap().point
     }
 }
 
@@ -208,9 +254,9 @@ fn every_file_reads_and_says_what_it_asks_in_both_languages() {
         for field in &recipe.fields {
             match &field.ask {
                 Ask::Length {
-                    min: Bound::Mm(min),
-                    max: Bound::Mm(max),
-                    default: Bound::Mm(default),
+                    min: Bound::Number(min),
+                    max: Bound::Number(max),
+                    default: Bound::Number(default),
                     step,
                 } => {
                     assert!(
@@ -604,6 +650,276 @@ fn a_tyre_takes_its_sizes_from_the_wheel_and_follows_it() {
     assert!(target.as_str().unwrap().contains("tpu"), "{target}");
 }
 
+/// The balls of the three joints that are screwed to the front upright: of
+/// the upper wishbone, the lower one and the tie rod.
+fn balls(bench: &Bench, upright: &str) -> [[f64; 3]; 3] {
+    let mm = |size: &str| bench.mm(&format!("{upright}_{size}"));
+    let (x, y, eye) = (mm("post_x"), mm("post_y"), ROD_END_EYE_MM / 2.0);
+    let z = mm("post_h") + eye;
+    let rod = [-mm("steer_x"), -mm("steer_y"), mm("arm_top") + eye];
+    [[-x, -y, z], [x, y, -z], rod]
+}
+
+/// The eye of the ball joint the form starts with, from the library.
+const ROD_END_EYE_MM: f64 = 4.7;
+
+fn meet(what: &str, one: [f64; 3], other: [f64; 3]) {
+    let off = [0, 1, 2].map(|i| (one[i] - other[i]).abs());
+    assert!(
+        off.iter().all(|off| *off < 1e-6),
+        "{what}: {one:?} and {other:?}"
+    );
+}
+
+/// ACW-249: the form of a front upright starts with the arm of the project's
+/// steering. The hinges of the part then lie where the steering has them, in
+/// front of the axle or behind it, however the wheel and its king pin lean,
+/// and stay there when the steering changes.
+#[test]
+fn a_front_upright_takes_its_arm_from_the_steering_and_follows_it() {
+    let balls_at = json!(["lower_hinge_left", "upper_hinge_left"]);
+    let straight = json!({});
+    let leaning = json!({ "balls": balls_at, "camber_deg": -1.5, "toe_deg": 0.5,
+                          "caster_deg": 8, "kingpin_deg": 6 });
+    let ahead = json!({ "at": "rack_ahead", "balls": balls_at, "camber_deg": 1,
+                        "toe_deg": -2, "caster_deg": -4, "kingpin_deg": 9 });
+    let wheel_only = json!({ "at": "rack_ahead", "camber_deg": -3, "toe_deg": 1 });
+    for (more, side) in [
+        (straight, "rear"),
+        (leaning, "rear"),
+        (ahead, "front"),
+        (wheel_only, "front"),
+    ] {
+        let mut bench = Bench::car();
+        bench.steers(&more);
+        let form = bench.form("front_upright", json!({}));
+        assert_eq!(field(&form, "steering")["value"], "steering");
+        assert_eq!(
+            field(&form, "steering")["options"],
+            json!(["steering", "none"])
+        );
+        assert_eq!(field(&form, "side")["value"], side, "{more}");
+        for id in ["side", "angle", "arm", "steer_z"] {
+            assert_eq!(field(&form, id)["known"], true, "{id}, {more}");
+        }
+        assert_eq!(field(&form, "arm")["value"], "steering_arm");
+        // How far apart the wishbones are is the steering's when it has their hinges.
+        let joints = field(&form, "joint_h").get("known").is_some();
+        assert_eq!(joints, more.get("balls").is_some(), "{more}");
+
+        bench.does(
+            "add_ready_part",
+            json!({ "ready_part": "front_upright", "part": "upright",
+                    "values": if joints { json!({}) } else { json!({ "joint_h": { "expr": "hinge_drop" } }) } }),
+        );
+        let holds = |bench: &Bench| {
+            let [upper, lower, rod] =
+                balls(bench, "upright").map(|at| bench.in_the_car("upright", at));
+            meet("the tie rod", rod, bench.point("steering_arm_left"));
+            if joints {
+                meet(
+                    "the upper wishbone",
+                    upper,
+                    bench.point("steering_upper_left"),
+                );
+                meet(
+                    "the lower wishbone",
+                    lower,
+                    bench.point("steering_lower_left"),
+                );
+            }
+        };
+        holds(&bench);
+        let before = bench.mm("upright_arm");
+        let set = |name: &str, value: &str| json!({ "name": name, "value": value });
+        bench.does("set_parameter", set("steering_lock", "24 deg"));
+        assert!((bench.mm("upright_arm") - before).abs() > 0.1, "{more}");
+        holds(&bench);
+        // A longer car points its arms straighter back.
+        let before = bench.mm("upright_angle");
+        bench.does("set_parameter", set("wheelbase", "420 mm"));
+        assert!((bench.mm("upright_angle") - before).abs() > 0.1, "{more}");
+        holds(&bench);
+        if joints {
+            bench.does("set_parameter", set("steering_caster", "5 deg"));
+            holds(&bench);
+        }
+    }
+}
+
+/// The arm follows its rod up and down too, whoever moves it: the rack by
+/// itself, or another call for the steering.
+#[test]
+fn a_front_upright_follows_the_height_of_its_rod() {
+    let balls_at = json!(["lower_hinge_left", "upper_hinge_left"]);
+    let leaning = json!({ "balls": balls_at, "camber_deg": -1.5, "toe_deg": 0.5,
+                          "caster_deg": 8, "kingpin_deg": 6 });
+    for more in [json!({}), leaning] {
+        let mut bench = Bench::car();
+        bench.steers(&more);
+        bench.does(
+            "add_ready_part",
+            json!({ "ready_part": "front_upright", "part": "upright" }),
+        );
+        let holds = |bench: &Bench, height: f64| {
+            let [_, _, rod] = balls(bench, "upright").map(|at| bench.in_the_car("upright", at));
+            meet("the tie rod", rod, bench.point("steering_arm_left"));
+            assert!((rod[2] - height).abs() < 1e-9, "{rod:?}, {height}, {more}");
+        };
+        let was = bench.point("steering_line");
+        holds(&bench, was[2]);
+        let up = json!([was[0], 0, was[2] + 4.0]);
+        let line = json!({ "name": "steering_line", "axis": { "axis": "Y", "through_mm": up } });
+        bench.does("set_skeleton", line);
+        holds(&bench, was[2] + 4.0);
+        let up = json!([was[0], 0, was[2] - 3.0]);
+        let line = json!({ "name": "lower_line", "axis": { "axis": "Y", "through_mm": up } });
+        bench.does("set_skeleton", line);
+        let mut lower = more.clone();
+        lower["at"] = json!("lower_line");
+        bench.steers(&lower);
+        holds(&bench, was[2] - 3.0);
+    }
+}
+
+/// Where nothing says how high the front axle is, the form asks for the height
+/// of the rod.
+#[test]
+fn a_front_upright_asks_for_a_height_that_no_steering_knows() {
+    let mut bench = Bench::car();
+    bench.does("set_skeleton", json!({ "name": "front_axle" }));
+    bench.steers(&json!({}));
+    let form = bench.form("front_upright", json!({}));
+    let height = field(&form, "steer_z");
+    assert!(height.get("known").is_none(), "{height}");
+    assert_eq!(field(&form, "arm")["known"], true);
+    // The same start as without any steering.
+    let without = bench.form("front_upright", json!({ "steering": "none" }));
+    assert_eq!(height, field(&without, "steer_z"));
+}
+
+/// The part stands as its wheel does: the axle in its bearings has the camber
+/// and the toe of the steering.
+#[test]
+fn a_front_upright_is_turned_as_its_wheel_is() {
+    let mut bench = Bench::car();
+    bench.steers(&json!({ "camber_deg": -2, "toe_deg": 1 }));
+    bench.does(
+        "add_ready_part",
+        json!({ "ready_part": "front_upright", "part": "upright" }),
+    );
+    let pin = bench.point("kingpin_front_left");
+    let to = |at| {
+        let there = bench.in_the_car("upright", at);
+        [0, 1, 2].map(|i| there[i] - pin[i])
+    };
+    let sin = |deg: f64| deg.to_radians().sin();
+    // A wheel that leans in at its top has an axle that points up on its way out.
+    let out = to([0.0, 1.0, 0.0]);
+    assert!((out[2] - sin(2.0)).abs() < 1e-9, "{out:?}");
+    // One that points in at its front rolls inward, which is to the right here.
+    let ahead = to([1.0, 0.0, 0.0]);
+    assert!((ahead[1] + sin(1.0)).abs() < 1e-9, "{ahead:?}");
+}
+
+/// The form shows a steering the upright is not made for, beside what it takes,
+/// and nothing is made of it.
+#[test]
+fn a_steering_no_upright_is_made_for_says_so_at_its_field() {
+    let mut bench = Bench::car();
+    let add = json!({ "ready_part": "front_upright", "part": "upright" });
+    bench.steers(&json!({ "balls": ["lower_hinge_left", "upper_hinge_left"], "caster_deg": 18 }));
+    let form = bench.form("front_upright", json!({}));
+    assert_eq!(field(&form, "steering")["value"], "steering");
+    let refusal = bench.hand("add_ready_part", add.clone()).error.unwrap();
+    assert_eq!(refusal.field.as_deref(), Some("values.steering"));
+    let why = Why::LeansTooFar {
+        angle: "caster".into(),
+        least: "-15".into(),
+        most: "15".into(),
+    };
+    assert_eq!(refusal.why, Some(why));
+    // The part itself may be made without it.
+    let mut free = add.clone();
+    free["values"] = json!({ "steering": "none" });
+    bench.does("add_ready_part", free);
+    assert_eq!(bench.mm("upright_caster"), 0.0);
+    bench.undo();
+
+    // An arm in front of its king pin leans away from the car, and a long one
+    // ends in the wheel.
+    let far = json!({ "axis": "Y", "through_mm": [{ "expr": "wheelbase / 2 + 45 mm" }, 0, 45] });
+    bench.does("set_skeleton", json!({ "name": "rack_ahead", "axis": far }));
+    bench.steers(&json!({ "at": "rack_ahead" }));
+    let form = bench.form("front_upright", json!({}));
+    let arm = field(&form, "arm");
+    let number = |value: &Value| value.as_f64().unwrap();
+    assert!(
+        number(&arm["value_mm"]) > number(&arm["range_mm"][1]),
+        "{arm}"
+    );
+    let (at, why) = refused(&bench.hand("add_ready_part", add.clone()));
+    assert_eq!(at, "values.arm");
+    assert!(why.contains("mm to"), "{why}");
+
+    // One that fits comes first.
+    let mut fits = json!({ "name": "with_room" });
+    fits["balls"] = json!(["lower_hinge_left", "upper_hinge_left"]);
+    bench.steers(&json!({ "balls": fits["balls"], "caster_deg": 18 }));
+    bench.steers(&fits);
+    let form = bench.form("front_upright", json!({}));
+    assert_eq!(field(&form, "steering")["value"], "with_room");
+    assert_eq!(
+        field(&form, "steering")["options"],
+        json!(["steering", "with_room", "none"])
+    );
+    // An arm that is too long counts as well as an angle.
+    bench.steers(&json!({ "name": "a_long", "at": "rack_ahead" }));
+    let form = bench.form("front_upright", json!({}));
+    assert_eq!(field(&form, "steering")["value"], "with_room");
+    bench.does("add_ready_part", add);
+    let arm = bench.state().params().source("upright_arm");
+    assert_eq!(arm, Some("with_room_arm"));
+}
+
+/// An angle is typed as a number of degrees or as an expression.
+#[test]
+fn an_angle_of_a_form_is_in_degrees() {
+    let mut bench = Bench::new();
+    let form = bench.form("front_upright", json!({ "angle": 12.5 }));
+    let angle = field(&form, "angle");
+    assert_eq!(angle["value"], "12.5 deg");
+    assert_eq!(angle["value_deg"], 12.5);
+    assert_eq!(angle["step_deg"], 0.5);
+    assert_eq!(angle["range_deg"][1], 35.0);
+    assert!(angle.get("range_mm").is_none() && angle.get("value_mm").is_none());
+    // Without a steering nothing leans, and the form starts with a straight arm.
+    let form = bench.form("front_upright", json!({}));
+    assert_eq!(field(&form, "steering")["options"], json!(["none"]));
+    assert_eq!(field(&form, "angle")["value_deg"], 0.0);
+    assert!(field(&form, "arm").get("known").is_none());
+
+    let mut add = |angle: Value| {
+        let input = json!({ "ready_part": "front_upright", "part": "upright", "values": { "angle": angle } });
+        bench.hand("add_ready_part", input).error.unwrap()
+    };
+    let refusal = add(json!(40));
+    let why = Why::AngleOutOfRange {
+        least: "-25".into(),
+        most: "35".into(),
+    };
+    assert_eq!(
+        (refusal.field.as_deref(), refusal.why.clone()),
+        (Some("values.angle"), Some(why))
+    );
+    let refusal = add(json!({ "expr": "5 mm" }));
+    assert_eq!(refusal.field.as_deref(), Some("values.angle"));
+    assert_eq!(
+        serde_json::to_value(&refusal.why).unwrap()["needs"],
+        "angle"
+    );
+}
+
 #[test]
 fn an_answer_the_form_does_not_take_names_what_it_takes() {
     let mut bench = Bench::new();
@@ -814,7 +1130,15 @@ fn the_window_tests_use_the_forms_of_the_core() {
             language: Default::default(),
         };
         let typed: BTreeMap<String, ReadyValue> = serde_json::from_value(values.clone()).unwrap();
-        let form = fill(recipe, making, &typed, bench.state(), &library).unwrap();
+        let form = fill(
+            recipe,
+            making,
+            &typed,
+            Misfits::Refused,
+            bench.state(),
+            &library,
+        )
+        .unwrap();
         let calls = calls(recipe, &form, Some("{name}")).unwrap();
         lines.push(format!(
             "  {}",
@@ -828,6 +1152,10 @@ fn the_window_tests_use_the_forms_of_the_core() {
     // Every field has its words, also one that the first form does not show.
     let lower = json!({ "tip": "pin", "push_rod": "rear" });
     record("wishbone", lower, &mut empty);
+    // An upright takes its arm from the project's steering.
+    let mut car = Bench::car();
+    car.steers(&json!({}));
+    record("front_upright", json!({}), &mut car);
     let text = format!("[\n{}\n]\n", lines.join(",\n"));
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/core/mock-ready.json");
     if std::env::var_os("ACW_UPDATE_SCHEMAS").is_some() {

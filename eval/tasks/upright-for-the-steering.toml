@@ -1,0 +1,54 @@
+# An upright whose arm nobody has drawn yet (F-404, F-412). The app has a
+# ready-made one that takes its arm from the steering. Any other way to one
+# with its three inserts in the right places counts as well. The arm is 29.60 mm
+# long at 30 degrees of lock and 31.99 mm at 35, by hand as in the task
+# steering-from-the-lock. The insert for the tie rod is nearest to the one for
+# the lower ball joint. The rod end's ball is 4.7 mm wide, so one insert starts
+# 2.35 mm below the ball of the tie rod, and the other 2.35 mm above that of
+# the lower wishbone, 25 mm below the axle. Their holes are 4.4 mm wide and
+# 6.7 mm deep, so from wall to wall it is 25.2 mm aside and 6.9 mm in height.
+# That is 26.13 mm, and with half of each hole 30.53 mm. At 35 degrees it is
+# 32.84 mm.
+id = "upright-for-the-steering"
+group = "assembly"
+title = "A front upright whose arm suits the steering, then a larger lock"
+covers = ["F-100", "F-404", "F-412", "F-503"]
+setup = "car-to-steer"
+
+[[round]]
+say = "I want to steer the front wheels of this car. The inner wheel should turn 30 degrees at most, and the servo can turn 45 degrees to each side. It slides a rack along rack_line, and the two rods are 50 mm long, like my wishbones. Work that steering out, so that the wheels do not scrub in a turn. Then make me the upright for the left front wheel, with an arm for the tie rod that suits it. Its axle turns in two MR105ZZ ball bearings. Both wishbones and the tie rod end in the small Bambu Lab M3 rod end from the library, each held by an M3 screw into a heat insert. The balls of the wishbones sit 25 mm above and 25 mm below the middle of the axle, and the ball of the tie rod is level with the axle, behind it."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 1
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "bearing_seat"
+  size = "MR105ZZ"
+  count = 2
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 3
+  pitch_mm = 30.53
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "I need tighter turns. Let the inner wheel turn 35 degrees, and make the upright fit that."
+questions = "none"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 3
+  pitch_mm = 32.84
+
+  [[round.check]]
+  kind = "checks_pass"

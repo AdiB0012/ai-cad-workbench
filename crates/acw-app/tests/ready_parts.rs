@@ -139,8 +139,8 @@ fn filled(
         if now.origin == Origin::Given && !typed {
             continue;
         }
-        let value = match (&field.ask, now.range_mm) {
-            (Ask::Length { .. }, Some([least, most])) => {
+        let value = match (&field.ask, now.range) {
+            (Ask::Length { .. } | Ask::Angle { .. }, Some([least, most])) => {
                 json!(least + share * (most - least))
             }
             // From the smallest screw to the largest, for example.
@@ -379,6 +379,45 @@ fn project(root: &Path, library: &[Component]) -> CommandPath {
     path
 }
 
+/// A car with a rack behind its king pins and one ahead of them, and four
+/// steerings whose wheels and king pins lean as far as an upright is made for,
+/// in each direction with each other one (ACW-249).
+fn steerings(path: &mut CommandPath) {
+    let mut does = |tool: &str, input: Value| {
+        let made = hand(path, tool, &input);
+        assert!(made.ok, "{tool} {input}: {made:?}");
+    };
+    for (name, axis, through) in [
+        ("rear_axle", "Y", [0, 0, 50]),
+        ("front_axle", "Y", [380, 0, 50]),
+        ("kingpin_left", "Z", [380, 104, 50]),
+        ("kingpin_right", "Z", [380, -104, 50]),
+        ("rack_behind", "Y", [340, 0, 53]),
+        ("rack_ahead", "Y", [403, 0, 44]),
+        ("lower_hinge", "X", [0, 48, 24]),
+        ("upper_hinge", "X", [0, 48, 76]),
+    ] {
+        let axis = json!({ "axis": axis, "through_mm": through });
+        does("set_skeleton", json!({ "name": name, "axis": axis }));
+    }
+    for (name, at, [camber, toe, caster, kingpin]) in [
+        ("first", "rack_behind", [5, 5, 15, 15]),
+        ("second", "rack_ahead", [-5, 5, 15, -15]),
+        ("third", "rack_behind", [5, -5, -15, -15]),
+        ("fourth", "rack_ahead", [-5, -5, -15, 15]),
+    ] {
+        does(
+            "set_steering",
+            json!({
+                "name": name, "kingpins": ["kingpin_left", "kingpin_right"], "rear": "rear_axle",
+                "at": at, "lock_deg": 30, "turn_deg": 45, "rod_mm": 56,
+                "balls": ["lower_hinge", "upper_hinge"], "camber_deg": camber, "toe_deg": toe,
+                "caster_deg": caster, "kingpin_deg": kingpin
+            }),
+        );
+    }
+}
+
 /// Holds the ready-made part `id` to its whole form in `material`. A bound
 /// can follow the fit table, so each material has its own.
 fn whole_form(id: &str, material: &str) {
@@ -403,6 +442,9 @@ fn whole_form(id: &str, material: &str) {
             let made = hand(&mut path, "set_parameter", &lip);
             assert!(made.ok, "{made:?}");
         }
+    }
+    if id == "front_upright" {
+        steerings(&mut path);
     }
     let faults = faults(ready::recipe(id).unwrap(), material, &mut path, &library);
     assert!(
