@@ -21,6 +21,8 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
 ROUNDS = 8
+# When one process dies before all are ready, the others give up after this time.
+READY_S = 60
 
 
 def plate(length: float) -> None:
@@ -36,7 +38,7 @@ def plate(length: float) -> None:
 
 def work(together: "multiprocessing.synchronize.Barrier", took: "multiprocessing.Queue[float]") -> None:
     plate(99.0)  # The first one loads what the kernel needs.
-    together.wait()
+    together.wait(READY_S)
     began = time.perf_counter()
     for n in range(ROUNDS):
         plate(100.0 + n)
@@ -49,6 +51,8 @@ if __name__ == "__main__":
     all_of_them = [multiprocessing.Process(target=work, args=(together, took)) for _ in range(count)]
     for one in all_of_them:
         one.start()
-    print(statistics.mean(took.get(timeout=300) for _ in all_of_them))
     for one in all_of_them:
         one.join()
+    if any(one.exitcode for one in all_of_them):
+        sys.exit(f"The processes ended with {[one.exitcode for one in all_of_them]}.")
+    print(statistics.mean(took.get() for _ in all_of_them))
