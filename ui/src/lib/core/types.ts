@@ -1573,7 +1573,7 @@ export interface FailedPrintView {
   changed: boolean;
   /** The rules know a change of the design for this at all. */
   may_be_the_design: boolean;
-  /** The main load the changes go by, where the failure is about one; `named` by the user, or the part's longest side. */
+  /** The main load the changes go by, where the failure is about one; `named` by the user, or the part's longest side, which takes the most of it. */
   load: { axis: 'X' | 'Y' | 'Z'; named: boolean } | null;
   /** The causes outside the design, the likeliest first. */
   outside: { what: OutsideCause; at: 'slicer' | 'printer' | 'filament'; sources: Source[] }[];

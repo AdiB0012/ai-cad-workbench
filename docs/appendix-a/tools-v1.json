@@ -5949,9 +5949,8 @@
           },
           "note": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 300,
-            "description": "Takes the place of the record's note. Without it that one stays."
+            "description": "Takes the place of the record's note, and an empty one removes it. Without it that one stays."
           }
         }
       },

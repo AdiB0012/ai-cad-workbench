@@ -4804,7 +4804,9 @@ export function createMockCore(
     chat_ask_print: ({ text, photo }) => {
       if (!failed?.print || failed.searching) return fail('no_print_failure', 'there is no failed print to ask about');
       if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
-      if (!model && !guest) return fail('no_model', 'no model is connected');
+      if (atWork() !== null) return fail('program_at_work', 'a program from outside is at work in the conversation');
+      guest = null;
+      if (!model) return fail('no_model', 'no model is connected');
       const shown = failed.print.photo;
       if (photo && !abilitiesNow().images) return fail('no_image_input', 'the model reads no images');
       if (photo && (shown === null || shown.missing)) return fail('photo_missing', 'the folder has no photo of the print');

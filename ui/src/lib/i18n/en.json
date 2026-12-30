@@ -4782,7 +4782,7 @@
   "printFailure.searching": "Trying changes on the part…",
   "printFailure.none": "No change of the part helps here. It has them already, or they would bring new problems.",
   "printFailure.tried": "Each change was tried alone: the part rebuilds, and no check finds anything new.",
-  "printFailure.loadLongest": "The app takes the load to run along {axis}, the part's longest side. If yours runs another way, set the main load in Checks.",
+  "printFailure.loadLongest": "Nobody set the main load, so the app goes by the part's shape: most of the load along {axis}, its longest side, and less along the others. If yours runs another way, set the main load in Checks.",
   "printFailure.loadNamed": "The changes go by the main load you set, along {axis}.",
   "printFailure.brings": "It then needs supports.",
   "printFailure.holds": "Its layers hold {mpa} MPa, those of {was} {wasMpa} MPa.",
@@ -4799,7 +4799,7 @@
   "printFailure.why.less_warp": "This material pulls its corners up less as it cools.",
   "printFailure.why.shape": "This shape holds itself up while it prints.",
   "printFailure.why.no_overhang": "Lying this way, nothing hangs over.",
-  "printFailure.why.along_layers": "A print is weakest between its layers. This way they run along the load.",
+  "printFailure.why.along_layers": "A print is weakest between its layers. This way less of the load pulls them apart.",
   "printFailure.why.round_corners": "A crack starts at a sharp inside corner.",
   "printFailure.why.thicker_walls": "A wall that carries a load needs about five lines of plastic.",
   "printFailure.why.stronger": "The layers of this material hold together better.",
@@ -4830,6 +4830,7 @@
   "printFailure.whyNoModel": "Connect a model in Settings to ask the assistant.",
   "printFailure.whySearching": "Wait until the app has tried the changes.",
   "printFailure.whyBusy": "Finish what waits for you first.",
+  "printFailure.whyProgram": "Another program works in the conversation, and what you say there goes to it. Finish with it first, or disconnect it.",
   "printFailure.ask.came_off": "My print of {part} came off the plate. What should I change?",
   "printFailure.ask.corner_lifted": "A corner of my print of {part} lifted. What should I change?",
   "printFailure.ask.sagged": "Something sagged in my print of {part}. What should I change?",
@@ -4840,5 +4841,6 @@
   "chat.facts": "What the app told the assistant",
   "failure.photo_kind": "That is no JPEG, PNG or WebP photo. Save a photo of another kind, such as HEIC, as JPEG first.",
   "failure.photo_missing": "The photo is not in the project's folder any more.",
+  "failure.program_at_work": "Another program works in the conversation, and what you say there goes to it. Finish with it first, or disconnect it.",
   "failure.no_print_failure": "This print does not say what went wrong. Say that first."
 }

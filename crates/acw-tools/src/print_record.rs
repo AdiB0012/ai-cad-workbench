@@ -84,7 +84,7 @@ pub fn report_failure(
         None => (acw_core::PrintResult::Ok, None),
     };
     if let Some(note) = &input.note {
-        record.note = Some(note.as_str().to_string());
+        record.note = Some(note.clone()).filter(|note| !note.trim().is_empty());
     }
     let measure = FailureReported {
         record: id,

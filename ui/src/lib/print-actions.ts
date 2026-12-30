@@ -67,7 +67,8 @@ function callOf(core: CoreState, form: PrintForm): { tool: string; input: Record
   const note = form.note.trim();
   const said = { ...(note ? { note } : {}) };
   const photo = isFailure(cause) && form.photo !== null ? { photo: form.photo } : {};
-  if (record !== null) return cause === null ? null : { tool: 'report_failure', input: { record, cause, ...photo, ...said } };
+  // The form has the record's note, so an empty field takes it away.
+  if (record !== null) return cause === null ? null : { tool: 'report_failure', input: { record, cause, ...photo, note } };
   const pieces = typedPieces(core, form);
   if (Number.isNaN(pieces)) return null;
   // F-907: a part that does not fit did come out.

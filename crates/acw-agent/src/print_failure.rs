@@ -60,9 +60,10 @@ pub fn facts(search: &FailureSearch, print: Print<'_>) -> String {
     if let Some(load) = search.load().filter(|load| !load.named) {
         let _ = write!(
             text,
-            "\nNobody said how the part is loaded. The app took {}, its longest side. If the \
-             photo or the note shows another way, tell the user to set the main load in Checks: \
-             the app may then find other changes.",
+            "\nNobody said how the part is loaded. The app went by its shape: most of the load \
+             along {}, its longest side, and less along the others. If the photo or the note \
+             shows another way, tell the user to set the main load in Checks: the app may then \
+             find other changes.",
             load.axis.name()
         );
     }

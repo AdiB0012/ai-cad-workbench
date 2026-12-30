@@ -100,6 +100,63 @@ fn what_answers_a_break_along_a_layer_works() {
     each_works(Cause::BrokeAlongLayer);
 }
 
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn what_answers_a_break_elsewhere_works() {
+    each_works(Cause::BrokeElsewhere);
+}
+
+/// Without a named load the ways to lie go by the part's shape, not by its
+/// longest side alone: this slab stood on its edge, with the layers along its
+/// longest side, and still broke between two of them. So something pulled
+/// across them, and lying flat helps. A load the user names decides alone.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_that_broke_across_its_longest_side_is_laid_down_too() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let part = "slab";
+    let sides =
+        json!({ "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": 60, "width_mm": 55 } });
+    for (tool, input) in [
+        ("create_part", json!({ "part": part })),
+        (
+            "add_sketch",
+            json!({ "part": part, "id": "outline", "intent": "The slab", "on": { "plane": "XY" },
+                    "entities": [sides] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": part, "id": "body", "intent": "The slab", "profile": "outline",
+                    "distance_mm": 10, "operation": "new" }),
+        ),
+        (
+            "set_target",
+            json!({ "part": part, "printer": "bambu-lab-p1s", "material": "pla" }),
+        ),
+        ("set_orientation", json!({ "part": part, "up": "+Y" })),
+    ] {
+        let made = hand(&mut path, tool, &input);
+        assert!(made.ok, "{tool}: {made:?}");
+    }
+    let mut turned = |load: Option<&str>| {
+        if let Some(load) = load {
+            let input = json!({ "part": part, "load": load });
+            assert!(hand(&mut path, "set_orientation", &input).ok);
+        }
+        let search = answers(&mut path, part, Cause::BrokeAlongLayer);
+        let found = search.load().unwrap();
+        assert_eq!(found.named, load.is_some());
+        assert_eq!(found.axis.name(), load.unwrap_or("X"));
+        labels(&search)
+            .iter()
+            .any(|label| label.starts_with("Turn"))
+    };
+    assert!(turned(None));
+    assert!(!turned(Some("X")));
+    assert!(turned(Some("Y")));
+}
+
 /// The ticket's acceptance on the motor bracket of the mockup: each kind of
 /// failure has at least one change, or the design is not its cause.
 #[test]
@@ -126,7 +183,7 @@ fn each_failure_of_the_motor_bracket_has_an_answer() {
         let outside = acw_tools::print_failure::not_the_design(cause);
         assert!(!outside.is_empty(), "{cause:?}");
     }
-    // The longest side stands in for the load nobody named.
+    // The longest side takes the most of the load nobody named.
     let search = answers(&mut path, part, Cause::BrokeAlongLayer);
     let load = search.load().unwrap();
     assert_eq!(
@@ -317,7 +374,7 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
         "it broke along a layer",
         "\"Snapped at the foot\"",
         "There is no photo with this message.",
-        "The app took Z, its longest side.",
+        "The app went by its shape: most of the load along Z, its longest side,",
         "1. Turn the part: lay it on ",
         "\"tool\":\"set_orientation\"",
         "2. Print it in PETG instead of PLA",
@@ -398,6 +455,24 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
         (&print["result"], &print["failure"]),
         (&json!("ok"), &Value::Null)
     );
+
+    // A clone lacks the photo, since git leaves it out. The same one picked
+    // again is back, and what the form says beside it can be saved without.
+    run.invoke("project_close", json!({})).unwrap();
+    std::fs::remove_dir_all(run.project.join(".cache")).unwrap();
+    std::fs::remove_file(&kept).unwrap();
+    run.invoke("project_open", json!({ "folder": run.project }))
+        .unwrap();
+    let missing = || run.part(part)["prints"][1]["failure"]["photo"]["missing"].clone();
+    assert_eq!(missing(), true);
+    let said = json!({ "record": record, "cause": "broke_along_layer", "photo": photo.file });
+    run.edit("report_failure", said.clone());
+    assert_eq!(missing(), true);
+    let again = acw_app::photo::take(&run.project, &a_photo(scratch.path())).unwrap();
+    assert_eq!(again.file, photo.file);
+    run.edit("report_failure", said);
+    assert!(kept.is_file());
+    assert_eq!(missing(), false);
     run.stop();
 }
 

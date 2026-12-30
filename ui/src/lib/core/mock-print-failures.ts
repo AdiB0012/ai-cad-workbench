@@ -94,7 +94,7 @@ export function mockReportFailure(
     ...print,
     result: fails ? 'failed' : 'ok',
     failure: fails ? { cause: cause as FailureCause, photo: photoView(photo, lacking) } : null,
-    note: typeof note === 'string' ? note : print.note,
+    note: typeof note === 'string' ? note.trim() || null : print.note,
   };
   const now = parts.map((p) => ({
     ...p,

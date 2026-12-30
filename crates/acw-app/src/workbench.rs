@@ -3072,7 +3072,7 @@ impl Workbench {
         };
         let root = session.project().root().to_path_buf();
         let calls = std::iter::once((tool, input));
-        let brought = crate::imports::brought(calls, path.transactions().state());
+        let brought = crate::imports::brought(&root, calls, path.transactions().state());
         let kept = crate::imports::keep(&root, &brought)?;
         let mut sinks = Sinks {
             journal: session.journal(),
@@ -3280,6 +3280,15 @@ impl Workbench {
         at: &str,
     ) -> Result<ChatTurn, Failure> {
         self.nothing_waits()?;
+        // A program from outside that waits for the user would get the
+        // message, and with it the photo that the card says goes to the
+        // app's own model.
+        if self.program_at_work().is_some() {
+            return Err(Failure::new(
+                "program_at_work",
+                "a program from outside is at work in the conversation",
+            ));
+        }
         let (search, of) = self
             .failed
             .as_ref()
@@ -3778,7 +3787,7 @@ impl Workbench {
         // runs, and goes back when the edit is refused.
         let root = session.project().root().to_path_buf();
         let named = calls.iter().map(|call| (call.tool.as_str(), &call.input));
-        let brought = crate::imports::brought(named, path.transactions().state());
+        let brought = crate::imports::brought(&root, named, path.transactions().state());
         let kept = crate::imports::keep(&root, &brought)?;
         let mut sinks = Sinks {
             journal: session.journal(),

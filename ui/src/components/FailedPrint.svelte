@@ -23,8 +23,8 @@
 
   const load = $derived(loadText(print));
   const chat = $derived(core.chat);
-  /** The photo can go to the assistant. */
-  const sendable = $derived(print.photo !== null && !print.photo.missing && chat.model !== null);
+  /** The photo can go to the assistant. A program from outside that works in the conversation is another reader (F-310). */
+  const sendable = $derived(print.photo !== null && !print.photo.missing && chat.model !== null && chat.program === null);
 </script>
 
 {#if part === 'above'}
@@ -56,6 +56,8 @@
     <!-- Where the photo goes stands above the button that sends it. -->
     {#if chat.model === null}
       <p class="muted">{t('printFailure.whyNoModel')}</p>
+    {:else if chat.program !== null}
+      <p class="muted">{t('printFailure.whyProgram')}</p>
     {:else if sendable}
       <p class="muted">{chat.abilities.images ? photoGoes(core.models) : t('printFailure.noImages')}</p>
     {/if}

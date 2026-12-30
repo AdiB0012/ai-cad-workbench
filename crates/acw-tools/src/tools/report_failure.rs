@@ -62,15 +62,25 @@ pub struct ReportFailureInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(png|jpg|webp)$"))]
     pub photo: Option<String>,
-    /// Takes the place of the record's note. Without it that one stays.
+    /// Takes the place of the record's note, and an empty one removes it.
+    /// Without it that one stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<Note>,
+    #[schemars(length(max = 300))]
+    pub note: Option<String>,
 }
 
 impl Validate for ReportFailureInput {
     fn validate(&self) -> Result<(), Problem> {
         if self.cause == WentWrong::DoesNotFit && self.photo.is_some() {
             return Err(Problem::new("photo", "only a print that failed keeps one"));
+        }
+        let chars = self.note.as_ref().map_or(0, |note| note.chars().count());
+        if chars > Note::MAX_CHARS {
+            let why = format!(
+                "a note is up to {} characters, not {chars}",
+                Note::MAX_CHARS
+            );
+            return Err(Problem::new("note", why));
         }
         known_photo("photo", self.photo.as_deref())
     }

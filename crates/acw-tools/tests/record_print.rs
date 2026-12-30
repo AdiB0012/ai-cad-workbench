@@ -351,6 +351,17 @@ fn what_went_wrong_can_be_said_later_and_said_again() {
     );
     assert_eq!(print.note.as_deref(), Some("At the hole"));
 
+    // An empty note takes the one there is away.
+    let input = json!({ "record": 1, "cause": "broke_elsewhere", "note": "" });
+    assert!(report(&mut path, input).ok);
+    assert_eq!(state(&path).print(1).unwrap().note, None);
+    let input = json!({ "record": 1, "cause": "broke_elsewhere", "note": "x".repeat(301) });
+    let (code, field, _) = refused(&report(&mut path, input));
+    assert_eq!(
+        (code, field.as_deref()),
+        (ErrorCode::InvalidInput, Some("note"))
+    );
+
     let fits = report(&mut path, json!({ "record": 1, "cause": "does_not_fit" }));
     assert_eq!(fits.measure["result"], "ok");
     let print = state(&path).print(1).unwrap();

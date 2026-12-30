@@ -46,6 +46,8 @@
   /** Why the assistant cannot be asked about the print now (F-907). */
   function cannotAsk(): MessageKey | null {
     if (core.chat.model === null) return 'printFailure.whyNoModel';
+    // F-310: what the user says now goes to the program, and the photo with it.
+    if (core.chat.program !== null) return 'printFailure.whyProgram';
     if (view.searching) return 'printFailure.whySearching';
     return core.pending === 0 && core.pendingChange === null && core.chat.turn === null ? null : 'printFailure.whyBusy';
   }

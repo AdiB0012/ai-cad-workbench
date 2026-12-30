@@ -92,7 +92,7 @@ pub enum Remedy {
     Shape,
     /// The part lies so that nothing hangs over.
     NoOverhang,
-    /// The part lies so that its layers run along the load.
+    /// The part lies so that less of the load pulls its layers apart.
     AlongLayers,
     /// The sharp inside corners get rounded.
     RoundCorners,
@@ -124,7 +124,7 @@ impl Remedy {
             Self::Shape => "this shape holds itself up while it prints",
             Self::NoOverhang => "lying this way nothing hangs over",
             Self::AlongLayers => {
-                "a print is weakest between its layers, and this way they run along the load"
+                "a print is weakest between its layers, and this way less of the load pulls them apart"
             }
             Self::RoundCorners => "a sharp inside corner is where a crack starts",
             Self::ThickerWalls => "a wall that carries a load needs about five lines of plastic",

@@ -70,7 +70,7 @@ describe('a print that went wrong, in words', () => {
   it('says which way the part is loaded, and who said so', () => {
     const of = (load: FailedPrintView['load']) => loadText({ load } as FailedPrintView);
     expect(of(null)).toBeNull();
-    expect(of({ axis: 'X', named: false })).toContain("the part's longest side");
+    expect(of({ axis: 'X', named: false })).toContain('most of the load along X, its longest side');
     expect(of({ axis: 'Z', named: true })).toBe('The changes go by the main load you set, along Z.');
   });
 

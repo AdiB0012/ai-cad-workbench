@@ -86,7 +86,10 @@ pub struct NotTheDesign {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Load {
     pub axis: Axis,
-    /// Whether the user named it. Else it is the part's longest side.
+    /// Whether the user named it. Else it is the part's longest side, which
+    /// says where a corner counts. The ways to lie then go by all three
+    /// sides, most by this one (F-506): a part that broke between its layers
+    /// was loaded across them, so this side alone would hide what helps.
     pub named: bool,
 }
 
@@ -548,8 +551,11 @@ impl FailureSearch {
         Ok(match new.as_slice() {
             [] => Laid::Clean,
             all if all.iter().any(|r| r.status == Status::Fail) => Laid::No,
-            // What supports do not answer is no price of a turn.
-            [first, ..] if new.iter().all(|r| SAGS.contains(&r.check)) => {
+            // Supports are the price of stronger layers alone, and
+            // what they do not answer is no price of a turn.
+            [first, ..]
+                if why == Remedy::AlongLayers && new.iter().all(|r| SAGS.contains(&r.check)) =>
+            {
                 Laid::Warns(Box::new((*first).clone()))
             }
             _ => Laid::No,
@@ -890,6 +896,21 @@ mod tests {
         // The longest side stood in for the load.
         let load = search.load().unwrap();
         assert!(load.axis == Axis::Y && !load.named);
+    }
+
+    /// Supports are the price of stronger layers alone. A part that
+    /// came off the plate is not helped by a turn that asks for them.
+    #[test]
+    fn a_wider_foot_brings_no_supports() {
+        let ways = vec![
+            way("now", 100.0, 100.0, true),
+            way("wide", 200.0, 100.0, false),
+        ];
+        for cause in [Cause::CameOff, Cause::CornerLifted] {
+            let mut shop = Shop::new(ways.clone()).finds("wide", "overhang", "warn");
+            let search = run(&mut shop, made_of("pla"), cause);
+            assert!(of(&search, Remedy::WiderFoot).is_none());
+        }
     }
 
     #[test]

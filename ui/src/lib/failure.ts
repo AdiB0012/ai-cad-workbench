@@ -21,6 +21,7 @@ export const REFUSED = [
   'no_print_failure',
   'photo_kind',
   'photo_missing',
+  'program_at_work',
   'stale',
   'no_fix',
   'no_failure',

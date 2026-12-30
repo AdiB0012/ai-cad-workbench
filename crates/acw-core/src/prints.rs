@@ -228,13 +228,19 @@ impl PrintRecord {
         self.result == PrintResult::Ok && !self.test_piece && self.version == version
     }
 
+    /// Whether the user could try how the part fits: it came out. One that
+    /// broke after they said how it fits did too (F-907).
+    pub fn came_out(&self) -> bool {
+        self.result == PrintResult::Ok || self.fit.is_some()
+    }
+
     /// Whether the print shows how `point` fits as the part is drawn now,
     /// in version `current`: it came out, and it is a print of that version
     /// or has the feature at the same size. A test piece holds only what it
     /// names.
     pub fn shows(&self, point: &FitPoint, current: &str) -> bool {
-        self.result == PrintResult::Ok
-            && (self.is_of(current)
+        self.came_out()
+            && ((!self.test_piece && self.version == current)
                 || self
                     .drawn_mm
                     .get(&point.feature)
@@ -749,6 +755,33 @@ mod tests {
         assert!(!old.shows(&inserts, &"b".repeat(VERSION_LEN)));
         let failed = record("lid", 'a', PrintResult::Failed);
         assert!(!failed.shows(&inserts, &"a".repeat(VERSION_LEN)));
+    }
+
+    /// F-907: a part that broke after the user said how it fits still speaks
+    /// for its fits, and counts neither as printed nor as confirmed.
+    #[test]
+    fn a_part_that_broke_later_still_shows_how_it_fit() {
+        let a = "a".repeat(VERSION_LEN);
+        let points = [point("inserts", true)];
+        for verdict in [Verdict::TooTight, Verdict::Fits] {
+            let mut broke = printed_on("p1s", 'a', verdict);
+            assert!(broke.is_of(&a));
+            broke.result = PrintResult::Failed;
+            broke.failure = Some(Failure {
+                cause: Cause::BrokeElsewhere,
+                photo: None,
+            });
+            assert_eq!(broke.problem(), None);
+            assert!(broke.shows(&points[0], &a) && !broke.is_of(&a));
+            assert!(!fit_confirmed(&broke, &points));
+            let mut state = ProjectState::new();
+            state
+                .apply(&ChangeSet::default().add_print(1, broke))
+                .unwrap();
+            assert_eq!(printed(&state, "lid", &a), None);
+            let told = told(&state, "lid", &a, &points, "p1s", "pla");
+            assert_eq!((told[0].record, told[0].fit.fit), (1, verdict));
+        }
     }
 
     /// F-513: a test piece of a seat speaks for the seat at its size and for

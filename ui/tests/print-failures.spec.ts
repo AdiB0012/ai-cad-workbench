@@ -68,7 +68,7 @@ test('a failed print leads to a change of the part, and the next print names it 
   await expect(card(page).getByRole('heading', { level: 3 })).toHaveText('Motor mount: Broke along a layer');
   await expect(card(page)).toContainText('Snapped at the foot');
   await expect(card(page).getByRole('img', { name: 'Photo of the failed print' })).toBeVisible();
-  await expect(card(page)).toContainText("The app takes the load to run along X, the part's longest side.");
+  await expect(card(page)).toContainText("the app goes by the part's shape: most of the load along X, its longest side, and less along the others.");
   const petg = changes(page).filter({ hasText: 'Print it in PETG instead of PLA' });
   await expect(petg).toContainText('Its layers hold 35 MPa, those of PLA 31 MPa.');
   await expect(petg).toHaveAttribute('title', /^Source: /);
@@ -160,5 +160,66 @@ test('the photo goes to the assistant only with the click that says so (F-907, D
   await card(page).getByRole('button', { name: 'Ask with the photo' }).click();
   await expect(chat.getByRole('list', { name: 'Images' }).getByRole('listitem')).toHaveText(['print.jpg']);
   expect((await sent(page, 'chat_ask_print')).map((args) => (args as { photo: boolean }).photo)).toEqual([false, true]);
+  expect(errors).toEqual([]);
+});
+
+test('the note can go, and undo closes the form of a print that is gone (F-907)', async ({ page }) => {
+  const { errors } = await openProject(page);
+  await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
+  await form(page).getByRole('radio', { name: 'Failed' }).check();
+  await form(page).getByRole('radio', { name: 'Strings' }).check();
+  await form(page).getByRole('textbox', { name: /Note/ }).fill('Like a spider web');
+  await form(page).getByRole('button', { name: 'Record' }).click();
+  await card(page).getByRole('button', { name: 'Leave it as it is' }).last().click();
+  const record = records(page, 'motor_mount').first();
+  await expect(record).toContainText('Like a spider web');
+
+  const again = prints(page).getByRole('group', { name: 'What went wrong with a print of Motor mount' });
+  await record.getByRole('button', { name: 'Change what went wrong…' }).click();
+  await expect(again.getByRole('textbox', { name: /Note/ })).toHaveValue('Like a spider web');
+  await again.getByRole('textbox', { name: /Note/ }).fill('');
+  await again.getByRole('button', { name: 'Save' }).click();
+  await expect(again).toHaveCount(0);
+  await expect(record).toContainText('Strings');
+  await expect(record).not.toContainText('Like a spider web');
+  await card(page).getByRole('button', { name: 'Leave it as it is' }).last().click();
+
+  // Both steps back with the form open: the print is gone, and another one can be recorded.
+  await record.getByRole('button', { name: 'Change what went wrong…' }).click();
+  await expect(again).toBeVisible();
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  await undo.click();
+  await expect(records(page, 'motor_mount')).toHaveCount(0);
+  await expect(again).toHaveCount(0);
+  await expect(prints(page).getByRole('button', { name: 'Mark as printed…' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a program from outside in the conversation gets neither the question nor the photo (F-907, F-310)', async ({ page }) => {
+  const { errors } = await openProject(page);
+  await page.evaluate((photo) => window.__acwMockCore?.pickPhoto(photo), MOCK_PHOTO);
+  await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
+  await form(page).getByRole('radio', { name: 'Failed' }).check();
+  await form(page).getByRole('radio', { name: 'Came off the plate' }).check();
+  await form(page).getByRole('button', { name: 'Add a photo…' }).click();
+  await form(page).getByRole('button', { name: 'Record' }).click();
+  await expect(card(page).getByRole('button', { name: 'Ask with the photo' })).toBeEnabled();
+
+  // Its plan waits for the user, whose next words go to it.
+  await page.evaluate(async () => {
+    const core = window.__acwMockCore;
+    await core?.invoke('clients_set_on', { on: true });
+    core?.connectProgram('Claude Code');
+    const input = { summary: 'A thicker base plate', steps: ['Make it 5 mm thick'], assertions: [{ id: 'ok', kind: 'checks_pass', part: 'motor_mount' }] };
+    core?.scriptReply({ pieces: [], calls: [{ id: 'mcp-plan', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
+    core?.programBegins('Claude Code', 'Make the base thicker');
+  });
+  await expect(page.getByRole('complementary', { name: 'Assistant', exact: true })).toContainText('A thicker base plate');
+  await expect(card(page)).toContainText('Another program works in the conversation, and what you say there goes to it.');
+  await expect(card(page).getByRole('button', { name: 'Ask the assistant' })).toBeDisabled();
+  await expect(card(page).getByRole('button', { name: 'Ask with the photo' })).toHaveCount(0);
+  await expect(card(page)).not.toContainText('Anthropic');
+  expect(await sent(page, 'chat_ask_print')).toEqual([]);
   expect(errors).toEqual([]);
 });

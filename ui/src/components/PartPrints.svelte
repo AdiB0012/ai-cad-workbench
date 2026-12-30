@@ -83,13 +83,16 @@
     });
   });
 
-  // The form is for one part of one project: another part in view, or
-  // another project, closes it, so its note never reaches another part.
+  // The form is for one part of one project, or for one print of it: another
+  // part in view, or another project, closes it, so its note never reaches
+  // another part. So does an undo that takes the print away.
   $effect(() => {
     const id = shown?.id;
     const folder = core.project?.folder ?? '';
     const open = view.recording;
-    if (open && (id !== open.part || folder !== open.folder)) untrack(() => (view.recording = null));
+    if (!open) return;
+    const gone = open.record !== null && !shown?.prints.some((print) => print.id === open.record);
+    if (id !== open.part || folder !== open.folder || gone) untrack(() => (view.recording = null));
   });
 
   // A form just opened takes the focus, once the palette or the menu that

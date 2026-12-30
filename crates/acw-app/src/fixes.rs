@@ -152,7 +152,8 @@ pub struct FailedPrintView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LoadView {
     pub axis: Axis,
-    /// The user named it. Else it is the part's longest side.
+    /// The user named it. Else it is the part's longest side, which takes
+    /// the most of the load.
     pub named: bool,
 }
 

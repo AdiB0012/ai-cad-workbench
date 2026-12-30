@@ -14017,8 +14017,9 @@
             ]
           },
           "note": {
-            "$ref": "#/$defs/print_note",
-            "description": "Takes the place of the record's note. Without it that one stays."
+            "description": "Takes the place of the record's note, and an empty one removes it.\nWithout it that one stays.",
+            "maxLength": 300,
+            "type": "string"
           },
           "photo": {
             "description": "The photo's file in the project: its SHA-256 and what it is. The\napp puts it there when the user picks one. Without it the record keeps\nnone.",

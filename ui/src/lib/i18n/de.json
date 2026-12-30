@@ -4782,7 +4782,7 @@
   "printFailure.searching": "Änderungen werden am Teil ausprobiert…",
   "printFailure.none": "Keine Änderung am Teil hilft hier. Es hat sie schon, oder sie brächten neue Probleme.",
   "printFailure.tried": "Jede Änderung wurde einzeln ausprobiert: Das Teil lässt sich neu berechnen, und keine Prüfung findet etwas Neues.",
-  "printFailure.loadLongest": "Die App nimmt an, dass die Last entlang {axis} wirkt, der längsten Seite des Teils. Wirkt sie anders, stellen Sie die Hauptlast unter Prüfungen ein.",
+  "printFailure.loadLongest": "Die Hauptlast ist nicht eingestellt. Die App geht darum nach der Form des Teils: am meisten Last entlang {axis}, der längsten Seite, und weniger entlang der anderen. Wirkt sie anders, stellen Sie die Hauptlast unter Prüfungen ein.",
   "printFailure.loadNamed": "Die Änderungen richten sich nach der Hauptlast, die Sie eingestellt haben, entlang {axis}.",
   "printFailure.brings": "Es braucht dann Stützen.",
   "printFailure.holds": "Seine Schichten halten {mpa} MPa, die von {was} {wasMpa} MPa.",
@@ -4799,7 +4799,7 @@
   "printFailure.why.less_warp": "Dieses Material zieht seine Ecken beim Abkühlen weniger hoch.",
   "printFailure.why.shape": "Diese Form trägt sich beim Drucken selbst.",
   "printFailure.why.no_overhang": "So gelegt hängt nichts über.",
-  "printFailure.why.along_layers": "Ein Druck ist zwischen seinen Schichten am schwächsten. So laufen sie entlang der Last.",
+  "printFailure.why.along_layers": "Ein Druck ist zwischen seinen Schichten am schwächsten. So zieht weniger von der Last sie auseinander.",
   "printFailure.why.round_corners": "Ein Riss beginnt an einer scharfen Innenecke.",
   "printFailure.why.thicker_walls": "Eine Wand, die Last trägt, braucht etwa fünf Bahnen Kunststoff.",
   "printFailure.why.stronger": "Die Schichten dieses Materials halten besser zusammen.",
@@ -4830,6 +4830,7 @@
   "printFailure.whyNoModel": "Verbinden Sie in den Einstellungen ein Modell, um den Assistenten zu fragen.",
   "printFailure.whySearching": "Warten Sie, bis die App die Änderungen ausprobiert hat.",
   "printFailure.whyBusy": "Erledigen Sie zuerst, was auf Sie wartet.",
+  "printFailure.whyProgram": "Im Gespräch arbeitet ein anderes Programm, und was Sie dort sagen, geht an dieses. Schließen Sie das zuerst ab, oder trennen Sie das Programm.",
   "printFailure.ask.came_off": "Mein Druck von {part} hat sich von der Platte gelöst. Was soll ich ändern?",
   "printFailure.ask.corner_lifted": "An meinem Druck von {part} hat sich eine Ecke gehoben. Was soll ich ändern?",
   "printFailure.ask.sagged": "An meinem Druck von {part} hing etwas durch. Was soll ich ändern?",
@@ -4840,5 +4841,6 @@
   "chat.facts": "Was die App dem Assistenten gesagt hat",
   "failure.photo_kind": "Das ist kein Foto in JPEG, PNG oder WebP. Speichern Sie ein Foto einer anderen Art, etwa HEIC, zuerst als JPEG.",
   "failure.photo_missing": "Das Foto ist nicht mehr im Projektordner.",
+  "failure.program_at_work": "Im Gespräch arbeitet ein anderes Programm, und was Sie dort sagen, geht an dieses. Schließen Sie das zuerst ab, oder trennen Sie das Programm.",
   "failure.no_print_failure": "Dieser Druck sagt nicht, was schiefging. Geben Sie das zuerst an."
 }

@@ -240,3 +240,17 @@ test('a part without holes by kind is confirmed as a whole, and a failed print a
   await expect(report(page, 'motor_mount')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('a part that broke after the report keeps what was said of its fits (F-907, F-904)', async ({ page }) => {
+  const { errors } = await openHinges(page);
+  await say(page, 'inserts', 'Too tight');
+  await expect(option(page, 'this_part')).toBeVisible();
+  const record = prints(page).locator('li[data-print="1"]');
+  await record.getByRole('button', { name: 'Something is wrong with it…' }).click();
+  await prints(page).getByRole('radio', { name: 'Broke elsewhere' }).check();
+  await prints(page).getByRole('button', { name: 'Save' }).click();
+  await expect(record).toHaveAttribute('data-result', 'failed');
+  await expect(answer(page, 'inserts', 'Too tight')).toBeChecked();
+  await expect(option(page, 'this_part').getByRole('button', { name: 'Correct this part' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
