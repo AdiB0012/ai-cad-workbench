@@ -119,7 +119,7 @@ pub use motion::MovingJoint;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use plates::{BuildPlate, Piece, PieceId, Plates};
 pub use prices::{Price, Prices};
-pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
+pub use prints::{Failure, FeatureFit, FitReport, PrintRecord, PrintResult};
 pub use project_plan::ProjectPlan;
 pub use reference::ReferenceFile;
 pub use resolution::Resolution;

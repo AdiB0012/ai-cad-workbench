@@ -70,6 +70,7 @@ import type {
   PartView,
   Patch,
   PickedFile,
+  TakenPhoto,
   Piece,
   OnPlate,
   PanelView,
@@ -771,7 +772,7 @@ export class CoreState {
     return this.core.mesh(handle);
   }
 
-  /** The image `file` of a blueprint (F-700). */
+  /** The image `file` of a blueprint (F-700) or of a failed print (F-907). */
   loadImage(file: string): Promise<Blob> {
     return this.core.image(file);
   }
@@ -1096,6 +1097,11 @@ export class CoreState {
     return this.tell('chat_ask_stages', { plan });
   }
 
+  /** Asks about the failed print the fixes are for, in the words `text`; its photo goes along only with `photo` (F-907). */
+  askAboutPrint(text: string, photo: boolean): Promise<boolean> {
+    return this.tell('chat_ask_print', { text, photo });
+  }
+
   /** Approves the plan card of the reply `plan` as a run of its stages within `limits` (F-215). */
   startRun(plan: number, edited: PlanInput | null, limits: RunLimits): Promise<boolean> {
     return this.tell('chat_run', { plan, edited, limits });
@@ -1157,6 +1163,11 @@ export class CoreState {
   /** Looks for the fixes of what `check` finds at `part`, and previews the first (F-505). */
   fixFinding(part: string, check: CheckName): Promise<boolean> {
     return this.run('fix_finding', { part, check });
+  }
+
+  /** Looks for the changes that answer the print `record`, which went wrong (F-907). */
+  fixPrint(record: number): Promise<boolean> {
+    return this.run('fix_print', { record });
   }
 
   /** Shows the fix at `index` as a preview (F-214). */
@@ -1256,6 +1267,7 @@ export class CoreState {
       | 'chat_answer'
       | 'chat_approve'
       | 'chat_ask_stages'
+      | 'chat_ask_print'
       | 'chat_run'
       | 'chat_run_answer'
       | 'chat_run_go_on'
@@ -1721,6 +1733,11 @@ export class CoreState {
    */
   pickImport(title: string, filter: string): Promise<PickedFile | null | Failure> {
     return this.answered(this.core.invoke('import_pick', { title, filter }));
+  }
+
+  /** Lets the user pick the photo of a failed print (F-907), as {@link pickImport} does a file. */
+  pickPhoto(title: string, filter: string): Promise<TakenPhoto | null | Failure> {
+    return this.answered(this.core.invoke('print_photo', { title, filter }));
   }
 
   /**

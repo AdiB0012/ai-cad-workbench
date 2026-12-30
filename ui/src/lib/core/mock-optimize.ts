@@ -35,8 +35,8 @@ const FOOT_MM = 0.4;
 const open = (checks: PartChecks): CheckResult[] =>
   checks.results.filter((r) => (r.status === 'warn' || r.status === 'fail') && !checks.accepted.some((a) => a.check === r.check));
 
-/** The chamfer at the plate, as a feature of `part`. */
-function foot<M extends Model>(part: string, way: OrientationWay): { action: FixAction; make: Makes<M> } {
+/** The chamfer at the plate, as a feature of `part` that lies as `way`. */
+export function mockFoot<M extends Model>(part: string, way: OrientationWay | undefined): { action: FixAction; make: Makes<M> } {
   const intent = 'Takes up the squash of the first layer, so the part keeps its size at the plate';
   return {
     action: { kind: 'foot', edges: 4, mm: FOOT_MM },
@@ -45,7 +45,7 @@ function foot<M extends Model>(part: string, way: OrientationWay): { action: Fix
       parts: model.parts.map((p) => {
         if (p.id !== part) return p;
         const like = p.features.at(-1)!;
-        const edges = [{ id: 'e1', edge: [way.face ?? '', ''] }];
+        const edges = [{ id: 'e1', edge: [way?.face ?? '', ''] }];
         const inputs = { id: 'foot_chamfer', intent, edges, distance_mm: FOOT_MM };
         return { ...p, features: [...p.features, { ...like, id: 'foot_chamfer', name: null, kind: 'chamfer', suppressed: false, inputs }] };
       }),
@@ -69,7 +69,7 @@ function choice<M extends Model>(part: string, way: OrientationWay, findings: Ch
     makes.push((on) => ({ ...on, parts: mockFindingFixes(part, finding, on, [])[0]?.model.parts ?? on.parts }));
   }
   const needed = !way.chosen || changes.length > 0;
-  const bevel = foot<M>(part, way);
+  const bevel = mockFoot<M>(part, way);
   changes.push({ ...bevel.action, label: `Give the 4 edges the part stands on a chamfer of ${FOOT_MM} mm`, needs: [] });
   makes.push(bevel.make);
   const mended = rest.length === 0;

@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use acw_core::prints::Verdict;
+use acw_core::prints::{Cause, Failure, Verdict};
 use acw_core::{
     Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Interface, MovingJoint,
     Placement, Plates, Prices, PrintRecord, PrintResult, ReferenceFile, Resolution, Source,
@@ -447,6 +447,11 @@ fn print(part: &str, result: PrintResult) -> PrintRecord {
         }),
         outdated_by: (result == PrintResult::Failed).then(|| "Set wall to 3 mm".into()),
         test_piece: false,
+        failure: (result == PrintResult::Failed).then(|| Failure {
+            cause: Cause::CornerLifted,
+            photo: Some(format!("{}.jpg", "ab".repeat(32))),
+        }),
+        answers: (result == PrintResult::Ok).then_some(1),
     }
 }
 

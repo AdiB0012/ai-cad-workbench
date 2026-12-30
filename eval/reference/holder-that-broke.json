@@ -1,0 +1,96 @@
+{
+  "replies": [
+    {
+      "text": "Nothing about the holder: its design is not the cause. A spool that lay open beside a washing machine for a month is damp, and damp filament leaves hairs. Dry it, then print the holder again as it is."
+    },
+    {
+      "text": "A wall that carries a load needs about five lines of plastic, and these have three. I make both walls 2 mm thick, as the app worked out, and leave their height.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Both walls of the holder 2 mm thick instead of 1.2 mm, as high as before",
+            "steps": [
+              "Make the back wall 2 mm thick",
+              "Make the front wall 2 mm thick"
+            ],
+            "tools": [
+              "edit_sketch"
+            ],
+            "assertions": [
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "holder",
+                "axis": "Z",
+                "min_mm": 22.95,
+                "max_mm": 23.05
+              },
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "holder",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "prints",
+                "kind": "checks_pass",
+                "part": "holder"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both walls get thicker.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "id": "walls",
+            "part": "holder",
+            "upsert": [
+              {
+                "id": "back",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    6
+                  ],
+                  "length_mm": 60,
+                  "width_mm": 2
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "id": "walls",
+            "part": "holder",
+            "upsert": [
+              {
+                "id": "front",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    -6
+                  ],
+                  "length_mm": 60,
+                  "width_mm": 2
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both walls are 2 mm thick now and as high as before. Print it with 5 walls and 25 % infill, since the slicer's part of the strength counts as well."
+    }
+  ]
+}

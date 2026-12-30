@@ -1015,10 +1015,66 @@
       ],
       "type": "object"
     },
+    "PrintFailure": {
+      "additionalProperties": false,
+      "description": "What went wrong with a print, and the user's photo of it.",
+      "properties": {
+        "cause": {
+          "description": "What the user sees of a print that went wrong (F-907).",
+          "oneOf": [
+            {
+              "const": "came_off",
+              "description": "It came off the plate while it printed.",
+              "type": "string"
+            },
+            {
+              "const": "corner_lifted",
+              "description": "A corner lifted from the plate.",
+              "type": "string"
+            },
+            {
+              "const": "sagged",
+              "description": "Something hung down.",
+              "type": "string"
+            },
+            {
+              "const": "strings",
+              "description": "Threads between its walls.",
+              "type": "string"
+            },
+            {
+              "const": "broke_along_layer",
+              "description": "It broke between two layers.",
+              "type": "string"
+            },
+            {
+              "const": "broke_elsewhere",
+              "description": "It broke somewhere else.",
+              "type": "string"
+            }
+          ]
+        },
+        "photo": {
+          "description": "The photo's file in the project: its SHA-256 and what it is. The\napp puts it there when the user picks one.",
+          "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cause"
+      ],
+      "type": "object"
+    },
     "PrintMeasure": {
       "additionalProperties": false,
       "description": "What `record_print@1` reports.",
       "properties": {
+        "answers": {
+          "description": "The failed print of the part it is the next try after (F-907).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "part": {
           "type": "string"
         },
@@ -13551,15 +13607,19 @@
       ],
       "example": {
         "input": {
-          "note": "Slight stringing between the screw bosses",
+          "failure": {
+            "cause": "corner_lifted"
+          },
+          "note": "The corner at the cable slot",
           "part": "motor_mount",
-          "result": "ok"
+          "result": "failed"
         },
         "measure": {
+          "answers": 2,
           "part": "motor_mount",
           "piece_count": 1,
           "record": 3,
-          "result": "ok",
+          "result": "failed",
           "target": "p1s_pla",
           "version": "1a2b3c4d"
         }
@@ -13573,6 +13633,10 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "failure": {
+            "$ref": "#/$defs/PrintFailure",
+            "description": "What went wrong with a print that failed (F-907)."
+          },
           "note": {
             "$ref": "#/$defs/print_note"
           },
@@ -13613,6 +13677,12 @@
         "additionalProperties": false,
         "description": "What `record_print@1` reports.",
         "properties": {
+          "answers": {
+            "description": "The failed print of the part it is the next try after (F-907).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "part": {
             "type": "string"
           },
@@ -13665,7 +13735,8 @@
       "name": "record_print",
       "requirements": [
         "F-903",
-        "F-900"
+        "F-900",
+        "F-907"
       ],
       "risk": "never_ai",
       "summary": "The user marks a part version as printed, with target, material and result.",
@@ -13876,6 +13947,182 @@
       ],
       "risk": "safe",
       "summary": "Rename a parameter everywhere it is used.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "cause": "broke_along_layer",
+          "note": "At the foot of the arm, after a week in the car",
+          "record": 3
+        },
+        "measure": {
+          "cause": "broke_along_layer",
+          "part": "motor_mount",
+          "record": 3,
+          "result": "failed"
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "report_failure@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "description": "What went wrong, as the user sees it.",
+            "oneOf": [
+              {
+                "const": "came_off",
+                "description": "It came off the plate while it printed.",
+                "type": "string"
+              },
+              {
+                "const": "corner_lifted",
+                "description": "A corner lifted from the plate.",
+                "type": "string"
+              },
+              {
+                "const": "sagged",
+                "description": "Something hung down.",
+                "type": "string"
+              },
+              {
+                "const": "strings",
+                "description": "Threads between its walls.",
+                "type": "string"
+              },
+              {
+                "const": "broke_along_layer",
+                "description": "It broke between two layers.",
+                "type": "string"
+              },
+              {
+                "const": "broke_elsewhere",
+                "description": "It broke somewhere else.",
+                "type": "string"
+              },
+              {
+                "const": "does_not_fit",
+                "description": "It came out, and does not fit. The record then says that it came\nout, and report_fit takes what does not fit.",
+                "type": "string"
+              }
+            ]
+          },
+          "note": {
+            "description": "Takes the place of the record's note, and an empty one removes it.\nWithout it that one stays.",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "photo": {
+            "description": "The photo's file in the project: its SHA-256 and what it is. The\napp puts it there when the user picks one. Without it the record keeps\nnone.",
+            "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
+            "type": "string"
+          },
+          "record": {
+            "description": "The print that went wrong, by its record's id in prints.jsonl.",
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "record",
+          "cause"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `report_failure@1` reports.",
+        "properties": {
+          "cause": {
+            "description": "What the user sees of the print.",
+            "oneOf": [
+              {
+                "const": "came_off",
+                "description": "It came off the plate while it printed.",
+                "type": "string"
+              },
+              {
+                "const": "corner_lifted",
+                "description": "A corner lifted from the plate.",
+                "type": "string"
+              },
+              {
+                "const": "sagged",
+                "description": "Something hung down.",
+                "type": "string"
+              },
+              {
+                "const": "strings",
+                "description": "Threads between its walls.",
+                "type": "string"
+              },
+              {
+                "const": "broke_along_layer",
+                "description": "It broke between two layers.",
+                "type": "string"
+              },
+              {
+                "const": "broke_elsewhere",
+                "description": "It broke somewhere else.",
+                "type": "string"
+              },
+              {
+                "const": "does_not_fit",
+                "description": "It came out, and does not fit. The record then says that it came\nout, and report_fit takes what does not fit.",
+                "type": "string"
+              }
+            ]
+          },
+          "part": {
+            "type": "string"
+          },
+          "record": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "result": {
+            "description": "What the record says of the print now.",
+            "oneOf": [
+              {
+                "const": "ok",
+                "description": "The part came off the plate and can be used.",
+                "type": "string"
+              },
+              {
+                "const": "failed",
+                "description": "The print failed. It is kept as history, and the part does not count\nas printed.",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "record",
+          "part",
+          "cause",
+          "result"
+        ],
+        "type": "object"
+      },
+      "name": "report_failure",
+      "requirements": [
+        "F-907",
+        "F-903",
+        "F-900"
+      ],
+      "risk": "never_ai",
+      "summary": "The user says what went wrong with a print that is recorded, with a photo and a note.",
       "version": 1
     },
     {

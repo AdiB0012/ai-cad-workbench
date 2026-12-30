@@ -359,6 +359,24 @@ export interface PartView {
   follows?: string;
 }
 
+/** A photo that waits for the record of its print (F-907): its file in the project and its size in pixels. */
+export interface TakenPhoto {
+  file: string;
+  size_px: [number, number];
+}
+
+/** What the user sees of a print that went wrong (F-907). */
+export type FailureCause = 'came_off' | 'corner_lifted' | 'sagged' | 'strings' | 'broke_along_layer' | 'broke_elsewhere';
+
+/** The same as the user picks it: a part that does not fit did come out, so its record holds no failure. */
+export type WentWrong = FailureCause | 'does_not_fit';
+
+/** The photo of a failed print: its file in the project, and whether the folder lacks it, as after a clone. */
+export interface PhotoView {
+  file: string;
+  missing: boolean;
+}
+
 /** A print of a part version that the user recorded (F-903). */
 export interface PrintView {
   id: number;
@@ -394,6 +412,10 @@ export interface PrintView {
   whole: boolean;
   /** The part is Fit confirmed by this print (F-900). */
   confirmed: boolean;
+  /** What went wrong, where the user said so (F-907). */
+  failure: { cause: FailureCause; photo: PhotoView | null } | null;
+  /** The failed print of the part it was the next try after; `cause` is `null` where nobody said what went wrong. */
+  answers: { id: number; at: string; cause: FailureCause | null } | null;
 }
 
 /** A hole, a seat or one side of a joint. */
@@ -1510,7 +1532,54 @@ export type FixAction =
   | { kind: 'turn'; face?: string; up?: string }
   // What "Optimize for printing" adds: a radius in sharp inside corners across the main load, or a chamfer where one would hang over, and the chamfer at the plate.
   | { kind: 'round'; corners: number; mm: number; bevel: boolean }
-  | { kind: 'foot'; edges: number; mm: number };
+  | { kind: 'foot'; edges: number; mm: number }
+  // For a print that went wrong (F-907): another material, with the heat each stands and what each holds across its layers, or several changes of one kind.
+  | { kind: 'material'; id: string; was: string; name: string; was_heat_c: number | null; heat_c: number | null; was_z_mpa: number; z_mpa: number; care: FilamentCare[] }
+  | { kind: 'together'; actions: FixAction[] };
+
+/** Why a change of the design answers a failed print (F-907). */
+export type PrintRemedy = 'wider_foot' | 'foot_chamfer' | 'less_warp' | 'shape' | 'no_overhang' | 'along_layers' | 'round_corners' | 'thicker_walls' | 'stronger';
+
+/** A cause of a failed print that no change of the design cures (F-907). */
+export type OutsideCause =
+  | 'dirty_plate'
+  | 'first_layer'
+  | 'wrong_plate'
+  | 'cold_bed'
+  | 'no_brim'
+  | 'draught'
+  | 'strong_fan'
+  | 'no_supports'
+  | 'weak_fan'
+  | 'too_fast'
+  | 'too_hot'
+  | 'too_cold'
+  | 'wet_filament'
+  | 'retraction'
+  | 'worn_nozzle'
+  | 'clogged_nozzle'
+  | 'few_walls';
+
+/** A print that went wrong, and what is not the design (F-907). */
+export interface FailedPrintView {
+  part: string;
+  record: number;
+  /** When it was recorded, in UTC. */
+  at: string;
+  cause: FailureCause;
+  note: string | null;
+  photo: PhotoView | null;
+  /** The part has changed since: the changes are tried on it as it is now. */
+  changed: boolean;
+  /** The rules know a change of the design for this at all. */
+  may_be_the_design: boolean;
+  /** The main load the changes go by, where the failure is about one; `named` by the user, or the part's longest side, which takes the most of it. */
+  load: { axis: 'X' | 'Y' | 'Z'; named: boolean } | null;
+  /** The causes outside the design, the likeliest first. */
+  outside: { what: OutsideCause; at: 'slicer' | 'printer' | 'filament'; sources: Source[] }[];
+  /** What the changes leave alone, and why. */
+  left: LeftAlone[];
+}
 
 /**
  * A fix the core tried and that rebuilds (F-214). `change` says what becomes
@@ -1518,17 +1587,26 @@ export type FixAction =
  * fix, or left out. Without a change there is none. `result` is what the
  * print check that found something says after the fix (F-505).
  */
-export type Fix = FixAction & { change?: 'corrected' | 'kept' | 'dropped' | null; result?: CheckResult };
+export type Fix = FixAction & {
+  change?: 'corrected' | 'kept' | 'dropped' | null;
+  result?: CheckResult;
+  /** Why it answers a failed print, the warning it brings to the part, and where the rule was published (F-907); left out for anything else. */
+  remedy?: PrintRemedy;
+  brings?: CheckResult;
+  sources?: Source[];
+};
 
-/** The fixes slice: what failed or what a print check found, and what the core offers for it (F-214, F-505). */
+/** The fixes slice: what failed, what a print check found or which print went wrong, and what the core offers for it (F-214, F-505, F-907). */
 export interface FixesView {
   /** What failed, and where; `null` for a finding. */
   error: ToolError | null;
   /** The finding of a print check the user wants fixed; `null` for a failure. */
   finding: { part: string; result: CheckResult } | null;
+  /** The print that went wrong; `null` for anything else (F-907). */
+  print: FailedPrintView | null;
   /** The hand edit that was not made, as the history would have named it; `null` for a finding, and for a part that was broken when its project opened. */
   change: string | null;
-  /** The fixes found so far, three at most. */
+  /** The fixes found so far: three at most, and for a print one of each kind. */
   fixes: Fix[];
   /** Whether the core still looks for more. */
   searching: boolean;
@@ -3362,6 +3440,8 @@ export interface ChatMessage {
   stage: { run: number; stage: number } | null;
   /** The user wanted the plan before it in stages (F-215). */
   asks_stages: boolean;
+  /** What the app told the assistant with the message, such as the changes it tried after a failed print (F-907). */
+  facts: string | null;
 }
 
 /** The user's approval of a plan card. */
@@ -4210,6 +4290,8 @@ export interface Commands {
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
   /** Asks the assistant for the plan once more, with stages (F-215). */
   chat_ask_stages: { args: { plan: number }; result: Applied };
+  /** Asks the assistant about the failed print the fixes slice is about, with what the app found; the photo goes along only with `photo` (F-907). */
+  chat_ask_print: { args: { text: string; photo: boolean }; result: Applied };
   /** Approves the plan as a run: the assistant builds its stages alone within `limits` (F-215). */
   chat_run: { args: { plan: number; edited: PlanInput | null; limits: RunLimits }; result: Applied };
   /** Answers what a stage of the run asked, one answer each; `null` takes the default (F-203, F-215). */
@@ -4252,6 +4334,8 @@ export interface Commands {
   fix_search: { args: { part: string }; result: Applied };
   /** Looks for the fixes of what a print check finds at a part; the first one found shows as a preview by itself (F-505). */
   fix_finding: { args: { part: string; check: CheckName }; result: Applied };
+  /** Looks for the changes that answer the print `record`, which went wrong as the user said (F-907). */
+  fix_print: { args: { record: number }; result: Applied };
   /** Shows the fix at `index` of the fixes slice as a preview, in place of the one shown before (F-214, F-205). */
   fix_preview: { args: { index: number }; result: Applied };
   /** Drops the previewed fix; the fixes stay on offer (F-214). */
@@ -4386,6 +4470,8 @@ export interface Commands {
    * user cancels. Only a file the project lists and lacks changes something: it goes back to its place (F-700, F-709).
    */
   import_pick: { args: { title: string; filter: string }; result: PickedFile | null };
+  /** Opens the system's file picker for the photo of a failed print, which the core makes smaller and keeps without where it was taken (F-907); `null` when the user cancels. */
+  print_photo: { args: { title: string; filter: string }; result: TakenPhoto | null };
   /** Whether the slicer works out what each part takes to print, in the background; the core keeps it in the app's settings (F-510). */
   slicing_set: { args: { on: boolean }; result: Applied };
   /** Slices every part again, after a look for the slicers (F-510). */
@@ -4419,6 +4505,7 @@ export type ChangeCommand =
   | 'chat_send'
   | 'chat_answer'
   | 'chat_approve'
+  | 'chat_ask_print'
   | 'chat_ask_stages'
   | 'chat_run'
   | 'chat_run_answer'
@@ -4435,6 +4522,7 @@ export type ChangeCommand =
   | 'decision_confirm'
   | 'fix_search'
   | 'fix_finding'
+  | 'fix_print'
   | 'fix_preview'
   | 'fix_back'
   | 'fix_accept'

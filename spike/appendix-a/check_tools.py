@@ -96,7 +96,7 @@ UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|px|deg|g|g_mm2|g_per_cm3|kj_per_m2|mpa|c
 # (F-410). `plate` and `copy` are the numbers of a build plate and of a piece
 # of a part on it (F-511).
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|answers|replaces|strength"
     r"|diametral_pitch|plate|copy)$|_count$|(^|_)teeth$"
 )
 # Numbers that have no unit in their name. `value_resolved` stands beside its
@@ -149,7 +149,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "optimize_part", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 95
+FULL_COUNT = 96
 
 
 def load() -> dict[str, Any]:

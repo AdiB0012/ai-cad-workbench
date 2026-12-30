@@ -30,6 +30,7 @@ use acw_core::fits::{self, FitUse};
 use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
 use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
+use acw_rules::Material;
 use acw_rules::component::Component;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::FitValue;
@@ -130,6 +131,11 @@ impl Executor for LibraryExecutor {
     fn components(&self) -> Vec<Component> {
         let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
         catalog.components().to_vec()
+    }
+
+    fn materials(&self) -> Vec<Material> {
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        catalog.materials().to_vec()
     }
 
     fn knows_component(&self, named: &Named) -> bool {

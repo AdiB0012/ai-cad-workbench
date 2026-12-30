@@ -34,7 +34,7 @@ use crate::collisions::{CollisionsState, CollisionsView};
 use crate::component_files::{self, ComponentFilesView, Files};
 use crate::components::{Components, ComponentsView, FromFiles};
 use crate::first_run::FirstRun;
-use crate::fixes::{Failed, FixesView};
+use crate::fixes::{Failed, FixesView, OfPrint};
 use crate::history::{SharedTimeline, Unread};
 use crate::imports::ImportsView;
 use crate::keys::{KeyStatus, KeysView};
@@ -49,7 +49,7 @@ use crate::own_layouts::{Offered, OwnLayouts};
 use crate::plate::OnPlate;
 use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
-use crate::prints::PrintView;
+use crate::prints::{PhotoView, PrintView};
 use crate::privacy::PrivacyView;
 use crate::problems::{LastRun, Problems, SessionLog};
 use crate::project_plan::ProjectPlanView;
@@ -2686,8 +2686,10 @@ impl Workbench {
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let root = opened.session.project().root().to_path_buf();
-                let listed = opened.transactions.state().references();
-                let listed = listed.map(|(file, _)| file.to_string()).collect();
+                let model = opened.transactions.state();
+                let listed = model.references().map(|(file, _)| file);
+                let listed = listed.chain(crate::imports::photos(model));
+                let listed = listed.map(str::to_string).collect();
                 self.missing = crate::imports::missing(&root, &listed);
                 self.kept = Kept::of(&root);
                 let geometry = (self.geometry)(&root);
@@ -3070,7 +3072,7 @@ impl Workbench {
         };
         let root = session.project().root().to_path_buf();
         let calls = std::iter::once((tool, input));
-        let brought = crate::imports::brought(calls, path.transactions().state());
+        let brought = crate::imports::brought(&root, calls, path.transactions().state());
         let kept = crate::imports::keep(&root, &brought)?;
         let mut sinks = Sinks {
             journal: session.journal(),
@@ -3232,6 +3234,102 @@ impl Workbench {
         Ok(())
     }
 
+    /// Looks for the changes of the part that answer the print `record`, which
+    /// went wrong as the user said (F-907). None is previewed by itself.
+    pub fn fix_print(&mut self, record: u64) -> Result<(), Failure> {
+        self.nothing_waits()?;
+        let missing = &self.missing;
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(no_project());
+        };
+        let path = &open.path;
+        if path.transactions().is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        let model = path.transactions().state();
+        let (part, cause, of) = OfPrint::of(model, record, missing).ok_or_else(|| {
+            Failure::new(
+                "no_print_failure",
+                format!("print {record} does not say what went wrong"),
+            )
+        })?;
+        if !model.part_ids().any(|id| id == part) {
+            return Err(Failure::new(
+                "part_gone",
+                format!("there is no part {part:?}"),
+            ));
+        }
+        let search = path.print_failure(&part, cause);
+        let revision = path.transactions().revision();
+        self.failed = Some(Failed::print(search, of, revision));
+        self.optimizing = None;
+        Ok(())
+    }
+
+    /// Asks the assistant about the failed print whose changes are on show,
+    /// in the user's words `text` (F-907). It gets what the app found, and the
+    /// photo only with `photo`, which is the user's click on sending it
+    /// (NF-13). The turn runs as a message's does.
+    pub fn chat_ask_print(
+        &mut self,
+        text: &str,
+        photo: bool,
+        at: &str,
+    ) -> Result<ChatTurn, Failure> {
+        self.nothing_waits()?;
+        // A program from outside that waits for the user would get the
+        // message, and with it the photo that the card says goes to the
+        // app's own model.
+        if self.program_at_work().is_some() {
+            return Err(Failure::new(
+                "program_at_work",
+                "a program from outside is at work in the conversation",
+            ));
+        }
+        let (search, of) = self
+            .failed
+            .as_ref()
+            .and_then(Failed::of_print)
+            .ok_or_else(|| {
+                Failure::new("no_print_failure", "no finished search for a failed print")
+            })?;
+        let (part, kept) = (search.part().to_string(), of.photo.clone());
+        let facts = acw_agent::print_failure::facts(
+            search,
+            acw_agent::print_failure::Print {
+                record: of.record,
+                note: of.note.as_deref(),
+                changed: of.changed,
+                photo,
+            },
+        );
+        let image = photo.then(|| self.photo_of(kept.as_ref())).transpose()?;
+        self.chat_start(at, photo, |chat, _| {
+            let image = image.map(|bytes| (crate::photo::NAME, bytes));
+            let whole = acw_agent::Selected {
+                part,
+                kind: "part".into(),
+                reference: None,
+            };
+            chat.ask(text, facts, image, vec![whole])
+        })
+    }
+
+    /// The bytes of a print's photo, for a model that reads images.
+    fn photo_of(&mut self, photo: Option<&PhotoView>) -> Result<Vec<u8>, Failure> {
+        // F-302: a model that reads no images takes none.
+        if !self.abilities().images {
+            return Err(agent_failure(AgentError::NoImageInput));
+        }
+        let gone = || Failure::new("photo_missing", "the project's folder lacks the photo");
+        let file = &photo.ok_or_else(gone)?.file;
+        let root = self.open_mut()?.root().to_path_buf();
+        acw_store::references::read(&root, file)?.ok_or_else(gone)
+    }
+
     /// Shows the fix at `index` as a preview: its calls run in a staged
     /// workspace of their own, and the ghost and the list show what they
     /// change (F-214, F-205). A fix previewed before goes first.
@@ -3259,10 +3357,13 @@ impl Workbench {
             .map_err(|err| Failure::new("refused", err.to_string()))?;
         let stopped = meter.unless(Option::is_some, || {
             calls.iter().find_map(|call| {
+                // F-209: the preview shows what the call makes, and nothing
+                // of it commits before the user's click on applying it.
+                let confirmation = clicked(path, true, &call.tool, &call.input);
                 let request = Request {
                     tool: &call.tool,
                     input: &call.input,
-                    confirmation: None,
+                    confirmation: confirmation.as_ref(),
                     at,
                 };
                 path.call(&Context::user(), request, log).error
@@ -3686,7 +3787,7 @@ impl Workbench {
         // runs, and goes back when the edit is refused.
         let root = session.project().root().to_path_buf();
         let named = calls.iter().map(|call| (call.tool.as_str(), &call.input));
-        let brought = crate::imports::brought(named, path.transactions().state());
+        let brought = crate::imports::brought(&root, named, path.transactions().state());
         let kept = crate::imports::keep(&root, &brought)?;
         let mut sinks = Sinks {
             journal: session.journal(),
@@ -5134,7 +5235,7 @@ impl Workbench {
             .zip(crate::target::of_parts(state))
             .zip(features)
             .map(|((id, made_for), features)| {
-                let printed = crate::prints::of_part(state, id, evaluation);
+                let printed = crate::prints::of_part(state, id, evaluation, &self.missing);
                 PartView {
                     id: id.to_string(),
                     name: names.remove(id).unwrap_or_default(),
