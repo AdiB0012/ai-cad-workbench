@@ -1371,8 +1371,8 @@ fn a_tray_whose_pieces_are_only_cut_or_do_not_follow_fails() {
 
     // Made whole again, right before the edit.
     let result = planted.run_rounds(&mut h, TASK, 2, |a| {
-        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
-        let plan = calls.filter(|c| c.tool == "submit_plan").next_back();
+        let mut calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let plan = calls.rfind(|c| c.tool == "submit_plan");
         let plan = &mut plan.unwrap().input;
         plan["tools"] = json!(["split_part", "set_parameter", "add_hole"]);
         // Verify would find that the tray does not fit, so the plan does not

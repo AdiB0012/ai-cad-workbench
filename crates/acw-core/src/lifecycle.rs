@@ -486,7 +486,7 @@ mod tests {
         let printed = Facts {
             prepared: &[V1],
             prints: &[print(V1)],
-            ..checked.clone()
+            ..checked
         };
         let (own, one, two) = (derive(&modeled()), derive(&checked), derive(&printed));
         let whole = of_pieces(own.clone(), &[("deck_1", &two), ("deck_2", &one)]);

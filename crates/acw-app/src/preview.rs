@@ -1208,8 +1208,11 @@ mod tests {
             let preview = view(was, now, Vec::new(), &none, &none);
             let part = preview.parts.iter().find(|p| p.part == part);
             let fields = part.unwrap().fields.clone().into_iter();
-            let fields = fields.filter(|f| f.field.starts_with("split") || f.field.starts_with("piece"));
-            fields.map(|f| (f.field, f.before, f.after)).collect::<Vec<_>>()
+            let fields =
+                fields.filter(|f| f.field.starts_with("split") || f.field.starts_with("piece"));
+            fields
+                .map(|f| (f.field, f.before, f.after))
+                .collect::<Vec<_>>()
         };
         let new = |field: &str, value: Value| (field.to_string(), None, Some(value));
         assert_eq!(
@@ -1218,7 +1221,10 @@ mod tests {
         );
         assert_eq!(
             fields(&whole, &split, "floor_2"),
-            [new("piece.number", json!(2)), new("piece.of", json!("floor"))]
+            [
+                new("piece.number", json!(2)),
+                new("piece.of", json!("floor"))
+            ]
         );
         assert_eq!(
             fields(&whole, &split, "j_pin"),
