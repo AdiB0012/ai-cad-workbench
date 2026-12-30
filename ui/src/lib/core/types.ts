@@ -607,7 +607,7 @@ export type HistoryWhat =
       format: string | null;
       /** Its path in the project folder. */
       file: string | null;
-      /** The slicer that opened it, if one did. */
+      /** The slicer that opened it, or the program that took a print to the printer, if one did. */
       slicer: string | null;
     };
 
@@ -951,6 +951,8 @@ export interface Slices {
   slicer: SlicerInUse;
   /** What each part takes to print, as the slicer works it out, and what filament costs (F-510). */
   slicing: SlicingView;
+  /** The print dialog, or `null` while it is closed (F-807). */
+  print: PrintDialogView | null;
   /** What the app does with a part that is too big for its printer, and the one it would split now (F-804). */
   splitting: SplittingView;
   /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (F-121). */
@@ -1255,6 +1257,8 @@ export interface SlicerInUse {
   chosen: ChosenSlicer | null;
   /** The name of the slicer that opens the parts; `null` when there is none. */
   in_use: string | null;
+  /** Whether Bambu Connect is there, which takes a sliced plate to the printer (F-807). */
+  connect: boolean;
 }
 
 /** The slicer the user picked: one the app found, or a program they pointed at. */
@@ -2077,6 +2081,30 @@ export interface SlicingView {
   test_piece: TestPieceSlicing | null;
 }
 
+/** What the user prints at once: a part, or a build plate by its number. */
+export type PrintOf = { part: string } | { plate: number };
+
+/** The print dialog (F-807). While neither `held`, `job` nor `not_sliced` is there, it waits for the checks and the slicer. */
+export interface PrintDialogView {
+  of: PrintOf;
+  /** Why it cannot be printed now, whatever a slicer says. */
+  held: 'gone' | 'not_checked' | 'in_the_way' | 'other_printer' | null;
+  /** It is sliced with support, since a part needs some. */
+  supports: boolean;
+  /** The sliced job that Start hands over. */
+  job: PrintJob | null;
+  not_sliced: NotSliced | null;
+}
+
+export interface PrintJob extends SlicedPart {
+  /** The job's name, which its picture and Start take: 16 hex digits. */
+  id: string;
+  /** What the slicer warns of, by its own names for that. */
+  warnings: string[];
+  /** The slicer laid a brim round a part. */
+  brim: boolean;
+}
+
 /** What a slicer says of a test piece, as {@link PartSlicing} of a part. */
 export interface TestPieceSlicing {
   /** It is sliced with support, since a block hangs over. */
@@ -2142,7 +2170,10 @@ export type NotSlicedCode =
   | 'presets_unreadable'
   | 'not_started'
   | 'failed'
-  | 'too_slow';
+  | 'too_slow'
+  // Of the print dialog alone: nothing here slices for Bambu Connect.
+  | 'no_slicer'
+  | 'not_for_connect';
 
 /** Why a part has no print time. */
 export interface NotSliced {
@@ -4620,6 +4651,12 @@ export interface Commands {
   panel_set: { args: { closed: TreeSection[]; sizes: Partial<Record<PanelId, number>> }; result: Applied };
   /** The test piece of a hole or a joint (F-513). The slicer works its print time out until another choice, or `null` once its form closes. */
   test_piece: { args: { choice: TestPieceChoice | null }; result: { revision: number; piece: TestPieceView | null } };
+  /** Opens the print dialog for a part or a plate, which is sliced for it from then on, after a look for the slicers and Bambu Connect; closes it with `null` (F-807). */
+  print_dialog: { args: { of: PrintOf | null }; result: Applied };
+  /** The plate as the job of the print dialog prints it, a PNG in base64; `null` when it cannot be drawn, or the dialog shows another job by now. */
+  print_picture: { args: { job: string }; result: string | null };
+  /** Opens Bambu Lab's page of Bambu Connect in the user's browser (F-807). */
+  connect_page: { args: NoArgs; result: null };
   /** The pictures of the build that waits for the user's Accept or Reject (`no_review`, F-205, F-206). */
   build_pictures: { args: NoArgs; result: BuildPictures };
   /** Sets the price of an adapter's model, or goes back to the built-in one with `null` (F-305). */
@@ -4818,6 +4855,7 @@ export type ChangeCommand =
   | 'slicer_use'
   | 'slicing_set'
   | 'slicing_again'
+  | 'print_dialog'
   | 'split_mode_set'
   | 'split_offer_dismiss'
   | 'filament_price_set'

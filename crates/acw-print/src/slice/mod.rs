@@ -23,10 +23,17 @@
 //! deleted by the caller. The user's own scripts and the address of their
 //! printer stay out of the job ([`may_travel`]).
 //!
+//! A job that the user is about to print ([`Job::to_print`]) also has the
+//! slicer pack the plate into a file for Bambu Connect ([`Job::pack`]).
+//!
 //! - [`presets`]: a preset with all it takes from its parents.
 //! - [`gcode`]: the time and the filament in a G-code file.
+//! - [`path`]: the way of the nozzle in it, for a picture.
+//! - [`pack`]: the file for Bambu Connect.
 
 mod gcode;
+mod pack;
+mod path;
 mod presets;
 
 use std::ffi::OsString;
@@ -40,10 +47,13 @@ use serde_json::{Map, Value, json};
 
 use crate::open::{Installed, Program, SlicerApp};
 use crate::profile::PrintDefaults;
+use crate::slicer::cache::MODEL_ID;
 use crate::slicer::orca::{conf, string, texts, user_folder};
 use crate::slicer::{Places, read_text};
 use crate::target::Target;
 use presets::{Full, Kind, Presets, Settings};
+
+pub use path::{Feature, Stretch};
 
 /// What a slicer worked out for a part.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -86,6 +96,8 @@ pub enum Unsuited {
     Filament,
     /// Its presets do not read.
     Unreadable { detail: String },
+    /// It writes no file that Bambu Connect takes.
+    NotForConnect,
 }
 
 impl fmt::Display for Unsuited {
@@ -96,6 +108,7 @@ impl fmt::Display for Unsuited {
             Self::Printer => write!(f, "it has no preset for the printer and its nozzle"),
             Self::Filament => write!(f, "it has no filament for the material on this printer"),
             Self::Unreadable { detail } => write!(f, "its presets do not read: {detail}"),
+            Self::NotForConnect => write!(f, "it writes no file that Bambu Connect takes"),
         }
     }
 }
@@ -107,6 +120,10 @@ pub struct Job {
     /// The settings files, by name.
     files: Vec<(&'static str, String)>,
     filament: gcode::Filament,
+    /// What Bambu Lab calls the printer's model, where the slicer knows it.
+    model: Option<String>,
+    /// Whether the slicer packs the plate for Bambu Connect too.
+    packs: bool,
 }
 
 /// The settings files of Bambu Studio and OrcaSlicer, and PrusaSlicer's.
@@ -119,6 +136,9 @@ const OUT: &str = "out";
 /// The G-code there, as Bambu Studio and OrcaSlicer call that of the first
 /// plate.
 const GCODE: &str = "plate_1.gcode";
+/// The plate there as Bambu Connect takes it. The slicer puts it into its
+/// output folder itself.
+const PACKED: &str = "plate.gcode.3mf";
 /// The part's 3MF in the job's folder, which the caller puts there.
 pub const PART: &str = "part.3mf";
 /// A settings folder of its own, so the user's is never touched.
@@ -197,12 +217,18 @@ impl Job {
             .unwrap_or_else(|| "High Temp Plate".into());
         process.settings.insert("curr_bed_type".into(), plate);
 
-        let own_density = own_density(target, named);
-        if let Some(density) = own_density {
+        if let Some(density) = own_density(target, named) {
             let density: Value = vec![density.to_string()].into();
             filament.settings.insert("filament_density".into(), density);
         }
+        let model = machine.settings.get("printer_model").map(string);
+        let model = model
+            .and_then(|model| presets.full(Kind::Model, model)?.ok())
+            .and_then(|model| Some(string(model.settings.get(MODEL_ID)?).to_string()))
+            .filter(|id| !id.is_empty());
         Ok(Self {
+            model,
+            packs: false,
             profile: Profile {
                 slicer: app,
                 printer: machine.name.clone(),
@@ -250,6 +276,8 @@ impl Job {
             .map(|(key, value)| format!("{key} = {}\n", string(value)))
             .collect();
         Ok(Self {
+            model: None,
+            packs: false,
             profile: Profile {
                 slicer: SlicerApp::PrusaSlicer,
                 printer: machine.name,
@@ -260,6 +288,18 @@ impl Job {
             },
             filament: gcode::Filament::of(&settings),
             files: vec![(CONFIG, text)],
+        })
+    }
+
+    /// The job with a file for Bambu Connect ([`Job::pack`]), for a plate the
+    /// user is about to print (F-807).
+    pub fn to_print(self) -> Result<Self, Unsuited> {
+        if !self.profile.slicer.packs_for_connect() {
+            return Err(Unsuited::NotForConnect);
+        }
+        Ok(Self {
+            packs: true,
+            ..self
         })
     }
 
@@ -286,6 +326,12 @@ impl Job {
     pub fn command(&self, program: &Program, folder: &Path) -> Command {
         let settings = format!("{MACHINE};{PROCESS}");
         let gcode = format!("{OUT}/{GCODE}");
+        // Without the model's triangles, which the printer does not need.
+        let pack: &[&str] = if self.packs {
+            &["--export-3mf", PACKED, "--min-save"]
+        } else {
+            &[]
+        };
         let args: &[&str] = match self.profile.slicer {
             SlicerApp::BambuStudio | SlicerApp::OrcaSlicer => &[
                 "--debug",
@@ -302,7 +348,6 @@ impl Job {
                 FILAMENT,
                 "--outputdir",
                 OUT,
-                PART,
             ],
             SlicerApp::PrusaSlicer => &[
                 "--export-gcode",
@@ -313,10 +358,9 @@ impl Job {
                 CONFIG,
                 "--output",
                 &gcode,
-                PART,
             ],
         };
-        program.slicing(args, folder)
+        program.slicing(&[args, pack, &[PART]].concat(), folder)
     }
 
     /// The numbers in the G-code the command left in `folder`, or why there
@@ -326,10 +370,37 @@ impl Job {
         if let Some(complaint) = complaint(&out) {
             return Err(complaint);
         }
-        let file =
-            std::fs::File::open(out.join(GCODE)).map_err(|_| "it wrote no G-code".to_string())?;
-        gcode::read(io::BufReader::new(file), &self.filament)
+        gcode::read(gcode_in(folder)?, &self.filament)
     }
+
+    /// Puts the plate that the command packed in `folder` to `to`, as Bambu
+    /// Connect takes it, and answers what the slicer warns of, by the names
+    /// it gives its warnings, such as `bed_temperature_too_high_than_filament`.
+    /// It comes after [`Job::read`], which says whether slicing worked.
+    pub fn pack(&self, folder: &Path, to: &Path) -> Result<Vec<String>, String> {
+        let packed = std::fs::File::open(folder.join(OUT).join(PACKED))
+            .map_err(|_| "it wrote no file with the plate".to_string())?;
+        let to = std::fs::File::create(to)
+            .map_err(|err| format!("the file with the plate was not written: {}", err.kind()))?;
+        pack::pack(
+            io::BufReader::new(packed),
+            io::BufWriter::new(to),
+            self.model.as_deref(),
+        )
+    }
+
+    /// Tells `each` printed stretch of the G-code in `folder` that can be
+    /// seen from outside, in the order they print.
+    pub fn stretches(&self, folder: &Path, each: impl FnMut(Stretch)) -> Result<(), String> {
+        path::read(gcode_in(folder)?, each)
+    }
+}
+
+/// The G-code the command left in `folder`.
+fn gcode_in(folder: &Path) -> Result<io::BufReader<std::fs::File>, String> {
+    std::fs::File::open(folder.join(OUT).join(GCODE))
+        .map(io::BufReader::new)
+        .map_err(|_| "it wrote no G-code".to_string())
 }
 
 /// What Bambu Studio or OrcaSlicer says went wrong, in the file it leaves

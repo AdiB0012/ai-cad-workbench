@@ -32,13 +32,14 @@ use crate::tools::export::VERSION_DIGITS;
 
 /// The tools whose calls write or open a file outside the model. A test
 /// holds them against the registry.
-const EXPORTS: [&str; 6] = [
+const EXPORTS: [&str; 7] = [
     "export",
     "export_plate",
     "export_shopping_list",
     "export_slicer_3mf",
     "export_test_piece",
     "open_in_slicer",
+    "start_print",
 ];
 
 /// Where the ids of the open session's entries start. The earlier sessions
@@ -132,13 +133,15 @@ pub enum What {
     },
     /// The user's word that a test piece was printed (F-513).
     TestPiece { note: Option<String> },
-    /// A file written, or opened in the slicer (F-700, F-509).
+    /// A file written, opened in the slicer or sent to print (F-700, F-509,
+    /// F-807).
     Export {
         tool: String,
         format: Option<String>,
         /// Its path in the project folder.
         file: Option<String>,
-        /// The slicer it was opened in.
+        /// The slicer it was opened in, or the program that sends it to the
+        /// printer.
         slicer: Option<String>,
     },
     /// A version the user kept (F-114). No log tells of it: its file does.
@@ -403,7 +406,9 @@ struct MovedPart {
 struct Measured {
     #[serde(default)]
     file: Value,
-    #[serde(default)]
+    /// The program that has the file now: the slicer, or the one that sends
+    /// it to the printer.
+    #[serde(default, alias = "sent_to")]
     slicer: Value,
     #[serde(default)]
     version: Value,

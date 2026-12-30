@@ -17,6 +17,7 @@ use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions, shopping};
 use acw_print::Catalog;
 use acw_print::packing::APART_MM;
 use acw_tools::geometry::{Blocked, FileLabel, PlateNow};
+use acw_tools::print_sender::{NotSent, PrintOf, PrintSender, Sent};
 use acw_tools::resolution::tag;
 use acw_tools::tools::export::Exported;
 use acw_tools::{
@@ -105,6 +106,30 @@ impl SlicerOpener for Studio {
     fn open(&self, file: &str) -> Result<String, String> {
         self.0.lock().unwrap().push(file.to_owned());
         Ok("Bambu Studio".to_owned())
+    }
+}
+
+/// The job the print dialog shows for plate 1.
+const JOB: &str = "7c1e2f903f9a2c1e";
+
+/// A print dialog that shows [`JOB`] and notes the name of each file it
+/// hands over.
+#[derive(Clone, Default)]
+struct Dialog(Arc<Mutex<Vec<String>>>);
+
+impl PrintSender for Dialog {
+    fn send(&self, of: &PrintOf, job: &str, stem: &str, name: &str) -> Result<Sent, NotSent> {
+        assert_eq!((of, job, name), (&PrintOf::Plate(1), JOB, "Plate 1"));
+        self.0.lock().unwrap().push(stem.to_owned());
+        Ok(Sent {
+            file: format!("exports/{stem}.gcode.3mf"),
+            bytes: 10,
+            to: Ok("Bambu Connect".to_owned()),
+            printer: "Bambu Lab P1S 0.4 nozzle".into(),
+            filament: "Bambu PLA Basic @BBL P1S 0.4 nozzle".into(),
+            time_s: 9000,
+            grams: 61.0,
+        })
     }
 }
 
@@ -697,6 +722,28 @@ fn a_plate_goes_out_as_one_file() {
     );
     let moved = done(&mut path, "export_plate", json!({ "plate": 1 }));
     assert_ne!(moved.measure["version"], json!(version));
+}
+
+/// F-807: a plate goes to the program that prints it under the name of the
+/// file for the slicer, so both say which version of the plate they are.
+#[test]
+fn a_plate_is_printed_as_one_job() {
+    let (path, _) = project(&[("cube", 40.0, 40.0), ("bar", 120.0, 10.0)]);
+    let dialog = Dialog::default();
+    let mut path = path.with_sender(Box::new(dialog.clone()));
+    let print = json!({ "plate": 1, "job": JOB });
+    let (field, _) = refused(&mut path, "start_print", print.clone());
+    assert_eq!(field.as_deref(), Some("plate"));
+    arrange(&mut path, &[("cube", 2), ("bar", 1)]);
+    let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    let sent = done(&mut path, "start_print", print);
+    let version = file.measure["version"].as_str().unwrap();
+    assert_eq!(
+        *dialog.0.lock().unwrap(),
+        [format!("plate-1-{version}-print")]
+    );
+    assert_eq!(sent.measure["sent_to"], "Bambu Connect");
+    assert_eq!((sent.affected, sent.change), (vec![], None));
 }
 
 /// NF-19: a refusal names its reason, so the window can say it in the user's

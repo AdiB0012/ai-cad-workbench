@@ -106,6 +106,8 @@ const REASONS: Record<NotSlicedCode, MessageKey> = {
   not_started: 'slicing.no.not_started',
   failed: 'slicing.no.failed',
   too_slow: 'slicing.no.too_slow',
+  no_slicer: 'slicing.noSlicer',
+  not_for_connect: 'slicing.no.unknown_slicer',
 };
 
 /** The reasons that are about a build plate and not a part (F-511). */

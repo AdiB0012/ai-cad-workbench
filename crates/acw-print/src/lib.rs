@@ -9,6 +9,8 @@
 //! values cites where Bambu Lab published it. Other printers are imported
 //! from the presets of an installed OrcaSlicer or PrusaSlicer (F-500).
 //!
+//! - [`connect`]: Bambu Connect on this computer, and how it gets a sliced
+//!   plate (F-807).
 //! - [`packing`]: several parts on one plate, and as few plates as they need
 //!   (F-511).
 //! - [`profile`]: the profile, how it is read and the rules it keeps.
@@ -31,6 +33,7 @@
 //! pins the table it builds with in `targets.lock`, values included
 //! (AD-13).
 
+pub mod connect;
 pub mod error;
 pub mod library;
 pub mod open;

@@ -12,9 +12,14 @@ use serde_json::Value;
 
 use super::aside::Question;
 use super::checks::Failed;
+use super::plates::plate_name;
 use super::{Gate, Run};
 use crate::error::ToolError;
+use crate::print_sender::PrintOf;
 use crate::resolution;
+use crate::tools::export::{VERSION_DIGITS, laid_tag};
+use crate::tools::export_slicer_3mf::SUFFIX;
+use acw_core::display;
 
 /// A part as a slicer gets it.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +65,37 @@ impl Gate {
     /// the caller deletes it.
     pub fn forget_slicer_file(&mut self, key: &str) {
         self.files.forget(key);
+    }
+
+    /// The name of the file that `of` in `state` is printed from, without
+    /// its extension, and what the program that prints it shows it as
+    /// (F-807). The file is named as an export for a slicer is, so it counts
+    /// for the part's status too (F-900).
+    pub fn print_name(
+        &mut self,
+        state: &ProjectState,
+        of: &PrintOf,
+    ) -> Result<(String, String), ToolError> {
+        let digits = |version: &str| version.chars().take(VERSION_DIGITS).collect::<String>();
+        let fine = resolution::tag(state.export_resolution());
+        let (name, version, shown) = match of {
+            PrintOf::Part(part) => {
+                let build = self
+                    .wanted(state, part)
+                    .map_err(|err| ToolError::invalid("part", err.message.clone()).in_part(part))?;
+                let shown = display::of_part(state, part);
+                let version = digits(build.version()) + &laid_tag(&build.lies());
+                (display::file_stem(&shown, part), version, shown)
+            }
+            PrintOf::Plate(number) => {
+                let version = self
+                    .plate_version(state, *number)
+                    .ok_or_else(|| ToolError::invalid("plate", "it cannot be printed as it is"))?;
+                let shown = plate_name(*number);
+                (super::plates::file_stem(*number), digits(&version), shown)
+            }
+        };
+        Ok((format!("{name}-{version}{fine}-{SUFFIX}"), shown))
     }
 
     fn slicer_file(

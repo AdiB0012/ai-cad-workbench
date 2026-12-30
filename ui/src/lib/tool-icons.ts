@@ -55,6 +55,7 @@ export const TOOL_ICONS: Record<BarTool, ToolIcon> = {
   plate: { lines: 'M2 12.5l8-4 8 4-8 4zM6 10.5l8 4M14 10.5l-8 4M8 9.5V6.8l2-1 2 1v2.7' },
   export: { lines: 'M13 5.8v.7l-4-4H4a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V14M9 2.5v4h4M8 10.5h10M15.5 8l2.5 2.5-2.5 2.5' },
   open: { lines: 'M12 3h5v5M17 3l-7.5 7.5M8.5 4.5H5A1.5 1.5 0 0 0 3.5 6v9A1.5 1.5 0 0 0 5 16.5h9a1.5 1.5 0 0 0 1.5-1.5v-3.5' },
+  print: { lines: 'M6 7V3h8v4M5.8 14H3V7h14v7h-2.8M6 11h8v6H6zM8 14h4' },
   mark: { lines: 'M6 7V3h8v4M5.5 14H3V7h14v3M6 11h5M6 11v6h3M11.5 14.8l2 2 4-4.5' },
   report: { lines: 'M2.5 9.5h5v4.5h5V9.5h5v8h-15zM8.2 2.5h3.6v8.3H8.2z' },
 
