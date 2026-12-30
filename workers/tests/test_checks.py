@@ -265,6 +265,14 @@ def test_a_neck_between_leaning_faces_is_measured() -> None:
     assert answer["smallest_feature"]["faces"] == [f"bar.side[w{i}]" for i in (1, 2, 4, 5)]
 
 
+@pytest.mark.parametrize("plate", [0.05, 0.2, 5.0])
+def test_a_neck_under_a_plate_is_measured_however_thin_the_plate(plate: float) -> None:
+    wide, top = 0.15 + lean(30, 5), 5 + plate
+    answer = standing([(-wide, 0), (wide, 0), (0.15, 5), (3, 5), (3, top), (-3, top), (-3, 5), (-0.15, 5)])
+    assert answer["smallest_feature"]["thinnest_mm"] == pytest.approx(0.3, abs=0.02)
+    assert answer["smallest_feature"]["faces"] == ["bar.side[w1]", "bar.side[w7]"]
+
+
 def test_a_rod_on_its_side_is_as_thick_as_its_middle() -> None:
     # Its top is round: the sides of a layer near it lean as a ridge's do.
     def rod(d: float) -> dict[str, Any]:

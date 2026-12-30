@@ -60,7 +60,7 @@ reason.
   that leaves through a face turned more than `CORNER_DEG` from facing it, or
   from facing the face it started on, measures a corner's tip, not a wall,
   and does not count. It does count where two leaning faces narrow to a neck
-  and the part goes on behind it. A ray across a stroke of a text or between
+  and the part widens again behind it. A ray across a stroke of a text or between
   two of its letters does not count either: the core checks the size of a
   text by the letters it drew, and of a gear's teeth. The answer holds
   `thinnest_mm`, the thinnest wall measured (null when no ray counts), and
@@ -183,6 +183,9 @@ CORNER_DEG = 45.0
 # Two faces stand at more than that to each other only past this, as a
 # cosine, so a ridge drawn at 45 degrees is measured on every computer.
 CORNER_SLACK = 1e-9
+# Whether a part widens again behind a neck is looked at beside the wall, as
+# far off it as this share of its thickness.
+BESIDE = 0.25
 
 
 def check_request(spec: Any) -> str | None:
@@ -350,7 +353,7 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
             start = (names[i], (b, i))
             asked = wall.points(spacing, level_min)
             # The rays under two faces that lean toward each other.
-            narrowing: list[tuple[Ray, _Tip]] = []
+            narrowing: list[tuple[Ray, _Beside]] = []
             for (at, direction, outward), met in zip(asked, meet.first([(at, way) for at, way, _ in asked]),
                                                      strict=True):
                 if met is None:
@@ -370,41 +373,37 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
                     continue
                 ray = (far, [start, end])
                 if -leaving.Dot(outward) < facing_min - CORNER_SLACK:
-                    narrowing.append((ray, _tip(at, direction, far, outward, leaving)))
+                    narrowing.append((ray, _beside(at, direction, far, outward, leaving)))
                 else:
                     rays.append(ray)
-            ends = meet.first([(tip.start, tip.way) for _, tip in narrowing])
-            rays.extend(ray for (ray, tip), met in zip(narrowing, ends, strict=True)
-                        if met is not None and met[0] > tip.reach)
+            behind = meet.first([(beside.start, beside.way) for _, beside in narrowing])
+            rays.extend(ray for (ray, beside), met in zip(narrowing, behind, strict=True)
+                        if met is not None and met[0] < beside.reach)
     return rays
 
 
-class _Tip(NamedTuple):
-    """Where two faces that lean toward each other would meet: `reach` along
-    `way` from `start`, a point between them. The body ends before that at
-    the tip of a corner, and goes on past it behind a neck."""
+class _Beside(NamedTuple):
+    """A way beside a face that leans toward another one, from `start` along
+    `way` for `reach`, which is as far as the two would meet. At the tip of a
+    corner nothing is in the way. Behind a neck the part widens again, and
+    the way runs into it."""
 
     start: gp_Pnt
     way: gp_Dir
     reach: float
 
 
-def _tip(at: gp_Pnt, direction: gp_Dir, far: float, outward: gp_Dir, leaving: gp_Dir) -> _Tip:
-    """The tip ahead of the ray from `at` along `direction` that is `far` long
-    and leaves through the face turned to `leaving`; it started on the one
-    turned to `outward`. The two stand at more than `CORNER_DEG` to each
+def _beside(at: gp_Pnt, direction: gp_Dir, far: float, outward: gp_Dir, leaving: gp_Dir) -> _Beside:
+    """The way beside the face turned to `outward`, from its point `at`. The
+    ray from there along `direction` is `far` long and leaves through the face
+    turned to `leaving`. The two stand at more than `CORNER_DEG` to each
     other, so they do meet."""
-    # From the ray's middle, the shortest way to where both planes meet.
-    one = -far / 2.0 * direction.Dot(outward)
-    other = far / 2.0 * direction.Dot(leaving)
-    across = outward.Dot(leaving)
-    square = 1.0 - across * across
-    way = (gp_Vec(outward) * ((one - across * other) / square)
-           + gp_Vec(leaving) * ((other - across * one) / square))
-    # Beside the middle, so that the way does not end on the corner's edge,
-    # where the kernel may see neither face.
-    start = at.Translated(gp_Vec(direction) * (far / 4.0))
-    return _Tip(start, gp_Dir(way), way.Magnitude())
+    # Along the face, the shortest way to the other one.
+    way = gp_Vec(leaving) - gp_Vec(outward) * leaving.Dot(outward)
+    # A little off the face, so that one that is all but flat does not get in
+    # its own way.
+    start = at.Translated(gp_Vec(direction) * (-far * BESIDE))
+    return _Beside(start, gp_Dir(way), far * leaving.Dot(direction) / way.Magnitude())
 
 
 class _Meet:
