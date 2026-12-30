@@ -244,12 +244,12 @@
             {/if}
           </div>
         {:else}
-        <div class="pieces">
-          <p class="piece" title={t('joint.first')}><i class="swatch a"></i><span>{t('selection.face', { part: partName(a.part), name: a.face })}</span></p>
-          <ActionButton id="joint.swap" variant="text" tone="secondary" />
-          <p class="piece" title={t('joint.second')}><i class="swatch b"></i><span>{t('selection.face', { part: partName(b.part), name: b.face })}</span></p>
-          <ActionButton id="joint.other" variant="text" />
-        </div>
+          <div class="pieces">
+            <p class="piece" title={t('joint.first')}><i class="swatch a"></i><span>{t('selection.face', { part: partName(a.part), name: a.face })}</span></p>
+            <ActionButton id="joint.swap" variant="text" tone="secondary" />
+            <p class="piece" title={t('joint.second')}><i class="swatch b"></i><span>{t('selection.face', { part: partName(b.part), name: b.face })}</span></p>
+            <ActionButton id="joint.other" variant="text" />
+          </div>
         {/if}
         <div class="apart" role="radiogroup" aria-labelledby="joint-apart">
           <span id="joint-apart">{t('joint.apart')}</span>

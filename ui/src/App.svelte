@@ -22,7 +22,6 @@
   import Notice from './components/Notice.svelte';
   import OptimizePanel from './components/OptimizePanel.svelte';
   import OptimizeWaits from './components/OptimizeWaits.svelte';
-  import SplitCard from './components/SplitCard.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
@@ -35,6 +34,7 @@
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
+  import SplitCard from './components/SplitCard.svelte';
   import StartPage from './components/StartPage.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TargetPicker from './components/TargetPicker.svelte';
