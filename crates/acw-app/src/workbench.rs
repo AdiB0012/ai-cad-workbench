@@ -10432,7 +10432,7 @@ mod tests {
         assert_eq!(view.blocks.len(), 1);
         assert_eq!(view.tries[0].kind, "heat_insert");
         assert_eq!(view.made_for, Some(piece.target.made_for()));
-        assert!(!view.supports);
+        assert!(!view.blocks[0].supports);
         let waits = now(&wb).unwrap();
         assert_eq!((waits.sliced, waits.not_sliced), (None, None));
         assert_eq!(slice_all(&mut wb), ["round inserts"]);

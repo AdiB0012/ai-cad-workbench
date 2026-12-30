@@ -501,6 +501,8 @@ export interface TestPieceView {
     /** What it is cut round; `null` for a pin or a key, which prints whole. */
     feature: string | null;
     size_mm: [number, number, number];
+    /** It hangs over, so it prints with supports. */
+    supports: boolean;
     /** The block as it lies on the plate: a PNG file in base64 with nothing behind it. `null` when it cannot be drawn. */
     png: string | null;
   }[];
@@ -512,8 +514,6 @@ export interface TestPieceView {
   left_out: SideId | null;
   /** Printer, nozzle, material and plate. */
   made_for: string | null;
-  /** A block hangs over, so it prints with supports. */
-  supports: boolean;
   /** Why there is none. */
   error: ToolError | null;
 }

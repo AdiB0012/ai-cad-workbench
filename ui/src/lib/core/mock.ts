@@ -6004,7 +6004,7 @@ export function createMockCore(
     const { defaultOf } = editContext();
     const trial = mockTrial(choice, state.parts, (part) => pointsOf(part, modelNow(), defaultOf));
     const target = state.parts.find((p) => p.id === choice.part)?.made_for?.target;
-    const none = { blocks: [], tries: [], others: [], left_out: null, made_for: null, supports: false };
+    const none = { blocks: [], tries: [], others: [], left_out: null, made_for: null };
     if ('why' in trial) return { ...none, error: refusal('export_test_piece', 'INVALID_INPUT', trial.why, { field: trial.field }).result.error };
     if (!target) return { ...none, error: refusal('export_test_piece', 'INVALID_INPUT', 'the part is made for no printer and material yet; set a target first (F-800)', { field: 'part' }).result.error };
     return mockTestPiece(trial, [target.printer.name, `${target.nozzle_mm} mm nozzle`, target.material.name, target.plate.name].join(' · '));

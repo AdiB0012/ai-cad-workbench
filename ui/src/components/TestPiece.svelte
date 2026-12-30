@@ -14,6 +14,7 @@
   import { capitalised, fitKind } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
   import { featureName, partName } from '../lib/names.svelte';
+  import { supportNote } from '../lib/plates';
   import { openInSlicerText, pickSlicer } from '../lib/project-actions';
   import { filament, printTime, slicedBy, sliceTitle, whyNotSliced } from '../lib/slicing';
   import { howToTry, sideKey, TEST_PIECE, tryable } from '../lib/test-piece';
@@ -63,6 +64,8 @@
   const named = $derived({ part: partName(part), feature: tried === null ? '' : featureName(part, tried) });
 
   const sideName = (side: SideId): string => t('testPiece.side', { part: partName(side.part), feature: featureName(side.part, side.feature) });
+  const blockName = ({ part, feature }: { part: string; feature: string | null }): string => (feature === null ? partName(part) : sideName({ part, feature }));
+  const supports = $derived(supportNote((piece?.blocks ?? []).map((block) => ({ name: blockName(block), supports: block.supports }))));
 
   // Another choice asks the core, and so does another version of the model:
   // the block is cut out of the part as it is now.
@@ -203,7 +206,7 @@
             <figure data-block={block.part}>
               {#if block.png}<img src={`data:image/png;base64,${block.png}`} alt={t(block.feature === null ? 'testPiece.whole' : 'testPiece.picture', { part: partName(block.part) })} />{:else}<div class="blank">{t('testPiece.noPicture')}</div>{/if}
               <figcaption>
-                <span class="name">{block.feature === null ? partName(block.part) : sideName({ part: block.part, feature: block.feature })}</span>
+                <span class="name">{blockName(block)}</span>
                 <span class="size">{t('testPiece.size', { size: size(block.size_mm) })}</span>
               </figcaption>
             </figure>
@@ -229,7 +232,7 @@
           {:else if noSlicer}
             <p class="note">{t('slicing.noSlicer')}</p>
           {/if}
-          {#if piece.supports}<p class="note">{t('testPiece.supports')}</p>{/if}
+          {#if supports}<p class="note" title={supports.how}>{supports.text}</p>{/if}
           {#if piece.left_out}<p class="note warns">{t('testPiece.leftOut', { side: sideName(piece.left_out) })}</p>{/if}
           <h3>{t('testPiece.how')}</h3>
           {#each ways as way (way)}<p>{t(way)}</p>{/each}
@@ -240,7 +243,7 @@
 
     <footer>
       {#if answers && (core.exporting === TEST_PIECE || core.exported?.part === TEST_PIECE)}
-        <div class="answer"><ExportAnswer part={TEST_PIECE} madeAs={part} /></div>
+        <div class="answer"><ExportAnswer part={TEST_PIECE} madeAs={part} supportsAs={supports} /></div>
       {/if}
       {#if refused}<EditResultLine result={refused} />{/if}
       {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}

@@ -66,12 +66,11 @@ export const mockBlockMass = (piece: TestPieceView): number => BLOCK_G * piece.b
 /** The test piece as the window shows it. */
 export function mockTestPiece({ sides, tried, others, left_out }: MockTrial, made_for: string): TestPieceView {
   return {
-    blocks: sides.map(({ part, feature }) => ({ part, feature, size_mm: BLOCK_MM, png: drawn.isometric })),
+    blocks: sides.map(({ part, feature }) => ({ part, feature, size_mm: BLOCK_MM, supports: false, png: drawn.isometric })),
     tries: tried.map(({ part, point }) => ({ part, feature: point.feature, kind: point.kind, size: point.size, drawn_mm: point.drawn_mm })),
     others,
     left_out,
     made_for,
-    supports: false,
     error: null,
   };
 }

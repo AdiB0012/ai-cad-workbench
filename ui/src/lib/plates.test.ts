@@ -5,7 +5,7 @@ import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
 import { hasFailed, movePiece, noteCameOut, registerPlateActions, registerPlateRows, showPlate, whyNotArrange } from './plate-actions';
-import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, platesBeside, plateNotes, supportNote } from './plates';
+import { allOnPlates, freePlate, leftOver, openPieces, partsOn, pickedPiece, pickedPlate, pieceCount, pieceName, piecesOf, platesBeside, plateNotes, plateSupportNote, supportNote } from './plates';
 import { groupsBesidePlates, piecesNote, plateRowStatus, plateShown } from './print-prep';
 import { View } from './view.svelte';
 
@@ -199,16 +199,29 @@ describe('what is wrong on a plate, in words', () => {
   it('names the parts that need supports, unless that is all of them', async () => {
     await open();
     const mount = piece('motor_mount', 1, { supports: true });
-    const note = (...pieces: PieceView[]) => supportNote(plate(pieces, { supports: pieces.some((p) => p.supports) }));
+    const note = (...pieces: PieceView[]) => plateSupportNote(plate(pieces, { supports: pieces.some((p) => p.supports) }));
     const some = note(mount, piece('motor_mount', 2, { supports: true }), piece('wheel', 1), piece('nose', 1));
-    expect(some?.text).toBe('Turn supports on in the slicer, but only for Motor mount.');
-    expect(some?.how).toContain('list of objects');
+    expect(some?.text).toBe('Turn supports on in the slicer, but only for Motor mount (×2).');
+    // The slicer lists each copy of a part by itself.
+    expect(some?.how).toContain('each copy of a part');
+    expect(note(mount, piece('wheel', 1))?.text).toBe('Turn supports on in the slicer, but only for Motor mount.');
     expect(note(mount)).toEqual({ text: 'Turn supports on in the slicer.', how: null });
     expect(note(piece('wheel', 1))).toBeNull();
     // Not known yet, while a check of a part waits.
-    expect(supportNote(plate([mount, piece('wheel', 1, { supports: null })], { supports: null }))).toBeNull();
+    expect(plateSupportNote(plate([mount, piece('wheel', 1, { supports: null })], { supports: null }))).toBeNull();
     setLocale('de');
     expect(note(mount, piece('wheel', 1))?.text).toMatch(/^Stützen im Slicer einschalten, aber nur für .+\.$/);
+  });
+
+  it('names the blocks of a test piece that need supports (F-513)', () => {
+    const blocks = [
+      { name: 'Stub of Hook', supports: true },
+      { name: 'Hinge of Mount', supports: false },
+    ];
+    expect(supportNote(blocks)?.text).toBe('Turn supports on in the slicer, but only for Stub of Hook.');
+    expect(supportNote(blocks.slice(0, 1))?.text).toBe('Turn supports on in the slicer.');
+    expect(supportNote(blocks.slice(1))).toBeNull();
+    expect(supportNote([])).toBeNull();
   });
 
   it('names the parts that found no plate', () => {

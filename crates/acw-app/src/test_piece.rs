@@ -74,8 +74,6 @@ pub struct TestPieceView {
     pub left_out: Option<SideId>,
     /// Printer, nozzle, material and plate.
     pub made_for: Option<String>,
-    /// Whether a block hangs over, so that it prints with supports.
-    pub supports: bool,
     /// Why there is none. Everything else is empty then.
     pub error: Option<Refusal>,
 }
@@ -86,6 +84,8 @@ pub struct BlockView {
     /// What it is cut round. `None` for a pin or a key, which prints whole.
     pub feature: Option<String>,
     pub size_mm: [f64; 3],
+    /// Whether it hangs over, so that it prints with supports.
+    pub supports: bool,
     /// The block from the corner as it lies on the plate: a PNG file in
     /// base64 with nothing behind it. `None` when it cannot be drawn.
     pub png: Option<String>,
@@ -116,6 +116,7 @@ pub fn view(project: &Path, piece: &TestPiece) -> TestPieceView {
                 part: block.part.clone(),
                 feature: block.feature.clone(),
                 size_mm: block.size_mm,
+                supports: block.supports,
                 png: picture(project, block).map(|png| BASE64.encode(png)),
             })
             .collect(),
@@ -133,7 +134,6 @@ pub fn view(project: &Path, piece: &TestPiece) -> TestPieceView {
         others: trial.others.iter().map(SideId::from).collect(),
         left_out: trial.left_out.as_ref().map(SideId::from),
         made_for: Some(piece.target.made_for()),
-        supports: piece.supports(),
         error: None,
     }
 }

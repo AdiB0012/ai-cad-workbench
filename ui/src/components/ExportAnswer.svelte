@@ -9,7 +9,7 @@
   import type { BuildPlateView, SlicerSettings } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { piecesTooNear, plateKey, supportNote } from '../lib/plates';
+  import { piecesTooNear, plateKey, plateSupportNote, type SupportNote } from '../lib/plates';
   import { madeForLine, targetLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -18,11 +18,14 @@
     part = null,
     plate = null,
     madeAs = part,
+    supportsAs = null,
   }: {
     part?: string | null;
     plate?: BuildPlateView | null;
     /** The part whose printer and material it is made for. */
     madeAs?: string | null;
+    /** What to do about supports, where the file has several blocks and not each needs them. */
+    supportsAs?: SupportNote | null;
   } = $props();
 
   const core = getContext<CoreState>('core');
@@ -51,10 +54,10 @@
   const settings = $derived(file ? ((exported?.measure.settings as SlicerSettings | undefined) ?? null) : null);
   // F-900: the user accepted a warning that support answers, such as an
   // overhang. The file carries no slicer settings, so they turn it on there.
-  // On a plate, only for the parts that need it.
+  // On a plate, only for the pieces that need it.
   const supports = $derived.by(() => {
     if (file === null || exported?.measure.supports !== true) return null;
-    return (plate && supportNote(plate)) ?? { text: t('checks.supports'), how: null };
+    return (plate ? plateSupportNote(plate) : supportsAs) ?? { text: t('checks.supports'), how: null };
   });
   // F-802: the core wrote the file, but the part does not fit the plate as
   // modeled. The window words it; the core's reason, in English, is the
