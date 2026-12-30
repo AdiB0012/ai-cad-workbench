@@ -90,6 +90,10 @@ test('waits for the slicer, says why it made nothing, and tries again', async ({
   await expect(start(page)).toBeDisabled();
   await page.evaluate(() => window.__acwMockCore?.sliceAs({ code: 'no_presets', slicer: 'Bambu Studio', detail: null }));
   await expect(dialog(page)).toContainText('Bambu Studio has no presets yet.');
+  // What the slicer itself says of a plate it refuses is on show, not in a tooltip.
+  await page.evaluate(() => window.__acwMockCore?.sliceAs({ code: 'failed', slicer: 'OrcaSlicer', detail: 'G-code conflicts detected' }));
+  await expect(dialog(page)).toContainText('OrcaSlicer could not slice it.');
+  await expect(dialog(page)).toContainText('G-code conflicts detected');
   await page.evaluate(() => window.__acwMockCore?.sliceAs('numbers'));
   await expect(start(page)).toBeEnabled();
   await page.keyboard.press('Escape');

@@ -1,5 +1,5 @@
 //! A build plate as it prints (F-810): the printed lines of a sliced job on
-//! the plate, seen from the front and above. The print dialog shows it, so
+//! the plate, seen from above and one corner. The print dialog shows it, so
 //! that the user sees the job that goes to the printer and not the model it
 //! was made from.
 //!
@@ -16,8 +16,9 @@ pub const LONGEST: usize = 960;
 /// How much finer than the picture the drawing is.
 const FINE: usize = 2;
 
-/// Where the picture looks from.
-const FROM: Point = [0.0, -1.0, 1.1];
+/// Where the picture looks from: above and the front right, so that the
+/// height of a part and what holds it up show.
+const FROM: Point = [0.6, -1.0, 0.95];
 
 type Colour = [u8; 3];
 
@@ -143,6 +144,15 @@ impl PlatePicture {
                 [left, front, 0.0],
             ],
             shaded(PLATE, 0.7),
+        );
+        self.quad(
+            [
+                [right, front, -THICK_MM],
+                [right, back, -THICK_MM],
+                [right, back, 0.0],
+                [right, front, 0.0],
+            ],
+            shaded(PLATE, 0.55),
         );
         let half = GRID_WIDE_MM / 2.0;
         let lines = |size: f64| {
@@ -438,7 +448,7 @@ mod tests {
         }
         assert!(picture.colour == empty.colour);
         // One beside the plate is cut off at the picture's side.
-        picture.print(&line([-50.0, 0.0], [-20.0, 300.0], 0.2, Of::Brim));
+        picture.print(&line([-250.0, 0.0], [-220.0, 90.0], 0.2, Of::Brim));
         assert_eq!(picture.png(), empty.png());
     }
 
@@ -463,7 +473,7 @@ mod tests {
             .collect();
         assert_eq!(
             digest,
-            "45f959d243786b23befdf65dc1a71fd71df202ad66ec0dd24a81fa9d61b21d37"
+            "2a5a9e5cf6f0e262468590ec2aa958370429a680a3b0f8270eca83554710d39e"
         );
     }
 }

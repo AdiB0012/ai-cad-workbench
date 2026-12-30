@@ -15470,10 +15470,15 @@ mod tests {
         let mut wb = plate(&dir);
         let based_on = shown_revision(&wb);
         let input = serde_json::json!({ "part": "plate", "format": "step" });
-        for tool in ["set_parameter", "measure", "start_print", "nothing"] {
+        for tool in ["set_parameter", "measure", "nothing"] {
             let err = wb.export(tool, &input, "x", true, AT).unwrap_err();
             assert_eq!(err.code, "not_an_export", "{tool}");
         }
+        // Without a print dialog there is no job that a print could start
+        // with (F-810).
+        let print = serde_json::json!({ "part": "plate", "job": "7c1e2f903f9a2c1e" });
+        let answer = wb.export("start_print", &print, "x", true, AT).unwrap();
+        assert_eq!(answer.error.unwrap().field.as_deref(), Some("job"));
         // This session has no worker, which the tool's own answer says.
         let answer = wb.export("export", &input, "Export", false, AT).unwrap();
         assert_eq!(

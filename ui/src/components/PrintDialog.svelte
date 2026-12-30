@@ -139,7 +139,7 @@
           {#if shown?.png}
             <img src={`data:image/png;base64,${shown.png}`} alt={t('printDialog.picture', { what })} />
           {:else}
-            <div class="blank">{shown ? t('testPiece.noPicture') : ''}</div>
+            <div class="blank">{#if shown}{t('testPiece.noPicture')}{:else}<Working busy />{/if}</div>
           {/if}
           {#if job.support_grams > 0 || job.brim}
             <figcaption>
@@ -154,7 +154,8 @@
           {#if now?.held}
             <p>{t(whyHeld(of, now.held))}</p>
           {:else if now?.not_sliced}
-            <p title={now.not_sliced.detail}>{whyNoJob(now.not_sliced)}</p>
+            <p>{whyNoJob(now.not_sliced)}</p>
+            {#if now.not_sliced.detail}<p class="own">{now.not_sliced.detail}</p>{/if}
             <ActionButton id="print.again" variant="text" tone="secondary" />
           {:else if !failed}
             <Working busy text={t('printDialog.slicing')} />
@@ -278,6 +279,10 @@
     padding: 18px;
     text-align: center;
     color: var(--muted);
+  }
+  .own {
+    font-size: 12px;
+    max-width: 48ch;
   }
   figcaption {
     margin-top: 6px;
