@@ -24,11 +24,13 @@ import {
   removeItem,
   removeQuestion,
   requestFor,
+  requestForAll,
   samePlan,
   setBlock,
   setItem,
   setNeed,
   short,
+  ticksWith,
   tidy,
   toBeBuilt,
   whole,
@@ -250,6 +252,26 @@ describe('where a plan stands', () => {
     const mount = mockPlanView(plan, parts).items.find((i) => i.id === 'motor_mount')!;
     expect(mount.note).not.toBe('');
     expect(requestFor(mount, t)).toBe('projectPlan.request name=Motor mount id=motor_mount');
+  });
+
+  it('asks for several parts in one request, each by its name and id', () => {
+    const items = mockPlanView(plan, parts).items.filter((i) => i.id === 'motor_mount' || i.id === 'nose');
+    const [mount, nose] = ['projectPlan.requestPart name=Motor mount id=motor_mount', 'projectPlan.requestPart name=Nose id=nose'];
+    expect(requestForAll(items, t)).toBe(`projectPlan.requestAll parts=${mount}, ${nose}`);
+  });
+
+  it('ticks what a part needs first with it, and unticks what needs it', () => {
+    const items = mockPlanView(plan, []).items;
+    const toBuild = items.filter((item) => toBeBuilt(item, []));
+    const ticks = (from: string[], id: string, on: boolean) => [...ticksWith(toBuild, new Set(from), id, on)].sort();
+    // The body stands on both mounts, and those on the chassis. The coupon is a task, so nobody builds it.
+    expect(ticks([], 'body_shell', true)).toEqual(['body_shell', 'chassis', 'motor_mount', 'servo_mount']);
+    expect(ticks(['nose'], 'servo_mount', true)).toEqual(['chassis', 'nose', 'servo_mount']);
+    expect(ticks(['body_shell', 'chassis', 'motor_mount', 'servo_mount'], 'servo_mount', false)).toEqual(['chassis', 'motor_mount']);
+    expect(ticks(['chassis', 'front_wing', 'nose'], 'chassis', false)).toEqual([]);
+    // What has a shape already needs no tick.
+    const left = toBuild.filter((item) => item.id !== 'chassis');
+    expect([...ticksWith(left, new Set(), 'nose', true)]).toEqual(['nose']);
   });
 
   it('offers to build a part until it has a shape', () => {

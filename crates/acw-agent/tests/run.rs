@@ -410,15 +410,7 @@ fn a_question_waits_and_the_rest_goes_on() {
 #[test]
 fn an_open_question_of_the_project_plan_puts_a_stage_aside() {
     let mut run = Script::planned(&trailer());
-    let open = Asked {
-        stage: 0,
-        question: Question {
-            question: "Which wheels?".into(),
-            default: "60 mm".into(),
-            options: Vec::new(),
-        },
-    };
-    run.approve(LIMITS, &[open]);
+    run.approve(LIMITS, &[wheels(&[0])]);
     // Every other stage needs the first.
     assert!(run.next.is_none());
     assert_eq!(run.states()[..2], [Asking, StageState::Waiting]);
@@ -429,6 +421,104 @@ fn an_open_question_of_the_project_plan_puts_a_stage_aside() {
         run.asked()
             .contains("Which wheels?\n   60 mm (your default)")
     );
+}
+
+/// The open question of the project plan about the wheels, which the stages at
+/// `stages` wait for.
+fn wheels(stages: &[usize]) -> Asked {
+    Asked {
+        stages: stages.to_vec(),
+        question: Question {
+            question: "Which wheels?".into(),
+            default: "60 mm".into(),
+            options: Vec::new(),
+            planned: Some("wheels".into()),
+        },
+        answer: None,
+    }
+}
+
+/// What the stage `n` was built with, as it goes into the project plan.
+fn answers_of(run: &Script, n: usize) -> Vec<(String, String)> {
+    let answers = run.chat.runs()[0].planned_answers(n);
+    answers
+        .map(|(id, given)| (id.to_string(), given.answer.clone()))
+        .collect()
+}
+
+/// A question that holds up parts of two stages is asked once, holds both,
+/// and both are built with the answer (F-901).
+#[test]
+fn a_question_of_the_project_plan_holds_every_stage_it_is_about() {
+    let mut run = Script::planned(&trailer());
+    run.approve(LIMITS, &[wheels(&[1, 3])]);
+    run.builds("axle");
+    // The hitch needs nothing of the frame, but its answer is not there.
+    assert!(run.next.is_none());
+    assert_eq!(run.states()[1], Asking);
+    assert_eq!(run.states()[2..], [StageState::Waiting; 2]);
+    let waits = run.chat.run_waiting().unwrap();
+    assert!(!waits.can_go_on());
+    assert!(waits.stages[3].questions.is_empty());
+    assert!(waits.verdict.is_none());
+    assert!(answers_of(&run, 1).is_empty());
+
+    let given = [Some(" 70 mm ".to_string())];
+    run.next = run.chat.answer_stage(1, &given, &mut run.host).unwrap();
+    let answer = "Which wheels?\n   70 mm";
+    assert!(run.asked().contains(answer), "{}", run.asked());
+    run.builds("frame");
+    assert!(!run.asked().contains(answer), "{}", run.asked());
+    run.builds("bed");
+    assert!(run.asked().contains("Stage 4 of 4, hitch"));
+    assert!(run.asked().contains(answer), "{}", run.asked());
+    run.builds("hitch");
+    assert_eq!(run.states(), [Built; 4]);
+    for n in [1, 3] {
+        assert_eq!(answers_of(&run, n), [("wheels".into(), "70 mm".into())]);
+    }
+    for n in [0, 2] {
+        assert!(answers_of(&run, n).is_empty());
+    }
+}
+
+/// When the stage that asks for all is left out, another one that waits for
+/// the answer asks: otherwise nobody would, and the run could not go on.
+#[test]
+fn a_question_passes_on_when_the_stage_that_asks_it_is_left_out() {
+    let mut run = Script::planned(&trailer());
+    run.approve(LIMITS, &[wheels(&[2, 3])]);
+    run.builds("axle");
+    assert_eq!(run.states()[2..], [Asking, StageState::Waiting]);
+    run.host.bad = vec!["frame"];
+    run.builds("frame").says(&[]).says(&[]);
+    assert_eq!(run.states(), [Built, Built, LeftOut, Asking]);
+    assert_eq!(run.chat.waiting(), Some(Waiting::Run));
+    run.next = run.chat.answer_stage(3, &[None], &mut run.host).unwrap();
+    run.builds("hitch");
+    assert_eq!(run.states(), [Built, Built, LeftOut, Built]);
+    assert_eq!(answers_of(&run, 3), [("wheels".into(), "60 mm".into())]);
+}
+
+/// A question the model asks is none of the project plan, so its answer goes
+/// nowhere but into the stage.
+#[test]
+fn what_the_model_asks_is_not_for_the_project_plan() {
+    let mut run = Script::planned(&trailer());
+    run.approve(LIMITS, &[wheels(&[0])]);
+    run.next = run.chat.answer_stage(0, &[None], &mut run.host).unwrap();
+    run.builds("axle");
+    let question = json!({ "questions": [
+        { "question": "How long is it?", "default": "300 mm", "options": [] }
+    ] });
+    run.says(&[("ask_questions", question)]);
+    assert_eq!(run.states()[1], Asking);
+    run.builds("hitch");
+    run.next = run.chat.answer_stage(1, &[None], &mut run.host).unwrap();
+    run.builds("frame");
+    assert_eq!(run.chat.runs()[0].stages[1].answers.len(), 1);
+    assert!(answers_of(&run, 1).is_empty());
+    assert_eq!(answers_of(&run, 0).len(), 1);
 }
 
 /// A stage that cannot be built is taken back whole, and those that need it

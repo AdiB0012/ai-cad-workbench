@@ -203,6 +203,8 @@ export class View {
   planEditing = $state(false);
   /** The entry that is open there, by its id. */
   planEntry = $state<string | null>(null);
+  /** The planned parts the user ticked to have them built together, by their ids. */
+  planTicks = $state.raw<ReadonlySet<string>>(new Set());
   /**
    * Whether the problem report is open (F-121). It stands over every other
    * dialog, so an error in one can be reported without closing it.

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
 import type { CostsView, LifecycleStatus, PartView, PlanItemView, ProviderCosts } from './core';
 import { CoreState } from './core-state.svelte';
-import { createMockCore } from './core/mock';
+import { createMockCore, MOCK_MODEL } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
 import { EditMenu } from './menu/edit-menu.svelte';
 import { followAction, registerPlanActions, registerPlanRows } from './plan-actions';
@@ -14,9 +14,9 @@ import { View } from './view.svelte';
 
 afterEach(() => setLocale('en'));
 
-/** A window on a mocked project, with the actions of its plan. */
-async function open(project = 'rc-f1') {
-  const mock = createMockCore();
+/** A window on a mocked project, with the actions of its plan. No model is connected unless one is named. */
+async function open(project = 'rc-f1', connected: string | null = null) {
+  const mock = createMockCore(undefined, undefined, undefined, connected);
   const core = new CoreState(mock);
   await core.start();
   await core.run('project_open', { folder: `/projects/${project}` });
@@ -232,6 +232,43 @@ describe('where a click on the page leads', () => {
     expect(pressed()).toEqual([false, true]);
     actions.run('project.plan.open');
     expect([view.planEditing, view.shows('assistant')]).toEqual([false, 'hidden']);
+  });
+
+  it('builds the ticked parts together, on Agent, and says why it cannot', async () => {
+    const { actions, core, mock, view } = await open('rc-f1', MOCK_MODEL);
+    view.openPlan();
+    const together = actions.get('project.plan.together');
+    const says = () => [together.enabled!(), together.why!()];
+    expect(says()).toEqual([false, 'planPage.togetherTwo']);
+    view.planTicks = new Set(['rear_wing']);
+    expect(says()).toEqual([false, 'planPage.togetherTwo']);
+    // A part with a shape is not built again, also when it got one since it was ticked.
+    view.planTicks = new Set(['rear_wing', 'servo_tray', 'gone']);
+    expect(says()).toEqual([false, 'planPage.togetherTwo']);
+    view.planTicks = new Set(['rear_wing', 'nose_cone']);
+    expect(says()).toEqual([true, null]);
+    expect(together.params!()).toEqual({ count: '2' });
+
+    actions.run('project.plan.together');
+    // In the plan's order, whatever was ticked first.
+    expect(view.request).toBe('Build these parts from the project plan, each as a stage of its own: Nose cone (id nose_cone), Rear wing (id rear_wing).');
+    expect([view.planOpen, view.planChat, view.planTicks.size]).toEqual([true, true, 0]);
+    await expect.poll(() => core.chat.mode).toBe('agent');
+    // On Agent already, the switch stays.
+    view.planTicks = new Set(['rear_wing', 'nose_cone']);
+    actions.run('project.plan.together');
+    expect(mock.calls.filter((call) => call.command === 'chat_mode')).toHaveLength(1);
+
+    // More than a plan has stages, or a model that can do no run.
+    await core.editPlan((plan) => ({ ...plan, items: Array.from({ length: 21 }, (_, n) => ({ id: `rib_${n}` })) }), 'Plan');
+    view.planTicks = new Set(core.plan.items.map((item) => item.id));
+    expect(says()).toEqual([false, 'planPage.togetherMost']);
+    view.planTicks = new Set(['rib_0', 'rib_1']);
+    expect(says()).toEqual([true, null]);
+    core.chat = { ...core.chat, can_run: false };
+    expect(says()).toEqual([false, 'work.needsModel']);
+    core.chat = { ...core.chat, model: null };
+    expect(says()).toEqual([false, 'projectPlan.noModel']);
   });
 
   it('nothing looks for fixes while a change waits', async () => {

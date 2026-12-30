@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::policy::{Actor, Phase};
+use crate::project_plan::PlanAnswer;
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -131,6 +132,9 @@ pub struct AcceptedStage {
     /// it.
     pub from: usize,
     pub to: usize,
+    /// The answers that went into the project plan with it (F-901).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<PlanAnswer>,
     pub revision: Option<u64>,
 }
 
@@ -285,14 +289,19 @@ pub fn redact(value: &mut Value) {
 /// True when a value holds something redaction replaced.
 pub fn was_redacted(value: &Value) -> bool {
     match value {
-        Value::String(text) => text.contains(REDACTED),
+        Value::String(text) => holds_redacted(text),
         Value::Array(items) => items.iter().any(was_redacted),
         Value::Object(map) => map.values().any(was_redacted),
         _ => false,
     }
 }
 
-/// An event with its secrets replaced: inputs, results and labels.
+/// As [`was_redacted`], for one text.
+pub(crate) fn holds_redacted(text: &str) -> bool {
+    text.contains(REDACTED)
+}
+
+/// An event with its secrets replaced: inputs, results, labels and answers.
 pub fn redacted(event: &Event) -> Event {
     let mut event = event.clone();
     match &mut event {
@@ -314,6 +323,10 @@ pub fn redacted(event: &Event) -> Event {
         Event::AcceptStages { stages, .. } => {
             for stage in stages {
                 stage.label = redact_text(&stage.label);
+                for given in &mut stage.answers {
+                    given.question = redact_text(&given.question);
+                    given.answer = redact_text(&given.answer);
+                }
             }
         }
         _ => {}

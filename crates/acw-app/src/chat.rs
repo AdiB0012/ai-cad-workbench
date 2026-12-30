@@ -331,6 +331,8 @@ pub struct QuestionView {
     pub default: String,
     /// Answers to pick from; empty when the model named none.
     pub options: Vec<String>,
+    /// It is one of the project plan, which takes the answer too (F-901).
+    pub planned: bool,
 }
 
 /// The user's answer to one question.
@@ -708,6 +710,7 @@ pub(crate) fn question(item: &Question) -> QuestionView {
         question: item.question.clone(),
         default: item.default.clone(),
         options: item.options.clone(),
+        planned: item.planned.is_some(),
     }
 }
 

@@ -13,7 +13,9 @@
 //!   of the workspace's calls ([`Stage::calls`]), so the user can accept some
 //!   and not others.
 //! - A stage that asks a question only the user can answer waits with it, and
-//!   so do the stages that need it. The others go on.
+//!   so do the stages that need it. The others go on. An open question of the
+//!   project plan ([`Asked`]) holds every stage whose parts wait for it, and
+//!   one of them asks it.
 //! - A stage that fails, or reaches a limit of its own, is taken back whole.
 //!   The stages that need it are left out.
 //! - The run waits for the user when nothing is left to do, when they stop
@@ -183,6 +185,9 @@ pub struct Run {
     /// Its plan's card, by the reply that proposed it.
     pub plan: u64,
     pub stages: Vec<Stage>,
+    /// The questions of the project plan that its stages wait for, or waited
+    /// for. One that was read back from a file has none: it is over.
+    pub asked: Vec<Asked>,
     /// What the user approved.
     pub approved: RunLimits,
     /// What it may take by now: the user let it go on after a limit.
@@ -204,35 +209,24 @@ impl Run {
         let place = |id: &str| ids.iter().position(|other| *other == id);
         let stages = input
             .staged()
-            .enumerate()
-            .map(|(n, stage)| {
-                let questions: Vec<Question> = asked
-                    .iter()
-                    .filter(|open| open.stage == n)
-                    .map(|open| open.question.clone())
-                    .collect();
-                Stage {
-                    id: stage.id.as_str().to_string(),
-                    builds: stage.builds.as_str().to_string(),
-                    parts: stage.makes().map(str::to_string).collect(),
-                    needs: stage.builds_on().filter_map(place).collect(),
-                    state: if questions.is_empty() {
-                        StageState::Waiting
-                    } else {
-                        StageState::Asked
-                    },
-                    plan: None,
-                    calls: 0..0,
-                    sound: false,
-                    questions,
-                    answers: Vec::new(),
-                    failure: None,
-                }
+            .map(|stage| Stage {
+                id: stage.id.as_str().to_string(),
+                builds: stage.builds.as_str().to_string(),
+                parts: stage.makes().map(str::to_string).collect(),
+                needs: stage.builds_on().filter_map(place).collect(),
+                state: StageState::Waiting,
+                plan: None,
+                calls: 0..0,
+                sound: false,
+                questions: Vec::new(),
+                answers: Vec::new(),
+                failure: None,
             })
             .collect();
-        Self {
+        let mut run = Self {
             plan,
             stages,
+            asked: asked.to_vec(),
             approved: limits,
             limits,
             tokens: 0,
@@ -240,23 +234,75 @@ impl Run {
             state: RunState::Working,
             pause: None,
             verdict: None,
+        };
+        run.ask();
+        run
+    }
+
+    /// Has a stage ask each open question of the project plan: the first one
+    /// that waits for it. When that one is left out, the next one asks.
+    fn ask(&mut self) {
+        for open in self.asked.iter().filter(|open| open.answer.is_none()) {
+            let asks = |stage: &Stage| {
+                stage.state == StageState::Asked && stage.questions.contains(&open.question)
+            };
+            if self.stages.iter().any(asks) {
+                continue;
+            }
+            let to_come =
+                |stage: &Stage| matches!(stage.state, StageState::Waiting | StageState::Asked);
+            let first = open.stages.iter().find(|&&n| to_come(&self.stages[n]));
+            if let Some(&n) = first {
+                self.stages[n].state = StageState::Asked;
+                self.stages[n].questions.push(open.question.clone());
+            }
         }
+    }
+
+    /// The stage `n` waits for an answer to a question of the project plan
+    /// that another stage asks.
+    fn is_held(&self, n: usize) -> bool {
+        let mut open = self.asked.iter().filter(|open| open.answer.is_none());
+        open.any(|open| open.stages.contains(&n))
+    }
+
+    /// The user answered the question `id` of the project plan for the stage
+    /// `n`: the others that waited for it are built with the same answer.
+    fn answer_planned(&mut self, id: &str, n: usize, answer: &Answer) {
+        let Some(open) = self.asked.iter_mut().find(|open| open.id() == Some(id)) else {
+            return;
+        };
+        open.answer = Some(answer.clone());
+        for &other in open.stages.iter().filter(|&&other| other != n) {
+            self.stages[other].answers.push(answer.clone());
+        }
+    }
+
+    /// The questions of the project plan the stage `n` was built with an
+    /// answer to: their ids there, and the answers.
+    pub fn planned_answers(&self, n: usize) -> impl Iterator<Item = (&str, &Answer)> {
+        let its = self.asked.iter().filter(move |a| a.stages.contains(&n));
+        its.filter_map(|asked| Some((asked.id()?, asked.answer.as_ref()?)))
     }
 
     /// The stage that can start now, by its place.
     fn next(&self) -> Option<usize> {
-        self.stages.iter().position(|stage| {
+        let mut stages = self.stages.iter().enumerate();
+        let next = stages.find(|(n, stage)| {
             stage.state == StageState::Waiting
+                && !self.is_held(*n)
                 && stage.needs.iter().all(|&at| {
                     self.stages
                         .get(at)
                         .is_some_and(|need| need.is_built() && need.sound)
                 })
-        })
+        });
+        next.map(|(n, _)| n)
     }
 
     /// Leaves out each stage that waits for one that will not be there. A
-    /// stage needs earlier ones alone, so one pass finds them all.
+    /// stage needs earlier ones alone, so one pass finds them all. What such a
+    /// stage asked of the project plan, another one asks then.
     fn leave_out(&mut self) {
         for n in 0..self.stages.len() {
             let gone = |at: &usize| {
@@ -274,6 +320,7 @@ impl Run {
                 self.stages[n].state = StageState::LeftOut;
             }
         }
+        self.ask();
     }
 
     /// Whether "Go on" has a stage to start.
@@ -327,13 +374,22 @@ impl Run {
     }
 }
 
-/// A question of the project plan that keeps a stage from its start (F-901):
-/// the app knows of it before the run does.
+/// A question of the project plan that keeps stages from their start (F-901):
+/// the app knows of it before the run does. The user answers it once, for all
+/// of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
-    /// The stage, by its place.
-    pub stage: usize,
+    /// The stages that make what it holds up, by their places.
+    pub stages: Vec<usize>,
+    /// With its id in the project plan.
     pub question: Question,
+    pub answer: Option<Answer>,
+}
+
+impl Asked {
+    fn id(&self) -> Option<&str> {
+        self.question.planned.as_deref()
+    }
 }
 
 /// The user's approval of the plan `input` as a run, as the model reads it:
@@ -543,8 +599,17 @@ impl Conversation {
             });
         }
         let questions = std::mem::take(&mut stage.questions);
-        stage.answers.extend(crate::answered(questions, answers));
+        let planned: Vec<_> = questions.iter().map(|q| q.planned.clone()).collect();
+        let given = crate::answered(questions, answers);
+        stage.answers.extend(given.iter().cloned());
         stage.state = StageState::Waiting;
+        if let Some(run) = self.run_mut() {
+            for (id, answer) in planned.iter().zip(&given) {
+                if let Some(id) = id {
+                    run.answer_planned(id, n, answer);
+                }
+            }
+        }
         if !resumes {
             return Ok(None);
         }
