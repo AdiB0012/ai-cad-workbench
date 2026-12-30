@@ -46,13 +46,13 @@ test('a paid model starts only with the click that names its cost', async ({ pag
   await claude.getByRole('button', { name: 'Test this model' }).click();
   await expect(card(page)).toBeFocused();
   await expect(card(page).getByRole('button', { name: 'Five tasks' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(cost(page)).toContainText('Costs about $0.95. It stops at $1.90 at the latest.');
+  await expect(cost(page)).toContainText('Costs about $0.95. The test stops once it has cost $1.90.');
   await expect(cost(page)).toContainText('Takes about 7 minutes. This is a first guess');
   expect(await calls(page, 'benchmark_start')).toEqual([]);
 
   // The whole set names its own cost, in the text and on the button.
   await card(page).getByRole('button', { name: 'All 69 tasks' }).click();
-  await expect(cost(page)).toContainText('Costs about $11.80. It stops at $23.60 at the latest.');
+  await expect(cost(page)).toContainText('Costs about $11.80. The test stops once it has cost $23.60.');
   await expect(cost(page)).toContainText('Takes about 83 minutes.');
   await expect(card(page).getByRole('button', { name: 'Start for about $11.80' })).toBeEnabled();
   expect(await calls(page, 'benchmark_start')).toEqual([]);
@@ -80,7 +80,7 @@ test('a test shows how far it is, stops, and keeps the tasks that ended', async 
   await ends(page, SPACER, 0.2);
   await ends(page, BLOCK, 0.3);
   await expect(card(page).getByRole('status')).toHaveText('2 of 5 tasks done, 1 passed');
-  await expect(card(page)).toContainText('$0.50 so far, $1.90 at most');
+  await expect(card(page)).toContainText('$0.50 so far, stops at $1.90');
   await expect(card(page)).toContainText('About 4 minutes left');
 
   // It goes on behind the closed settings, and the status bar leads back.
@@ -145,9 +145,9 @@ test('a budget holds a test, and one that is used up lets none start', async ({ 
   await start(page);
   await page.evaluate(() => window.__acwMockCore?.invoke('budget_set', { provider: 'anthropic', usd: 1 }));
   await providers(page);
-  await expect(cost(page)).toContainText('It stops at $1.00 at the latest.');
+  await expect(cost(page)).toContainText('The test stops once it has cost $1.00.');
   await card(page).getByRole('button', { name: 'All 69 tasks' }).click();
-  await expect(cost(page)).toContainText("The whole test costs about $11.80. This month's budget has $1.00 left, and the test stops there.");
+  await expect(cost(page)).toContainText("The whole test costs about $11.80. This month's budget has $1.00 left, and the test stops once that is used up.");
   await page.evaluate(() => window.__acwMockCore?.addCosts('anthropic', '/projects/other', 100_000, 1));
   await expect(card(page).getByRole('button', { name: /^Start/ })).toBeDisabled();
 });

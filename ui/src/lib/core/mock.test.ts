@@ -45,6 +45,7 @@ describe('mocked core', () => {
     expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual([
       'analysis',
       'balance',
+      'benchmark',
       'build_plates',
       'checks',
       'components',

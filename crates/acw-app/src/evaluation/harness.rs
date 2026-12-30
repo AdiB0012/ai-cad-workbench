@@ -78,7 +78,7 @@ pub enum Subject {
     /// The model that `models` pick, with its price and what the user set of
     /// it by hand, connected as the app connects it (F-300).
     Model {
-        models: ModelSettings,
+        models: Box<ModelSettings>,
         /// Where its key is, read at the moment of use (F-306).
         keychain: Keychain,
     },
@@ -192,7 +192,7 @@ impl Harness {
         wb.set_library(Library::open(&library).map_err(Failure::from));
         let models = match &setup.subject {
             Subject::Played(_) => ModelSettings::default(),
-            Subject::Model { models, .. } => models.clone(),
+            Subject::Model { models, .. } => (**models).clone(),
         };
         wb.set_net(
             Some(setup.net),
@@ -229,7 +229,7 @@ impl Harness {
     fn connect(&mut self, window: Window) -> Result<(), Error> {
         let (models, keychain) = match &self.subject {
             Subject::Played(_) => return self.size_played(window),
-            Subject::Model { models, keychain } => (models.clone(), keychain.clone()),
+            Subject::Model { models, keychain } => ((**models).clone(), keychain.clone()),
         };
         let kind = models
             .provider

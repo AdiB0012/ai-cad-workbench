@@ -237,7 +237,7 @@
         {@const why = notWhole(run)}
         <tbody>
           <tr>
-            <th scope="row">{nameOf(run.model)} <span class="muted">{t(sourceName(core.models, run.provider))}</span></th>
+            <th scope="row">{nameOf(run.model)} <span class="muted of">{t(sourceName(core.models, run.provider))}</span></th>
             <td>{startedAt(run.started)}</td>
             <td class="num"><strong>{t('benchmark.of', { count: String(run.passed), all: String(run.tasks.length) })}</strong></td>
             <td class="num">{t('benchmark.of', { count: String(run.usage.failed_calls), all: String(run.usage.tool_calls) })}</td>
@@ -304,6 +304,9 @@
     font-size: 12px;
     font-weight: 400;
   }
+  .of {
+    white-space: nowrap;
+  }
   .warn {
     color: var(--warn);
   }
@@ -338,7 +341,22 @@
   }
   .options {
     display: flex;
-    gap: 4px;
+    gap: 2px;
+    padding: 2px;
+    background: var(--sunken);
+    border: 1px solid var(--card-line);
+    border-radius: 8px;
+  }
+  .options :global(.tb) {
+    padding: 3px 10px;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .options :global(.tb[aria-pressed='true']) {
+    background: var(--card);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: var(--elev-1);
   }
   .name {
     font-weight: 600;
@@ -389,6 +407,7 @@
     border-top: 1px solid var(--divider);
   }
   tbody th {
+    min-width: 110px;
     font-weight: 600;
     overflow-wrap: anywhere;
   }

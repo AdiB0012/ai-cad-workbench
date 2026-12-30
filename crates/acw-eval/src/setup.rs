@@ -86,6 +86,9 @@ impl Setup {
             base_url,
         )
         .map_err(|f| Error::Setup(format!("the model did not connect: {}", f.detail)))?;
-        Ok(Subject::Model { models, keychain })
+        Ok(Subject::Model {
+            models: Box::new(models),
+            keychain,
+        })
     }
 }

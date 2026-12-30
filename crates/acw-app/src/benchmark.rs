@@ -756,7 +756,10 @@ impl Benchmark {
             id: self.started,
             installed,
             tasks: ids,
-            subject: Subject::Model { models, keychain },
+            subject: Subject::Model {
+                models: Box::new(models),
+                keychain,
+            },
             net,
             halt,
         })
@@ -1350,7 +1353,7 @@ mod tests {
         let mut again = self::benchmark();
         again.load(Ok(&library));
         let view = again.view(known.facts());
-        assert_eq!(view.runs, [run.clone()]);
+        assert_eq!(view.runs, std::slice::from_ref(run));
         let offer = offer(&again, &known, "anthropic");
         let guessed = 2.0 * self::offer(&self::benchmark(), &known, "anthropic").sets[0].seconds;
         assert!(!offer.sets[0].guess);
