@@ -224,14 +224,12 @@ fn a_nose_cone_stays_on_the_traced_lines() {
         trace("left", "side", &SIDE),
     ]);
     app.done(&calls);
-    let started = Instant::now();
     let made = app.done(&[(
         "add_traced_body",
         json!({ "part": "nose", "id": "skin", "intent": "The nose", "wall_mm": 1.2,
             "sections": [{ "id": "tip", "at_mm": -160, "shape": "round" },
                 { "id": "front_of_cockpit", "at_mm": 40, "shape": "boxy" }] }),
     )]);
-    println!("built in {:?}: {:?}", started.elapsed(), made.measure);
     let slices = app.settle();
     let traces = slices.imports.traces;
     let solid = app.solid();
@@ -244,7 +242,6 @@ fn a_nose_cone_stays_on_the_traced_lines() {
     let [upper, lower, left] = &traces[..] else {
         panic!("{traces:?}")
     };
-    let mut most: f64 = 0.0;
     for step in 1..200 {
         let x = ends[0] + (ends[1] - ends[0]) * f64::from(step) / 200.0;
         let section = cut(&solid, 0, x);
@@ -262,7 +259,6 @@ fn a_nose_cone_stays_on_the_traced_lines() {
             wide - side,
             right + side,
         ] {
-            most = most.max(off.abs());
             assert!(off.abs() < 0.5, "{off} mm off at {x} mm");
         }
         // A section that had turned would stand higher on one side.
@@ -279,7 +275,6 @@ fn a_nose_cone_stays_on_the_traced_lines() {
             assert!((wall - 1.2).abs() < 0.06, "a wall of {wall} mm at {x} mm");
         }
     }
-    println!("{most:.3} mm off at most, by the mesh");
 
     // The window says the same with each line, and where on it that is.
     for (line, across) in [(upper, 2), (lower, 2), (left, 1)] {
