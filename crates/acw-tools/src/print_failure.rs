@@ -517,7 +517,7 @@ impl FailureSearch {
         let cure = match new {
             Laid::Clean => self.cure(change, action, vec![call], None)?,
             Laid::Warns(warning) if fallback.is_none() => {
-                let cure = self.cure(change, action, vec![call], Some(warning))?;
+                let cure = self.cure(change, action, vec![call], Some(*warning))?;
                 return Ok(Some(TryOut::Turns(ways, Some(Box::new(cure)))));
             }
             Laid::Warns(_) | Laid::No => return Ok(Some(TryOut::Turns(ways, fallback))),
@@ -550,7 +550,7 @@ impl FailureSearch {
             all if all.iter().any(|r| r.status == Status::Fail) => Laid::No,
             // What supports do not answer is no price of a turn.
             [first, ..] if new.iter().all(|r| SAGS.contains(&r.check)) => {
-                Laid::Warns((*first).clone())
+                Laid::Warns(Box::new((*first).clone()))
             }
             _ => Laid::No,
         })
@@ -693,7 +693,7 @@ impl FailureSearch {
 enum Laid {
     Clean,
     /// Only what supports answer.
-    Warns(CheckResult),
+    Warns(Box<CheckResult>),
     No,
 }
 
