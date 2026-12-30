@@ -65,6 +65,9 @@
     if (untrack(() => typed === null && own.length === 0)) found = proposed(measure);
   });
 
+  /** Whether the form would leave the part as it is. */
+  const same = $derived(own.length > 0 && JSON.stringify(rows) === JSON.stringify(own));
+
   const change = (next: CutRow[]) => (typed = next);
   const set = (id: string, values: Partial<CutRow>) => change(rows.map((row) => (row.id === id ? { ...row, ...values } : row)));
 
@@ -124,7 +127,7 @@
   $effect.pre(() => {
     const free = () => !menu.sending;
     const removes = [
-      actions.register({ id: 'cuts.apply', label: () => 'layout.apply', palette: false, enabled: () => draft.ready && result?.ok === true, run: () => void apply() }),
+      actions.register({ id: 'cuts.apply', label: () => 'layout.apply', palette: false, enabled: () => draft.ready && result?.ok === true && !same, run: () => void apply() }),
       actions.register({ id: 'cuts.cancel', label: () => 'form.cancel', palette: false, enabled: free, run: cancel }),
       actions.register({ id: 'cuts.add', label: () => 'cuts.add', palette: false, enabled: () => free() && box !== null && rows.length < MOST_CUTS, run: add }),
     ];

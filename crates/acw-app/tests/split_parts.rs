@@ -415,6 +415,56 @@ fn the_cuts_of_a_call_go_where_it_says_and_no_further() {
     }
 }
 
+/// The form that moves the cuts (F-803, F-507): the window has the cuts of
+/// the chassis as the tool takes them, and asks which joints fit one that is
+/// not made yet. One that is picked there is built.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_cut_is_moved_and_gets_a_joint_that_was_picked_for_it() {
+    let mut app = chassis();
+    split(&mut app);
+    let own = |slices: &Slices| {
+        let whole = slices.parts.iter().find(|part| part.id == WHOLE).unwrap();
+        json!(whole.cuts)
+    };
+    let cuts = own(&app.settle());
+    let at = cuts[0]["at_mm"].as_f64().unwrap();
+    assert_eq!(cuts, json!([{ "id": "c1", "across": "X", "at_mm": at }]));
+
+    let mut moved = cuts.clone();
+    moved[0]["at_mm"] = json!(at + 6.0);
+    let calls = [EditCall {
+        tool: "split_part".into(),
+        input: json!({ "part": WHOLE, "cuts": moved }),
+    }];
+    let based_on = app.revision();
+    let started = Instant::now();
+    let found = app
+        .wb
+        .split_joints(&calls, based_on, (WHOLE, "c1"), None, AT)
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(found.ok, "{:?}", found.error);
+    assert_eq!(app.revision(), based_on);
+    let found = Value::Object(found.measure);
+    assert_eq!(found["between"][0]["part"], "chassis_1");
+    // The trough is 130 mm wide and 32 mm high at the cut, with walls of 6 mm.
+    assert!(found["length_mm"].as_f64().unwrap() > 100.0, "{found}");
+    let options = found["joints"].as_array().unwrap();
+    let fitting = options.iter().filter(|option| option["fits"] == true);
+    let fitting: Vec<&str> = fitting.map(|o| o["kind"].as_str().unwrap()).collect();
+    assert!(fitting.contains(&"pins"), "{fitting:?}");
+
+    // What fits there by the answer is built there by the tool.
+    for kind in fitting {
+        moved[0]["joint"] = json!(kind);
+        let input = json!({ "part": WHOLE, "cuts": moved });
+        let made = app.make(&[("split_part", input)]);
+        assert_eq!(made.measure["joints"][0]["kind"], kind, "{made:?}");
+        assert_eq!(own(&app.wb.snapshot().slices), moved);
+    }
+}
+
 /// Each piece has checks, a place on a build plate, a file for the slicer and
 /// a print record of its own, and the chassis is as far as they are. What the
 /// car weighs and where parts meet, the chassis says for them.

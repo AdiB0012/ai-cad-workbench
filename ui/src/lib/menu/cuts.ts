@@ -8,7 +8,7 @@ import { fieldText, quantityValue } from '../edit/fields';
 import { asks } from '../joints/choice';
 import { snapped } from '../viewport/section';
 
-/** The most cuts a part takes (Appendix A, 2.51). */
+/** The most cuts a part takes (Appendix A, 2.52). */
 export const MOST_CUTS = 12;
 
 export const AXES: readonly Axis3[] = ['X', 'Y', 'Z'];

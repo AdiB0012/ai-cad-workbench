@@ -380,7 +380,7 @@ export interface CutWithin {
   side: 'before' | 'after';
 }
 
-/** A cut through a part that prints in pieces, as `split_part` takes it (Appendix A, 2.51). */
+/** A cut through a part that prints in pieces, as `split_part` takes it (Appendix A, 2.52). */
 export interface CutAt {
   id: string;
   across: Axis3;
@@ -394,7 +394,7 @@ export interface CutAt {
   flip?: boolean;
 }
 
-/** What `split_part` measured (Appendix A, 2.51). */
+/** What `split_part` measured (Appendix A, 2.52). */
 export interface SplitMeasure {
   part: string;
   /** None once the part is whole again. */

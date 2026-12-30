@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use acw_core::pieces::{self, Side, Split};
 use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions, Why};
+use acw_tools::split::cuts_of;
 use acw_tools::ties::Kind;
 use acw_tools::{
     CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
@@ -346,6 +347,19 @@ impl Bench {
         err
     }
 
+    /// What the joint picker shows for `cut`, once the deck is split as `input` says.
+    fn joints_at(&mut self, input: &Value, cut: &str, comes_apart: Option<bool>) -> Envelope {
+        let based_on = self.path.transactions().revision();
+        let request = Request {
+            tool: "split_part",
+            input,
+            confirmation: None,
+            at: AT,
+        };
+        self.path
+            .joints_at_cut(&[request], based_on, (PLATE, cut), comes_apart)
+    }
+
     fn undo(&mut self) {
         let based_on = self.path.transactions().revision();
         let mut log = MemoryLog::default();
@@ -479,6 +493,70 @@ fn cuts_of_the_call_follow_their_sizes_and_go_where_it_says() {
     let why = bench.state().intents();
     let said = why.filter(|(_, r)| r.text == "Two halves, and one of them in two");
     assert!(said.count() >= 1);
+}
+
+/// What the window's form starts with: the cuts a part has go back into the
+/// same call, and leave it cut and joined as it was.
+#[test]
+fn the_cuts_a_part_has_can_be_asked_for_again() {
+    let mut bench = Bench::new();
+    assert_eq!(cuts_of(bench.state(), PLATE), []);
+    let cuts = json!([
+        { "id": "middle", "across": "X", "at_mm": { "expr": "length / 2" },
+          "joint": "screw_flange", "count": 3, "screw": "M4", "flip": true },
+        { "id": "quarter", "across": "X", "at_mm": 100,
+          "within": [{ "cut": "middle", "side": "before" }] },
+    ]);
+    let made = bench.done("split_part", json!({ "part": PLATE, "cuts": cuts }));
+    assert_eq!(json!(cuts_of(bench.state(), PLATE)), cuts);
+    let measure = Value::Object(made.measure);
+    assert_eq!(measure["cuts"][0]["within"], Value::Null);
+    assert_eq!(measure["cuts"][1]["within"], cuts[1]["within"]);
+
+    let before = (bench.split_of(PLATE), bench.parts().join(" "));
+    bench.done("split_part", json!({ "part": PLATE, "cuts": cuts }));
+    assert_eq!((bench.split_of(PLATE), bench.parts().join(" ")), before);
+}
+
+/// The joint picker of a cut: every kind that fits there, before anybody
+/// makes the cut, and also where a joint stands already.
+#[test]
+fn a_cut_says_which_joints_fit_it_before_it_is_made() {
+    let mut bench = Bench::new();
+    let before = bench.state().clone();
+    let whole = json!({ "part": PLATE });
+    let found = bench.joints_at(&whole, "c1", None);
+    assert!(found.ok, "{:?}", found.error);
+    let measure = Value::Object(found.measure);
+    assert_eq!(measure["between"][0]["part"], "deck_1");
+    assert_eq!(measure["between"][1]["part"], "deck_2");
+    let options = measure["joints"].as_array().unwrap();
+    assert_eq!(options.len(), 12);
+    let fits = |kind: &str| options.iter().find(|o| o["kind"] == kind).unwrap()["fits"].clone();
+    assert_eq!((fits("pins"), fits("lap")), (json!(true), json!(true)));
+    let best = options.iter().filter(|o| o["recommended"] == true);
+    assert_eq!(best.count(), 1);
+    assert_eq!(bench.state(), &before);
+
+    // The same answer once the joint stands: it is taken off first.
+    bench.done("split_part", whole.clone());
+    let again = bench.joints_at(&whole, "c1", None);
+    assert_eq!(Value::Object(again.measure), measure);
+
+    // One cut that parts two pairs answers for both.
+    let cross = json!({ "part": PLATE, "cuts": [
+        { "id": "long", "across": "Y", "at_mm": 0 },
+        { "id": "short", "across": "X", "at_mm": 243 },
+    ] });
+    let both = bench.joints_at(&cross, "short", Some(true));
+    assert!(both.ok, "{:?}", both.error);
+
+    // A call that is refused says why, and so does a cut that is not there.
+    let outside = json!({ "part": PLATE, "cuts": [{ "id": "c1", "across": "X", "at_mm": 900 }] });
+    let refused = bench.joints_at(&outside, "c1", None).error.unwrap();
+    assert_eq!(refused.why, Some(Why::CutMisses));
+    let nowhere = bench.joints_at(&whole, "c7", None).error.unwrap();
+    assert_eq!(nowhere.field.as_deref(), Some("cut"));
 }
 
 #[test]

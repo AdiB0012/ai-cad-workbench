@@ -3897,9 +3897,10 @@ impl Workbench {
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
         // What it rebuilds never shows.
-        let answer = meter.unless(|_| true, || {
-            path.joints_at_cut(&requests, based_on, (part, cut), comes_apart)
-        });
+        let answer = meter.unless(
+            |_| true,
+            || path.joints_at_cut(&requests, based_on, (part, cut), comes_apart),
+        );
         Ok(answer.into())
     }
 
