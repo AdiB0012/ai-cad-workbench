@@ -359,7 +359,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 26);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 27);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements
