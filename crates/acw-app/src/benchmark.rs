@@ -1222,7 +1222,7 @@ mod tests {
         }
         assert_eq!(local.sets[0].seconds, 3.0 * short.seconds);
         // The app starts no run of several stages with Claude Code.
-        assert_eq!((plan.sets[1].tasks, local.sets[1].tasks), (68, 69));
+        assert_eq!((plan.sets[1].tasks, local.sets[1].tasks), (69, 70));
 
         // The month's budget stops it sooner.
         known
@@ -1483,7 +1483,7 @@ mod tests {
         // A model with a small window has no part in some tasks.
         let left_out = Heard::LeftOut(vec!["rover-built-alone".into()]);
         benchmark.heard(order.id, left_out, true, Ok(&library));
-        assert_eq!(benchmark.view(known.facts()).running.unwrap().of, 68);
+        assert_eq!(benchmark.view(known.facts()).running.unwrap().of, 69);
         benchmark.stop();
         benchmark.heard(
             order.id,

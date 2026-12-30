@@ -51,7 +51,7 @@ test('a paid model starts only with the click that names its cost', async ({ pag
   expect(await calls(page, 'benchmark_start')).toEqual([]);
 
   // The whole set names its own cost, in the text and on the button.
-  await card(page).getByRole('button', { name: 'All 69 tasks' }).click();
+  await card(page).getByRole('button', { name: 'All 70 tasks' }).click();
   await expect(cost(page)).toContainText('Costs about $11.80. The test stops once it has cost $23.60.');
   await expect(cost(page)).toContainText('Takes about 83 minutes.');
   await expect(card(page).getByRole('button', { name: 'Start for about $11.80' })).toBeEnabled();
@@ -121,7 +121,7 @@ test('results stand side by side, with their details, until they are removed', a
   await expect(claude).toContainText('Parts with fits: 1 of 2');
   await expect(claude).toContainText('A block with a bearing: the part is not what was asked for');
   // The other set has results of its own.
-  await card(page).getByRole('button', { name: 'All 69 tasks' }).click();
+  await card(page).getByRole('button', { name: 'All 70 tasks' }).click();
   await expect(card(page)).toContainText('No model was tested with these tasks yet.');
   await card(page).getByRole('button', { name: 'Five tasks' }).click();
   await claude.getByText('Details').click();
@@ -175,7 +175,7 @@ test('a budget holds a test, and one that is used up lets none start', async ({ 
   await page.evaluate(() => window.__acwMockCore?.invoke('budget_set', { provider: 'anthropic', usd: 1 }));
   await providers(page);
   await expect(cost(page)).toContainText('The test stops once it has cost $1.00.');
-  await card(page).getByRole('button', { name: 'All 69 tasks' }).click();
+  await card(page).getByRole('button', { name: 'All 70 tasks' }).click();
   await expect(cost(page)).toContainText("The whole test costs about $11.80. This month's budget has $1.00 left, and the test stops once that is used up.");
   await page.evaluate(() => window.__acwMockCore?.addCosts('anthropic', '/projects/other', 100_000, 1));
   await expect(card(page).getByRole('button', { name: /^Start/ })).toBeDisabled();

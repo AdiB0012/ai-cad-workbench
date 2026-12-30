@@ -7,7 +7,7 @@ import type { BenchmarkOffer, BenchmarkRun, BenchmarkTask, BenchmarkView, Comman
 /** What each set takes: its tasks and replies, and its tokens in millions as a plan counts them, with and without Claude's prompt cache. */
 const TAKES: Record<TaskSet, { tasks: number; runs: number; replies: number; cached: number; all: number; output: number }> = {
   short: { tasks: 5, runs: 0, replies: 80, cached: 0.4, all: 2.4, output: 0.015 },
-  whole: { tasks: 69, runs: 1, replies: 1000, cached: 5, all: 31, output: 0.18 },
+  whole: { tasks: 70, runs: 1, replies: 1000, cached: 5, all: 31, output: 0.18 },
 };
 
 const SETS: TaskSet[] = ['short', 'whole'];

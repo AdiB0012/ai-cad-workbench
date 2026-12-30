@@ -279,6 +279,13 @@
     "cache_write_tokens": 10847,
     "output_tokens": 709
   },
+  "logo-on-a-lid": {
+    "replies": 10,
+    "input_tokens": 222793,
+    "cache_read_tokens": 181800,
+    "cache_write_tokens": 40993,
+    "output_tokens": 652
+  },
   "marked-feet": {
     "replies": 9,
     "input_tokens": 219518,
