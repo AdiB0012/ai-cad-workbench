@@ -67,6 +67,7 @@ pub mod selection;
 pub mod settings;
 pub mod shared;
 pub mod slicing;
+pub mod splitting;
 pub mod startup;
 pub mod target;
 pub mod target_change;
@@ -267,6 +268,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::looks_set,
             commands::panel_set,
             commands::slicing_set,
+            commands::split_mode_set,
+            commands::split_offer_dismiss,
             commands::slicing_again,
             commands::filament_price_set,
             commands::price_set,

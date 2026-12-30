@@ -137,7 +137,7 @@ import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
 import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './mock-mirror';
-import { mockAsFar, mockChecksInPieces, mockJointsAt, mockOfThePieces, mockSplit } from './mock-split';
+import { MockSplitting, mockAsFar, mockChecksInPieces, mockJointsAt, mockOfThePieces, mockSplit } from './mock-split';
 import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
@@ -2971,6 +2971,7 @@ function emptySlices(): Slices {
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
     slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null },
+    splitting: { mode: 'ask', offer: null },
     last_run: null,
     recent: { items: [], error: null },
     panel: { closed: [], sizes: {} },
@@ -3137,6 +3138,7 @@ export function createMockCore(
   const ownLayouts = new MockOwnLayouts();
   /** What a slicer says of the parts, and what filament costs (F-510). */
   const slicing = new MockSlicing();
+  const splitting = new MockSplitting();
   /** What the form of a test piece shows (F-513). */
   let trying: TestPieceChoice | null = null;
   /** The problem report, and how the last run of the app ended (F-121). */
@@ -4127,6 +4129,10 @@ export function createMockCore(
     state.slicer = slicer.view();
     state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates, triedMass());
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
+    // F-804: whether a part is too big, once nothing waits for the user.
+    const free = state.preview === null && state.chat.turn === null && !['review', 'run', 'confirmation'].includes(state.chat.waiting ?? '') && state.recovery === null;
+    splitting.follow(state.project && { folder: state.project.folder, revision: modelRevision }, free, state.parts, state.checks);
+    state.splitting = splitting.view();
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
@@ -4322,6 +4328,7 @@ export function createMockCore(
       first_run: { ...firstRun },
       slicer: slicer.view(),
       slicing: slicing.view([], [], slicer.view()),
+      splitting: splitting.view(),
       last_run: problems.lastRun,
       recent: recent.view(),
       panel: state.panel,
@@ -5440,6 +5447,14 @@ export function createMockCore(
       slicing.on = on;
       return savedSettings();
     },
+    split_mode_set: ({ mode }) => {
+      splitting.pick(mode);
+      return savedSettings();
+    },
+    split_offer_dismiss: () => {
+      splitting.decline();
+      return applied();
+    },
     slicing_again: () => {
       slicer.look();
       return applied();
@@ -5567,6 +5582,7 @@ export function createMockCore(
     history_read: ({ since }) => Promise.resolve(timeline.page(since)),
     tools_list: () => Promise.resolve(structuredClone(MENU_TOOLS) as MenuTool[]),
     edit_call: ({ tool, input, label, confirmed, based_on }) => {
+      if (tool === 'split_part') splitting.starts(String((input as { part?: unknown }).part));
       const refused = editable(tool, based_on);
       if (refused) {
         return refused;

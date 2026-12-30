@@ -14,13 +14,17 @@ import { inPieces, isTooBig, wholeOf, whyNotSplit } from './pieces';
 import { partShown } from './print-prep';
 import type { View } from './view.svelte';
 
-/** Splits the part `id`, or the one it is a piece of, with the cuts the core finds, and shows its pieces. */
-export async function split(core: CoreState, view: View, id: string): Promise<void> {
+/**
+ * Splits the part `id`, or the one it is a piece of, with the cuts the core
+ * finds, and shows its pieces. Says whether it did.
+ */
+export async function split(core: CoreState, view: View, id: string, label: MessageKey = 'edit.split'): Promise<boolean> {
   const part = wholeOf(core.parts, id);
   view.splitting = part;
   try {
-    const result = await core.edit('split_part', { part }, t('edit.split', { part: partName(part) }));
+    const result = await core.edit('split_part', { part }, t(label, { part: partName(part) }));
     if (result?.ok) view.inPieces.add(part);
+    return result?.ok ?? false;
   } finally {
     view.splitting = null;
   }
@@ -31,6 +35,67 @@ function busy(core: CoreState, view: View): MessageKey | null {
   if (view.splitting !== null) return 'split.running';
   if (core.recovery !== null || !core.tools.some(({ name }) => name === 'split_part')) return 'split.whyNoTool';
   return lockedBy(core);
+}
+
+/** Whether something in the window is under the user's hands, which a split of the app's own would pull away. */
+const inHand = (view: View, menu: EditMenu): boolean => menu.bar !== null || view.dialog !== null;
+
+/** The part in the state it has now. */
+const thisTry = (core: CoreState, part: string): string => `${part}@${core.project?.revision ?? 0}`;
+
+/**
+ * Splits the part that the core says to split without a question, in the
+ * automatic mode (F-804), as soon as the user's hands are free: one undo step
+ * like that of a click. A refusal leaves the question to the user, since the
+ * core asks from then on.
+ */
+export function splitByItself(core: CoreState, view: View, menu: EditMenu): void {
+  const { offer } = core.splitting;
+  if (!offer?.by_itself || busy(core, view) !== null || inHand(view, menu) || view.splitTried === thisTry(core, offer.part)) return;
+  const { part } = offer;
+  view.splitTried = thisTry(core, part);
+  void split(core, view, part, 'edit.splitItself').then((done) => {
+    if (done) view.splitItself = { part, revision: core.project?.revision ?? 0 };
+  });
+}
+
+/**
+ * The card on a part that is too big for its printer (F-804): the question
+ * whether to split it, or the note that the app did, until the project
+ * changes again. `null` while there is neither, or a form has the view.
+ */
+export function splitCard(core: CoreState, view: View, menu: EditMenu): { part: string; done: boolean } | null {
+  if (inHand(view, menu)) return null;
+  const note = view.splitItself;
+  if (note && note.revision === core.project?.revision) return { part: note.part, done: true };
+  const { offer } = core.splitting;
+  const asks = offer !== null && (!offer.by_itself || view.splitTried === thisTry(core, offer.part));
+  return asks ? { part: offer.part, done: false } : null;
+}
+
+/** Registers what answers that card, for its buttons (F-804). */
+export function registerSplitCard(actions: Actions, core: CoreState, view: View): void {
+  actions.register({
+    id: 'splitCard.no',
+    label: () => 'split.notNow',
+    title: () => 'split.notNowTitle',
+    palette: false,
+    enabled: () => core.splitting.offer !== null && view.splitting === null,
+    run: () => void core.dismissSplitOffer(),
+  });
+  actions.register({
+    id: 'splitCard.undo',
+    label: () => 'action.undo',
+    palette: false,
+    enabled: () => view.splitting === null,
+    run: () => void core.undo(),
+  });
+  actions.register({
+    id: 'splitCard.ok',
+    label: () => 'split.ok',
+    palette: false,
+    run: () => (view.splitItself = null),
+  });
 }
 
 /** Registers Print prep's button, which splits the part on the plate. */

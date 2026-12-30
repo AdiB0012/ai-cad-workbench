@@ -7,7 +7,7 @@ import { mockLoosePart, mockSuggested, mockWhyNot } from './mock-joints';
 import { MOCK_MODELED } from './mock-lifecycle';
 import type { MockBox } from './mock-mesh';
 import { resolve } from './mock-model';
-import type { CutAt, FeatureView, InputValue, JointKind, ParameterView, PartChecks, PartView, SplitMeasure, SuggestedJoints, ToolWarning, Vec3, Why } from './types';
+import type { CutAt, FeatureView, InputValue, JointKind, ParameterView, PartChecks, PartView, SplitMeasure, SplitMode, SplittingView, SuggestedJoints, ToolWarning, Vec3, Why } from './types';
 import { readable } from '../names.svelte';
 
 /** The tools that are about one part on the plate: a split part has its pieces there. */
@@ -200,4 +200,76 @@ export function mockAsFar(parts: PartView[]): PartView[] {
       },
     };
   });
+}
+
+/** Whether what prints for `part` is too big for its printer, and what tells this state of it from another; `null` while the checks do not know. */
+function fitOf(part: PartView, checks: PartChecks[]): { tooBig: boolean; state: string } | null {
+  const printer = part.made_for?.target?.printer.id;
+  if (!printer) return null;
+  const rows = (part.printed_as ?? [part.id]).map((id) => checks.find((row) => row.part === id));
+  const sizes = rows.map((row) => (row?.state === 'checked' ? row.results.find(({ check }) => check === 'build_volume') : undefined));
+  if (sizes.some((size) => !size)) return null;
+  const tooBig = sizes.map((size, i) => size!.status === 'fail' && !rows[i]!.orientation.ways.some((way) => way.fits));
+  if (rows.some((row, i) => sizes[i]!.status === 'fail' && row!.orientation.scoring)) return null;
+  return { tooBig: tooBig.includes(true), state: JSON.stringify([printer, ...sizes.map((size) => size!.size_mm ?? null)]) };
+}
+
+/** What the core does with a part that is too big for its printer (F-804), as crates/acw-app/src/splitting.rs has it. */
+export class MockSplitting {
+  private mode: SplitMode = 'ask';
+  private offer: (NonNullable<SplittingView['offer']> & { state: string }) | null = null;
+  private opened: { folder: string; revision: number } | null = null;
+  private atWork = false;
+  private seen = new Map<string, { split: boolean; tooBig: boolean }>();
+  private declined = new Set<string>();
+  private tried = new Set<string>();
+
+  view(): SplittingView {
+    return { mode: this.mode, offer: this.offer && { part: this.offer.part, by_itself: this.offer.by_itself } };
+  }
+
+  /** Looks at the parts as the window is about to show them. */
+  follow(project: { folder: string; revision: number } | null, free: boolean, parts: PartView[], checks: PartChecks[]): void {
+    this.offer = null;
+    if (!project || this.opened?.folder !== project.folder) {
+      this.opened = project;
+      this.atWork = false;
+      this.seen.clear();
+      this.declined.clear();
+      this.tried.clear();
+    }
+    if (!project) return;
+    this.atWork ||= project.revision !== this.opened!.revision;
+    for (const part of parts.filter(({ piece }) => piece === undefined)) {
+      const split = (part.printed_as?.length ?? 0) > 0;
+      const seen = this.seen.get(part.id) ?? { split, tooBig: false };
+      if (seen.split && !split) this.declined.add(part.id);
+      this.seen.set(part.id, { ...seen, split });
+      const fit = fitOf(part, checks);
+      if (!fit) continue;
+      const key = `${part.id} ${fit.state}`;
+      if (!fit.tooBig) this.declined.delete(part.id);
+      else if (!seen.tooBig && this.tried.has(key)) this.declined.add(part.id);
+      this.seen.set(part.id, { split, tooBig: fit.tooBig });
+      if (!fit.tooBig || this.declined.has(part.id) || !free || this.mode === 'off' || this.offer) continue;
+      this.offer = { part: part.id, by_itself: this.mode === 'auto' && this.atWork && !this.tried.has(key), state: key };
+    }
+  }
+
+  /** Notes that `part` is split now. */
+  starts(part: string): void {
+    if (this.offer?.part === part) this.tried.add(this.offer.state);
+  }
+
+  decline(): void {
+    if (this.offer) this.declined.add(this.offer.part);
+    this.offer = null;
+  }
+
+  pick(mode: SplitMode): void {
+    this.mode = mode;
+    this.declined.clear();
+    this.tried.clear();
+    this.atWork = true;
+  }
 }

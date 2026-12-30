@@ -371,6 +371,19 @@ export interface PartView {
   cuts?: CutAt[];
 }
 
+/** What the app does when a part is too big for its printer: nothing, ask, or split it by itself (F-804). */
+export type SplitMode = 'off' | 'ask' | 'auto';
+
+/** What the app does with a part that is too big for its printer (F-804): the core's splitting slice. */
+export interface SplittingView {
+  mode: SplitMode;
+  /**
+   * The part to split now, or `null` while none is too big, while something waits for the user, and for one they said
+   * no to. `by_itself` says that the window splits it without a question.
+   */
+  offer: { part: string; by_itself: boolean } | null;
+}
+
 /** An axis of a part, as the tools name it. */
 export type Axis3 = 'X' | 'Y' | 'Z';
 
@@ -932,6 +945,8 @@ export interface Slices {
   slicer: SlicerInUse;
   /** What each part takes to print, as the slicer works it out, and what filament costs (F-510). */
   slicing: SlicingView;
+  /** What the app does with a part that is too big for its printer, and the one it would split now (F-804). */
+  splitting: SplittingView;
   /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (F-121). */
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
@@ -4527,6 +4542,10 @@ export interface Commands {
   print_photo: { args: { title: string; filter: string }; result: TakenPhoto | null };
   /** Whether the slicer works out what each part takes to print, in the background; the core keeps it in the app's settings (F-510). */
   slicing_set: { args: { on: boolean }; result: Applied };
+  /** What the app does when a part is too big for its printer; the core keeps it in the app's settings (F-804). */
+  split_mode_set: { args: { mode: SplitMode }; result: Applied };
+  /** Leaves the part of the split offer as it is (F-804). */
+  split_offer_dismiss: { args: NoArgs; result: Applied };
   /** Slices every part again, after a look for the slicers (F-510). */
   slicing_again: { args: NoArgs; result: Applied };
   /** Keeps what a kilogram of `material` costs, or nothing with `null`, and the currency of every price (`material_unknown`, `price_invalid`, F-510). */
@@ -4623,6 +4642,8 @@ export type ChangeCommand =
   | 'slicer_use'
   | 'slicing_set'
   | 'slicing_again'
+  | 'split_mode_set'
+  | 'split_offer_dismiss'
   | 'filament_price_set'
   | 'problem_dismiss';
 

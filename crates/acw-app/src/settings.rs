@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::first_run::FirstRun;
 use crate::outside::SlicerChoice;
+use crate::splitting::SplitMode;
 use crate::window::WindowPlace;
 use crate::workbench::Failure;
 
@@ -36,9 +37,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
 /// for the assistant's pictures, version 10 no folded sections, version 11
 /// no window and no panel sizes, version 12 no filament prices, version 13
-/// no programs from outside and version 14 no switch for how the assistant
-/// works; each reads as version 15 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 15;
+/// no programs from outside, version 14 no switch for how the assistant
+/// works and version 15 no split mode; each reads as version 16 with the
+/// defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 16;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +95,11 @@ pub struct AppSettings {
     /// it on, and in files before version 14.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_programs: bool,
+    /// What the app does when a part is too big for its printer (F-804).
+    /// Missing until the user picks one, and from files before version 16:
+    /// it asks.
+    #[serde(default, skip_serializing_if = "SplitMode::is_first")]
+    pub split: SplitMode,
 }
 
 /// What a print costs, and whether the slicer works its time out by itself
@@ -227,6 +234,7 @@ impl Default for AppSettings {
             window: None,
             printing: PrintingSettings::default(),
             outside_programs: false,
+            split: SplitMode::default(),
         }
     }
 }
@@ -253,6 +261,7 @@ impl AppSettings {
             && (v >= 13 || self.printing == PrintingSettings::default())
             && (v >= 14 || !self.outside_programs)
             && (v >= 15 || self.mode == Mode::default())
+            && (v >= 16 || self.split.is_first())
     }
 }
 
@@ -838,7 +847,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 15,
+  "schema_version": 16,
   "local_only": true,
   "models": {
     "provider": null,
@@ -1236,7 +1245,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 15", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 16", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1341,6 +1350,31 @@ mod tests {
         assert!(load(dir.path()).settings.outside_programs);
         // A version 13 file cannot say what only version 14 knows.
         let text = r#"{"schema_version": 13, "local_only": false, "outside_programs": true}"#;
+        assert!(read(text).unreadable.is_some());
+    }
+
+    /// F-804: the app asks before it splits a part, until the user picks
+    /// another mode.
+    #[test]
+    fn the_split_mode_is_kept_and_an_older_file_asks() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        let loaded = read(r#"{"schema_version": 15, "local_only": false}"#);
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.split, SplitMode::Ask);
+        for split in [SplitMode::Off, SplitMode::Auto, SplitMode::Ask] {
+            let picked = AppSettings {
+                split,
+                ..loaded.settings.clone()
+            };
+            save(dir.path(), &picked).unwrap();
+            assert_eq!(load(dir.path()).settings.split, split);
+        }
+        // A version 15 file cannot say what only version 16 knows.
+        let text = r#"{"schema_version": 15, "local_only": false, "split": "auto"}"#;
         assert!(read(text).unreadable.is_some());
     }
 
@@ -1457,7 +1491,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 16, \"local_only\": false}",
+            "{\"schema_version\": 17, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

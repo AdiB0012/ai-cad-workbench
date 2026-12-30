@@ -37,6 +37,7 @@ use crate::run::Chosen;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
 use crate::slicing::{self, Order, Workshop};
+use crate::splitting::SplitMode;
 use crate::startup::SmokeReport;
 use crate::test_piece::TestPieceView;
 use crate::turn::TurnControl;
@@ -2814,6 +2815,29 @@ pub async fn looks_set<R: Runtime>(
     on: bool,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_looks(on)).await
+}
+
+/// Says what the app does when a part is too big for its printer (F-804).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn split_mode_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    mode: SplitMode,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_split_mode(mode)).await
+}
+
+/// Leaves the part the app would split as it is (F-804).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn split_offer_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.split_offer_dismiss();
+        Ok(())
+    })
+    .await
 }
 
 /// Says whether the app has the slicer work out what each part takes to

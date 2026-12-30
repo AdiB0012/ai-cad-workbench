@@ -22,6 +22,7 @@
   import Notice from './components/Notice.svelte';
   import OptimizePanel from './components/OptimizePanel.svelte';
   import OptimizeWaits from './components/OptimizeWaits.svelte';
+  import SplitCard from './components/SplitCard.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
@@ -69,7 +70,7 @@
   import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
-  import { registerSplitActions } from './lib/split-actions';
+  import { registerSplitActions, registerSplitCard, splitByItself, splitCard } from './lib/split-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
   import { registerTestPieceActions } from './lib/test-piece';
   import { registerVersionActions, registerVersionRows } from './lib/version-actions';
@@ -93,6 +94,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerSplitCard(actions, coreState, view);
   registerOptimizeActions(actions, coreState, view);
   registerPlateActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
@@ -325,6 +327,10 @@
     untrack(() => (pieces = followPieces(coreState, view, pieces)));
   });
 
+  // The app splits a part that is too big, or asks, as the user has it set (F-804).
+  $effect(() => splitByItself(coreState, view, menu));
+  const tooBig = $derived(splitCard(coreState, view, menu));
+
   // A change that waits for the user shows in the viewport, and so do the
   // fixes of a finding, so the project plan gives way when one arrives.
   const inView = $derived(coreState.pendingChange !== null || coreState.fixes !== null);
@@ -544,6 +550,8 @@
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {:else if coreState.optimize?.previewing && !view.showsOptimize}
         <div class="fixes"><OptimizeWaits part={coreState.optimize.part} /></div>
+      {:else if tooBig}
+        <div class="fixes asks"><SplitCard part={tooBig.part} done={tooBig.done} /></div>
       {/if}
     </main>
     <SidePanel
@@ -704,6 +712,11 @@
     display: flex;
     flex-direction: column;
     z-index: 9;
+  }
+  /* It may stand there while the user goes on, so it leaves the tool bar free. */
+  .fixes.asks {
+    top: 72px;
+    max-height: calc(100% - 84px);
   }
   /* It leaves the list of the versions free, so that another one can be compared. */
   .fixes.version {
