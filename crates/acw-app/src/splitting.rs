@@ -67,20 +67,26 @@ pub struct Look {
     part: String,
     /// Whether it prints in pieces.
     split: bool,
-    /// Whether the user picked a joint of it, which new cuts would lose.
-    picked: bool,
+    /// Whether new cuts could lose what the user made: a joint they picked, or
+    /// a feature of one piece alone.
+    touched: bool,
     /// `None` while the checks do not know.
     fit: Option<Fit>,
 }
 
-/// The parts that stand for themselves, with what their `checks` say.
-pub fn looks(parts: &[PartView], checks: &[PartChecksView]) -> Vec<Look> {
+/// The parts that stand for themselves, with what their `checks` say. `has_own`
+/// says of a split part whether one of its pieces has features of its own.
+pub fn looks(
+    parts: &[PartView],
+    checks: &[PartChecksView],
+    has_own: impl Fn(&str) -> bool,
+) -> Vec<Look> {
     let whole = parts.iter().filter(|part| part.piece.is_none());
     whole
         .map(|part| Look {
             part: part.id.clone(),
             split: !part.printed_as.is_empty(),
-            picked: part.cuts.iter().any(|cut| cut.joint.is_some()),
+            touched: part.cuts.iter().any(|cut| cut.joint.is_some()) || has_own(&part.id),
             fit: fit(part, checks),
         })
         .collect()
@@ -140,7 +146,7 @@ impl Splitting {
             let Look {
                 part,
                 split,
-                picked,
+                touched,
                 fit,
             } = look;
             let seen = self.seen.entry(part.clone()).or_default();
@@ -165,7 +171,7 @@ impl Splitting {
                 let new = !self.tried.contains(&key);
                 let offer = SplitOffer {
                     part: key.0,
-                    by_itself: mode == SplitMode::Auto && self.at_work && new && !picked,
+                    by_itself: mode == SplitMode::Auto && self.at_work && new && !touched,
                 };
                 self.offer = Some((offer, key.1));
             }
@@ -242,7 +248,7 @@ mod tests {
         splitting: Splitting,
         mode: SplitMode,
         revision: u64,
-        picked: bool,
+        touched: bool,
     }
 
     impl Bench {
@@ -251,7 +257,7 @@ mod tests {
                 splitting: Splitting::default(),
                 mode,
                 revision: 7,
-                picked: false,
+                touched: false,
             }
         }
 
@@ -266,7 +272,7 @@ mod tests {
             let look = Look {
                 part: "tray".into(),
                 split,
-                picked: self.picked,
+                touched: self.touched,
                 fit: fit.map(|(too_big, long)| Fit {
                     too_big,
                     state: format!("{split} {long}"),
@@ -325,8 +331,8 @@ mod tests {
         assert_eq!(app.split(440), None);
         assert_eq!(app.edit(445, true), None);
         assert_eq!(app.edit(600, true), BY_ITSELF);
-        // New cuts would lose a joint the user picked, so the app asks.
-        app.picked = true;
+        // New cuts could lose what the user made, so the app asks.
+        app.touched = true;
         assert_eq!(app.edit(610, true), ASKS);
     }
 
@@ -413,7 +419,7 @@ mod tests {
         Look {
             part: "tray".into(),
             split: false,
-            picked: false,
+            touched: false,
             fit: Some(Fit {
                 too_big: true,
                 state: "false 486".into(),

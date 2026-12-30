@@ -96,6 +96,34 @@ test('the app splits a part by itself, and anew once a piece is too big, each as
   expect(await splits(page)).toHaveLength(2);
 });
 
+test('the card stands in Design alone and leaves the selection free, and the app splits where that shows (F-804)', async ({ page }) => {
+  await start(page);
+  await lengthen(page, 486);
+  await expect(card(page)).toBeVisible();
+  for (const [mode, cards] of [['Assemble', 0], ['Print prep', 0], ['Analyze', 0], ['Design', 1]] as const) {
+    await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name: mode }).click();
+    await expect(card(page)).toHaveCount(cards);
+  }
+  // What is picked shows below the card, where its buttons can be clicked.
+  const canvas = page.getByRole('main').locator('canvas');
+  await canvas.click();
+  const selection = page.getByRole('region', { name: 'Selection' });
+  await selection.getByRole('button', { name: 'Clear the selection' }).click();
+  await expect(selection).toHaveCount(0);
+
+  const settings = await pickMode(page, 'Split it by itself');
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(pieces(page)).toHaveCount(3);
+  await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name: 'Assemble' }).click();
+  await lengthen(page, 600);
+  await expect(checks(page, 'motor_mount_2')).toContainText('Too big for the printer');
+  expect(await splits(page)).toHaveLength(1);
+  await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name: 'Design' }).click();
+  await expect(card(page)).toContainText('so the app split it');
+  await expect(pieces(page)).toHaveCount(5);
+});
+
 test('the app waits with a split until a dialog is closed, and does nothing when it is off (F-804)', async ({ page }) => {
   await start(page);
   await pickMode(page, 'Only say so');

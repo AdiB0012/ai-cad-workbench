@@ -137,7 +137,10 @@ impl Geometry for Kernel {
                 kind => {
                     let on = |at: [f64; 3]| (0..3).all(|i| at[i] >= low[i] && at[i] <= high[i]);
                     let mut points = list("points");
-                    if kind == "hole" && points.any(|p| !on(spot(request, feature, p))) {
+                    // A joint may put a flange beside a cut, which the box does not know.
+                    let face = feature["on"]["face"].as_str().unwrap_or_default();
+                    let known = face.starts_with("body.");
+                    if kind == "hole" && known && points.any(|p| !on(spot(request, feature, p))) {
                         return Err(ToolError::invalid("points", "a point lies off the face")
                             .in_part(part)
                             .at_feature(id));
@@ -658,6 +661,7 @@ fn what_a_piece_takes_from_the_whole_plate_is_changed_there() {
 #[test]
 fn what_a_piece_has_for_itself_stays_in_its_place_when_the_cuts_move() {
     let mut bench = Bench::split();
+    assert!(!acw_tools::split::has_own(bench.state(), PLATE));
     let peg = |part: &str, id: &str, x: f64| {
         json!({ "part": part, "id": id, "intent": "Hangs it up", "kind": "plain",
             "diameter_mm": 4, "on": { "face": "body.end" }, "at": [{ "id": "a", "at_mm": [x, 0] }] })
@@ -694,6 +698,7 @@ fn what_a_piece_has_for_itself_stays_in_its_place_when_the_cuts_move() {
             .collect()
     };
     assert_eq!(has(&bench, "deck_2"), ["peg", "hook"]);
+    assert!(acw_tools::split::has_own(bench.state(), PLATE));
     let joints = bench.split_of(PLATE).joints;
     let pairs: Vec<(&str, [&str; 2])> = joints
         .iter()

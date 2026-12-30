@@ -5842,7 +5842,10 @@ impl Workbench {
             self.settings.split,
             project.as_ref().map(|(folder, at)| (folder.as_ref(), *at)),
             free,
-            crate::splitting::looks(&now.parts, &now.checks),
+            crate::splitting::looks(&now.parts, &now.checks, |part| {
+                matches!(&self.phase, Phase::Open(open)
+                    if acw_tools::split::has_own(open.path.transactions().state(), part))
+            }),
         );
         now.splitting = self.splits();
     }

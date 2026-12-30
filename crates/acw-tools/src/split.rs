@@ -844,6 +844,17 @@ fn without(change: ChangeSet, model: &ProjectState, gone: &[String]) -> ChangeSe
     change.set_plates(left)
 }
 
+/// Whether somebody added a feature to one piece of `part` alone, which new
+/// cuts could leave without a place.
+pub fn has_own(model: &ProjectState, part: &str) -> bool {
+    let split = model.part(part).and_then(Split::read).unwrap_or_default();
+    let mut pieces = pieces::of(model, part).into_iter();
+    pieces.any(|id| {
+        let graph = model.part(id).map(|graph| bare(graph, &split.joints));
+        graph.is_some_and(|graph| !pieces::own_in(&graph).is_empty())
+    })
+}
+
 /// `graph` of a piece without what the split gave it: the ends of its joints
 /// and its number.
 fn bare(graph: &Value, joints: &[Joined]) -> Value {

@@ -347,6 +347,14 @@ fn what_a_piece_has_for_itself_stays_in_its_place() {
         done.warnings
     );
     assert_eq!(app.bbox("chassis_3", Some("cable[a].wall")), stood);
+    // New cuts could leave the hole without a place, so the app asks first.
+    let _ = app.wb.set_split_mode(SplitMode::Auto);
+    app.make(&[(
+        "set_parameter",
+        json!({ "name": "length", "value": "700 mm" }),
+    )]);
+    let asked = app.settle().splitting.offer.unwrap();
+    assert_eq!((asked.part.as_str(), asked.by_itself), (WHOLE, false));
 
     let bar = |id: &str, y: f64| {
         json!({ "part": "rails", "id": id, "intent": "One of two rails", "on": { "plane": "XY" },
