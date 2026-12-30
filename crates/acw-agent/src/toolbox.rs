@@ -250,7 +250,7 @@ const FAR: u64 = 50;
 /// one holds the other, so its shapes are not listed twice.
 fn entities_as_added(schema: &mut Value) {
     if let Some(items) = schema.pointer_mut("/properties/upsert/items") {
-        *items = json!({ "type": "object", "description": "An entity, as add_sketch takes it." });
+        *items = json!({ "type": "object", "description": "As add_sketch takes it." });
     }
 }
 
@@ -760,7 +760,7 @@ mod tests {
         // A field's own words and limits stay.
         assert_eq!(
             rect["length_mm"]["description"],
-            "Along the sketch's first axis, turned by angle_deg."
+            "Along the first axis, turned by angle_deg."
         );
         assert_eq!(
             entity["polygon"]["properties"]["sides"],
@@ -861,7 +861,7 @@ mod tests {
         let edit = tool(Phase::Act, "edit_sketch").input_schema;
         assert_eq!(
             edit["properties"]["upsert"]["items"]["description"],
-            "An entity, as add_sketch takes it."
+            "As add_sketch takes it."
         );
         // The spot on the other part is named as the one beside it.
         let joint = tool(Phase::Act, "set_moving_joint").input_schema;

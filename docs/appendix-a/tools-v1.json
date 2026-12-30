@@ -6783,7 +6783,56 @@
             "$ref": "#/$defs/id"
           },
           "on": {
-            "$ref": "#/$defs/plane_ref"
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "plane"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "plane": {
+                    "enum": [
+                      "XY",
+                      "XZ",
+                      "YZ"
+                    ]
+                  },
+                  "offset_mm": {
+                    "$ref": "#/$defs/length_mm"
+                  },
+                  "tilt": {
+                    "type": "object",
+                    "required": [
+                      "about",
+                      "angle_deg"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Turns the plane about an axis in it, like a door on its hinge, as for each section of a bend.",
+                    "properties": {
+                      "about": {
+                        "enum": [
+                          "X",
+                          "Y",
+                          "Z"
+                        ]
+                      },
+                      "angle_deg": {
+                        "$ref": "#/$defs/angle_deg",
+                        "description": "Right-handed: XY about Y leans toward +X."
+                      },
+                      "hinge_mm": {
+                        "$ref": "#/$defs/length_mm",
+                        "description": "Where the hinge crosses the plane's other axis. Default 0."
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "$ref": "#/$defs/face_ref"
+              }
+            ]
           },
           "entities": {
             "type": "array",

@@ -151,6 +151,7 @@ from acw_geometry.sketch import (
     build_sketch,
     direction,
     face_frame,
+    given_frame,
     outward_normal,
     path_wire,
     profile,
@@ -723,6 +724,8 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
         if on["plane"] not in ("XY", "XZ", "YZ"):
             raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
         frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
+    elif "frame" in on:
+        frame = given_frame(on["frame"])  # A tilted plane.
     else:
         if (any(on["face"] in held.names.faces for held in replay.standard.values())
                 or on["face"].partition(".")[0] in replay.imported):

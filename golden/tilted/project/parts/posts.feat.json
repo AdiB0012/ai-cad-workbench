@@ -1,0 +1,179 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "floor",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "80 mm",
+            "width": "60 mm"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "p1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "6 mm",
+      "id": "floor",
+      "intent": "p1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "foot",
+          "rect": {
+            "centre": [
+              "30 mm",
+              "0 mm"
+            ],
+            "length": "8 mm",
+            "width": "12 mm"
+          }
+        }
+      ],
+      "id": "foot_x",
+      "intent": "p2",
+      "on": {
+        "offset": "3 mm",
+        "plane": "XY",
+        "tilt": {
+          "about": "Y",
+          "angle": "lean",
+          "hinge": "30 mm"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "30 mm",
+      "id": "post_x",
+      "intent": "p2",
+      "operation": "add",
+      "profile": "foot_x",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "foot",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "20 mm"
+            ],
+            "length": "12 mm",
+            "width": "8 mm"
+          }
+        }
+      ],
+      "id": "foot_y",
+      "intent": "p2",
+      "on": {
+        "offset": "3 mm",
+        "plane": "XY",
+        "tilt": {
+          "about": "X",
+          "angle": "-lean",
+          "hinge": "20 mm"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "30 mm",
+      "id": "post_y",
+      "intent": "p2",
+      "operation": "add",
+      "profile": "foot_y",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "fin",
+          "rect": {
+            "centre": [
+              "-20 mm",
+              "15 mm"
+            ],
+            "length": "20 mm",
+            "width": "24 mm"
+          }
+        }
+      ],
+      "id": "side",
+      "intent": "p3",
+      "on": {
+        "offset": "10 mm",
+        "plane": "XZ",
+        "tilt": {
+          "about": "Z",
+          "angle": "2 * lean",
+          "hinge": "-20 mm"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "3 mm",
+      "id": "fin",
+      "intent": "p3",
+      "operation": "add",
+      "profile": "side",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "fin",
+          "rect": {
+            "centre": [
+              "10 mm",
+              "14 mm"
+            ],
+            "length": "14 mm",
+            "width": "22 mm"
+          }
+        }
+      ],
+      "id": "end",
+      "intent": "p3",
+      "on": {
+        "offset": "-30 mm",
+        "plane": "YZ",
+        "tilt": {
+          "about": "Y",
+          "angle": "-lean",
+          "hinge": "5 mm"
+        }
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "3 mm",
+      "id": "end_fin",
+      "intent": "p3",
+      "operation": "add",
+      "profile": "end",
+      "type": "extrude"
+    }
+  ],
+  "part": "posts",
+  "schema_version": 1
+}

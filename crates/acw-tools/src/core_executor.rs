@@ -325,7 +325,7 @@ fn set_parameter(
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name. A test holds the list against
 /// the add tools' schemas, so a new field cannot be missed.
-pub const QUANTITY_FIELDS: [&str; 43] = [
+pub const QUANTITY_FIELDS: [&str; 44] = [
     "across_corners",
     "across_flat",
     "across_flats",
@@ -347,6 +347,7 @@ pub const QUANTITY_FIELDS: [&str; 43] = [
     "end_angle",
     "from",
     "height",
+    "hinge",
     "leading_edge",
     "length",
     "offset",

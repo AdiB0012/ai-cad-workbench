@@ -317,6 +317,64 @@ test('a sketch alone is one call, for a revolve or a loft later', async ({ page 
   await expect(page.getByRole('dialog', { name: 'Extrude' }).getByLabel('Sketch')).toHaveValue('sketch_1');
 });
 
+test('a sketch on a tilted plane goes with its tilt, and its properties turn it (F-101)', async ({ page }) => {
+  await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await button(page, 'Sketch').click();
+  await shape(page).getByRole('radio', { name: 'Circle' }).check();
+  // A face stands as it does; a base plane leans about one of the axes in it.
+  await expect(shape(page).getByLabel(/^Tilt/)).toHaveCount(0);
+  await shape(page).getByLabel('On', { exact: true }).selectOption('XY');
+  await expect(shape(page).getByLabel('Tilt axis')).toHaveCount(0);
+  await shape(page).getByLabel(/^Tilt/).fill('30');
+  await expect(shape(page).getByLabel('Tilt axis').getByRole('option')).toHaveText(['X', 'Y']);
+  await shape(page).getByLabel('Tilt axis').selectOption('Y');
+  await shape(page).getByLabel(/^Hinge at/).fill('10 * base_t');
+  await expect(shape(page).getByLabel(/^Hinge at/)).toHaveAccessibleDescription(/like a door/);
+  await fill(page, { Diameter: '16', Height: '3' });
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await shape(page).getByRole('radio', { name: 'Sketch only' }).check();
+  await add(page).click();
+  await expect(feature(page, 'motor_mount.sketch_1')).toHaveAttribute('aria-selected', 'true');
+  const on = { plane: 'XY', tilt: { about: 'Y', angle_deg: 30, hinge_mm: { expr: '10 * base_t' } } };
+  expect(await steps(page)).toMatchObject([{ calls: [{ tool: 'add_sketch', input: { on } }] }]);
+
+  const field = (name: string) => panel(page).getByRole('textbox', { name: `${name} of Motor mount · Sketch 1` });
+  await expect(field('Tilt axis')).toHaveValue('Y');
+  await expect(field('Hinge at (mm)')).toHaveValue('10 * base_t');
+  await field('Tilt (°)').fill('45');
+  await field('Tilt (°)').press('Enter');
+  await expect.poll(() => steps(page)).toMatchObject([
+    {},
+    { calls: [{ tool: 'set_feature', input: { id: 'sketch_1', set: { on: { ...on, tilt: { ...on.tilt, angle_deg: 45 } } } } }], label: 'Change Motor mount · Sketch 1: Tilt = 45°' },
+  ]);
+});
+
+test('a flat sketch is tilted from its properties (F-101, F-107)', async ({ page }) => {
+  await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await button(page, 'Sketch').click();
+  await shape(page).getByRole('radio', { name: 'Circle' }).check();
+  await shape(page).getByLabel('On', { exact: true }).selectOption('YZ');
+  await fill(page, { Diameter: '16' });
+  await shape(page).getByRole('radio', { name: 'Sketch only' }).check();
+  await add(page).click();
+  await expect(feature(page, 'motor_mount.sketch_1')).toHaveAttribute('aria-selected', 'true');
+
+  const tilt = panel(page).getByRole('textbox', { name: 'Tilt (°) of Motor mount · Sketch 1' });
+  await expect(tilt).toHaveValue('0');
+  // Nobody chose this 0, so there is nothing to ask why about.
+  await expect(panel(page).locator('[data-action="feature.why.on.tilt.angle_deg"]')).toHaveCount(0);
+  await tilt.fill('15');
+  await tilt.press('Enter');
+  await expect(panel(page).getByRole('textbox', { name: 'Tilt axis of Motor mount · Sketch 1' })).toHaveValue('Y');
+  await expect(tilt).toHaveValue('15');
+  await expect(tilt).toBeFocused();
+  await expect(panel(page).locator('[data-action="feature.why.on.tilt.angle_deg"]')).toBeVisible();
+  const made = await steps(page);
+  expect(made.at(-1)!.calls).toMatchObject([{ tool: 'set_feature', input: { set: { on: { plane: 'YZ', tilt: { about: 'Y', angle_deg: 15 } } } } }]);
+});
+
 test('a wing goes by the number of its profile and its chord (F-101)', async ({ page }) => {
   await openGearbox(page);
   await clickAt(page, [55, 0, 4]);

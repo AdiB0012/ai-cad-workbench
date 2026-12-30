@@ -539,6 +539,57 @@
         }
       ]
     },
+    "sketch_on": {
+      "description": "The plane of a sketch: a base plane, moved by offset and then turned by tilt, or a planar face (section 4.2).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "plane"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "plane": {
+              "enum": [
+                "XY",
+                "XZ",
+                "YZ"
+              ]
+            },
+            "offset": {
+              "$ref": "#/$defs/quantity"
+            },
+            "tilt": {
+              "description": "A turn about a line in the plane, right-handed about the axis it runs along. hinge is where the line crosses the plane's other axis; the part's origin when absent.",
+              "type": "object",
+              "required": [
+                "about",
+                "angle"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "about": {
+                  "enum": [
+                    "X",
+                    "Y",
+                    "Z"
+                  ]
+                },
+                "angle": {
+                  "$ref": "#/$defs/quantity"
+                },
+                "hinge": {
+                  "$ref": "#/$defs/quantity"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/face_ref"
+        }
+      ]
+    },
     "axis_ref": {
       "description": "An axis with a sense (section 5.2). reverse turns it round.",
       "oneOf": [
@@ -1391,7 +1442,7 @@
       ],
       "properties": {
         "on": {
-          "$ref": "#/$defs/plane_ref"
+          "$ref": "#/$defs/sketch_on"
         },
         "entities": {
           "type": "array",

@@ -521,6 +521,27 @@ fn a_parameter_carries_a_face_with_what_it_stands_on() {
     assert_eq!(drilled("3 * a"), Some(2.0));
 }
 
+/// A tilted plane that moves also slides along itself, so no single number
+/// says how far the faces on it go: the window offers no handle there.
+#[test]
+fn a_parameter_that_moves_a_tilted_plane_has_no_handle() {
+    let post = |offset: &str, angle: &str| {
+        let on = json!({ "plane": "XY", "offset": offset,
+                         "tilt": { "about": "Y", "angle": angle } });
+        let square = json!([rect("r", ["0 mm", "0 mm"], "9 mm", "9 mm")]);
+        let post = swept("x", "s", "a", "new");
+        moved(
+            &by_parameter(json!([drawn("s", on, square), post])),
+            "x.end",
+            "distance_mm",
+        )
+    };
+    // The post grows along its own way, however the plane under it leans.
+    assert_eq!(post("2 mm", "20 deg"), Some(1.0));
+    assert_eq!(post("a", "20 deg"), None);
+    assert_eq!(post("2 mm", "a / 1 mm * 2 deg"), None);
+}
+
 /// The inside of a wall goes with its outside, and a wall that grows outward
 /// takes the faces before it along: only the kernel knows how far.
 #[test]

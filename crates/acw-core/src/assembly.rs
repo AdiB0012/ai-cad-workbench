@@ -870,7 +870,7 @@ pub(crate) fn sin_cos(degrees: f64) -> (f64, f64) {
 /// The turn about the project's X (0), Y (1) or Z (2) by `degrees`. A
 /// quarter turn is exact, so a part turned by right angles keeps its flat
 /// sides level.
-fn about(axis: usize, degrees: f64) -> Matrix {
+pub(crate) fn about(axis: usize, degrees: f64) -> Matrix {
     let (sin, cos) = sin_cos(degrees);
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     let mut m = [[0.0; 3]; 3];

@@ -1909,7 +1909,7 @@
             },
             "roof": {
               "additionalProperties": false,
-              "description": "Closes a hole that prints on its side without support (F-505). Its size\nstays.",
+              "description": "Lets a hole print on its side without support. Its size stays.",
               "properties": {
                 "shape": {
                   "description": "flat: a teardrop cut off level.",
@@ -1959,7 +1959,7 @@
         },
         "point": {
           "additionalProperties": false,
-          "description": "A point, such as a hole centre.",
+          "description": "Such as a hole centre.",
           "properties": {
             "at_mm": {
               "$ref": "#/$defs/point_mm"
@@ -1972,7 +1972,7 @@
         },
         "polygon": {
           "additionalProperties": false,
-          "description": "A regular polygon. Its sides are s1, s2, ... counter-clockwise from its\nfirst corner.",
+          "description": "Regular. Its sides are s1, s2, ... counter-clockwise from its first corner.",
           "oneOf": [
             {
               "required": [
@@ -1994,7 +1994,7 @@
             },
             "angle_deg": {
               "$ref": "#/$defs/angle_deg",
-              "description": "Where its first corner lies, from the sketch's first axis."
+              "description": "Of its first corner, from the first axis."
             },
             "centre_mm": {
               "$ref": "#/$defs/point_mm"
@@ -2011,7 +2011,7 @@
         },
         "rect": {
           "additionalProperties": false,
-          "description": "A rectangle. Its sides are south, east, north and west, as on a map with\nthe length running east; a round corner is south_east and so on.",
+          "description": "Its sides are south, east, north and west, as on a map with the length\nrunning east; a round corner is south_east.",
           "properties": {
             "angle_deg": {
               "$ref": "#/$defs/angle_deg"
@@ -2024,7 +2024,7 @@
             },
             "length_mm": {
               "$ref": "#/$defs/positive_length_mm",
-              "description": "Along the sketch's first axis, turned by angle_deg."
+              "description": "Along the first axis, turned by angle_deg."
             },
             "width_mm": {
               "$ref": "#/$defs/positive_length_mm"
@@ -2039,7 +2039,7 @@
         },
         "slot": {
           "additionalProperties": false,
-          "description": "A slot or bar with round ends. Between two things that may move, give the\ncentres of its ends, from_mm and to_mm: it follows them. Its sides are\nnamed like a rect's: the round ends are west, at from_mm, and east.",
+          "description": "A slot or bar with round ends. Between two things that may move, give its\nends' centres, from_mm and to_mm. Sides as a rect's: the round ends are\nwest, at from_mm, and east.",
           "oneOf": [
             {
               "properties": {
@@ -2069,7 +2069,7 @@
             },
             "between_centres_mm": {
               "$ref": "#/$defs/positive_length_mm",
-              "description": "Along the sketch's first axis, turned by angle_deg: how far a screw in\nit moves."
+              "description": "How far a screw in it moves, along the first axis turned by angle_deg."
             },
             "centre_mm": {
               "$ref": "#/$defs/point_mm"
@@ -2091,7 +2091,7 @@
         },
         "spline": {
           "additionalProperties": false,
-          "description": "A smooth curve through points.",
+          "description": "Smooth, through points.",
           "properties": {
             "closed": {
               "description": "Back to its first point.",
@@ -2130,7 +2130,7 @@
         },
         "wing": {
           "additionalProperties": false,
-          "description": "A wing by its NACA number, such as 6412. Its sides are upper, lower and\ntrailing.",
+          "description": "By its NACA number, such as 6412. Its sides are upper, lower and trailing.",
           "properties": {
             "angle_deg": {
               "$ref": "#/$defs/angle_deg"
@@ -2694,7 +2694,6 @@
             "description": "The pin's, not the hole's."
           },
           "end": {
-            "description": "Which end of the joint the call builds.",
             "enum": [
               "pin",
               "hole"
@@ -3635,7 +3634,6 @@
             "description": "The tail's height."
           },
           "end": {
-            "description": "Which end of the dovetail the call builds.",
             "enum": [
               "tail",
               "slot"
@@ -3854,7 +3852,7 @@
             "$ref": "#/$defs/id"
           },
           "direction": {
-            "description": "Which way the extrusion runs from the sketch plane.",
+            "description": "Which way it runs from the sketch.",
             "oneOf": [
               {
                 "enum": [
@@ -3871,7 +3869,7 @@
             ]
           },
           "distance_mm": {
-            "description": "The total length, also for a symmetric extrusion; `through` for a\ncut through the body.",
+            "description": "The total length, also when symmetric; `through` cuts through the\nbody.",
             "oneOf": [
               {
                 "const": "through"
@@ -3894,8 +3892,7 @@
             "$ref": "#/$defs/id"
           },
           "profile": {
-            "$ref": "#/$defs/id",
-            "description": "The sketch."
+            "$ref": "#/$defs/id"
           }
         },
         "required": [
@@ -5958,7 +5955,6 @@
             "description": "The pin's, not the hole's."
           },
           "end": {
-            "description": "Which end of the joint the call builds.",
             "enum": [
               "pin",
               "hole"
@@ -6630,7 +6626,58 @@
             "$ref": "#/$defs/intent"
           },
           "on": {
-            "$ref": "#/$defs/plane_ref"
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "offset_mm": {
+                    "$ref": "#/$defs/length_mm"
+                  },
+                  "plane": {
+                    "enum": [
+                      "XY",
+                      "XZ",
+                      "YZ"
+                    ],
+                    "type": "string"
+                  },
+                  "tilt": {
+                    "additionalProperties": false,
+                    "description": "Turns the plane about an axis in it, as a door on its hinge: each\nsection of a bend.",
+                    "properties": {
+                      "about": {
+                        "enum": [
+                          "X",
+                          "Y",
+                          "Z"
+                        ],
+                        "type": "string"
+                      },
+                      "angle_deg": {
+                        "$ref": "#/$defs/angle_deg",
+                        "description": "Right-handed: XY about Y leans toward +X."
+                      },
+                      "hinge_mm": {
+                        "$ref": "#/$defs/length_mm",
+                        "description": "Where it crosses the plane's other axis. Default 0."
+                      }
+                    },
+                    "required": [
+                      "about",
+                      "angle_deg"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "plane"
+                ],
+                "type": "object"
+              },
+              {
+                "$ref": "#/$defs/face_ref"
+              }
+            ]
           },
           "part": {
             "$ref": "#/$defs/id"
@@ -6823,7 +6870,6 @@
             "$ref": "#/$defs/id"
           },
           "end": {
-            "description": "Which end the call builds.",
             "oneOf": [
               {
                 "const": "hook",
@@ -6864,7 +6910,7 @@
           },
           "toward_deg": {
             "$ref": "#/$defs/angle_deg",
-            "description": "In the face's frame: 0 along its x axis, 90 along its y axis. A\nhook: the way its barb points. A catch: the way the arm runs along\nthe face, from its root to its tip."
+            "description": "In the face's frame: 0 along its x axis, 90 along its y axis. A\nhook: the way its barb points. A catch: the way the arm runs along\nthe face, from root to tip."
           },
           "undercut_mm": {
             "$ref": "#/$defs/positive_length_mm",
@@ -7231,7 +7277,7 @@
           },
           "on": {
             "$ref": "#/$defs/plane_ref",
-            "description": "The plane the parts stand on, seen from outside. A socket or button\nhead rests on it with the shank going in; a countersunk head, a heat\ninsert and a shaft go in flush with it; a nut and a bearing stand\non it."
+            "description": "The plane the parts stand on, seen from outside. A socket or button\nhead rests on it, its shank in; a countersunk head, a heat insert and\na shaft go in flush; a nut and a bearing stand on it."
           },
           "part": {
             "$ref": "#/$defs/id"
@@ -9550,7 +9596,7 @@
           },
           "part": {
             "$ref": "#/$defs/id",
-            "description": "The new part's id. It names its file, parts/<part>.feat.json."
+            "description": "The new part's id, which names its file."
           }
         },
         "required": [
@@ -9908,7 +9954,7 @@
         "additionalProperties": false,
         "properties": {
           "delete": {
-            "description": "Ids of entities to delete.",
+            "description": "Ids of entities.",
             "items": {
               "$ref": "#/$defs/id"
             },
@@ -9924,7 +9970,7 @@
             "$ref": "#/$defs/id"
           },
           "upsert": {
-            "description": "Entities to add, or to replace when their id exists.",
+            "description": "To add, or to replace when the id exists.",
             "items": {
               "$ref": "#/$defs/entity"
             },

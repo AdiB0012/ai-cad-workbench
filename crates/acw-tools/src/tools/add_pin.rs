@@ -17,7 +17,7 @@ use crate::types::{BBox, FaceRef, Id, Intent, PositiveLength};
 
 pub struct AddPin;
 
-/// Which end of the joint the call builds.
+// Which end of the joint the call builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

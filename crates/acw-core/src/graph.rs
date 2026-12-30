@@ -356,12 +356,49 @@ pub struct BasePlaneRef {
     pub offset: Option<Quantity>,
 }
 
-/// A sketch or mirror plane: a base plane or a planar face.
+/// A plane something stands on or is mirrored in: a base plane or a planar
+/// face. A sketch's may also be tilted ([`SketchOn`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PlaneRef {
     Base(BasePlaneRef),
     Face(FaceRef),
+}
+
+/// The plane a sketch lies on: a base plane, which may be tilted, or a
+/// planar face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SketchOn {
+    Base(SketchPlane),
+    Face(FaceRef),
+}
+
+/// A base plane, moved along its normal by `offset` and then turned by
+/// `tilt` (Appendix B, 4.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SketchPlane {
+    pub plane: BasePlane,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<Tilt>,
+}
+
+/// A turn of a sketch's plane about a line in it, as of a door on its hinge:
+/// what the sketch draws on that line stays where it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tilt {
+    /// The axis the hinge runs along: one of the two in the plane.
+    pub about: BaseAxis,
+    /// Right-handed about that axis.
+    pub angle: Quantity,
+    /// Where the hinge crosses the other axis in the plane; at the part's
+    /// origin when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge: Option<Quantity>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -783,7 +820,7 @@ pub enum Count {
 feature_type!(
     /// Lines, arcs, circles, points and shapes on a plane or a planar face.
     Sketch {
-        pub on: PlaneRef,
+        pub on: SketchOn,
         pub entities: Vec<Entity>,
         /// Reserved for F-108 (R2); empty in R1.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

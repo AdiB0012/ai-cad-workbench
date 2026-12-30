@@ -63,6 +63,22 @@ describe('the shape form', () => {
     });
   });
 
+  it('tilts a base plane about one of its own axes (F-101)', () => {
+    const on = (typed: Partial<ShapeValues>, target = PART) => (calls({ shape: 'circle', d_mm: '8', then: 'sketch', ...typed }, target, [], ['bend'])?.[0]?.input as { on: unknown }).on;
+    expect(on({ on: 'XY', tilt_deg: '30' })).toEqual({ plane: 'XY', tilt: { about: 'X', angle_deg: 30 } });
+    expect(on({ on: 'XY', about: 'Y', offset_mm: '20', tilt_deg: 'bend / 2', hinge_mm: '40' })).toEqual({
+      plane: 'XY',
+      offset_mm: 20,
+      tilt: { about: 'Y', angle_deg: { expr: 'bend / 2' }, hinge_mm: 40 },
+    });
+    // An axis of the plane chosen before that does not lie in this one gives way to one that does.
+    expect(on({ on: 'YZ', about: 'X', tilt_deg: '5' })).toEqual({ plane: 'YZ', tilt: { about: 'Y', angle_deg: 5 } });
+    expect(on({ on: 'XZ', about: 'X', tilt_deg: '5' })).toEqual({ plane: 'XZ', tilt: { about: 'X', angle_deg: 5 } });
+    // Without an angle nothing is tilted, and a face never is.
+    expect(on({ on: 'XY', about: 'Y', hinge_mm: '40' })).toEqual({ plane: 'XY' });
+    expect(on({ tilt_deg: '30' }, ON_FACE)).toEqual({ face: 'body_1.end' });
+  });
+
   it('sends nothing while a size, the centre, the distance, the name or the reason is missing', () => {
     const whole: Partial<ShapeValues> = { length_mm: '60', width_mm: '40', distance_mm: '5' };
     expect(calls(whole)).toHaveLength(2);
@@ -116,7 +132,7 @@ describe('the shape form', () => {
   });
 
   it('sends calls the schemas take, for every shape', () => {
-    const sizes: Partial<ShapeValues> = { length_mm: '60', width_mm: '4', corner_radius_mm: '1', d_mm: '8', between_centres_mm: '10', sides: '6', polygon_mm: 'w', from_mm: ['0', '25'], to_mm: ['w', '0'], naca: '6412', chord_mm: '45', flipped: true, trailing_edge_mm: '1' };
+    const sizes: Partial<ShapeValues> = { length_mm: '60', width_mm: '4', corner_radius_mm: '1', d_mm: '8', between_centres_mm: '10', sides: '6', polygon_mm: 'w', from_mm: ['0', '25'], to_mm: ['w', '0'], naca: '6412', chord_mm: '45', flipped: true, trailing_edge_mm: '1', tilt_deg: '10', hinge_mm: 'w' };
     for (const target of [PART, ON_FACE]) {
       for (const then of nextSteps(target.body)) {
         for (const [one, run] of [...SHAPES.map((one) => [one, 'around'] as const), ['slot', 'between'] as const]) {

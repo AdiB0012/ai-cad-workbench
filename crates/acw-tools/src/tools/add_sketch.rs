@@ -1,5 +1,5 @@
 //! `add_sketch@1`: a sketch of lines, arcs, circles, points, smooth curves
-//! and shapes by their sizes on a plane or face (F-101; Appendix B, 4.2).
+//! and shapes by their sizes on a plane, also a tilted one, or a face (F-101; Appendix B, 4.2).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ pub struct AddSketchInput {
     pub intent: Intent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    pub on: PlaneRef,
+    pub on: SketchOn,
     pub entities: List<Entity, 1, ANY>,
 }
 
