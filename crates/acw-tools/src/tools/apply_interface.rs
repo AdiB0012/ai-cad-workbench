@@ -120,7 +120,7 @@ impl Tool for ApplyInterface {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both parts then follow set_interface.",
+        summary: "Give a part its side of an interface (F-118): the holes or pins of its joint, sized by the part's fit table, or its outline as a sketch. The app works out where they lie, and both follow set_interface.",
         requirements: &["F-118", "F-503"],
         errors: &FEATURE_ERRORS,
     };

@@ -14,6 +14,7 @@ use crate::types::Id;
 /// One end of a cable: a component in the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub struct CableEnd {
     /// Where its part stands.
     pub place: Id,

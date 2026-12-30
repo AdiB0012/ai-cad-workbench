@@ -61,7 +61,7 @@ pub struct AxlesMeasure {
     pub rear_g: f64,
     pub front_pct: f64,
     /// How far that may be off, since the masses are estimates.
-    pub off_points: f64,
+    pub off_pct: f64,
     /// What the parameter front_weight_pct wants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wanted_pct: Option<f64>,
@@ -79,7 +79,7 @@ pub struct BatteryMeasure {
     pub item: Option<String>,
     /// How many points the front axle gains when it goes 10 mm ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub points_per_10_mm: Option<f64>,
+    pub front_pct_per_10_mm: Option<f64>,
     /// How far ahead it goes for the wanted split. Left out when it would
     /// pass an axle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,7 +154,7 @@ impl Tool for CheckBalance {
                     "front_g": 521.2,
                     "rear_g": 663.4,
                     "front_pct": 44.0,
-                    "off_points": 0.7,
+                    "off_pct": 0.7,
                     "wanted_pct": 45.0,
                     "ahead_mm": 118.6,
                     "above_ground_mm": 41.7
@@ -163,7 +163,7 @@ impl Tool for CheckBalance {
                     { "why": "unknown", "part": "receiver", "item": "Example R4 receiver", "count": 1 }
                 ],
                 "batteries": [
-                    { "place": "battery", "points_per_10_mm": 1.1, "ahead_to_wanted_mm": 9.1 }
+                    { "place": "battery", "front_pct_per_10_mm": 1.1, "ahead_to_wanted_mm": 9.1 }
                 ],
                 "cables": [{ "name": "battery_lead", "cut_mm": 145.0 }]
             }),

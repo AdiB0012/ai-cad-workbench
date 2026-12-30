@@ -83,6 +83,9 @@ pub struct PreviewView {
     /// change adds or alters, as it leaves the part (F-504). The workbench
     /// adds them: they wait for the worker as the model's do.
     pub checks: Vec<PartChecksView>,
+    /// What the car weighs and how it rests on its axles with the change, or
+    /// `None` when that stays as it is (F-406). The workbench adds it.
+    pub balance: Option<acw_tools::geometry::Balance>,
     /// What each of those parts takes to print as the change leaves it
     /// (F-510). The workbench adds it too. The same parts as they are now
     /// are in the slicing slice.
@@ -455,6 +458,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         meshes: ghost,
         plates: Vec::new(),
         checks: Vec::new(),
+        balance: None,
         slicing: Vec::new(),
     }
 }

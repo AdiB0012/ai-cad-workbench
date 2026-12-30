@@ -65,7 +65,7 @@ fn told(found: &Balance) -> BalanceMeasure {
             front_g: tenth(split.front_g),
             rear_g: tenth(split.rear_g),
             front_pct: tenth(split.front_pct),
-            off_points: tenth(split.off_points),
+            off_pct: tenth(split.off_points),
             wanted_pct: found.wanted_pct,
             ahead_mm: tenth(centre.ahead_mm),
             above_ground_mm: tenth(centre.above_mm),
@@ -92,7 +92,7 @@ fn told(found: &Balance) -> BalanceMeasure {
             .map(|battery| BatteryMeasure {
                 place: battery.place.clone(),
                 item: battery.item.clone(),
-                points_per_10_mm: battery.points_per_10_mm.map(|points| to(points, 100.0)),
+                front_pct_per_10_mm: battery.points_per_10_mm.map(|points| to(points, 100.0)),
                 ahead_to_wanted_mm: battery.to_wanted_mm.map(tenth),
             })
             .collect(),

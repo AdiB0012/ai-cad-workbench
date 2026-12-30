@@ -65,7 +65,7 @@ impl Tool for AddSketch {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
+        summary: "A sketch on a base plane or a planar face. Draw a rect, slot, polygon, circle, wing or closed spline as one entity, and other outlines from lines and arcs.",
         requirements: &["F-101", "F-106"],
         errors: &[
             ErrorCode::InvalidInput,
