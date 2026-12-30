@@ -785,6 +785,37 @@ def test_a_bought_gear_is_a_reference_and_no_gear_is_copied() -> None:
     assert any("without a bore" in e for e in check(g).errors)
 
 
+@pytest.mark.parametrize(("plane", "tilt", "said"), [
+    ("XY", {"about": "Y", "angle": "30 deg"}, None),
+    ("YZ", {"about": "Y", "angle": "bend / 2", "hinge": "40 mm"}, None),
+    # Rule 22: it turns about a line that lies in it.
+    ("XZ", {"about": "Y", "angle": "30 deg"}, "Y does not lie in the plane"),
+    ("XY", {"about": "Y"}, "schema: "),
+    ("XY", {"about": "Y", "angle": 30}, "schema: "),
+    ("XY", {"axis": "Y", "angle": "30 deg"}, "schema: "),
+])
+def test_a_sketch_lies_on_a_tilted_plane(plane: str, tilt: dict[str, Any], said: str | None) -> None:
+    g = copy.deepcopy(SAMPLE)
+    flat = next(f for f in g["features"] if f["type"] == "sketch" and "plane" in f["on"])
+    flat["on"] = {"plane": plane, "offset": "4 mm", "tilt": tilt}
+    errors = check(g).errors
+    assert any(said in e for e in errors) if said else errors == [], errors
+
+
+def test_nothing_but_a_sketch_on_a_plane_is_tilted() -> None:
+    tilt = {"about": "Y", "angle": "30 deg"}
+    g = copy.deepcopy(SAMPLE)
+    on_face = next(f for f in g["features"] if f["type"] == "sketch" and "face" in f["on"])
+    on_face["on"]["tilt"] = tilt
+    assert any(e.startswith("schema: ") for e in check(g).errors)
+    g = copy.deepcopy(SAMPLE)
+    g["features"].append({"id": "copy", "type": "mirror", "intent": g["features"][0]["intent"],
+                          "features": [g["features"][1]["id"]], "plane": {"plane": "YZ"}})
+    assert check(g).errors == []
+    g["features"][-1]["plane"]["tilt"] = tilt
+    assert any(e.startswith("schema: ") for e in check(g).errors)
+
+
 def test_a_hole_at_a_sketch_is_named_after_its_points() -> None:
     g = copy.deepcopy(SAMPLE)
     g["aliases"]["strap"] = "strap_holes[p_left].wall"

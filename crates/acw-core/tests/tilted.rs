@@ -130,14 +130,14 @@ fn a_parameter_turns_every_section_that_uses_it() {
         .unwrap();
     let after = build(&state).unwrap();
     let on = |build: &Build, i: usize| build.request["features"][i]["on"].clone();
+    let turned: Vec<bool> = (0..ids.len())
+        .map(|i| on(&before, i) != on(&after, i))
+        .collect();
     assert_eq!(
-        on(&before, 0),
-        on(&after, 0),
+        turned,
+        [false, true, true, true, true],
         "the first one is at the start"
     );
-    for i in 1..ids.len() {
-        assert_ne!(on(&before, i), on(&after, i), "{}", ids[i]);
-    }
 }
 
 #[test]
