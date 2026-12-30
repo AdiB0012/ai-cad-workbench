@@ -16,12 +16,17 @@ crc32fast = "1.5.6"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
+# A sliced plate for Bambu Connect is a zip file (F-807). In the tree through
+# acw-app.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+# Reads which program opens a bambu-connect: link (F-807), without `unsafe` of
+# our own. In the tree through Tauri's build, MIT.
+winreg = "0.56.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
-# A 3MF is a zip file: the test with a real PrusaSlicer writes one. In the
-# tree through acw-app.
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bin]]
 # A stand-in for a slicer: it writes down the arguments it was started

@@ -50,6 +50,15 @@ export class MockSlicing {
     return { on: this.on, currency: this.currency, prices: { ...this.prices }, parts: rows, plates, test_piece };
   }
 
+  /** The job of the print dialog for what is made for `target` and weighs `mass_g`, or why there is none (F-807). `null` while the slicer works. */
+  job(target: TargetView, mass_g: number, supports: boolean, slicers: SlicerInUse): SlicedPart | NotSliced | null {
+    // PrusaSlicer writes no file that Bambu Connect takes.
+    const app = slicers.found.find((s) => s.app !== 'prusaslicer')?.app;
+    if (!app) return { code: 'no_slicer', slicer: null, detail: null };
+    if (this.fails) return structuredClone(this.fails);
+    return this.waits ? null : this.numbers(target, mass_g, supports, app);
+  }
+
   private testPiece({ target, mass_g }: { target: TargetView; mass_g: number }, app: SlicerApp): TestPieceSlicing {
     const waiting = { supports: false, sliced: null, not_sliced: null };
     if (this.fails) return { ...waiting, not_sliced: structuredClone(this.fails) };

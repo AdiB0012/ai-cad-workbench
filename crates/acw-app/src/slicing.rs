@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use acw_checks::{Kept, Status};
 use acw_print::Target;
-use acw_print::open::Installed;
+use acw_print::open::{Installed, SlicerApp};
 use acw_print::slice::{Job, PART, Profile, Sliced, Unsuited};
 use acw_print::slicer::Places;
 use acw_tools::geometry::{PlateNow, PlateToSlice, ToSlice};
@@ -29,6 +29,7 @@ use acw_tools::test_piece::Asked;
 use serde::Serialize;
 
 use crate::checks::{ChecksState, Of, PartChecksView};
+use crate::print_dialog::{FILE, Packed};
 use crate::settings::PrintingSettings;
 
 /// How long a slicer may take for a part or a plate. A plate full of supports takes a
@@ -145,7 +146,8 @@ pub struct Cost {
 pub struct NotSliced {
     /// One of `too_big`, `no_file`, `unknown_slicer`, `no_presets`,
     /// `no_printer`, `no_filament`, `presets_unreadable`, `not_started`,
-    /// `failed` and `too_slow`.
+    /// `failed` and `too_slow`, and in the print dialog `no_slicer` and
+    /// `not_for_connect`.
     pub code: &'static str,
     /// The slicer's name.
     pub slicer: Option<String>,
@@ -170,6 +172,7 @@ impl NotSliced {
             Unsuited::Printer => ("no_printer", None),
             Unsuited::Filament => ("no_filament", None),
             Unsuited::Unreadable { detail } => ("presets_unreadable", Some(detail)),
+            Unsuited::NotForConnect => ("not_for_connect", None),
         };
         Self::new(code, Some(slicer), detail)
     }
@@ -180,6 +183,8 @@ impl NotSliced {
 pub struct Done {
     pub sliced: Sliced,
     pub profile: Profile,
+    /// The file for the printer, for an [`Order`] to print.
+    pub packed: Option<Arc<Packed>>,
 }
 
 /// What a slicer is asked about.
@@ -204,6 +209,9 @@ pub struct Order {
     pub file_key: String,
     pub target: Target,
     pub supports: bool,
+    /// Whether the print dialog waits for it (F-807), so its result comes
+    /// with the file for the printer.
+    pub print: bool,
 }
 
 /// A part of the model or of a waiting change, or a plate of the model, as
@@ -215,6 +223,7 @@ struct Wanted {
     supports: bool,
     key: String,
     to_slice: ToSlice,
+    print: bool,
 }
 
 /// What the slicers said of a file so far. Both are `None` while it waits.
@@ -237,6 +246,9 @@ pub struct Slicing {
     ghost: Vec<PartSlicing>,
     plates: Vec<PlateSlicing>,
     test_piece: Option<TestPieceSlicing>,
+    /// What came of the job for the print dialog, by its key. One is kept at
+    /// a time, since each has a large file.
+    print: Option<(String, Result<Done, NotSliced>)>,
     /// The key of each part's result, or `None` while its checks run. A part
     /// whose two keys differ is one the waiting change alters.
     keys: Vec<(Of, String, Option<String>)>,
@@ -259,13 +271,69 @@ impl Slicing {
     pub fn use_slicers(&mut self, by: Vec<Installed>) {
         if self.by != by {
             self.by = by;
-            self.kept = Kept::default();
+            self.again();
         }
     }
 
     /// Whether there is anything to slice with.
     pub fn has_slicer(&self) -> bool {
         !self.by.is_empty()
+    }
+
+    /// The slicers to try for `order`, the first one first.
+    pub fn slicers_for(&self, order: &Order) -> Vec<Installed> {
+        if order.print {
+            self.packers().cloned().collect()
+        } else {
+            self.by.clone()
+        }
+    }
+
+    /// The slicers that write a plate as Bambu Connect takes it.
+    fn packers(&self) -> impl Iterator<Item = &Installed> {
+        let packs = |s: &&Installed| s.app.is_some_and(SlicerApp::packs_for_connect);
+        self.by.iter().filter(packs)
+    }
+
+    /// What came of the job for the print dialog, of which `to_slice` is what
+    /// the slicer gets. `None` while it waits: it is then sliced before
+    /// anything else.
+    pub fn follow_print(
+        &mut self,
+        subject: Subject,
+        to_slice: ToSlice,
+        supports: bool,
+    ) -> Option<Result<Done, NotSliced>> {
+        if let Some(why) = not_for_a_slicer(&to_slice) {
+            return Some(Err(why));
+        }
+        if self.packers().next().is_none() {
+            return Some(Err(NotSliced::new("no_slicer", None, None)));
+        }
+        let key = format!("{PRINT}{}", key(&to_slice, supports));
+        let there = |done: &Result<Done, NotSliced>| match done {
+            Ok(done) => done.packed.as_ref().is_some_and(|packed| packed.is_there()),
+            Err(_) => true,
+        };
+        if let Some((_, done)) = (self.print.as_ref()).filter(|(k, done)| *k == key && there(done))
+        {
+            return Some(done.clone());
+        }
+        self.print = None;
+        self.wanted.push(Wanted {
+            of: Of::Saved,
+            subject,
+            supports,
+            key,
+            to_slice,
+            print: true,
+        });
+        None
+    }
+
+    /// Lets go of the job for the print dialog, and of its file.
+    pub fn forget_print(&mut self) {
+        self.print = None;
     }
 
     /// Brings the parts up to the model. `checks` are those of `of`, and
@@ -393,13 +461,8 @@ impl Slicing {
             sliced: None,
             not_sliced: Some(not_sliced),
         };
-        if !to_slice.fits {
-            return not(NotSliced::new("too_big", None, None));
-        }
-        if let Some(Err(err)) = &to_slice.file {
-            // The worker's own words may name a path (NF-13).
-            let code = err.code.as_str().to_owned();
-            return not(NotSliced::new("no_file", None, Some(code)));
+        if let Some(why) = not_for_a_slicer(&to_slice) {
+            return not(why);
         }
         match self.kept.get(&key) {
             Some(Ok(done)) => {
@@ -421,6 +484,7 @@ impl Slicing {
                 supports,
                 key,
                 to_slice,
+                print: false,
             }),
         }
         Known {
@@ -440,6 +504,7 @@ impl Slicing {
             now.is_some() && now != key(Of::Saved, part)
         };
         self.wanted.sort_by_key(|w| match (&w.subject, w.of) {
+            _ if w.print => 0,
             (Subject::TestPiece(_), _) => 0,
             (_, Of::Staged) => 0,
             (Subject::Part(part), Of::Saved) if altered(part) => 1,
@@ -475,15 +540,29 @@ impl Slicing {
         self.model.iter().filter_map(timed).collect()
     }
 
+    /// What may be sliced now: while the print dialog waits for its job,
+    /// nothing else.
+    fn due(&self) -> &[Wanted] {
+        let print = self.wanted.iter().find(|w| w.print);
+        print.map_or(self.wanted.as_slice(), std::slice::from_ref)
+    }
+
+    /// Whether the print dialog waits for a file for the slicer.
+    pub fn print_wants_file(&self) -> bool {
+        self.due()
+            .iter()
+            .any(|w| w.print && w.to_slice.file.is_none())
+    }
+
     /// What the next file is to be written for.
     pub fn wants_file(&self) -> Option<(Of, &Subject)> {
-        let next = self.wanted.iter().find(|w| w.to_slice.file.is_none())?;
+        let next = self.due().iter().find(|w| w.to_slice.file.is_none())?;
         Some((next.of, &next.subject))
     }
 
     /// What to slice next, whose file is in the folder `files`.
     pub fn next(&self, files: &Path) -> Option<Order> {
-        self.wanted.iter().find_map(|w| {
+        self.due().iter().find_map(|w| {
             let Some(Ok(file)) = &w.to_slice.file else {
                 return None;
             };
@@ -494,32 +573,68 @@ impl Slicing {
                 file_key: w.to_slice.key.clone(),
                 target: w.to_slice.target.clone(),
                 supports: w.supports,
+                print: w.print,
             })
         })
     }
 
     /// Whether a file is there and nobody sliced it yet.
     pub fn is_ready(&self) -> bool {
-        self.wanted
+        self.due()
             .iter()
             .any(|w| matches!(w.to_slice.file, Some(Ok(_))))
     }
 
-    /// Whether `order` is still to be sliced.
+    /// Whether `order` is still to be sliced. One the user only gets numbers
+    /// from gives way to one they wait for to print.
     pub fn wants(&self, order: &Order) -> bool {
-        self.wanted.iter().any(|w| w.key == order.key)
+        self.due().iter().any(|w| w.key == order.key)
     }
 
     /// Keeps what came of `order`.
     pub fn done(&mut self, order: &Order, outcome: Result<Done, NotSliced>) {
-        self.kept.put(order.key.clone(), outcome, ROOM);
+        if !order.print {
+            self.kept.put(order.key.clone(), outcome, ROOM);
+            return;
+        }
+        // Its numbers are those the slicer in use gives without the file.
+        if let (Ok(done), Some(key)) = (&outcome, order.key.strip_prefix(PRINT))
+            && self.by.first().and_then(|slicer| slicer.app) == Some(done.profile.slicer)
+        {
+            let numbers = Done {
+                packed: None,
+                ..done.clone()
+            };
+            self.kept.put(key.to_owned(), Ok(numbers), ROOM);
+        }
+        // Another one may be wanted meanwhile, or none.
+        if self.wants(order) {
+            self.print = Some((order.key.clone(), outcome));
+        }
     }
 
     /// Lets go of what the slicers said, so that every part is sliced again:
     /// the user may have changed the slicer's own settings.
     pub fn again(&mut self) {
         self.kept = Kept::default();
+        self.print = None;
     }
+}
+
+/// What the key of a job for the print dialog starts with.
+const PRINT: &str = "print ";
+
+/// Why `to_slice` goes to no slicer.
+fn not_for_a_slicer(to_slice: &ToSlice) -> Option<NotSliced> {
+    if !to_slice.fits {
+        return Some(NotSliced::new("too_big", None, None));
+    }
+    let Some(Err(err)) = &to_slice.file else {
+        return None;
+    };
+    // The worker's own words may name a path (NF-13).
+    let code = err.code.as_str().to_owned();
+    Some(NotSliced::new("no_file", None, Some(code)))
 }
 
 /// What names the result of `to_slice`. The target is part of it with every
@@ -531,7 +646,7 @@ fn key(to_slice: &ToSlice, supports: bool) -> String {
 
 /// Whether the part prints only with support: a check found a place that
 /// hangs over, whether or not the user accepted it.
-fn needs_support(checked: &PartChecksView) -> bool {
+pub fn needs_support(checked: &PartChecksView) -> bool {
     checked
         .results
         .iter()
@@ -584,7 +699,13 @@ pub fn slice(
         if !needed() {
             return None;
         }
-        match Job::new(slicer, &workshop.places, &order.target, order.supports) {
+        let job = Job::new(slicer, &workshop.places, &order.target, order.supports);
+        let job = if order.print {
+            job.and_then(Job::to_print)
+        } else {
+            job
+        };
+        match job {
             Ok(job) => return run_job(order, slicer, &job, workshop, needed),
             // The slicer in use says why, not one the user may not know of.
             Err(unsuited) => {
@@ -628,13 +749,22 @@ fn run_job(
         }
         Ended::NotStarted(kind) => return refused("not_started", kind),
     }
-    match job.read(&folder.0) {
-        Ok(sliced) => Some(Ok(Done {
-            sliced,
-            profile: job.profile.clone(),
-        })),
-        Err(detail) => refused("failed", detail),
+    let sliced = match job.read(&folder.0) {
+        Ok(sliced) => sliced,
+        Err(detail) => return refused("failed", detail),
+    };
+    let mut done = Done {
+        sliced,
+        profile: job.profile.clone(),
+        packed: None,
+    };
+    if order.print {
+        match Packed::new(job, &folder.0, &order.target, &workshop.cache) {
+            Ok(packed) => done.packed = Some(Arc::new(packed)),
+            Err(detail) => return refused("failed", detail),
+        }
     }
+    Some(Ok(done))
 }
 
 /// What the name of a job's folder starts with. The app's process id
@@ -645,20 +775,28 @@ const FOLDER: &str = "slice-";
 /// a slicer may take.
 const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
 
-/// Removes the jobs' folders that a crash of the app left in `cache` long
-/// before `now`. A large part's G-code takes a hundred megabytes.
+/// The age from which the file of a print dialog is of no running app. One
+/// that a dialog still shows is sliced again.
+const PRINT_LEFT_BEHIND: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Removes the jobs' folders and files that a crash of the app left in
+/// `cache` long before `now`. A large part's G-code takes a hundred
+/// megabytes.
 fn clear_left_behind(cache: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(cache) else {
         return;
     };
     for entry in entries.flatten() {
-        let old = || {
+        let older = |than: Duration| {
             let written = entry.metadata().ok()?.modified().ok()?;
-            Some(now.duration_since(written).ok()? > LEFT_BEHIND)
+            Some(now.duration_since(written).ok()? > than)
         };
-        let job = entry.file_name().to_string_lossy().starts_with(FOLDER);
-        if job && old() == Some(true) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(FOLDER) && older(LEFT_BEHIND) == Some(true) {
             let _ = std::fs::remove_dir_all(entry.path());
+        } else if name.starts_with(FILE) && older(PRINT_LEFT_BEHIND) == Some(true) {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -848,6 +986,7 @@ mod tests {
                 .resolve(&catalog.select(None, &change).unwrap())
                 .unwrap(),
             supports: false,
+            print: false,
         }
     }
 
@@ -897,6 +1036,138 @@ mod tests {
         let prusa = installed(Some(SlicerApp::PrusaSlicer), "PrusaSlicer");
         assert_eq!(why(&[prusa]).code, "no_presets");
         assert_eq!(slice(&order, &[bambu], &works, &|| false), None);
+    }
+
+    /// F-807: a job to print comes with the file for the printer, which goes
+    /// with the job, and with a picture of what is in it.
+    #[test]
+    fn a_job_to_print_comes_with_its_file_and_its_picture() {
+        const MOVES: &str = "; total estimated time: 58m 3s\n; total filament weight [g] : 18.90\n\
+             M83\n; Z_HEIGHT: 0.2\n; LAYER_HEIGHT: 0.2\nG1 X118 Y118 F9000\n\
+             ; FEATURE: Outer wall\n; LINE_WIDTH: 0.42\nG1 X138 Y118 E1\nG1 X138 Y138 E1\n";
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let mut order = order(dir.path());
+        order.print = true;
+        let packs = |packed: bool| Workshop {
+            run: Arc::new(move |command: Command, _, _: &dyn Fn() -> bool| {
+                let folder = command.get_current_dir().unwrap();
+                let args: Vec<_> = command.get_args().collect();
+                let name = args.iter().position(|arg| *arg == "--export-3mf").unwrap() + 1;
+                std::fs::write(folder.join("out/plate_1.gcode"), MOVES).unwrap();
+                if packed {
+                    let file = std::fs::File::create(folder.join("out").join(args[name])).unwrap();
+                    let mut zip = zip::ZipWriter::new(file);
+                    let options = zip::write::SimpleFileOptions::default();
+                    for name in ["Metadata/plate_1.gcode", "Metadata/slice_info.config"] {
+                        zip.start_file(name, options).unwrap();
+                    }
+                    zip.finish().unwrap();
+                }
+                Ended::Itself
+            }),
+            ..workshop(dir.path(), Ended::Itself, None)
+        };
+        let bambu = installed(Some(SlicerApp::BambuStudio), "Bambu Studio");
+        let files = || std::fs::read_dir(&cache).unwrap().count();
+
+        let by = std::slice::from_ref(&bambu);
+        let done = slice(&order, by, &packs(true), &always).unwrap().unwrap();
+        assert_eq!(done.sliced.time_s, 3483);
+        let packed = done.packed.unwrap();
+        assert!(packed.is_there());
+        assert_eq!(packed.id.len(), acw_tools::tools::start_print::JOB_LEN);
+        assert!(packed.png.as_ref().unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(files(), 1);
+        drop(packed);
+        assert_eq!(files(), 0);
+
+        // Without the file there is nothing to print, whatever the numbers
+        // say, and PrusaSlicer has none that Bambu Connect takes.
+        let why = |by: Installed, shop: &Workshop| {
+            slice(&order, &[by], shop, &always).unwrap().unwrap_err()
+        };
+        assert_eq!(why(bambu, &packs(false)).code, "failed");
+        assert_eq!(files(), 0);
+    }
+
+    /// F-807: what the user waits for in the print dialog is sliced before
+    /// everything else, and stops what is being sliced for its numbers. Only
+    /// a slicer whose file Bambu Connect takes slices it.
+    #[test]
+    fn a_job_for_the_print_dialog_goes_before_everything_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = order(dir.path()).target;
+        let to_slice = |part: &str, written: bool| ToSlice {
+            key: part.to_string(),
+            target: target.clone(),
+            fits: true,
+            file: written.then(|| Ok(format!("{part}.3mf"))),
+        };
+        let printing = PrintingSettings::default();
+        let bambu = installed(Some(SlicerApp::BambuStudio), "Bambu Studio");
+        let prusa = installed(Some(SlicerApp::PrusaSlicer), "PrusaSlicer");
+        let mut slicing = Slicing::default();
+        // The app follows the dialog first, then the parts.
+        let follow = |slicing: &mut Slicing, written: bool| {
+            slicing.clear();
+            let subject = Subject::Part("b".into());
+            let job = slicing.follow_print(subject, to_slice("b", written), false);
+            let parts = ["a", "b"].map(checked);
+            slicing.follow(Of::Saved, &parts, &printing, |p| Some(to_slice(p, true)));
+            slicing.sort(&["a".into()]);
+            job
+        };
+        slicing.use_slicers(vec![prusa.clone()]);
+        let why = follow(&mut slicing, true).unwrap().unwrap_err();
+        assert_eq!(why.code, "no_slicer");
+        let running = slicing.next(dir.path()).unwrap();
+        assert!(slicing.wants(&running) && !running.print);
+
+        slicing.use_slicers(vec![bambu.clone(), prusa.clone()]);
+        assert_eq!(follow(&mut slicing, false), None);
+        assert!(!slicing.wants(&running));
+        assert!(slicing.print_wants_file() && !slicing.is_ready());
+        assert_eq!(slicing.next(dir.path()), None);
+        assert_eq!(follow(&mut slicing, true), None);
+        let job = slicing.next(dir.path()).unwrap();
+        assert!(job.print && slicing.wants(&job));
+        assert_eq!(slicing.slicers_for(&job), [bambu]);
+
+        // Its numbers are the part's, too, and its file stays with the job.
+        let profile = Profile {
+            slicer: SlicerApp::BambuStudio,
+            printer: "P".into(),
+            process: "Q".into(),
+            filament: "F".into(),
+            layer_height_mm: 0.2,
+            adjusted: false,
+        };
+        let sliced = Sliced {
+            time_s: 60,
+            grams: 1.0,
+            support_grams: 0.0,
+            support_cm3: 0.0,
+        };
+        let done = Done {
+            sliced,
+            profile,
+            packed: Some(Packed::stand_in(dir.path(), "a job")),
+        };
+        slicing.done(&job, Ok(done.clone()));
+        assert_eq!(follow(&mut slicing, true), Some(Ok(done)));
+        let b = &slicing.parts(Of::Saved)[1];
+        assert_eq!(b.sliced.as_ref().unwrap().sliced.time_s, 60);
+        assert_eq!(slicing.next(dir.path()).unwrap().subject, running.subject);
+
+        // One that comes after the dialog closed is let go of, and so is one
+        // whose file somebody removed.
+        std::fs::remove_dir_all(dir.path()).unwrap();
+        assert_eq!(follow(&mut slicing, true), None);
+        slicing.forget_print();
+        slicing.clear();
+        slicing.done(&job, Err(NotSliced::new("failed", None, None)));
+        assert_eq!(slicing.print, None);
     }
 
     /// The checks of `part`, done and passed.
@@ -960,8 +1231,13 @@ mod tests {
         let now = SystemTime::now();
         clear_left_behind(cache.path(), now + LIMIT);
         assert!(is_there("slice-1"));
+        std::fs::write(cache.path().join("print-1-0123"), "a job").unwrap();
         clear_left_behind(cache.path(), now + 2 * LEFT_BEHIND);
         assert!(!is_there("slice-1") && is_there("brep"));
+        // A dialog may be open for hours.
+        assert!(is_there("print-1-0123"));
+        clear_left_behind(cache.path(), now + 2 * PRINT_LEFT_BEHIND);
+        assert!(!is_there("print-1-0123") && is_there("brep"));
     }
 
     #[test]

@@ -46,6 +46,14 @@ impl SlicerApp {
         }
     }
 
+    /// Whether it writes a sliced plate as Bambu Connect takes it (F-807).
+    pub fn packs_for_connect(self) -> bool {
+        match self {
+            Self::BambuStudio | Self::OrcaSlicer => true,
+            Self::PrusaSlicer => false,
+        }
+    }
+
     /// Where its Windows installer puts it, under the Program Files folder.
     fn installs_to(self) -> &'static [&'static str] {
         match self {
@@ -97,7 +105,7 @@ impl SlicerApp {
     }
 }
 
-/// The folders slicers are looked for in.
+/// Where slicers, and Bambu Connect ([`crate::connect`]), are looked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roots {
     /// Where programs install themselves on Windows, such as
@@ -107,6 +115,10 @@ pub struct Roots {
     pub path: Vec<PathBuf>,
     /// Where Flatpak lists the apps it installed, on Linux.
     pub flatpaks: Vec<PathBuf>,
+    /// The command Windows has for the links of Bambu Connect.
+    pub link: Option<String>,
+    /// Where a Linux desktop lists its apps, with the links each opens.
+    pub apps: Vec<PathBuf>,
 }
 
 impl Roots {
@@ -134,26 +146,42 @@ impl Roots {
             Self {
                 programs,
                 path,
-                flatpaks: Vec::new(),
+                link: crate::connect::registered(),
+                ..Self::default()
             }
         } else {
             let data = folder("XDG_DATA_HOME")
                 .or_else(|| folder("HOME").map(|home| home.join(".local/share")));
+            // The folders every user's apps are in, as the desktops have them.
+            let shared = env::var_os("XDG_DATA_DIRS").unwrap_or_default();
+            let mut shared: Vec<PathBuf> = env::split_paths(&shared)
+                .filter(|dir| dir.is_absolute())
+                .collect();
+            if shared.is_empty() {
+                shared = vec!["/usr/local/share".into(), "/usr/share".into()];
+            }
+            let flatpaks: Vec<PathBuf> = data
+                .iter()
+                .map(|data| data.join("flatpak"))
+                .chain([PathBuf::from("/var/lib/flatpak")])
+                .map(|flatpak| flatpak.join("exports"))
+                .collect();
             Self {
-                programs: Vec::new(),
                 path,
-                flatpaks: data
-                    .map(|data| data.join("flatpak"))
+                apps: data
                     .into_iter()
-                    .chain([PathBuf::from("/var/lib/flatpak")])
-                    .map(|flatpak| flatpak.join("exports/bin"))
+                    .chain(shared)
+                    .chain(flatpaks.iter().map(|flatpak| flatpak.join("share")))
+                    .map(|data| data.join("applications"))
                     .collect(),
+                flatpaks: flatpaks.iter().map(|flatpak| flatpak.join("bin")).collect(),
+                ..Self::default()
             }
         }
     }
 
     /// The first program on the search path with this name.
-    fn command(&self, name: &str) -> Option<PathBuf> {
+    pub(crate) fn command(&self, name: &str) -> Option<PathBuf> {
         let file = format!("{name}{}", env::consts::EXE_SUFFIX);
         self.path
             .iter()
@@ -279,7 +307,7 @@ impl fmt::Display for NotAProgram {
 impl std::error::Error for NotAProgram {}
 
 /// Whether the file at `path` can be started.
-fn check(path: &Path) -> Result<(), NotAProgram> {
+pub(crate) fn check(path: &Path) -> Result<(), NotAProgram> {
     if !path.is_absolute() {
         return Err(NotAProgram::NotAProgram);
     }

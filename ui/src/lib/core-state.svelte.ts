@@ -116,6 +116,8 @@ import type {
   VersionsView,
   VersionView,
   WindowInfo,
+  PrintDialogView,
+  PrintOf,
 } from './core';
 import { NO_ORDER } from './assembly-order';
 import { NO_BALANCE } from './balance';
@@ -128,6 +130,7 @@ import { decisionsOf, sameList, type DecisionsChange } from './decisions';
 import { plateKey } from './plates';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { itemPrice, notedOf, SHOPPING_LIST, type Noted, type SheetFormat } from './prices';
+import { PRINT_JOB } from './print-dialog';
 import { TEST_PIECE } from './test-piece';
 import { Timeline } from './timeline.svelte';
 
@@ -315,7 +318,9 @@ export class CoreState {
   /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
   firstRun = $state.raw<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
-  slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
+  slicer = $state.raw<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null, connect: false });
+  /** The print dialog, or `null` while it is closed (F-807): the core's print slice. */
+  print = $state.raw<PrintDialogView | null>(null);
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
   slicing = $state.raw<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null });
   /** What the app does with a part that is too big for its printer, and the one it would split now (F-804): the core's splitting slice. */
@@ -380,7 +385,7 @@ export class CoreState {
    */
   tools = $state.raw<MenuTool[]>([]);
 
-  /** What is being exported: a part, a build plate by its {@link plateKey}, {@link TEST_PIECE} or {@link SHOPPING_LIST}, if any (F-702). */
+  /** What is being exported: a part, a build plate by its {@link plateKey}, {@link TEST_PIECE}, {@link PRINT_JOB} or {@link SHOPPING_LIST}, if any (F-702). */
   exporting = $state<string | null>(null);
   /** The core's answer to the last export, for the row of what was exported. It holds until the model or the project changes. */
   exported = $state<{ part: string; result: EditResult } | null>(null);
@@ -572,6 +577,7 @@ export class CoreState {
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     if (set.slicer !== undefined) this.slicer = set.slicer;
     if (set.slicing !== undefined) this.slicing = set.slicing;
+    if (set.print !== undefined) this.print = set.print;
     if (set.splitting !== undefined) this.splitting = set.splitting;
     if (set.last_run !== undefined) this.lastRun = set.last_run;
     if (set.recent !== undefined) this.recent = set.recent;
@@ -1675,6 +1681,39 @@ export class CoreState {
   /** Writes a test piece as one 3MF for the slicer, and opens it there with `open` (F-513), as {@link exportPlate} does with a plate. `exported` holds the result under {@link TEST_PIECE}. */
   async exportTestPiece(choice: TestPieceChoice, open: boolean, label: string): Promise<void> {
     await this.sendExport(TEST_PIECE, { tool: 'export_test_piece', input: { ...choice, ...(open ? { open } : {}) }, label });
+  }
+
+  /** Opens the print dialog for `of` in the core, which has it sliced, or closes it with `null` (F-807). */
+  printDialog(of: PrintOf | null): Promise<boolean> {
+    return this.run('print_dialog', { of });
+  }
+
+  /** The plate as `job` of the print dialog prints it, or `null` when there is no picture of it. */
+  async printPicture(job: string): Promise<string | null> {
+    try {
+      return await this.core.invoke('print_picture', { job });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The print dialog's Start (F-810): hands `job`, which the dialog shows, to
+   * Bambu Connect. `exported` holds the result under {@link PRINT_JOB}.
+   * Where nothing opened it, the file is there and a warning says so.
+   */
+  async startPrint(of: PrintOf, job: string, label: string): Promise<void> {
+    await this.sendExport(PRINT_JOB, { tool: 'start_print', input: { ...of, job }, label });
+  }
+
+  /** Opens Bambu Lab's page of Bambu Connect in the user's browser (F-807). */
+  async showConnectPage(): Promise<void> {
+    try {
+      await this.core.invoke('connect_page');
+      this.failure = null;
+    } catch (err) {
+      this.failed(err);
+    }
   }
 
   /** Writes the shopping list to the project's `exports/`, in the window's language (F-706). `exported` holds the result under {@link SHOPPING_LIST}. */

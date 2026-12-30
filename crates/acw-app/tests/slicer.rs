@@ -99,12 +99,12 @@ fn the_window_shows_the_slicers_found_and_the_pick_lasts() {
         // does not run.
         assert_eq!(
             slicer(&window),
-            json!({ "looked": false, "found": [], "chosen": null, "in_use": null })
+            json!({ "looked": false, "found": [], "chosen": null, "in_use": null, "connect": false })
         );
         invoke(&window, "slicer_look", json!({})).unwrap();
         assert_eq!(
             slicer(&window),
-            json!({ "looked": true, "found": [bambu], "chosen": null, "in_use": "Bambu Studio" })
+            json!({ "looked": true, "found": [bambu], "chosen": null, "in_use": "Bambu Studio", "connect": false })
         );
         // One that was not found cannot be picked.
         let refused = invoke(&window, "slicer_use", json!({ "slicer": "orcaslicer" })).unwrap_err();
@@ -123,6 +123,7 @@ fn the_window_shows_the_slicers_found_and_the_pick_lasts() {
                 "found": [bambu, orca],
                 "chosen": { "app": "orcaslicer", "name": "OrcaSlicer", "program": null, "problem": null },
                 "in_use": "OrcaSlicer",
+                "connect": false,
             })
         );
     }

@@ -50,6 +50,7 @@ pub mod pictures;
 pub mod plate;
 pub mod pool;
 pub mod preview;
+pub mod print_dialog;
 pub mod printers;
 pub mod prints;
 pub mod privacy;
@@ -212,6 +213,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::edit_preview,
             commands::plan_try,
             commands::test_piece,
+            commands::print_dialog,
+            commands::print_picture,
+            commands::connect_page,
             commands::edit_calls,
             commands::edit_calls_preview,
             commands::split_joints,

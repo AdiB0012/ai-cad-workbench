@@ -2,6 +2,7 @@
   "type": "filament",
   "name": "Bambu PLA Basic @base",
   "instantiation": "false",
+  "filament_id": "TFA00",
   "inherits": "filament_common",
   "filament_density": [
     "1.26"

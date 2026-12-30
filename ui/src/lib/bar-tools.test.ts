@@ -10,6 +10,7 @@ import { registerDesignActions } from './menu/design-bar';
 import { EditMenu } from './menu/edit-menu.svelte';
 import { registerOptimizeActions } from './optimize-actions';
 import { registerPlateActions } from './plate-actions';
+import { registerPrintDialogs } from './print-dialog';
 import { registerPrintActions, registerPrintRows } from './print-actions';
 import { registerExportActions } from './project-actions';
 import { TOOL_ICONS } from './tool-icons';
@@ -77,11 +78,12 @@ describe('a grey tool', () => {
     registerPlateActions(actions, state, view);
     registerAnalyzeActions(actions, state, view);
     registerPrintRows(actions, state, view);
+    registerPrintDialogs(actions, state, view);
     for (const { id } of state.parts) registerExportActions(actions, state, view, id);
     const ids = actions.all().map(({ id }) => id);
     /** The action behind each tool, as its bar has it. */
     const behind = (tool: BarTool): string[] => {
-      const own: Partial<Record<BarTool, string>> = { skeleton: 'layout.addElement', place: 'layout.addPlace', export: 'export.slicer.', open: 'slicer.open.', mark: 'print.record.' };
+      const own: Partial<Record<BarTool, string>> = { skeleton: 'layout.addElement', place: 'layout.addPlace', export: 'export.slicer.', open: 'slicer.open.', print: 'print.dialog.', mark: 'print.record.' };
       const name = own[tool] ?? ids.find((id) => /^(design|layout|prep|analyze)\./.test(id) && id.endsWith(`.${tool}`))!;
       return name.endsWith('.') ? state.parts.map(({ id }) => name + id) : [name];
     };

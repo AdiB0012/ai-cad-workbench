@@ -53,16 +53,19 @@ pub fn exports(root: &Path) -> Vec<String> {
 /// gives, `<name>-<digits>-print.3mf`, with the tag before `-print` for a
 /// part that was turned (F-506), with how fine its triangles are after the
 /// tag (F-702), and with `-<n>` at the end when a slicer saved over the
-/// first. A file counts at every resolution, since each holds the part. What
-/// the part was called then says nothing: it may have another name by now
-/// (D-03), and a version is of one part alone (AD-14). So the name is read
-/// from its end, which `export`'s plain `<name>-<digits>.3mf` does not match.
+/// first. A file counts at every resolution, since each holds the part, and
+/// so does a sliced one, which `start_print` names `….gcode.3mf` (F-807).
+/// What the part was called then says nothing: it may have another name by
+/// now (D-03), and a version is of one part alone (AD-14). So the name is
+/// read from its end, which `export`'s plain `<name>-<digits>.3mf` does not
+/// match.
 pub fn slicer_file(file: &str) -> Option<(&str, &str)> {
     let hex = |text: &str| {
         text.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     };
     let rest = file.strip_suffix(".3mf")?;
+    let rest = rest.strip_suffix(".gcode").unwrap_or(rest);
     let rest = match rest.rsplit_once('-') {
         Some((first, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => first,
         _ => rest,
@@ -225,6 +228,8 @@ mod tests {
             "Bracket-00000002-standard-print.3mf",
             "bracket-standard-00000003-coarse-print-2.3mf",
             "bracket-00000004-fine-print.3mf",
+            "bracket-00000006-print.gcode.3mf",
+            "bracket-00000007-print-2.gcode.3mf",
             "bracket-00000005-coarse.3mf",
             "bracket-standard-print.3mf",
             "-0123abcd-print.3mf",
@@ -244,7 +249,8 @@ mod tests {
         assert_eq!(
             prepared("", &files),
             [
-                "fedcba98", "0123abcd", "89abcdef", "00000001", "00000002", "00000003"
+                "fedcba98", "0123abcd", "89abcdef", "00000001", "00000002", "00000003", "00000006",
+                "00000007",
             ]
         );
     }

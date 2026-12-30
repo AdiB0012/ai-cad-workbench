@@ -48,6 +48,7 @@ use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
 use crate::own_layouts::{Offered, OwnLayouts};
 use crate::plate::OnPlate;
 use crate::preview::{Measured, PreviewView, Side};
+use crate::print_dialog::{PrintDialogView, ProjectPrints, Tray};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::{PhotoView, PrintView};
 use crate::privacy::PrivacyView;
@@ -88,6 +89,7 @@ use acw_tools::layouts::SharedLayouts;
 use acw_tools::mass::Weight;
 use acw_tools::on_model::{ModelSize, sizes_at};
 use acw_tools::parameter::{Size, Users};
+use acw_tools::print_sender::PrintOf;
 use acw_tools::scale::ToScale;
 use acw_tools::shopping::ShoppingList;
 use acw_tools::spec::{Effect, Group};
@@ -217,6 +219,8 @@ pub struct Slices {
     /// What each part takes to print, as the user's slicer works it out,
     /// and what filament costs (F-510).
     pub slicing: SlicingView,
+    /// The print dialog. `None` while it is closed.
+    pub print: Option<PrintDialogView>,
     /// What the app does with a part that is too big for its printer, and
     /// the one it would split now (F-804).
     pub splitting: SplittingView,
@@ -973,6 +977,13 @@ impl OfModel {
     }
 }
 
+/// How a file of the project leaves the app: to a slicer, or as the job
+/// that the print dialog shows.
+struct Outside {
+    programs: Programs,
+    tray: Tray,
+}
+
 impl Open {
     fn new(
         opened: Opened,
@@ -980,13 +991,15 @@ impl Open {
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
         layouts: SharedLayouts,
-        programs: Programs,
+        outside: Outside,
         log: impl FnOnce(FileActionLog) -> SessionLog,
     ) -> Self {
         // One action log per session, named after the time it started.
         let root = opened.session.project().root();
         let log = log(FileActionLog::create(root, &at.replace(':', "-")));
-        let slicer = ProjectSlicer::new(root, programs);
+        let Outside { programs, tray } = outside;
+        let slicer = ProjectSlicer::new(root, programs.clone());
+        let prints = ProjectPrints::new(root, programs, tray);
         Self {
             path: CommandPath::new(
                 Registry::new(),
@@ -995,6 +1008,7 @@ impl Open {
                 opened.transactions,
             )
             .with_slicer(Box::new(slicer))
+            .with_sender(Box::new(prints))
             .with_story(Box::new(log.timeline.clone()))
             .with_versions(Box::new(crate::versions::InFolder::new(root))),
             session: opened.session,
@@ -1110,6 +1124,12 @@ pub struct Workbench {
     splitting: Splitting,
     /// What the user has the form of a test piece open for (F-513).
     trying: Option<Asked>,
+    /// What the user has the print dialog open for (F-807).
+    printing: Option<PrintOf>,
+    /// The print dialog as the window shows it.
+    print: Option<PrintDialogView>,
+    /// The job that dialog's Start hands over.
+    tray: Tray,
     /// The build plates as their parts are now (F-511).
     laid_out: Vec<PlateNow>,
     /// What the last change of target did to the open project's parts
@@ -1326,6 +1346,9 @@ impl Workbench {
             slicing: Slicing::default(),
             splitting: Splitting::default(),
             trying: None,
+            printing: None,
+            print: None,
+            tray: Tray::default(),
             laid_out: Vec::new(),
             failed: None,
             optimizing: None,
@@ -2764,7 +2787,10 @@ impl Workbench {
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
                 let layouts = self.layouts.shared();
-                let programs = self.programs.clone();
+                let outside = Outside {
+                    programs: self.programs.clone(),
+                    tray: self.tray.clone(),
+                };
                 let problems = self.problems.clone();
                 let prints = opened.transactions.state().prints();
                 let prints = prints.map(|(_, print)| print.clone()).collect();
@@ -2776,7 +2802,7 @@ impl Workbench {
                     *timeline.lock() = Timeline::new(from).in_log(file.path());
                     SessionLog::new(file, timeline, problems)
                 };
-                let open = Open::new(*opened, at, geometry, catalog, layouts, programs, log);
+                let open = Open::new(*opened, at, geometry, catalog, layouts, outside, log);
                 let unread = Unread {
                     project: root,
                     open: open.log.file.path().to_path_buf(),
@@ -4101,7 +4127,8 @@ impl Workbench {
     ///
     /// `confirmed` is the user's click for a `confirm` tool, as for
     /// [`Workbench::edit`]: `open_in_slicer` starts a program, and the
-    /// button that says so is the click (F-209, F-509).
+    /// button that says so is the click (F-209, F-509). `start_print` is the
+    /// print dialog's Start (F-810).
     pub fn export(
         &mut self,
         tool: &str,
@@ -5271,6 +5298,7 @@ impl Workbench {
             self.slicing.plates().to_vec(),
             self.slicing.test_piece().cloned(),
         );
+        slices.print = self.print.clone();
         slices.shopping = slices.shopping.timed(&self.slicing.times());
         slices.splitting = self.splits();
         slices.last_run = self.last_run.clone();
@@ -5392,6 +5420,7 @@ impl Workbench {
                         }),
                     ),
                     slicing: SlicingView::default(),
+                    print: None,
                     splitting: SplittingView::default(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
@@ -5844,6 +5873,7 @@ impl Workbench {
     fn update_slicing(&mut self) {
         self.slicing.clear();
         self.slicing.use_slicers(self.programs.slicers());
+        self.update_print();
         let printing = &self.settings.printing;
         let Phase::Open(open) = &mut self.phase else {
             self.trying = None;
@@ -5870,6 +5900,52 @@ impl Workbench {
         }
         let selected: Vec<String> = self.selection.iter().map(|s| s.part.clone()).collect();
         self.slicing.sort(&selected);
+    }
+
+    /// Brings the print dialog up to the committed model: whether what it is
+    /// open for can be printed, and its sliced job, which `start_print` takes
+    /// from here on (F-810).
+    fn update_print(&mut self) {
+        let Phase::Open(open) = &mut self.phase else {
+            self.printing = None;
+            self.slicing.forget_print();
+            self.tray.put(None);
+            self.print = None;
+            return;
+        };
+        self.print = self.printing.clone().map(|of| {
+            crate::print_dialog::follow(
+                of,
+                &mut open.path,
+                &self.checks,
+                &self.laid_out,
+                &self.settings.printing,
+                &mut self.slicing,
+                &self.tray,
+            )
+        });
+        if self.print.is_none() {
+            self.tray.put(None);
+        }
+    }
+
+    /// Opens the print dialog for `of`, or closes it. It is sliced each time
+    /// the dialog opens, with the slicer's settings as they are then, and a
+    /// file for the slicer that failed is written again, since the user asks.
+    pub fn print(&mut self, of: Option<PrintOf>) -> Result<(), Failure> {
+        self.slicing.forget_print();
+        self.printing = None;
+        if of.is_some() {
+            self.open_mut()?.path.forget_slicer_files();
+            self.printing = of;
+        }
+        Ok(())
+    }
+
+    /// The picture of the job `id`, as a PNG file, while the print dialog
+    /// shows that job.
+    pub fn print_picture(&self, id: &str) -> Option<Vec<u8>> {
+        self.tray.job(id)?.1.packed?.png.clone()
     }
 
     /// Cuts the test piece round what `choice` names, out of the committed
@@ -5917,7 +5993,9 @@ impl Workbench {
             return None;
         };
         let files = acw_store::layout::export_cache_dir(open.root());
-        Some((self.slicing.next(&files)?, self.programs.slicers()))
+        let order = self.slicing.next(&files)?;
+        let by = self.slicing.slicers_for(&order);
+        Some((order, by))
     }
 
     /// Whether `order` is still to be sliced: its part is as it was, and
@@ -6100,6 +6178,10 @@ impl Workbench {
     pub fn next_check(&mut self) -> NextCheck {
         if !self.checks_ready() {
             return NextCheck::Nothing;
+        }
+        // The user waits for it in the print dialog.
+        if self.slicing.print_wants_file() {
+            return self.next_slicer_file();
         }
         if self.pairs_waiting()
             && let Phase::Open(open) = &mut self.phase
@@ -6445,8 +6527,8 @@ fn clicked(path: &CommandPath, confirmed: bool, tool: &str, input: &Value) -> Op
 }
 
 /// Refuse a tool that is not an export: the window's export command writes
-/// files to the project, opens one in the user's slicer, and does nothing
-/// else outside the model.
+/// files to the project, opens one in the user's slicer, hands a job to
+/// Bambu Connect, and does nothing else outside the model.
 fn an_export(path: &CommandPath, tool: &str) -> Result<(), Failure> {
     match path.registry().find(tool) {
         Some(entry) if entry.spec.effect == Effect::Io && entry.spec.group == Group::Export => {
@@ -7166,6 +7248,7 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         on_the_way,
         imports,
         slicing,
+        print,
         splitting,
         rebuild,
         target_change,
@@ -10049,6 +10132,10 @@ mod tests {
                 layer_height_mm: 0.2,
                 adjusted: false,
             },
+            packed: (order.print).then(|| {
+                let sliced = format!("{} sliced", fs::read_to_string(&order.file).unwrap());
+                crate::print_dialog::Packed::stand_in(order.file.parent().unwrap(), &sliced)
+            }),
         }
     }
 
@@ -10077,6 +10164,8 @@ mod tests {
             wb.sliced(&order, Some(with(&order)));
             assert!(!order.file.exists(), "the part's file stays behind");
             sliced.push(match order.subject {
+                Subject::Part(part) if order.print => format!("print {part}"),
+                Subject::Plate(number) if order.print => format!("print plate {number}"),
                 Subject::Part(part) => part,
                 Subject::Plate(number) => format!("plate {number}"),
                 Subject::TestPiece(asked) => format!("round {}", asked.side.feature),
@@ -10089,6 +10178,34 @@ mod tests {
 
     fn slice_all(wb: &mut Workbench) -> Vec<String> {
         slice_with(wb, |order| Ok(print_of(order)))
+    }
+
+    /// F-807: a worker that stopped once while it wrote the file for the
+    /// slicer does not end the print: "Try again" has it written again.
+    #[test]
+    fn a_print_that_had_no_file_can_be_tried_again() {
+        let dir = TempDir::new().unwrap();
+        let (geometry, _) = exporting();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        run_checks(&mut wb);
+        let of = PrintOf::Part("plate".into());
+        wb.print(Some(of.clone())).unwrap();
+        wb.publish();
+        while let NextCheck::Ask(_, question) = wb.next_check() {
+            let stopped = ToolError::new(acw_tools::ErrorCode::WorkerCrashed, "it stopped");
+            wb.check_answered(&question, Err(stopped));
+            wb.publish();
+        }
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        let dialog = |wb: &Workbench| wb.snapshot().slices.print.unwrap();
+        assert_eq!(dialog(&wb).not_sliced.unwrap().code, "no_file");
+
+        wb.print(Some(of)).unwrap();
+        wb.publish();
+        assert_eq!(slice_all(&mut wb), ["print plate"]);
+        assert!(dialog(&wb).job.is_some());
     }
 
     /// The one part's time in seconds and its cost.
@@ -10346,6 +10463,140 @@ mod tests {
         wb.close().unwrap();
         wb.publish();
         assert_eq!(wb.trying, None);
+    }
+
+    /// F-807, F-810: the print dialog has its part sliced first, and Start
+    /// hands over the job it shows, and no other. A change of the model takes
+    /// the job away.
+    #[test]
+    fn a_print_starts_from_the_dialog_with_the_job_it_shows() {
+        use crate::print_dialog::Held;
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let (geometry, _) = exporting();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        let of = PrintOf::Part("plate".into());
+        let dialog = |wb: &Workbench| wb.snapshot().slices.print.unwrap();
+        let start = |wb: &mut Workbench, part: &str, job: &str| {
+            let input = json!({ "part": part, "job": job });
+            let answer = wb
+                .export("start_print", &input, "Print", false, AT)
+                .unwrap();
+            wb.publish();
+            answer
+        };
+        assert_eq!(wb.snapshot().slices.print, None);
+        wb.print(Some(of.clone())).unwrap();
+        wb.publish();
+        // Its checks still run.
+        let waits = dialog(&wb);
+        assert_eq!(
+            (waits.held, waits.job, waits.not_sliced),
+            (None, None, None)
+        );
+        assert_eq!(slice_all(&mut wb), ["print plate"]);
+        let job = dialog(&wb).job.unwrap();
+        assert_eq!(job.sliced.sliced.time_s, 40);
+        assert_eq!(job.warnings, ["bed_temperature_too_high_than_filament"]);
+        assert!(wb.print_picture(&job.id).is_some());
+        assert_eq!(wb.print_picture("0123456789abcdef"), None);
+        // Its numbers are those of the part.
+        assert_eq!(time_and_cost(&wb.snapshot().slices.slicing.parts).0, 40);
+
+        // Another job, and another part, are not what the user sees.
+        for (part, id) in [("plate", "0123456789abcdef"), ("lid", job.id.as_str())] {
+            assert!(!start(&mut wb, part, id).ok);
+        }
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+
+        // Without Bambu Connect the file is written, and the answer says
+        // what to install.
+        let answer = start(&mut wb, "plate", &job.id);
+        assert!(answer.ok, "{:?}", answer.error);
+        assert_eq!(answer.warnings[0].code, "PRINT_NOT_SENT");
+        assert!(
+            answer.warnings[0]
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("installs it from")
+        );
+        assert!(!wb.snapshot().slices.slicer.connect);
+
+        // Any program that can be started stands in for it.
+        let connect = std::env::current_exe().unwrap();
+        let roots = acw_print::open::Roots {
+            programs: vec![dir.path().join("programs")],
+            link: Some(format!("\"{}\" \"%1\"", connect.display())),
+            ..Default::default()
+        };
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let noted = Arc::clone(&opened);
+        let programs = wb.programs();
+        programs.stand_in(
+            roots,
+            Arc::new(move |command| {
+                let link = command.get_args().next().unwrap().to_str().unwrap();
+                noted.lock().unwrap().push(link.to_string());
+                Ok(())
+            }),
+        );
+        programs.look();
+        wb.publish();
+        assert!(wb.snapshot().slices.slicer.connect);
+        let answer = start(&mut wb, "plate", &job.id);
+        assert!(answer.warnings.is_empty(), "{:?}", answer.warnings);
+        let measured = &answer.measure;
+        assert_eq!(measured["sent_to"], "Bambu Connect");
+        let file = measured["file"].as_str().unwrap();
+        assert!(file.ends_with("-print.gcode.3mf"), "{file}");
+        let root = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let sent = fs::read_to_string(root.join(file)).unwrap();
+        assert!(sent.ends_with(" sliced"), "{sent}");
+        let links = opened.lock().unwrap().clone();
+        assert_eq!(links.len(), 1);
+        assert!(links[0].starts_with("bambu-connect://import-file?path="));
+        assert!(
+            links[0].contains("print.gcode.3mf&name=Plate&"),
+            "{links:?}"
+        );
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::PrintReady);
+
+        // A thicker plate is another job, and the old one is gone.
+        assert!(wb.set_parameter("base_t", "6 mm", AT));
+        wb.publish();
+        assert_eq!(dialog(&wb).job, None);
+        assert!(!start(&mut wb, "plate", &job.id).ok);
+        assert_eq!(slice_all(&mut wb), ["print plate"]);
+        let thicker = dialog(&wb).job.unwrap();
+        assert_ne!(thicker.id, job.id);
+
+        // What does not fit the printer, and what is not there, says so.
+        assert!(wb.set_parameter("base_t", "300 mm", AT));
+        run_checks(&mut wb);
+        let big = dialog(&wb);
+        assert_eq!((big.held, big.job), (Some(Held::NotChecked), None));
+        for gone in [PrintOf::Part("lid".into()), PrintOf::Plate(1)] {
+            wb.print(Some(gone)).unwrap();
+            wb.publish();
+            assert_eq!(dialog(&wb).held, Some(Held::Gone));
+        }
+
+        // Closed, nothing can be started any more, and its file goes.
+        assert!(wb.set_parameter("base_t", "4 mm", AT));
+        wb.print(Some(of)).unwrap();
+        slice_all(&mut wb);
+        let last = dialog(&wb).job.unwrap();
+        wb.print(None).unwrap();
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.print, None);
+        assert!(!start(&mut wb, "plate", &last.id).ok);
+        let cache = acw_store::layout::export_cache_dir(&root);
+        let left = fs::read_dir(cache).unwrap().flatten();
+        let left = left.filter(|f| f.file_name().to_string_lossy().starts_with("print-"));
+        assert_eq!(left.count(), 0);
     }
 
     /// F-511: a plate on which two pieces run into each other says which,
@@ -15284,10 +15535,15 @@ mod tests {
         let mut wb = plate(&dir);
         let based_on = shown_revision(&wb);
         let input = serde_json::json!({ "part": "plate", "format": "step" });
-        for tool in ["set_parameter", "measure", "start_print", "nothing"] {
+        for tool in ["set_parameter", "measure", "nothing"] {
             let err = wb.export(tool, &input, "x", true, AT).unwrap_err();
             assert_eq!(err.code, "not_an_export", "{tool}");
         }
+        // Without a print dialog there is no job that a print could start
+        // with (F-810).
+        let print = serde_json::json!({ "part": "plate", "job": "7c1e2f903f9a2c1e" });
+        let answer = wb.export("start_print", &print, "x", true, AT).unwrap();
+        assert_eq!(answer.error.unwrap().field.as_deref(), Some("job"));
         // This session has no worker, which the tool's own answer says.
         let answer = wb.export("export", &input, "Export", false, AT).unwrap();
         assert_eq!(

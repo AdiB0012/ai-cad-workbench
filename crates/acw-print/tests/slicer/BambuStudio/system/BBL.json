@@ -1,6 +1,12 @@
 {
   "name": "Test vendor",
   "version": "01.00.00.00",
+  "machine_model_list": [
+    {
+      "name": "Bambu Lab P1S",
+      "sub_path": "machine/Bambu Lab P1S.json"
+    }
+  ],
   "machine_list": [
     {
       "name": "machine_common",
