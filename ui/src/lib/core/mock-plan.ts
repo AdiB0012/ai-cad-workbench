@@ -71,6 +71,11 @@ export function mockPlanProblem(plan: Plan): string | null {
   return round && `its entries need each other in a circle: ${round.join(' needs ')}`;
 }
 
+/** The plan with the answers a kept stage of a run was built with (F-215). */
+export function mockAnswered(plan: Plan, answers: readonly { id: string; answer: string }[]): Plan {
+  return { ...plan, questions: plan.questions.map((q) => ({ ...q, answer: answers.find(({ id }) => id === q.id)?.answer ?? q.answer })) };
+}
+
 /** The entry of the part that is gone keeps the name the part had. */
 export function mockWithoutPart(plan: Plan, part: PartView): Plan {
   const name = part.name === readable(part.id) ? undefined : part.name;

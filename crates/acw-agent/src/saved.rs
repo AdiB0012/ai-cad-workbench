@@ -529,6 +529,8 @@ fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
                     question: q.question,
                     default: q.default,
                     options: q.options,
+                    // Of use only while the run can still ask it.
+                    planned: None,
                 })
                 .collect(),
             answers: saved.answers.into_iter().map(Answer::from).collect(),
@@ -539,6 +541,7 @@ fn read_run(saved: SavedRun, ids: &Ids) -> Result<Run, Unreadable> {
     Ok(Run {
         plan: ids.of(saved.plan)?,
         stages: stages.collect::<Result<_, _>>()?,
+        asked: Vec::new(),
         approved: saved.approved,
         limits: saved.limits,
         tokens: saved.tokens,

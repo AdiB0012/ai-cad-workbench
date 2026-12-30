@@ -302,6 +302,7 @@
       // Every session of a project with a plan opens with it (F-901). The
       // first-run guide stands over the model, so the plan does not cover it.
       view.openPlan();
+      view.planTicks = new Set();
       view.planOpen = coreState.plan.items.length + coreState.plan.questions.length > 0 && !coreState.firstRun.open;
       view.historyFilter = { part: null, by: 'all' };
       view.naming = null;

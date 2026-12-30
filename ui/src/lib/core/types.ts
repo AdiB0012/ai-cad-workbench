@@ -3854,6 +3854,8 @@ export interface ChatQuestion {
   default: string;
   /** Answers to pick from; empty when the assistant named none. */
   options: string[];
+  /** It is one of the project plan, which takes the answer with the stage that is kept (F-901). */
+  planned: boolean;
 }
 
 /** The questions a reply asked, while they wait for the user's answers. */
