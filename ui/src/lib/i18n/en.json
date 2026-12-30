@@ -4384,6 +4384,8 @@
   "warning.layoutRule.any": "A rule of the layout no longer holds. The project panel shows which.",
   "warning.slotSizes.label": "Sizes of the layout",
   "warning.slotSizes.text": "They follow the component that is now in this place: {slot}. The parameters show them.",
+  "warning.slotSizesWait.label": "Sizes of the layout wait",
+  "warning.slotSizesWait.text": "They stay as they are, though another component is in this place now: {slot}. What is in the other places cannot be as long or as short as it needs. Put another one there too.",
   "warning.slotSizeKept.label": "Size set by hand",
   "warning.slotSizeKept.text": "{parameter} stays as it was set by hand, though the component that is in the layout now has another size.",
   "warning.slotSizeUnknown.label": "Size still of the component before",

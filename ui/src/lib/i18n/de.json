@@ -4384,6 +4384,8 @@
   "warning.layoutRule.any": "Eine Regel des Aufbaus wird nicht mehr eingehalten. Der Projektbereich zeigt, welche.",
   "warning.slotSizes.label": "Maße des Aufbaus",
   "warning.slotSizes.text": "Sie richten sich nach der Komponente, die jetzt an diesem Platz ist: {slot}. Die Parameter zeigen sie.",
+  "warning.slotSizesWait.label": "Maße des Aufbaus warten",
+  "warning.slotSizesWait.text": "Sie bleiben, wie sie sind, obwohl an diesem Platz jetzt eine andere Komponente ist: {slot}. Was an den anderen Plätzen ist, kann nicht so lang oder so kurz sein, wie sie es braucht. Setzen Sie auch dort eine andere ein.",
   "warning.slotSizeKept.label": "Von Hand gesetztes Maß",
   "warning.slotSizeKept.text": "{parameter} bleibt, wie es von Hand gesetzt wurde, obwohl die Komponente, die jetzt im Aufbau ist, ein anderes Maß hat.",
   "warning.slotSizeUnknown.label": "Maß noch von der Komponente davor",

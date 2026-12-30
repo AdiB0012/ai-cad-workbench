@@ -1102,7 +1102,12 @@ impl CommandPath {
         }
         let mut change = change;
         if let Some(followed) = crate::slots::follow(before, &change, ctx)? {
-            envelope.warnings.extend(followed.notes);
+            // A swap has said what it found before ([`crate::swap::follow`]).
+            for note in followed.notes {
+                if !envelope.warnings.contains(&note) {
+                    envelope.warnings.push(note);
+                }
+            }
             envelope.affected.extend(followed.gone);
             envelope.change = serde_json::to_value(&followed.change).ok();
             change = Self::change_of(envelope, at)?.unwrap_or(change);

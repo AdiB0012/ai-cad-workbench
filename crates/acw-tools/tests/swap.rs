@@ -11,6 +11,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions};
 use acw_print::Catalog;
 use acw_rules::component::Component;
+use acw_tools::assembly::slot_input;
 use acw_tools::swap::others::others;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, LibraryExecutor, MemoryLog, Registry,
@@ -744,4 +745,128 @@ fn the_price_the_user_noted_counts() {
     let items = json!([{ "item": "component.old", "price": 25, "pack_count": 2 }]);
     bench.does("set_prices", json!({ "items": items }));
     assert!((paid(&bench) - 12.5).abs() < 1e-9);
+}
+
+/// The four shocks of the car with suspension.
+const SHOCKS: [&str; 4] = [
+    "shock_front_left",
+    "shock_front_right",
+    "shock_rear_left",
+    "shock_rear_right",
+];
+
+/// A project from the layout with suspension, with its four shocks in it, and
+/// one in the library that is much shorter.
+fn car_on_shocks() -> Bench {
+    let catalog = Catalog::builtin().unwrap();
+    let shock = catalog.components().iter().find(|one| one.id == SHOCK);
+    let mut short = shock.unwrap().clone();
+    short.id = "short-shock".into();
+    short.model = "Short shock".into();
+    let span = json!({ "longest_mm": 80.0, "shortest_mm": 57.0 });
+    short.span = Some(serde_json::from_value(span).unwrap());
+    let mut bench = Bench::new(vec![short]);
+    bench.does("start_layout", json!({ "layout": "suspension_car" }));
+    for id in SHOCKS {
+        let mut input = slot_input(bench.state().layout().slot(id).unwrap());
+        input.insert("component".into(), json!(SHOCK));
+        input.insert("intent".into(), json!("It springs"));
+        bench.does("place_part", json!(input));
+    }
+    bench
+}
+
+/// How long the shock `id` is, as its feature says.
+fn long(bench: &Bench, id: &str) -> String {
+    let graph = bench.state().part(id).unwrap();
+    graph["features"][0]["length"].as_str().unwrap().to_owned()
+}
+
+fn all_codes(envelope: &Envelope) -> Vec<&str> {
+    let codes = envelope.warnings.iter();
+    codes.map(|warning| warning.code.as_str()).collect()
+}
+
+fn broken(bench: &Bench) -> Vec<String> {
+    let misses = bench.state().layout().misses(bench.state());
+    misses.iter().map(|(rule, _)| rule.id.clone()).collect()
+}
+
+fn swap_shock(bench: &mut Bench, id: &str, to: &str) -> Envelope {
+    let input = json!({ "part": id, "id": id, "set": { "component": to } });
+    bench.does("set_feature", input)
+}
+
+/// ACW-247: in a project that started from a layout, the layout's sizes go
+/// along with a swap, are in the lines of what followed, and one undo takes
+/// all of it back. A shock that is as long as one of them stays so.
+#[test]
+fn a_swap_takes_the_sizes_of_the_layout_along() {
+    let mut bench = car_on_shocks();
+    let before = bench.state().clone();
+    let made = swap_shock(&mut bench, "shock_front_left", "rc4wd-bilstein-sz-100");
+    let lines = followed(&made);
+    for line in [
+        "shock_l: 92.5 mm to 86 mm",
+        "shock_longest: 110 mm to 100 mm",
+    ] {
+        assert!(lines.contains(&line), "{line}: {lines:?}");
+    }
+    let sizes = all_codes(&made);
+    assert_eq!(
+        sizes.iter().filter(|code| **code == "SLOT_SIZES").count(),
+        1
+    );
+    assert!(!sizes.contains(&"SWAP_LENGTH"), "{sizes:?}");
+    assert_eq!(broken(&bench), Vec::<String>::new());
+    assert!(SHOCKS.iter().all(|id| long(&bench, id) == "shock_l"));
+    bench.undo();
+    assert_eq!(bench.state(), &before);
+
+    // The call that puts another one on the place does the same.
+    let mut input = slot_input(before.layout().slot("shock_front_left").unwrap());
+    input.insert("component".into(), json!("rc4wd-bilstein-sz-100"));
+    let placed = bench.does("place_part", json!(input));
+    assert_eq!(followed(&placed), lines);
+}
+
+/// Four shocks go out one after another. While the other three cannot be as
+/// short as the new one, the layout's sizes wait, and the app says so once.
+/// With the last one they follow, and all four are as long as the layout says.
+#[test]
+fn the_sizes_of_the_layout_wait_for_the_last_of_four_shocks() {
+    let mut bench = car_on_shocks();
+    let [first, others @ ..] = SHOCKS;
+    let made = swap_shock(&mut bench, first, "short-shock");
+    let said = all_codes(&made);
+    for code in ["SLOT_SIZES_WAIT", "SWAP_LENGTH", "LAYOUT_RULE"] {
+        let times = said.iter().filter(|one| **one == code).count();
+        assert_eq!(times, 1, "{code}: {said:?}");
+    }
+    assert!(!said.contains(&"SLOT_SIZES"), "{said:?}");
+    assert_eq!(long(&bench, first), "(shock_l) - 12.5 mm");
+    for id in &others[..2] {
+        let made = swap_shock(&mut bench, id, "short-shock");
+        assert!(
+            !all_codes(&made)
+                .iter()
+                .any(|code| code.starts_with("SLOT_"))
+        );
+        assert_eq!(broken(&bench), ["shocks"]);
+    }
+    let waiting = bench.state().clone();
+    let made = swap_shock(&mut bench, others[2], "short-shock");
+    assert!(
+        all_codes(&made).contains(&"SLOT_SIZES"),
+        "{:?}",
+        all_codes(&made)
+    );
+    let lines = followed(&made);
+    assert!(lines.contains(&"shock_l: 92.5 mm to 68.5 mm"), "{lines:?}");
+    for id in SHOCKS {
+        assert_eq!(long(&bench, id), "shock_l", "{id}");
+    }
+    assert_eq!(broken(&bench), Vec::<String>::new());
+    bench.undo();
+    assert_eq!(bench.state(), &waiting);
 }

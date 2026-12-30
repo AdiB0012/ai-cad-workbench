@@ -780,6 +780,7 @@ A layout is a proven arrangement that a new project starts from (F-413). What on
   | Code | What it says |
   | --- | --- |
   | `SLOT_SIZES` | Parameters of the layout took their size from the component that is in the slot now. The message lists them |
+  | `SLOT_SIZES_WAIT` | They stay as they are, since another component in the car could not be as long or as short as they would say |
   | `SLOT_SIZE_KEPT` | A parameter was set by hand and stays, though the component has another size. `reference` names the parameter |
   | `SLOT_SIZE_UNKNOWN` | The library has no such size for the new component yet, so a parameter keeps that of the one before. `reference` names the parameter |
   | `SLOT_BROUGHT` | `part` brings the component along, so the one that stood there by itself was taken out |

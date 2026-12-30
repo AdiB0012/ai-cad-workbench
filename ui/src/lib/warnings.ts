@@ -84,6 +84,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
     // What came into a slot of the layout (F-413).
     case 'SLOT_SIZES':
       return say('note', t('warning.slotSizes.label'), t('warning.slotSizes.text', { slot: slotName(layout, reference) }));
+    case 'SLOT_SIZES_WAIT':
+      return say('warn', t('warning.slotSizesWait.label'), t('warning.slotSizesWait.text', { slot: slotName(layout, reference) }));
     case 'SLOT_SIZE_KEPT':
       return say('warn', t('warning.slotSizeKept.label'), t('warning.slotSizeKept.text', { parameter: reference }));
     case 'SLOT_SIZE_UNKNOWN':
