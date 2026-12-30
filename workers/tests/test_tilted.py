@@ -11,6 +11,7 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.gp import gp_Pnt
 
+from acw_geometry.checks import check
 from acw_geometry.rebuild import rebuild_part, replay
 
 from test_holes_patterns import hole
@@ -77,6 +78,22 @@ def test_a_loft_goes_on_from_a_tilted_section_as_any_other() -> None:
     result = main(rebuild_part(built))
     assert {"tube.side[skin]", "way.side[bore]", "tube.end"} <= result["names"].keys()
     assert result["solids"] == 1
+
+
+@pytest.mark.parametrize("degrees", [45.0, 50.0])
+def test_the_open_end_of_a_bend_is_no_thin_wall(degrees: float) -> None:
+    # A duct with a 2 mm wall that narrows on the way. Its end looks up at a
+    # slant: there its skin and the end's face both lean, square to each other.
+    angles = [0.0, degrees / 2, degrees]
+    skin, bore = ([{**s, "id": f"{name}{n}", "entities": [circle(name, [0.0, 0.0], 30.0 - 3.0 * n - less)]}
+                   for n, s in enumerate(bend(angles, 40.0, 1.0))]
+                  for name, less in (("skin", 0.0), ("bore", 4.0)))
+    built = part(*skin, loft("duct", [s["id"] for s in skin]),
+                 *bore, loft("way", [s["id"] for s in bore], operation="cut"))
+    built["checks"] = {"min_wall": {"min_mm": 0.84, "max_lean_deg": 45.0}}
+    answer = check(built)["min_wall"]
+    assert answer["thinnest_mm"] == pytest.approx(2.0, abs=0.06)
+    assert answer["faces"] == []
 
 
 def test_a_hole_and_a_turned_body_take_a_tilted_sketch() -> None:

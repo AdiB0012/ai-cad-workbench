@@ -57,13 +57,15 @@ reason.
   is thinnest at an edge. Each point is put back on the exact surface, and
   its ray meets the exact shape. A part whose walls would take more than
   `MAX_SAMPLES` points spreads them out to stay within that many. A ray
-  that leaves through a face turned more than `CORNER_DEG` from facing it
-  measures a corner's tip, not a wall, and does not count. Nor does a ray
-  across a stroke of a text or between two of its letters: the core checks
-  the size of a text by the letters it drew, and of a gear's teeth. The answer
-  holds `thinnest_mm`, the thinnest wall measured (null when no ray
-  counts), and the faces a ray thinner than `min_mm` started from or ended
-  on. Both checks measure the same rays; only their limits differ.
+  that leaves through a face turned more than `CORNER_DEG` from facing it, or
+  from facing the face it started on, measures a corner's tip, not a wall,
+  and does not count. It does count where two leaning faces narrow to a neck
+  and the part widens again behind it. A ray across a stroke of a text or between
+  two of its letters does not count either: the core checks the size of a
+  text by the letters it drew, and of a gear's teeth. The answer holds
+  `thinnest_mm`, the thinnest wall measured (null when no ray counts), and
+  the faces a ray thinner than `min_mm` started from or ended on. Both
+  checks measure the same rays; only their limits differ.
 
 Every answer lists its faces by name in `faces`, and counts in `unnamed`
 those that no feature named.
@@ -78,7 +80,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from OCP.Bnd import Bnd_Box
@@ -169,13 +171,21 @@ MANY_EDGES = 100
 # How level with a plane a ray may run, as the sine of the angle between them,
 # and still meet it.
 LEVEL_WITH = 1e-9
-# A ray that leaves the body through a face turned more than this many
-# degrees from facing it measures the tip of a corner, not a wall: where
-# two faces meet at more than 45 degrees, the part of the corner thinner
-# than a limit reaches no further from its tip than the limit itself, and
-# a slicer rounds it to its line. A wall that tapers more gently is
-# measured, however thin its end.
+# A ray measures the tip of a corner, not a wall, when it leaves the body
+# through a face turned more than this many degrees from facing the ray, or
+# from facing the face it started on: a level ray from a face that leans, as
+# under a ridge, leaves more squarely than the two faces stand to each other.
+# Where two faces meet at more than 45 degrees, the part of the corner
+# thinner than a limit reaches no further from its tip than 1.4 times the
+# limit, and a slicer rounds it to its line. A wall that tapers more gently
+# is measured, however thin its end.
 CORNER_DEG = 45.0
+# Two faces stand at more than that to each other only past this, as a
+# cosine, so a ridge drawn at 45 degrees is measured on every computer.
+CORNER_SLACK = 1e-9
+# Whether a part widens again behind a neck is looked at beside the wall, as
+# far off it as this share of its thickness.
+BESIDE = 0.25
 
 
 def check_request(spec: Any) -> str | None:
@@ -319,6 +329,7 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     of its letters, measures no wall. None starts on a gear's tooth: what lies
     between the teeth and a bore or a hole is measured from there."""
     level_min = math.cos(math.radians(max_lean_deg))
+    facing_min = math.cos(math.radians(CORNER_DEG))
     meshed = []
     for b, body in enumerate(bodies):
         shape = body.shape
@@ -333,7 +344,6 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     for b, body, faces, walls in meshed:
         counts = body.names.counts()
         names = [name_of(body.names, face, counts) for face in faces]
-        facing_min = math.cos(math.radians(CORNER_DEG))
         # The surface of each face a ray leaves through, by its index.
         exits: dict[int, tuple[BRepAdaptor_Surface, float]] = {}
         meet = _Meet(faces)
@@ -342,7 +352,10 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
                 continue
             start = (names[i], (b, i))
             asked = wall.points(spacing, level_min)
-            for (_, direction), met in zip(asked, meet.first(asked), strict=True):
+            # The rays under two faces that lean toward each other.
+            narrowing: list[tuple[Ray, _Beside]] = []
+            for (at, direction, outward), met in zip(asked, meet.first([(at, way) for at, way, _ in asked]),
+                                                     strict=True):
                 if met is None:
                     continue
                 far, i_hit, u, v = met
@@ -354,10 +367,43 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
                     hit = faces[i_hit]
                     exit_face = (BRepAdaptor_Surface(hit), -1.0 if hit.Orientation() == TopAbs_REVERSED else 1.0)
                     exits[i_hit] = exit_face
-                if _facing(*exit_face, u, v, direction) < facing_min:
+                surface, sign = exit_face
+                leaving = _outward(BRepLProp_SLProps(surface, u, v, 1, RAY_TOLERANCE_MM), sign)
+                if leaving is None or leaving.Dot(direction) < facing_min:
                     continue
-                rays.append((far, [start, end]))
+                ray = (far, [start, end])
+                if -leaving.Dot(outward) < facing_min - CORNER_SLACK:
+                    narrowing.append((ray, _beside(at, direction, far, outward, leaving)))
+                else:
+                    rays.append(ray)
+            behind = meet.first([(beside.start, beside.way) for _, beside in narrowing])
+            rays.extend(ray for (ray, beside), met in zip(narrowing, behind, strict=True)
+                        if met is not None and met[0] < beside.reach)
     return rays
+
+
+class _Beside(NamedTuple):
+    """A way beside a face that leans toward another one, from `start` along
+    `way` for `reach`, which is as far as the two would meet. At the tip of a
+    corner nothing is in the way. Behind a neck the part widens again, and
+    the way runs into it."""
+
+    start: gp_Pnt
+    way: gp_Dir
+    reach: float
+
+
+def _beside(at: gp_Pnt, direction: gp_Dir, far: float, outward: gp_Dir, leaving: gp_Dir) -> _Beside:
+    """The way beside the face turned to `outward`, from its point `at`. The
+    ray from there along `direction` is `far` long and leaves through the face
+    turned to `leaving`. The two stand at more than `CORNER_DEG` to each
+    other, so they do meet."""
+    # Along the face, the shortest way to the other one.
+    way = gp_Vec(leaving) - gp_Vec(outward) * leaving.Dot(outward)
+    # A little off the face, so that one that is all but flat does not get in
+    # its own way.
+    start = at.Translated(gp_Vec(direction) * (-far * BESIDE))
+    return _Beside(start, gp_Dir(way), far * leaving.Dot(direction) / way.Magnitude())
 
 
 class _Meet:
@@ -459,15 +505,14 @@ def _many_sided(face: TopoDS_Face) -> bool:
             and len(edges_of(face)) > MANY_EDGES)
 
 
-def _facing(surface: BRepAdaptor_Surface, sign: float, u: float, v: float, direction: gp_Dir) -> float:
-    """How squarely a ray along `direction` leaves the body through the face
-    of `surface` at (u, v): the cosine between the ray and the face's
-    outward normal, -1 where the normal is not defined."""
-    props = BRepLProp_SLProps(surface, u, v, 1, RAY_TOLERANCE_MM)
+def _outward(props: BRepLProp_SLProps, sign: float) -> gp_Dir | None:
+    """The outward normal of a face where `props` looks at its surface, or
+    None where it is not defined. `sign` is -1 for a face that is turned
+    round against its surface."""
     if not props.IsNormalDefined():
-        return -1.0
+        return None
     normal = props.Normal()
-    return sign * (normal.X() * direction.X() + normal.Y() * direction.Y() + normal.Z() * direction.Z())
+    return normal if sign > 0.0 else normal.Reversed()
 
 
 def thinner_than(rays: list[Ray], min_mm: float) -> dict[str, Any]:
@@ -565,9 +610,10 @@ class _WallMesh:
         along = sum(math.ceil(_distance(p, q) / spacing) for _, _, _, p, q, _ in self.edges)
         return inside + along
 
-    def points(self, spacing: float, level_min: float) -> list[tuple[gp_Pnt, gp_Dir]]:
+    def points(self, spacing: float, level_min: float) -> list[tuple[gp_Pnt, gp_Dir, gp_Dir]]:
         """The face's points at most `spacing` apart, on the exact surface,
-        each with the level direction into the material."""
+        each with the level direction into the material and the face's
+        outward normal."""
         found = []
         for (a, b, c), xyz in self.triangles:
             # The triangle cut into n × n pieces; each piece's middle.
@@ -620,20 +666,20 @@ def _inside(face: TopoDS_Face) -> Callable[[gp_Pnt2d], bool]:
 
 
 def _level_inward(surface: BRepAdaptor_Surface, sign: float, u: float, v: float,
-                  level_min: float) -> tuple[gp_Pnt, gp_Dir] | None:
+                  level_min: float) -> tuple[gp_Pnt, gp_Dir, gp_Dir] | None:
     """The point of `surface` at (u, v) with the level direction into the
-    material, or None where the face leans too far to be a wall there."""
+    material and the outward normal, or None where the face leans too far to
+    be a wall there."""
     props = BRepLProp_SLProps(surface, u, v, 1, RAY_TOLERANCE_MM)
-    if not props.IsNormalDefined():
+    outward = _outward(props, sign)
+    if outward is None:
         return None
-    normal = props.Normal()
-    x, y = sign * normal.X(), sign * normal.Y()
-    level = math.hypot(x, y)
+    level = math.hypot(outward.X(), outward.Y())
     # The outward normal of a wall leans at most `max_lean_deg` from level;
     # the ray runs level, into the material.
     if level < level_min - LEAN_SLACK:
         return None
-    return props.Value(), gp_Dir(-x / level, -y / level, 0.0)
+    return props.Value(), gp_Dir(-outward.X() / level, -outward.Y() / level, 0.0), outward
 
 
 def _spacing(walls: list[_WallMesh]) -> float:
