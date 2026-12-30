@@ -14,6 +14,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use crate::lock::Locked;
+
 /// A text log with a size limit: the file itself and one older file, each
 /// at most `limit` bytes, unless one entry alone is longer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +109,7 @@ const MARK: &str = "running-";
 /// The mark of a running app: a locked file in the app's log folder.
 #[derive(Debug)]
 pub struct RunMark {
-    file: File,
+    file: Locked,
     path: PathBuf,
 }
 
@@ -131,8 +133,7 @@ impl RunMark {
                 Err(err) => return Err(err),
             }
         };
-        let file = OpenOptions::new().read(true).write(true).open(&path)?;
-        file.lock()?;
+        let file = Locked::wait(OpenOptions::new().read(true).write(true).open(&path)?)?;
         let mut mark = Self { file, path };
         mark.note(note)?;
         Ok((mark, left))
@@ -161,12 +162,12 @@ fn left_behind(folder: &Path) -> Vec<String> {
             continue;
         }
         let path = entry.path();
-        let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&path) else {
+        let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else {
             continue;
         };
-        if file.try_lock().is_err() {
+        let Ok(mut file) = Locked::unless_held(file) else {
             continue;
-        }
+        };
         let mut note = String::new();
         if file.read_to_string(&mut note).is_ok() && !note.trim().is_empty() {
             let _ = fs::remove_file(&path);
