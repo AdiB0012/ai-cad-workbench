@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from itertools import product
 from typing import Any
 
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -233,15 +236,26 @@ class Sketch:
 class _Vertices:
     """One vertex per distinct sketch point, so entities that meet share it."""
 
+    # The side of the cells that the points are sorted into, in mm.
+    CELL_MM = 0.01
+
     def __init__(self) -> None:
-        self.known: list[tuple[gp_Pnt, TopoDS_Vertex]] = []
+        self.count = 0
+        self.cells: dict[tuple[int, ...], list[tuple[int, gp_Pnt, TopoDS_Vertex]]] = {}
 
     def at(self, p: gp_Pnt) -> TopoDS_Vertex:
-        for q, vertex in self.known:
-            if p.Distance(q) < JOIN_MM:
-                return vertex
+        # The cells that lie nearer than JOIN_MM, of which there is one but
+        # for a point beside the border of its cell.
+        spans = [range(math.floor((c - JOIN_MM) / self.CELL_MM),
+                       math.floor((c + JOIN_MM) / self.CELL_MM) + 1) for c in (p.X(), p.Y(), p.Z())]
+        near = [known for cell in product(*spans) for known in self.cells.get(cell, ())
+                if p.Distance(known[1]) < JOIN_MM]
+        if near:
+            return min(near, key=lambda known: known[0])[2]
         vertex = BRepBuilderAPI_MakeVertex(p).Vertex()
-        self.known.append((p, vertex))
+        cell = tuple(math.floor(c / self.CELL_MM) for c in (p.X(), p.Y(), p.Z()))
+        self.cells.setdefault(cell, []).append((self.count, p, vertex))
+        self.count += 1
         return vertex
 
 
@@ -336,13 +350,16 @@ def _loops(sketch: Sketch, feature: str) -> list[list[str]]:
     # each entity by their place in that list.
     points: list[tuple[str | None, TopoDS_Vertex, list[str]]] = []
     ends: dict[str, tuple[int, int]] = {}
+    # The places in that list of the points with one hash.
+    places: dict[tuple[str | None, int], list[int]] = {}
 
     def meet(eid: str, vertex: TopoDS_Vertex) -> int:
         shape = shapes[eid]
-        at = next((i for i, (of, v, _) in enumerate(points)
-                   if of == shape and v.IsSame(vertex)), len(points))
+        alike = places.setdefault((shape, hash(vertex)), [])
+        at = next((i for i in alike if points[i][1].IsSame(vertex)), len(points))
         if at == len(points):
             points.append((shape, vertex, []))
+            alike.append(at)
         points[at][2].append(eid)
         return at
 
@@ -434,8 +451,17 @@ def profile(sketch: Sketch, feature: str) -> Profile:
         drawn.append({eid: sketch.edges[eid] for eid in eids})
         called.append(shapes[eids[0]] or eids[0])
 
+    # A box is wider than its loop, never narrower. The kernel is asked only of
+    # loops whose boxes meet: a logo has hundreds that do not.
+    boxes = [Bnd_Box() for _ in loops]
+    for box, loop in zip(boxes, loops, strict=True):
+        BRepBndLib.Add_s(loop[0], box, False)
+        box.Enlarge(JOIN_MM)
+
     for i in range(len(loops)):
         for j in range(i + 1, len(loops)):
+            if boxes[i].IsOut(boxes[j]):
+                continue
             gap = BRepExtrema_DistShapeShape(loops[i][0], loops[j][0])
             if not gap.IsDone():
                 raise RebuildError("KERNEL_FAILED", feature,
@@ -459,7 +485,7 @@ def profile(sketch: Sketch, feature: str) -> Profile:
                 "apart, or draw them as one outline", reference=f"edge({first}, {second})")
 
     def inside(inner: int, outer: int) -> bool:
-        if loops[inner][2] >= loops[outer][2]:
+        if loops[inner][2] >= loops[outer][2] or boxes[inner].IsOut(boxes[outer]):
             return False
         curve = BRepAdaptor_Curve(loops[inner][3])
         p = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2)
