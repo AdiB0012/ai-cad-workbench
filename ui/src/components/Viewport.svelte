@@ -62,6 +62,7 @@
   import { elsewhere, markedJoint } from '../lib/moving';
   import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
+  import { splitCard } from '../lib/split-actions';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { allPieces, leftOut } from '../lib/pieces';
@@ -1859,7 +1860,7 @@
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || away !== null || mapLimit !== null || clash !== null || unreached !== null || splitCard(core, view, menu) !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>

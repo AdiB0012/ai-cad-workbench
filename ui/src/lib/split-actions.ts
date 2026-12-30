@@ -40,18 +40,21 @@ function busy(core: CoreState, view: View): MessageKey | null {
 /** Whether something in the window is under the user's hands, which a split of the app's own would pull away. */
 const inHand = (view: View, menu: EditMenu): boolean => menu.bar !== null || view.dialog !== null;
 
+/** Whether the view shows what a split does: the pieces in the part's place, in Design and in Print prep's list. */
+const showsPieces = (view: View): boolean => view.mode === 'design' || view.mode === 'print';
+
 /** The part in the state it has now. */
 const thisTry = (core: CoreState, part: string): string => `${part}@${core.project?.revision ?? 0}`;
 
 /**
  * Splits the part that the core says to split without a question, in the
- * automatic mode (F-804), as soon as the user's hands are free: one undo step
- * like that of a click. A refusal leaves the question to the user, since the
- * core asks from then on.
+ * automatic mode (F-804), as soon as the user's hands are free and the view
+ * shows what it does: one undo step like that of a click. A refusal leaves the
+ * question to the user, since the core asks from then on.
  */
 export function splitByItself(core: CoreState, view: View, menu: EditMenu): void {
   const { offer } = core.splitting;
-  if (!offer?.by_itself || busy(core, view) !== null || inHand(view, menu) || view.splitTried === thisTry(core, offer.part)) return;
+  if (!offer?.by_itself || !showsPieces(view) || busy(core, view) !== null || inHand(view, menu) || view.splitTried === thisTry(core, offer.part)) return;
   const { part } = offer;
   view.splitTried = thisTry(core, part);
   void split(core, view, part, 'edit.splitItself').then((done) => {
@@ -62,10 +65,12 @@ export function splitByItself(core: CoreState, view: View, menu: EditMenu): void
 /**
  * The card on a part that is too big for its printer (F-804): the question
  * whether to split it, or the note that the app did, until the project
- * changes again. `null` while there is neither, or a form has the view.
+ * changes again. It stands in Design, where the part is shaped: Print prep has
+ * a button and a list for it, and elsewhere the whole part stands. `null` while
+ * there is neither, or a form has the view.
  */
 export function splitCard(core: CoreState, view: View, menu: EditMenu): { part: string; done: boolean } | null {
-  if (inHand(view, menu)) return null;
+  if (view.mode !== 'design' || inHand(view, menu)) return null;
   const note = view.splitItself;
   if (note && note.revision === core.project?.revision) return { part: note.part, done: true };
   const { offer } = core.splitting;
