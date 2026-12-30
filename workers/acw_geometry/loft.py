@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import traceback
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from OCP.BRep import BRep_Tool
@@ -46,6 +46,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_So
 
 from acw_geometry import stitch
 from acw_geometry.crossing import Floats, Net, crossing
+from acw_geometry.guided import Followed, Guide, follow
 from acw_geometry.match import (
     Matched,
     edges_round,
@@ -97,13 +98,15 @@ class Loft:
     """The solid, its two caps, the faces each edge of the first section
     made, in the order the edges were asked for, and where a smooth surface
     swings out most between two sections, or None for a loft with straight
-    sides and where that could not be measured."""
+    sides and where that could not be measured. `followed` says for each guide
+    how near the loft stays to it."""
 
     solid: TopoDS_Shape
     start: TopoDS_Face
     end: TopoDS_Face
     sides: list[list[TopoDS_Face]]
     swing: Swing | None
+    followed: list[Followed] = field(default_factory=list)
 
 
 def spline_rows(at: Sequence[float]) -> list[list[float]]:
@@ -232,12 +235,17 @@ def _parameters(sections: Sequence[Sequence[gp_Pnt]]) -> list[float]:
     larger would change its shape. Points on the sections do not (ACW-188).
     A point that never moves has no say.
     """
-    totals = [0.0] * (len(sections) - 1)
-    for track in zip(*sections, strict=True):
-        steps = [a.Distance(b) for a, b in zip(track, track[1:], strict=False)]
-        way = sum(steps)
+    return _shares([[a.Distance(b) for a, b in zip(near, far, strict=True)]
+                    for near, far in zip(sections, sections[1:], strict=False)])
+
+
+def _shares(steps: Sequence[Sequence[float]] | Floats) -> list[float]:
+    """`_parameters`, from how far each point travels over each gap."""
+    totals = [0.0] * len(steps)
+    for track in zip(*steps, strict=True):
+        way = sum(track)
         if way > TOLERANCE_MM:
-            totals = [t + s / way for t, s in zip(totals, steps, strict=True)]
+            totals = [t + s / way for t, s in zip(totals, track, strict=True)]
     whole = sum(totals)
     for gap, total in enumerate(totals):
         if total <= 1e-9 * whole:
@@ -285,6 +293,21 @@ def _swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> Swin
     except Exception as err:  # noqa: BLE001 - a measure never stops a loft
         traceback.print_exception(err)
         return None
+
+
+@dataclass(frozen=True)
+class Guides:
+    """The lines a loft along the base axis `axis` follows."""
+
+    axis: int
+    lines: Sequence[Guide]
+
+
+def _through(sections: Floats, count: int) -> Floats:
+    """The spline that `smooth_loft` lays through sections with the places
+    `sections` spread over them, as `spline_weights` gives it."""
+    at = _shares(np.linalg.norm(np.diff(sections, axis=0), axis=2))
+    return spline_weights(at, spline_rows(at), count)
 
 
 def _straight_net(matched: Matched) -> Net:
@@ -368,11 +391,12 @@ def _sides(matched: Matched, rows: Sequence[Sequence[TopoDS_Face]],
 
 
 def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
-                asked: Sequence[TopoDS_Edge]) -> Loft:
+                asked: Sequence[TopoDS_Edge], guides: Guides | None = None) -> Loft:
     """The smooth loft through closed wires, with a flat cap at each end.
 
     `start` and `end` are the planes of the first and the last wire, and
-    `asked` the edges of the first wire whose side faces the caller names.
+    `asked` the edges of the first wire whose side faces the caller names. With
+    `guides` it reaches as far as they say (`acw_geometry.guided`).
     """
     _in_order(wires)
     # Whether straight sides work instead, on any of the matches.
@@ -380,13 +404,22 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     for matched in matches(wires):
         count = len(matched.sources)
         strips = _strips(matched.rings)
+        # The profile each section stands at or follows.
+        profiles = list(range(len(wires)))
+        followed: list[Followed] = []
+        if guides is not None:
+            guided = follow(strips, guides.axis, guides.lines, _through)
+            strips, profiles, followed = guided.strips, guided.profiles, guided.followed
         at = _parameters([[p for strip in strips for p in _spread(strip[i], SPREAD)]
-                          for i in range(len(wires))])
+                          for i in range(len(strips[0]))])
         rows = spline_rows(at)
         crossed = crossing(_smooth_net(strips, at, rows), count)
         if crossed is None:
             break
-        straight = straight or crossing(_straight_net(matched), count) is None
+        crossed = profiles[crossed[0]], profiles[crossed[1]]
+        # Straight sides follow no guide.
+        straight = straight or (guides is None
+                                and crossing(_straight_net(matched), count) is None)
     else:
         raise RunsThroughItself(*crossed, straight=straight and side_by_side(wires) is None)
     knots, mults = stitch.doubles(at), stitch.ints([4] + [1] * (len(at) - 2) + [4])
@@ -424,4 +457,6 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
         caps = [TopoDS.Face(face.Reversed()) for face in caps]
         solid = stitch.solid([*faces, *caps])
 
-    return Loft(solid, caps[0], caps[1], _sides(matched, [faces], asked), _swing(surfaces, at))
+    # What lies between the profiles of a guided loft is what its guides draw.
+    swing = _swing(surfaces, at) if guides is None else None
+    return Loft(solid, caps[0], caps[1], _sides(matched, [faces], asked), swing, followed)
