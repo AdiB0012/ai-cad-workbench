@@ -120,6 +120,8 @@ export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterVi
     past: [],
     whole: false,
     confirmed: false,
+    failure: null,
+    answers: null,
   };
 }
 

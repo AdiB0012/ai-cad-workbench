@@ -12,6 +12,7 @@ import { lifecycleLabel } from './lifecycle';
 import { showsOrientation } from './orientation';
 import { inPieces } from './pieces';
 import { allOnPlates, holds, piecesOf, pickedPlate, plateHolding } from './plates';
+import { causeName } from './print-failure';
 import { isMade } from './references';
 import type { View } from './view.svelte';
 
@@ -175,6 +176,13 @@ export function plateRowStatus(core: CoreState, part: PartView): string {
   return piecesNote(core, part) ?? lifecycleLabel({ ...part.lifecycle, outdated: false }, t);
 }
 
+/** That the last print of the part as it is failed, and how where the user said so (F-907); `null` when none did. */
+function lastFailed(part: PartView): string | null {
+  const print = wholePrints(part).find((p) => p.result === 'failed' && !p.outdated);
+  if (!print) return null;
+  return print.failure ? t('prep.lastFailedWhy', { cause: causeName(print.failure.cause) }) : t('prep.lastFailed');
+}
+
 /** The line below a part's name, or `null` for none. */
 export function rowNote(part: PartView): string | null {
   const print = lastGood(part);
@@ -182,7 +190,7 @@ export function rowNote(part: PartView): string | null {
     case 'reprint':
       return print ? outdatedText(print) : null;
     case 'print':
-      return wholePrints(part).some((p) => p.result === 'failed' && !p.outdated) ? t('prep.lastFailed') : null;
+      return lastFailed(part);
     case 'report':
       if (part.fits_off.length > 0) return t('prep.fitsOff', { features: listed(part.fits_off.map((feature) => featureName(part.id, feature))) });
       return printedElsewhere(part) ? t('prep.whyPrintAgain') : null;
@@ -216,10 +224,11 @@ const STANDINGS: Record<PrintStanding, MessageKey> = {
   ok: 'prints.ok',
 };
 
-/** The standing of a print of `part` in words, with the edit that made a print outdated and the fits that are off. */
+/** The standing of a print of `part` in words, with what went wrong, the edit that made a print outdated and the fits that are off. */
 export function standingText(part: string, print: PrintView): string {
   const standing = standingOf(print);
   const words = [t(STANDINGS[standing])];
+  if (print.failure) words.push(causeName(print.failure.cause));
   if (standing === 'outdated' && print.outdated_by !== null) words.push(print.outdated_by);
   if (standing === 'off') {
     const off = print.fits.filter((row) => row.fit !== null && row.fit !== 'fits');

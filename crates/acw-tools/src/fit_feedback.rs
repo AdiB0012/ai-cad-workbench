@@ -86,7 +86,7 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
         .print(id)
         .ok_or_else(|| refuse(format!("prints.jsonl holds no print {id}")))?;
     let part = record.part.as_str();
-    if record.result == prints::PrintResult::Failed {
+    if !record.came_out() {
         return Err(refuse(format!(
             "print {id} of {part:?} failed, so there is nothing to try a fit on"
         )));

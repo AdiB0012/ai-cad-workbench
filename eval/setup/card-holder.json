@@ -1,0 +1,48 @@
+[
+  {"tool": "create_part", "input": {"part": "holder"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "holder",
+      "id": "outline",
+      "intent": "The outline of the foot",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "r", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 30}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "holder",
+      "id": "foot",
+      "intent": "The foot the holder stands on",
+      "profile": "outline",
+      "distance_mm": 3,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "holder",
+      "id": "walls",
+      "intent": "The two walls the cards stand between",
+      "on": {"face": "foot.end"},
+      "entities": [
+        {"id": "front", "rect": {"centre_mm": [0, -6], "length_mm": 60, "width_mm": 1.2}},
+        {"id": "back", "rect": {"centre_mm": [0, 6], "length_mm": 60, "width_mm": 1.2}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "holder",
+      "id": "wall",
+      "intent": "The walls hold the cards upright",
+      "profile": "walls",
+      "distance_mm": 20,
+      "operation": "add"
+    }
+  }
+]

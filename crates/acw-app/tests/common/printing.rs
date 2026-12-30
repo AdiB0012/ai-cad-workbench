@@ -94,12 +94,18 @@ pub fn number(measure: &Map<String, Value>, check: &str, key: &str) -> f64 {
 
 /// Makes `calls` as one change of the user's, named `label`.
 pub fn make(path: &mut CommandPath, label: &str, calls: &[FixCall]) {
+    let user = Context::user();
+    let clicks: Vec<_> = calls
+        .iter()
+        .map(|call| path.user_clicked(&user, &call.tool, &call.input))
+        .collect();
     let requests: Vec<Request<'_>> = calls
         .iter()
-        .map(|call| Request {
+        .zip(&clicks)
+        .map(|(call, click)| Request {
             tool: &call.tool,
             input: &call.input,
-            confirmation: None,
+            confirmation: click.as_ref(),
             at: AT,
         })
         .collect();

@@ -84,6 +84,7 @@ import type {
   SteeringView,
   TargetChange,
   TargetChoices,
+  TakenPhoto,
   TargetView,
   TestPieceChoice,
   TestPieceView,
@@ -144,6 +145,7 @@ import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type Kept
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { MockOptimization } from './mock-optimize';
+import { mockAnswers, mockFacts, mockFailedPrint, mockFailure, mockPrintFixes, mockReportFailure } from './mock-print-failures';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
@@ -441,6 +443,7 @@ const EDITS = [
   'change_plates',
   'record_plate',
   'record_test_piece',
+  'report_failure',
   'report_fit',
   'propose_fit_correction',
   'add_joint',
@@ -486,6 +489,8 @@ interface EditContext {
   toBuy: string[];
   /** How the parts lie on a plate of their own (F-511). */
   laying: Laying;
+  /** The files the project's folder lacks. */
+  lacking: ReadonlySet<string>;
 }
 
 /** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
@@ -683,6 +688,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return recordPlate(args, model, context);
     case 'record_test_piece':
       return recordTestPiece(args, model, context);
+    case 'report_failure':
+      return reportFailure(args, model, context);
     case 'report_fit':
       return reportFit(args, model);
     case 'propose_fit_correction':
@@ -1126,7 +1133,7 @@ function withCauses(was: Model, now: Model, label: string, defaultOf: DefaultOf)
 }
 
 /** `record_print` (F-903): the user's record that the part as it is now was printed. */
-function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }: EditContext): Proposed {
+function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf, lacking }: EditContext): Proposed {
   const tool = 'record_print';
   const id = typeof args.part === 'string' ? args.part : '';
   const part = model.parts.find((p) => p.id === id);
@@ -1154,7 +1161,10 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
   const drawn = drawnSizes(pointsOf(part, model, defaultOf));
   const stands = Object.values(model.layout?.places ?? {}).filter((place) => place.part === id).length;
   const pieces = typeof args.piece_count === 'number' ? args.piece_count : Math.max(1, stands);
-  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT, drawn), result, pieces, note };
+  const failure = mockFailure(args.failure, result, lacking);
+  if (typeof failure === 'string') return refusal(tool, 'INVALID_INPUT', failure, { field: 'failure' });
+  const answers = mockAnswers(part);
+  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT, drawn), result, pieces, note, failure, answers };
   const version = print.version;
   const changed = { ...part, prints: [print, ...part.prints] };
   const before = model.feedback ?? noFeedback();
@@ -1163,7 +1173,7 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
     model: { ...model, feedback, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
     result: {
       ok: true,
-      measure: { record, part: id, version, target: made.name, result, piece_count: pieces },
+      measure: { record, part: id, version, target: made.name, result, piece_count: pieces, ...(answers ? { answers: answers.id } : {}) },
       warnings: [],
       affected: [id],
       rebuilt: [],
@@ -1171,6 +1181,14 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
       error: null,
     },
   };
+}
+
+/** `report_failure` (F-907): what went wrong with a print that is recorded. */
+function reportFailure(args: Record<string, unknown>, model: Model, { lacking }: EditContext): Proposed {
+  const said = mockReportFailure(args, model.parts, lacking);
+  if ('why' in said) return refusal('report_failure', 'INVALID_INPUT', said.why, { field: said.field });
+  const { parts, part, measure } = said;
+  return { model: { ...model, parts }, result: { ok: true, measure, warnings: [], affected: [part], rebuilt: [], moves: [], error: null } };
 }
 
 /** `arrange_plates` and `change_plates` (F-511). */
@@ -1687,6 +1705,8 @@ export interface MockCore extends Core {
   endDatasheet(how: MockReading): void;
   /** What the next picks of a file to import answer: the file as the core read it, `null` for a cancelled dialog, or why it cannot come in (F-700). */
   pickImport(file: PickedFile | null | Failure): void;
+  /** What the next picks of a photo of a failed print answer (F-907), as {@link pickImport}. */
+  pickPhoto(photo: TakenPhoto | null | Failure): void;
   /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
   pickProgram(program: MockProgram | null): void;
   /** The file the next pick of a layout returns; `null` cancels it, and a failure says why it is none (F-413). */
@@ -3162,6 +3182,8 @@ export function createMockCore(
   let lacking: ReadonlySet<string> = new Set();
   /** What the next pick of a file to import answers (F-700). */
   let importing = null as PickedFile | null | Failure;
+  /** What the next pick of a photo of a failed print answers (F-907). */
+  let photo = null as TakenPhoto | null | Failure;
   /** Which decisions are the user's: the app's library knows, whatever project is open (NF-12). */
   const own = new MockOwn();
   /** What the user noted about prices (F-409). */
@@ -3176,7 +3198,7 @@ export function createMockCore(
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow() };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow(), lacking };
   }
   /** How the committed model's parts lie on a plate of their own (F-511). */
   function layingNow(): Laying {
@@ -3362,6 +3384,8 @@ export function createMockCore(
   let failed: {
     error: ToolError | null;
     finding: FixesView['finding'];
+    /** The print that went wrong (F-907). */
+    print: FixesView['print'];
     change: string | null;
     revision: number;
     /** Every fix the search finds; `shown` of them are out. */
@@ -3404,11 +3428,11 @@ export function createMockCore(
 
   /** Looks for the fixes of `error`, in place of the ones before. */
   function searchFixes(error: ToolError, change: string | null, refused: MockRefused | null): void {
-    offer({ error, finding: null, change }, mockFixes(error, modelNow(), refused));
+    offer({ error, finding: null, print: null, change }, mockFixes(error, modelNow(), refused));
   }
 
-  /** Shows `found`, the fixes for a failure or a finding, one after the other. */
-  function offer(what: Pick<NonNullable<typeof failed>, 'error' | 'finding' | 'change'>, found: MockFix[]): void {
+  /** Shows `found`, the fixes for a failure, a finding or a failed print, one after the other. */
+  function offer(what: Pick<NonNullable<typeof failed>, 'error' | 'finding' | 'print' | 'change'>, found: MockFix[]): void {
     dropFixes();
     const search: NonNullable<typeof failed> = {
       ...what,
@@ -3493,6 +3517,7 @@ export function createMockCore(
       by: null,
       stage: null,
       asks_stages: false,
+      facts: null,
     };
   }
 
@@ -4086,6 +4111,7 @@ export function createMockCore(
     state.fixes = failed && {
       error: failed.error,
       finding: failed.finding,
+      print: failed.print,
       change: failed.change,
       fixes: failed.found.slice(0, failed.shown).map((f) => f.fix),
       searching: failed.searching,
@@ -4634,6 +4660,7 @@ export function createMockCore(
         by: null,
         stage: null,
         asks_stages: false,
+        facts: null,
       };
       state.chat = {
         ...state.chat,
@@ -4698,6 +4725,7 @@ export function createMockCore(
         by: null,
         stage: null,
         asks_stages: false,
+        facts: null,
       };
       state.chat = {
         ...state.chat,
@@ -4763,6 +4791,7 @@ export function createMockCore(
         by: null,
         stage: null,
         asks_stages: false,
+        facts: null,
       };
       staged = modelNow();
       state.chat = {
@@ -4793,6 +4822,28 @@ export function createMockCore(
       };
       const result = applied();
       streamReply(turn, scripts.shift() ?? { pieces: ['In stages.'] });
+      return result;
+    },
+    chat_ask_print: ({ text, photo }) => {
+      if (!failed?.print || failed.searching) return fail('no_print_failure', 'there is no failed print to ask about');
+      if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
+      if (atWork() !== null) return fail('program_at_work', 'a program from outside is at work in the conversation');
+      guest = null;
+      if (!model) return fail('no_model', 'no model is connected');
+      const shown = failed.print.photo;
+      if (photo && !abilitiesNow().images) return fail('no_image_input', 'the model reads no images');
+      if (photo && (shown === null || shown.missing)) return fail('photo_missing', 'the folder has no photo of the print');
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
+      const facts = mockFacts(failed.print, failed.found.length);
+      dropFixes();
+      const turn = chatIds + 1;
+      const images = photo ? [{ id: turn + 1, name: 'print.jpg', media_type: 'image/jpeg', bytes: 214_000, kept: true }] : [];
+      const asked: ChatMessage = { ...streaming(chatIds), role: 'user', text, images, state: 'done', model: null, facts };
+      chatIds += 3;
+      state.chat = { ...state.chat, messages: [...state.chat.messages, asked, streaming(turn)], turn, plans: setAside(state.chat.plans), waiting: null };
+      const result = applied();
+      streamReply(turn, scripts.shift() ?? { pieces: ['I looked at what the app tried.'] });
       return result;
     },
     chat_run: ({ plan, edited, limits: most }) => {
@@ -4971,7 +5022,23 @@ export function createMockCore(
       const result = checks?.results.find((r) => r.check === check);
       if (!result || result.status === 'pass' || result.status === 'note') return fail('no_finding', `the ${check} check of part "${part}" finds nothing to fix`);
       const ways = found.has(part) ? [] : (checks?.orientation.ways ?? []);
-      offer({ error: null, finding: { part, result }, change: null }, mockFindingFixes(part, result, modelNow(), ways));
+      offer({ error: null, finding: { part, result }, print: null, change: null }, mockFindingFixes(part, result, modelNow(), ways));
+      return applied();
+    },
+    fix_print: ({ record }) => {
+      const busy = heldBack();
+      if (busy) return busy;
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (staged) return fail('refused', 'a change is waiting: accept or reject it first');
+      const part = state.parts.find((p) => p.prints.some((print) => print.id === record));
+      const print = part?.prints.find((one) => one.id === record);
+      if (!part || !print?.failure) return fail('no_print_failure', `print ${record} does not say what went wrong`);
+      const { cause } = print.failure;
+      const now = modelNow();
+      const { target } = part.made_for ?? now.made_for ?? { target: null };
+      const petg = target?.material.id === 'pla' ? proposeEdit('set_target', { part: part.id, printer: target.printer.id, material: 'petg' }, now, editContext()).model : null;
+      const checks = state.checks.find((c) => c.part === part.id);
+      offer({ error: null, finding: null, print: mockFailedPrint(part.id, print, cause), change: null }, mockPrintFixes(cause, part.id, now, checks, petg));
       return applied();
     },
     fix_preview: ({ index }) => {
@@ -5363,6 +5430,10 @@ export function createMockCore(
       const restored = lacking.has(importing.file);
       if (restored) lacking = new Set([...lacking].filter((file) => file !== (importing as PickedFile).file));
       return Promise.resolve({ ...structuredClone(importing), restored });
+    },
+    print_photo: () => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      return photo !== null && 'code' in photo ? Promise.reject(photo) : Promise.resolve(photo);
     },
     slicing_set: ({ on }) => {
       slicing.on = on;
@@ -5999,6 +6070,9 @@ export function createMockCore(
     pickImport(file) {
       importing = file;
     },
+    pickPhoto(picked) {
+      photo = picked;
+    },
     pickLayout(file) {
       ownLayouts.picks = file;
     },
@@ -6184,7 +6258,8 @@ export function createMockCore(
       }
     },
     image(file) {
-      const size = importing && 'file' in importing && importing.file === file ? importing.size_px : brought.files[file]?.size_px;
+      const taken = photo !== null && 'file' in photo && photo.file === file ? photo : null;
+      const size = taken?.size_px ?? (importing && 'file' in importing && importing.file === file ? importing.size_px : brought.files[file]?.size_px);
       return size && !lacking.has(file) ? mockImage(size) : Promise.reject(new Error(`no image ${file}`));
     },
     mesh(handle) {

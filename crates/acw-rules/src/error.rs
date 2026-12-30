@@ -39,6 +39,9 @@ pub enum Error {
     /// What the filaments stand does not parse, or holds a value that is not
     /// allowed (ACW-155).
     Filament { file: String, message: String },
+    /// The answers to a print that went wrong do not parse, or break a rule
+    /// (F-907).
+    PrintFailures { file: String, message: String },
     /// No standard part of this kind has this size. `known` lists the
     /// sizes there are.
     UnknownSize {
@@ -114,6 +117,9 @@ impl fmt::Display for Error {
             }
             Self::SnapFit { file, message } => write!(f, "snap fit data {file}: {message}"),
             Self::Filament { file, message } => write!(f, "filament data {file}: {message}"),
+            Self::PrintFailures { file, message } => {
+                write!(f, "print failure data {file}: {message}")
+            }
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }

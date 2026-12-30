@@ -6,6 +6,9 @@
 //! target the part is made for with every value `targets.lock` pins, the
 //! size each hole, seat and joint is drawn at, the result, how many pieces
 //! it was and the user's note. The command path stamps when it was made.
+//! Where the last print of the part failed, the record names it as the one it
+//! answers, and [`report_failure`] says of a print that is recorded what
+//! went wrong with it (F-907; Appendix A, 2.51).
 //! It is a change set like any edit, so it is journaled and one undo step.
 //! No model may call it: a print is the user's own statement
 //! (`never_ai`).
@@ -13,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::plates::PieceId;
-use acw_core::prints::{self, PrintRecord};
+use acw_core::prints::{self, Failure, PrintRecord};
 use acw_core::rebuild::{part_build, version};
 use acw_core::{ChangeSet, ProjectState, shopping};
 
@@ -24,6 +27,7 @@ use crate::tools::change_plates::PieceRef;
 use crate::tools::export::VERSION_DIGITS;
 use crate::tools::record_plate::{PlateRecorded, RecordPlateInput};
 use crate::tools::record_print::{Note, PrintMeasure, PrintResult, RecordPrintInput};
+use crate::tools::report_failure::{FailureReported, ReportFailureInput, WentWrong};
 
 /// `record_print@1` on `model`, the committed model the user sees.
 pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Outcome, ToolError> {
@@ -42,11 +46,60 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
         pieces: input.piece_count.unwrap_or_else(needed),
         note: input.note.as_ref().map(Note::as_str),
     };
-    let (record, measure) = print.record(model, id)?;
+    let (mut record, measure) = print.record(model, id)?;
+    record.failure = input.failure.as_ref().map(Failure::from);
     let change = ChangeSet::default().add_print(id, record);
     let mut outcome = Outcome::measured(&measure);
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = vec![part.to_string()];
+    Ok(outcome)
+}
+
+/// `report_failure@1` on `model` (F-907): what went wrong with a print that is
+/// recorded. A part that came out and broke later no longer counts as
+/// printed. One that does not fit did come out, so it does, and
+/// `report_fit@1` takes what does not fit.
+pub fn report_failure(
+    input: &ReportFailureInput,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let id = input.record;
+    let refuse = |message: String| ToolError::invalid("record", message);
+    let mut record = model
+        .print(id)
+        .cloned()
+        .ok_or_else(|| refuse(format!("prints.jsonl holds no print {id}")))?;
+    if record.test_piece {
+        return Err(refuse(format!(
+            "print {id} is a test piece of part {:?} and not the part: say how it fits instead",
+            record.part
+        )));
+    }
+    (record.result, record.failure) = match input.cause.stored() {
+        Some(cause) => {
+            let photo = input.photo.clone();
+            let failure = Failure { cause, photo };
+            (acw_core::PrintResult::Failed, Some(failure))
+        }
+        None => (acw_core::PrintResult::Ok, None),
+    };
+    if let Some(note) = &input.note {
+        record.note = Some(note.clone()).filter(|note| !note.trim().is_empty());
+    }
+    let measure = FailureReported {
+        record: id,
+        part: record.part.clone(),
+        cause: input.cause,
+        result: match input.cause {
+            WentWrong::DoesNotFit => PrintResult::Ok,
+            _ => PrintResult::Failed,
+        },
+    };
+    let affected = vec![record.part.clone()];
+    let change = ChangeSet::default().add_print(id, record);
+    let mut outcome = Outcome::measured(&measure);
+    outcome.change = serde_json::to_value(&change).ok();
+    outcome.affected = affected;
     Ok(outcome)
 }
 
@@ -196,6 +249,9 @@ impl Print<'_> {
                 prints::MAX_ID
             )));
         }
+        // F-907: the state before this go, so what came out of a plate does
+        // not answer what failed on it.
+        let answers = prints::answered(model, part);
         let mut short = version.clone();
         short.truncate(VERSION_DIGITS);
         let record = PrintRecord {
@@ -213,6 +269,8 @@ impl Print<'_> {
             drawn_mm,
             fit: None,
             outdated_by: None,
+            failure: None,
+            answers,
         };
         let measure = PrintMeasure {
             record: id,
@@ -221,6 +279,7 @@ impl Print<'_> {
             target,
             result: self.result,
             piece_count: self.pieces,
+            answers,
         };
         Ok((record, measure))
     }

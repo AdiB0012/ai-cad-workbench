@@ -9,7 +9,7 @@ import type { FeatureView, InputValue, ParameterView, PartView, ToolWarning, Why
 export type MockLinks = Record<string, { of: string; texts: Record<string, string> }>;
 
 /** The tools that change what a mirrored part has for itself. */
-const OF_ITS_OWN = ['accept_warning', 'create_part', 'delete_part', 'mirror_part', 'place_part', 'record_print', 'record_test_piece', 'report_fit', 'propose_fit_correction', 'set_name', 'set_orientation', 'set_target'];
+const OF_ITS_OWN = ['accept_warning', 'create_part', 'delete_part', 'mirror_part', 'place_part', 'record_print', 'record_test_piece', 'report_failure', 'report_fit', 'propose_fit_correction', 'set_name', 'set_orientation', 'set_target'];
 
 type Refusal = Refused & { why?: Why };
 

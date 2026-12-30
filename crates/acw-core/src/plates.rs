@@ -553,6 +553,8 @@ mod tests {
             fit: None,
             outdated_by: None,
             test_piece: false,
+            failure: None,
+            answers: None,
         };
         let mut state = state();
         assert_eq!(printed(&state, "wheel", &version, 4), 0);

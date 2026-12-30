@@ -2203,6 +2203,20 @@ pub async fn chat_send<R: Runtime>(
     bench.start_turn(&app, start).await
 }
 
+/// Asks the assistant about the failed print the fixes slice is about, in the
+/// words `text` (F-907). It gets what the app found; the photo goes along
+/// only with `photo`, the user's click on sending it (NF-13).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_ask_print<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    text: String,
+    photo: bool,
+) -> Result<Applied, Failure> {
+    let start = move |wb: &mut Workbench, at: &str| wb.chat_ask_print(&text, photo, at);
+    bench.start_turn(&app, start).await
+}
+
 /// Answers the model's questions, one answer each in their order; `null`
 /// takes the question's default (F-203). The turn plans from them and
 /// streams like a message's.
@@ -2495,6 +2509,18 @@ pub async fn fix_finding<R: Runtime>(
     check: acw_checks::Check,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| wb.fix_finding(&part, check, at)).await
+}
+
+/// Looks for the changes of a part that answer its print `record`, which went
+/// wrong as the user said; the fixes slice shows them as they are found
+/// (F-907).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_print<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    record: u64,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.fix_print(record)).await
 }
 
 /// Shows the fix at `index` of the fixes slice as a preview in the staged
@@ -3422,6 +3448,40 @@ pub async fn import_pick<R: Runtime>(
         .await??
         .0;
     Ok(Some(found))
+}
+
+/// The system's file picker for the photo of a failed print, over the window
+/// (F-907). The core turns the photo upright, makes it smaller and writes it
+/// without where and when it was taken; the window gets its name in the
+/// project and never a path (F-810). It waits in the project's cache until a
+/// record names it. `title` and `filter` come from the UI, in its language
+/// (NF-19). `None` when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn print_photo<R: Runtime>(
+    window: WebviewWindow<R>,
+    bench: State<'_, Bench>,
+    title: String,
+    filter: String,
+) -> Result<Option<crate::photo::Taken>, Failure> {
+    let root = bench
+        .project_folder()
+        .ok_or_else(|| Failure::new("no_project", "no project is open"))?;
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, &crate::photo::EXTENSIONS)
+        .set_parent(&window);
+    blocking(move || {
+        let Some(picked) = picker.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = picked
+            .into_path()
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        crate::photo::take(&root, &path).map(Some)
+    })
+    .await?
 }
 
 /// The installed slicers and their printer presets, each with the profile

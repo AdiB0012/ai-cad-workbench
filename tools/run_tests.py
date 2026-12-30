@@ -121,6 +121,7 @@ IGNORED = {
     "coupon": "kernel",
     "joint_halves": "kernel",
     "print_checks": "kernel",
+    "print_failures": "kernel",
     "print_fixes": "kernel",
     "optimize": "kernel",
     "ready_parts": "kernel",
@@ -214,7 +215,7 @@ LAYERS: tuple[Layer, ...] = (
         "golden",
         "Golden projects rebuild to the recorded solids, in the worker and through the core, placed parts are compared (F-112), imported files stand at their real size (F-700), a kept version exports the same file again (F-114), every ready-made part prints over the whole range of its form, a mirrored part has the holes of its original (F-101), and a part too big for its printer comes apart in pieces that fit (F-803)",
         COMMIT,
-        rust=("golden", "rebuild", "rebuild_time", "assembly_time", "coupon", "joint_halves", "print_checks", "print_fixes", "optimize", "placed_parts", "linkages", "motion_check", "imported_files", "kept_versions", "component_files", "ready_parts", "mirrored_parts", "split_parts"),
+        rust=("golden", "rebuild", "rebuild_time", "assembly_time", "coupon", "joint_halves", "print_checks", "print_fixes", "print_failures", "optimize", "placed_parts", "linkages", "motion_check", "imported_files", "kept_versions", "component_files", "ready_parts", "mirrored_parts", "split_parts"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(

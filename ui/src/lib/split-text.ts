@@ -6,7 +6,7 @@ import { t } from './i18n/index.svelte';
 import { jointName } from './joints/choice';
 import { partName } from './names.svelte';
 
-/** What `split_part` measured (Appendix A, 2.51). */
+/** What `split_part` measured (Appendix A, 2.52). */
 export interface SplitMeasure {
   part: string;
   pieces: { part: string; number: number; fits: boolean }[];

@@ -45,6 +45,7 @@ pub mod optimize;
 pub mod orientation;
 pub mod outside;
 pub mod own_layouts;
+pub mod photo;
 pub mod pictures;
 pub mod plate;
 pub mod pool;
@@ -224,6 +225,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_send,
             commands::chat_answer,
             commands::chat_approve,
+            commands::chat_ask_print,
             commands::chat_ask_stages,
             commands::chat_run,
             commands::chat_run_answer,
@@ -240,6 +242,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::decision_confirm,
             commands::fix_search,
             commands::fix_finding,
+            commands::fix_print,
             commands::fix_preview,
             commands::fix_back,
             commands::fix_accept,
@@ -305,6 +308,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::slicer_use,
             commands::slicer_pick,
             commands::import_pick,
+            commands::print_photo,
             commands::problem_note,
             commands::problem_report,
             commands::problem_report_save,

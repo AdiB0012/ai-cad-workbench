@@ -49,6 +49,8 @@ const print = (what: Partial<PrintView> = {}): PrintView => ({
   past: [],
   whole: false,
   confirmed: false,
+  failure: null,
+  answers: null,
   ...what,
 });
 
@@ -161,6 +163,7 @@ describe('the print records (F-903, F-904)', () => {
     expect(stands({ asks: true, fits: [row('seat', 'fits'), row('pin', 'too_tight'), row('slot', null)] })).toEqual(['off', 'Does not fit · Pin']);
     expect(stands({ confirmed: true })).toEqual(['confirmed', 'Fit confirmed']);
     expect(stands({ result: 'failed', outdated: true })).toEqual(['failed', 'Print failed']);
+    expect(stands({ result: 'failed', failure: { cause: 'sagged', photo: null } })).toEqual(['failed', 'Print failed · Something sagged']);
     expect(stands({ outdated: true, outdated_by: '<b>Set wall</b>' })).toEqual(['outdated', 'Outdated · <b>Set wall</b>']);
     expect(stands({ outdated: true })).toEqual(['outdated', 'Outdated']);
     expect(stands({ other_target: true })[0]).toBe('other');
@@ -180,6 +183,8 @@ describe('the print records (F-903, F-904)', () => {
     const ready = { ...mount, prints: [print({ result: 'failed' })], lifecycle: { ...mount.lifecycle, status: 'print_ready' as const } };
     expect(needOf(ready)).toBe('print');
     expect(rowNote(ready)).toBe('The last print failed');
+    const lifted = print({ result: 'failed', failure: { cause: 'corner_lifted', photo: null } });
+    expect(rowNote({ ...ready, prints: [lifted] })).toBe('The last print failed: A corner lifted');
     const unknown = { ...mount, prints: [print({ outdated: true })], lifecycle: { ...mount.lifecycle, outdated: true } };
     expect(rowNote(unknown)).toBe('Changed since the print');
   });

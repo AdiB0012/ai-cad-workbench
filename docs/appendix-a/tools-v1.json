@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A: full definitions of the 58 most-used tools, and of measure_cut, record_print, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate and export_plate, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A: full definitions of the 58 most-used tools, and of measure_cut, record_print, report_failure, report_fit, apply_calibration, accept_warning, set_clearance, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate and export_plate, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -5773,7 +5773,8 @@
       "summary": "The user marks a part version as printed, with target, material and result.",
       "requirements": [
         "F-903",
-        "F-900"
+        "F-900",
+        "F-907"
       ],
       "input": {
         "type": "object",
@@ -5806,6 +5807,33 @@
             "minimum": 1,
             "maximum": 300,
             "description": "How many pieces of the part it was. Default: all the project needs now."
+          },
+          "failure": {
+            "type": "object",
+            "required": [
+              "cause"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "type": "string",
+                "enum": [
+                  "came_off",
+                  "corner_lifted",
+                  "sagged",
+                  "strings",
+                  "broke_along_layer",
+                  "broke_elsewhere"
+                ],
+                "description": "What the user sees. came_off: it came off the plate while it printed. corner_lifted: a corner lifted from the plate. sagged: something hung down. strings: threads between its walls. broke_along_layer: it broke between two layers. broke_elsewhere: it broke somewhere else."
+              },
+              "photo": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
+                "description": "The photo's file in the project: its SHA-256 and what it is. The app puts it there when the user picks one."
+              }
+            },
+            "description": "What went wrong with a print that failed. A print that came out has none."
           }
         }
       },
@@ -5848,6 +5876,11 @@
             "type": "integer",
             "minimum": 1,
             "description": "How many pieces it was."
+          },
+          "answers": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The failed print of the part it is the next try after. Left out where the print before it came out, and for the first one."
           }
         }
       },
@@ -5857,17 +5890,130 @@
       ],
       "example": {
         "input": {
-          "note": "Slight stringing between the screw bosses",
           "part": "motor_mount",
-          "result": "ok"
+          "result": "failed",
+          "note": "The corner at the cable slot",
+          "failure": {
+            "cause": "corner_lifted"
+          }
         },
         "measure": {
-          "part": "motor_mount",
-          "piece_count": 1,
           "record": 3,
-          "result": "ok",
+          "part": "motor_mount",
+          "version": "1a2b3c4d",
           "target": "p1s_pla",
-          "version": "1a2b3c4d"
+          "result": "failed",
+          "piece_count": 1,
+          "answers": 2
+        }
+      }
+    },
+    {
+      "name": "report_failure",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user says what went wrong with a print that is recorded, with a photo and a note.",
+      "requirements": [
+        "F-907",
+        "F-903",
+        "F-900"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "record",
+          "cause"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "record": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The print that went wrong, by its record's id in prints.jsonl."
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "came_off",
+              "corner_lifted",
+              "sagged",
+              "strings",
+              "broke_along_layer",
+              "broke_elsewhere",
+              "does_not_fit"
+            ],
+            "description": "What went wrong, as the user sees it. came_off: it came off the plate while it printed. corner_lifted: a corner lifted from the plate. sagged: something hung down. strings: threads between its walls. broke_along_layer: it broke between two layers. broke_elsewhere: it broke somewhere else. does_not_fit: it came out and does not fit; the record then says that it came out, and report_fit takes what does not fit."
+          },
+          "photo": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
+            "description": "The photo's file in the project: its SHA-256 and what it is. The app puts it there when the user picks one. Without it the record keeps none."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Takes the place of the record's note, and an empty one removes it. Without it that one stays."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "record",
+          "part",
+          "cause",
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "record": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "part": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "came_off",
+              "corner_lifted",
+              "sagged",
+              "strings",
+              "broke_along_layer",
+              "broke_elsewhere",
+              "does_not_fit"
+            ]
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "description": "What the record says of the print now."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "record": 3,
+          "cause": "broke_along_layer",
+          "note": "At the foot of the arm, after a week in the car"
+        },
+        "measure": {
+          "record": 3,
+          "part": "motor_mount",
+          "cause": "broke_along_layer",
+          "result": "failed"
         }
       }
     },

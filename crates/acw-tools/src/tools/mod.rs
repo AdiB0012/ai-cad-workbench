@@ -75,6 +75,7 @@ pub mod record_plate;
 pub mod record_print;
 pub mod record_test_piece;
 pub mod rename_parameter;
+pub mod report_failure;
 pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
@@ -212,6 +213,7 @@ catalogue! {
     ChangePlates => change_plates::ChangePlates,
     RecordPlate => record_plate::RecordPlate,
     RecordTestPiece => record_test_piece::RecordTestPiece,
+    ReportFailure => report_failure::ReportFailure,
     // Modeling
     SetParameter => SetParameter,
     MakeParameter => make_parameter::MakeParameter,
