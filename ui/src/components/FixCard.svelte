@@ -183,7 +183,7 @@
   {#if print}<FailedPrint {print} part="below" />{/if}
   {#if shown}
     <PreviewList />
-    <div class="foot">
+    <div class="foot decide">
       <ActionButton id="fix.back" variant="text" tone="secondary" />
       <ActionButton id="fix.accept" variant="text" tone="primary" />
     </div>
@@ -220,6 +220,9 @@
     padding: 6px 6px 6px 12px;
     border-bottom: 1px solid var(--divider);
     background: var(--card-head);
+    position: sticky;
+    top: 0;
+    z-index: 1;
   }
   h3 {
     margin: 0;
@@ -303,6 +306,12 @@
     padding: 10px 12px;
     border-top: 1px solid var(--divider);
     background: var(--card-head);
+  }
+  /* A long card scrolls, and what decides on the preview stays in sight. */
+  .decide {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
   }
   .foot :global(.btn) {
     flex: 1;

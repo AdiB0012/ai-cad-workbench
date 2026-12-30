@@ -40,11 +40,11 @@ fn the_suite_has_the_20_tasks_of_r1_fourteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Runs), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 75);
+    assert_eq!(suite.tasks.len(), 76);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 64);
+    assert_eq!(run(&[]), 65);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 75);
+    assert_eq!(run(&Group::ALL), 76);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -203,10 +203,11 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     // says how much too long a battery is (F-407), one how far a wheel steers
     // before it meets something (F-113), and a plan does not ask for what the
     // project is made for (ACW-221). Two more go by the project's records
-    // (F-208).
+    // (F-208), and one says that a print's strings are the spool's fault
+    // (F-907).
     let said = |c: &Check| matches!(c, Check::Answer(_));
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 8);
+    assert_eq!(answers.filter(plain).count(), 9);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-212: one request in two new conversations: the project's decision
     // answers what it leaves open, and is asked for once it is gone (ACW-132).
@@ -232,6 +233,10 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(run.waits.is_some() && run.rejects.is_some() && !run.knows.is_empty());
     let alone = suite.tasks.iter().filter(|t| t.runs());
     assert!(alone.into_iter().all(|t| t.group == Group::Runs));
+    // F-907: a failed print that is no fault of the design, and one that is.
+    let wrong = |r: &&acw_eval::task::Round| r.went_wrong.is_some();
+    assert_eq!(rounds().filter(wrong).filter(plain).count(), 1);
+    assert_eq!(rounds().filter(wrong).filter(|r| !plain(r)).count(), 1);
     // F-102: a key size is a parameter, and changing it changes what
     // belongs to it.
     assert!(

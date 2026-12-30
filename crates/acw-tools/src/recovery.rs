@@ -1784,8 +1784,15 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
             format!("Print it in {} instead of {}", other.name, other.was)
         }
         FixAction::Together { actions } => {
-            let each = actions.iter().map(|action| label(action, None));
-            each.collect::<Vec<_>>().join("; ")
+            // Two walls of one sketch get thicker by the same words.
+            let mut each: Vec<String> = Vec::new();
+            for action in actions {
+                let text = label(action, None);
+                if !each.contains(&text) {
+                    each.push(text);
+                }
+            }
+            each.join("; ")
         }
     };
     match change {
@@ -1798,6 +1805,29 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_changes_twice_alike_is_said_once() {
+        let turn = |to: &str| FixAction::Material(Box::new(material(to)));
+        let actions = vec![turn("PETG"), turn("PETG"), turn("ABS")];
+        assert_eq!(
+            label(&FixAction::Together { actions }, None),
+            "Print it in PETG instead of PLA; Print it in ABS instead of PLA"
+        );
+    }
+
+    fn material(name: &str) -> OtherMaterial {
+        OtherMaterial {
+            id: name.to_lowercase(),
+            was: "PLA".into(),
+            name: name.into(),
+            was_heat_c: None,
+            heat_c: None,
+            was_z_mpa: 1.0,
+            z_mpa: 2.0,
+            care: vec![],
+        }
+    }
 
     #[test]
     fn a_field_path_leads_to_its_value() {

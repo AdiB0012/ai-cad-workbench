@@ -295,10 +295,13 @@ fn the_next_print_names_the_failed_one_it_answers() {
     let kept = state(&path).print(1).unwrap().failure.clone().unwrap();
     assert_eq!((kept.cause, kept.photo), (Cause::CornerLifted, Some(photo)));
 
-    let second = record(&mut path, json!({ "part": "plate", "result": "ok" }));
+    // One go is what was recorded at one time, such as a whole build plate.
+    let good = json!({ "part": "plate", "result": "ok" });
+    let second = hand(&mut path, "record_print", &good, "2026-12-24T08:30:00Z");
+    path.registry().conforms("record_print", &second).unwrap();
     assert_eq!(second.measure["answers"], 1);
     assert_eq!(state(&path).print(2).unwrap().answers, Some(1));
-    let third = record(&mut path, json!({ "part": "plate", "result": "ok" }));
+    let third = hand(&mut path, "record_print", &good, "2026-12-25T08:30:00Z");
     assert_eq!(third.measure.get("answers"), None);
 }
 

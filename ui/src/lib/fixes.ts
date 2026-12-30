@@ -138,7 +138,8 @@ export function fixText(part: string, fix: FixAction, t: Translate): string {
     case 'material':
       return t('fix.material', { name: fix.name, was: fix.was });
     case 'together':
-      return fix.actions.map((action) => fixText(part, action, t)).join('. ');
+      // Two walls of one sketch get thicker by the same words.
+      return [...new Set(fix.actions.map((action) => fixText(part, action, t)))].join('. ');
   }
 }
 

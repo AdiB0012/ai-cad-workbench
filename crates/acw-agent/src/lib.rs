@@ -5778,7 +5778,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             texts(&request.messages[0]),
-            ["<120 bytes>", "Found: one.", "What broke?", ENGLISH]
+            ["<120 bytes>", "Found: one.", "What broke?", IN_DOUBT]
         );
         assert_eq!(chat.phase(), Phase::Clarify);
         assert_eq!(chat.entries()[0].images[0].name, "print.jpg");

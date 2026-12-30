@@ -71,6 +71,12 @@ describe('what a fix does (F-214)', () => {
       'wall auf 4,5 mm statt 9 mm und Wand von Rounds auf 2 mm statt 4 mm setzen',
     ],
     [
+      // Two walls of one sketch: what changes twice alike is said once.
+      { kind: 'together', actions: [{ kind: 'smaller', sizes: [radius] }, { kind: 'smaller', sizes: [radius] }] },
+      'Set the radius of Rounds to 11.5 mm instead of 30 mm',
+      'Radius von Rounds auf 11,5 mm statt 30 mm setzen',
+    ],
+    [
       // The size followed a parameter, and no longer does.
       { kind: 'smaller', sizes: [{ ...radius, expression: 'wall / 2' }] },
       'Set the radius of Rounds to 11.5 mm instead of wall / 2 (30 mm)',

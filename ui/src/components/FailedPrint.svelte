@@ -53,15 +53,16 @@
     </ul>
   </div>
   <div class="body ask">
-    <div class="buttons">
-      <ActionButton id="fix.ask" variant="text" tone="secondary" />
-      {#if sendable && chat.abilities.images}<ActionButton id="fix.askPhoto" variant="text" tone="secondary" />{/if}
-    </div>
+    <!-- Where the photo goes stands above the button that sends it. -->
     {#if chat.model === null}
       <p class="muted">{t('printFailure.whyNoModel')}</p>
     {:else if sendable}
       <p class="muted">{chat.abilities.images ? photoGoes(core.models) : t('printFailure.noImages')}</p>
     {/if}
+    <div class="buttons">
+      <ActionButton id="fix.ask" variant="text" tone="secondary" />
+      {#if sendable && chat.abilities.images}<ActionButton id="fix.askPhoto" variant="text" tone="secondary" />{/if}
+    </div>
   </div>
 {/if}
 

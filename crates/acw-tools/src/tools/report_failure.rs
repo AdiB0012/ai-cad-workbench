@@ -60,6 +60,7 @@ pub struct ReportFailureInput {
     /// app puts it there when the user picks one. Without it the record keeps
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(png|jpg|webp)$"))]
     pub photo: Option<String>,
     /// Takes the place of the record's note. Without it that one stays.
     #[serde(default, skip_serializing_if = "Option::is_none")]

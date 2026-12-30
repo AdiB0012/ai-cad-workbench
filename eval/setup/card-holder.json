@@ -42,7 +42,7 @@
       "intent": "The walls hold the cards upright",
       "profile": "walls",
       "distance_mm": 20,
-      "operation": "join"
+      "operation": "add"
     }
   }
 ]

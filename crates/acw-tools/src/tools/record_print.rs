@@ -119,6 +119,7 @@ pub struct PrintFailure {
     /// The photo's file in the project: its SHA-256 and what it is. The
     /// app puts it there when the user picks one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("pattern" = r"^[0-9a-f]{64}\.(png|jpg|webp)$"))]
     pub photo: Option<String>,
 }
 

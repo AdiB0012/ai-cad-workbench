@@ -5822,6 +5822,7 @@
               },
               "photo": {
                 "type": "string",
+                "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
                 "description": "The photo's file in the project: its SHA-256 and what it is. The app puts it there when the user picks one."
               }
             },
@@ -5943,6 +5944,7 @@
           },
           "photo": {
             "type": "string",
+            "pattern": "^[0-9a-f]{64}\\.(png|jpg|webp)$",
             "description": "The photo's file in the project: its SHA-256 and what it is. The app puts it there when the user picks one. Without it the record keeps none."
           },
           "note": {
