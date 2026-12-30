@@ -26,7 +26,7 @@ declare global {
       /** Where the camera is: what it looks at, from which side and how far away. */
       readonly viewpoint: { target: { toArray(): number[] }; direction: { toArray(): number[] }; distance: number };
       /** What Analyze mode draws over the model. */
-      readonly marksShown: { centre: { at: number[]; label: string } | null; up: { way: number[]; label: string } | null; tags: { at: number[]; label: string }[] };
+      readonly marksShown: { centre: { at: number[]; label: string } | null; up: { way: number[]; label: string } | null; tags: { at: number[]; label: string }[]; ways: number[][][] };
       /** The blueprints in view, with where each image lies. */
       readonly sheets: { id: string; sheet: Sheet; opacity_pct: number }[];
       /** The lines traced on them that are drawn, with the texts beside them. */

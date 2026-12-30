@@ -1,0 +1,72 @@
+# What standard parts weigh (F-406): the densities of what they are made of,
+# and the published masses of ball bearings.
+#
+# A screw, a nut, a heat insert and a shaft weigh their volume times a
+# density, both in the app's hands: the shapes come from the other tables,
+# and the lengths and shafts there are those of stainless steel. A thread
+# counts at its pitch diameter, where its ridges fill its grooves.
+#
+# A bearing is no solid ring. mass_g holds what its maker says, in g, for the
+# open or the shielded one, which differ by a tenth at most. For the others
+# ring_share is how much of a solid steel ring of its size a bearing weighs:
+# those with a published mass weigh 0.59 to 0.71 of it.
+#
+# The mass of the MR115ZZ and the 688ZZ is SKF's for the same size, 628/5-2Z
+# and 628/8-2Z. The datasheet of the 628/5-2Z at RS Components says 3.1 g,
+# which is more than a solid ring of that size, so it is not used.
+
+schema_version = 1
+
+[steel]
+density_g_cm3 = 7.9
+cite = ["swiss-steel-14301"]
+
+[brass]
+density_g_cm3 = 8.5
+cite = ["diehl-cw614n"]
+
+[bearings]
+ring_share = 0.66
+cite = ["bd-warehouse-open", "bd-warehouse-capped"]
+
+[bearings.mass_g]
+623 = 1.5
+624 = 3.1
+625 = 5.0
+626 = 8.1
+627 = 12.0
+608 = 12.0
+609 = 14.0
+629 = 20.0
+694 = 1.7
+695 = 2.5
+696 = 3.9
+697 = 4.9
+698 = 7.1
+699 = 7.6
+6800 = 5.3
+6900 = 10.0
+6000 = 19.0
+6200 = 31.0
+MR115ZZ = 1.4
+688ZZ = 3.6
+
+[sources.swiss-steel-14301]
+title = "Swiss Steel, datasheet 1.4301 (X5CrNi18-10, AISI 304, A2): density 7.9 kg/dm³"
+url = "https://swisssteel-group.com/content-media/documents/Data-Sheets/Stainless-Steel/1.4301_de.pdf"
+checked = "2026-12-30"
+
+[sources.diehl-cw614n]
+title = "Diehl Brass Solutions, material datasheet CuZn39Pb3 (CW614N), the brass of turned parts: density 8.5 g/cm³"
+url = "https://www.diehl.com/cms/files/Diehl_Brass_Solutions_Material_Datasheet_002.pdf"
+checked = "2026-12-30"
+
+[sources.bd-warehouse-open]
+title = "bd_warehouse (single_row_deep_groove_ball_bearing_parameters.csv): SKF open bearings, mass"
+url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/single_row_deep_groove_ball_bearing_parameters.csv"
+checked = "2026-12-30"
+
+[sources.bd-warehouse-capped]
+title = "bd_warehouse (single_row_capped_deep_groove_ball_bearing_parameters.csv): SKF shielded bearings, mass"
+url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/single_row_capped_deep_groove_ball_bearing_parameters.csv"
+checked = "2026-12-30"

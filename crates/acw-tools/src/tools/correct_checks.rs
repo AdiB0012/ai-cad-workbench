@@ -182,7 +182,7 @@ impl Tool for CorrectChecks {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides.",
+        summary: "Another range or face for a check of the plan that fails though the part is right (F-204). It has to hold on the build as it is, and the user decides.",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

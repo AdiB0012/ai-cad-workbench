@@ -34,7 +34,9 @@
 //! target: [`collisions`] says what counts there, and [`apart`] whether they
 //! can be put together (F-112). [`spaces`] says whether a component has the
 //! room it needs, before anything is built and after (F-407). [`vehicle`] takes
-//! the measures of a vehicle from its wheels and its lowest point (F-411).
+//! the measures of a vehicle from its wheels and its lowest point (F-411),
+//! [`balance`] says what its axles carry, and [`cable`] how long a cable in it
+//! has to be (F-406).
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17). It
 //! holds the part's status until the user accepts it, which only a warning
@@ -42,6 +44,8 @@
 
 pub mod acceptance;
 pub mod apart;
+pub mod balance;
+pub mod cable;
 pub mod collisions;
 pub mod explain;
 pub mod motion;

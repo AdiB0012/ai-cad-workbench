@@ -10,6 +10,7 @@
   import { partName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import BalanceResults from './BalanceResults.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -52,6 +53,8 @@
 
 {#if !subject}
   <p class="empty">{t(core.parts.length === 0 ? 'analyze.whyNoPart' : 'analyze.pickTwo')}</p>
+{:else if tool === 'balance'}
+  <BalanceResults />
 {:else if tool === 'compare'}
   <div class="results" data-results="compare">
     <h2>{t('analyze.compare')}</h2>

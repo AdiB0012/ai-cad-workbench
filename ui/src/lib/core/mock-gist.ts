@@ -48,13 +48,15 @@ function gearName(inputs: Group, parameters: ParameterView[]): string {
   return `${pitch != null ? `${pitch}P` : module != null ? `mod ${module}` : '?'} ${teeth ?? '?'}T`;
 }
 
+/** The component `id` as something to buy. */
+export function boughtOf(id: string, kept: KeptComponents): BoughtItem {
+  const spec = kept[id];
+  const component = { id, maker: spec?.maker ?? '', model: spec?.model ?? id, category: spec?.category ?? null };
+  return { kind: 'component', size: null, style: null, length_mm: null, component };
+}
+
 function itemOf({ kind, inputs }: FeatureView, parameters: ParameterView[], kept: KeptComponents): BoughtItem {
-  if (kind === 'component') {
-    const id = String(inputs.component);
-    const spec = kept[id];
-    const component = { id, maker: spec?.maker ?? '', model: spec?.model ?? id, category: spec?.category ?? null };
-    return { kind, size: null, style: null, length_mm: null, component };
-  }
+  if (kind === 'component') return boughtOf(String(inputs.component), kept);
   if (kind === 'gear') {
     const shaft = resolve(group(inputs.bore).diameter_mm, parameters);
     return { kind, size: `${gearName(inputs, parameters)}${shaft === null ? '' : ` ${shaft} mm`}`, style: null, length_mm: null, component: null };

@@ -777,6 +777,22 @@ impl CommandPath {
         self.gate.vehicle(self.transactions.state(), left_out, ask)
     }
 
+    /// What the committed vehicle weighs and how it rests on its axles
+    /// (F-406), as far as the gate knows, without the parts `left_out` that
+    /// never rebuild: see [`Gate::balance`].
+    pub fn balance(&mut self, left_out: &BTreeSet<String>) -> crate::geometry::Balance {
+        self.gate.balance(self.transactions.state(), left_out)
+    }
+
+    /// The same for `model`, a change that nobody committed yet.
+    pub fn balance_of(
+        &mut self,
+        model: &ProjectState,
+        left_out: &BTreeSet<String>,
+    ) -> crate::geometry::Balance {
+        self.gate.balance(model, left_out)
+    }
+
     /// What the worker is to be asked next for them: see
     /// [`Gate::vehicle_question`].
     pub fn vehicle_question(
@@ -2356,6 +2372,11 @@ impl Executor for Routed<'_> {
             Call::GetShoppingList(_) => {
                 let known = |named: &_| self.core.knows_component(named);
                 Ok(self.gate.borrow_mut().read_shopping_list(model, &known))
+            }
+            // What a car weighs comes from the rebuilds as well (F-406).
+            Call::CheckBalance(_) => {
+                let known = |named: &_| self.core.knows_component(named);
+                crate::balance::check_balance(&mut self.gate.borrow_mut(), model, &known)
             }
             Call::ExportShoppingList(input) => {
                 self.gate.borrow_mut().export_shopping_list(model, input)

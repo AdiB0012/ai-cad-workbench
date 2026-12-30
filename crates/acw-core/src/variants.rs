@@ -269,6 +269,7 @@ mod tests {
             skeleton,
             interfaces: _,
             joints: _,
+            cables: _,
             placements: _,
             clearance_mm,
             plan,

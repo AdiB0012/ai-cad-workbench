@@ -126,6 +126,11 @@ pub enum Error {
         name: String,
         reason: String,
     },
+    /// A cable is not allowed (F-406).
+    BadCable {
+        name: String,
+        reason: String,
+    },
     /// The air asked for between the placed parts is no length above zero
     /// (F-112).
     BadClearance,
@@ -371,6 +376,7 @@ impl fmt::Display for Error {
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
             Self::BadInterface { name, reason } => write!(f, "interface {name:?}: {reason}"),
             Self::BadJoint { name, reason } => write!(f, "moving joint {name:?}: {reason}"),
+            Self::BadCable { name, reason } => write!(f, "cable {name:?}: {reason}"),
             Self::BadClearance => {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }

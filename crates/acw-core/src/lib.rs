@@ -45,6 +45,7 @@
 //!   (F-702).
 //! - [`blueprint`]: images laid on a plane at true scale (F-704, F-103).
 //! - [`component`]: a bought component in a part, by its spec (F-407).
+//! - [`cables`]: which components are connected by a cable (F-406).
 //! - [`carried`]: a bought component that stands in the project by itself,
 //!   to build around (F-404).
 //! - [`mirrored`]: a part that is the mirror image of another one and follows
@@ -70,6 +71,7 @@
 
 pub mod assembly;
 pub mod blueprint;
+pub mod cables;
 pub mod carried;
 pub mod component;
 pub mod decisions;
@@ -114,6 +116,7 @@ pub mod why;
 
 pub use assembly::{Placement, Pose};
 pub use blueprint::Blueprint;
+pub use cables::Cable;
 pub use decisions::Decision;
 pub use error::Error;
 pub use expr::Expr;

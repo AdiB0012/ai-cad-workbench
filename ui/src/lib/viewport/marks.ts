@@ -1,8 +1,12 @@
 // What Analyze mode draws over the model (F-600, docs/architecture.md,
 // "Viewport"): where it balances, as the quartered circle drawings mark a
-// centre of mass with; which way it prints; and which of two parts beside
-// each other is which. The core says where each one is. None can be picked.
+// centre of mass with; which way it prints; which of two parts beside
+// each other is which; and the way of each cable. The core says where each one
+// is. None can be picked.
 import { BufferGeometry, CanvasTexture, Group, LineBasicMaterial, LineDashedMaterial, LineSegments, type Material, Sprite, SpriteMaterial, SRGBColorSpace, Vector3 } from 'three';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { Vec3 } from '../core';
 import { clearDrawn, nameSprite, pixelAt } from './label';
 
@@ -11,11 +15,13 @@ export interface Marks {
   centre: { at: Vec3; bottom: number; label: string } | null;
   /** The direction a part prints in, with its name, drawn beside the box of the part. */
   up: { way: Vec3; label: string; min: Vec3; size: Vec3 } | null;
-  /** A name over a part: at the middle of its top. */
+  /** A name over a part: at the middle of its top. Balance names what an axle carries, where its load goes into the ground (F-406). */
   tags: { at: Vec3; label: string }[];
+  /** The way of each cable, corner by corner (F-406). */
+  ways: Vec3[][];
 }
 
-export const NO_MARKS: Marks = { centre: null, up: null, tags: [] };
+export const NO_MARKS: Marks = { centre: null, up: null, tags: [], ways: [] };
 
 /** The symbol's width on the screen, in CSS pixels, and how sharp it is drawn. */
 const SYMBOL_PX = 22;
@@ -26,6 +32,8 @@ const ARROW = 0.28;
 /** The arrow stands this share of the part's size beside it, and its head is this share of it. */
 const BESIDE = 0.07;
 const HEAD = 0.2;
+/** How wide the way of a cable is, in CSS pixels, without its rim. */
+const WAY_PX = 2.5;
 
 /** Drawn over the model, the symbol and the names last. */
 const LINES = 3;
@@ -71,10 +79,23 @@ export class MarkLayer {
 
   private draw(): void {
     clearDrawn(this.group);
-    const { centre, up, tags } = this.marks;
+    const { centre, up, tags, ways } = this.marks;
+    for (const way of ways) this.drawWay(way);
     if (centre) this.drawCentre(new Vector3(...centre.at), centre.bottom, centre.label);
     if (up) this.drawArrow(up);
     for (const { at, label } of tags) this.name(label, new Vector3(...at), 'above');
+  }
+
+  /** The way of a cable. It runs through and behind dark components, so it has a light rim as the symbol does. */
+  private drawWay(way: Vec3[]): void {
+    const steps = way.slice(1).flatMap((to, i) => [...way[i]!, ...to]);
+    if (steps.length === 0) return;
+    const { ink, behind } = this.colors;
+    for (const [color, linewidth] of [[behind, WAY_PX + 3], [ink, WAY_PX]] as const) {
+      const drawn = new LineSegments2(new LineSegmentsGeometry().setPositions(steps), over(new LineMaterial({ color, linewidth })));
+      drawn.renderOrder = LINES;
+      this.group.add(drawn);
+    }
   }
 
   /** The symbol, and the line down to the ground below it: a point in the air says little about where it is. */

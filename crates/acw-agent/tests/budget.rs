@@ -43,11 +43,12 @@ const BUDGETS: [(Phase, u64, u64, u64); 3] = [
 
 /// The tools a small window goes without: a project plan does not fit there
 /// either (F-901), the user adds what they decided by hand (F-212), and the
-/// window says why a value is what it is (F-208) and has a gallery of the
-/// ready-made parts (ACW-150).
-const FOR_LARGE: [&str; 5] = [
+/// window says why a value is what it is (F-208), has a gallery of the
+/// ready-made parts (ACW-150) and shows the car's balance (F-406).
+const FOR_LARGE: [&str; 6] = [
     "propose_project_plan",
     "propose_decision",
+    "check_balance",
     "explain_value",
     "get_fit",
     "find_ready_parts",

@@ -18,6 +18,7 @@ mod advice;
 pub mod alias;
 mod apart;
 pub mod assembly;
+mod balance;
 mod body;
 mod body_over;
 pub mod calibration;

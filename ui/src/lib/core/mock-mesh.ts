@@ -248,7 +248,7 @@ function componentFaces(id: string): string[][] {
 }
 
 /** The body of each component in `part`, on `origin` or below it where the feature turns it round (F-404). */
-function componentBoxes(part: PartView, kept: KeptComponents, origin: Vec3, parameters: ParameterView[]): { id: string; low: Vec3; high: Vec3; faces: string[][] }[] {
+export function componentBoxes(part: PartView, kept: KeptComponents, origin: Vec3, parameters: ParameterView[]): { id: string; low: Vec3; high: Vec3; faces: string[][] }[] {
   return part.features
     .filter((f) => f.kind === 'component' && !f.suppressed)
     .flatMap(({ id, inputs }) => {

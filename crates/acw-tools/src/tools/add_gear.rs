@@ -147,7 +147,7 @@ impl Tool for AddGear {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion, a reference. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
+        summary: "A spur gear from its pitch and teeth (F-410): printed, or bought:true for a metal one such as a motor's pinion. Give the shaft's own diameter; the app adds the fit. gear_mesh places two that run together.",
         requirements: &["F-410", "F-101", "F-501"],
         errors: &FEATURE_ERRORS,
     };

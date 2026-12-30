@@ -23,7 +23,7 @@ const MAX_IRON_MM: f64 = 300.0;
 const CONE_MM: f64 = 0.011;
 
 impl StandardParts {
-    /// Read the six tables and check them. Every table keeps these rules:
+    /// Read the seven tables and check them. Every table keeps these rules:
     ///
     /// - its layout version is the one this crate reads;
     /// - every value is a finite number above zero, and no larger than
@@ -43,6 +43,7 @@ impl StandardParts {
             bearings: read("bearings.toml", texts.bearings)?,
             shafts: read("shafts.toml", texts.shafts)?,
             tools: read("tools.toml", texts.tools)?,
+            weights: read("weights.toml", texts.weights)?,
         };
         for (table, result) in [
             ("screws.toml", parts.check_screws()),
@@ -51,6 +52,7 @@ impl StandardParts {
             ("bearings.toml", parts.check_bearings()),
             ("shafts.toml", parts.check_shafts()),
             ("tools.toml", parts.check_tools()),
+            ("weights.toml", parts.check_weights()),
         ] {
             result.map_err(|message| refuse(table, message))?;
         }
@@ -192,6 +194,37 @@ impl StandardParts {
             ));
         }
         cited.add("iron".into(), &iron.cite);
+        cited.check(&file.sources)
+    }
+
+    /// A density is that of a metal, and a bearing weighs less than the solid
+    /// ring it is drawn as.
+    fn check_weights(&self) -> Result<(), String> {
+        let file = &self.weights;
+        version(file.schema_version)?;
+        let mut cited = Cited::default();
+        for (name, dense) in [("steel", &file.steel), ("brass", &file.brass)] {
+            if !(5.0..=10.0).contains(&dense.density_g_cm3) {
+                let g = dense.density_g_cm3;
+                return Err(format!("{name} weighs no {g} g/cm³"));
+            }
+            cited.add(name.into(), &dense.cite);
+        }
+        let share = file.bearings.ring_share;
+        if !(share > 0.0 && share < 1.0) {
+            return Err(format!("ring_share is between 0 and 1, not {share}"));
+        }
+        for (name, mass_g) in &file.bearings.mass_g {
+            let bearing = self.bearings.bearings.get(name);
+            let bearing = bearing.ok_or_else(|| format!("there is no bearing {name}"))?;
+            let ring = self.ring_g(bearing);
+            if !(*mass_g > 0.0 && *mass_g < ring) {
+                return Err(format!(
+                    "bearing {name} weighs {mass_g} g, and a solid ring {ring:.1} g"
+                ));
+            }
+        }
+        cited.add("bearings".into(), &file.bearings.cite);
         cited.check(&file.sources)
     }
 

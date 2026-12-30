@@ -318,7 +318,7 @@ impl Tool for CheckCollisions {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112, F-407).",
+        summary: "Which placed parts collide, are too close, do not fit their space or cannot be assembled (F-112).",
         requirements: &["F-112", "F-113", "F-404", "F-407"],
         errors: &[
             ErrorCode::InvalidInput,

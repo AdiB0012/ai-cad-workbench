@@ -105,7 +105,7 @@ impl Tool for GetFit {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: false,
-        summary: "What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501).",
+        summary: "What a hole kind and size, or a fit class, comes to in the part's fit table (F-501).",
         requirements: &["F-501", "F-503", "F-208"],
         errors: &[ErrorCode::InvalidInput],
     };

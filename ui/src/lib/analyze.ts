@@ -77,6 +77,8 @@ export function subjectOf(core: CoreState, view: View): Subject | null {
     const [a, b] = comparedNow(core, view).filter((id) => id !== null);
     if (a !== undefined) return { kind: 'pair', a, b: b ?? null };
   }
+  // The balance is the whole car's, whatever is selected (F-406).
+  if (toolNow(core, view) === 'balance') return core.parts.length > 0 ? { kind: 'all' } : null;
   const part = core.partInView ?? (core.parts.length === 1 ? core.parts[0]! : null);
   if (part) return { kind: 'part', part: part.id };
   return core.parts.length > 0 ? { kind: 'all' } : null;
@@ -132,6 +134,7 @@ export function openTool(core: CoreState, view: View, tool: AnalyzeTool): void {
   // Its answer shows in the view, so the project plan gives way (F-901).
   view.planOpen = false;
   view.analyzeTool = tool;
+  view.pushed = null;
   view.reviewing = tool === 'compare' && reviewable(core).length > 0;
   view.showResults();
   const compared = comparedNow(core, view);

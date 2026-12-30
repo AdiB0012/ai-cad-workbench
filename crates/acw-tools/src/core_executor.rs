@@ -152,6 +152,9 @@ impl Executor for CoreExecutor {
             // What moves between them (F-111).
             Call::SetMovingJoint(input) => motion::set_moving_joint(input, ctx, model),
             Call::SetClearance(input) => Ok(crate::collisions::set_clearance(input)),
+            // What the user pushes and connects for the balance (F-406).
+            Call::NudgePart(input) => crate::balance::nudge_part(input, model),
+            Call::SetCable(input) => crate::balance::set_cable(input, model),
             Call::CreatePart(input) => add::create_part(input, model),
             // Whole parts to start from (F-100, ACW-150).
             Call::FindReadyParts(input) => crate::ready::find(input, model, &self.components()),

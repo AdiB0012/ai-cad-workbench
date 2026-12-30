@@ -21,7 +21,7 @@ pub struct ProposedItem {
     pub id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<DisplayName>,
-    /// No part, but something to do, such as a test print.
+    /// Something to do, such as a test print.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<bool>,
     /// Entries that come first.
