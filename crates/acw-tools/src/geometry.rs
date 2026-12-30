@@ -69,6 +69,7 @@ mod apart;
 mod aside;
 mod checks;
 mod collisions;
+pub mod guided;
 mod loops;
 mod measuring;
 mod orientation;
@@ -735,6 +736,7 @@ impl Gate {
         match measure {
             Value::Object(mut map) => {
                 map.extend(swing::measured(&result, &at.feature));
+                map.extend(guided::measured(&result, &at.feature));
                 Ok(map)
             }
             _ => Err("the measurements are not an object".to_string()),

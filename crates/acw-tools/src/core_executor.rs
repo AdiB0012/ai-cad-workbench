@@ -125,6 +125,9 @@ impl Executor for CoreExecutor {
             Call::KeepReference(input) => references::keep(input, model),
             Call::AddImport(input) => references::add(input, ctx, model),
             Call::SetBlueprint(input) => references::set_blueprint(input, model),
+            // Lines traced on them, and a body along the lines (F-101).
+            Call::TraceLine(input) => crate::traced::trace(input, ctx, model),
+            Call::AddTracedBody(input) => crate::traced_body::add(input, ctx, model),
             Call::SetScale(input) => scale::set_scale(input, model),
             // How fine the exports are (F-702).
             Call::SetExportResolution(input) => Ok(resolution::set(*input)),
@@ -598,6 +601,11 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
                 .collect();
             if !names.is_empty() {
                 entry.insert("feature_names".into(), json!(names));
+            }
+            // What the user traced on a blueprint, to build along (F-101).
+            let traced = BTreeMap::from_iter(crate::traced::summary(model, part));
+            if !traced.is_empty() {
+                entry.insert("traced".into(), json!(traced));
             }
         }
         if detail == Detail::Inputs && link.is_none() {

@@ -30,6 +30,7 @@ pub mod add_snap_fit;
 pub mod add_standard_part;
 pub mod add_sweep;
 pub mod add_text;
+pub mod add_traced_body;
 pub mod apply_calibration;
 pub mod apply_interface;
 pub mod arrange_plates;
@@ -101,6 +102,7 @@ pub mod start_variant;
 pub mod submit_plan;
 pub mod suggest_joints;
 pub mod suggest_material;
+pub mod trace_line;
 
 pub use add_extrude::{AddExtrude, AddExtrudeInput, Direction};
 pub use add_hole::{
@@ -228,6 +230,8 @@ catalogue! {
     AddMirror => add_mirror::AddMirror,
     AddLoft => add_loft::AddLoft,
     AddBodyOver => add_body_over::AddBodyOver,
+    TraceLine => trace_line::TraceLine,
+    AddTracedBody => add_traced_body::AddTracedBody,
     AddSweep => add_sweep::AddSweep,
     AddBoolean => add_boolean::AddBoolean,
     AddText => add_text::AddText,

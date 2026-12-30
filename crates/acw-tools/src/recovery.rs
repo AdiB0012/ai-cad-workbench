@@ -652,6 +652,8 @@ impl Search {
             text(feature, "type") == Some("loft")
                 && profiles.is_some_and(|profiles| profiles.len() > 2)
                 && feature.get("ruled") != Some(&Value::Bool(true))
+                // Straight sides follow no lines.
+                && feature.get("guides").is_none()
         })
     }
 

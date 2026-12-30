@@ -20,11 +20,10 @@
 //!   divided by `scale`. The wall is a size of its own and stays.
 
 use acw_core::params::SCALE;
-use acw_core::{ChangeSet, Dimension, ProjectState, Why};
-use serde_json::{Map, Value, json};
+use acw_core::{ProjectState, Why};
+use serde_json::{Value, json};
 
-use crate::add::{MAIN, added};
-use crate::edit::to_graph;
+use crate::body::{Building, Sizes, across, because, between, hundredth, index, letter, wall};
 use crate::envelope::{FeatureAt, Outcome};
 use crate::error::{ErrorCode, ToolError};
 use crate::geometry::Gate;
@@ -77,37 +76,6 @@ fn invalid(field: &str, message: impl Into<String>) -> ToolError {
     ToolError::invalid(field, message)
 }
 
-/// [`invalid`], with the reason as the window words it (NF-19).
-fn because(field: &str, why: Why, message: impl Into<String>) -> ToolError {
-    let mut err = invalid(field, message);
-    err.why = Some(why);
-    err
-}
-
-fn between(least: f64, most: f64) -> Why {
-    Why::OutOfRange {
-        least: hundredth(least).to_string(),
-        most: hundredth(most).to_string(),
-    }
-}
-
-fn index(axis: BaseAxis) -> usize {
-    match axis {
-        BaseAxis::X => 0,
-        BaseAxis::Y => 1,
-        BaseAxis::Z => 2,
-    }
-}
-
-fn letter(axis: BaseAxis) -> &'static str {
-    ["X", "Y", "Z"][index(axis)]
-}
-
-/// `mm` to the hundredth, without a minus zero.
-fn hundredth(mm: f64) -> f64 {
-    (mm * 100.0).round() / 100.0 + 0.0
-}
-
 /// `add_body_over@1`.
 pub(crate) fn add(
     gate: &mut Gate,
@@ -117,7 +85,7 @@ pub(crate) fn add(
 ) -> Result<Outcome, ToolError> {
     let part = input.part.as_str();
     let file = reference(model, input)?;
-    let wall_mm = wall(model, input)?;
+    let wall_mm = wall(model, input.wall_mm.as_ref())?;
     let bbox = bbox_of(gate, model, part, input.over.as_str())?;
     let asked = asked(input, bbox, wall_mm)?;
     let found = sections(gate, model, input, &asked)?;
@@ -146,28 +114,6 @@ fn reference(model: &ProjectState, input: &AddBodyOverInput) -> Result<String, T
         ));
     }
     Ok(import["file"].as_str().unwrap_or_default().to_owned())
-}
-
-/// The wall's number, where there is a wall. An expression that does not
-/// resolve is refused here, before the worker looks at the model.
-fn wall(model: &ProjectState, input: &AddBodyOverInput) -> Result<Option<f64>, ToolError> {
-    let Some(wall) = &input.wall_mm else {
-        return Ok(None);
-    };
-    let source = to_graph("wall_mm", &json!(wall));
-    let values = model.params().evaluate();
-    let wall_mm = values
-        .resolve(source.as_str().unwrap_or_default(), Dimension::LENGTH)
-        .map_err(|err| ToolError::invalid_value("wall_mm", &err))?;
-    if wall_mm <= 0.0 {
-        let value = wall_mm.to_string();
-        return Err(because(
-            "wall_mm",
-            Why::NotAboveZero { value },
-            format!("a wall is thicker than 0 mm, not {wall_mm} mm"),
-        ));
-    }
-    Ok(Some(wall_mm))
 }
 
 /// The box round the imported model where it stands in the part: its lowest
@@ -419,15 +365,8 @@ fn write(
     found: &Sections,
 ) -> Result<Outcome, ToolError> {
     let (part, id) = (input.part.as_str(), input.id.as_str());
-    let body = body_for(model, part, id);
-    let sizes = Sizes::of(model, input);
-    let mut building = Building {
-        input,
-        ctx,
-        body: &body,
-        after: model.clone(),
-        change: ChangeSet::default(),
-    };
+    let sizes = sizes_of(model, input);
+    let mut building = Building::new(model, ctx, (part, id, input.intent.as_str()));
     let mut profiles = Vec::new();
     for (n, (at_mm, points)) in found.at_mm.iter().zip(&found.points_mm).enumerate() {
         let sketch = format!("{id}_{}", n + 1);
@@ -450,22 +389,9 @@ fn write(
             .open
             .as_ref()
             .map_or(vec![default], |open| open.0.clone());
-        let faces: Vec<Value> = open
-            .iter()
-            .map(|opening| match opening {
-                Opening::Start => format!("{id}.start"),
-                Opening::End => format!("{id}.end"),
-                Opening::Under => format!("{id}.side[under]"),
-            })
-            .map(|face| json!({ "face": face }))
-            .collect();
-        building.put(
-            "shell",
-            &format!("{id}_hollow"),
-            json!({ "open": faces, "thickness_mm": wall_mm, "direction": "inward" }),
-        )?;
+        building.hollow(id, wall_mm, &open)?;
     }
-    let change = building.change;
+    let Building { body, change, .. } = building;
     let count = found.at_mm.len();
     let (first, last) = (found.at_mm[0], found.at_mm[count - 1]);
     let measured = json!({
@@ -493,65 +419,18 @@ fn write(
     Ok(outcome)
 }
 
-/// The name of the new body: `main`, or the feature's own where the part has
-/// made that already, also by a feature that is suppressed now.
-fn body_for(model: &ProjectState, part: &str, id: &str) -> String {
-    let features = model
-        .part(part)
-        .and_then(|graph| graph["features"].as_array());
-    let taken = features.into_iter().flatten().any(|feature| {
-        feature["operation"] == "new" && feature["body"].as_str().unwrap_or(MAIN) == MAIN
-    });
-    if taken { id } else { MAIN }.to_owned()
-}
-
-/// How the coordinates of a body over a model are written.
-struct Sizes {
-    /// How many times larger the real thing is, for a model that the scale
-    /// makes smaller; none for one that has its size already.
-    one_to: Option<f64>,
-    /// The point of the part the model shrinks toward.
-    around: [f64; 3],
-}
-
-impl Sizes {
-    fn of(model: &ProjectState, input: &AddBodyOverInput) -> Self {
-        // A parameter of the user's own that has the name is another number.
-        let built_in = model.params().source(SCALE).is_none();
-        let around = built_in
-            .then(|| shrinks_toward(model, input.part.as_str(), input.over.as_str()))
-            .flatten();
-        Self {
-            // Without the point, the body could not stay on the model.
-            one_to: around.map(|_| model.one_to()),
-            around: around.unwrap_or_default(),
-        }
-    }
-
-    /// The same for coordinates along the axes turned round.
-    fn against(&self) -> Self {
-        Self {
-            one_to: self.one_to,
-            around: self.around.map(|mm| -mm + 0.0),
-        }
-    }
-
-    /// The coordinate `mm` along the part's axis `axis`: the number itself,
-    /// or what it is on the real thing divided by the project's scale.
-    fn at(&self, axis: usize, mm: f64) -> Value {
-        let Some(one_to) = self.one_to else {
-            return json!(mm);
-        };
-        let around = self.around[axis];
-        let real = ((mm - around) * one_to * 1000.0).round() / 1000.0 + 0.0;
-        match (real == 0.0, around) {
-            (true, _) => json!(around),
-            (false, 0.0) => json!({ "expr": format!("{real} mm / scale") }),
-            (false, _) => {
-                let sign = if around < 0.0 { '-' } else { '+' };
-                json!({ "expr": format!("{real} mm / scale {sign} {} mm", around.abs()) })
-            }
-        }
+/// How the coordinates of a body over a model are written: those of one that
+/// the scale makes smaller follow it.
+fn sizes_of(model: &ProjectState, input: &AddBodyOverInput) -> Sizes {
+    // A parameter of the user's own that has the name is another number.
+    let built_in = model.params().source(SCALE).is_none();
+    // Without the point, the body could not stay on the model.
+    let around = built_in
+        .then(|| shrinks_toward(model, input.part.as_str(), input.over.as_str()))
+        .flatten();
+    Sizes {
+        one_to: model.one_to(),
+        around: around.map_or([None; 3], |at| at.map(Some)),
     }
 }
 
@@ -580,7 +459,7 @@ fn shrinks_toward(model: &ProjectState, part: &str, over: &str) -> Option<[f64; 
 }
 
 /// A section's sketch. The worker gives its points in the frame of the base
-/// plane square to the axis, and Y runs against the normal of its plane.
+/// plane square to the axis.
 fn section(
     input: &AddBodyOverInput,
     axis: BaseAxis,
@@ -588,17 +467,8 @@ fn section(
     points: &Value,
     sizes: &Sizes,
 ) -> Value {
-    let (plane, across, against) = match axis {
-        BaseAxis::X => ("YZ", [1, 2], false),
-        BaseAxis::Y => ("XZ", [0, 2], true),
-        BaseAxis::Z => ("XY", [0, 1], false),
-    };
-    let offset = if against {
-        sizes.against().at(index(axis), -at_mm + 0.0)
-    } else {
-        sizes.at(index(axis), at_mm)
-    };
-    let on = json!({ "plane": plane, "offset_mm": offset });
+    let (plane, across) = across(axis);
+    let on = json!({ "plane": plane, "offset_mm": sizes.offset(axis, at_mm) });
     let points: Vec<Value> = points
         .as_array()
         .into_iter()
@@ -620,33 +490,4 @@ fn section(
         _ => json!([{ "id": "skin", "spline": { "points_mm": points, "closed": true } }]),
     };
     json!({ "on": on, "entities": entities })
-}
-
-/// The change a call builds, feature by feature.
-struct Building<'a> {
-    input: &'a AddBodyOverInput,
-    ctx: &'a Context,
-    body: &'a str,
-    /// The model with every feature so far.
-    after: ProjectState,
-    change: ChangeSet,
-}
-
-impl Building<'_> {
-    /// Adds a feature with an add tool's fields.
-    fn put(&mut self, kind: &str, id: &str, fields: Value) -> Result<(), ToolError> {
-        let mut all: Map<String, Value> = fields.as_object().cloned().unwrap_or_default();
-        all.insert("part".into(), json!(self.input.part));
-        all.insert("id".into(), json!(id));
-        all.insert("intent".into(), json!(self.input.intent));
-        if self.body != MAIN {
-            all.insert("body".into(), json!(self.body));
-        }
-        let change = added(kind, &all, self.ctx, &self.after)?.change;
-        self.after
-            .apply(&change)
-            .map_err(crate::core_executor::from_core)?;
-        self.change = std::mem::take(&mut self.change).then(&change);
-        Ok(())
-    }
 }

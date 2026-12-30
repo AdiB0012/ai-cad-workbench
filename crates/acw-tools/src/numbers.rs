@@ -293,7 +293,7 @@ pub(crate) fn past(was_mm: f64, value_mm: f64) -> Option<f64> {
 fn draws_from(value: &Value, id: &str) -> bool {
     match value {
         Value::Object(fields) => fields.iter().any(|(key, value)| match key.as_str() {
-            "profile" | "path" | "sketch" => value.as_str() == Some(id),
+            "profile" | "path" | "sketch" | "line" => value.as_str() == Some(id),
             "profiles" => value.as_array().is_some_and(|all| {
                 all.iter()
                     .any(|one| one.as_str() == Some(id) || draws_from(one, id))

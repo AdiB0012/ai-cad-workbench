@@ -121,6 +121,7 @@ fn sketch(id: &str, body: &str, on: PlaneRef, entities: Vec<Entity>) -> Feature 
         entities,
         constraints: Vec::new(),
         drawn_over: None,
+        traced: None,
     })
 }
 
