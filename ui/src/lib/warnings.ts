@@ -4,10 +4,10 @@
 // red. Where the Checks tab has a row for it, the words are that row's. The
 // core's own words, in English, are the tooltip.
 import type { LayoutView, PartChecks, PartView, ToolWarning } from './core/types';
-import { unmeasuredText } from './component-text';
+import { sizeNumber, unmeasuredText } from './component-text';
 import { fitsDetail, fitsLabel, waitingDetail } from './fits';
-import { t } from './i18n/index.svelte';
-import { featureName, partName, readable } from './names.svelte';
+import { isMessageKey, t } from './i18n/index.svelte';
+import { featureName, partName, pathName, readable } from './names.svelte';
 import { plainMessage } from './refusal';
 
 /** One warning as the window shows it. */
@@ -32,6 +32,8 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
   const row = checks.find((c) => c.part === part);
   const names = { part: partName(part), feature: featureName(part, id), face: reference };
   const say = (tone: Note['tone'], label: string, text: string): Note => ({ tone, label, text, said: message });
+  const swapped = code.startsWith('SWAP_') ? swapNote(warning, say) : null;
+  if (swapped) return swapped;
   switch (code) {
     case 'FIT_UNCALIBRATED': {
       const flag = row?.fits;
@@ -99,6 +101,58 @@ export function warningNote(warning: ToolWarning, { checks, parts, layout }: Sho
       return say('note', t('warning.measure.label'), t('warning.measure.text'));
     default:
       return say('warn', t('warning.other.label'), message ? plainMessage(message, part) : t('warning.other.text'));
+  }
+}
+
+/** What a swapped component left, or what the app did about something the user had changed (F-405). */
+function swapNote({ code, part = '', feature: id = '', reference = '', mm }: ToolWarning, say: (tone: Note['tone'], label: string, text: string) => Note): Note | null {
+  const [feature, other] = [featureName(part, id), pathName(reference)];
+  // Lengths show to 0.01 mm (NF-21).
+  const length = mm === undefined ? '' : sizeNumber(Math.round(mm * 100) / 100);
+  const names = { feature, hole: reference, other, space: reference, mm: length, part: partName(part), value: id === '' ? reference : feature };
+  switch (code) {
+    case 'SWAP_HOLE_OFF':
+      return say('warn', t('warning.swap.holes.label'), t('warning.swap.holeOff.text', names));
+    case 'SWAP_HOLE_NARROW':
+      return say('warn', t('warning.swap.holes.label'), t('warning.swap.holeNarrow.text', names));
+    case 'SWAP_HOLE_SHALLOW':
+      return say('warn', t('warning.swap.holes.label'), t('warning.swap.holeShallow.text', names));
+    case 'SWAP_ONE_SCREW':
+      return say('warn', t('warning.swap.oneScrew.label'), t('warning.swap.oneScrew.text', names));
+    case 'SWAP_NO_SCREW':
+      return say('warn', t('warning.swap.noScrew.label'), t('warning.swap.noScrew.text', names));
+    case 'SWAP_IN_THE_WAY': {
+      const piece = `swap.piece.${reference}`;
+      return say('warn', t('warning.swap.inTheWay.label'), t('warning.swap.inTheWay.text', { ...names, piece: t(isMessageKey(piece) ? piece : 'swap.piece.body') }));
+    }
+    case 'SWAP_HITS':
+      return mm === undefined
+        ? say('warn', t('warning.swap.close.label'), t('warning.swap.close.text', names))
+        : say('warn', t('warning.swap.hits.label'), t('warning.swap.hits.text', names));
+    case 'SWAP_KEEPS_FREE':
+      return say('warn', t('warning.swap.keepsFree.label'), t('warning.swap.keepsFree.text', names));
+    case 'SWAP_NO_ROOM':
+      return say('warn', t('warning.swap.noRoom.label'), t(mm === undefined ? 'warning.swap.noRoom.text' : 'warning.swap.tooLong.text', names));
+    case 'SWAP_EDGE':
+      return say('warn', t('warning.swap.edge.label'), t('warning.swap.edge.text', names));
+    case 'SWAP_SCREW_LONG':
+      return say('warn', t('warning.swap.screwLong.label'), t('warning.swap.screwLong.text', names));
+    case 'SWAP_SHAFT_SHORT':
+      return say('warn', t('warning.swap.shaft.label'), t('warning.swap.shaft.text', names));
+    case 'SWAP_LENGTH':
+      return say('warn', t('warning.swap.length.label'), t('warning.swap.length.text', names));
+    case 'SWAP_MEASURE':
+      return say('warn', t('warning.swap.measure.label'), t(mm === undefined ? 'warning.swap.measure.value' : 'warning.swap.measure.text', names));
+    case 'SWAP_RESET':
+      return say('note', t('warning.swap.reset.label'), t('warning.swap.reset.text', names));
+    case 'SWAP_KEPT':
+      return say('note', t('warning.swap.kept.label'), t('warning.swap.kept.text', names));
+    case 'SWAP_NOT_REMADE':
+      return say('warn', t('warning.swap.notRemade.label'), t('warning.swap.notRemade.text', names));
+    case 'SWAP_UNCHECKED':
+      return say('warn', t('warning.swap.unchecked.label'), t('warning.swap.unchecked.text', names));
+    default:
+      return null;
   }
 }
 

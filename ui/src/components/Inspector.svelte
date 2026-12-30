@@ -8,6 +8,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { inspected } from '../lib/inspector';
+  import { swapAction } from '../lib/swap-actions';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -17,6 +18,11 @@
   const view = getContext<View>('view');
 
   const shown = $derived(inspected(core, view));
+  /** The action that puts another component in the place of the one that is selected (F-405). */
+  const swaps = $derived.by(() => {
+    const id = shown?.swap ? swapAction(shown.swap) : '';
+    return actions.has(id) ? id : null;
+  });
 
   $effect.pre(() =>
     actions.register({
@@ -60,7 +66,12 @@
         <dl>
           {#each shown.result.lines as [label, value] (label)}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}
         </dl>
-        {#if shown.component}<div class="library"><ActionButton id="inspector.library" variant="text" /></div>{/if}
+        {#if shown.component || swaps}
+          <div class="library">
+            {#if shown.component}<ActionButton id="inspector.library" variant="text" />{/if}
+            {#if swaps}<ActionButton id={swaps} variant="text" />{/if}
+          </div>
+        {/if}
       </section>
     {/if}
     {#if shown.table}

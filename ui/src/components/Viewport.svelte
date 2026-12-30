@@ -62,6 +62,7 @@
   import { elsewhere, markedJoint } from '../lib/moving';
   import { wayDrawing, wayLine, wayShown } from '../lib/on-the-way';
   import { selectionLabel } from '../lib/selection-label';
+  import { swappable } from '../lib/swap';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { movePiece } from '../lib/plate-actions';
@@ -79,6 +80,7 @@
   import ImportPanel from './ImportPanel.svelte';
   import Measurements from './Measurements.svelte';
   import MirrorForm from './MirrorForm.svelte';
+  import SwapForm from './SwapForm.svelte';
   import ReadyPartForm from './ReadyPartForm.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
@@ -152,6 +154,16 @@
   });
   $effect(() => {
     if (menu.bar === 'mirrored' && !mirrored && !menu.sending) menu.bar = null;
+  });
+
+  /** The component the open form swaps. It can go meanwhile as well. */
+  const swapping = $derived.by(() => {
+    const held = core.parts.find((part) => part.id === menu.swap?.part);
+    const feature = held && swappable(held).find((one) => one.id === menu.swap?.feature);
+    return feature ? { part: held.id, feature } : null;
+  });
+  $effect(() => {
+    if (menu.bar === 'swap' && !swapping && !menu.sending) menu.bar = null;
   });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
@@ -1955,6 +1967,8 @@
           {#if overModel && menu.over}{#key `${menu.over.part}.${menu.over.feature}`}<BodyOverForm part={menu.over.part} model={overModel} />{/key}{/if}
         {:else if menu.bar === 'mirrored'}
           {#if mirrored}{#key `${mirrored.of.id}.${mirrored.image?.id}`}<MirrorForm of={mirrored.of} image={mirrored.image} />{/key}{/if}
+        {:else if menu.bar === 'swap'}
+          {#if swapping}{#key `${swapping.part}.${swapping.feature.id}`}<SwapForm part={swapping.part} feature={swapping.feature} />{/key}{/if}
         {:else}
           {#key menu.bar}<DesignForm button={menu.bar} />{/key}
         {/if}

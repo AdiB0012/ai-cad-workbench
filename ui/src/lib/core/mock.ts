@@ -144,6 +144,7 @@ import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type Kept
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { MockOptimization } from './mock-optimize';
+import { mockSwapFacts, mockSwapped, mockSwaps } from './mock-swaps';
 import { mockAnswers, mockFacts, mockFailedPrint, mockFailure, mockPrintFixes, mockReportFailure } from './mock-print-failures';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
@@ -489,16 +490,21 @@ interface EditContext {
   laying: Laying;
   /** The files the project's folder lacks. */
   lacking: ReadonlySet<string>;
+  /** What no longer fits once a component is swapped, as a test says (F-405). */
+  misfits: ToolWarning[];
 }
 
 /** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
-function withComponents(tool: string, input: unknown, proposed: Proposed, model: Model, { components }: EditContext): Proposed {
+function withComponents(tool: string, input: unknown, proposed: Proposed, model: Model, { components, misfits }: EditContext): Proposed {
   if (!proposed.model) return proposed;
   const { component, part, id, set } = (input ?? {}) as { component?: string; part?: string; id?: string; set?: { component?: string } };
   const kept = keptFor(proposed.model.parts, model.kept ?? {}, components, tool === 'set_feature' ? (set?.component ?? null) : null);
   if (typeof kept === 'string') {
     return refusal(tool, 'INVALID_INPUT', `the library has no component "${kept}"`, { field: 'component' });
   }
+  // F-405: what was made for the old one follows the new one.
+  const parts = set?.component === undefined ? null : mockSwapped(model.parts, proposed.model.parts, part!, id!, kept);
+  if (parts) return { ...proposed, model: { ...proposed.model, kept, parts }, result: { ...proposed.result, warnings: [...proposed.result.warnings, ...misfits] } };
   const open = tool === 'add_component' ? unmeasuredWords(kept[component!]!) : null;
   const warnings = [...proposed.result.warnings, ...(open === null ? [] : [{ code: 'COMPONENT_UNMEASURED', part, feature: id, message: open }])];
   return { ...proposed, model: { ...proposed.model, kept }, result: { ...proposed.result, warnings } };
@@ -1617,6 +1623,8 @@ export interface MockCore extends Core {
   onTheWay(found: Partial<Pick<OnTheWayView, 'findings' | 'nearest' | 'not_compared'>>): void;
   /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
   roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
+  /** What no longer fits once a component is swapped (F-405). */
+  misfits(found: ToolWarning[]): void;
   /** What the core measures of the open project's vehicle; a measure left out is as its limit says (F-411). */
   measured(said: MockMeasured): void;
   /** What an edit of a plan card comes to (F-407). */
@@ -3175,7 +3183,7 @@ export function createMockCore(
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow(), lacking };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow(), lacking, misfits };
   }
   /** How the committed model's parts lie on a plate of their own (F-511). */
   function layingNow(): Laying {
@@ -3214,6 +3222,9 @@ export function createMockCore(
   let onTheWay: Partial<OnTheWayView> = {};
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
+  /** What a test says no longer fits after a swap, and the last edit while it was one (F-405). */
+  let misfits: ToolWarning[] = [];
+  let swapped: { part: string; is: string; revision: number } | null = null;
   let planTried: PlanTried = { collisions: [], no_room: [], not_compared: [] };
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
@@ -4823,6 +4834,22 @@ export function createMockCore(
       streamReply(turn, scripts.shift() ?? { pieces: ['I looked at what the app tried.'] });
       return result;
     },
+    chat_ask_swap: ({ text }) => {
+      if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
+      if (atWork() !== null) return fail('program_at_work', 'a program from outside is at work in the conversation');
+      if (swapped === null || swapped.revision !== state.project?.revision) return fail('no_swap', 'the last change of the model swapped no component');
+      guest = null;
+      if (!model) return fail('no_model', 'no model is connected');
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
+      const turn = chatIds + 1;
+      const asked: ChatMessage = { ...streaming(chatIds), role: 'user', text, state: 'done', model: null, facts: mockSwapFacts(swapped.part, swapped.is, misfits) };
+      chatIds += 2;
+      state.chat = { ...state.chat, messages: [...state.chat.messages, asked, streaming(turn)], turn, plans: setAside(state.chat.plans), waiting: null };
+      const result = applied();
+      streamReply(turn, scripts.shift() ?? { pieces: ['I looked at what the swap left.'] });
+      return result;
+    },
     chat_run: ({ plan, edited, limits: most }) => {
       const card = state.chat.plans.at(-1);
       if (state.chat.waiting !== 'approval' || card?.reply !== plan || card.state !== 'proposed') {
@@ -5322,6 +5349,10 @@ export function createMockCore(
       const failure = components.remove(id);
       return failure ? Promise.reject(failure) : applied();
     },
+    component_swaps: ({ part, id }) => {
+      const swaps = mockSwaps(state.parts, part, id, components.view().components, kept, prices);
+      return swaps ? Promise.resolve(swaps) : fail('no_component', `${id} of ${part} places no component`);
+    },
     component_files_open: ({ open }) => {
       componentFiles.open(open);
       return applied();
@@ -5578,6 +5609,8 @@ export function createMockCore(
       if (tool === 'set_decisions') own.add(own.anew(decided, model.decided ?? []));
       const was = modelNow();
       commit(model, label);
+      const { part, set } = (input ?? {}) as { part?: string; set?: { component?: string } };
+      swapped = tool === 'set_feature' && part && set?.component ? { part, is: set.component, revision: state.project.revision } : null;
       if (tool === 'record_print' || tool === 'record_plate') {
         // F-114: what is printed is kept by itself, and the print counts also when that fails.
         const before = new Set(was.parts.flatMap((part) => part.prints.map(({ id }) => id)));
@@ -6148,6 +6181,9 @@ export function createMockCore(
     roomless(found) {
       roomless = found;
       publish();
+    },
+    misfits(found) {
+      misfits = found;
     },
     measured(said) {
       measured = said;

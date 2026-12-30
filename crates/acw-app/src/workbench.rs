@@ -3143,7 +3143,7 @@ impl Workbench {
         let library = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
         let model = open.path.transactions().state();
         acw_tools::swap::others::others(model, part, id, library.components())
-            .map_err(|err| Failure::new("component", err.message.clone()))
+            .map_err(|err| Failure::new("no_component", err.message.clone()))
     }
 
     /// Asks the assistant to repair what the user's last swap of a component

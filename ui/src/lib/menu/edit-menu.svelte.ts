@@ -7,6 +7,7 @@ import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
 import type { JointPick, JointStart, Piece } from '../joints/pieces';
 import type { ReadyPart } from '../ready';
+import type { Placed } from '../swap';
 import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
 import type { DesignTool } from './design-bar';
@@ -82,14 +83,16 @@ export class EditMenu {
   turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
-  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), or the one of a mirrored part (F-101). */
-  bar = $state<DesignTool | 'ready' | 'over' | 'mirrored' | null>(null);
+  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), or the one that swaps a component (F-405). */
+  bar = $state<DesignTool | 'ready' | 'over' | 'mirrored' | 'swap' | null>(null);
   /** The ready-made part its form is for. */
   ready = $state<ReadyPart>('motor_mount');
   /** The imported model its form builds a body over. */
   over = $state.raw<{ part: string; feature: string } | null>(null);
   /** The part its form mirrors, and the mirror image it changes, or `null` for a new one. */
   mirror = $state.raw<{ of: string; image: string | null } | null>(null);
+  /** The component its form puts another one in the place of: the part that holds it, and its feature there. */
+  swap = $state.raw<Placed | null>(null);
   /** The component the library sends to the bar's Component form, which takes it and clears it (F-404). */
   component = $state<string | null>(null);
   /** The blueprint whose form the bar's Import opens, which takes it and clears it; without one it asks for a file (F-700). */

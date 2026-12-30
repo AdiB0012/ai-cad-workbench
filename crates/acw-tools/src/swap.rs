@@ -890,18 +890,24 @@ pub(crate) fn misfits(
         if own && (its(&hit.a) || its(&hit.b)) {
             continue;
         }
+        // Two things that only come too close do not go into each other.
         let (code, deep) = match &hit.how {
-            Meets::Overlap { deep_mm, .. } => (HITS, *deep_mm),
-            Meets::Close { gap_mm, .. } => (HITS, *gap_mm),
-            Meets::KeepOut { deep_mm, .. } => (KEEPS_FREE, *deep_mm),
+            Meets::Overlap { deep_mm, .. } => (HITS, Some(*deep_mm)),
+            Meets::Close { .. } => (HITS, None),
+            Meets::KeepOut { deep_mm, .. } => (KEEPS_FREE, Some(*deep_mm)),
         };
         let other = if its(&hit.a) { &hit.b } else { &hit.a };
-        found.push(
-            about(code)
-                .of(deep)
-                .at_reference(crate::collisions::who(other))
-                .saying(crate::collisions::sentence(hit)),
-        );
+        let named = match &other.item {
+            Some(item) if *item != other.part => format!("{}/{item}", other.place),
+            _ => other.place.clone(),
+        };
+        let mut warning = about(code)
+            .at_reference(named)
+            .saying(crate::collisions::sentence(hit));
+        if let Some(deep) = deep {
+            warning = warning.of(deep);
+        }
+        found.push(warning);
     }
     let not_known = |one: &&crate::geometry::NotCompared| {
         was.as_ref()

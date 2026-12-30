@@ -2983,6 +2983,23 @@ export interface Unmeasured {
   basis: 'published' | 'typed' | 'unknown';
 }
 
+/** A component that may take another one's place, or the one that has it (F-405). */
+export interface SwapKind {
+  id: string;
+  spec: ComponentSpec;
+  /** For one piece: what the user noted for it in this project, else what the library has. */
+  price: { amount: number; currency: string } | null;
+}
+
+/** What a component has otherwise than the one it may take the place of: a group of its spec, or its price. */
+export type SwapDifference = ComponentSize | 'mass' | 'price';
+
+/** `component_swaps`: the component a feature places, with the sizes the project keeps of it, and the others of its kind in the library, the likest first (F-405). */
+export interface ComponentSwaps {
+  was: SwapKind;
+  others: (SwapKind & { differs: SwapDifference[] })[];
+}
+
 /** One component of the library (F-400). */
 export interface ComponentView {
   id: string;
@@ -3947,6 +3964,8 @@ export interface ToolWarning {
   part?: string;
   feature?: string;
   reference?: string;
+  /** How far something is off, in mm, where one length says it, such as how much too long a screw is. */
+  mm?: number;
   message?: string;
 }
 
@@ -4292,6 +4311,8 @@ export interface Commands {
   chat_ask_stages: { args: { plan: number }; result: Applied };
   /** Asks the assistant about the failed print the fixes slice is about, with what the app found; the photo goes along only with `photo` (F-907). */
   chat_ask_print: { args: { text: string; photo: boolean }; result: Applied };
+  /** Asks the assistant to repair what the last edit left when it swapped a component, with what the app found (F-405). */
+  chat_ask_swap: { args: { text: string }; result: Applied };
   /** Approves the plan as a run: the assistant builds its stages alone within `limits` (F-215). */
   chat_run: { args: { plan: number; edited: PlanInput | null; limits: RunLimits }; result: Applied };
   /** Answers what a stage of the run asked, one answer each; `null` takes the default (F-203, F-215). */
@@ -4435,6 +4456,8 @@ export interface Commands {
    * source (F-402). `files_url` is where the files of a new component can be had, or empty (F-403).
    */
   components_save: { args: { id: string | null; draft: ComponentDraft; files_url?: string }; result: ComponentSaved };
+  /** What the component that the feature `id` of `part` places can be swapped for (F-405); it changes nothing. */
+  component_swaps: { args: { part: string; id: string }; result: ComponentSwaps };
   /** The form of a new component opened, or closed: only an open one takes files, and a closed one forgets them (F-403). */
   component_files_open: { args: { open: boolean }; result: Applied };
   /** The system's file picker for a component's STEP file, its datasheet or both. The core reads them, and the slice says what they hold (F-403). */
@@ -4506,6 +4529,7 @@ export type ChangeCommand =
   | 'chat_answer'
   | 'chat_approve'
   | 'chat_ask_print'
+  | 'chat_ask_swap'
   | 'chat_ask_stages'
   | 'chat_run'
   | 'chat_run_answer'

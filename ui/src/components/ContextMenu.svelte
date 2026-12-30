@@ -11,6 +11,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { mirrorEntries } from '../lib/mirror-actions';
   import { fullName } from '../lib/names.svelte';
+  import { swapEntries } from '../lib/swap-actions';
   import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { selectionLabel } from '../lib/selection-label';
@@ -35,7 +36,8 @@
   /** The entries of the open menu, with a line before each new group. */
   const rows = $derived.by(() => {
     if (menu.open?.about === 'feature') {
-      return FEATURE_ENTRIES.map((id) => ({ action: actions.get(id), apart: id === 'feature.delete' }));
+      const [edit, ...others] = FEATURE_ENTRIES;
+      return [edit!, ...swapEntries(actions, core, 'feature'), ...others].map((id) => ({ action: actions.get(id), apart: id === 'feature.delete' }));
     }
     // Among several parts, the menu also shows only the selected ones, or
     // hides them (F-109); deleting stays last.
@@ -46,6 +48,8 @@
     };
     // The other side of a part, or the way from a mirrored part to its original (F-101).
     if (listed.length > 0) beforeDelete(mirrorEntries(actions, core).map((id) => ({ action: actions.get(id), group: 'mirror' })));
+    // Another component in the place of a bought one (F-405).
+    beforeDelete(swapEntries(actions, core, 'selection').map((id) => ({ action: actions.get(id), group: 'swap' })));
     if (listed.length > 0 && core.parts.length > 1) {
       beforeDelete(PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' })));
     }

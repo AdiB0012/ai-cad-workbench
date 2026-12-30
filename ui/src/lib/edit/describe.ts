@@ -227,6 +227,7 @@ function group(value: Record<string, InputValue>, part: string): string {
   } else if (kind === 'component' && typeof main === 'string') {
     const where = featureName(part, main);
     if (rest.item === 'shaft') text = t('property.shaftOf', { component: where });
+    else if (rest.item === 'middle') text = t('property.middleOf', { component: where });
     else if (typeof rest.item === 'string' && /^m\d+$/.test(rest.item)) text = t('property.holeOf', { hole: rest.item, component: where });
     else text = t('property.holesOf', { component: where });
   } else if (kind === 'at_mm' || kind === 'shape') {

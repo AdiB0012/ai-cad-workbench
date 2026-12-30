@@ -25,11 +25,14 @@
   import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
-  import { fullName } from '../lib/names.svelte';
+  import { fullName, partName } from '../lib/names.svelte';
   import { byline } from '../lib/intent';
   import { openedPart, openPart } from '../lib/project-tree';
   import { originText } from '../lib/references';
   import { canTry } from '../lib/test-piece';
+  import { whyNotAsk } from '../lib/ask';
+  import { leftBySwap } from '../lib/swap';
+  import { swapAction } from '../lib/swap-actions';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -100,6 +103,9 @@
     // The sizes nobody has measured stand in the panel already.
     return { ...answer.result, warnings: answer.result.warnings.filter((w) => w.code !== 'COMPONENT_UNMEASURED') };
   });
+  /** What the last edit left when it swapped the picked component (F-405). */
+  const left = $derived(last !== null ? leftBySwap(core) : null);
+  const swaps = $derived(selection ? swapAction({ part: selection.part, feature: selection.feature.id }) : '');
   let panel = $state<HTMLElement>();
 
   // Where the menu's "Edit" goes: the first field to change, or the panel
@@ -112,6 +118,23 @@
       run: () => (panel?.querySelector<HTMLElement>('input') ?? panel)?.focus(),
     }),
   );
+
+  $effect.pre(() => {
+    const swapped = left;
+    if (!swapped) return;
+    return actions.register({
+      id: 'swap.ask',
+      label: () => 'swap.ask',
+      title: () => 'swap.askTitle',
+      enabled: () => whyNotAsk(core) === null,
+      why: () => whyNotAsk(core),
+      run: () => {
+        const spec = core.components.components.find((c) => c.id === swapped.component)?.spec;
+        view.showAssistant();
+        void core.askAboutSwap(t('swap.askLater', { is: spec ? componentTitle(spec) : swapped.component, part: partName(swapped.part) }));
+      },
+    });
+  });
 
   // Each number that can become a parameter has its own action (NF-20).
   $effect.pre(() => {
@@ -269,6 +292,7 @@
       <ActionButton id="feature.moveUp" variant="text" />
       <ActionButton id="feature.moveDown" variant="text" />
       {#if imported && !selection.feature.suppressed}<ActionButton id={`reference.body.${selection.part}.${selection.feature.id}`} variant="text" />{/if}
+      {#if actions.has(swaps)}<ActionButton id={swaps} variant="text" />{/if}
       {#if canTry(selection.feature)}<ActionButton id="testPiece.picked" variant="text" />{/if}
     </div>
     {#if !selection.feature.settable}
@@ -340,6 +364,7 @@
     {/if}
     {#if last}
       <EditResultLine result={last} />
+      {#if left && actions.has('swap.ask')}<ActionButton id="swap.ask" variant="text" tone="secondary" />{/if}
     {/if}
   </section>
 {/if}

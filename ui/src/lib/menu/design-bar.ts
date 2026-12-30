@@ -9,6 +9,7 @@ import type { Actions } from '../actions';
 import type { CoreState } from '../core-state.svelte';
 import { t, type MessageKey } from '../i18n/index.svelte';
 import { READY_PARTS, type ReadyPart } from '../ready';
+import type { Placed } from '../swap';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
 
@@ -104,11 +105,22 @@ export function openMirror(window: Window, of: string, image: string | null, sta
 }
 
 /**
+ * Opens the form that puts another component in the place of the one `at`
+ * says (F-405). It stands beside Assemble too, where a component that is a
+ * part of its own shows with what holds it.
+ */
+export function openSwap(window: Window, at: Placed, alone: boolean): void {
+  window.menu.swap = at;
+  window.view.layoutForm = null;
+  openTool(window, 'swap', alone || window.view.mode === 'assemble' ? 'assemble' : 'design');
+}
+
+/**
  * Opens the form of the button `id`. The bar is Design's, so another `mode`
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over' | 'mirrored', mode: 'design' | 'assemble' = 'design'): void {
+export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over' | 'mirrored' | 'swap', mode: 'design' | 'assemble' = 'design'): void {
   view.mode = mode;
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');

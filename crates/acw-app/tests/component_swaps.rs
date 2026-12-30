@@ -673,7 +673,7 @@ fn the_window_swaps_a_motor_and_the_assistant_hears_what_is_left() {
     let differs = &others["others"][0]["differs"];
     assert_eq!(*differs, json!(["envelope", "mount", "shaft", "mass"]));
     let refused = run.invoke("component_swaps", json!({ "part": "mount", "id": "plate" }));
-    assert_eq!(refused.unwrap_err()["code"], "component");
+    assert_eq!(refused.unwrap_err()["code"], "no_component");
     // No swap yet, so there is nothing to ask about.
     let refused = run.invoke("chat_ask_swap", json!({ "text": "Repair it" }));
     assert_eq!(refused.unwrap_err()["code"], "no_swap");
