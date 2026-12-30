@@ -2806,7 +2806,7 @@
                   "expr": "-differential_d * 3 / 4"
                 },
                 {
-                  "expr": "differential_l / 4"
+                  "expr": "differential_case / 4"
                 }
               ],
               "id": "rear_left"
@@ -2817,7 +2817,7 @@
                   "expr": "differential_d * 3 / 4"
                 },
                 {
-                  "expr": "differential_l / 4"
+                  "expr": "differential_case / 4"
                 }
               ],
               "id": "front_left"
@@ -2828,7 +2828,7 @@
                   "expr": "-differential_d * 3 / 4"
                 },
                 {
-                  "expr": "-differential_l / 4"
+                  "expr": "-differential_case / 4"
                 }
               ],
               "id": "rear_right"
@@ -2839,7 +2839,7 @@
                   "expr": "differential_d * 3 / 4"
                 },
                 {
-                  "expr": "-differential_l / 4"
+                  "expr": "-differential_case / 4"
                 }
               ],
               "id": "front_right"
@@ -3492,7 +3492,7 @@
               "offset_mm": [
                 0.0,
                 {
-                  "expr": "-differential_l / 2"
+                  "expr": "-differential_case / 2"
                 },
                 0.0
               ],
@@ -3572,7 +3572,7 @@
               "offset_mm": [
                 0.0,
                 {
-                  "expr": "track / 2 - tyre_w / 2"
+                  "expr": "track / 2 - tyre_w / 2 + hub_depth"
                 },
                 0.0
               ],
@@ -3597,7 +3597,7 @@
               "offset_mm": [
                 0.0,
                 {
-                  "expr": "-track / 2 + tyre_w / 2"
+                  "expr": "-track / 2 + tyre_w / 2 - hub_depth"
                 },
                 0.0
               ],
@@ -3621,7 +3621,7 @@
               "offset_mm": [
                 0.0,
                 {
-                  "expr": "track / 2 - tyre_w / 2"
+                  "expr": "track / 2 - tyre_w / 2 + hub_depth"
                 },
                 0.0
               ],
@@ -3646,7 +3646,7 @@
               "offset_mm": [
                 0.0,
                 {
-                  "expr": "-track / 2 + tyre_w / 2"
+                  "expr": "-track / 2 + tyre_w / 2 - hub_depth"
                 },
                 0.0
               ],
@@ -3909,6 +3909,11 @@
           "value": "310.00 mm"
         },
         {
+          "expression": "47 mm",
+          "name": "differential_case",
+          "value": "47.00 mm"
+        },
+        {
           "expression": "38 mm",
           "name": "differential_d",
           "value": "38.00 mm"
@@ -3982,6 +3987,11 @@
           "expression": "differential_l / 2 + joint_w * 2 / 3",
           "name": "hinge_y",
           "value": "29.50 mm"
+        },
+        {
+          "expression": "0 mm",
+          "name": "hub_depth",
+          "value": "0.00 mm"
         },
         {
           "expression": "9 mm",
@@ -4349,7 +4359,7 @@
               "gearbox"
             ],
             "id": "differential",
-            "proposal": "Buy HSP Differential 38T (02024) with its bevel pinion, and measure both before the gearbox is made. No maker was found that publishes these sizes, so the library lists them as unknown.",
+            "proposal": "Buy HSP Differential 38T (02024) with its bevel pinion, and measure both before the gearbox is made. No maker was found that publishes these sizes, so the library lists them as unknown. Type them in there: the car follows them once the differential is in its place.",
             "question": "How large are the outputs of your differential, and which bearings and which bevel pinion belong to it?"
           },
           {
@@ -4366,7 +4376,7 @@
               "upright_rear"
             ],
             "id": "wheels",
-            "proposal": "The proposed wheels, ARRMA dBoots Hoons 42/100 2.9 (ARA550063), take a 17 mm hex, and the axle ends made for drive shafts of this size have one of 12 mm. So look for axles with a 17 mm hex, or for adapters. Measure how deep the hub of the wheel lies before the uprights are made.",
+            "proposal": "The proposed wheels, ARRMA dBoots Hoons 42/100 2.9 (ARA550063), take a 17 mm hex, and the axle ends made for drive shafts of this size have one of 12 mm. So look for axles with a 17 mm hex, or for adapters. Measure how deep the hub of the wheel lies before the uprights are made, and type it into the library: the wheels then stand where the rim reaches over the upright.",
             "question": "Which axles carry the wheels?"
           },
           {

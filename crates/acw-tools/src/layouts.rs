@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use acw_core::layout::{Check, Layout, Miss, Published, Rule, Slot};
+use acw_core::layout::{Check, Layout, Miss, Published, Rule, Slot, SlotSize};
 use acw_core::project_plan::{Item, ProjectPlan, Question};
 use acw_core::{ChangeSet, Dimension, Intent, ProjectState};
 use acw_print::Target;
@@ -184,8 +184,18 @@ fn made(
 ) -> Result<Made, ToolError> {
     let mut filling = Filling::new(file, language, model, library)?;
     let mut change = ChangeSet::default().set_scale(1.0 / file.one_to);
+    let mut sizes = BTreeMap::new();
     for size in &file.parameters {
         let value = filling.text(&size.value)?;
+        if let Some((slot, component, name)) = filling.one_size(&size.value) {
+            let size_of = SlotSize {
+                slot: slot.to_string(),
+                size: name.to_string(),
+                value: value.clone(),
+                of: component.title(),
+            };
+            sizes.insert(size.id.clone(), size_of);
+        }
         let mut why = filling.says(&size.why)?;
         let published: Vec<&str> = size
             .cite
@@ -246,6 +256,7 @@ fn made(
         id: file.id.clone(),
         name: filling.says(&file.name)?,
         slots,
+        sizes,
         rules,
         sources: published(file),
     });
@@ -420,6 +431,15 @@ impl<'f> Filling<'f> {
         Ok(format!("{} mm", plain(mm)))
     }
 
+    /// The slot, its component and the size that `value` is, when it is one
+    /// such size and nothing else, as `{motor.length}` is.
+    fn one_size<'t>(&self, value: &'t str) -> Option<(&'t str, &'f Component, &'t str)> {
+        let name = value.trim().strip_prefix('{')?.strip_suffix('}')?;
+        let (slot, size) = name.split_once('.')?;
+        let component = self.proposed.get(slot)?;
+        component_mm(component, size).map(|_| (slot, *component, size))
+    }
+
     /// How much further apart than their pitch circles the two gears of the
     /// first mesh rule stand, as `gear_mesh@1` works it out for two gears
     /// that are printed (F-410).
@@ -570,6 +590,7 @@ pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
         .into_iter()
         .map(|(rule, miss)| (rule.id.as_str(), miss.to_string()))
         .collect();
+    let values = model.params().evaluate();
     let slots: BTreeMap<&str, Value> = layout
         .slots
         .iter()
@@ -584,6 +605,9 @@ pub(crate) fn summary(model: &ProjectState, short: bool) -> Value {
             }
             if let Some(component) = slot.holds(model) {
                 line["component"] = json!(component);
+            } else if let Some((it, _)) = layout.brings(&slot.id, model, &values) {
+                line["component"] = json!(it.component);
+                line["in"] = json!(it.part);
             } else if let Some(proposed) = &slot.proposed {
                 line["proposed"] = json!(proposed);
             }

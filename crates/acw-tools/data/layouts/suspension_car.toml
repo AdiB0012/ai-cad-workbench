@@ -50,12 +50,17 @@ why = { en = "Over the wheels: the widest that IFMAR allows a 1:8 GT car", de = 
 [[parameters]]
 id = "tyre_d"
 value = "{wheel_front_left.diameter}"
-why = { en = "The tyres' diameter: {wheel_front_left.name}, the proposal", de = "Der Durchmesser der Reifen: {wheel_front_left.name}, der Vorschlag" }
+why = { en = "The tyres' diameter: {wheel_front_left.name}", de = "Der Durchmesser der Reifen: {wheel_front_left.name}" }
 
 [[parameters]]
 id = "tyre_w"
 value = "{wheel_front_left.length}"
-why = { en = "The tyres' width: {wheel_front_left.name}, the proposal", de = "Die Breite der Reifen: {wheel_front_left.name}, der Vorschlag" }
+why = { en = "The tyres' width: {wheel_front_left.name}", de = "Die Breite der Reifen: {wheel_front_left.name}" }
+
+[[parameters]]
+id = "hub_depth"
+value = "{wheel_front_left.below}"
+why = { en = "How deep inside the rim the hub lies, so how far the rim reaches over the upright, and 0 until it is measured: {wheel_front_left.name}", de = "Wie tief die Nabe in der Felge liegt, also wie weit die Felge über den Achsschenkel reicht, und 0, bis es gemessen ist: {wheel_front_left.name}" }
 
 [[parameters]]
 id = "track"
@@ -93,22 +98,29 @@ why = { en = "How wide a ball joint for an M3 screw is, and the room each one ge
 [[parameters]]
 id = "motor_d"
 value = "{motor.diameter}"
-why = { en = "The motor's diameter: {motor.name}, the proposal", de = "Der Durchmesser des Motors: {motor.name}, der Vorschlag" }
+why = { en = "The motor's diameter: {motor.name}", de = "Der Durchmesser des Motors: {motor.name}" }
 
 [[parameters]]
 id = "motor_l"
 value = "{motor.length}"
-why = { en = "How long the motor is without its shaft: {motor.name}, the proposal", de = "Wie lang der Motor ohne Welle ist: {motor.name}, der Vorschlag" }
+why = { en = "How long the motor is without its shaft: {motor.name}", de = "Wie lang der Motor ohne Welle ist: {motor.name}" }
 
 [[parameters]]
 id = "differential_d"
 value = "{differential.diameter}"
-why = { en = "The differential's diameter, over its bevel gear: {differential.name}, the proposal", de = "Der Durchmesser des Differenzials, über sein Kegelrad: {differential.name}, der Vorschlag" }
+why = { en = "The differential's diameter, over its bevel gear: {differential.name}", de = "Der Durchmesser des Differenzials, über sein Kegelrad: {differential.name}" }
 
 [[parameters]]
 id = "differential_l"
+value = "{differential.overall}"
+why = { en = "How long the differential is over both outputs: {differential.name}", de = "Wie lang das Differenzial über beide Ausgänge ist: {differential.name}" }
+
+# As long as nobody has measured the outputs, the library has one length for
+# both.
+[[parameters]]
+id = "differential_case"
 value = "{differential.length}"
-why = { en = "How long the differential is over both outputs: {differential.name}, the proposal", de = "Wie lang das Differenzial über beide Ausgänge ist: {differential.name}, der Vorschlag" }
+why = { en = "How long the differential is without its outputs, once they are measured: {differential.name}", de = "Wie lang das Differenzial ohne seine Ausgänge ist, sobald sie gemessen sind: {differential.name}" }
 
 [[parameters]]
 id = "drive_module"
@@ -150,37 +162,37 @@ why = { en = "Between the differential and the motor: room for the wall of the g
 [[parameters]]
 id = "drive_shaft_d"
 value = "{drive_shaft_left.diameter}"
-why = { en = "How thick a drive shaft is at its balls: {drive_shaft_left.name}, the proposal", de = "Wie dick eine Antriebswelle an ihren Kugeln ist: {drive_shaft_left.name}, der Vorschlag" }
+why = { en = "How thick a drive shaft is at its balls: {drive_shaft_left.name}", de = "Wie dick eine Antriebswelle an ihren Kugeln ist: {drive_shaft_left.name}" }
 
 [[parameters]]
 id = "drive_shaft_l"
 value = "{drive_shaft_left.longest}"
-why = { en = "How long a drive shaft is from pin to pin: {drive_shaft_left.name}, the proposal", de = "Wie lang eine Antriebswelle von Stift zu Stift ist: {drive_shaft_left.name}, der Vorschlag" }
+why = { en = "How long a drive shaft is from pin to pin: {drive_shaft_left.name}", de = "Wie lang eine Antriebswelle von Stift zu Stift ist: {drive_shaft_left.name}" }
 
 [[parameters]]
 id = "drive_shaft_whole"
 value = "{drive_shaft_left.length}"
-why = { en = "How long a drive shaft is from end to end: {drive_shaft_left.name}, the proposal", de = "Wie lang eine Antriebswelle von Ende zu Ende ist: {drive_shaft_left.name}, der Vorschlag" }
+why = { en = "How long a drive shaft is from end to end: {drive_shaft_left.name}", de = "Wie lang eine Antriebswelle von Ende zu Ende ist: {drive_shaft_left.name}" }
 
 [[parameters]]
 id = "shock_d"
 value = "{shock_front_left.diameter}"
-why = { en = "How wide a shock is with its spring: {shock_front_left.name}, the proposal", de = "Wie breit ein Dämpfer mit seiner Feder ist: {shock_front_left.name}, der Vorschlag" }
+why = { en = "How wide a shock is with its spring: {shock_front_left.name}", de = "Wie breit ein Dämpfer mit seiner Feder ist: {shock_front_left.name}" }
 
 [[parameters]]
 id = "shock_eye"
 value = "{shock_front_left.eye}"
-why = { en = "How thick the eyes of a shock are, along the screw: {shock_front_left.name}, the proposal", de = "Wie dick die Augen eines Dämpfers sind, entlang der Schraube: {shock_front_left.name}, der Vorschlag" }
+why = { en = "How thick the eyes of a shock are, along the screw: {shock_front_left.name}", de = "Wie dick die Augen eines Dämpfers sind, entlang der Schraube: {shock_front_left.name}" }
 
 [[parameters]]
 id = "shock_longest"
 value = "{shock_front_left.longest}"
-why = { en = "How long a shock is from eye to eye when it is pulled out: {shock_front_left.name}, the proposal", de = "Wie lang ein Dämpfer von Auge zu Auge ist, wenn er ausgezogen ist: {shock_front_left.name}, der Vorschlag" }
+why = { en = "How long a shock is from eye to eye when it is pulled out: {shock_front_left.name}", de = "Wie lang ein Dämpfer von Auge zu Auge ist, wenn er ausgezogen ist: {shock_front_left.name}" }
 
 [[parameters]]
 id = "shock_shortest"
 value = "{shock_front_left.shortest}"
-why = { en = "How long a shock is from eye to eye when it is pushed together: {shock_front_left.name}, the proposal", de = "Wie lang ein Dämpfer von Auge zu Auge ist, wenn er zusammengedrückt ist: {shock_front_left.name}, der Vorschlag" }
+why = { en = "How long a shock is from eye to eye when it is pushed together: {shock_front_left.name}", de = "Wie lang ein Dämpfer von Auge zu Auge ist, wenn er zusammengedrückt ist: {shock_front_left.name}" }
 
 [[parameters]]
 id = "shock_l"
@@ -240,17 +252,17 @@ why = { en = "How far behind the front axle the steering rack lies: clear of the
 [[parameters]]
 id = "servo_l"
 value = "{servo.length}"
-why = { en = "How long the steering servo is: {servo.name}, the proposal", de = "Wie lang das Lenkservo ist: {servo.name}, der Vorschlag" }
+why = { en = "How long the steering servo is: {servo.name}", de = "Wie lang das Lenkservo ist: {servo.name}" }
 
 [[parameters]]
 id = "servo_w"
 value = "{servo.width}"
-why = { en = "How wide the steering servo is: {servo.name}, the proposal", de = "Wie breit das Lenkservo ist: {servo.name}, der Vorschlag" }
+why = { en = "How wide the steering servo is: {servo.name}", de = "Wie breit das Lenkservo ist: {servo.name}" }
 
 [[parameters]]
 id = "servo_h"
 value = "{servo.height}"
-why = { en = "How high the steering servo is: {servo.name}, the proposal", de = "Wie hoch das Lenkservo ist: {servo.name}, der Vorschlag" }
+why = { en = "How high the steering servo is: {servo.name}", de = "Wie hoch das Lenkservo ist: {servo.name}" }
 
 [[parameters]]
 id = "steer_h"
@@ -293,32 +305,32 @@ why = { en = "How far ahead of the middle of the car the battery has its own: ha
 [[parameters]]
 id = "esc_l"
 value = "{esc.length}"
-why = { en = "How long the speed controller is: {esc.name}, the proposal", de = "Wie lang der Regler ist: {esc.name}, der Vorschlag" }
+why = { en = "How long the speed controller is: {esc.name}", de = "Wie lang der Regler ist: {esc.name}" }
 
 [[parameters]]
 id = "esc_w"
 value = "{esc.width}"
-why = { en = "How wide the speed controller is: {esc.name}, the proposal", de = "Wie breit der Regler ist: {esc.name}, der Vorschlag" }
+why = { en = "How wide the speed controller is: {esc.name}", de = "Wie breit der Regler ist: {esc.name}" }
 
 [[parameters]]
 id = "esc_h"
 value = "{esc.height}"
-why = { en = "How high the speed controller is: {esc.name}, the proposal", de = "Wie hoch der Regler ist: {esc.name}, der Vorschlag" }
+why = { en = "How high the speed controller is: {esc.name}", de = "Wie hoch der Regler ist: {esc.name}" }
 
 [[parameters]]
 id = "receiver_l"
 value = "{receiver.length}"
-why = { en = "How long the receiver is: {receiver.name}, the proposal", de = "Wie lang der Empfänger ist: {receiver.name}, der Vorschlag" }
+why = { en = "How long the receiver is: {receiver.name}", de = "Wie lang der Empfänger ist: {receiver.name}" }
 
 [[parameters]]
 id = "receiver_w"
 value = "{receiver.width}"
-why = { en = "How wide the receiver is: {receiver.name}, the proposal", de = "Wie breit der Empfänger ist: {receiver.name}, der Vorschlag" }
+why = { en = "How wide the receiver is: {receiver.name}", de = "Wie breit der Empfänger ist: {receiver.name}" }
 
 [[parameters]]
 id = "receiver_h"
 value = "{receiver.height}"
-why = { en = "How high the receiver is: {receiver.name}, the proposal", de = "Wie hoch der Empfänger ist: {receiver.name}, der Vorschlag" }
+why = { en = "How high the receiver is: {receiver.name}", de = "Wie hoch der Empfänger ist: {receiver.name}" }
 
 # --- Skeleton ---------------------------------------------------------------
 
@@ -515,7 +527,7 @@ proposed = "hsp-02024-differential"
 held_by = "gearbox"
 on = { skeleton = "rear_axle" }
 anchor = { axis = "Z" }
-offset = ["0 mm", "-differential_l / 2", "0 mm"]
+offset = ["0 mm", "-differential_case / 2", "0 mm"]
 
 [[slots]]
 id = "battery"
@@ -549,7 +561,8 @@ proposed = "flysky-fs-ia6b"
 held_by = "top_deck"
 on = { skeleton = "receiver_bay" }
 
-# A wheel stands with its inner side at the end of its axle.
+# The inner side of each wheel stays where it is, however deep its hub lies in
+# the rim. The hub sits on the end of the axle.
 [[slots]]
 id = "wheel_front_left"
 name = { en = "Front left wheel", de = "Rad vorne links" }
@@ -558,7 +571,7 @@ proposed = "arrma-dboots-hoons-42-100"
 held_by = "upright_front"
 on = { skeleton = "front_axle" }
 anchor = { axis = "Z" }
-offset = ["0 mm", "track / 2 - tyre_w / 2", "0 mm"]
+offset = ["0 mm", "track / 2 - tyre_w / 2 + hub_depth", "0 mm"]
 
 [[slots]]
 id = "wheel_front_right"
@@ -569,7 +582,7 @@ held_by = "upright_front"
 on = { skeleton = "front_axle" }
 anchor = { axis = "Z" }
 flip = true
-offset = ["0 mm", "-track / 2 + tyre_w / 2", "0 mm"]
+offset = ["0 mm", "-track / 2 + tyre_w / 2 - hub_depth", "0 mm"]
 
 [[slots]]
 id = "wheel_rear_left"
@@ -579,7 +592,7 @@ proposed = "arrma-dboots-hoons-42-100"
 held_by = "upright_rear"
 on = { skeleton = "rear_axle" }
 anchor = { axis = "Z" }
-offset = ["0 mm", "track / 2 - tyre_w / 2", "0 mm"]
+offset = ["0 mm", "track / 2 - tyre_w / 2 + hub_depth", "0 mm"]
 
 [[slots]]
 id = "wheel_rear_right"
@@ -590,7 +603,7 @@ held_by = "upright_rear"
 on = { skeleton = "rear_axle" }
 anchor = { axis = "Z" }
 flip = true
-offset = ["0 mm", "-track / 2 + tyre_w / 2", "0 mm"]
+offset = ["0 mm", "-track / 2 + tyre_w / 2 - hub_depth", "0 mm"]
 
 # From the output of the differential to the upright. Its two ends stand as far
 # past the pins.
@@ -667,10 +680,10 @@ turn = ["0 deg", "0 deg", "180 deg"]
 on = { skeleton = "deck" }
 at = ["-wheelbase / 2", "0 mm"]
 holes = [
-  { id = "rear_left", at = ["-differential_d * 3 / 4", "differential_l / 4"] },
-  { id = "front_left", at = ["differential_d * 3 / 4", "differential_l / 4"] },
-  { id = "rear_right", at = ["-differential_d * 3 / 4", "-differential_l / 4"] },
-  { id = "front_right", at = ["differential_d * 3 / 4", "-differential_l / 4"] },
+  { id = "rear_left", at = ["-differential_d * 3 / 4", "differential_case / 4"] },
+  { id = "front_left", at = ["differential_d * 3 / 4", "differential_case / 4"] },
+  { id = "rear_right", at = ["-differential_d * 3 / 4", "-differential_case / 4"] },
+  { id = "front_right", at = ["differential_d * 3 / 4", "-differential_case / 4"] },
 ]
 joint = { kind = "screws", size = "M3x5.7", into = "heat_insert" }
 
@@ -1005,7 +1018,7 @@ blocks = ["motor_mount", "gearbox"]
 [[questions]]
 id = "differential"
 question = { en = "How large are the outputs of your differential, and which bearings and which bevel pinion belong to it?", de = "Wie groß sind die Ausgänge Ihres Differenzials, und welche Lager und welches Kegelritzel gehören dazu?" }
-proposal = { en = "Buy {differential.name} with its bevel pinion, and measure both before the gearbox is made. No maker was found that publishes these sizes, so the library lists them as unknown.", de = "Kaufen Sie {differential.name} mit seinem Kegelritzel, und messen Sie beide, bevor der Getriebekasten gemacht wird. Kein Hersteller wurde gefunden, der diese Maße veröffentlicht, deshalb führt die Bibliothek sie als unbekannt." }
+proposal = { en = "Buy {differential.name} with its bevel pinion, and measure both before the gearbox is made. No maker was found that publishes these sizes, so the library lists them as unknown. Type them in there: the car follows them once the differential is in its place.", de = "Kaufen Sie {differential.name} mit seinem Kegelritzel, und messen Sie beide, bevor der Getriebekasten gemacht wird. Kein Hersteller wurde gefunden, der diese Maße veröffentlicht, deshalb führt die Bibliothek sie als unbekannt. Tragen Sie sie dort ein: Das Auto folgt ihnen, sobald das Differenzial an seinem Platz ist." }
 cite = ["differentials"]
 blocks = ["gearbox"]
 
@@ -1018,7 +1031,7 @@ blocks = ["upright_rear"]
 [[questions]]
 id = "wheels"
 question = { en = "Which axles carry the wheels?", de = "Welche Achsen tragen die Räder?" }
-proposal = { en = "The proposed wheels, {wheel_front_left.name}, take a 17 mm hex, and the axle ends made for drive shafts of this size have one of 12 mm. So look for axles with a 17 mm hex, or for adapters. Measure how deep the hub of the wheel lies before the uprights are made.", de = "Die vorgeschlagenen Räder, {wheel_front_left.name}, brauchen einen Sechskant von 17 mm, und die Achsen für Antriebswellen dieser Größe haben einen von 12 mm. Suchen Sie also Achsen mit 17 mm oder Adapter. Messen Sie, wie tief die Nabe im Rad liegt, bevor die Achsschenkel und Radträger gemacht werden." }
+proposal = { en = "The proposed wheels, {wheel_front_left.name}, take a 17 mm hex, and the axle ends made for drive shafts of this size have one of 12 mm. So look for axles with a 17 mm hex, or for adapters. Measure how deep the hub of the wheel lies before the uprights are made, and type it into the library: the wheels then stand where the rim reaches over the upright.", de = "Die vorgeschlagenen Räder, {wheel_front_left.name}, brauchen einen Sechskant von 17 mm, und die Achsen für Antriebswellen dieser Größe haben einen von 12 mm. Suchen Sie also Achsen mit 17 mm oder Adapter. Messen Sie, wie tief die Nabe im Rad liegt, bevor die Achsschenkel und Radträger gemacht werden, und tragen Sie es in die Bibliothek ein: Dann stehen die Räder so, dass die Felge über den Achsschenkel reicht." }
 cite = ["ifmar-gt"]
 blocks = ["upright_front", "upright_rear"]
 

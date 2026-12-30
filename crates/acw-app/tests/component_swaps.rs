@@ -30,6 +30,7 @@ use acw_print::Catalog;
 use acw_rules::component::Component;
 use acw_store::Project;
 use acw_store::session::load_state;
+use acw_tools::assembly::slot_input;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
 use acw_tools::{CommandPath, Envelope, LibraryExecutor, Warning};
@@ -171,13 +172,16 @@ fn made_up_ones() -> Vec<Component> {
         ),
         differential("small-differential", [26.0, 18.0], (5.0, 14.0), "MR105ZZ"),
         differential("differential", [38.0, 30.0], (10.0, 17.0), "6700ZZ"),
+        // Both as long over their outputs as the one the layout proposes.
+        differential("long-case", [38.0, 30.0], (10.0, 8.5), "6700ZZ"),
+        differential("short-case", [36.0, 28.0], (10.0, 9.5), "6700ZZ"),
         shock("shock", 100.0, 75.0, ("M3", 3.1)),
         shock("long-shock", 112.0, 80.0, ("M4", 4.1)),
     ]
 }
 
 /// An empty project made for PLA on a P1S.
-fn project(root: &Path) -> Bench {
+fn empty(root: &Path) -> Bench {
     let catalog = Catalog::builtin().unwrap();
     let mut library = catalog.components().to_vec();
     library.extend(made_up_ones());
@@ -187,6 +191,12 @@ fn project(root: &Path) -> Bench {
     let mut bench = Bench { path };
     let pla = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     bench.does("set_target", pla);
+    bench
+}
+
+/// The same with two planes for things to stand on.
+fn project(root: &Path) -> Bench {
+    let mut bench = empty(root);
     for (name, high) in [("under", 0), ("deck", 5)] {
         let plane = json!({ "plane": "XY", "offset_mm": high });
         let input = json!({ "name": name, "plane": plane, "intent": "Where things stand" });
@@ -655,6 +665,67 @@ fn a_mount_in_pieces_follows_like_a_whole_one() {
 }
 
 /// A swap that cannot work changes nothing and says why.
+/// ACW-247: in a car that started from a layout, the ready-made housing takes
+/// the place of the differential that stood there by itself. A swap of the one
+/// it holds takes the layout's sizes along, makes the housing again, and is
+/// one step. No second differential comes of it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_swap_in_a_car_from_a_layout_takes_its_sizes_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bench = empty(dir.path());
+    bench.does("start_layout", json!({ "layout": "suspension_car" }));
+    let differentials = |bench: &Bench| -> Vec<String> {
+        let state = bench.path.transactions().state();
+        let all = state.part_ids().flat_map(|part| pieces::own(state, part));
+        let bought = all.filter(|feature| feature["type"] == "component");
+        let bought = bought.map(|feature| feature["component"].as_str().unwrap().to_owned());
+        let bought: Vec<String> = bought.collect();
+        let values = state.params().evaluate();
+        let held = state.layout().holds("differential", state, &values);
+        assert_eq!(held.as_ref(), bought.last());
+        let broken = state.layout().misses(state);
+        assert!(broken.is_empty(), "{broken:?}");
+        bought
+    };
+    let slot = |bench: &Bench| {
+        let layout = bench.path.transactions().state().layout();
+        slot_input(layout.slot("differential").unwrap())
+    };
+    let mut alone = slot(&bench);
+    alone.insert("component".into(), json!("long-case"));
+    bench.does("place_part", json!(alone));
+    let of = |expr: &str| json!({ "expr": expr });
+    let values = json!({ "differential": "long-case", "hinge_y": of("hinge_y"),
+        "hinge_z": of("hinge_drop"), "axis_h": of("axle_h - ride_height - plate_t") });
+    bench.ready("differential_housing", values);
+    let stands = json!({ "part": "mount", "on": { "skeleton": "rear_axle" } });
+    let put = bench.does("place_part", stands);
+    assert!(put.warnings.iter().any(|one| one.code == "SLOT_BROUGHT"));
+    assert_eq!(differentials(&bench), ["long-case"]);
+    let before = bench.path.transactions().state().clone();
+
+    let made = bench.swap("mount", "differential", "short-case");
+    assert!(made.ok, "{:?}", made.error);
+    assert_eq!(differentials(&bench), ["short-case"]);
+    for line in [
+        "differential_case: 30 mm to 28 mm",
+        "differential_d: 38 mm to 36 mm",
+        "mount_case_l: 30 mm to 28 mm",
+    ] {
+        let said = made.followed.iter().filter(|one| *one == line).count();
+        assert_eq!(said, 1, "{line}: {:?}", made.followed);
+    }
+    // The outputs end where they did, and so nothing hangs elsewhere.
+    let moved = made.followed.iter().any(|one| one.starts_with("hinge_y"));
+    assert!(!moved, "{:?}", made.followed);
+    assert_eq!(says(&made), Vec::<&Warning>::new());
+    let sizes = made.warnings.iter().filter(|one| one.code == "SLOT_SIZES");
+    assert_eq!(sizes.count(), 1, "{:?}", made.warnings);
+    undo(&mut bench.path);
+    assert_eq!(bench.path.transactions().state(), &before);
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_swap_that_cannot_work_changes_nothing_and_says_why() {

@@ -334,6 +334,9 @@ pub fn rename_parameter(
             *quantity = follow(quantity)?;
         }
     }
+    if let Some(size) = layout.sizes.remove(name) {
+        layout.sizes.insert(to.to_string(), size);
+    }
     if layout != *model.layout() {
         change = change.set_layout(layout);
     }
@@ -394,6 +397,11 @@ pub fn delete_parameter(
     let record = intent_record(name);
     if model.intent(&record).is_some() {
         change.intents.insert(record, None);
+    }
+    // So does what the layout says of it (F-413).
+    let mut layout = model.layout().clone();
+    if layout.sizes.remove(name).is_some() {
+        change = change.set_layout(layout);
     }
     let mut outcome = Outcome::measured(&DeletedParameter {
         name: name.to_string(),

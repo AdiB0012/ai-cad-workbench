@@ -135,6 +135,20 @@ describe('a project that starts from a layout', () => {
     expect(state.places.map((place) => place.place)).toEqual(['battery']);
   });
 
+  it('shows a place as full when a part brings its component along', async () => {
+    const { state } = await started();
+    const slot = () => state.layout!.slots.find((one) => one.id === 'battery')!;
+    expect(slot()).toMatchObject({ component: null, brought_by: null });
+    const component = slot().proposed!;
+    expect((await state.edit('create_part', { part: 'tray' }, 'Make a tray'))?.error).toBeNull();
+    const held = { part: 'tray', id: 'battery', component, on: { plane: 'XY' }, intent: 'Its own battery' };
+    expect((await state.edit('add_component', held, 'Around it'))?.error).toBeNull();
+    // Only where the part stands does it bring anything.
+    expect(slot()).toMatchObject({ component: null, brought_by: null });
+    expect((await state.edit('place_part', { part: 'tray', on: { skeleton: 'battery_bay' } }, 'Place it'))?.error).toBeNull();
+    expect(slot()).toMatchObject({ component, brought_by: 'tray' });
+  });
+
   it('says which rule a change of the user breaks, and lets go of one only with a click and a reason', async () => {
     const { state } = await started();
     const rule = () => state.layout!.rules.find((one) => one.id === 'width')!;
