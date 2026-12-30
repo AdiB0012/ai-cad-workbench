@@ -20,7 +20,7 @@
   const shown = $derived(core.parts.find(({ id }) => id === part));
   const says = $derived({ part: partName(part), printer: shown?.made_for?.target?.printer.name ?? '' });
   const again = $derived(inPieces(shown));
-  const picked = $derived(shown?.cuts?.some(({ joint }) => joint) ?? false);
+  const picked = $derived(shown?.cuts_picked ?? false);
   const looking = $derived(view.splitting === part);
   /** Whether the last try did not work: the answer below says why. */
   const refused = $derived(core.answer?.tool === 'split_part' && !core.answer.result.ok);

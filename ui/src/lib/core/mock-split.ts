@@ -90,7 +90,7 @@ export function mockSplit(args: Record<string, unknown>, parts: PartView[], box:
   const whole = parts.find((part) => part.id === id);
   if (!whole) return { code: 'INVALID_INPUT', message: `there is no part "${id}"`, field: 'part' };
   const others = parts.filter(({ piece }) => piece?.of !== id);
-  const { printed_as: _, cuts: __, ...plain } = whole;
+  const { printed_as: _, cuts: __, cuts_picked: ___, ...plain } = whole;
   if (asked?.length === 0) {
     return { parts: others.map((part) => (part === whole ? plain : part)), measure: { part: id, pieces: [], cuts: [], joints: [] }, warnings: [] };
   }
@@ -145,7 +145,7 @@ export function mockSplit(args: Record<string, unknown>, parts: PartView[], box:
   const sizes = boxes.map(({ min, max }) => max.map((v, i) => Math.round((v - min[i]!) * 1e3) / 1e3));
   const fits = sizes.map((size) => Math.max(...size) <= most_mm);
   return {
-    parts: [...others.map((part) => (part === whole ? { ...plain, printed_as: pieces.map((piece) => piece.id), cuts } : part)), ...pieces, ...pins],
+    parts: [...others.map((part) => (part === whole ? { ...plain, printed_as: pieces.map((piece) => piece.id), cuts, ...(asked && { cuts_picked: true }) } : part)), ...pieces, ...pins],
     measure: {
       part: id,
       pieces: pieces.map((piece, i) => ({ part: piece.id, number: i + 1, numbered: 'body.start', size_mm: sizes[i], fits: fits[i] })),
@@ -229,7 +229,7 @@ export class MockSplitting {
   }
 
   /** Looks at the parts as the window is about to show them. */
-  follow(project: { folder: string; revision: number } | null, free: boolean, parts: PartView[], checks: PartChecks[]): void {
+  follow(project: { folder: string; revision: number; replayed: boolean } | null, free: boolean, parts: PartView[], checks: PartChecks[]): void {
     this.offer = null;
     if (!project || this.opened?.folder !== project.folder) {
       this.opened = project;
@@ -249,10 +249,13 @@ export class MockSplitting {
       if (!fit) continue;
       const key = `${part.id} ${fit.state}`;
       if (!fit.tooBig) this.declined.delete(part.id);
-      else if (!seen.tooBig && this.tried.has(key)) this.declined.add(part.id);
+      else if (!seen.tooBig && this.tried.has(key)) {
+        if (project.replayed) this.declined.add(part.id);
+        else this.tried.delete(key);
+      }
       this.seen.set(part.id, { split, tooBig: fit.tooBig });
       if (!fit.tooBig || this.declined.has(part.id) || !free || this.mode === 'off' || this.offer) continue;
-      this.offer = { part: part.id, by_itself: this.mode === 'auto' && this.atWork && !this.tried.has(key) && !part.cuts?.some(({ joint }) => joint), state: key };
+      this.offer = { part: part.id, by_itself: this.mode === 'auto' && this.atWork && !this.tried.has(key) && !part.cuts_picked, state: key };
     }
   }
 

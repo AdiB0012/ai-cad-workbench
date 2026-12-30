@@ -94,6 +94,13 @@ test('the app splits a part by itself, and anew once a piece is too big, each as
   await expect(checks(page, 'motor_mount_2')).toContainText('Too big for the printer');
   await expect(card(page)).toHaveCount(0);
   expect(await splits(page)).toHaveLength(2);
+
+  // Once the pieces have fitted, the same size is a new case (F-804).
+  await lengthen(page, 486);
+  await expect(checks(page, 'motor_mount_2')).not.toContainText('Too big for the printer');
+  await lengthen(page, 600);
+  await expect(pieces(page)).toHaveCount(5);
+  expect(await splits(page)).toHaveLength(3);
 });
 
 test('the card stands in Design alone and leaves the selection free, and the app splits where that shows (F-804)', async ({ page }) => {
@@ -151,22 +158,22 @@ test('a split that the app could not make is a question with the reason (F-804)'
   expect(await splits(page)).toHaveLength(1);
 });
 
-test('the app asks before new cuts take a joint that the user picked (F-804, F-507)', async ({ page }) => {
+for (const [what, joint] of [['cut', undefined], ['joint', 'screw_flange']] as const) test(`the app asks before new cuts take a ${what} that the user picked (F-804, F-507)`, async ({ page }) => {
   await start(page);
   await lengthen(page, 486);
-  const error = await page.evaluate(async () => {
+  const error = await page.evaluate(async (joint) => {
     const core = window.__acwMockCore!;
     const { project } = (await core.invoke('project_snapshot')).slices;
-    const input = { part: 'motor_mount', cuts: [{ id: 'c1', across: 'X', at_mm: 243, joint: 'screw_flange' }] };
+    const input = { part: 'motor_mount', cuts: [{ id: 'c1', across: 'X', at_mm: 243, ...(joint && { joint }) }] };
     const { result } = await core.invoke('edit_call', { tool: 'split_part', input, label: 'Split', based_on: project!.revision } as never);
     return result.error;
-  });
+  }, joint);
   expect(error).toBeNull();
   await expect(pieces(page).first()).toBeVisible();
   const settings = await pickMode(page, 'Split it by itself');
   await settings.getByRole('button', { name: 'Close' }).click();
   await lengthen(page, 600);
   await expect(card(page)).toContainText('A piece of Motor mount is too big for the Bambu Lab P1S now.');
-  await expect(card(page)).toContainText('To keep the ones you picked, move the cuts yourself.');
+  await expect(card(page)).toContainText('New cuts from the app replace the cuts and joints you picked.');
   expect(await splits(page)).toEqual(['Split']);
 });

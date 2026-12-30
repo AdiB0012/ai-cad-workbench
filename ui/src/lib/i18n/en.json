@@ -1740,7 +1740,7 @@
   "split.ask": "The app can cut it into pieces that fit, join them and number them.",
   "split.pieceTooBig": "A piece of {part} is too big for the {printer} now.",
   "split.askAgain": "The app can look for new cuts.",
-  "split.askPicked": "The app can look for new cuts, and then picks the joints anew. To keep the ones you picked, move the cuts yourself.",
+  "split.askPicked": "New cuts from the app replace the cuts and joints you picked. To keep yours, move the cuts yourself.",
   "split.byItself": "{part} was too big for the {printer}, so the app split it.",
   "split.notNow": "Not now",
   "split.notNowTitle": "Leave the part as it is. The app asks again only once the part has fitted the printer and gets too big anew",

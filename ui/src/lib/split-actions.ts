@@ -44,7 +44,7 @@ const inHand = (view: View, menu: EditMenu): boolean => menu.bar !== null || vie
 const showsPieces = (view: View): boolean => view.mode === 'design' || view.mode === 'print';
 
 /** The part in the state it has now. */
-const thisTry = (core: CoreState, part: string): string => `${part}@${core.project?.revision ?? 0}`;
+const thisTry = (core: CoreState, part: string): string => `${core.project?.folder} ${part}@${core.project?.revision ?? 0}`;
 
 /**
  * Splits the part that the core says to split without a question, in the
@@ -58,7 +58,7 @@ export function splitByItself(core: CoreState, view: View, menu: EditMenu): void
   const { part } = offer;
   view.splitTried = thisTry(core, part);
   void split(core, view, part, 'edit.splitItself').then((done) => {
-    if (done) view.splitItself = { part, revision: core.project?.revision ?? 0 };
+    if (done) view.splitItself = { part, as: thisTry(core, part) };
   });
 }
 
@@ -72,7 +72,7 @@ export function splitByItself(core: CoreState, view: View, menu: EditMenu): void
 export function splitCard(core: CoreState, view: View, menu: EditMenu): { part: string; done: boolean } | null {
   if (view.mode !== 'design' || inHand(view, menu)) return null;
   const note = view.splitItself;
-  if (note && note.revision === core.project?.revision) return { part: note.part, done: true };
+  if (note && note.as === thisTry(core, note.part)) return { part: note.part, done: true };
   const { offer } = core.splitting;
   const asks = offer !== null && (!offer.by_itself || view.splitTried === thisTry(core, offer.part));
   return asks ? { part: offer.part, done: false } : null;

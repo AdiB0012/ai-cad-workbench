@@ -3100,6 +3100,8 @@ export function createMockCore(
    * its parameter with `before`.
    */
   let steps: { undo: (Model | null)[]; redo: (Model | null)[] } = { undo: [], redo: [] };
+  /** The `steps` that the last undo or redo went through: an edit makes new ones. */
+  let replayed: typeof steps | null = null;
   /** Every mesh file made so far, by handle, as the project's cache keeps them. */
   const meshFiles = new Map<string, ArrayBuffer>();
   /** Each part's box, as the meshes show it, for `measure`. */
@@ -4131,7 +4133,7 @@ export function createMockCore(
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
     // F-804: whether a part is too big, once nothing waits for the user.
     const free = state.preview === null && state.chat.turn === null && !['review', 'run', 'confirmation'].includes(state.chat.waiting ?? '') && state.recovery === null;
-    splitting.follow(state.project && { folder: state.project.folder, revision: modelRevision }, free, state.parts, state.checks);
+    splitting.follow(state.project && { folder: state.project.folder, revision: modelRevision, replayed: replayed === steps }, free, state.parts, state.checks);
     state.splitting = splitting.view();
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
@@ -4456,6 +4458,7 @@ export function createMockCore(
 
   /** Takes one step to the other side of the undo history. */
   function stepOnce(from: 'undo' | 'redo'): void {
+    replayed = steps;
     const [label = '', ...rest] = state.history[from];
     const to = from === 'undo' ? 'redo' : 'undo';
     state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] };

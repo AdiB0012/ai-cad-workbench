@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use acw_core::pieces::{self, Side, Split};
 use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions, Why};
-use acw_tools::split::cuts_of;
+use acw_tools::split::{cuts_of, has_own, picked};
 use acw_tools::ties::Kind;
 use acw_tools::{
     CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
@@ -512,6 +512,7 @@ fn the_cuts_a_part_has_can_be_asked_for_again() {
     ]);
     let made = bench.done("split_part", json!({ "part": PLATE, "cuts": cuts }));
     assert_eq!(json!(cuts_of(bench.state(), PLATE)), cuts);
+    assert!(picked(bench.state(), PLATE));
     let measure = Value::Object(made.measure);
     assert_eq!(measure["cuts"][0]["within"], Value::Null);
     assert_eq!(measure["cuts"][1]["within"], cuts[1]["within"]);
@@ -519,6 +520,13 @@ fn the_cuts_a_part_has_can_be_asked_for_again() {
     let before = (bench.split_of(PLATE), bench.parts().join(" "));
     bench.done("split_part", json!({ "part": PLATE, "cuts": cuts }));
     assert_eq!((bench.split_of(PLATE), bench.parts().join(" ")), before);
+
+    // A cut that only has a place is somebody's too, and one the app found is not.
+    let only = json!([{ "id": "c", "across": "X", "at_mm": 243 }]);
+    bench.done("split_part", json!({ "part": PLATE, "cuts": only }));
+    assert!(picked(bench.state(), PLATE));
+    bench.done("split_part", json!({ "part": PLATE }));
+    assert!(!picked(bench.state(), PLATE));
 }
 
 /// The joint picker of a cut: every kind that fits there, before anybody
@@ -553,6 +561,30 @@ fn a_cut_says_which_joints_fit_it_before_it_is_made() {
     ] });
     let both = bench.joints_at(&cross, "short", Some(true));
     assert!(both.ok, "{:?}", both.error);
+
+    // Between the ends of a rim 1.2 mm wide no kind has room. Those two are only
+    // cut, and what the picker says goes for the others, also in the call.
+    let rim = |joint: &str| {
+        json!({ "part": PLATE, "cuts": [
+            { "id": "rim", "across": "Y", "at_mm": 48.8 },
+            { "id": "short", "across": "X", "at_mm": 243, "joint": joint },
+        ] })
+    };
+    let found = bench.joints_at(&rim("pins"), "short", None);
+    assert!(found.ok, "{:?}", found.error);
+    let found = Value::Object(found.measure);
+    let options = found["joints"].as_array().unwrap();
+    let pins = options.iter().find(|o| o["kind"] == "pins").unwrap();
+    assert_eq!(pins["fits"], true);
+    let done = bench.done("split_part", rim("pins"));
+    assert!(
+        codes(&done).contains(&"JOINT_LEFT_OUT"),
+        "{:?}",
+        codes(&done)
+    );
+    let joints = bench.split_of(PLATE).joints;
+    assert_eq!(joints.iter().filter(|j| j.cut == "short").count(), 1);
+    bench.done("split_part", json!({ "part": PLATE, "cuts": [] }));
 
     // A call that is refused says why, and so does a cut that is not there.
     let outside = json!({ "part": PLATE, "cuts": [{ "id": "c1", "across": "X", "at_mm": 900 }] });
@@ -661,7 +693,7 @@ fn what_a_piece_takes_from_the_whole_plate_is_changed_there() {
 #[test]
 fn what_a_piece_has_for_itself_stays_in_its_place_when_the_cuts_move() {
     let mut bench = Bench::split();
-    assert!(!acw_tools::split::has_own(bench.state(), PLATE));
+    assert!(!has_own(bench.state(), PLATE));
     let peg = |part: &str, id: &str, x: f64| {
         json!({ "part": part, "id": id, "intent": "Hangs it up", "kind": "plain",
             "diameter_mm": 4, "on": { "face": "body.end" }, "at": [{ "id": "a", "at_mm": [x, 0] }] })
@@ -698,7 +730,7 @@ fn what_a_piece_has_for_itself_stays_in_its_place_when_the_cuts_move() {
             .collect()
     };
     assert_eq!(has(&bench, "deck_2"), ["peg", "hook"]);
-    assert!(acw_tools::split::has_own(bench.state(), PLATE));
+    assert!(has_own(bench.state(), PLATE));
     let joints = bench.split_of(PLATE).joints;
     let pairs: Vec<(&str, [&str; 2])> = joints
         .iter()

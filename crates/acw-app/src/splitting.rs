@@ -67,8 +67,8 @@ pub struct Look {
     part: String,
     /// Whether it prints in pieces.
     split: bool,
-    /// Whether new cuts could lose what the user made: a joint they picked, or
-    /// a feature of one piece alone.
+    /// Whether new cuts could lose what the user made: a cut or a joint they
+    /// picked, or a feature of one piece alone.
     touched: bool,
     /// `None` while the checks do not know.
     fit: Option<Fit>,
@@ -86,7 +86,7 @@ pub fn looks(
         .map(|part| Look {
             part: part.id.clone(),
             split: !part.printed_as.is_empty(),
-            touched: part.cuts.iter().any(|cut| cut.joint.is_some()) || has_own(&part.id),
+            touched: part.cuts_picked || has_own(&part.id),
             fit: fit(part, checks),
         })
         .collect()
@@ -117,17 +117,17 @@ pub struct Splitting {
 
 impl Splitting {
     /// Takes the parts as they are now. `project` is the open one's folder
-    /// and its model's revision, and `free` says that nothing waits for the
-    /// user.
+    /// and its model's revision, with whether an undo or a redo led to it, and
+    /// `free` says that nothing waits for the user.
     pub fn follow(
         &mut self,
         mode: SplitMode,
-        project: Option<(&str, u64)>,
+        project: Option<(&str, u64, bool)>,
         free: bool,
         looks: Vec<Look>,
     ) {
         self.offer = None;
-        let Some((folder, revision)) = project else {
+        let Some((folder, revision, replayed)) = project else {
             *self = Self::default();
             return;
         };
@@ -162,8 +162,13 @@ impl Splitting {
             if !fit.too_big {
                 self.declined.remove(&key.0);
             } else if !seen.too_big && self.tried.contains(&key) {
-                // It was split like this before, and undo brought it back.
-                self.declined.insert(key.0.clone());
+                // It was split like this before. Undo or redo brought it back,
+                // or it is this big once more after another edit.
+                if replayed {
+                    self.declined.insert(key.0.clone());
+                } else {
+                    self.tried.remove(&key);
+                }
             }
             seen.too_big = fit.too_big;
             let wanted = fit.too_big && !self.declined.contains(&key.0);
@@ -248,6 +253,8 @@ mod tests {
         splitting: Splitting,
         mode: SplitMode,
         revision: u64,
+        /// Whether undo or redo led to the revision.
+        replayed: bool,
         touched: bool,
     }
 
@@ -257,6 +264,7 @@ mod tests {
                 splitting: Splitting::default(),
                 mode,
                 revision: 7,
+                replayed: false,
                 touched: false,
             }
         }
@@ -278,13 +286,24 @@ mod tests {
                     state: format!("{split} {long}"),
                 }),
             };
-            let project = Some(("/tray", self.revision));
+            let project = Some(("/tray", self.revision, self.replayed));
             self.splitting.follow(self.mode, project, true, vec![look]);
             self.offer()
         }
 
         /// An edit, and the offer after it.
         fn edit(&mut self, long: u32, split: bool) -> Option<bool> {
+            self.replayed = false;
+            self.step(long, split)
+        }
+
+        /// An undo or a redo, and the offer after it.
+        fn replay(&mut self, long: u32, split: bool) -> Option<bool> {
+            self.replayed = true;
+            self.step(long, split)
+        }
+
+        fn step(&mut self, long: u32, split: bool) -> Option<bool> {
             self.revision += 1;
             // The checks run a moment later.
             assert_eq!(self.look(split, None), None);
@@ -345,12 +364,18 @@ mod tests {
         assert_eq!(app.edit(440, false), BY_ITSELF);
         app.split(440);
         // Undo of the split, then a small edit.
-        assert_eq!(app.edit(440, false), None);
+        assert_eq!(app.replay(440, false), None);
         assert_eq!(app.edit(441, false), None);
-        // Undo of all three steps, and redo of the first.
+        // Undo of both edits, and redo of the first.
+        assert_eq!(app.replay(440, false), None);
+        assert_eq!(app.replay(200, false), None);
+        assert_eq!(app.replay(440, false), None);
+        // It has fitted since, so an edit that makes it too big is a new
+        // case, also one to the size it had.
         assert_eq!(app.edit(200, false), None);
-        assert_eq!(app.edit(440, false), None);
-        // It has fitted since, so another size is a new case.
+        assert_eq!(app.edit(440, false), BY_ITSELF);
+        app.split(440);
+        assert_eq!(app.replay(440, false), None);
         assert_eq!(app.edit(200, false), None);
         assert_eq!(app.edit(460, false), BY_ITSELF);
     }
@@ -365,7 +390,7 @@ mod tests {
         // Three pieces, each of which fits.
         app.revision += 1;
         assert_eq!(app.look(true, Some((false, 600))), None);
-        assert_eq!(app.edit(600, true), None);
+        assert_eq!(app.replay(600, true), None);
     }
 
     /// F-804: a no holds until the part has fitted once.
@@ -392,7 +417,7 @@ mod tests {
         assert_eq!(app.at(486, false), ASKS);
         assert_eq!(app.at(486, false), ASKS);
         assert_eq!(app.edit(486, false), BY_ITSELF);
-        let project = Some(("/another", app.revision));
+        let project = Some(("/another", app.revision, false));
         app.splitting
             .follow(app.mode, project, true, vec![look_too_big()]);
         assert_eq!(app.offer(), ASKS);
@@ -407,7 +432,7 @@ mod tests {
         assert_eq!(app.edit(486, false), BY_ITSELF);
         app.splitting.starts("tray");
         assert_eq!(app.at(486, false), ASKS);
-        let project = Some(("/tray", app.revision));
+        let project = Some(("/tray", app.revision, false));
         app.splitting
             .follow(app.mode, project, false, vec![look_too_big()]);
         assert_eq!(app.offer(), None);

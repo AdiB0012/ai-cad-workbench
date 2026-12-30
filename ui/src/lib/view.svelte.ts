@@ -286,10 +286,10 @@ export class View {
   readonly inPieces = new SvelteSet<string>();
   /** The part that the core splits now, on the user's click, or `null` (F-803). */
   splitting = $state<string | null>(null);
-  /** The part that the app tried last to split by itself, with the project's revision then: once is enough for each (F-804). */
+  /** The part that the app tried last to split by itself, with the project and its revision then: once is enough for each (F-804). */
   splitTried = $state<string | null>(null);
-  /** The part that the app split by itself, with the project's revision then, until the user closes the note or goes on (F-804). */
-  splitItself = $state.raw<{ part: string; revision: number } | null>(null);
+  /** The part that the app split by itself, `as` it was then, with the project and its revision, until the user closes the note or goes on (F-804). */
+  splitItself = $state.raw<{ part: string; as: string } | null>(null);
   /** The blueprints the user hid, by id (F-700). It belongs to the window, as `hidden` does. */
   readonly hiddenSheets = new SvelteSet<string>();
   /** The imported file whose source and license are being changed in the project panel, or `null` (F-709). */

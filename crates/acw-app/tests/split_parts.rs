@@ -461,6 +461,18 @@ fn the_cuts_of_a_call_go_where_it_says_and_no_further() {
     )]);
     let [low, high] = app.bbox("chassis_1", None);
     assert!(high[0] - low[0] >= 250.0 - 1e-6, "{low:?} {high:?}");
+    // Once the pieces are too big, new cuts would take the place of these, so
+    // the app asks first, also in the automatic mode.
+    let _ = app.wb.set_split_mode(SplitMode::Auto);
+    app.make(&[(
+        "set_parameter",
+        json!({ "name": "length", "value": "700 mm" }),
+    )]);
+    let slices = app.settle();
+    let asked = slices.splitting.offer.unwrap();
+    assert_eq!((asked.part.as_str(), asked.by_itself), (WHOLE, false));
+    let whole = slices.parts.iter().find(|part| part.id == WHOLE).unwrap();
+    assert!(whole.cuts_picked);
     // One through nothing, and one that leaves the rim loose.
     for (cut, field) in [
         (

@@ -196,6 +196,7 @@ mod tests {
             piece: None,
             printed_as: Vec::new(),
             cuts: Vec::new(),
+            cuts_picked: false,
         }
     }
 

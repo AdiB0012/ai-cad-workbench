@@ -301,6 +301,10 @@ pub struct PartView {
     /// Where it is cut then, as `split_part` takes it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cuts: Vec<CutAt>,
+    /// Whether the user or the assistant picked one of them or a joint, which
+    /// new cuts of the app's own would not keep.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cuts_picked: bool,
 }
 
 /// The split part something belongs to.
@@ -5337,6 +5341,7 @@ impl Workbench {
                         false => Vec::new(),
                     },
                     cuts: acw_tools::split::cuts_of(state, id),
+                    cuts_picked: acw_tools::split::picked(state, id),
                 }
             })
             .collect();
@@ -5835,12 +5840,13 @@ impl Workbench {
             Phase::Open(open) => Some((
                 open.root().to_string_lossy(),
                 open.path.transactions().revision(),
+                open.path.transactions().is_replayed(),
             )),
             Phase::Closed | Phase::Recovering(_) => None,
         };
         self.splitting.follow(
             self.settings.split,
-            project.as_ref().map(|(folder, at)| (folder.as_ref(), *at)),
+            (project.as_ref()).map(|(folder, at, replayed)| (folder.as_ref(), *at, *replayed)),
             free,
             crate::splitting::looks(&now.parts, &now.checks, |part| {
                 matches!(&self.phase, Phase::Open(open)

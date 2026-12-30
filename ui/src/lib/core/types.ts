@@ -369,6 +369,8 @@ export interface PartView {
   printed_as?: string[];
   /** Where it is cut then, as `split_part` takes it. */
   cuts?: CutAt[];
+  /** Whether somebody picked one of them or a joint, which new cuts of the app's own would not keep. */
+  cuts_picked?: boolean;
 }
 
 /** What the app does when a part is too big for its printer: nothing, ask, or split it by itself (F-804). */
