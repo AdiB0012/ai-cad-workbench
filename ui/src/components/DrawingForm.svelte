@@ -34,8 +34,13 @@
 
   /** The parts an outline can go into: not one that only holds a file. */
   const parts = $derived(ownParts(core));
-  /** Where it goes: a part, by its id, or `''` for a new one. */
-  let into = $state(untrack(() => ownParts(core).find((p) => p.id === core.partInView?.id)?.id ?? ''));
+  /** Where it goes: a part, by its id, or `''` for a new one, as a DXF file is mostly a plate of its own unless a face is picked for it. */
+  let into = $state(
+    untrack(() => {
+      const plate = isDxf(picked.file) && core.selectedRefs.length === 0;
+      return (plate ? undefined : ownParts(core).find((p) => p.id === core.partInView?.id)?.id) ?? '';
+    }),
+  );
   let typed = $state.raw<Partial<DrawingValues>>({});
   let frame = $state<HTMLElement>();
   let foot = $state(0);
@@ -113,8 +118,11 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // The width is what the user has to say, so it is ready to be typed over.
-  onMount(() => frame?.querySelector<HTMLInputElement>('#drawing-width')?.select());
+  // How thick a new plate is, the user has to say. Else it is the width, ready to be typed over.
+  onMount(() => {
+    const [width, height] = ['#drawing-width', '#drawing-distance'].map((id) => frame?.querySelector<HTMLInputElement>(id));
+    (into === '' && height?.value === '' ? height : width)?.select();
+  });
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
@@ -156,14 +164,14 @@
     </svg>
   {/if}
   {#if missing.length > 0}
-    <section class="missing" aria-label={t('drawing.leftOut')}>
-      <h3>{t('drawing.leftOut')}</h3>
+    <details class="missing" open={!usable}>
+      <summary>{t('drawing.leftOut', { what: missing.map(({ name, count }) => t(name, { count })).join(', ') })}</summary>
       <ul>
         {#each missing as { kind, name, help, count } (kind)}
           <li data-left={kind}><strong>{t(name, { count })}</strong> {t(help)}</li>
         {/each}
       </ul>
-    </section>
+    </details>
   {/if}
   {#if usable}
     <!-- Enter in a field sends the form, as its button does. -->
@@ -178,6 +186,29 @@
           <span>{t('drawing.frame')}</span>
         </label>
       {/if}
+      <div class="then">
+        <div class="ways" role="radiogroup" aria-label={t('drawing.then')}>
+          {#each nextSteps(target.body) as then (then)}
+            <label class:on={values.then === then}>
+              <input type="radio" name="drawing-then" checked={values.then === then} onchange={() => set({ then })} />
+              {t(`shape.then.${then}`)}
+            </label>
+          {/each}
+        </div>
+        {#if values.then === 'sketch'}
+          <p class="hint">{t('shape.sketchHint')}</p>
+        {:else if values.then === 'cut'}
+          <ToolField name={t('shape.depth')} control="drawing-distance" unit="mm" hint={values.through ? '' : t('drawing.depthHint')}>
+            {@render text('drawing-distance', values.through ? '' : values.distance_mm, (depth) => set({ distance_mm: depth }), undefined, values.through)}
+          </ToolField>
+          <label class="tick">
+            <input type="checkbox" checked={values.through} onchange={(event) => set({ through: event.currentTarget.checked })} />
+            <span>{t('shape.through')}</span>
+          </label>
+        {:else}
+          <ToolField name={t('shape.height')} control="drawing-distance" unit="mm">{@render text('drawing-distance', values.distance_mm, (height) => set({ distance_mm: height }))}</ToolField>
+        {/if}
+      </div>
       <ToolField name={t('design.part')} control="drawing-part">
         <select id="drawing-part" value={into} onchange={(event) => goTo(event.currentTarget.value)}>
           {#each parts as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
@@ -205,36 +236,13 @@
       </ToolField>
       <ToolField name={t('shape.angle')} control="drawing-angle" optional unit="°">{@render text('drawing-angle', values.angle_deg, (angle) => set({ angle_deg: angle }))}</ToolField>
       <div class="group">
-        <div class="ways" role="radiogroup" aria-label={t('drawing.then')}>
-          {#each nextSteps(target.body) as then (then)}
-            <label class:on={values.then === then}>
-              <input type="radio" name="drawing-then" checked={values.then === then} onchange={() => set({ then })} />
-              {t(`shape.then.${then}`)}
-            </label>
-          {/each}
-        </div>
-        {#if values.then === 'sketch'}
-          <p class="hint">{t('shape.sketchHint')}</p>
-        {:else if values.then === 'cut'}
-          <ToolField name={t('shape.depth')} control="drawing-distance" unit="mm" hint={values.through ? '' : t('drawing.depthHint')}>
-            {@render text('drawing-distance', values.through ? '' : values.distance_mm, (depth) => set({ distance_mm: depth }), undefined, values.through)}
-          </ToolField>
-          <label class="tick">
-            <input type="checkbox" checked={values.through} onchange={(event) => set({ through: event.currentTarget.checked })} />
-            <span>{t('shape.through')}</span>
-          </label>
-        {:else}
-          <ToolField name={t('shape.height')} control="drawing-distance" unit="mm">{@render text('drawing-distance', values.distance_mm, (height) => set({ distance_mm: height }))}</ToolField>
-        {/if}
-      </div>
-      <div class="group">
         {#each [['id', values.id], ['intent', values.intent]] as const as [field, value] (field)}
           <ToolField name={t(`field.${field}`)} control={`drawing-${field}`}>
             <input id={`drawing-${field}`} type="text" spellcheck={field === 'intent'} autocomplete="off" {value} oninput={(event) => set({ [field]: event.currentTarget.value })} />
           </ToolField>
         {/each}
       </div>
-      <div class="group"><OriginFields id="drawing" origin={values} onchange={set} /></div>
+      <div class="group"><OriginFields id="drawing" origin={values} onchange={set} kept="drawing.keptHint" /></div>
     </div>
   {:else}
     <p class="none" role="status">{t('drawing.none')}</p>
@@ -289,20 +297,24 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .missing h3 {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 600;
+  .missing summary {
+    color: var(--text);
+    cursor: pointer;
   }
   .missing ul {
-    margin: 2px 0 0;
+    margin: 4px 0 0;
     padding-left: 16px;
   }
   .missing strong {
+    display: inline-block;
     color: var(--text);
     font-weight: 600;
   }
+  .missing strong::first-letter {
+    text-transform: uppercase;
+  }
   .fields,
+  .then,
   .group {
     display: flex;
     flex-direction: column;

@@ -582,6 +582,7 @@ fn finding(r: &CheckResult) -> String {
         text.push_str(&format!(": {count}"));
     }
     if let Some(faces) = r.faces.as_ref().filter(|f| !f.is_empty()) {
+        let faces = crate::drawing::runs(faces.clone());
         text.push_str(&format!(", on {}", faces.join(", ")));
     }
     text

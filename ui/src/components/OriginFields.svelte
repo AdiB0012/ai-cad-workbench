@@ -2,10 +2,21 @@
   // Where an imported file comes from and what its license lets the user do
   // with it (F-709): the last fields of the import forms, and the form of
   // the list of imported files. The app cannot know either, so it asks.
-  import { t } from '../lib/i18n/index.svelte';
+  import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { TEXT_CHARS, type Origin } from '../lib/menu/imports';
 
-  let { origin, onchange, id }: { origin: Origin; onchange: (change: Partial<Origin>) => void; id: string } = $props();
+  let {
+    origin,
+    onchange,
+    id,
+    kept = 'import.keptHint',
+  }: {
+    origin: Origin;
+    onchange: (change: Partial<Origin>) => void;
+    id: string;
+    /** What it means that the file must not be passed on. */
+    kept?: MessageKey;
+  } = $props();
 </script>
 
 <div class="origin">
@@ -29,7 +40,7 @@
     <input type="checkbox" checked={origin.may_share} onchange={(event) => onchange({ may_share: event.currentTarget.checked })} />
     <span>{t('import.mayShare')}</span>
   </label>
-  <p class="hint">{t(origin.may_share ? 'import.sharedHint' : 'import.keptHint')}</p>
+  <p class="hint">{t(origin.may_share ? 'import.sharedHint' : kept)}</p>
 </div>
 
 <style>

@@ -160,8 +160,10 @@ pub(crate) fn is_curve(name: &str) -> bool {
 }
 
 /// `names` with the curves of a drawing as one entry, such as
-/// `engraving.side[outline.c1..c164]`, where there are more than a few.
-pub(crate) fn runs(names: Vec<String>) -> Vec<String> {
+/// `engraving.side[outline.c1..c164]`, where there are more than a few. Where
+/// some between the first and the last are not among them, it says how many
+/// are: `engraving.side[outline.c3..c90] (14 of them)`.
+pub fn runs(names: Vec<String>) -> Vec<String> {
     // How many curves of each drawing there are, the first and the last.
     let mut runs: BTreeMap<String, (usize, [usize; 2])> = BTreeMap::new();
     for (before, at) in names.iter().filter_map(|name| curve(name)) {
@@ -172,12 +174,16 @@ pub(crate) fn runs(names: Vec<String>) -> Vec<String> {
     let mut told = BTreeSet::new();
     let entry = |name: String| {
         let run = curve(&name).and_then(|(before, _)| runs.get_key_value(before));
-        let Some((before, (_, ends))) = run else {
+        let Some((before, &(count, [first, last]))) = run else {
             return Some(name);
         };
-        let [first, last] = ends.map(drawing::name);
+        let some = match count {
+            all if all == last - first + 1 => String::new(),
+            some => format!(" ({some} of them)"),
+        };
+        let [first, last] = [first, last].map(drawing::name);
         told.insert(before)
-            .then(|| format!("{before}{first}..{last}]"))
+            .then(|| format!("{before}{first}..{last}]{some}"))
     };
     names.into_iter().filter_map(entry).collect()
 }
@@ -202,6 +208,9 @@ mod tests {
         assert_eq!(short[2..10], curves("b", 8));
         assert_eq!(short.len(), 2 + 8 + 20 + 1);
         assert_eq!(short.last(), names.last());
+        // A check that finds every second one does not name the others.
+        let second = curves("a", 40).into_iter().step_by(2).collect();
+        assert_eq!(runs(second), ["a.side[logo.c1..c39] (20 of them)"]);
     }
 
     #[test]

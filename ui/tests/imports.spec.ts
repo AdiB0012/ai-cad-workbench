@@ -193,15 +193,15 @@ test('a badge from an SVG file is engraved into the picked face, as wide as type
   await expect(form).toContainText('badge.svg');
   await expect(form).toContainText('Outlines: 6');
   await expect(form.getByRole('img', { name: 'The outlines in the file' })).toBeVisible();
-  // What stays out is named, with what helps.
-  const missing = form.getByRole('region', { name: 'Not as drawn' });
-  await expect(missing.locator('li')).toHaveText([/^Open lines: 2\. .*Stroke to Path/, /^Texts: 1\. .*Object to Path/]);
-  // The file says how large it is, and the width is ready to be typed over.
+  // The file says how large it is.
   const width = form.getByLabel('Width');
-  await expect(width).toBeFocused();
   await expect(width).toHaveValue('30');
-  await page.keyboard.type('20');
+  await width.fill('20');
   await expect(form).toContainText('20 × 20 mm in the model');
+  // What stays out is named, with what helps.
+  await expect(form.locator('li').first()).toBeHidden();
+  await form.getByText('Not as drawn: open lines (2), texts (1)').click();
+  await expect(form.locator('li')).toHaveText([/^open lines \(2\) .*Stroke to Path/, /^texts \(1\) .*Object to Path/]);
   // Without a face picked there is nowhere to engrave it.
   await form.getByLabel('Part').selectOption('Motor mount');
   await expect(form).toContainText('Pick a flat face in the view.');
@@ -227,6 +227,12 @@ test('a badge from an SVG file is engraved into the picked face, as wide as type
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(feature(page, 'motor_mount.drawing_1')).toHaveCount(0);
   await expect(file(page, 'badge.svg')).toHaveCount(0);
+  // With the part in view, the width is ready to be typed over.
+  await bring(page, BADGE);
+  await expect(form.getByLabel('Part')).toHaveValue('motor_mount');
+  await expect(width).toBeFocused();
+  await page.keyboard.type('25');
+  await expect(form).toContainText('25 × 25 mm in the model');
   expect(errors).toEqual([]);
 });
 
@@ -240,6 +246,7 @@ test('a carbon plate from a DXF file becomes a part of its own at its size (F-70
   await expect(form.getByLabel('Part')).toHaveValue('');
   // How thick it is, only the user knows.
   await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await expect(form.getByLabel('Height')).toBeFocused();
   await form.getByLabel('Height').fill('2');
   await expect(form.getByRole('button', { name: 'Add' })).toBeEnabled();
   await form.getByLabel('Height').press('Enter');
