@@ -31,7 +31,6 @@ from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface
 from OCP.GeomAbs import GeomAbs_BSplineCurve, GeomAbs_BSplineSurface, GeomAbs_Plane
 from OCP.gp import gp_Pnt, gp_Pnt2d
 from OCP.IntTools import IntTools_FClass2d
-from OCP.Standard import Standard_Failure
 from OCP.TopAbs import TopAbs_IN
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape
 
@@ -79,7 +78,7 @@ def box_of(shapes: Iterable[TopoDS_Shape]) -> Bnd_Box:
                 continue
             try:
                 _add(splines(), box)
-            except Standard_Failure:
+            except Exception:  # noqa: BLE001 - the kernel's exceptions share no class
                 # A spline from a file may be too broken to be cut in pieces.
                 BRepBndLib.AddOptimal_s(piece, box, False, False)
     return box
@@ -116,7 +115,8 @@ class _Spline:
 
 def _of_edge(curve: BRepAdaptor_Curve) -> list[_Spline]:
     spline = cast(Geom_BSplineCurve, curve.BSpline().Copy())
-    spline.Segment(curve.FirstParameter(), curve.LastParameter())
+    spline.Segment(*_on(curve.FirstParameter(), curve.LastParameter(), spline.FirstParameter(),
+                        spline.LastParameter(), spline.IsPeriodic()))
     if spline.IsPeriodic():
         spline.SetNotPeriodic()
     degree = spline.Degree()
@@ -132,7 +132,10 @@ def _of_face(face: TopoDS_Face, surface: BRepAdaptor_Surface) -> list[_Spline]:
     """The face, and each line on it where its surface may have a crease: the
     highest place can lie there though both sides rise all the way to it."""
     spline = cast(Geom_BSplineSurface, surface.BSpline().Copy())
-    spline.Segment(*BRepTools.UVBounds_s(face))
+    u, u_end, v, v_end = BRepTools.UVBounds_s(face)
+    first, last, low, high = spline.Bounds()
+    spline.Segment(*_on(u, u_end, first, last, spline.IsUPeriodic()),
+                   *_on(v, v_end, low, high, spline.IsVPeriodic()))
     if spline.IsUPeriodic():
         spline.SetUNotPeriodic()
     if spline.IsVPeriodic():
@@ -156,6 +159,14 @@ def _of_face(face: TopoDS_Face, surface: BRepAdaptor_Surface) -> list[_Spline]:
     return [_pieces(held, (p, q), (us, vs), has),
             *(_pieces(held[:, i * p:i * p + 1], (0, q), ([us[i]] * 2, vs), has) for i in across),
             *(_pieces(held[:, :, j * q:j * q + 1], (p, 0), (us, [vs[j]] * 2), has) for j in along)]
+
+
+def _on(start: float, end: float, first: float, last: float, round_about: bool) -> tuple[float, float]:
+    """`start` to `end`, as far as a spline from `first` to `last` has it: a
+    face from a file may reach a hair past the surface it lies on."""
+    if round_about:
+        return start, min(end, start + last - first)
+    return max(start, first), min(end, last)
 
 
 def _grid(points: list[list[gp_Pnt]], weights: list[list[float]]) -> Floats:

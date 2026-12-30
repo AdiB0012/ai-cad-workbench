@@ -8,9 +8,12 @@ import math
 from typing import Any
 
 import pytest
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+from OCP.BRepLib import BRepLib
+from OCP.BRepTools import BRepTools
 from OCP.Geom import Geom_BSplineSurface
-from OCP.gp import gp_Pnt
+from OCP.Geom2d import Geom2d_Line
+from OCP.gp import gp_Dir2d, gp_Pnt, gp_Pnt2d
 from OCP.TopoDS import TopoDS_Shape
 from test_curves import bow
 from test_cut_piece import cut, piece
@@ -75,13 +78,17 @@ def test_a_turned_curve_reaches_as_far_out_as_the_curve() -> None:
     assert corners(piece(vase, cut(3.0, "before"))) == near(-15.5, -15.5, 0, 3, 15.5, 30)
 
 
-def surface(heights: list[list[float]], degrees: tuple[int, int], knots: tuple[list[int], list[int]],
-            ) -> TopoDS_Shape:
-    """A sheet over a square net of control points, 10 mm apart."""
+def spline(heights: list[list[float]], degrees: tuple[int, int], knots: tuple[list[int], list[int]],
+           ) -> Geom_BSplineSurface:
+    """A surface over a square net of control points, 10 mm apart."""
     poles = net([[gp_Pnt(10.0 * i, 10.0 * j, z) for j, z in enumerate(row)] for i, row in enumerate(heights)])
     at = [doubles([float(i) for i in range(len(times))]) for times in knots]
-    sheet = Geom_BSplineSurface(poles, *at, *(ints(times) for times in knots), *degrees)
-    return BRepBuilderAPI_MakeFace(sheet, 1e-7).Shape()
+    return Geom_BSplineSurface(poles, *at, *(ints(times) for times in knots), *degrees)
+
+
+def surface(*of: Any) -> TopoDS_Shape:
+    """A sheet as large as such a surface."""
+    return BRepBuilderAPI_MakeFace(spline(*of), 1e-7).Shape()
 
 
 @pytest.mark.parametrize(("sheet", "top"), [
@@ -98,3 +105,21 @@ def test_the_top_of_a_sheet_is_found_on_a_crease_too(sheet: TopoDS_Shape, top: f
     box = box_of([sheet])
     assert box.CornerMax().Z() == pytest.approx(top, abs=1e-6)
     assert box.CornerMin().Z() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_sheet_that_reaches_a_hair_past_its_surface_is_measured() -> None:
+    # As some programs write it into a STEP file: the rim starts at u = -0.0005,
+    # and the surface at 0.
+    hill = spline([[0, 0, 0], [0, 9, 0], [0, 0, 0]], (2, 2), ([3, 3], [3, 3]))
+    rim = [gp_Pnt2d(u, v) for u, v in [(-0.0005, 0.0), (1.0, 0.0), (1.0, 1.0), (-0.0005, 1.0)]]
+    wire = BRepBuilderAPI_MakeWire()
+    for start, end in zip(rim, rim[1:] + rim[:1], strict=True):
+        side = Geom2d_Line(start, gp_Dir2d(end.X() - start.X(), end.Y() - start.Y()))
+        wire.Add(BRepBuilderAPI_MakeEdge(side, hill, 0.0, start.Distance(end)).Edge())
+    sheet = BRepBuilderAPI_MakeFace(hill, wire.Wire()).Face()
+    BRepLib.BuildCurves3d_s(sheet)
+    assert BRepTools.UVBounds_s(sheet)[0] == pytest.approx(-0.0005, abs=1e-6)
+    box = box_of([sheet])
+    assert box.CornerMax().Z() == pytest.approx(2.25, abs=1e-6)
+    assert box.CornerMin().X() == pytest.approx(-0.01, abs=1e-4)
+    assert box.CornerMax().X() == pytest.approx(20.0, abs=1e-6)

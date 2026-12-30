@@ -358,8 +358,7 @@ class _Called:
 
 
 def _item(name: str | None, body: str | None, shape: TopoDS_Shape, called: _Called) -> Item:
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    box = box_of([shape])
     across = 0.0 if box.IsVoid() else box.CornerMin().Distance(box.CornerMax())
     strays = min(max(SORT_SHARE * across, SORT_MM[0]), SORT_MM[1])
     BRepMesh_IncrementalMesh(shape, strays, False, SORT_RAD, False)
