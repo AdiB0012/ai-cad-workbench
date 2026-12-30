@@ -120,6 +120,15 @@ fn machine(
     })
 }
 
+/// What decides which filaments print on what `target` is made for.
+pub(crate) fn machine_of(target: &Target) -> Machine {
+    Machine {
+        nozzle_mm: Some(target.nozzle.diameter_mm),
+        hard_nozzle: is_hard(target.nozzle.material),
+        closed_chamber: target.printer.enclosure.as_ref().map(|e| e.enclosed),
+    }
+}
+
 /// Whether abrasive filaments leave a nozzle of this material as it is.
 fn is_hard(material: NozzleMaterial) -> Option<bool> {
     match material {

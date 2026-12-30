@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use acw_checks::{Check, Kept, Limits, NotChecked, PartChecks};
+use acw_checks::{Check, CheckResult, Kept, Limits, NotChecked, PartChecks};
 use acw_core::ProjectState;
 use acw_core::rebuild::Build;
 
@@ -93,6 +93,32 @@ impl Gate {
         let run = if run { Run::All } else { Run::Kept };
         let (checked, _) = self.wanted_checks(state, part, wanted, run)?;
         Ok(checked)
+    }
+
+    /// What the check of thin walls says of `part` when each has to be `mm`
+    /// thick, or what the material asks where that is more (F-907).
+    pub(crate) fn walls(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        mm: f64,
+    ) -> Result<CheckResult, ToolError> {
+        let request = self.wanted(state, part)?;
+        let mut against = Self::limits_of(state, part)?;
+        let least = against.limits.min_wall_mm.clone().unwrap_or(0.0);
+        against.limits.min_wall_mm = Ok(mm.max(least));
+        let (checked, _) =
+            self.checks_of(part, &request, &against, &[Check::MinWall], Run::All)?;
+        if let Some(err) = checked.failed {
+            return Err(err);
+        }
+        checked.checks.results.into_iter().next().ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::CheckFailed,
+                "the check of thin walls gave no answer",
+            )
+            .in_part(part)
+        })
     }
 
     /// What the worker is to be asked for the checks among `wanted` of

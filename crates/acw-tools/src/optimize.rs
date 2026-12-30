@@ -36,6 +36,7 @@ use acw_checks::acceptance::is_new;
 use acw_checks::orientation::{BETTER_BY, Way};
 use acw_checks::{Check, CheckResult, Status};
 use acw_core::ProjectState;
+use acw_rules::orientation::Axis;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -265,6 +266,85 @@ struct Start {
     turn: Option<FixCall>,
 }
 
+/// The one thing a [`Work`] does for a print that went wrong (F-907).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Only {
+    /// The fixes of the part's shape for what these checks find.
+    Findings(&'static [Check]),
+    /// The sharp inside corners across this load, whether or not the user
+    /// named it.
+    Corners(Axis),
+    Foot,
+}
+
+/// One kind of change alone, on the part as it lies: what a print that went
+/// wrong asks for (F-907). It keeps the rules of an optimization: each change
+/// is tried through the rebuild and every check, and nothing else changes.
+pub(crate) struct Alone(Work);
+
+impl Alone {
+    /// The fixes of the part's shape for what `checks` find among `results`.
+    pub(crate) fn findings(
+        state: &ProjectState,
+        way: &Way,
+        results: Vec<CheckResult>,
+        checks: &'static [Check],
+    ) -> Self {
+        Self::new(state, way, results, Only::Findings(checks))
+    }
+
+    /// The sharp inside corners across `load`, rounded.
+    pub(crate) fn corners(
+        state: &ProjectState,
+        way: &Way,
+        results: Vec<CheckResult>,
+        load: Axis,
+    ) -> Self {
+        Self::new(state, way, results, Only::Corners(load))
+    }
+
+    /// The edges on the plate, with a chamfer.
+    pub(crate) fn foot(state: &ProjectState, way: &Way, results: Vec<CheckResult>) -> Self {
+        Self::new(state, way, results, Only::Foot)
+    }
+
+    fn new(state: &ProjectState, way: &Way, results: Vec<CheckResult>, only: Only) -> Self {
+        let start = Start {
+            way: way.clone(),
+            turn: None,
+        };
+        Self(Work {
+            results,
+            only: Some(only),
+            step: match only {
+                Only::Findings(_) => Step::Next,
+                Only::Corners(_) => Step::Ask(Extras::Corners),
+                Only::Foot => Step::Ask(Extras::Foot),
+            },
+            ..Work::new(start, state)
+        })
+    }
+
+    pub(crate) fn is_done(&self) -> bool {
+        matches!(self.0.step, Step::Done)
+    }
+
+    /// One rebuild, one round of checks or one question to the worker.
+    pub(crate) fn step(
+        &mut self,
+        bench: &mut dyn Surroundings,
+        ctx: &Context,
+        part: &str,
+    ) -> Result<(), ToolError> {
+        self.0.go_on(bench, ctx, part)
+    }
+
+    /// The changes that work, one after the other, and what was left alone.
+    pub(crate) fn found(self) -> (Vec<Change>, Vec<Left>) {
+        (self.0.changes, self.0.left)
+    }
+}
+
 /// One way being tried.
 struct Work {
     start: Start,
@@ -277,6 +357,8 @@ struct Work {
     tried: BTreeSet<Check>,
     /// How it scores with the changes.
     after: Option<Way>,
+    /// All it does, when it is no optimization.
+    only: Option<Only>,
     step: Step,
 }
 
@@ -535,6 +617,7 @@ impl Work {
             left: Vec::new(),
             tried: BTreeSet::new(),
             after: None,
+            only: None,
             step,
         }
     }
@@ -594,6 +677,9 @@ impl Work {
                 };
                 Step::Extras(extras, found, None)
             }
+            Step::Extras(_, waiting, None) if waiting.is_empty() && self.only.is_some() => {
+                Step::Done
+            }
             Step::Extras(Extras::Corners, waiting, None) if waiting.is_empty() => {
                 Step::Ask(Extras::Foot)
             }
@@ -618,12 +704,19 @@ impl Work {
     // ---- Findings ----------------------------------------------------------
 
     fn next_finding(&self, part: &str) -> Step {
-        let next = self.open().find(|r| !self.tried.contains(&r.check));
+        let asked = |check: Check| match self.only {
+            Some(Only::Findings(checks)) => checks.contains(&check),
+            _ => true,
+        };
+        let next = self
+            .open()
+            .find(|r| asked(r.check) && !self.tried.contains(&r.check));
         let search = next.filter(|_| self.changes.len() < CHANGES).and_then(|r| {
             FindingSearch::of_shape(self.state.clone(), part, r.check, self.results.clone())
         });
         match search {
             Some(search) => Step::Fix(Box::new(search)),
+            None if self.only.is_some() => Step::Done,
             None => Step::Ask(Extras::Corners),
         }
     }
@@ -729,8 +822,13 @@ impl Work {
                 && r.status == Status::Note
                 && !self.accepted.contains(&r.check)
         });
-        let load = crate::orientation::of(&self.state, part).and_then(|o| o.load);
-        let (Some(_), Some(load)) = (noted, load) else {
+        let named = || crate::orientation::of(&self.state, part).and_then(|o| o.load);
+        let load = match self.only {
+            // It broke, so its corners are looked at whatever was noted.
+            Some(Only::Corners(load)) => Some(load),
+            _ => noted.and_then(|_| named()),
+        };
+        let Some(load) = load else {
             return Ok(VecDeque::new());
         };
         let rules = rules(part)?;

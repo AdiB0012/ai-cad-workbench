@@ -36,7 +36,9 @@ use std::sync::Arc;
 
 use acw_checks::orientation::Way;
 use acw_checks::{Check, CheckResult};
+use acw_core::prints::Cause;
 use acw_core::{ChangeSet, Journal, ProjectState, Source, Transactions, transaction::Savepoint};
+use acw_rules::Material;
 use serde_json::Value;
 
 use crate::advice;
@@ -50,6 +52,7 @@ use crate::layout::Tried;
 use crate::log::{AcceptedStage, ActionLog, Event, redact, was_redacted};
 use crate::optimize::Optimization;
 use crate::policy::{Actor, Confirm, Context};
+use crate::print_failure::FailureSearch;
 use crate::print_fixes::{self, FindingSearch};
 use crate::recovery::{Bench, FixCall, Search, Surroundings};
 use crate::registry::{Confirmation, Executor, Registry};
@@ -261,6 +264,19 @@ impl Surroundings for Trials<'_> {
     fn clashes(&mut self, before: &ProjectState, after: &ProjectState, part: &str) -> bool {
         crate::collisions::in_the_way(self.gate, before, after, part)
     }
+
+    fn walls(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        mm: f64,
+    ) -> Result<CheckResult, ToolError> {
+        self.gate.walls(state, part, mm)
+    }
+
+    fn materials(&self) -> Vec<Material> {
+        self.executor.materials()
+    }
 }
 
 impl CommandPath {
@@ -370,6 +386,19 @@ impl CommandPath {
     /// Runs the next step of an optimization, as
     /// [`CommandPath::search_finding`] does.
     pub fn optimize(&mut self, search: &mut Optimization) -> bool {
+        search.step(&mut self.trials());
+        search.is_searching()
+    }
+
+    /// The search for the changes that answer a print of `part` that went
+    /// wrong by `cause` (F-907), on the committed model.
+    pub fn print_failure(&self, part: &str, cause: Cause) -> FailureSearch {
+        FailureSearch::new(self.transactions.state().clone(), part, cause)
+    }
+
+    /// Runs the next step of that search, as [`CommandPath::search_finding`]
+    /// does.
+    pub fn search_print_failure(&mut self, search: &mut FailureSearch) -> bool {
         search.step(&mut self.trials());
         search.is_searching()
     }

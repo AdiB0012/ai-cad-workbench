@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 
 use acw_core::plates::MAX_PIECES;
+use acw_core::prints;
+use acw_core::reference::Format;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::json;
@@ -77,6 +79,68 @@ impl JsonSchema for Note {
     }
 }
 
+/// What the user sees of a print that went wrong (F-907).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum FailureCause {
+    /// It came off the plate while it printed.
+    CameOff,
+    /// A corner lifted from the plate.
+    CornerLifted,
+    /// Something hung down.
+    Sagged,
+    /// Threads between its walls.
+    Strings,
+    /// It broke between two layers.
+    BrokeAlongLayer,
+    /// It broke somewhere else.
+    BrokeElsewhere,
+}
+
+impl From<FailureCause> for prints::Cause {
+    fn from(cause: FailureCause) -> Self {
+        match cause {
+            FailureCause::CameOff => Self::CameOff,
+            FailureCause::CornerLifted => Self::CornerLifted,
+            FailureCause::Sagged => Self::Sagged,
+            FailureCause::Strings => Self::Strings,
+            FailureCause::BrokeAlongLayer => Self::BrokeAlongLayer,
+            FailureCause::BrokeElsewhere => Self::BrokeElsewhere,
+        }
+    }
+}
+
+/// What went wrong with a print, and the user's photo of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrintFailure {
+    pub cause: FailureCause,
+    /// The photo's file in the project: its SHA-256 and what it is. The
+    /// app puts it there when the user picks one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
+}
+
+impl From<&PrintFailure> for prints::Failure {
+    fn from(failure: &PrintFailure) -> Self {
+        Self {
+            cause: failure.cause.into(),
+            photo: failure.photo.clone(),
+        }
+    }
+}
+
+/// A photo is an image the app staged, by the name it gave it.
+pub(crate) fn known_photo(field: &str, photo: Option<&str>) -> Result<(), Problem> {
+    match photo {
+        Some(file) if !Format::of(file).is_some_and(Format::is_image) => {
+            Err(Problem::new(field, "the name of an image of the project"))
+        }
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RecordPrintInput {
@@ -92,6 +156,9 @@ pub struct RecordPrintInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 300))]
     pub piece_count: Option<u32>,
+    /// What went wrong with a print that failed (F-907).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<PrintFailure>,
 }
 
 impl Validate for RecordPrintInput {
@@ -101,6 +168,12 @@ impl Validate for RecordPrintInput {
             .is_some_and(|n| n == 0 || n as usize > MAX_PIECES)
         {
             return Err(Problem::new("piece_count", format!("1 to {MAX_PIECES}")));
+        }
+        if let Some(failure) = &self.failure {
+            if self.result == PrintResult::Ok {
+                return Err(Problem::new("failure", "only a failed print has one"));
+            }
+            known_photo("failure.photo", failure.photo.as_deref())?;
         }
         Ok(())
     }
@@ -121,6 +194,9 @@ pub struct PrintMeasure {
     pub result: PrintResult,
     /// How many pieces it was.
     pub piece_count: u32,
+    /// The failed print of the part it is the next try after (F-907).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<u64>,
 }
 
 pub struct RecordPrint;
@@ -135,7 +211,7 @@ impl Tool for RecordPrint {
         executor: &[Runs::Core],
         fit_critical: false,
         summary: "The user marks a part version as printed, with target, material and result.",
-        requirements: &["F-903", "F-900"],
+        requirements: &["F-903", "F-900", "F-907"],
         errors: &[ErrorCode::InvalidInput, ErrorCode::Denied],
     };
     type Input = RecordPrintInput;
@@ -145,16 +221,18 @@ impl Tool for RecordPrint {
         Example {
             input: json!({
                 "part": "motor_mount",
-                "result": "ok",
-                "note": "Slight stringing between the screw bosses"
+                "result": "failed",
+                "note": "The corner at the cable slot",
+                "failure": { "cause": "corner_lifted" }
             }),
             measure: json!({
                 "record": 3,
                 "part": "motor_mount",
                 "version": "1a2b3c4d",
                 "target": "p1s_pla",
-                "result": "ok",
-                "piece_count": 1
+                "result": "failed",
+                "piece_count": 1,
+                "answers": 2
             }),
             warnings: vec![],
         }

@@ -577,6 +577,10 @@ pub struct Entry {
     /// The user wants the plan before it built alone, and the app asks the
     /// model for its stages ([`Conversation::ask_for_stages`]).
     pub asks_stages: bool,
+    /// What the app itself tells the model with the user's message, such as
+    /// the changes it tried after a print that went wrong
+    /// ([`Conversation::ask`], F-907).
+    pub facts: Option<String>,
 }
 
 impl Entry {
@@ -604,6 +608,7 @@ impl Entry {
             by: None,
             stage: None,
             asks_stages: false,
+            facts: None,
         }
     }
 
@@ -1757,6 +1762,47 @@ impl Conversation {
             | None => Phase::Clarify,
         };
         self.start_or_restore(entry, phase, before)
+    }
+
+    /// As [`Conversation::send`], for a question the user asks with a click
+    /// about something the app found, such as the changes that answer a failed
+    /// print (F-907). `facts` is what the app found, which goes with the
+    /// message, and `image` a picture of it. The images attached to the next
+    /// message stay there. It starts in Clarify.
+    pub fn ask(
+        &mut self,
+        text: &str,
+        facts: String,
+        image: Option<(&str, Vec<u8>)>,
+        selection: Vec<Selected>,
+    ) -> Result<(u64, ChatRequest), AgentError> {
+        if self.turn.is_some() {
+            return Err(AgentError::TurnRunning);
+        }
+        match self.waiting() {
+            Some(Waiting::Review | Waiting::Run) => return Err(AgentError::ReviewWaiting),
+            Some(Waiting::Confirmation) => return Err(AgentError::ConfirmationWaiting),
+            _ => {}
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AgentError::EmptyMessage);
+        }
+        let before = self.clone();
+        let mut entry = Entry::new(self.take_id(), Role::User);
+        if let Some((name, bytes)) = image {
+            let draft = std::mem::take(&mut self.draft);
+            let attached = self.attach(name, bytes);
+            entry.images = std::mem::replace(&mut self.draft, draft);
+            if let Err(err) = attached {
+                *self = before;
+                return Err(err);
+            }
+        }
+        entry.text = text.to_string();
+        entry.facts = Some(facts);
+        entry.selection = selection;
+        self.start_or_restore(entry, Phase::Clarify, before)
     }
 
     /// As [`Conversation::send`], for a piece of work the program from
@@ -3946,6 +3992,7 @@ fn user_parts(
     if entry.asks_stages {
         parts.push(Part::Text(run::ASK_FOR_STAGES.into()));
     }
+    parts.extend(entry.facts.clone().map(Part::Text));
     if !entry.text.is_empty() {
         parts.push(Part::Text(entry.text.clone()));
     }

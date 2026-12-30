@@ -322,6 +322,8 @@ mod tests {
             fit: None,
             outdated_by: None,
             test_piece: false,
+            failure: None,
+            answers: None,
         }
     }
 

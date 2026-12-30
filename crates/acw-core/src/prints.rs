@@ -35,6 +35,10 @@
 //! part printed, and it has no version that could be outdated, since only
 //! the size of what it shows counts.
 //!
+//! A print that went wrong says what the user saw ([`Failure`], F-907), with a
+//! photo in `references/` where they gave one. The next print of the part
+//! names the one it answers ([`answered`]).
+//!
 //! Records live in [`ProjectState`] and change through [`ChangeSet`]s like
 //! every other item, so recording a print is journaled and one undo step.
 //! The project folder keeps them in `prints.jsonl`.
@@ -46,6 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub use acw_rules::feedback::Verdict;
+pub use acw_rules::print_failure::Cause;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -54,6 +59,7 @@ use crate::fits::FitPoint;
 use crate::names::is_identifier;
 use crate::params::Evaluation;
 use crate::rebuild::part_version;
+use crate::reference::Format;
 use crate::state::{ChangeSet, ProjectState};
 
 /// How many hex digits a part's version has: a SHA-256 (AD-14).
@@ -82,6 +88,16 @@ pub enum PrintResult {
     /// The print failed. The record stays as history, but the part does
     /// not count as printed.
     Failed,
+}
+
+/// What went wrong with a print, in the user's words (F-907).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Failure {
+    pub cause: Cause,
+    /// The user's photo of it: the name of its file in `references/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
 }
 
 /// How one hole, seat or joint of a print fits, in the user's words
@@ -181,6 +197,14 @@ pub struct PrintRecord {
     /// holes, seats and joints that [`PrintRecord::drawn_mm`] names (F-513).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_piece: bool,
+    /// What went wrong, where the user said so (F-907). Only a failed print
+    /// has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+    /// The id of the failed print of the part this one is the next try after
+    /// (F-907): [`answered`] as it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<u64>,
 }
 
 impl PrintRecord {
@@ -257,10 +281,24 @@ impl PrintRecord {
         if self.test_piece && self.drawn_mm.is_empty() {
             return Some("it is a test piece of nothing");
         }
+        if let Some(failure) = &self.failure {
+            if self.result != PrintResult::Failed {
+                return Some("it says what went wrong with a print that came out");
+            }
+            let photo = failure.photo.as_deref();
+            if photo.is_some_and(|file| !Format::of(file).is_some_and(Format::is_image)) {
+                return Some("its photo is no image of the project");
+            }
+        }
+        if self.answers.is_some_and(|id| !is_id(id)) {
+            return Some("it answers a print by no record id");
+        }
         let Some(fit) = &self.fit else {
             return None;
         };
-        if self.result == PrintResult::Failed {
+        // A part that broke in use was tried before, and what the user said
+        // of its fits stays on the record.
+        if self.result == PrintResult::Failed && self.failure.is_none() {
             return Some("it reports the fit of a failed print");
         }
         let mut seen = BTreeSet::new();
@@ -311,6 +349,19 @@ pub fn printed<'a>(
     state
         .prints_of(part)
         .filter(|(_, record)| record.is_of(version))
+        .last()
+}
+
+/// The failed print that the next print of `part` answers (F-907): the newest
+/// one of its last go that failed. `None` once the part came out since, and
+/// without a failed print. A test piece is no print of the part. What was
+/// recorded in one step, such as a build plate, is one go.
+pub fn answered(state: &ProjectState, part: &str) -> Option<u64> {
+    let prints = || state.prints_of(part).filter(|(_, print)| !print.test_piece);
+    let last = &prints().last()?.1.at;
+    prints()
+        .filter(|(_, print)| print.at == *last && print.result == PrintResult::Failed)
+        .map(|(id, _)| id)
         .last()
 }
 
@@ -452,6 +503,8 @@ mod tests {
             fit: None,
             outdated_by: None,
             test_piece: false,
+            failure: None,
+            answers: None,
         }
     }
 
@@ -737,6 +790,77 @@ mod tests {
         piece.fit = None;
         piece.drawn_mm.clear();
         assert_eq!(piece.problem(), Some("it is a test piece of nothing"));
+    }
+
+    /// F-907: the next print answers the newest failed one of the last go,
+    /// until the part came out.
+    #[test]
+    fn the_next_print_answers_the_last_one_when_it_failed() {
+        use PrintResult::{Failed, Ok};
+        let print = |result, at: &str| PrintRecord {
+            at: at.into(),
+            ..record("lid", 'a', result)
+        };
+        let mut piece = print(Ok, "4");
+        piece.test_piece = true;
+        piece.drawn_mm.insert("seat".into(), 5.0);
+        let goes = [
+            (vec![], None),
+            (vec![print(Ok, "1")], None),
+            (vec![print(Failed, "2")], Some(2)),
+            // On one plate three came out and one did not: that one is open.
+            (vec![print(Failed, "3"), print(Ok, "3")], Some(3)),
+            // A test piece is no print of the part.
+            (vec![piece], Some(3)),
+            (vec![print(Failed, "5")], Some(6)),
+            (vec![print(Ok, "6")], None),
+        ];
+        let mut state = ProjectState::new();
+        for (go, open) in goes {
+            for print in go {
+                let id = next_id(&state);
+                state
+                    .apply(&ChangeSet::default().add_print(id, print))
+                    .unwrap();
+            }
+            assert_eq!(answered(&state, "lid"), open, "{}", next_id(&state));
+            assert_eq!(answered(&state, "wing"), None);
+        }
+    }
+
+    #[test]
+    fn what_went_wrong_belongs_to_a_failed_print() {
+        let mut failed = record("lid", 'a', PrintResult::Failed);
+        failed.failure = Some(Failure {
+            cause: Cause::BrokeAlongLayer,
+            photo: Some(format!("{}.jpg", "a".repeat(64))),
+        });
+        failed.answers = Some(1);
+        assert_eq!(failed.problem(), None);
+        let text = serde_json::to_string(&failed).unwrap();
+        assert!(text.contains(r#""cause":"broke_along_layer""#), "{text}");
+        assert_eq!(serde_json::from_str::<PrintRecord>(&text).unwrap(), failed);
+        // It broke in use, so its fits were tried before.
+        let mut tried = reporting(&[("inserts", Verdict::Fits)]);
+        tried.result = PrintResult::Failed;
+        assert!(tried.problem().is_some());
+        tried.failure = Some(Failure {
+            cause: Cause::BrokeElsewhere,
+            photo: None,
+        });
+        assert_eq!(tried.problem(), None);
+
+        let mut came_out = failed.clone();
+        came_out.result = PrintResult::Ok;
+        let mut elsewhere = failed.clone();
+        elsewhere.failure.as_mut().unwrap().photo = Some("../secret.jpg".into());
+        let mut a_model = failed.clone();
+        a_model.failure.as_mut().unwrap().photo = Some(format!("{}.step", "a".repeat(64)));
+        let mut answers_nothing = failed;
+        answers_nothing.answers = Some(0);
+        for bad in [came_out, elsewhere, a_model, answers_nothing] {
+            assert!(bad.problem().is_some(), "{bad:?}");
+        }
     }
 
     #[test]

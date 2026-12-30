@@ -53,6 +53,8 @@
 //!   such as the steepest overhang that prints without support.
 //! - [`orientation`]: the four points that score a way to lay a part on
 //!   the plate (F-506).
+//! - [`print_failure`]: what went wrong with a print, the changes of the
+//!   design that answer it, and the causes outside the design (F-907).
 //! - [`test_piece`]: how much of a part is cut out round one hole or joint,
 //!   to try its fit first (F-513).
 //! - [`worked`]: how a number of the rules engine comes about, term by
@@ -81,6 +83,7 @@ pub mod lettering;
 pub mod mass;
 pub mod material;
 pub mod orientation;
+pub mod print_failure;
 pub mod printability;
 pub mod slope;
 pub mod snap;

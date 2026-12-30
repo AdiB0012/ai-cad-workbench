@@ -40,6 +40,11 @@ base64 = "0.23.1"
 # Already in the tree through Tauri, which finds the log folder with it: the
 # app's log starts before Tauri does.
 dirs = "7.0.0"
+# Reads the photo of a failed print, turns it upright, makes it smaller and
+# writes it without where and when it was taken (F-907, NF-13): a phone's
+# photo is up to 12 MB and says so. The most used decoder in Rust (MIT or
+# Apache 2.0), with the three formats a photo comes in and nothing else.
+image = { version = "0.25.8", default-features = false, features = ["jpeg", "png", "webp"] }
 # Already in the tree through Tauri: takes names, paths and keys out of the
 # app's own logs and of a problem report (NF-13).
 regex = "1.13.2"

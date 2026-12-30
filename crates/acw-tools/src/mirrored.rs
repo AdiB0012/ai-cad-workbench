@@ -55,7 +55,7 @@ const SAME_MM: f64 = 0.01;
 /// What a tool may still do to a part that follows another one: what the part
 /// has for itself. Every other tool that proposes a change to a part changes
 /// its features.
-const OF_ITS_OWN: [&str; 14] = [
+const OF_ITS_OWN: [&str; 15] = [
     "accept_warning",
     "add_ready_part",
     "create_part",
@@ -66,6 +66,7 @@ const OF_ITS_OWN: [&str; 14] = [
     "propose_fit_correction",
     "record_print",
     "record_test_piece",
+    "report_failure",
     "report_fit",
     "set_name",
     "set_orientation",
