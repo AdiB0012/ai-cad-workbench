@@ -68,7 +68,8 @@ impl Executor for CoreExecutor {
             Call::DeleteParameter(input) => parameter::delete_parameter(input, model),
             Call::MakeParameter(input) => parameter::make_parameter(input, ctx, model),
             Call::SetFeature(input) => {
-                crate::edit::set_feature(input, ctx, model, &builtin_components()?)
+                let set = crate::edit::set_feature(input, ctx, model, &builtin_components()?)?;
+                crate::swap::follow(set, input.part.as_str(), ctx, model, self)
             }
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
@@ -141,7 +142,8 @@ impl Executor for CoreExecutor {
             Call::SetInterface(input) => interfaces::set_interface(input, ctx, model),
             Call::ApplyInterface(input) => interfaces::apply_interface(input, ctx, model),
             Call::PlacePart(input) => {
-                assembly::place_part(input, ctx, model, &builtin_components()?)
+                let placed = assembly::place_part(input, ctx, model, &builtin_components()?)?;
+                crate::swap::follow(placed, input.part.as_str(), ctx, model, self)
             }
             // What moves between them (F-111).
             Call::SetMovingJoint(input) => motion::set_moving_joint(input, ctx, model),

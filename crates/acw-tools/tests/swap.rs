@@ -1,0 +1,623 @@
+//! F-405: one bought component in place of another, on the command path. What
+//! follows is worked out here from the specs and the rules engine; whether it
+//! fits is measured by the worker (`crates/acw-app/tests/component_swaps.rs`).
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::{Arc, RwLock};
+
+use acw_core::transaction::NoJournal;
+use acw_core::{ProjectState, Transactions};
+use acw_print::Catalog;
+use acw_rules::component::Component;
+use acw_tools::swap::others::others;
+use acw_tools::{
+    Actor, CommandPath, Confirmation, Context, Envelope, LibraryExecutor, MemoryLog, Registry,
+    Request, Sinks, Unchecked,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-30T10:00:00Z";
+const MOTOR: &str = "hobbywing-quicrun-3652sl-g2";
+const MABUCHI: &str = "mabuchi-rs-540sh";
+const SHOCK: &str = "rc4wd-king-dual-spring-110";
+
+/// A made-up component: `with` beside its kind and its body.
+fn made_up(id: &str, kind: &str, envelope: Value, with: Value) -> Component {
+    let mut spec = json!({
+        "schema_version": 1, "id": id, "maker": "Nobody", "model": id, "category": kind,
+        "envelope": envelope
+    });
+    for (key, value) in with.as_object().unwrap() {
+        spec[key] = value.clone();
+    }
+    Component::pinned(id, &spec).unwrap()
+}
+
+fn round(d: f64, long: f64) -> Value {
+    json!({ "shape": "cylinder", "diameter_mm": d, "length_mm": long, "measured": true })
+}
+
+fn circle(thread: &str, d: f64, count: u32, deep: f64) -> Value {
+    json!({ "holes": [
+        { "thread": thread, "pitch_circle_mm": d, "count": count, "depth_mm": deep }
+    ] })
+}
+
+/// A motor of `wide` mm with a boss, and `mount` in its face.
+fn motor(id: &str, wide: f64, boss: f64, mount: Value) -> Component {
+    made_up(
+        id,
+        "motor_brushless",
+        round(wide, 60.0),
+        json!({
+            "boss": { "diameter_mm": boss, "height_mm": 3.0 },
+            "shaft": { "diameter_mm": 5.0, "length_mm": 17.0, "side": "mount" },
+            "mount": mount
+        }),
+    )
+}
+
+struct Bench {
+    path: CommandPath,
+}
+
+impl Bench {
+    /// A project made for PLA on the P1S, with the built-in library and
+    /// `more` in it.
+    fn new(more: Vec<Component>) -> Self {
+        let catalog = Catalog::builtin().unwrap();
+        let mut library = catalog.components().to_vec();
+        library.extend(more);
+        let catalog = Arc::new(RwLock::new(catalog.with_components(library)));
+        let mut bench = Self {
+            path: CommandPath::new(
+                Registry::new(),
+                Box::new(LibraryExecutor::new(catalog)),
+                Box::new(Unchecked),
+                Transactions::new(ProjectState::new(), 1),
+            ),
+        };
+        let pla = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+        bench.does("set_target", pla);
+        bench
+    }
+
+    fn hand(&mut self, tool: &str, input: Value) -> Envelope {
+        let based_on = self.path.transactions().revision();
+        let confirmation = Registry::new()
+            .check(&Context::user(), tool, &input)
+            .ok()
+            .map(|checked| Confirmation::user_clicked(&checked));
+        self.path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: confirmation.as_ref(),
+                at: AT,
+            },
+            tool,
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+    }
+
+    fn does(&mut self, tool: &str, input: Value) -> Envelope {
+        let envelope = self.hand(tool, input);
+        assert!(envelope.ok, "{tool}: {:?}", envelope.error);
+        envelope
+    }
+
+    fn undo(&mut self) {
+        let based_on = self.path.transactions().revision();
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        };
+        self.path
+            .undo(Actor::User, based_on, AT, &mut sinks)
+            .unwrap();
+    }
+
+    fn state(&self) -> &ProjectState {
+        self.path.transactions().state()
+    }
+
+    /// A plate of 60 x 60 mm that holds the motor `of` on its upper face.
+    fn plate(of: &str, more: Vec<Component>) -> Self {
+        let mut bench = Self::new(more);
+        bench.does("create_part", json!({ "part": "mount" }));
+        bench.block("mount");
+        bench.does(
+            "add_component",
+            json!({ "part": "mount", "id": "motor", "intent": "It drives the car",
+                    "component": of, "on": { "face": "plate.end" } }),
+        );
+        bench
+    }
+
+    fn block(&mut self, part: &str) {
+        self.does(
+            "add_sketch",
+            json!({ "part": part, "id": "outline", "intent": "From above", "on": { "plane": "XY" },
+                "entities": [{ "id": "r", "rect": {
+                    "centre_mm": [0, 0], "length_mm": 60, "width_mm": 60 } }] }),
+        );
+        self.does(
+            "add_extrude",
+            json!({ "part": part, "id": "plate", "intent": "The plate", "profile": "outline",
+                    "distance_mm": 5, "operation": "new" }),
+        );
+    }
+
+    fn hole(&mut self, part: &str, id: &str, at: Value, with: Value) {
+        let mut input = json!({ "part": part, "id": id, "intent": "For the component",
+            "on": { "face": "plate.end" }, "at": at, "depth_mm": "through" });
+        for (key, value) in with.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        if input["kind"] == "heat_insert" {
+            input.as_object_mut().unwrap().remove("depth_mm");
+        }
+        self.does("add_hole", input);
+    }
+
+    fn screws(&mut self, part: &str, hole: &str, size: &str, long: u32) {
+        self.does(
+            "add_standard_part",
+            json!({ "part": part, "id": "bolts", "intent": "They hold it", "kind": "screw",
+                    "size": size, "length_mm": long, "on": { "face": "plate.start" },
+                    "at": { "hole": hole } }),
+        );
+    }
+
+    /// The component `of` by itself on the deck, 5 mm above the skeleton's
+    /// lower plane.
+    fn put(&mut self, part: &str, of: &str) {
+        for (name, high) in [("deck", 5), ("under", 0)] {
+            let origin = json!({ "plane": "XY", "offset_mm": high });
+            self.does(
+                "set_skeleton",
+                json!({ "name": name, "plane": origin, "intent": "Where things stand" }),
+            );
+        }
+        self.does(
+            "place_part",
+            json!({ "part": part, "component": of, "on": { "skeleton": "deck" },
+                    "intent": "It works by itself" }),
+        );
+    }
+
+    fn swap(&mut self, part: &str, feature: &str, to: &str) -> Envelope {
+        let input = json!({ "part": part, "id": feature, "set": { "component": to } });
+        self.hand("set_feature", input)
+    }
+
+    fn feature(&self, part: &str, id: &str) -> Value {
+        let features = self.state().part(part).unwrap()["features"]
+            .as_array()
+            .unwrap();
+        features.iter().find(|f| f["id"] == id).unwrap().clone()
+    }
+
+    fn source(&self, name: &str) -> &str {
+        self.state().params().source(name).unwrap()
+    }
+}
+
+fn followed(envelope: &Envelope) -> Vec<&str> {
+    envelope.followed.iter().map(String::as_str).collect()
+}
+
+/// The codes of what the swap says beside the sizes nobody has measured.
+fn codes(envelope: &Envelope) -> Vec<&str> {
+    let codes = envelope.warnings.iter().map(|w| w.code.as_str());
+    codes.filter(|code| code.starts_with("SWAP_")).collect()
+}
+
+/// What the swap refuses it with, with the project as it was.
+fn refused(bench: &mut Bench, part: &str, feature: &str, to: &str) -> String {
+    let before = bench.state().clone();
+    let envelope = bench.swap(part, feature, to);
+    assert!(!envelope.ok, "{to} was taken");
+    assert_eq!(*bench.state(), before, "a refused swap changed something");
+    envelope.error.unwrap().message.clone()
+}
+
+/// F-405: the holes, the bore, the screws and their length follow, and one
+/// undo takes all of it back.
+#[test]
+fn what_was_made_for_the_motor_follows_and_one_undo_takes_it_back() {
+    let old = motor("old", 36.0, 12.0, circle("M3", 25.0, 4, 6.0));
+    let new = motor("new", 42.0, 16.0, circle("M4", 30.0, 4, 4.0));
+    let mut bench = Bench::plate("old", vec![old, new]);
+    bench.does(
+        "set_parameter",
+        json!({ "name": "bore_d", "value": "13 mm" }),
+    );
+    let shaft = json!({ "component": "motor", "item": "shaft" });
+    let plain = json!({ "kind": "plain", "diameter_mm": { "expr": "bore_d" } });
+    bench.hole("mount", "bore", shaft, plain);
+    let through = json!({ "kind": "clearance", "size": "M3" });
+    bench.hole("mount", "screws", json!({ "component": "motor" }), through);
+    // It ends 5 mm in the motor, through 5 mm of plate.
+    bench.screws("mount", "screws", "M3", 10);
+    let before = bench.state().clone();
+
+    let envelope = bench.swap("mount", "motor", "new");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(
+        followed(&envelope),
+        [
+            "bore_d: 13 mm to 17 mm",
+            "mount/screws: size M3 to M4",
+            // 4 mm of thread behind 5 mm of plate.
+            "mount/bolts: length_mm 10 to 8, size M3 to M4",
+        ]
+    );
+    assert_eq!(codes(&envelope), ["SWAP_UNCHECKED"]);
+    assert_eq!(bench.feature("mount", "motor")["component"], "new");
+    let ids: Vec<&str> = bench.state().components().map(|(id, _)| id).collect();
+    assert_eq!(ids, ["new"], "the old one's spec left with it");
+
+    bench.undo();
+    assert_eq!(*bench.state(), before);
+}
+
+/// The preview of the window and the assistant's own call say the same.
+#[test]
+fn a_component_put_in_the_place_of_itself_moves_nothing() {
+    let mut bench = Bench::plate(MOTOR, Vec::new());
+    let through = json!({ "kind": "clearance", "size": "M3" });
+    bench.hole("mount", "screws", json!({ "component": "motor" }), through);
+    let before = bench.state().clone();
+    let envelope = bench.swap("mount", "motor", MOTOR);
+    assert!(followed(&envelope).is_empty() && codes(&envelope).is_empty());
+    assert_eq!(*bench.state(), before);
+}
+
+/// An insert is sized by its outside, so it takes the usual one of the new
+/// thread; the servo's own ears have plain holes.
+#[test]
+fn heat_inserts_take_the_new_thread() {
+    let servo = |id: &str, thread: &str, wide: f64| {
+        let body = json!({ "shape": "box", "length_mm": 40, "width_mm": 20, "height_mm": 38 });
+        let holes = json!([{ "thread": thread, "spacing_x_mm": 49.5, "spacing_y_mm": 10,
+                             "diameter_mm": wide }]);
+        let flange = json!({ "length_mm": 56, "width_mm": 20, "thickness_mm": 2.5 });
+        let with = json!({ "flange": flange, "mount": { "holes": holes } });
+        made_up(id, "servo", body, with)
+    };
+    let more = vec![servo("old", "M3", 3.4), servo("new", "M4", 4.5)];
+    let mut bench = Bench::plate("old", more);
+    let insert = json!({ "kind": "heat_insert", "size": "M3x5.7" });
+    bench.hole("mount", "screws", json!({ "component": "motor" }), insert);
+    let envelope = bench.swap("mount", "motor", "new");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    let size = bench.feature("mount", "screws")["size"].clone();
+    assert!(size.as_str().unwrap().starts_with("M4x"), "{size}");
+}
+
+/// A hole that goes by numbers of others keeps going by them.
+#[test]
+fn a_bore_others_share_a_number_with_gets_a_size_of_its_own() {
+    let old = motor("old", 36.0, 12.0, circle("M3", 25.0, 4, 6.0));
+    let new = motor("new", 36.0, 9.0, circle("M3", 25.0, 4, 6.0));
+    let mut bench = Bench::plate("old", vec![old, new]);
+    bench.does("set_parameter", json!({ "name": "d", "value": "13 mm" }));
+    let shaft = json!({ "component": "motor", "item": "shaft" });
+    let plain = json!({ "kind": "plain", "diameter_mm": { "expr": "d" } });
+    bench.hole("mount", "bore", shaft, plain.clone());
+    bench.hole(
+        "mount",
+        "other",
+        json!([{ "id": "a", "at_mm": [22, 22] }]),
+        plain,
+    );
+    let envelope = bench.swap("mount", "motor", "new");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(bench.source("d"), "13 mm");
+    assert_eq!(bench.feature("mount", "bore")["diameter"], "(d) - 3 mm");
+    assert_eq!(bench.feature("mount", "other")["diameter"], "d");
+}
+
+/// Nobody knows the boss of either library motor, so the bore is never made
+/// smaller, and it keeps its middle where the new one's shaft is not known.
+#[test]
+fn a_bore_round_a_shaft_nobody_knows_stays_in_the_middle() {
+    let mut bench = Bench::plate(MOTOR, Vec::new());
+    let shaft = json!({ "component": "motor", "item": "shaft" });
+    let plain = json!({ "kind": "plain", "diameter_mm": 13 });
+    bench.hole("mount", "bore", shaft, plain);
+
+    let envelope = bench.swap("mount", "motor", MABUCHI);
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(followed(&envelope), ["mount/bore: at.item shaft to middle"]);
+    assert!(codes(&envelope).contains(&"SWAP_MEASURE"));
+    let bore = bench.feature("mount", "bore");
+    assert_eq!(bore["at"]["item"], "middle");
+    assert_eq!(bore["diameter"], "13 mm");
+
+    let envelope = bench.swap("mount", "motor", MOTOR);
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(bench.feature("mount", "bore")["at"]["item"], "shaft");
+}
+
+/// Two patterns of holes for two sizes of screw have no home in a motor with
+/// one: the app does not guess which of them the user wants.
+#[test]
+fn two_patterns_for_a_motor_with_one_are_refused_with_the_reason() {
+    let two = json!({ "holes": [
+        { "thread": "M3", "pitch_circle_mm": 16.0, "count": 2, "depth_mm": 5.0 },
+        { "thread": "M4", "pitch_circle_mm": 25.0, "count": 4, "depth_mm": 5.0 }
+    ] });
+    let new = motor("new", 36.0, 12.0, circle("M5", 25.0, 4, 6.0));
+    let more = vec![motor("old", 36.0, 12.0, two), new];
+    let mut bench = Bench::plate("old", more);
+    for size in ["M3", "M4"] {
+        let through = json!({ "kind": "clearance", "size": size });
+        let id = format!("for_{}", size.to_lowercase());
+        bench.hole("mount", &id, json!({ "component": "motor" }), through);
+    }
+    let why = refused(&mut bench, "mount", "motor", "new");
+    assert!(
+        why.contains("for_m3 and for_m4") && why.contains("M5"),
+        "{why}"
+    );
+}
+
+/// A swap that cannot work changes nothing and says why.
+#[test]
+fn a_component_the_mount_cannot_hold_is_refused() {
+    let bare = made_up(
+        "bare",
+        "motor_brushed",
+        round(30.0, 40.0),
+        json!({ "unknown": ["mount"] }),
+    );
+    let mut bench = Bench::plate(MOTOR, vec![bare]);
+    let through = json!({ "kind": "clearance", "size": "M3" });
+    bench.hole("mount", "screws", json!({ "component": "motor" }), through);
+    let why = refused(&mut bench, "mount", "motor", "bare");
+    assert!(why.contains("screws"), "{why}");
+    let why = refused(&mut bench, "mount", "motor", "nobody-sells-it");
+    assert!(why.contains("nobody-sells-it"), "{why}");
+}
+
+/// A shock stands as far pushed together as its place needs, while the new
+/// one can be.
+#[test]
+fn a_shock_keeps_the_length_of_its_place_as_far_as_it_can() {
+    let shock = |id: &str, longest: f64, shortest: f64| {
+        let with = json!({
+            "span": { "longest_mm": longest, "shortest_mm": shortest },
+            "eyes": { "hole_mm": 3.0, "width_mm": 6.0, "thread": "M3" },
+            "rod": { "diameter_mm": 3.0 }
+        });
+        made_up(id, "shock", round(14.0, longest + 8.0), with)
+    };
+    let more = vec![shock("longer", 120.0, 90.0), shock("short", 90.0, 70.0)];
+    let mut bench = Bench::new(more);
+    bench.put("shock", SHOCK);
+    let length = |bench: &Bench, part: &str| {
+        let features = bench.state().part(part).unwrap()["features"].clone();
+        features[0]["length"].clone()
+    };
+    let (part, feature) = by_itself(&bench);
+    // As long as it was, it is a longer one pushed together.
+    let envelope = bench.swap(&part, &feature, "longer");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(length(&bench, &part), "110 mm");
+    assert!(!codes(&envelope).contains(&"SWAP_LENGTH"));
+    // And one that cannot be so long says by how much.
+    let envelope = bench.swap(&part, &feature, "short");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(
+        length(&bench, &part),
+        Value::Null,
+        "it is as long as it gets"
+    );
+    let warning = envelope.warnings.iter().find(|w| w.code == "SWAP_LENGTH");
+    assert_eq!(warning.unwrap().mm, Some(90.0));
+}
+
+/// The part and the feature of the one component by itself.
+fn by_itself(bench: &Bench) -> (String, String) {
+    let (_, placed) = bench.state().placements().next().unwrap();
+    let graph = bench.state().part(&placed.part).unwrap();
+    let id = graph["features"][0]["id"].as_str().unwrap();
+    (placed.part.clone(), id.to_string())
+}
+
+/// F-404 with F-405: the plate beside a motor that stands by itself is
+/// drilled by it, so its holes follow too, whichever of the two calls
+/// swaps it.
+#[test]
+fn the_part_beside_a_motor_by_itself_follows() {
+    for by_place in [false, true] {
+        let big = motor("big", 42.0, 16.0, circle("M4", 30.0, 4, 6.0));
+        let mut bench = Bench::new(vec![big]);
+        bench.put("drive", MOTOR);
+        bench.does("create_part", json!({ "part": "mount" }));
+        bench.block("mount");
+        bench.does(
+            "place_part",
+            json!({ "part": "mount", "on": { "skeleton": "under" } }),
+        );
+        let through = json!({ "kind": "clearance", "size": "M3" });
+        bench.hole("mount", "screws", json!({ "component": "drive" }), through);
+        let before = bench.state().clone();
+        let envelope = if by_place {
+            let input =
+                json!({ "part": "drive", "component": "big", "on": { "skeleton": "deck" } });
+            bench.hand("place_part", input)
+        } else {
+            let (part, feature) = by_itself(&bench);
+            bench.swap(&part, &feature, "big")
+        };
+        assert!(envelope.ok, "{:?}", envelope.error);
+        assert_eq!(followed(&envelope), ["mount/screws: size M3 to M4"]);
+        assert!(envelope.rebuilt.contains(&"mount".to_string()));
+        bench.undo();
+        assert_eq!(*bench.state(), before);
+    }
+}
+
+/// A ready-made mount is made again: what the form takes from the motor
+/// comes from the new one, and what the user chose stays.
+#[test]
+fn a_ready_made_mount_is_made_again_for_the_new_motor() {
+    let big = motor("big", 42.0, 16.0, circle("M4", 30.0, 4, 6.0));
+    let mut bench = Bench::new(vec![big]);
+    bench.does(
+        "add_ready_part",
+        json!({ "ready_part": "motor_mount", "part": "holder", "language": "de",
+                "values": { "wall": 6, "screw": "M4", "bore": 14, "motor": MOTOR } }),
+    );
+    let before = bench.state().clone();
+    let envelope = bench.swap("holder", "motor", "big");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    let lines = followed(&envelope);
+    assert!(
+        lines.contains(&"holder/motor_screws: size M3 to M4"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"holder_motor_d: 36 mm to 42 mm"),
+        "{lines:?}"
+    );
+    assert_eq!(bench.source("holder_wall"), "6 mm");
+    // The same as one made for the new motor in the first place.
+    let mut other = Bench::new(vec![motor("big", 42.0, 16.0, circle("M4", 30.0, 4, 6.0))]);
+    other.does(
+        "add_ready_part",
+        json!({ "ready_part": "motor_mount", "part": "holder", "language": "de",
+                "values": { "motor": "big", "wall": 6, "screw": "M4" } }),
+    );
+    assert_eq!(bench.state().part("holder"), other.state().part("holder"));
+    for name in other.state().params().evaluate().values.keys() {
+        assert_eq!(bench.source(name), other.source(name), "{name}");
+    }
+    bench.undo();
+    assert_eq!(*bench.state(), before);
+}
+
+/// What the user changed since by hand is theirs: it stays, and the swap
+/// says so where the new motor would have wanted something else.
+#[test]
+fn a_ready_made_mount_keeps_what_the_user_changed_since() {
+    let big = motor("big", 42.0, 16.0, circle("M4", 30.0, 4, 6.0));
+    let mut bench = Bench::new(vec![big]);
+    let mount = json!({ "ready_part": "motor_mount", "part": "holder" });
+    bench.does("add_ready_part", mount);
+    let hole = json!([{ "id": "a", "at_mm": [0, 0] }]);
+    bench.does(
+        "add_hole",
+        json!({ "part": "holder", "id": "cable", "intent": "For the cable", "kind": "plain",
+                "on": { "face": "wall.end" }, "at": hole, "diameter_mm": 4, "depth_mm": "through" }),
+    );
+    let round = json!({ "name": "holder_round", "value": "25 mm" });
+    bench.does("set_parameter", round);
+    let envelope = bench.swap("holder", "motor", "big");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    let cable = bench.feature("holder", "cable");
+    assert_eq!(cable["diameter"], "4 mm");
+    assert_eq!(bench.source("holder_round"), "25 mm");
+    let kept = envelope.warnings.iter().find(|w| w.code == "SWAP_KEPT");
+    assert_eq!(kept.unwrap().reference.as_deref(), Some("holder_round"));
+    // What nobody touched follows all the same.
+    assert_eq!(bench.source("holder_motor_d"), "42 mm");
+    assert_eq!(bench.feature("holder", "motor_screws")["size"], "M4");
+}
+
+/// A ready-made part whose form does not take the new one is a part like any
+/// other then: its holes follow, its shape does not, and the swap says so.
+#[test]
+fn a_tray_that_has_no_room_for_a_battery_says_so() {
+    let huge = json!({ "shape": "box", "length_mm": 900.0, "width_mm": 400.0, "height_mm": 80.0 });
+    let small = json!({ "shape": "box", "length_mm": 70.0, "width_mm": 34.0, "height_mm": 18.0 });
+    let larger = json!({ "shape": "box", "length_mm": 96.0, "width_mm": 46.0, "height_mm": 25.0 });
+    let more = vec![
+        made_up("small", "battery", small, json!({})),
+        made_up("larger", "battery", larger, json!({})),
+        made_up("huge", "battery", huge, json!({})),
+    ];
+    let mut bench = Bench::new(more);
+    bench.does(
+        "add_ready_part",
+        json!({ "ready_part": "battery_tray", "part": "tray", "values": { "battery": "small" } }),
+    );
+    let envelope = bench.swap("tray", "battery", "larger");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    let lines = followed(&envelope).join("\n");
+    assert!(lines.contains("70 mm to 96 mm"), "{lines}");
+    assert!(lines.contains("34 mm to 46 mm"), "{lines}");
+    let envelope = bench.swap("tray", "battery", "huge");
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert!(codes(&envelope).contains(&"SWAP_NOT_REMADE"));
+}
+
+/// The window lists the others of the kind: first those with the same holes,
+/// then the nearest in size, each with what it has otherwise.
+#[test]
+fn the_others_of_a_kind_come_with_what_they_have_otherwise() {
+    let same = motor("same", 36.0, 12.0, circle("M3", 25.0, 4, 6.0));
+    let wide = motor("wide", 42.0, 12.0, circle("M3", 25.0, 4, 6.0));
+    let mut dear =
+        serde_json::to_value(motor("dear", 36.0, 12.0, circle("M3", 25.0, 4, 6.0))).unwrap();
+    dear["price"] = json!({ "amount": 30.0, "currency": "EUR" });
+    dear["mass"] = json!({ "g": 200.0 });
+    let dear = Component::pinned("dear", &dear).unwrap();
+    let old = motor("old", 36.0, 12.0, circle("M3", 25.0, 4, 6.0));
+    let more = vec![wide, dear, same, old];
+    let bench = Bench::plate("old", more.clone());
+    let mut library = Catalog::builtin().unwrap().components().to_vec();
+    library.extend(more);
+    let found = others(bench.state(), "mount", "motor", &library).unwrap();
+    assert_eq!(found.was.id, "old");
+    let listed: Vec<_> = found
+        .others
+        .iter()
+        .map(|other| (other.kind.id.as_str(), other.differs.as_slice()))
+        .collect();
+    assert_eq!(
+        listed[..3],
+        [
+            ("dear", &["mass", "price"][..]),
+            ("same", &[][..]),
+            ("wide", &["envelope"][..]),
+        ]
+    );
+    // Brushed or not, both turn a pinion; nothing of another kind is there.
+    let ids: Vec<&str> = listed.iter().map(|(id, _)| *id).collect();
+    assert!(
+        ids.contains(&MABUCHI) && ids.contains(&MOTOR) && !ids.contains(&SHOCK),
+        "{ids:?}"
+    );
+    assert!(others(bench.state(), "mount", "plate", &library).is_err());
+}
+
+/// What the user paid for it in this project counts before the library's.
+#[test]
+fn the_price_the_user_noted_counts() {
+    let mut priced =
+        serde_json::to_value(motor("old", 36.0, 12.0, circle("M3", 25.0, 4, 6.0))).unwrap();
+    priced["price"] = json!({ "amount": 30.0, "currency": "EUR" });
+    let priced = Component::pinned("old", &priced).unwrap();
+    let mut bench = Bench::plate("old", vec![priced.clone()]);
+    let paid = |bench: &Bench| {
+        let library = [priced.clone()];
+        let was = others(bench.state(), "mount", "motor", &library)
+            .unwrap()
+            .was;
+        was.price.unwrap().amount
+    };
+    assert!((paid(&bench) - 30.0).abs() < 1e-9);
+    let items = json!([{ "item": "component.old", "price": 25, "pack_count": 2 }]);
+    bench.does("set_prices", json!({ "items": items }));
+    assert!((paid(&bench) - 12.5).abs() < 1e-9);
+}

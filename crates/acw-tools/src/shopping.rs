@@ -291,6 +291,23 @@ fn library_price(state: &ProjectState, item: &Item) -> Option<acw_rules::compone
     acw_core::component::pinned(id, spec).ok()?.price
 }
 
+/// What one piece of the component `spec` costs: what the user noted for it in
+/// the project, else what its spec says.
+pub(crate) fn price_of(
+    state: &ProjectState,
+    spec: &acw_rules::component::Component,
+) -> Option<acw_rules::component::Price> {
+    let prices = state.prices();
+    let noted = prices.items.get(&format!("component.{}", spec.id));
+    let paid = noted.and_then(|noted| {
+        Some(acw_rules::component::Price {
+            amount: amount(cents(noted.price?) / i64::from(noted.pack.max(1))),
+            currency: prices.currency().to_string(),
+        })
+    });
+    paid.or_else(|| spec.price.clone())
+}
+
 /// The standard a screw or a nut is made to, or who makes an insert.
 fn standard_of(item: &Item) -> Option<String> {
     use acw_core::graph::{StandardKind, StandardStyle};

@@ -86,6 +86,7 @@ mod refusal;
 pub mod retry;
 pub mod run;
 pub mod saved;
+pub mod swap;
 mod toolbox;
 
 use std::collections::{BTreeMap, BTreeSet};

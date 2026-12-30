@@ -4529,6 +4529,7 @@
                     "enum": [
                       "mount.holes",
                       "shaft",
+                      "middle",
                       "m1",
                       "m2"
                     ],
