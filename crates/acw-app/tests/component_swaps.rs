@@ -614,11 +614,9 @@ fn a_mount_in_pieces_follows_like_a_whole_one() {
     let scratch = tempfile::TempDir::new().unwrap();
     let mut bench = project(&scratch.path().join("swaps"));
     let empty = bench.path.transactions().state().clone();
-    let by_hand = |bench: &mut Bench| bench.mount("motor", (120, 60), 13.0, 10);
-    let ready = |bench: &mut Bench| bench.ready("motor_mount", json!({ "motor": "motor" }));
-    let set_ups: [(&dyn Fn(&mut Bench), &str, i32); 2] =
-        [(&by_hand, "it", 40), (&ready, "motor", 0)];
-    for (set_up, feature, cut) in set_ups {
+    let by_hand: fn(&mut Bench) = |bench| bench.mount("motor", (120, 60), 13.0, 10);
+    let ready: fn(&mut Bench) = |bench| bench.ready("motor_mount", json!({ "motor": "motor" }));
+    for (set_up, feature, cut) in [(by_hand, "it", 40), (ready, "motor", 0)] {
         set_up(&mut bench);
         let whole = bench.swap("mount", feature, "wide-motor");
         assert!(whole.ok, "{:?}", whole.error);
