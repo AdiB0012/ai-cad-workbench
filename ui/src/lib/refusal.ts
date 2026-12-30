@@ -29,6 +29,10 @@ export function whyText(why: Why): string {
       return t('refused.not_sides', { least: why.least, most: why.most });
     case 'out_of_range':
       return t('refused.out_of_range', { least: number(why.least), most: number(why.most) });
+    case 'angle_out_of_range':
+      return t('refused.angle_out_of_range', { least: number(why.least), most: number(why.most) });
+    case 'leans_too_far':
+      return t(`refused.leans_too_far.${why.angle}`, { least: number(why.least), most: number(why.most) });
     case 'radius_too_large':
     case 'lock_too_large':
       return t(`refused.${why.kind}`, { largest: number(why.largest) });

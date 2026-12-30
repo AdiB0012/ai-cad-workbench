@@ -41,6 +41,8 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
       { kind: 'radius_too_large', largest: '20' },
       { kind: 'lock_too_large', largest: '47.3' },
       { kind: 'lock_too_small', smallest: '1' },
+      { kind: 'angle_out_of_range', least: '-25', most: '35' },
+      ...(['camber', 'toe', 'caster', 'kingpin_angle'] as const).map((angle) => ({ kind: 'leans_too_far' as const, angle, least: '-5', most: '5' })),
       { kind: 'no_steering' },
       { kind: 'wrong_unit', needs: 'length' },
       { kind: 'wrong_unit', needs: 'angle' },

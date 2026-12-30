@@ -25,6 +25,15 @@ pub enum Why {
     NotSides { least: u32, most: u32 },
     /// A length is not between `least` and `most`, in mm.
     OutOfRange { least: String, most: String },
+    /// An angle is not between `least` and `most` degrees.
+    AngleOutOfRange { least: String, most: String },
+    /// A ready-made part is not drawn for a steering whose `angle`, such as
+    /// its `caster`, is not between `least` and `most` degrees (F-412).
+    LeansTooFar {
+        angle: String,
+        least: String,
+        most: String,
+    },
     /// A corner radius does not fit its rectangle; `largest` does, in mm.
     RadiusTooLarge { largest: String },
     /// A wing's number is no NACA four-digit profile.

@@ -8,8 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use acw_core::units::Dimension;
-use acw_core::{ChangeSet, ProjectState, Why, display, expr};
+use acw_core::{ChangeSet, Dimension, Evaluation, ProjectState, Why, display, expr};
 use acw_rules::component::{Category, Component, MountingHole};
 use acw_rules::fit::{FitClass, FitTable};
 use acw_rules::hole::{HoleKind, PinFit, hole, pin_hole_mm};
@@ -18,6 +17,7 @@ use serde_json::{Value, json};
 
 use super::recipe::{Ask, Bound, Field, Recipe, Words};
 use crate::error::ToolError;
+use crate::steering::{self, ForUpright};
 use crate::tools::add_ready_part::{Language, ReadyValue};
 use crate::types;
 
@@ -53,9 +53,9 @@ pub struct Filled<'r> {
     /// Something else could give this value, and does not know it: the
     /// user has to measure.
     pub not_known: bool,
-    /// What a length comes to, and its bounds.
-    pub mm: Option<f64>,
-    pub range_mm: Option<[f64; 2]>,
+    /// What a length comes to in mm or an angle in degrees, and its bounds.
+    pub number: Option<f64>,
+    pub range: Option<[f64; 2]>,
     /// The words any other field takes.
     pub options: Vec<String>,
 }
@@ -79,14 +79,31 @@ enum Answer {
     Component(Option<Box<Component>>),
     /// A part of the project, or none.
     Part(Option<String>),
+    /// A steering of the project, or none.
+    Steering(Option<Box<ForUpright>>),
     Word(String),
     Parameter(String),
+}
+
+/// What a form does with a value that something else gives and that the part
+/// is not made for, such as the arm of a steering that ends inside the block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Misfits {
+    /// The part cannot be made.
+    Refused,
+    /// The field shows it beside what it may be, so that the user sees which
+    /// other answer makes room for it.
+    Shown,
 }
 
 /// A form that is being filled in, field by field.
 pub struct Form<'r, 'm> {
     recipe: &'r Recipe,
     making: Making<'m>,
+    misfits: Misfits,
+    /// The steering the part can be made for, where the caller names none and
+    /// there are several.
+    fits: Option<String>,
     answers: BTreeMap<String, Answer>,
     pub fields: Vec<Filled<'r>>,
     pub parameters: Vec<Parameter>,
@@ -101,6 +118,7 @@ pub fn fill<'r, 'm>(
     recipe: &'r Recipe,
     making: Making<'m>,
     values: &BTreeMap<String, ReadyValue>,
+    misfits: Misfits,
     model: &ProjectState,
     library: &[Component],
 ) -> Result<Form<'r, 'm>, ToolError> {
@@ -115,26 +133,31 @@ pub fn fill<'r, 'm>(
         ));
     }
     let library = crate::component::in_project(library, model);
-    let mut form = Form {
+    let form = |misfits, fits| Form {
         recipe,
         making,
+        misfits,
+        fits,
         answers: BTreeMap::new(),
         fields: Vec::new(),
         parameters: Vec::new(),
         model: model.clone(),
     };
-    for field in &recipe.fields {
-        if form.holds(field.when.as_deref())? {
-            form.ask(field, values.get(&field.id), &library)?;
-        }
+    let steered = |field: &&Field| matches!(field.ask, Ask::Steering { .. });
+    let asked = recipe.fields.iter().find(steered);
+    let steerings = match asked.filter(|field| !values.contains_key(&field.id)) {
+        Some(_) => steering::for_uprights(model),
+        None => Vec::new(),
+    };
+    let mut fits = None;
+    if steerings.len() > 1 {
+        // Whether one fits shows only with all the other answers.
+        fits = steerings.into_iter().map(|one| one.name).find(|name| {
+            let tried = form(Misfits::Refused, Some(name.clone()));
+            tried.filled_in(values, &library).is_ok()
+        });
     }
-    for size in &recipe.sizes {
-        if form.holds(size.when.as_deref())? {
-            let value = settled(form.text(&size.value)?);
-            form.keep(&size.id, value, &size.why)?;
-        }
-    }
-    Ok(form)
+    form(misfits, fits).filled_in(values, &library)
 }
 
 /// The refusal of the value of `field`.
@@ -160,6 +183,27 @@ impl Form<'_, '_> {
 }
 
 impl<'r> Form<'r, '_> {
+    /// The form with every field and every size.
+    fn filled_in(
+        mut self,
+        values: &BTreeMap<String, ReadyValue>,
+        library: &[Component],
+    ) -> Result<Self, ToolError> {
+        let recipe = self.recipe;
+        for field in &recipe.fields {
+            if self.holds(field.when.as_deref())? {
+                self.ask(field, values.get(&field.id), library)?;
+            }
+        }
+        for size in &recipe.sizes {
+            if self.holds(size.when.as_deref())? {
+                let value = settled(self.text(&size.value)?);
+                self.keep(&size.id, value, &size.why)?;
+            }
+        }
+        Ok(self)
+    }
+
     /// Fills in one field.
     fn ask(
         &mut self,
@@ -172,6 +216,7 @@ impl<'r> Form<'r, '_> {
                 self.component(field, typed, library, (of, sizes, default.as_deref()))
             }
             Ask::Part { made_from, sizes } => self.part(field, typed, (made_from, sizes)),
+            Ask::Steering { angles } => self.steering(field, typed, angles),
             Ask::Choice { any, default } => self.choice(field, typed, any, default),
             Ask::Count { min, max, default } => {
                 let any: Vec<String> = (*min..=*max).map(|count| count.to_string()).collect();
@@ -183,7 +228,8 @@ impl<'r> Form<'r, '_> {
                 self.filled(field, typed_or_default(typed), count, any);
                 Ok(())
             }
-            Ask::Length { .. } => self.length(field, typed),
+            Ask::Length { .. } => self.quantity(field, typed, Dimension::LENGTH),
+            Ask::Angle { .. } => self.quantity(field, typed, Dimension::ANGLE),
         }
     }
 
@@ -334,37 +380,93 @@ impl<'r> Form<'r, '_> {
         Ok(())
     }
 
-    /// A length: the caller's, the one something else gives, or the one the
-    /// form starts with. It becomes a parameter.
-    fn length(&mut self, field: &'r Field, typed: Option<&ReadyValue>) -> Result<(), ToolError> {
+    /// A steering of the project (F-412): the caller's, or the first by name
+    /// that the part can be made for. Without one of those it is the first
+    /// whose `angles` it can be drawn with, or the first there is, so that the
+    /// user reads why it does not fit.
+    fn steering(
+        &mut self,
+        field: &'r Field,
+        typed: Option<&ReadyValue>,
+        angles: &BTreeMap<String, [f64; 2]>,
+    ) -> Result<(), ToolError> {
+        let made = steering::for_uprights(&self.model);
+        let values = self.model.params().evaluate();
+        let mut options: Vec<String> = made.iter().map(|one| one.name.clone()).collect();
+        options.push(NONE.to_string());
+        let misfit = |one: &ForUpright| misfit_angle(one, &values, angles);
+        let picked = match word(field, typed)? {
+            Some(word) if word == NONE => None,
+            Some(name) => match made.iter().find(|one| one.name == name) {
+                Some(one) => Some(one),
+                None => return Err(no_choice(&field.id, &name, &options)),
+            },
+            None => {
+                let fits = self.fits.as_ref();
+                let fits = made.iter().find(|one| Some(&one.name) == fits);
+                fits.or_else(|| made.iter().find(|one| misfit(one).is_none()))
+                    .or(made.first())
+            }
+        };
+        if let Some(why) = picked.and_then(misfit)
+            && (typed.is_some() || self.misfits == Misfits::Refused)
+        {
+            let mut err = refused(&field.id, why.0);
+            err.why = Some(why.1);
+            return Err(err);
+        }
+        let text = picked.map_or_else(|| NONE.to_string(), |one| one.name.clone());
+        let picked = picked.cloned().map(Box::new);
+        self.answers
+            .insert(field.id.clone(), Answer::Steering(picked));
+        self.filled(field, typed_or_default(typed), text, options);
+        Ok(())
+    }
+
+    /// A length or an angle: the caller's, the one something else gives, or
+    /// the one the form starts with. It becomes a parameter.
+    fn quantity(
+        &mut self,
+        field: &'r Field,
+        typed: Option<&ReadyValue>,
+        dimension: Dimension,
+    ) -> Result<(), ToolError> {
         let given = match &field.given {
             Some(text) => self.known(text)?.map(settled),
             None => None,
         };
+        let unit = dimension.unit_symbol();
         let (text, origin) = match (typed, &given) {
-            (Some(ReadyValue::Quantity(value)), _) => (written(value), Origin::Typed),
+            (Some(ReadyValue::Quantity(value)), _) => (written(value, dimension), Origin::Typed),
             (Some(ReadyValue::Word(_)), _) => {
                 return Err(refused(
                     &field.id,
-                    "it takes a number of mm, or an expression as {\"expr\": \"...\"}",
+                    format!(
+                        "it takes a number of {unit}, or an expression as {{\"expr\": \"...\"}}"
+                    ),
                 ));
             }
             (None, Some(given)) => (given.clone(), Origin::Given),
             (None, None) => (self.start(field)?, Origin::Default),
         };
-        let mm = self
+        let number = self
             .model
             .params()
             .evaluate()
-            .resolve(&text, Dimension::LENGTH)
+            .resolve(&text, dimension)
             .map_err(|e| ToolError::invalid_value(format!("values.{}", field.id), &e))?;
         let [least, most] = self.range(field)?;
-        // A length that is worked out may miss its bound by rounding alone.
-        if !(least - SLACK_MM..=most + SLACK_MM).contains(&mm) {
-            let [least, most, mm] = [least, most, mm].map(plain);
-            let message = format!("it takes {least} mm to {most} mm, not {mm} mm");
+        // One that is worked out may miss its bound by rounding alone.
+        let fits = (least - SLACK..=most + SLACK).contains(&number);
+        if !fits && !(origin == Origin::Given && self.misfits == Misfits::Shown) {
+            let [least, most, number] = [least, most, number].map(plain);
+            let message = format!("it takes {least} {unit} to {most} {unit}, not {number} {unit}");
             let mut err = refused(&field.id, message);
-            err.why = Some(Why::OutOfRange { least, most });
+            err.why = Some(if dimension == Dimension::ANGLE {
+                Why::AngleOutOfRange { least, most }
+            } else {
+                Why::OutOfRange { least, most }
+            });
             return Err(err);
         }
         self.keep(&field.id, text.clone(), &field.why)?;
@@ -373,8 +475,8 @@ impl<'r> Form<'r, '_> {
             text,
             origin,
             not_known: given.is_none() && self.unmeasured(field),
-            mm: Some(mm),
-            range_mm: Some([least, most]),
+            number: Some(number),
+            range: Some([least, most]),
             options: Vec::new(),
         });
         Ok(())
@@ -400,8 +502,8 @@ impl<'r> Form<'r, '_> {
             text,
             origin,
             not_known: false,
-            mm: None,
-            range_mm: None,
+            number: None,
+            range: None,
             options,
         });
     }
@@ -424,51 +526,67 @@ impl<'r> Form<'r, '_> {
         Ok(())
     }
 
-    /// What the form starts with for a length.
+    /// What the form starts with for a length or an angle.
     fn start(&self, field: &Field) -> Result<String, ToolError> {
-        match &field.ask {
-            Ask::Length { default, .. } => {
-                let mm = self.bound(default)?;
-                let [least, most] = self.range(field)?;
-                Ok(format!("{} mm", plain(mm.clamp(least, most))))
-            }
-            _ => Err(self.broken(format_args!("{} is no length", field.id))),
-        }
+        let (_, _, default, dimension) = self.bounds(field)?;
+        let start = self.bound(default, dimension)?;
+        let [least, most] = self.range(field)?;
+        let unit = dimension.unit_symbol();
+        Ok(format!("{} {unit}", plain(start.clamp(least, most))))
     }
 
-    /// The least and the most a length may be.
+    /// The least and the most a length or an angle may be.
     fn range(&self, field: &Field) -> Result<[f64; 2], ToolError> {
-        match &field.ask {
-            Ask::Length { min, max, .. } => {
-                let [mut least, most] = [self.bound(min)?, self.bound(max)?];
-                if let Some(text) = &field.at_least
-                    && let Some(known) = self.known(text)?
-                {
-                    least = least.max(self.number(&known, Dimension::LENGTH)?);
-                }
-                if least > most {
-                    return Err(refused(
-                        &field.id,
-                        format!(
-                            "nothing fits: it would take at least {} and at most {} mm",
-                            plain(least),
-                            plain(most)
-                        ),
-                    ));
-                }
-                Ok([least, most])
-            }
-            _ => Err(self.broken(format_args!("{} is no length", field.id))),
+        let (min, max, _, dimension) = self.bounds(field)?;
+        let [mut least, most] = [self.bound(min, dimension)?, self.bound(max, dimension)?];
+        if let Some(text) = &field.at_least
+            && let Some(known) = self.known(text)?
+        {
+            least = least.max(self.number(&known, dimension)?);
         }
+        if least <= most {
+            return Ok([least, most]);
+        }
+        // What does not fit is said at the field that it came from.
+        if self.misfits == Misfits::Shown {
+            return Ok([least, least]);
+        }
+        let unit = dimension.unit_symbol();
+        Err(refused(
+            &field.id,
+            format!(
+                "nothing fits: it would take at least {} and at most {} {unit}",
+                plain(least),
+                plain(most)
+            ),
+        ))
     }
 
-    /// A bound in mm. One that is worked out goes to the tenth.
-    fn bound(&self, bound: &Bound) -> Result<f64, ToolError> {
+    /// The least and the most of `field` and what it starts with, as its file
+    /// gives them, and what they are.
+    fn bounds<'f>(
+        &self,
+        field: &'f Field,
+    ) -> Result<(&'f Bound, &'f Bound, &'f Bound, Dimension), ToolError> {
+        let (min, max, default, dimension) = match &field.ask {
+            Ask::Length {
+                min, max, default, ..
+            } => (min, max, default, Dimension::LENGTH),
+            Ask::Angle {
+                min, max, default, ..
+            } => (min, max, default, Dimension::ANGLE),
+            _ => return Err(self.broken(format_args!("{} is no length and no angle", field.id))),
+        };
+        Ok((min, max, default, dimension))
+    }
+
+    /// A bound in mm or degrees. One that is worked out goes to the tenth.
+    fn bound(&self, bound: &Bound, dimension: Dimension) -> Result<f64, ToolError> {
         match bound {
-            Bound::Mm(mm) => Ok(*mm),
+            Bound::Number(number) => Ok(*number),
             Bound::Expr(text) => {
-                let mm = self.number(text, Dimension::LENGTH)?;
-                Ok((mm * 10.0).round() / 10.0)
+                let number = self.number(text, dimension)?;
+                Ok((number * 10.0).round() / 10.0)
             }
         }
     }
@@ -558,6 +676,11 @@ impl<'r> Form<'r, '_> {
                 (_, Some(Answer::Part(part))) => {
                     Ok(Some(part.clone().unwrap_or_else(|| NONE.to_string())))
                 }
+                (_, Some(Answer::Steering(steering))) => Ok(Some(
+                    steering
+                        .as_ref()
+                        .map_or_else(|| NONE.to_string(), |steering| steering.name.clone()),
+                )),
                 (_, Some(Answer::Word(text) | Answer::Parameter(text))) => Ok(Some(text.clone())),
                 (_, None) => Err(self.broken(format_args!("{name:?} is no field and no size"))),
             };
@@ -570,6 +693,12 @@ impl<'r> Form<'r, '_> {
             (_, Some(Answer::Word(word))) => Some(self.standard(word, size)?),
             (_, Some(Answer::Part(part))) => {
                 return Ok(part.as_ref().map(|part| format!("{part}_{size}")));
+            }
+            // Without a steering nothing leans.
+            (_, Some(Answer::Steering(steering))) => {
+                let given = steering.as_ref().and_then(|steering| steering.size(size));
+                let leans = steering::leans(size);
+                return Ok(given.or(leans.then(|| "0 deg".to_string())));
             }
             // No field, so it is a standard part the recipe always uses, such
             // as `M3`.
@@ -694,9 +823,9 @@ impl<'r> Form<'r, '_> {
     }
 }
 
-/// How far past a bound a length may be, in mm: rounding, and nothing a
-/// printer shows.
-const SLACK_MM: f64 = 1e-6;
+/// How far past a bound a length may be in mm, or an angle in degrees:
+/// rounding, and nothing a printer shows.
+const SLACK: f64 = 1e-6;
 
 /// The word a caller gave for a field that takes one. A bearing may come as
 /// the number 625.
@@ -729,12 +858,12 @@ fn no_choice(field: &str, word: &str, choices: &[String]) -> ToolError {
     err
 }
 
-/// A caller's length as the parameter keeps it, with its unit.
-fn written(value: &types::Value) -> String {
+/// A caller's length or angle as the parameter keeps it, with its unit.
+fn written(value: &types::Value, dimension: Dimension) -> String {
     match value {
-        types::Value::Number(mm) => format!("{} mm", plain(*mm)),
+        types::Value::Number(number) => format!("{} {}", plain(*number), dimension.unit_symbol()),
         types::Value::Expr(text) => {
-            expr::with_unit(text, Dimension::LENGTH).unwrap_or_else(|| text.clone())
+            expr::with_unit(text, dimension).unwrap_or_else(|| text.clone())
         }
     }
 }
@@ -783,13 +912,36 @@ fn misfit(model: &ProjectState, part: &str, sizes: &BTreeMap<String, [f64; 2]>) 
     sizes.iter().find_map(|(size, [least, most])| {
         let name = format!("{part}_{size}");
         match values.resolve(&name, Dimension::LENGTH) {
-            Ok(mm) if (least - SLACK_MM..=most + SLACK_MM).contains(&mm) => None,
+            Ok(mm) if (least - SLACK..=most + SLACK).contains(&mm) => None,
             Ok(mm) => Some(format!(
                 "{name} is {} mm, and this part is made for {least} to {most} mm",
                 plain(mm)
             )),
             Err(_) => Some(format!("{name} has no value")),
         }
+    })
+}
+
+/// Why a new part cannot be drawn for `steering`: one of its wheels' or king
+/// pins' angles is out of what `angles` gives.
+fn misfit_angle(
+    steering: &ForUpright,
+    values: &Evaluation,
+    angles: &BTreeMap<String, [f64; 2]>,
+) -> Option<(String, Why)> {
+    angles.iter().find_map(|(angle, [least, most])| {
+        let source = steering.size(angle)?;
+        let deg = values.resolve(&source, Dimension::ANGLE).ok()?;
+        if (least - SLACK..=most + SLACK).contains(&deg) {
+            return None;
+        }
+        let message = format!(
+            "{source} is {} degrees, and this part is made for {least} to {most} degrees",
+            plain(deg)
+        );
+        let [least, most] = [*least, *most].map(plain);
+        let angle = angle.clone();
+        Some((message, Why::LeansTooFar { angle, least, most }))
     })
 }
 
