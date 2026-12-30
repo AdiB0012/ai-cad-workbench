@@ -13,6 +13,7 @@
 //! there are; it never becomes the nearest size.
 
 mod check;
+pub mod weight;
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -267,6 +268,7 @@ pub struct StandardParts {
     bearings: BearingFile,
     shafts: ShaftFile,
     tools: ToolFile,
+    weights: weight::Weights,
 }
 
 /// A size and the name the tables give it: `M3x5.7` for a lookup of `M3`.
@@ -480,6 +482,7 @@ pub fn builtin() -> Result<&'static StandardParts, Error> {
                 bearings: include_str!("../data/standard/bearings.toml"),
                 shafts: include_str!("../data/standard/shafts.toml"),
                 tools: include_str!("../data/standard/tools.toml"),
+                weights: include_str!("../data/standard/weights.toml"),
             })
         })
         .as_ref()
@@ -495,6 +498,7 @@ struct Texts<'a> {
     bearings: &'a str,
     shafts: &'a str,
     tools: &'a str,
+    weights: &'a str,
 }
 
 /// The endings a shielded or sealed bearing's number has, and whether they

@@ -20,6 +20,8 @@ use std::sync::Arc;
 use acw_checks::apart::{self, Apart, Fastened, Item, Kind, Place, Seen, Step, Stuck, Ways};
 use acw_core::ProjectState;
 use acw_core::assembly::Pose;
+use acw_core::component;
+use acw_rules::component::Category;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -119,6 +121,17 @@ pub enum OrderStep {
     Bought { item: Side, way: [f64; 3] },
 }
 
+/// Whether a battery comes out in one straight line with nothing else taken
+/// off (F-406), as it has to when it is empty.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ComesOut {
+    pub what: Side,
+    /// The way it goes, else the one with the least in it.
+    pub way: Option<[f64; 3]>,
+    /// What is in its way there. Nothing for one that comes out.
+    pub by: Vec<Side>,
+}
+
 /// Whether the assembly goes together, as far as it was looked at.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct AssemblyOrder {
@@ -126,6 +139,8 @@ pub struct AssemblyOrder {
     /// How it comes apart. To put it together is the same backwards. Complete
     /// only without a finding.
     pub steps: Vec<OrderStep>,
+    /// Every battery, in the order of the places.
+    pub batteries: Vec<ComesOut>,
     /// How many screws, heat inserts and parts were looked at, at every
     /// place. A hole whose screw nobody drew is not among them.
     pub screw_count: usize,
@@ -454,9 +469,16 @@ impl Gate {
         let places = look.places();
         let items = look.items();
         let out = apart::take_apart(&items, &places, COMMON.len(), &mut look);
+        let batteries = look.batteries(state);
+        let alone: Result<Vec<_>, _> = (batteries.iter())
+            .map(|item| apart::out_alone(*item, &items, &places, COMMON.len(), &mut look))
+            .collect();
         let (open, asked) = (std::mem::take(&mut look.open), look.asked.len());
-        let mut order = match out {
-            Ok(out) => look.order(&out, &wanted.solids),
+        let mut order = match out.and_then(|out| Ok((out, alone?))) {
+            Ok((out, alone)) => AssemblyOrder {
+                batteries: look.come_out(&batteries, &alone, &wanted.solids),
+                ..look.order(&out, &wanted.solids)
+            },
             Err(apart::Waits) => AssemblyOrder {
                 waits: true,
                 open_count: open.len(),
@@ -586,6 +608,21 @@ impl Tool {
             std::array::from_fn(|i| from[i].max(to[i]) + r),
         )
     }
+}
+
+/// The features of `part` that hold a battery.
+pub(super) fn batteries_in(state: &ProjectState, part: &str) -> Vec<String> {
+    let features = state.part(part).and_then(|graph| graph.get("features"));
+    let features = features.and_then(Value::as_array).into_iter().flatten();
+    features
+        .filter(|one| one["type"] == "component" && one["suppressed"] != true)
+        .filter(|one| {
+            let id = one["component"].as_str().unwrap_or_default();
+            let spec = state.component(id).map(|spec| component::pinned(id, spec));
+            matches!(spec, Some(Ok(spec)) if spec.category == Category::Battery)
+        })
+        .filter_map(|one| one["id"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// Each named face of `one` that lies on a plane or an axis.
@@ -925,26 +962,58 @@ impl<'a> Look<'a> {
         Some(said)
     }
 
+    /// The batteries among the bought components, by number (F-406).
+    fn batteries(&self, state: &ProjectState) -> Vec<usize> {
+        let at = self.standing.iter().enumerate();
+        at.flat_map(|(p, at)| {
+            let part = state.placement(&at.place).map(|at| at.part.as_str());
+            let own = part.into_iter().flat_map(|part| batteries_in(state, part));
+            own.filter_map(move |feature| self.number(p, &Some(feature), &None))
+        })
+        .collect()
+    }
+
+    /// What became of each of the `batteries`.
+    fn come_out(
+        &self,
+        batteries: &[usize],
+        alone: &[apart::Alone],
+        solids: &BTreeMap<String, Arc<Solid>>,
+    ) -> Vec<ComesOut> {
+        let each = batteries.iter().zip(alone);
+        each.map(|(item, alone)| ComesOut {
+            what: self.side(*item, solids),
+            way: alone.way.map(|way| self.ways[way]),
+            by: alone.by.iter().map(|by| self.side(*by, solids)).collect(),
+        })
+        .collect()
+    }
+
+    fn at_place(&self, place: usize, solids: &BTreeMap<String, Arc<Solid>>) -> AtPlace {
+        let standing = &self.standing[place];
+        AtPlace {
+            place: standing.place.clone(),
+            part: solids[&standing.solid].part.clone(),
+        }
+    }
+
+    /// The thing `item` in the words of the project.
+    fn side(&self, item: usize, solids: &BTreeMap<String, Arc<Solid>>) -> Side {
+        let (place, thing) = self.thing(item);
+        let AtPlace { place, part } = self.at_place(place, solids);
+        Side {
+            place,
+            part,
+            item: thing.item.clone(),
+            body: thing.body.clone(),
+            faces: Vec::new(),
+        }
+    }
+
     /// What the search came to, in the words of the project.
     fn order(&self, out: &Apart, solids: &BTreeMap<String, Arc<Solid>>) -> AssemblyOrder {
-        let at = |place: usize| {
-            let standing = &self.standing[place];
-            AtPlace {
-                place: standing.place.clone(),
-                part: solids[&standing.solid].part.clone(),
-            }
-        };
-        let side = |item: usize| {
-            let (place, thing) = self.thing(item);
-            let AtPlace { place, part } = at(place);
-            Side {
-                place,
-                part,
-                item: thing.item.clone(),
-                body: thing.body.clone(),
-                faces: Vec::new(),
-            }
-        };
+        let at = |place: usize| self.at_place(place, solids);
+        let side = |item: usize| self.side(item, solids);
         let findings = out.findings.iter().map(|found| {
             let (kind, what) = match found.stuck {
                 Stuck::Insert(item) => (NoWay::Insert, side(item)),

@@ -679,7 +679,7 @@ export interface VersionView {
 }
 
 /** What of the whole project two versions can differ in, beside what the preview lists. */
-export type AlsoDiffers = 'scale' | 'clearance' | 'components' | 'build_plates' | 'export_resolution' | 'layout';
+export type AlsoDiffers = 'scale' | 'clearance' | 'cables' | 'components' | 'build_plates' | 'export_resolution' | 'layout';
 
 /** The core's versions slice (F-114). */
 export interface VersionsView {

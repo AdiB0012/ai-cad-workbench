@@ -259,6 +259,9 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     for (name, joint) in file.joints {
         assembly = assembly.set_joint(&name, joint);
     }
+    for (name, cable) in file.cables {
+        assembly = assembly.set_cable(&name, cable);
+    }
     layout_of(layout::ASSEMBLY, &assembly)?;
     let plan = ChangeSet::default().set_plan(project.read_plan()?);
     layout_of(layout::PLAN, &plan)?;
@@ -392,6 +395,10 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         joints: state
             .joints()
             .map(|(name, joint)| (name.to_string(), joint.clone()))
+            .collect(),
+        cables: state
+            .cables()
+            .map(|(name, cable)| (name.to_string(), cable.clone()))
             .collect(),
         clearance_mm: state.clearance_mm(),
     })?;

@@ -8,6 +8,7 @@ fn texts() -> Texts<'static> {
         bearings: include_str!("../../data/standard/bearings.toml"),
         shafts: include_str!("../../data/standard/shafts.toml"),
         tools: include_str!("../../data/standard/tools.toml"),
+        weights: include_str!("../../data/standard/weights.toml"),
     }
 }
 
@@ -26,6 +27,7 @@ fn refused(pick: &str, from: &str, to: &str) -> String {
     let (screws, nuts) = (edit("screws", t.screws), edit("nuts", t.nuts));
     let (inserts, bearings) = (edit("inserts", t.inserts), edit("bearings", t.bearings));
     let (shafts, tools) = (edit("shafts", t.shafts), edit("tools", t.tools));
+    let weights = edit("weights", t.weights);
     StandardParts::parse(Texts {
         screws: &screws,
         nuts: &nuts,
@@ -33,6 +35,7 @@ fn refused(pick: &str, from: &str, to: &str) -> String {
         bearings: &bearings,
         shafts: &shafts,
         tools: &tools,
+        weights: &weights,
     })
     .unwrap_err()
     .to_string()
@@ -324,4 +327,60 @@ fn every_head_and_nut_style_has_a_table() {
         err.to_string(),
         "standard parts nuts.toml: there is no thin nut table"
     );
+}
+
+/// Worked out by hand: an M3x10 with a socket head is a head of 5.5 x 3 mm
+/// (71.27 mm³) without a socket of 2.5 x 1.3 mm (7.04 mm³), on a thread of
+/// 2.675 x 10 mm (56.21 mm³), in stainless steel of 7.9 g/cm³. A shop that
+/// sells them says 0.1 kg for 100 (accu-components.com, read 2026-12-30).
+#[test]
+fn a_standard_part_weighs_what_its_sizes_come_to() {
+    let parts = builtin().unwrap();
+    let near = |found: Result<f64, Error>, by_hand: f64| {
+        let found = found.unwrap();
+        assert!((found - by_hand).abs() < 0.006, "{found} is not {by_hand}");
+    };
+    near(parts.screw_g(Head::SocketHead, "M3", 10.0), 0.952);
+    // A dome of 5.7 x 1.65 mm whose flat is 3 mm wide, over the same thread.
+    near(parts.screw_g(Head::ButtonHead, "M3", 10.0), 0.647);
+    // 62.87 mm³ of a hexagon without 13.49 mm³ of its thread.
+    near(parts.nut_g(NutStyle::Hex, "M3"), 0.390);
+    near(parts.shaft_g("5", 100.0), 15.512);
+    near(parts.bearing_g("608-2RS"), 12.0);
+    let long = parts.screw_g(Head::Countersunk, "M3", 20.0).unwrap();
+    let short = parts.screw_g(Head::Countersunk, "M3", 10.0).unwrap();
+    // 10 mm more of the thread.
+    assert!((long - short - 0.444).abs() < 0.001, "{}", long - short);
+    let insert = parts.insert_g("M3").unwrap();
+    assert!((0.2..0.5).contains(&insert), "{insert}");
+    assert!(parts.screw_g(Head::ButtonHead, "M2", 10.0).is_err());
+}
+
+/// The rule for the bearings without a published mass gives the others to a
+/// tenth or so.
+#[test]
+fn a_bearing_nobody_weighed_weighs_what_the_others_do() {
+    let parts = builtin().unwrap();
+    let bearings = &parts.weights.bearings;
+    for (name, mass_g) in &bearings.mass_g {
+        let ring = parts.ring_g(&parts.bearings.bearings[name]);
+        let share = mass_g / ring;
+        let off = (share - bearings.ring_share).abs() / bearings.ring_share;
+        assert!(off < 0.12, "{name} weighs {share} of a ring");
+    }
+    let small = parts.bearing_g("MR105ZZ").unwrap();
+    assert!((1.0..1.5).contains(&small), "{small}");
+}
+
+#[test]
+fn a_weight_that_cannot_be_is_refused() {
+    for (from, to, says) in [
+        ("density_g_cm3 = 7.9", "density_g_cm3 = 0.0079", "steel weighs no"),
+        ("ring_share = 0.66", "ring_share = 1.1", "between 0 and 1"),
+        ("MR115ZZ = 1.4", "MR115ZZ = 3.1", "a solid ring 2.4 g"),
+        ("MR115ZZ = 1.4", "MR999 = 1.4", "there is no bearing MR999"),
+    ] {
+        let err = refused("weights", from, to);
+        assert!(err.contains(says), "{err}");
+    }
 }

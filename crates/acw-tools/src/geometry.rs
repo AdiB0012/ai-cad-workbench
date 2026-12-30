@@ -81,7 +81,7 @@ pub mod swing;
 mod test_piece;
 mod vehicle;
 
-pub use apart::{AssemblyOrder, AtPlace, NoWay, OrderStep, ToolWay, Unreachable};
+pub use apart::{AssemblyOrder, AtPlace, ComesOut, NoWay, OrderStep, ToolWay, Unreachable};
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
 pub(crate) use checks::rules;

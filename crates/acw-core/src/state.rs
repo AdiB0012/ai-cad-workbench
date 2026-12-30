@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::assembly::Placement;
 use crate::blueprint::Blueprint;
+use crate::cables::Cable;
 use crate::decisions::{self, Decision};
 use crate::error::Error;
 use crate::interface::Interface;
@@ -111,6 +112,9 @@ pub struct ChangeSet {
     /// The moving joints of `assembly.json`, by name (F-111).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub joints: BTreeMap<String, Option<MovingJoint>>,
+    /// The cables of `assembly.json`, by name (F-406).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cables: BTreeMap<String, Option<Cable>>,
     /// The air the user wants between the placed parts, in mm, when the
     /// change sets it: `Some(None)` to ask for none (F-112).
     #[serde(
@@ -213,6 +217,7 @@ impl ChangeSet {
             && self.interfaces.is_empty()
             && self.placements.is_empty()
             && self.joints.is_empty()
+            && self.cables.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
             && self.scale.is_none()
@@ -323,6 +328,16 @@ impl ChangeSet {
 
     pub fn remove_joint(mut self, name: &str) -> Self {
         self.joints.insert(name.to_string(), None);
+        self
+    }
+
+    pub fn set_cable(mut self, name: &str, cable: Cable) -> Self {
+        self.cables.insert(name.to_string(), Some(cable));
+        self
+    }
+
+    pub fn remove_cable(mut self, name: &str) -> Self {
+        self.cables.insert(name.to_string(), None);
         self
     }
 
@@ -438,6 +453,9 @@ impl ChangeSet {
         for (k, v) in &later.joints {
             self.joints.insert(k.clone(), v.clone());
         }
+        for (k, v) in &later.cables {
+            self.cables.insert(k.clone(), v.clone());
+        }
         if later.clearance_mm.is_some() {
             self.clearance_mm = later.clearance_mm;
         }
@@ -490,6 +508,7 @@ pub struct ProjectState {
     interfaces: BTreeMap<String, Interface>,
     placements: BTreeMap<String, Placement>,
     joints: BTreeMap<String, MovingJoint>,
+    cables: BTreeMap<String, Cable>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
     /// None for a project as large as the real thing.
@@ -668,6 +687,16 @@ impl ProjectState {
         self.joints.iter().map(|(k, v)| (k.as_str(), v))
     }
 
+    /// A cable, by its name (F-406).
+    pub fn cable(&self, name: &str) -> Option<&Cable> {
+        self.cables.get(name)
+    }
+
+    /// Every cable, by name.
+    pub fn cables(&self) -> impl Iterator<Item = (&str, &Cable)> {
+        self.cables.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     /// The air the user wants between the placed parts, in mm: nearer than
     /// that is a finding of the collision check (F-112). None asks only that
     /// no two parts overlap.
@@ -771,6 +800,7 @@ impl ProjectState {
             interfaces,
             placements,
             joints: _,
+            cables: _,
             prints: _,
             clearance_mm: _,
             plan: _,
@@ -999,6 +1029,23 @@ impl ProjectState {
                 inverse.joints.insert(name.clone(), before);
             }
         }
+        for (name, cable) in &change.cables {
+            let reason = if is_identifier(name) {
+                cable.as_ref().and_then(Cable::problem)
+            } else {
+                Some(NOT_AN_ID)
+            };
+            if let Some(reason) = reason {
+                return Err(Error::BadCable {
+                    name: name.clone(),
+                    reason: reason.into(),
+                });
+            }
+            let before = self.cables.get(name).cloned();
+            if before.as_ref() != cable.as_ref() {
+                inverse.cables.insert(name.clone(), before);
+            }
+        }
         if let Some(clearance) = change.clearance_mm {
             if clearance.is_some_and(|mm| !(mm.is_finite() && mm > 0.0)) {
                 return Err(Error::BadClearance);
@@ -1176,6 +1223,12 @@ impl ProjectState {
                 None => self.joints.remove(name),
             };
         }
+        for (name, cable) in &change.cables {
+            match cable {
+                Some(cable) => self.cables.insert(name.clone(), cable.clone()),
+                None => self.cables.remove(name),
+            };
+        }
         if let Some(clearance) = change.clearance_mm {
             self.clearance_mm = clearance;
         }
@@ -1246,6 +1299,7 @@ impl ProjectState {
         diff_maps(&self.interfaces, &after.interfaces, &mut change.interfaces);
         diff_maps(&self.placements, &after.placements, &mut change.placements);
         diff_maps(&self.joints, &after.joints, &mut change.joints);
+        diff_maps(&self.cables, &after.cables, &mut change.cables);
         if self.clearance_mm != after.clearance_mm {
             change.clearance_mm = Some(after.clearance_mm);
         }

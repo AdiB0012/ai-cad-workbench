@@ -3841,6 +3841,7 @@
   "versions.differs": "anders",
   "versions.also.scale": "Maßstab des Modells",
   "versions.also.clearance": "Kleinster Abstand zwischen Teilen",
+  "versions.also.cables": "Kabel",
   "versions.also.components": "Gekaufte Komponenten",
   "versions.also.build_plates": "Druckplatten",
   "versions.also.layout": "Plätze und Regeln des Aufbaus",

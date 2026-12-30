@@ -3841,6 +3841,7 @@
   "versions.differs": "different",
   "versions.also.scale": "Scale of the model",
   "versions.also.clearance": "Smallest gap between parts",
+  "versions.also.cables": "Cables",
   "versions.also.components": "Bought components",
   "versions.also.build_plates": "Build plates",
   "versions.also.layout": "Places and rules of the layout",
