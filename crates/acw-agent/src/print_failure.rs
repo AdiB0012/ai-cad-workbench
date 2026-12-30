@@ -57,6 +57,15 @@ pub fn facts(search: &FailureSearch, print: Print<'_>) -> String {
     } else {
         " There is no photo with this message."
     });
+    if let Some(load) = search.load().filter(|load| !load.named) {
+        let _ = write!(
+            text,
+            "\nNobody said how the part is loaded. The app took {}, its longest side. If the \
+             photo or the note shows another way, tell the user to set the main load in Checks: \
+             the app may then find other changes.",
+            load.axis.name()
+        );
+    }
     let cures = search.cures();
     if cures.is_empty() {
         text.push_str(match (search.may_be_the_design(), search.stopped()) {

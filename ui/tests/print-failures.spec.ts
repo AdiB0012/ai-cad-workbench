@@ -83,6 +83,9 @@ test('a failed print leads to a change of the part, and the next print names it 
   await expect(card(page).getByText('In the preview')).toHaveCount(0);
   await petg.getByRole('button').click();
   await expect(petg).toContainText('In the preview');
+  // The card is longer than its room, and what decides on the preview is in sight.
+  await expect(card(page).getByRole('button', { name: 'Apply fix' })).toBeInViewport({ ratio: 1 });
+  await expect(card(page).getByRole('heading', { level: 3 })).toBeInViewport({ ratio: 1 });
   await card(page).getByRole('button', { name: 'Apply fix' }).click();
   await expect(card(page)).toHaveCount(0);
   await page.getByRole('tab', { name: 'History' }).click();

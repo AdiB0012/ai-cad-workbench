@@ -317,6 +317,7 @@ fn a_failed_print_leads_to_a_changed_part_and_the_next_print_names_it() {
         "it broke along a layer",
         "\"Snapped at the foot\"",
         "There is no photo with this message.",
+        "The app took Z, its longest side.",
         "1. Turn the part: lay it on ",
         "\"tool\":\"set_orientation\"",
         "2. Print it in PETG instead of PLA",
