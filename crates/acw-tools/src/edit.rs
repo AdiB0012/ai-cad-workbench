@@ -75,6 +75,7 @@ pub fn set_feature(
         .ok_or_else(|| invalid("id", format!("part {part:?} has no feature {id:?}")))?;
 
     if let Some(set) = &input.set {
+        crate::traced::the_users_own(&features[index], ctx)?;
         let mut edited = apply_set(part, &features[index], set)?;
         if set.contains_key("at") {
             component::seated(&mut edited, features, model);
@@ -421,7 +422,8 @@ pub(crate) const COUNTS: [&str; 4] = ["count", "sides", "teeth", "diametral_pitc
 /// quantities into numbers or expressions. Fields the add tool does not
 /// take are left out: the type, the intent id, the name, `suppressed`, a
 /// sketch's constraints, a feature's own fit correction, the file it was
-/// drawn over, and `expect` on an axis along an edge.
+/// drawn over, the edge it traces, the lines a loft follows, and `expect` on
+/// an axis along an edge.
 pub fn to_input(feature: &Value) -> Value {
     let mut out = Map::new();
     if let Some(map) = feature.as_object() {
@@ -434,6 +436,8 @@ pub fn to_input(feature: &Value) -> Value {
                     | "suppressed"
                     | "constraints"
                     | "drawn_over"
+                    | "traced"
+                    | "guides"
                     | FIT_CORRECTION
             ) {
                 continue;

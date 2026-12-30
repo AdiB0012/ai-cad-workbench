@@ -366,7 +366,7 @@ impl Call {
             }
             "add_ready_part" => self.made("parts", part, feature),
             // Its sketches and its shell are named after the body.
-            "add_body_over" => self.wrote(part, feature),
+            "add_body_over" | "add_traced_body" => self.wrote(part, feature),
             "propose_fit_correction" => self.given("part") == Some(part) && path == FIT_CORRECTION,
             _ if self.given("part") != Some(part) || self.given("id") != Some(feature) => false,
             "set_feature" => {

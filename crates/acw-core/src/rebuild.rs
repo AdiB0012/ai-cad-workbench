@@ -2117,8 +2117,8 @@ impl<'g> Resolver<'g> {
         }
         if let Some(file) = &f.drawn_over {
             // Nothing here quotes a name the rules do not allow (NF-12).
-            if Format::of(file).is_none_or(Format::is_image) {
-                let why = "a file is named by its SHA-256 and step or stl";
+            if Format::of(file).is_none() {
+                let why = "a file is named by its SHA-256 and step, stl, png, jpg or webp";
                 return Err(self.slip(id, "drawn_over", why));
             }
             if !self.pinned.files.contains(file) {
@@ -2811,11 +2811,63 @@ impl<'g> Resolver<'g> {
                 return Err(self.error(id, &field, format!("sketch {profile:?} is listed twice")));
             }
         }
+        let guides = self.guides(f)?;
         let body = self.solid(id, f.body.as_deref(), f.operation)?;
-        Ok(json!({
+        let mut out = json!({
             "id": id, "type": "loft", "body": body, "profiles": f.profiles,
             "ruled": f.ruled.unwrap_or(false), "operation": operation(f.operation),
-        }))
+        });
+        // Left out where there are none, so that no loft without any has
+        // another version than before.
+        if !guides.is_empty() {
+            out["guides"] = json!(guides);
+        }
+        Ok(out)
+    }
+
+    /// The lines a loft follows, as the worker gets them. Whether they lie in
+    /// the right plane and reach from its first profile to its last is the
+    /// worker's to say.
+    fn guides(&self, f: &'g Loft) -> Result<Vec<Value>, Error> {
+        let id = f.id.as_str();
+        if !f.guides.is_empty() && f.ruled == Some(true) {
+            return Err(self.error(
+                id,
+                "ruled",
+                "a loft with straight sides follows no guides; leave out one of the two",
+            ));
+        }
+        let mut taken = BTreeSet::new();
+        let mut out = Vec::new();
+        for (i, guide) in f.guides.iter().enumerate() {
+            let field = format!("guides[{i}]");
+            let line = guide.line.as_str();
+            self.sketch_ref(id, &format!("{field}.line"), line)?;
+            if f.profiles.iter().any(|profile| profile == line) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.line"),
+                    format!("sketch {line:?} is a profile of the loft; a guide is another one"),
+                ));
+            }
+            let other = guide.mirrored.then(|| guide.side.opposite());
+            for side in std::iter::once(guide.side).chain(other) {
+                if !taken.insert(side) {
+                    return Err(self.error(
+                        id,
+                        &format!("{field}.side"),
+                        format!(
+                            "another guide says already how far {} it reaches",
+                            side.name()
+                        ),
+                    ));
+                }
+            }
+            out.push(json!({
+                "line": line, "side": guide.side, "mirrored": guide.mirrored,
+            }));
+        }
+        Ok(out)
     }
 
     fn sweep(&mut self, f: &'g Sweep) -> Result<Value, Error> {
@@ -5236,6 +5288,80 @@ mod tests {
             ),
         ] {
             let (feature, at, msg) = fails_at(lofted(profiles));
+            assert_eq!((feature.as_str(), at.as_str()), ("neck", field), "{msg}");
+            assert!(msg.contains(says), "{msg:?} lacks {says:?}");
+        }
+    }
+
+    /// `lofted` along two lines, with `patch` on the loft.
+    fn guided(guides: Value, patch: Value) -> Vec<Value> {
+        let mut features = lofted(json!(["l1", "l2"]));
+        let loft = features.pop().unwrap();
+        for (id, plane) in [("top", "YZ"), ("side", "XZ")] {
+            features.push(
+                json!({ "type": "sketch", "id": id, "intent": "i-4", "on": { "plane": plane },
+                "entities": [{ "id": "l", "line": {
+                    "from": ["4 mm", "0 mm"], "to": ["2 mm", "30 mm"] } }] }),
+            );
+        }
+        features.push(loft);
+        let loft = features.last_mut().unwrap();
+        loft["guides"] = guides;
+        for (k, v) in patch.as_object().unwrap() {
+            loft[k] = v.clone();
+        }
+        features
+    }
+
+    #[test]
+    fn a_loft_follows_lines_and_the_worker_hears_which() {
+        let asked = json!([{ "line": "top", "side": "+Y" },
+                           { "line": "side", "side": "-X", "mirrored": true }]);
+        let out = request(&graph(Value::Array(guided(asked, json!({})))), &ok()).unwrap();
+        assert_eq!(
+            out["features"][6]["guides"],
+            json!([{ "line": "top", "side": "+Y", "mirrored": false },
+                   { "line": "side", "side": "-X", "mirrored": true }])
+        );
+        // A loft without any is asked for as before, so its version stays.
+        let out = request(&graph(Value::Array(lofted(json!(["l1", "l2"])))), &ok()).unwrap();
+        assert_eq!(out["features"][4].get("guides"), None);
+
+        let line = |line: &str, side: &str| json!({ "line": line, "side": side });
+        let both = json!({ "line": "top", "side": "+Y", "mirrored": true });
+        for (guides, patch, field, says) in [
+            (
+                json!([line("ghost", "+Y")]),
+                json!({}),
+                "guides[0].line",
+                "no feature \"ghost\"",
+            ),
+            (
+                json!([line("plate", "+Y")]),
+                json!({}),
+                "guides[0].line",
+                "not a sketch",
+            ),
+            (
+                json!([line("l1", "+Y")]),
+                json!({}),
+                "guides[0].line",
+                "is a profile",
+            ),
+            (
+                json!([both, line("side", "-Y")]),
+                json!({}),
+                "guides[1].side",
+                "how far -Y",
+            ),
+            (
+                json!([line("top", "+Y")]),
+                json!({ "ruled": true }),
+                "ruled",
+                "follows no guides",
+            ),
+        ] {
+            let (feature, at, msg) = fails_at(guided(guides, patch));
             assert_eq!((feature.as_str(), at.as_str()), ("neck", field), "{msg}");
             assert!(msg.contains(says), "{msg:?} lacks {says:?}");
         }

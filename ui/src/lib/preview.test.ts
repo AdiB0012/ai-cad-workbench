@@ -7,7 +7,7 @@ import { alsoAffected, boughtPlaced, isLaidOut, previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], joints: [], rules: [], blueprints: null, plates: [], checks: [], slicing: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], interfaces: [], places: [], joints: [], rules: [], blueprints: null, traces: null, plates: [], checks: [], slicing: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {

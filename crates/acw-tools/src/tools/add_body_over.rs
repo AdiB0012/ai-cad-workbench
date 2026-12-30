@@ -36,7 +36,7 @@ pub struct AddBodyOverInput {
     /// Default: its longest side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub along: Option<BaseAxis>,
-    /// Where the body starts, along it. Default: with the model.
+    /// Default: with the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,27 +94,37 @@ impl Validate for AddBodyOverInput {
                 "only a body with a flat underside (flat_at_mm) fills undercuts",
             ));
         }
-        let Some(open) = &self.open else {
-            return Ok(());
-        };
-        if self.wall_mm.is_none() {
-            return Err(Problem::new(
-                "open",
-                "only a hollow body has openings; give wall_mm as well",
-            ));
-        }
-        let open = &open.0;
-        if open.contains(&Opening::Under) && !flat {
-            return Err(Problem::new(
-                "open",
-                "only a flat underside opens; give its height as flat_at_mm",
-            ));
-        }
-        if (1..open.len()).any(|i| open[..i].contains(&open[i])) {
-            return Err(Problem::new("open", "an opening is listed twice"));
-        }
-        Ok(())
+        openings(self.open.as_ref(), self.wall_mm.is_some(), flat)
     }
+}
+
+/// What the openings of a body need: a wall, and a flat underside for one
+/// below.
+pub(crate) fn openings(
+    open: Option<&List<Opening, 1, 3>>,
+    hollow: bool,
+    flat: bool,
+) -> Result<(), Problem> {
+    let Some(open) = open else {
+        return Ok(());
+    };
+    if !hollow {
+        return Err(Problem::new(
+            "open",
+            "only a hollow body has openings; give wall_mm as well",
+        ));
+    }
+    let open = &open.0;
+    if open.contains(&Opening::Under) && !flat {
+        return Err(Problem::new(
+            "open",
+            "only a flat underside opens; give its height as flat_at_mm",
+        ));
+    }
+    if (1..open.len()).any(|i| open[..i].contains(&open[i])) {
+        return Err(Problem::new("open", "an opening is listed twice"));
+    }
+    Ok(())
 }
 
 /// What `add_body_over@1` reports.
@@ -165,7 +175,7 @@ impl Tool for AddBodyOver {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker, Runs::Worker],
         fit_critical: false,
-        summary: "A smooth body of our own over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured (F-704).",
+        summary: "A smooth body over a model the user brought in, hollow with wall_mm: sketches, a loft and a shell. The model is only measured.",
         requirements: &["F-704", "F-101", "F-504"],
         errors: &[
             ErrorCode::InvalidInput,

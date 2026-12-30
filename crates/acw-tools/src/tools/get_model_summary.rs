@@ -72,7 +72,8 @@ impl Validate for GetModelSummaryInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSummary {
-    /// Each part. `made_for` is there for a part with a target of its own,
+    /// Each part. `traced` names the lines the user traced on blueprints, each
+    /// with its edge and where it runs (F-101). `made_for` is there for a part with a target of its own,
     /// `orientation` for one that was laid on the plate (F-506). `inputs`
     /// holds each feature's type and inputs by its id, at that detail.
     pub parts: Vec<Map<String, Value>>,

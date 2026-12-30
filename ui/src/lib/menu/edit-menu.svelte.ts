@@ -16,7 +16,7 @@ import type { Reference, Target, ToolForm } from './forms';
 import type { ShownFrom } from './imports';
 
 /** The forms that open beside the view. */
-export type BarForm = DesignTool | 'ready' | 'over' | 'mirrored' | 'cuts';
+export type BarForm = DesignTool | 'ready' | 'over' | 'mirrored' | 'trace' | 'traced' | 'cuts';
 
 /** An open menu: about the selection or the picked feature, at a point of the window. */
 export interface OpenMenu {
@@ -51,10 +51,21 @@ export interface Laying {
   size_px: [number, number];
   /** Where the image shows the model from: the view turns there when the form opens, and when that changes. */
   from: ShownFrom;
-  /** The two points its size goes by, in pixels of the image, or `null` for one that is not there yet. */
-  points: [[number, number] | null, [number, number] | null];
-  /** Takes the point the user clicks next, or `null` while a click means what it always does. */
-  onpoint: ((px: [number, number]) => void) | null;
+  /** The two points its size goes by, in pixels of the image, or `null` for one that is not there yet, and for both where the form asks for neither. */
+  points: [[number, number] | null, [number, number] | null] | null;
+  /** The line being traced on it, by its part and its sketch, its points, and which of them the core calls wrong (F-101). */
+  line?: { part: string; feature: string };
+  dots?: { at: [number, number][]; wrong: number[] };
+  /** Takes the point the user clicks next, or `null` while a click means what it always does. `reach` is how near to another point a click is on it, in pixels of the image. */
+  onpoint: ((px: [number, number], reach: number) => void) | null;
+}
+
+/** The sections an open form names along a body, for the viewport (F-101). */
+export interface Placing {
+  /** Where each one stands, on the line above it, with its name. */
+  marks: { at_mm: [number, number, number]; text: string }[];
+  /** Takes the place on the model that the user clicks on a drawing. */
+  onpoint: (at_mm: [number, number, number]) => void;
 }
 
 /** The cuts an open form moves, as the viewport draws them over the part (F-803). */
@@ -112,7 +123,7 @@ export class EditMenu {
   turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
-  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), or the one that moves the cuts of a part (F-803). */
+  /** The form that is open beside the view: that of a button of the Design tool bar, that of a ready-made part (ACW-150), the one that builds a body over an imported model (F-704), the one of a mirrored part (F-101), one of the two that shape a body from blueprints, or the one that moves the cuts of a part (F-803). */
   bar = $state<BarForm | null>(null);
   /** The ready-made part its form is for. */
   ready = $state<ReadyPart>('motor_mount');
@@ -120,6 +131,10 @@ export class EditMenu {
   over = $state.raw<{ part: string; feature: string } | null>(null);
   /** The part its form mirrors, and the mirror image it changes, or `null` for a new one. */
   mirror = $state.raw<{ of: string; image: string | null } | null>(null);
+  /** The blueprint its form traces a line on, and the line it draws anew, by its part and its sketch, or `null` for a new one (F-101). */
+  trace = $state.raw<{ blueprint: string; line: { part: string; feature: string } | null } | null>(null);
+  /** The part whose traced lines its form lays a body along. */
+  traced = $state<string | null>(null);
   /** The part whose cuts its form moves. */
   cut = $state<string | null>(null);
   /** Those cuts, for the viewport. */
@@ -132,6 +147,8 @@ export class EditMenu {
   blueprint = $state<string | null>(null);
   /** The image whose blueprint form is open, for the viewport. */
   laying = $state.raw<Laying | null>(null);
+  /** The sections of the form that lays a body along lines, once it has one. */
+  placing = $state.raw<Placing | null>(null);
   /** How many times a form of the bar was asked for: an open one that is asked for again starts at what is selected. */
   opened = $state(0);
   /**

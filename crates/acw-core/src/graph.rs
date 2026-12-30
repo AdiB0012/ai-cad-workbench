@@ -792,8 +792,102 @@ feature_type!(
         /// shape: the file's license goes with what is made of it (F-709).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub drawn_over: Option<String>,
+        /// Which edge of a body its one line is, as the user traced it on a
+        /// blueprint (F-700). It changes no shape either.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub traced: Option<Traced>,
     }
 );
+
+/// The edge of a body that a line on a blueprint traces (F-700).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Traced {
+    /// The upper edge, in the side view.
+    Top,
+    /// The lower edge, in the side view.
+    Bottom,
+    /// One side, in the top view. The other is its mirror image, unless that
+    /// has a line of its own.
+    Side,
+    OtherSide,
+    /// Half the outline in the front view, from the middle of the top to the
+    /// middle of the bottom.
+    Front,
+}
+
+/// Which way of an axis, such as `+Z` for up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Way {
+    #[serde(rename = "+X")]
+    PlusX,
+    #[serde(rename = "-X")]
+    MinusX,
+    #[serde(rename = "+Y")]
+    PlusY,
+    #[serde(rename = "-Y")]
+    MinusY,
+    #[serde(rename = "+Z")]
+    PlusZ,
+    #[serde(rename = "-Z")]
+    MinusZ,
+}
+
+impl Way {
+    pub fn axis(self) -> BaseAxis {
+        match self {
+            Self::PlusX | Self::MinusX => BaseAxis::X,
+            Self::PlusY | Self::MinusY => BaseAxis::Y,
+            Self::PlusZ | Self::MinusZ => BaseAxis::Z,
+        }
+    }
+
+    /// The way along `axis`, or against it.
+    pub fn of(axis: BaseAxis, positive: bool) -> Self {
+        match (axis, positive) {
+            (BaseAxis::X, true) => Self::PlusX,
+            (BaseAxis::X, false) => Self::MinusX,
+            (BaseAxis::Y, true) => Self::PlusY,
+            (BaseAxis::Y, false) => Self::MinusY,
+            (BaseAxis::Z, true) => Self::PlusZ,
+            (BaseAxis::Z, false) => Self::MinusZ,
+        }
+    }
+
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::PlusX => Self::MinusX,
+            Self::MinusX => Self::PlusX,
+            Self::PlusY => Self::MinusY,
+            Self::MinusY => Self::PlusY,
+            Self::PlusZ => Self::MinusZ,
+            Self::MinusZ => Self::PlusZ,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PlusX => "+X",
+            Self::MinusX => "-X",
+            Self::PlusY => "+Y",
+            Self::MinusY => "-Y",
+            Self::PlusZ => "+Z",
+            Self::MinusZ => "-Z",
+        }
+    }
+}
+
+/// A line that a loft follows: its edge on one side.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoftGuide {
+    /// The sketch with the line.
+    pub line: String,
+    pub side: Way,
+    /// Whether its mirror image is the edge on the other side.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirrored: bool,
+}
 
 feature_type!(
     /// A sketch's closed loops pushed along the sketch normal.
@@ -823,6 +917,10 @@ feature_type!(
         pub profiles: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ruled: Option<bool>,
+        /// Lines along the loft that say how far it reaches between its
+        /// profiles.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub guides: Vec<LoftGuide>,
         pub operation: Operation,
     }
 );

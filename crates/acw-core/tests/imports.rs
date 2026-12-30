@@ -66,7 +66,8 @@ fn state(scale: f64, features: Vec<Value>) -> ProjectState {
         )
         .set_scale(scale)
         .set_reference(&file("step"), record("step"))
-        .set_reference(&file("stl"), record("stl"));
+        .set_reference(&file("stl"), record("stl"))
+        .set_reference(&file("png"), record("png"));
     let mut state = ProjectState::new();
     state.apply(&change).unwrap();
     state
@@ -131,17 +132,21 @@ fn a_sketch_keeps_the_file_it_was_drawn_over_and_rebuilds_without_it() {
         }
         state(1.0, vec![ring])
     };
-    let (plain, over) = (
-        sketch(json!({})),
-        sketch(json!({ "drawn_over": file("stl") })),
-    );
-    assert_eq!(feature(&over, "ring"), feature(&plain, "ring"));
-    let version = |state| version(&request(state).unwrap());
-    assert_eq!(version(&over), version(&plain));
+    let plain = sketch(json!({}));
+    let version = |state: &ProjectState| version(&request(state).unwrap());
+    // A model, or the picture of a blueprint with the edge it traces.
+    for over in [
+        json!({ "drawn_over": file("stl") }),
+        json!({ "drawn_over": file("png"), "traced": "other_side" }),
+    ] {
+        let over = sketch(over);
+        assert_eq!(feature(&over, "ring"), feature(&plain, "ring"));
+        assert_eq!(version(&over), version(&plain));
+    }
 
     for no_model in [
         "body.stl".to_owned(),
-        file("png"),
+        format!("{HASH}.pdf"),
         format!("../{}", file("stl")),
     ] {
         let (field, message) = refused(&sketch(json!({ "drawn_over": no_model })));

@@ -109,11 +109,13 @@ from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of, intricate, rough_volume_of, volume_of, with_spline_sides
+from acw_geometry.guided import Guide, GuideError, line_along
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.imported import ORIGINS, UP, Import, Stands, Unreadable
 from acw_geometry.kept import KEPT, keys
 from acw_geometry.loft import (
     DoublesBack,
+    Guides,
     LoftError,
     RunsThroughItself,
     SamePlace,
@@ -394,6 +396,8 @@ class Replay:
     references: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     # How far each smooth loft swings out, and between which profiles.
     swings: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # How far each loft with guides lies from every one of them at most.
+    followed: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     # Each feature's entry in the result, in order.
     features: list[dict[str, Any]] = field(default_factory=list)
     # The bodies, standard parts, holes and components as they were packed
@@ -513,6 +517,7 @@ class Replay:
                          for sid, (frame, _) in self.sketches.items()},
             "references": list(self.references.values()),
             "swings": self.swings,
+            "followed": self.followed,
             "imaged": self.imaged,
             "imported": {fid: stands.plain() for fid, stands in self.imported.items()},
             "features": self.features,
@@ -542,6 +547,7 @@ class Replay:
         for entry in plain["references"]:
             state.references[entry["feature"], entry["reference"]] = entry
         state.swings = plain["swings"]
+        state.followed = plain["followed"]
         state.imaged = plain["imaged"]
         state.imported = {fid: Stands.of(stands) for fid, stands in plain["imported"].items()}
         state.features = plain["features"]
@@ -1020,13 +1026,50 @@ def _runs_through_itself(err: RunsThroughItself, ids: Sequence[str],
             f"{beyond!r} to {last!r}; move these profiles apart, or make it as separate lofts")
 
 
+def _guides(replay: Replay, f: dict[str, Any], sketches: Sequence[Sketch]) -> Guides | None:
+    """The lines loft `f` follows, or None for one without."""
+    fid, asked = f["id"], f.get("guides", [])
+    if not asked:
+        return None
+
+    def axis_of(way: Sequence[float]) -> int | None:
+        """The base axis `way` runs along."""
+        return next((i for i in range(3) if abs(way[i]) > 1 - 1e-9), None)
+
+    axis = axis_of(sketches[0].frame.normal)
+    if axis is None:
+        raise RebuildError("INVALID_INPUT", fid, "the profiles of a loft with guides stand square "
+                                                 "to one axis of the part")
+    lines = []
+    for guide in asked:
+        sid, side = guide["line"], guide["side"]
+        sketch = replay.sketch(sid, fid)[0]
+        across = "XYZ".index(side[1])
+        if across == axis:
+            raise RebuildError("INVALID_INPUT", fid, f"the loft runs along {side[1]}, so guide "
+                                                     f"{sid!r} cannot be its {side} side")
+        if axis_of(sketch.frame.normal) != 3 - axis - across:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"guide {sid!r} says how far the loft reaches to {side}, so it "
+                               f"lies in a plane along {'XYZ'[axis]} and {side[1]}")
+        try:
+            points = line_along(path_wire(sketch, fid), axis, across)
+        except ValueError as err:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"guide {sid!r} runs back at {'XYZ'[axis]} {err.args[0]:.2f} mm; a "
+                               "guide runs along the loft without turning round") from err
+        lines.append(Guide(points, across, 1 if side[0] == "+" else -1,
+                           guide.get("mirrored", False)))
+    return Guides(axis, lines)
+
+
 def do_loft(replay: Replay, f: dict[str, Any]) -> None:
     """Loft through the profiles, in their order.
 
     Two profiles, or `ruled`, give straight sides from each profile to the
     next, made by the kernel. Three or more give one smooth surface, made in
-    `acw_geometry.loft`. Either way the sides take the names of the first
-    profile's curves (Appendix B, 4.3).
+    `acw_geometry.loft`, and so do two with `guides`. Either way the sides take
+    the names of the first profile's curves (Appendix B, 4.3).
     """
     fid = f["id"]
     ids = f["profiles"]
@@ -1042,11 +1085,16 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
         wires.append(BRepTools.OuterWire_s(prof.faces[0]))
     edges = profiles[0].edges
     asked = list(edges.values())
+    guides = _guides(replay, f, sketches)
     try:
-        if len(ids) == 2 or f.get("ruled", False):
+        if guides is None and (len(ids) == 2 or f.get("ruled", False)):
             made = straight_loft(wires, asked)
         else:
-            made = smooth_loft(wires, sketches[0].frame.plane(), sketches[-1].frame.plane(), asked)
+            made = smooth_loft(wires, sketches[0].frame.plane(), sketches[-1].frame.plane(), asked,
+                               guides)
+    except GuideError as err:
+        named = "" if err.line is None else f"guide {f['guides'][err.line]['line']!r}: "
+        raise RebuildError("INVALID_INPUT", fid, f"{named}{err}") from err
     except SamePlace as err:
         raise RebuildError("INVALID_INPUT", fid,
                            f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} lie in "
@@ -1071,6 +1119,10 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
     if (swing := made.swing) is not None:
         replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
                               "between": [ids[swing.gap], ids[swing.gap + 1]]}
+    if made.followed:
+        replay.followed[fid] = [{"line": guide["line"], "side": guide["side"], "mm": off.mm,
+                                 "at_mm": off.at_mm}
+                                for guide, off in zip(f["guides"], made.followed, strict=True)]
     volume = _volume(tool)
     if abs(volume) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,
@@ -3864,6 +3916,8 @@ def _build(state: Replay, i: int, f: Any) -> None:
     made = {"id": fid, "faces_made": _made_by(fid, state)}
     if fid in state.swings:
         made["swing"] = state.swings[fid]
+    if fid in state.followed:
+        made["guides"] = state.followed[fid]
     state.features.append(made)
 
 
