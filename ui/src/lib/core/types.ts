@@ -367,6 +367,57 @@ export interface PartView {
   piece?: { of: string; number?: number };
   /** The pieces it is printed in, in the order of their numbers. Left out for a part that prints whole (F-803). */
   printed_as?: string[];
+  /** Where it is cut then, as `split_part` takes it. */
+  cuts?: CutAt[];
+  /** Whether somebody picked one of them or a joint, which new cuts of the app's own would not keep. */
+  cuts_picked?: boolean;
+}
+
+/** What the app does when a part is too big for its printer: nothing, ask, or split it by itself (F-804). */
+export type SplitMode = 'off' | 'ask' | 'auto';
+
+/** What the app does with a part that is too big for its printer (F-804): the core's splitting slice. */
+export interface SplittingView {
+  mode: SplitMode;
+  /**
+   * The part to split now, or `null` while none is too big, while something waits for the user, and for one they said
+   * no to. `by_itself` says that the window splits it without a question.
+   */
+  offer: { part: string; by_itself: boolean } | null;
+}
+
+/** An axis of a part, as the tools name it. */
+export type Axis3 = 'X' | 'Y' | 'Z';
+
+/** One side of an earlier cut. */
+export interface CutWithin {
+  cut: string;
+  side: 'before' | 'after';
+}
+
+/** A cut through a part that prints in pieces, as `split_part` takes it (Appendix A, 2.52). */
+export interface CutAt {
+  id: string;
+  across: Axis3;
+  at_mm: InputValue;
+  /** Where it cuts, when that is not all the plane meets. */
+  within?: CutWithin[];
+  /** The joint somebody named for it, and what they asked of it. Left out while the app picks it. */
+  joint?: JointKind;
+  count?: number;
+  screw?: string;
+  flip?: boolean;
+}
+
+/** What `split_part` measured (Appendix A, 2.52). */
+export interface SplitMeasure {
+  part: string;
+  /** None once the part is whole again. */
+  pieces: { part: string; number: number; fits: boolean }[];
+  cuts: { id: string; across: Axis3; at_mm: number; within?: CutWithin[] }[];
+  joints: { cut: string; between: [string, string]; kind: JointKind; count: number }[];
+  buy?: { what: 'screw' | 'heat_insert'; size: string; count: number }[];
+  print?: { part: string; count: number }[];
 }
 
 /** A photo that waits for the record of its print (F-907): its file in the project and its size in pixels. */
@@ -896,6 +947,8 @@ export interface Slices {
   slicer: SlicerInUse;
   /** What each part takes to print, as the slicer works it out, and what filament costs (F-510). */
   slicing: SlicingView;
+  /** What the app does with a part that is too big for its printer, and the one it would split now (F-804). */
+  splitting: SplittingView;
   /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (F-121). */
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
@@ -4122,6 +4175,8 @@ export interface SuggestedJoints {
   /** The two faces lie on each other as drawn; otherwise the joint lays their middles together. */
   in_place: boolean;
   joints: JointOption[];
+  /** The two pieces that meet at a cut, by their faces: only `split_joints` names them. */
+  between?: [{ part: string; face: string }, { part: string; face: string }];
 }
 
 /** Something a part has to stand, as `suggest_material@1` takes it (F-502). */
@@ -4270,6 +4325,8 @@ export interface Commands {
   edit_calls: { args: { calls: EditCall[]; label: string; based_on: number }; result: Edited };
   /** What `edit_calls` would answer, with the model as it would be; it commits nothing. */
   edit_calls_preview: { args: { calls: EditCall[]; based_on: number }; result: EditDraft };
+  /** Every kind of joint for a cut as `calls` would make it (F-803, F-507): `suggest_joints`' answer, with the two pieces in `between`. */
+  split_joints: { args: { calls: EditCall[]; based_on: number; part: string; cut: string; comes_apart: boolean | null }; result: EditResult };
   /**
    * Corrects the fit table of a part's printer and material from what the
    * user reported on its prints (F-904): the library keeps the corrected
@@ -4487,6 +4544,10 @@ export interface Commands {
   print_photo: { args: { title: string; filter: string }; result: TakenPhoto | null };
   /** Whether the slicer works out what each part takes to print, in the background; the core keeps it in the app's settings (F-510). */
   slicing_set: { args: { on: boolean }; result: Applied };
+  /** What the app does when a part is too big for its printer; the core keeps it in the app's settings (F-804). */
+  split_mode_set: { args: { mode: SplitMode }; result: Applied };
+  /** Leaves the part of the split offer as it is (F-804). */
+  split_offer_dismiss: { args: NoArgs; result: Applied };
   /** Slices every part again, after a look for the slicers (F-510). */
   slicing_again: { args: NoArgs; result: Applied };
   /** Keeps what a kilogram of `material` costs, or nothing with `null`, and the currency of every price (`material_unknown`, `price_invalid`, F-510). */
@@ -4583,6 +4644,8 @@ export type ChangeCommand =
   | 'slicer_use'
   | 'slicing_set'
   | 'slicing_again'
+  | 'split_mode_set'
+  | 'split_offer_dismiss'
   | 'filament_price_set'
   | 'problem_dismiss';
 

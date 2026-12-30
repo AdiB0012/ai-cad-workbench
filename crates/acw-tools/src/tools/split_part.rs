@@ -33,6 +33,15 @@ impl From<Side> for pieces::Side {
     }
 }
 
+impl From<pieces::Side> for Side {
+    fn from(side: pieces::Side) -> Self {
+        match side {
+            pieces::Side::Before => Self::Before,
+            pieces::Side::After => Self::After,
+        }
+    }
+}
+
 /// One side of an earlier cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -147,6 +156,9 @@ pub struct CutMade {
     pub id: String,
     pub across: BaseAxis,
     pub at_mm: f64,
+    /// Where it cuts, when that is not all the plane meets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub within: Vec<Within>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

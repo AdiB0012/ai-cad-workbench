@@ -85,7 +85,7 @@ The file of such a part has empty `bodies` and `features` and no `aliases`. Afte
 
 | Key | Holds |
 | --- | --- |
-| `cuts` | Up to 12 cuts. Each has an `id`, the axis of the part it is square to (`across`: `X`, `Y` or `Z`), where on that axis it lies (`at`, an expression), and maybe `within`: on which side of which earlier cuts it goes through the part, such as `{"c1": "after"}`. Without `within` it goes through wherever it meets the part |
+| `cuts` | Up to 12 cuts. Each has an `id`, the axis of the part it is square to (`across`: `X`, `Y` or `Z`), where on that axis it lies (`at`, an expression), and maybe `within`: on which side of which earlier cuts it goes through the part, such as `{"c1": "after"}`. Without `within` it goes through wherever it meets the part. `named` says that somebody said where it goes, else the app found the place |
 | `joints` | The joints between the pieces. Each has an `id`, its `cut`, the two pieces it is `between` (the one before the cut first), and its `kind`, as `split_joint` names them. `named` says that somebody picked the kind, else the app did. `count`, `screw` and `flip` are what the caller asked for, and `loose` is the part of its own the joint takes, such as a pin |
 
 `piece` stands on each part that is a piece of another one:

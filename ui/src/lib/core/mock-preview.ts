@@ -6,6 +6,7 @@
 // wording.
 // Its skeleton and places come from ./mock-assembly, its plates from
 // ./mock-plate, its checks from ./mock-checks.
+import { fieldText } from '../edit/fields';
 import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
 import { evaluated, resolve, volume } from './mock-model';
@@ -37,6 +38,19 @@ interface Model {
   made_for: MadeFor | null;
   /** How each part was laid on the plate (F-506). */
   laid?: Record<string, Laid>;
+}
+
+/** The cuts of a part and what it is a piece of, by the names `acw-app/src/preview.rs` gives them. */
+function cutsAndPiece(part: PartView | undefined): Record<string, InputValue> {
+  const cuts = part?.cuts?.map(({ id, across, at_mm }) => [`split.${id}`, `${across} ${fieldText(at_mm)}`] as const) ?? [];
+  const { piece } = part ?? {};
+  return { ...Object.fromEntries(cuts), ...(piece && { 'piece.of': piece.of }), ...(piece?.number !== undefined && { 'piece.number': piece.number }) };
+}
+
+/** Each field that is another one in `after`. */
+function compareFields(before: Record<string, InputValue>, after: Record<string, InputValue>): FieldChange[] {
+  const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  return fields.filter((field) => before[field] !== after[field]).map((field) => ({ field, before: before[field] ?? null, after: after[field] ?? null }));
 }
 
 /**
@@ -73,6 +87,8 @@ export function mockPreview(
     // What a mirrored part has is its original's, whose own entry says how it changes (F-101).
     const features = now && !now.follows ? featureChanges(was, now) : [];
     const link: FieldChange[] = was?.follows === now?.follows ? [] : [{ field: 'mirrored.of', before: was?.follows ?? null, after: now?.follows ?? null }];
+    // Where a part is cut, and whose piece one is (F-803).
+    const own = compareFields(cutsAndPiece(was), cutsAndPiece(now));
     const before = was ? measured(boxes.get(part.id), was, committed.parameters, materials) : null;
     const after = now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null;
     // A new target, such as another material, changes the mass alone (F-600).
@@ -81,14 +97,14 @@ export function mockPreview(
     const fields: FieldChange[] = [
       ...(was && now && was.name !== now.name ? [{ field: 'name', before: was.name, after: now.name }] : []),
       ...(stood === lies ? [] : [{ field: 'orientation.lies', before: stood, after: lies }]),
-      ...(now ? link : []),
+      ...(now ? [...link, ...own] : []),
     ];
     if (!rebuilt.has(part.id) && features.length === 0 && fields.length === 0 && !reweighed && was && now) continue;
     parts.push({
       part: part.id,
       name: part.name,
       change: !was ? 'added' : !now ? 'removed' : 'changed',
-      fields: was && now ? fields : now ? link : [],
+      fields: was && now ? fields : now ? [...link, ...own] : [],
       features,
       before,
       after,

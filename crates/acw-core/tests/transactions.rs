@@ -107,6 +107,31 @@ fn an_ai_turn_is_one_undo_step_and_undo_restores_everything() {
     assert_eq!(kinds, [Kind::Commit, Kind::Undo, Kind::Redo]);
 }
 
+/// F-804: what an undo or a redo brought back is told from an edit that comes
+/// to the same values.
+#[test]
+fn a_state_says_whether_an_undo_or_a_redo_led_to_it() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    let mut thicker = |tx: &mut Transactions| {
+        let change = ChangeSet::default().set_parameter("base_t", "7 mm");
+        let at = tx.revision();
+        tx.edit(Source::Hand, "Thicker", change, at, &mut log)
+            .unwrap();
+    };
+    assert!(!tx.is_replayed());
+    thicker(&mut tx);
+    assert!(!tx.is_replayed());
+    let mut log = Log::default();
+    tx.undo(Source::Hand, tx.revision(), &mut log).unwrap();
+    assert!(tx.is_replayed());
+    tx.redo(Source::Hand, tx.revision(), &mut log).unwrap();
+    assert!(tx.is_replayed());
+    tx.undo(Source::Hand, tx.revision(), &mut log).unwrap();
+    thicker(&mut tx);
+    assert!(!tx.is_replayed());
+}
+
 #[test]
 fn hand_edits_ai_turns_and_recovery_share_one_history() {
     let mut tx = motor_mount();

@@ -21,12 +21,13 @@ use acw_core::pieces::{self, Joined, MOST_CUTS, NUMBER, PIECE, PieceOf, SPLIT, S
 use acw_core::{ChangeSet, Dimension, ProjectState, Why};
 use acw_print::VolumeVerdict;
 use acw_rules::orientation::Axis;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::add::feature_record;
 use crate::assembly::record;
 use crate::core_executor::from_core;
-use crate::edit::to_graph;
+use crate::edit::{input_quantity, to_graph};
 use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::geometry::{Gate, lasting, part_size};
@@ -37,9 +38,9 @@ use crate::references::is_made;
 use crate::tools::Call;
 use crate::tools::add_joint::{AddJointInput, Bought, JointMeasure, Printed};
 use crate::tools::split_part::{
-    CutAt, CutMade, JointMade, PrintedPiece, SplitMeasure, SplitPartInput,
+    CutAt, CutMade, JointMade, PrintedPiece, SplitMeasure, SplitPartInput, Within,
 };
-use crate::tools::suggest_joints::{JointKind, SuggestJointsInput};
+use crate::tools::suggest_joints::{JointKind, SuggestJointsInput, Suggested};
 use crate::types::BaseAxis;
 
 mod keep;
@@ -445,7 +446,8 @@ impl Making<'_> {
         for id in &ids {
             lay(self.gate, &mut after, id)?;
         }
-        let mut joints = Vec::new();
+        let mut joints: Vec<Joined> = Vec::new();
+        let mut refusals = Vec::new();
         for (i, j, cut) in plan::meetings(plan) {
             let wish = written.get(&cut).map(|(_, wish)| wish.clone());
             let ask = Ask {
@@ -456,8 +458,13 @@ impl Making<'_> {
                 wish: wish.unwrap_or_default(),
                 named: true,
             };
-            let Joint { joined, result } = ask.join(self.gate, &mut after, self.ctx, said)?;
+            let Joint {
+                joined,
+                result,
+                refused,
+            } = ask.join(self.gate, &mut after, self.ctx, said)?;
             made.warnings.extend(result.warnings);
+            refusals.extend(refused.map(|err| (ask.cut.clone(), err)));
             if let Some((joined, measure)) = joined {
                 made.adds_mm = made
                     .adds_mm
@@ -481,6 +488,11 @@ impl Making<'_> {
                 }
                 joints.push(joined);
             }
+        }
+        // A joint that was asked for goes between two of the pieces at least.
+        let nowhere = |cut: &str| !joints.iter().any(|joint| joint.cut == cut);
+        if let Some((_, err)) = refusals.into_iter().find(|(cut, _)| nowhere(cut)) {
+            return Err(err);
         }
         write_joints(&mut after, &part, &joints)?;
         // A lug of a joint may stand out of the face a piece was to lie on.
@@ -509,12 +521,9 @@ impl Making<'_> {
             .iter()
             .map(|p| CutMade {
                 id: p.id.clone(),
-                across: match p.axis {
-                    Axis::X => BaseAxis::X,
-                    Axis::Y => BaseAxis::Y,
-                    Axis::Z => BaseAxis::Z,
-                },
+                across: base_axis(p.axis),
                 at_mm: p.at_mm,
+                within: within(&p.within),
             })
             .collect();
         made.after = after;
@@ -547,6 +556,7 @@ impl Making<'_> {
                     across: plane.axis,
                     at: (written.get(&plane.id)).map_or(String::new(), |(at, _)| at.clone()),
                     within: plane.within.clone(),
+                    named: (written.get(&plane.id)).is_some_and(|(_, wish)| wish.cut.is_some()),
                 })
                 .collect(),
             joints: Vec::new(),
@@ -614,6 +624,130 @@ fn axis(axis: BaseAxis) -> Axis {
         BaseAxis::Y => Axis::Y,
         BaseAxis::Z => Axis::Z,
     }
+}
+
+fn base_axis(axis: Axis) -> BaseAxis {
+    match axis {
+        Axis::X => BaseAxis::X,
+        Axis::Y => BaseAxis::Y,
+        Axis::Z => BaseAxis::Z,
+    }
+}
+
+/// The sides of earlier cuts that a cut is kept to, as the tool takes them.
+fn within(sides: &BTreeMap<String, pieces::Side>) -> Vec<Within> {
+    (sides.iter())
+        .filter_map(|(cut, side)| {
+            Some(Within {
+                cut: serde_json::from_value(json!(cut)).ok()?,
+                side: (*side).into(),
+            })
+        })
+        .collect()
+}
+
+/// The cuts of `part` as `split_part` takes them, so that this call would
+/// leave it as it is: each where its file says, with the joint that somebody
+/// named for it. Empty for a part that is not split.
+pub fn cuts_of(model: &ProjectState, part: &str) -> Vec<CutAt> {
+    let split = model.part(part).and_then(Split::read).unwrap_or_default();
+    let cut = |cut: &pieces::Cut| {
+        let mut asked = json!({
+            "id": cut.id,
+            "across": base_axis(cut.across),
+            "at_mm": input_quantity(&json!(cut.at), "mm"),
+        });
+        let sides = within(&cut.within);
+        if !sides.is_empty() {
+            asked["within"] = json!(sides);
+        }
+        // What the user asked at a cut goes for each two pieces that meet there.
+        let mut there = split.joints.iter().filter(|joint| joint.cut == cut.id);
+        if let Some(joint) = there.find(|joint| joint.named) {
+            asked["joint"] = json!(JointKind::from(joint.kind));
+            if let Some(count) = joint.count {
+                asked["count"] = json!(count);
+            }
+            if let Some(screw) = &joint.screw {
+                asked["screw"] = json!(screw);
+            }
+            if joint.flip {
+                asked["flip"] = json!(true);
+            }
+        }
+        serde_json::from_value(asked).ok()
+    };
+    split.cuts.iter().filter_map(cut).collect()
+}
+
+/// The kinds of joint for one cut of a split part.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct AtCut {
+    /// The two pieces that meet there, each by its face, and where the cut
+    /// parts more than two, the ones with the longest seam.
+    between: [Value; 2],
+    /// A kind fits when it fits every two pieces that a joint can hold there.
+    #[serde(flatten)]
+    joints: Suggested,
+}
+
+/// Every kind of joint for `cut` of the split part `whole`, as
+/// `suggest_joints` finds them for two pieces that have none yet. The window
+/// offers them for a cut that the user is still moving, so `model` may be one
+/// that nobody committed.
+pub(crate) fn joints_at(
+    gate: &mut Gate,
+    model: &ProjectState,
+    whole: &str,
+    cut: &str,
+    comes_apart: Option<bool>,
+) -> Result<AtCut, ToolError> {
+    let split = model.part(whole).and_then(Split::read).unwrap_or_default();
+    let there: Vec<Joined> = (split.joints.into_iter())
+        .filter(|joint| joint.cut == cut)
+        .collect();
+    if there.is_empty() {
+        let message = format!("no two pieces of {whole} are joined at the cut {cut}");
+        return Err(invalid("cut", message).in_part(whole));
+    }
+    let mut open = model.clone();
+    let mut change = ChangeSet::default();
+    for piece in there.iter().flat_map(|joint| &joint.between) {
+        if let Some(graph) = open.part(piece) {
+            change = change.set_part(piece, bare(graph, &there));
+        }
+    }
+    open.apply(&change).map_err(from_core)?;
+    let mut found = Vec::new();
+    for joint in &there {
+        let [a, b] = (joint.between.each_ref())
+            .map(|part| json!({ "part": part, "face": pieces::face(&open, part, cut) }));
+        let mut ask = json!({ "a": a, "b": b });
+        if let Some(comes_apart) = comes_apart {
+            ask["comes_apart"] = json!(comes_apart);
+        }
+        found.push(([a, b], joints::suggested(gate, &open, &read(ask)?)?));
+    }
+    found.sort_by(|(_, a), (_, b)| b.length_mm.total_cmp(&a.length_mm));
+    let mut found = found.into_iter();
+    let (between, mut joints) = found
+        .next()
+        .ok_or_else(|| ToolError::denied("the cut has no joint"))?;
+    for (_, other) in found {
+        for there in other.joints.into_iter().filter(|option| !option.fits) {
+            if let Some(option) = joints.joints.iter_mut().find(|o| o.kind == there.kind)
+                && option.fits
+            {
+                *option = there;
+            }
+        }
+    }
+    if !joints.joints.iter().any(|option| option.recommended)
+        && let Some(first) = joints.joints.iter_mut().find(|option| option.fits)
+    {
+        first.recommended = true;
+    }
+    Ok(AtCut { between, joints })
 }
 
 fn no_number(part: &str) -> Warning {
@@ -720,6 +854,24 @@ fn without(change: ChangeSet, model: &ProjectState, gone: &[String]) -> ChangeSe
         return change;
     }
     change.set_plates(left)
+}
+
+/// Whether the user or the assistant said where a cut of `part` goes or what
+/// joins its pieces, which new cuts of the app's own would not keep.
+pub fn picked(model: &ProjectState, part: &str) -> bool {
+    let split = model.part(part).and_then(Split::read).unwrap_or_default();
+    split.cuts.iter().any(|cut| cut.named) || split.joints.iter().any(|joint| joint.named)
+}
+
+/// Whether somebody added a feature to one piece of `part` alone, which new
+/// cuts could leave without a place.
+pub fn has_own(model: &ProjectState, part: &str) -> bool {
+    let split = model.part(part).and_then(Split::read).unwrap_or_default();
+    let mut pieces = pieces::of(model, part).into_iter();
+    pieces.any(|id| {
+        let graph = model.part(id).map(|graph| bare(graph, &split.joints));
+        graph.is_some_and(|graph| !pieces::own_in(&graph).is_empty())
+    })
 }
 
 /// `graph` of a piece without what the split gave it: the ends of its joints
@@ -850,6 +1002,9 @@ struct Ask<'a> {
 struct Joint {
     joined: Option<(Joined, JointMeasure)>,
     result: Said,
+    /// Why there is none of the kind that was asked for, where no other kind
+    /// fits either.
+    refused: Option<ToolError>,
 }
 
 #[derive(Default)]
@@ -871,6 +1026,7 @@ impl Ask<'_> {
         let none = |warnings| Joint {
             joined: None,
             result: Said { warnings },
+            refused: None,
         };
         let first = self.wish.kind.unwrap_or(JointKind::Pins);
         let refused = match self.build(gate, after, ctx, said, first)? {
@@ -895,7 +1051,13 @@ impl Ask<'_> {
                 .map_or("cuts".into(), |n| format!("cuts[{n}].joint"));
             let mut refused = refused;
             refused.field = Some(field);
-            return Err(refused);
+            if options.iter().any(|option| option.fits) {
+                return Err(refused);
+            }
+            return Ok(Joint {
+                refused: Some(refused),
+                ..none(vec![no_joint(self.between)])
+            });
         }
         let mut fits: Vec<(bool, JointKind)> = (options.iter())
             .filter(|option| option.fits && option.kind != first)
@@ -1006,6 +1168,7 @@ impl Ask<'_> {
             result: Said {
                 warnings: outcome.warnings,
             },
+            refused: None,
         }))
     }
 }

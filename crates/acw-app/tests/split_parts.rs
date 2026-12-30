@@ -16,8 +16,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use acw_app::geometry::{session, worker_spec};
+use acw_app::splitting::SplitMode;
 use acw_app::turn::Halt;
 use acw_app::workbench::{EditCall, EditResult, MeshState, Slices, Workbench};
+use acw_checks::{Check, Status};
 use serde_json::{Value, json};
 
 const AT: &str = "2026-12-30T10:00:00Z";
@@ -345,6 +347,14 @@ fn what_a_piece_has_for_itself_stays_in_its_place() {
         done.warnings
     );
     assert_eq!(app.bbox("chassis_3", Some("cable[a].wall")), stood);
+    // New cuts could leave the hole without a place, so the app asks first.
+    let _ = app.wb.set_split_mode(SplitMode::Auto);
+    app.make(&[(
+        "set_parameter",
+        json!({ "name": "length", "value": "700 mm" }),
+    )]);
+    let asked = app.settle().splitting.offer.unwrap();
+    assert_eq!((asked.part.as_str(), asked.by_itself), (WHOLE, false));
 
     let bar = |id: &str, y: f64| {
         json!({ "part": "rails", "id": id, "intent": "One of two rails", "on": { "plane": "XY" },
@@ -376,6 +386,58 @@ fn what_a_piece_has_for_itself_stays_in_its_place() {
     }
 }
 
+/// Done when (AC-08): in the automatic split mode the chassis falls into
+/// pieces that fit without a click, an edit keeps them, and one that makes a
+/// piece too big has it cut anew. What undo takes back stays so (F-804).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_app_splits_a_chassis_by_itself_and_again_once_it_has_grown() {
+    let mut app = chassis();
+    // At first the app only asks.
+    let asked = app.settle().splitting.offer.unwrap();
+    assert_eq!((asked.part.as_str(), asked.by_itself), (WHOLE, false));
+    // Without a folder of its own the app cannot keep the mode, but has it.
+    let _ = app.wb.set_split_mode(SplitMode::Auto);
+
+    // The window sends what the core offers, as a step of its own.
+    let by_itself = |app: &mut App| {
+        let offer = app.settle().splitting.offer.unwrap();
+        assert!(offer.by_itself);
+        let made = app.alone("split_part", json!({ "part": offer.part }));
+        assert!(made.ok, "{:?}", made.error);
+        let pieces = made.measure["pieces"].as_array().unwrap().clone();
+        assert!(pieces.iter().all(|piece| piece["fits"] == true));
+        let slices = app.settle();
+        assert_eq!(slices.splitting.offer, None);
+        assert!(!slices.checks.iter().any(|row| {
+            let mut results = row.results.iter();
+            results.any(|r| r.check == Check::BuildVolume && r.status == Status::Fail)
+        }));
+        pieces.len()
+    };
+    assert_eq!(by_itself(&mut app), 2);
+
+    app.make(&[(
+        "set_parameter",
+        json!({ "name": "length", "value": "490 mm" }),
+    )]);
+    let kept = app.settle();
+    assert_eq!(kept.splitting.offer, None);
+    assert_eq!(kept.parts.len(), 4);
+
+    app.make(&[(
+        "set_parameter",
+        json!({ "name": "length", "value": "700 mm" }),
+    )]);
+    let pieces = by_itself(&mut app);
+    assert!(pieces > 2, "{pieces}");
+
+    app.undo();
+    let back = app.settle();
+    assert_eq!(back.splitting.offer, None);
+    assert_eq!(back.parts.len(), 4);
+}
+
 /// Cuts that somebody names: one that follows a parameter, and one that goes
 /// through one side of it alone.
 #[test]
@@ -399,6 +461,18 @@ fn the_cuts_of_a_call_go_where_it_says_and_no_further() {
     )]);
     let [low, high] = app.bbox("chassis_1", None);
     assert!(high[0] - low[0] >= 250.0 - 1e-6, "{low:?} {high:?}");
+    // Once the pieces are too big, new cuts would take the place of these, so
+    // the app asks first, also in the automatic mode.
+    let _ = app.wb.set_split_mode(SplitMode::Auto);
+    app.make(&[(
+        "set_parameter",
+        json!({ "name": "length", "value": "700 mm" }),
+    )]);
+    let slices = app.settle();
+    let asked = slices.splitting.offer.unwrap();
+    assert_eq!((asked.part.as_str(), asked.by_itself), (WHOLE, false));
+    let whole = slices.parts.iter().find(|part| part.id == WHOLE).unwrap();
+    assert!(whole.cuts_picked);
     // One through nothing, and one that leaves the rim loose.
     for (cut, field) in [
         (
@@ -412,6 +486,56 @@ fn the_cuts_of_a_call_go_where_it_says_and_no_further() {
     ] {
         let refused = app.try_edit(&[("split_part", json!({ "part": WHOLE, "cuts": [cut] }))]);
         assert_eq!(refused.error.unwrap().field.as_deref(), Some(field));
+    }
+}
+
+/// The form that moves the cuts (F-803, F-507): the window has the cuts of
+/// the chassis as the tool takes them, and asks which joints fit one that is
+/// not made yet. One that is picked there is built.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_cut_is_moved_and_gets_a_joint_that_was_picked_for_it() {
+    let mut app = chassis();
+    split(&mut app);
+    let own = |slices: &Slices| {
+        let whole = slices.parts.iter().find(|part| part.id == WHOLE).unwrap();
+        json!(whole.cuts)
+    };
+    let cuts = own(&app.settle());
+    let at = cuts[0]["at_mm"].as_i64().unwrap();
+    assert_eq!(cuts, json!([{ "id": "c1", "across": "X", "at_mm": at }]));
+
+    let mut moved = cuts.clone();
+    moved[0]["at_mm"] = json!(at + 6);
+    let calls = [EditCall {
+        tool: "split_part".into(),
+        input: json!({ "part": WHOLE, "cuts": moved }),
+    }];
+    let based_on = app.revision();
+    let started = Instant::now();
+    let found = app
+        .wb
+        .split_joints(&calls, based_on, (WHOLE, "c1"), None, AT)
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(found.ok, "{:?}", found.error);
+    assert_eq!(app.revision(), based_on);
+    let found = Value::Object(found.measure);
+    assert_eq!(found["between"][0]["part"], "chassis_1");
+    // The trough is 130 mm wide and 32 mm high at the cut, with walls of 6 mm.
+    assert!(found["length_mm"].as_f64().unwrap() > 100.0, "{found}");
+    let options = found["joints"].as_array().unwrap();
+    let fitting = options.iter().filter(|option| option["fits"] == true);
+    let fitting: Vec<&str> = fitting.map(|o| o["kind"].as_str().unwrap()).collect();
+    assert!(fitting.contains(&"pins"), "{fitting:?}");
+
+    // What fits there by the answer is built there by the tool.
+    for kind in fitting {
+        moved[0]["joint"] = json!(kind);
+        let input = json!({ "part": WHOLE, "cuts": moved });
+        let made = app.make(&[("split_part", input)]);
+        assert_eq!(made.measure["joints"][0]["kind"], kind, "{made:?}");
+        assert_eq!(own(&app.wb.snapshot().slices), moved);
     }
 }
 

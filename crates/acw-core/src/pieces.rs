@@ -65,6 +65,10 @@ pub struct Cut {
     /// out, it goes through wherever it meets the part.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub within: BTreeMap<String, Side>,
+    /// Whether the user or the assistant said where it goes. Else the app
+    /// found the place, and may find another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named: bool,
 }
 
 /// The joint between two pieces, as it was asked for. Its features are the

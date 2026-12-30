@@ -17223,6 +17223,32 @@
                 },
                 "id": {
                   "type": "string"
+                },
+                "within": {
+                  "description": "Where it cuts, when that is not all the plane meets.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One side of an earlier cut.",
+                    "properties": {
+                      "cut": {
+                        "$ref": "#/$defs/id"
+                      },
+                      "side": {
+                        "description": "On which side of a cut something lies, along the cut's axis.",
+                        "enum": [
+                          "before",
+                          "after"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "cut",
+                      "side"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
