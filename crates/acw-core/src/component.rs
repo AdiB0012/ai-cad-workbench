@@ -48,6 +48,11 @@ pub const HOLES: &str = "mount.holes";
 /// it, as a wheel's.
 pub const SHAFT: &str = "shaft";
 
+/// The middle of the component, as a hole's `at.item` names it: where the
+/// shaft of a round one is that nobody has measured, or whatever else goes
+/// through there.
+pub const MIDDLE: &str = "middle";
+
 /// The sides of a square body, as on a map: X runs east and Y north.
 const SIDES: [&str; 4] = ["east", "north", "west", "south"];
 
@@ -129,6 +134,29 @@ fn standing_faces(solid: &Standing) -> Vec<String> {
         }
     }
     made
+}
+
+/// The points in the component's own frame that its `item` stands for, for a
+/// part's hole of `kind` and `size`, each with the id its hole goes by. The
+/// hole at the middle goes by the shaft's id, so its walls keep their names
+/// once the shaft is known.
+pub fn points(
+    spec: &Spec,
+    item: &str,
+    kind: HoleKind,
+    size: Option<&str>,
+) -> Result<Vec<(String, [f64; 2])>, String> {
+    let at = |hole: &MountingHole| (hole.id.clone(), [hole.x_mm, hole.y_mm]);
+    match item {
+        HOLES => Ok(holes_for(spec, kind, size)?.iter().map(at).collect()),
+        SHAFT => Ok(vec![(SHAFT.into(), [shaft_for(spec)?, 0.0])]),
+        MIDDLE => Ok(vec![(SHAFT.into(), [0.0, 0.0])]),
+        one if is_hole_id(one) => Ok(vec![at(&hole_for(spec, one, kind, size)?)]),
+        other => Err(format!(
+            "{other:?} is not something a component is mounted by; it is {HOLES:?}, {SHAFT:?}, \
+             {MIDDLE:?} or one mounting hole, such as \"m1\""
+        )),
+    }
 }
 
 /// The mounting holes that a part's holes of `kind` and `size` are made for:

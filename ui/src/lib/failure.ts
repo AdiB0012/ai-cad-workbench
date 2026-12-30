@@ -22,6 +22,9 @@ export const REFUSED = [
   'photo_kind',
   'photo_missing',
   'program_at_work',
+  // A component swapped for another (F-405).
+  'no_component',
+  'no_swap',
   'stale',
   'no_fix',
   'no_failure',

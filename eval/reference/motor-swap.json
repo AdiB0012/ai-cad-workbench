@@ -5,15 +5,14 @@
       "calls": [{"tool": "find_components", "input": {"text": "Mabuchi RS-540SH"}}]
     },
     {
-      "text": "It has two M3 holes 25 mm apart, and the library does not know its shaft, so the hole for the shaft gets a place of its own.",
+      "text": "It has two M3 holes 25 mm apart, and the screw holes follow the motor. The library does not know its shaft, so the hole for that stays as it is.",
       "calls": [
         {
           "tool": "submit_plan",
           "input": {
             "summary": "The same plate for the Mabuchi RS-540SH, with its two M3 holes",
             "steps": [
-              "Hold the 13 mm hole at the middle of the plate, where it is",
-              "Put the new motor in the place of the old one; the screw holes follow it"
+              "Put the new motor in the place of the old one; the screw holes follow it, and the 13 mm hole stays"
             ],
             "tools": ["set_feature"],
             "assertions": [
@@ -65,16 +64,8 @@
       ]
     },
     {
-      "text": "The hole for the shaft, then the motor.",
+      "text": "One swap.",
       "calls": [
-        {
-          "tool": "set_feature",
-          "input": {
-            "part": "motor_mount",
-            "id": "bore",
-            "set": {"at": [{"id": "middle", "at_mm": [0, 0]}]}
-          }
-        },
         {
           "tool": "set_feature",
           "input": {"part": "motor_mount", "id": "motor", "set": {"component": "mabuchi-rs-540sh"}}

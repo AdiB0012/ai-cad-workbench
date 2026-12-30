@@ -147,6 +147,7 @@ import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type Kept
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { MockOptimization } from './mock-optimize';
+import { mockSwapFacts, mockSwapped, mockSwaps } from './mock-swaps';
 import { mockAnswers, mockFacts, mockFailedPrint, mockFailure, mockPrintFixes, mockReportFailure } from './mock-print-failures';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
@@ -155,7 +156,7 @@ import { MockProblems } from './mock-problems';
 import { mockReadyCalls, mockReadyParts, type ReadyRefusal } from './mock-ready';
 import { MockRecent } from './mock-recent';
 import { mockResolution, mockResolutionTag, mockSetResolution, MOCK_EXPORT_SIZES } from './mock-resolution';
-import { endStage, newRun, nextStage, pickWay, waits, type MockStageEnd } from './mock-runs';
+import { askedOf, askPlan, endStage, newRun, nextStage, pickWay, waits, type MockRunOf, type MockStageEnd } from './mock-runs';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockArrange, mockBuildPlates, mockChangePlates, mockPlateKey, standing, type ChangePlates, type Laying, type MockBuildPlate } from './mock-build-plates';
 import { MockSlicing } from './mock-slicing';
@@ -191,7 +192,7 @@ import {
   withFits,
   type MockFeedback,
 } from './mock-feedback';
-import { CAR_PLAN, F1_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
+import { CAR_PLAN, F1_PLAN, mockAnswered, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
 import {
   BROUGHT,
   importBoxes,
@@ -495,16 +496,21 @@ interface EditContext {
   laying: Laying;
   /** The files the project's folder lacks. */
   lacking: ReadonlySet<string>;
+  /** What no longer fits once a component is swapped, as a test says (F-405). */
+  misfits: ToolWarning[];
 }
 
 /** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
-function withComponents(tool: string, input: unknown, proposed: Proposed, model: Model, { components }: EditContext): Proposed {
+function withComponents(tool: string, input: unknown, proposed: Proposed, model: Model, { components, misfits }: EditContext): Proposed {
   if (!proposed.model) return proposed;
   const { component, part, id, set } = (input ?? {}) as { component?: string; part?: string; id?: string; set?: { component?: string } };
   const kept = keptFor(proposed.model.parts, model.kept ?? {}, components, tool === 'set_feature' ? (set?.component ?? null) : null);
   if (typeof kept === 'string') {
     return refusal(tool, 'INVALID_INPUT', `the library has no component "${kept}"`, { field: 'component' });
   }
+  // F-405: what was made for the old one follows the new one.
+  const parts = set?.component === undefined ? null : mockSwapped(model.parts, proposed.model.parts, part!, id!, kept);
+  if (parts) return { ...proposed, model: { ...proposed.model, kept, parts }, result: { ...proposed.result, warnings: [...proposed.result.warnings, ...misfits] } };
   const open = tool === 'add_component' ? unmeasuredWords(kept[component!]!) : null;
   const warnings = [...proposed.result.warnings, ...(open === null ? [] : [{ code: 'COMPONENT_UNMEASURED', part, feature: id, message: open }])];
   return { ...proposed, model: { ...proposed.model, kept }, result: { ...proposed.result, warnings } };
@@ -1662,6 +1668,8 @@ export interface MockCore extends Core {
   onTheWay(found: Partial<Pick<OnTheWayView, 'findings' | 'nearest' | 'not_compared'>>): void;
   /** What lies in a keep-out zone of the open project, and which components do not fit their space (F-404, F-407). */
   roomless(found: Pick<CollisionsView, 'findings' | 'no_room'>): void;
+  /** What no longer fits once a component is swapped (F-405). */
+  misfits(found: ToolWarning[]): void;
   /** What the core measures of the open project's vehicle; a measure left out is as its limit says (F-411). */
   measured(said: MockMeasured): void;
   /** What an edit of a plan card comes to (F-407). */
@@ -3224,7 +3232,7 @@ export function createMockCore(
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow(), lacking };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key), laying: layingNow(), lacking, misfits };
   }
   /** How the committed model's parts lie on a plate of their own (F-511). */
   function layingNow(): Laying {
@@ -3263,6 +3271,9 @@ export function createMockCore(
   let onTheWay: Partial<OnTheWayView> = {};
   /** What a test says of the room components have (F-404, F-407). */
   let roomless: Pick<CollisionsView, 'findings' | 'no_room'> = { findings: [], no_room: [] };
+  /** What a test says no longer fits after a swap, and the last edit while it was one (F-405). */
+  let misfits: ToolWarning[] = [];
+  let swapped: { part: string; is: string; revision: number } | null = null;
   let planTried: PlanTried = { collisions: [], no_room: [], not_compared: [] };
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
@@ -3428,7 +3439,7 @@ export function createMockCore(
   /** How the user wants plans built (F-215). */
   let workMode: WorkMode = 'auto';
   /** The run that works or waits: its plan, the stage at work, what each stage did, and the staged model before that. */
-  let running: { input: PlanInput; at: number | null; ends: Map<number, MockStageEnd>; edits: Map<number, ChatCall[]>; before: Model } | null = null;
+  let running: (MockRunOf & { at: number | null; ends: Map<number, MockStageEnd>; edits: Map<number, ChatCall[]>; before: Model }) | null = null;
   const canRun = () => abilitiesNow().tools && guest === null;
   /** The pictures of a build that a test set, or why there are none. */
   let drawn: BuildPictures | Failure | null = null;
@@ -3622,7 +3633,7 @@ export function createMockCore(
   /** The questions of an `ask_questions` call's input. */
   function questionsOf(input: unknown): ChatQuestion[] {
     const asked = (input as { questions?: { question: string; default: string; options?: string[] }[] }).questions;
-    return (asked ?? []).map((q) => ({ question: q.question, default: q.default, options: q.options ?? [] }));
+    return (asked ?? []).map((q) => ({ question: q.question, default: q.default, options: q.options ?? [], planned: false }));
   }
 
   /** What `call` would do to targets, after the calls `before` it in its reply, as the core works it out for the Allow card (F-209). */
@@ -3825,11 +3836,11 @@ export function createMockCore(
 
   /** Starts the next stage of the run, or leaves the run to the user (F-215). */
   function goOn(run: NonNullable<typeof running>): void {
-    const n = nextStage(theRun(), run.input);
+    const n = nextStage(theRun(), run);
     run.at = n;
     if (n === null) {
       const done = theRun().stages.every(({ state }) => !['waiting', 'asked'].includes(state));
-      changeRun({ ...waits(theRun(), run.input, null, run.ends), verdict: done ? defaultVerdict(run.input) : null });
+      changeRun({ ...waits(theRun(), run, null, run.ends), verdict: done ? defaultVerdict(run.input) : null });
       changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
       return;
     }
@@ -3865,7 +3876,7 @@ export function createMockCore(
       run.at = null;
       const stages = theRun().stages.map((s, at): RunStage => (at === n ? { ...s, state: 'waiting' } : s));
       const pause = pauses ? 'limit' : ended === 'stopped' ? 'stopped' : 'failed';
-      changeRun({ ...waits({ ...theRun(), stages }, run.input, pause, run.ends), limit });
+      changeRun({ ...waits({ ...theRun(), stages }, run, pause, run.ends), limit });
       changeChat((chat) => ({ ...chat, turn: null, waiting: 'run' }));
     } else {
       const end: MockStageEnd = limit ? { state: 'failed', failure: 'limit' } : (script.stage ?? {});
@@ -3874,7 +3885,7 @@ export function createMockCore(
         run.edits.set(n, calls);
       }
       run.ends.set(n, end);
-      changeRun({ ...endStage(theRun(), run.input, n, end), cost_usd: costs.spent().cost_usd ?? theRun().cost_usd, tokens: costs.spent().tokens });
+      changeRun({ ...askPlan(endStage(theRun(), run.input, n, end), run.asked), cost_usd: costs.spent().cost_usd ?? theRun().cost_usd, tokens: costs.spent().tokens });
       goOn(run);
     }
     publish();
@@ -4885,6 +4896,22 @@ export function createMockCore(
       streamReply(turn, scripts.shift() ?? { pieces: ['I looked at what the app tried.'] });
       return result;
     },
+    chat_ask_swap: ({ text }) => {
+      if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
+      if (atWork() !== null) return fail('program_at_work', 'a program from outside is at work in the conversation');
+      if (swapped === null || swapped.revision !== state.project?.revision) return fail('no_swap', 'the last change of the model swapped no component');
+      guest = null;
+      if (!model) return fail('no_model', 'no model is connected');
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
+      const turn = chatIds + 1;
+      const asked: ChatMessage = { ...streaming(chatIds), role: 'user', text, state: 'done', model: null, facts: mockSwapFacts(swapped.part, swapped.is, misfits) };
+      chatIds += 2;
+      state.chat = { ...state.chat, messages: [...state.chat.messages, asked, streaming(turn)], turn, plans: setAside(state.chat.plans), waiting: null };
+      const result = applied();
+      streamReply(turn, scripts.shift() ?? { pieces: ['I looked at what the swap left.'] });
+      return result;
+    },
     chat_run: ({ plan, edited, limits: most }) => {
       const card = state.chat.plans.at(-1);
       if (state.chat.waiting !== 'approval' || card?.reply !== plan || card.state !== 'proposed') {
@@ -4899,21 +4926,15 @@ export function createMockCore(
       dropFixes();
       const yes: ChatMessage = { ...streaming(chatIds++), role: 'user', state: 'done', model: null, approval: { plan, edited: edited !== null } };
       staged = modelNow();
-      running = { input, at: null, ends: new Map(), edits: new Map(), before: staged };
+      // F-901: what the project plan still asks about a part waits for the user.
+      running = { input, asked: askedOf(input, state.plan), at: null, ends: new Map(), edits: new Map(), before: staged };
       state.chat = {
         ...state.chat,
         messages: [...state.chat.messages, yes],
         plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'running', approved: input, raises: null } : p)),
-        runs: [...state.chat.runs, newRun(plan, input, { ...most })],
+        runs: [...state.chat.runs, askPlan(newRun(plan, input, { ...most }), running.asked)],
         waiting: null,
       };
-      // F-901: what the project plan still asks about a part waits for the user.
-      theRun().stages.forEach((stage, n) => {
-        const open = state.plan.questions.filter((q) => q.answer === null && q.blocks.some((id) => id === stage.id || stage.parts.includes(id)));
-        if (open.length === 0) return;
-        const questions = open.map((q) => ({ question: q.question, default: q.proposal, options: [] }));
-        changeRun(endStage(theRun(), input, n, { state: 'asked', questions }));
-      });
       goOn(running);
       return applied();
     },
@@ -4922,10 +4943,13 @@ export function createMockCore(
       if (!running || asked?.state !== 'asked') return fail('no_questions', 'the assistant has asked no questions to answer');
       if (answers.length !== asked.questions.length) return fail('answers_mismatch', 'one answer for each question');
       const given = asked.questions.map((q, i) => ({ question: q.question, answer: answers[i] ?? q.default, default: answers[i] == null }));
-      const stages = theRun().stages.map((s, n): RunStage => (n === stage ? { ...s, state: 'waiting', questions: [], answers: [...s.answers, ...given] } : s));
+      const { asked: planned } = running;
+      const ofPlan = (at: number) => given.filter((_, i) => asked.questions[i]!.planned && planned.some((one) => one.planned.question === asked.questions[i]!.question && one.stages.includes(at)));
+      const stages = theRun().stages.map((s, n): RunStage => (n === stage ? { ...s, state: 'waiting', questions: [], answers: [...s.answers, ...given] } : { ...s, answers: [...s.answers, ...ofPlan(n)] }));
+      for (const one of planned) one.answer ??= given.find((_, i) => asked.questions[i]!.planned && asked.questions[i]!.question === one.planned.question)?.answer ?? null;
       changeRun({ ...theRun(), stages });
       // One that was stopped, or is at a limit, starts again with Go on alone.
-      if (theRun().pause !== null) changeRun({ ...theRun(), can_go_on: nextStage(theRun(), running.input) !== null });
+      if (theRun().pause !== null) changeRun({ ...theRun(), can_go_on: nextStage(theRun(), running) !== null });
       else if (running.at === null) goOn(running);
       return applied();
     },
@@ -4942,7 +4966,11 @@ export function createMockCore(
       // In the order they were built.
       for (const [n, calls] of running.edits) {
         const kept = stages.find(({ stage }) => stage === n);
-        if (kept) commit(madeBy(calls, modelNow()), kept.label);
+        if (!kept) continue;
+        const made = madeBy(calls, modelNow());
+        // F-901: the answers it was built with go into the project plan with it.
+        const answers = running.asked.flatMap(({ planned, stages: its, answer }) => (answer !== null && its.includes(n) ? [{ id: planned.id, answer }] : []));
+        commit(answers.length > 0 ? { ...made, plan: mockAnswered(whole(made.plan ?? null), answers) } : made, kept.label);
       }
       decideRun(places);
       return applied();
@@ -5384,6 +5412,10 @@ export function createMockCore(
       const failure = components.remove(id);
       return failure ? Promise.reject(failure) : applied();
     },
+    component_swaps: ({ part, id }) => {
+      const swaps = mockSwaps(state.parts, part, id, components.view().components, kept, prices);
+      return swaps ? Promise.resolve(swaps) : fail('no_component', `${id} of ${part} places no component`);
+    },
     component_files_open: ({ open }) => {
       componentFiles.open(open);
       return applied();
@@ -5649,6 +5681,8 @@ export function createMockCore(
       if (tool === 'set_decisions') own.add(own.anew(decided, model.decided ?? []));
       const was = modelNow();
       commit(model, label);
+      const { part, set } = (input ?? {}) as { part?: string; set?: { component?: string } };
+      swapped = tool === 'set_feature' && part && set?.component ? { part, is: set.component, revision: state.project.revision } : null;
       if (tool === 'record_print' || tool === 'record_plate') {
         // F-114: what is printed is kept by itself, and the print counts also when that fails.
         const before = new Set(was.parts.flatMap((part) => part.prints.map(({ id }) => id)));
@@ -6230,6 +6264,9 @@ export function createMockCore(
     roomless(found) {
       roomless = found;
       publish();
+    },
+    misfits(found) {
+      misfits = found;
     },
     measured(said) {
       measured = said;

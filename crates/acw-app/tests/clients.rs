@@ -432,6 +432,11 @@ fn the_apps_own_assistant_takes_over_what_a_program_leaves() {
         .invoke("chat_ask_print", json!({ "text": "Why?", "photo": true }))
         .unwrap_err();
     assert_eq!(refused["code"], "program_at_work");
+    // So is what a swapped component left (F-405).
+    let refused = run
+        .invoke("chat_ask_swap", json!({ "text": "Repair it" }))
+        .unwrap_err();
+    assert_eq!(refused["code"], "program_at_work");
     assert_eq!(run.slices()["chat"]["waiting"], "approval");
     drop(program);
     run.clients(|c| c["connected"] == json!([]));

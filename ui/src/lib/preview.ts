@@ -291,6 +291,21 @@ function ruleRow({ text, why }: RuleChange, t: Translate): PreviewRow {
   return { label, before: null, after: null, note: why === null ? t('preview.ruleKept') : t('preview.ruleLeft', { why }), ...(why === null ? {} : { warning: true }) };
 }
 
+/** The named parameters that the change adds, removes or gives another value. */
+export function parameterRows({ parameters }: Pick<PreviewView, 'parameters'>, t: Translate): PreviewRow[] {
+  return parameters.map((p) => {
+    let before = p.before ? valued(p.before) : null;
+    let after = p.after ? valued(p.after) : null;
+    // The same value written another way: show what was written.
+    if (p.before && p.after && before === after) {
+      before = p.before.expression;
+      after = p.after.expression;
+    }
+    const note = p.before === null ? t('preview.new') : p.after === null ? t('preview.removed') : null;
+    return { label: p.name, before, after, note };
+  });
+}
+
 /**
  * The rows of the preview: the named parameters first, then the rules of
  * the layout that go or come back, then what the project and its parts are
@@ -312,17 +327,7 @@ export function previewRows(preview: PreviewView, t: Translate, slicing: readonl
     note: t('preview.swingHelp'),
     warning: true,
   }));
-  for (const p of preview.parameters) {
-    let before = p.before ? valued(p.before) : null;
-    let after = p.after ? valued(p.after) : null;
-    // The same value written another way: show what was written.
-    if (p.before && p.after && before === after) {
-      before = p.before.expression;
-      after = p.after.expression;
-    }
-    const note = p.before === null ? t('preview.new') : p.after === null ? t('preview.removed') : null;
-    rows.push({ label: p.name, before, after, note });
-  }
+  rows.push(...parameterRows(preview, t));
   rows.push(...preview.rules.map((change) => ruleRow(change, t)));
   rows.push(...preview.targets.map((change) => targetRow(change, t)));
   rows.push(...preview.skeleton.flatMap((change) => elementRows(change, t)));

@@ -189,6 +189,7 @@
         {#if stage.state === 'asked' && open}
           <div class="questions" role="group" aria-label={t('run.questionsOf', { stage: stage.builds })}>
             <p class="more">{t('chat.questionsHint')}</p>
+            {#if stage.questions.some((question) => question.planned)}<p class="more">{t('run.planned')}</p>{/if}
             <QuestionFields items={stage.questions} of={`${run.plan}-${n}`} bind:answers={answers[stage.id]!} onenter={() => actions.run(`chat.run.answer.${n}`)} />
             <div class="row">
               <ActionButton id={`chat.run.answerDefaults.${n}`} variant="text" tone="secondary" />

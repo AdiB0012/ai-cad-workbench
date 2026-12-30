@@ -9,6 +9,7 @@ import type { Actions } from '../actions';
 import type { CoreState } from '../core-state.svelte';
 import { t, type MessageKey } from '../i18n/index.svelte';
 import { READY_PARTS, type ReadyPart } from '../ready';
+import type { Placed } from '../swap';
 import type { View } from '../view.svelte';
 import type { BarForm, EditMenu } from './edit-menu.svelte';
 
@@ -120,6 +121,17 @@ export function openTraced(window: Window, part: string): void {
 export function openCuts(window: Window, part: string): void {
   window.menu.cut = part;
   openTool(window, 'cuts');
+}
+
+/**
+ * Opens the form that puts another component in the place of the one `at`
+ * says (F-405). It stands beside Assemble too, where a component that is a
+ * part of its own shows with what holds it.
+ */
+export function openSwap(window: Window, at: Placed, alone: boolean): void {
+  window.menu.swap = at;
+  window.view.layoutForm = null;
+  openTool(window, 'swap', alone || window.view.mode === 'assemble' ? 'assemble' : 'design');
 }
 
 /**

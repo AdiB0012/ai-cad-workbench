@@ -58,6 +58,7 @@ import type {
   Limits,
   ComponentDraft,
   ComponentFileCommand,
+  ComponentSwaps,
   ComponentFilesView,
   ComponentsView,
   DecisionView,
@@ -1118,6 +1119,11 @@ export class CoreState {
     return this.tell('chat_ask_print', { text, photo });
   }
 
+  /** Asks the assistant to repair what the last edit left when it swapped a component, in the words `text` (F-405). */
+  askAboutSwap(text: string): Promise<boolean> {
+    return this.tell('chat_ask_swap', { text });
+  }
+
   /** Approves the plan card of the reply `plan` as a run of its stages within `limits` (F-215). */
   startRun(plan: number, edited: PlanInput | null, limits: RunLimits): Promise<boolean> {
     return this.tell('chat_run', { plan, edited, limits });
@@ -1284,6 +1290,7 @@ export class CoreState {
       | 'chat_approve'
       | 'chat_ask_stages'
       | 'chat_ask_print'
+      | 'chat_ask_swap'
       | 'chat_run'
       | 'chat_run_answer'
       | 'chat_run_go_on'
@@ -1467,6 +1474,11 @@ export class CoreState {
     } finally {
       this.changingComponent = false;
     }
+  }
+
+  /** What the component that the feature `id` of `part` places can be swapped for (F-405), or why there is no answer. */
+  componentSwaps(part: string, id: string): Promise<ComponentSwaps | Failure> {
+    return this.answered(this.core.invoke('component_swaps', { part, id }));
   }
 
   /**

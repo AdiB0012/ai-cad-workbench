@@ -11,9 +11,12 @@ mounting face, and says for each mounting hole:
 - `open_mm`: how deep a pin of the hole's `d_mm` goes in from there. Left
   out where it goes all the way through.
 - `near`: the part's round hole nearest to it, with where its axis stands
-  (`at_mm`), how far that is off (`off_mm`) and how wide the hole is
-  (`d_mm`). Left out where there is none. The round end of a slot counts as
-  one, and a rounded corner does not.
+  (`at_mm`), how far that is off (`off_mm`), how wide the hole is (`d_mm`)
+  and how much of the part is left beside it (`left_mm`): from its wall to an
+  edge of the part or to another hole, at the thinnest place round it, half
+  way down. A hole that breaks out of the part leaves 0. Left out where there
+  is none. The round end of a slot counts as one, and a rounded corner does
+  not.
 
 `in_the_way_mm3` gives, for the component's body, its ears, its boss and its
 shaft, how much of the part is where they are, on both sides of the mounting
@@ -58,6 +61,8 @@ SLACK_MM = 0.2
 # How far off a hole may be and still count as made for this one, and how
 # wide, in widths of the pin.
 NEAR = 2.0
+# How many directions round a hole its wall is measured in.
+BESIDE = 48
 # Two axes closer than this, in radians, are parallel.
 SAME_DIRECTION = 1e-6
 # A round face goes round this far at least to be a hole, or the end of a
@@ -144,14 +149,39 @@ def _hole(hid: str, at: list[float], d: float, rays: list[IntCurvesFace_ShapeInt
                 if s.start < end - LEVEL_MM), default=None)
     if stop is not None:
         out["open_mm"] = max(stop - start, 0.0)
-    near = [(math.hypot(u - x, v - y), 2 * r, [u, v]) for u, v, r, low, high in bores
+    near = [(math.hypot(u - x, v - y), 2 * r, [u, v], (max(low, start) + min(high, end)) / 2)
+            for u, v, r, low, high in bores
             if low < end - LEVEL_MM and high > start + LEVEL_MM and r <= NEAR * d / 2]
     near = [hole for hole in near if hole[0] <= NEAR * d]
     if near:
-        off, _, axis = min(near)
-        wide = min(w for o, w, _ in near if o - off <= LEVEL_MM)
-        out["near"] = {"at_mm": axis, "off_mm": off, "d_mm": wide}
+        off, _, axis, _ = min(near)
+        # A sunk head has a hole of its own round the same axis.
+        about = [hole for hole in near if hole[0] - off <= LEVEL_MM]
+        out["near"] = {"at_mm": axis, "off_mm": off, "d_mm": min(w for _, w, _, _ in about),
+                       "left_mm": min(_left(rays, at, w / 2, deep) for _, w, at, deep in about)}
     return out
+
+
+def _left(rays: list[IntCurvesFace_ShapeIntersector], at: list[float], r: float, deep: float
+          ) -> float:
+    """How much of the part is left beside the hole round `at`, `deep` below
+    the mounting face, where that is least."""
+    least = math.inf
+    for i in range(BESIDE):
+        a = math.tau * i / BESIDE
+        line = gp_Lin(gp_Pnt(at[0], at[1], -deep), gp_Dir(math.cos(a), math.sin(a), 0.0))
+        met: list[float] = []
+        for ray in rays:
+            ray.Perform(line, 0.0, math.inf)
+            met += [ray.WParameter(k) for k in range(1, ray.NbPnt() + 1)]
+        met.sort()
+        away = [w for k, w in enumerate(met) if k == 0 or w - met[k - 1] > 1e-6]
+        if not away:
+            return 0.0
+        # Along a slot the next wall is that of its other end.
+        if away[0] - r <= LEVEL_MM and len(away) > 1:
+            least = min(least, away[1] - away[0])
+    return least if math.isfinite(least) else 0.0
 
 
 def _bores(body: TopoDS_Shape) -> list[tuple[float, float, float, float, float]]:

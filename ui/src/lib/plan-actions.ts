@@ -12,7 +12,8 @@ import { lockedBy, openTool } from './menu/design-bar';
 import type { EditMenu } from './menu/edit-menu.svelte';
 import { partName } from './names.svelte';
 import { stepOf } from './plan-page';
-import { requestFor, setItem, toBeBuilt } from './project-plan';
+import { allToBuild, requestFor, requestForAll, setItem, toBeBuilt, TOGETHER_MAX } from './project-plan';
+import { modelGap } from './runs';
 import type { View } from './view.svelte';
 
 /** Why the plan cannot be edited now: as every hand edit, and while a plan the assistant proposed waits for the user. */
@@ -61,6 +62,28 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
     run: () => {
       view.planOpen = false;
       view.showAssistant();
+    },
+  });
+  // The parts the user ticked on the page, built one after the other by the assistant alone (F-215).
+  const ticked = () => allToBuild(core.plan.items, core.parts).filter((item) => view.planTicks.has(item.id));
+  const notTogether = (): MessageKey | null => {
+    if (core.chat.model === null) return 'projectPlan.noModel';
+    const count = ticked().length;
+    if (count < 2) return 'planPage.togetherTwo';
+    return count > TOGETHER_MAX ? 'planPage.togetherMost' : modelGap(core.chat);
+  };
+  actions.register({
+    id: 'project.plan.together',
+    label: () => (ticked().length > 1 ? 'planPage.togetherCount' : 'planPage.together'),
+    title: () => 'planPage.togetherTitle',
+    params: () => ({ count: String(ticked().length) }),
+    enabled: () => enabled() && notTogether() === null,
+    why: notTogether,
+    run: () => {
+      view.writeRequest(requestForAll(ticked(), t));
+      view.planTicks = new Set();
+      // The switch stands above the message box, so the user sees it and can turn it back.
+      if (core.chat.mode !== 'agent') void core.setWorkMode('agent');
     },
   });
   // What waits for the user in the workspace: the fixes and a kept version stand over the model, a change at the assistant.

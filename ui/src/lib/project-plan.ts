@@ -281,6 +281,36 @@ export function requestFor(item: PlanItemView, t: Translate): string {
   return t('projectPlan.request', { name: item.name, id: item.id });
 }
 
+/** The most parts one request names: as many as a plan takes stages (Appendix A, 2.8). */
+export const TOGETHER_MAX = 20;
+
+/** The request to build the parts `items` one after the other, each in a stage of its own (F-215), as {@link requestFor} words one. */
+export function requestForAll(items: readonly PlanItemView[], t: Translate): string {
+  return t('projectPlan.requestAll', { parts: items.map(({ name, id }) => t('projectPlan.requestPart', { name, id })).join(', ') });
+}
+
+/** The entries whose parts wait for their first body, in the plan's order. */
+export const allToBuild = (items: readonly PlanItemView[], parts: readonly PartView[]): PlanItemView[] => items.filter((item) => toBeBuilt(item, parts));
+
+/**
+ * `ticks` with the entry `id` ticked, or without it. The parts to build that
+ * it needs first are ticked with it, and the ones that need it go with it: a
+ * part is not built before what it stands on. A task between two parts, such
+ * as a test print, ties them too until it is done; a part that has a shape
+ * waits for nothing any more, so it ties none.
+ */
+export function ticksWith(items: readonly PlanItemView[], parts: readonly PartView[], ticks: ReadonlySet<string>, id: string, on: boolean): Set<string> {
+  const open = items.filter((item) => (item.task ? !item.done : item.status === 'planned'));
+  const needs = (one: string, other: string) => open.find((item) => item.id === one)?.needs.includes(other) === true;
+  // It grows while it is read, until nothing more is tied to what it holds.
+  const along = [id];
+  for (const at of along) {
+    along.push(...open.map((item) => item.id).filter((other) => !along.includes(other) && (on ? needs(at, other) : needs(other, at))));
+  }
+  const toBuild = allToBuild(items, parts).filter((item) => along.includes(item.id));
+  return new Set(on ? [...ticks, ...toBuild.map((item) => item.id)] : [...ticks].filter((tick) => !along.includes(tick)));
+}
+
 /** Whether the entry is a part that waits for its first body: it does not exist yet, or nothing in it has a shape. One that does not rebuild has features to mend. */
 export function toBeBuilt(item: PlanItemView, parts: readonly PartView[]): boolean {
   if (item.task || item.status !== 'planned') return false;

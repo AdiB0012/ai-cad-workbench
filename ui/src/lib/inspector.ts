@@ -8,6 +8,7 @@ import { elementFields, elementKind, INTERFACE, placeFields, standsOn, standsTex
 import type { Bought, ElementView, Frame, InterfaceView, JointView, ParameterView, PartView, PlaceView, Selected, Vec3 } from './core';
 import type { CoreState } from './core-state.svelte';
 import { madeBy } from './fits';
+import { selectedComponent, type Placed } from './swap';
 import { boughtKey, boughtName } from './gist';
 import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
@@ -41,6 +42,8 @@ export interface Inspected {
   note: string | null;
   /** The component of the library it is. */
   component: string | null;
+  /** The bought component that is selected, which another one can take the place of (F-405). */
+  swap: Placed | null;
 }
 
 const EMPTY: Omit<Inspected, 'key' | 'title' | 'subtitle' | 'result'> = {
@@ -50,6 +53,7 @@ const EMPTY: Omit<Inspected, 'key' | 'title' | 'subtitle' | 'result'> = {
   reason: null,
   note: null,
   component: null,
+  swap: null,
 };
 
 /** A point of the project, in mm. */
@@ -319,11 +323,13 @@ export function inspected(core: CoreState, view: View): Inspected | null {
       const one = core.parameters.find((p) => p.name === form.name);
       return one ? parameter(one) : null;
     }
-    return ofPart(core, form.part, form.place);
+    const shown = ofPart(core, form.part, form.place);
+    return shown && form.part !== null ? { ...shown, swap: selectedComponent(core, { part: form.part, kind: 'part', reference: null }) } : shown;
   }
   if (!last) return null;
   const kind = boughtOf(core, last);
-  return kind ? bought(kind) : ofPart(core, last.part, view.pickedPlace);
+  const shown = kind ? bought(kind) : ofPart(core, last.part, view.pickedPlace);
+  return shown && { ...shown, swap: selectedComponent(core, last) };
 }
 
 function ofPart(core: CoreState, id: string | null, at: string | null): Inspected | null {

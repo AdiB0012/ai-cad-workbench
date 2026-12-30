@@ -86,6 +86,7 @@ mod refusal;
 pub mod retry;
 pub mod run;
 pub mod saved;
+pub mod swap;
 mod toolbox;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -621,14 +622,17 @@ impl Entry {
     }
 }
 
-/// A question the model asked with `ask_questions` (F-203).
+/// A question the model asked with `ask_questions` (F-203), or one of the
+/// project plan that a stage of a run waits for (F-901).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     pub question: String,
-    /// The answer the model proposes.
+    /// The answer proposed for it.
     pub default: String,
     /// Answers to pick from, if the model named some.
     pub options: Vec<String>,
+    /// The id it has in the project plan, if it comes from there.
+    pub planned: Option<String>,
 }
 
 /// The questions the last turn left for the user (F-203).
@@ -3877,6 +3881,7 @@ fn questions_of(input: &Value) -> Option<Vec<Question>> {
                         .map(text)
                         .collect::<Option<_>>()?,
                 },
+                planned: None,
             })
         })
         .collect()
