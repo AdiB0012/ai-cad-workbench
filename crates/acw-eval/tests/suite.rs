@@ -25,7 +25,7 @@ fn the_suite_has_the_20_tasks_of_r1_fourteen_groups_beside_them_and_the_car_apar
     let counted = suite.tasks.iter().filter(|t| t.group.counts()).count();
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 3);
-    assert_eq!(tasks(Group::Shapes), 7);
+    assert_eq!(tasks(Group::Shapes), 8);
     assert_eq!(tasks(Group::Assembly), 17);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
@@ -40,11 +40,11 @@ fn the_suite_has_the_20_tasks_of_r1_fourteen_groups_beside_them_and_the_car_apar
     assert_eq!(tasks(Group::Runs), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 11);
-    assert_eq!(suite.tasks.len(), 80);
+    assert_eq!(suite.tasks.len(), 81);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 69);
+    assert_eq!(run(&[]), 70);
     assert_eq!(run(&[Group::Car]), 11);
-    assert_eq!(run(&Group::ALL), 80);
+    assert_eq!(run(&Group::ALL), 81);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured

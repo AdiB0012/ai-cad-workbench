@@ -646,11 +646,11 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 
 ### 2.37 Files the user brings in
 
-A project may hold files from elsewhere: STEP and STL models to design around, and images to design along (F-700, F-704). Only the user brings one in, so `keep_reference`, `add_import` and `set_blueprint` are `never_ai`. A model works with what is there: it measures an import, stands a sketch on it, lays a body over it (2.48), builds one along the lines traced on an image (2.53), moves it and deletes it with the tools of any feature.
+A project may hold files from elsewhere: STEP, STL, 3MF and OBJ models to design around, SVG and DXF drawings for a sketch, and images to design along (F-700, F-701, F-704). Only the user brings one in, so `keep_reference`, `add_import`, `add_drawing` (2.56) and `set_blueprint` are `never_ai`. A model works with what is there: it measures an import, stands a sketch on it, lays a body over it (2.48), builds one along the lines traced on an image (2.53), moves it and deletes it with the tools of any feature.
 
-- **`keep_reference`** keeps what is known of a file: the name it had, its size, where the user got it, its license in their words, and `may_share`, whether the license lets them pass it on (F-709). `file` is the SHA-256 of its bytes with `step`, `stl`, `png`, `jpg` or `webp`. The app has read the file by then, and puts it into `references/` when the call runs. The same call changes the source and the license later. A file has at most 64 MB. An image has at most 16,384 pixels on a side and 100 million in all.
+- **`keep_reference`** keeps what is known of a file: the name it had, its size, where the user got it, its license in their words, and `may_share`, whether the license lets them pass it on (F-709). `file` is the SHA-256 of its bytes with `step`, `stl`, `3mf`, `obj`, `svg`, `dxf`, `png`, `jpg` or `webp`. The app has read the file by then, and puts it into `references/` when the call runs. The same call changes the source and the license later. A file has at most 64 MB, and a drawing 16 MB. An image has at most 16,384 pixels on a side and 100 million in all.
 - **`add_import`** puts a model into a part, on a plane or a flat face (Appendix B, 4.3). It is a reference like a component (2.31): in no volume, check or export, and it cuts nothing. The result gives its box where it stands, and how many solids and faces it has.
-  - `unit` is what one unit of an STL file is, since the file does not say it. A STEP file says it, so `unit` is `INVALID_INPUT` there.
+  - `unit` is what one unit of an STL or OBJ file is, since the file does not say it. A STEP and a 3MF file say it, so `unit` is `INVALID_INPUT` there.
   - `full_size` says that the model is as large as the real thing, so the project's scale applies to it (F-103). A maker's model of a motor is not: the motor goes into the 1:7 car as it is.
 - **`set_blueprint`** lays an image on a base plane, moves it, or takes it away when `blueprint` is left out. It belongs to the project and to no part.
   - Two points on the image and `apart_mm`, their distance, give it its size. With `full_size` that is the distance on the real thing. So a side view with a wheelbase of 3,600 mm shows a 1:7 car.
@@ -917,6 +917,17 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 - **`printer`, `filament`, `time_s` and `grams`** are the slicer's own names and numbers, as the dialog shows them. No answer names a path on the user's computer (NF-13).
 - It changes nothing in the model, so there is nothing to undo. What came of the print, the user records with `record_print` or `record_plate`.
 
+### 2.56 Outlines from a drawing
+
+`add_drawing` makes a sketch of the closed outlines in an SVG or DXF file the project holds (F-701). How the file is read, and what is left out, is in the architecture, "Outlines from drawings". What the sketch holds is in Appendix B, 4.2, "Drawings".
+
+- **Only the user brings one in** (2.37). The tool is `never_ai`, and so is the shape: a sketch tool that writes a `drawing` of its own is `INVALID_INPUT` at it. With `edit_sketch`, the assistant moves, turns and widens a drawing that a sketch has, by its id. It extrudes, cuts and joins the sketch like any other.
+- **`width_mm`** is how wide the outlines are together, before `angle_deg` turns them. The height follows, and `centre_mm` is where their middle lies. A parameter for the width makes the logo grow with the part.
+- **`frame: false`** leaves out an outline that goes round all others, such as the edge of the sheet. The size is then that of what is left.
+- **The answer** gives the size, how many outlines and curves the sketch has, and how many things of the file no sketch can use. The window has their kinds and places from the look at the file, before the call.
+- **The outlines reach no model.** An input shows a drawing without `size` and `loops`. A list of faces has the curves of one drawing as one entry once they are more than eight: `logo.side[outline.c1..c164]`, or `logo.side[outline.c3..c90] (14 of them)` where not all between the two are meant. A single one of them can be named as any face.
+- **`REFERENCE_LICENSE`** warns with the export of a part that has such a sketch, unless the user said that the file may be passed on.
+
 ## 3. Catalogue
 
 "Full" marks the 103 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, a body over an imported model and one along traced lines, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, the mirror image of a part, what moves between them, a car's steering, what two parts share, naming the sizes, text, holes, pins, dovetails and snap fits, gears and their pairs, joints between two pieces, checks, collisions, how a part lies on the plate, making it ready to print, printing it in pieces, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, which filament suits a part, the ready-made parts, and letting go of a rule of the layout. `measure_cut`, `record_print`, `report_failure`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `set_export_resolution`, `export_shopping_list`, `start_layout`, the four tools that bring files in, the four of the build plates, `start_print`, the two of the test pieces and the four of versions and variants join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
@@ -1012,7 +1023,8 @@ The user traces the edges of a body on blueprints, and the app builds a smooth b
 | `find_components@1` | yes | read | safe | Bought parts in the user's library, with their sizes (F-400). | F-400, F-402 |
 | `add_component@1` | yes | propose | safe | A bought component at its real size, to design around (F-404). It is in no volume, check or export and cuts nothing. add_hole at its feature drills its mounting holes. | F-404, F-407, F-402 |
 | `keep_reference@1` | yes | propose | never_ai | The user brings a file into the project, or says more of one it holds: its source, its license, and whether it may be passed on. | F-700, F-709 |
-| `add_import@1` | yes | propose | never_ai | The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing. | F-700, F-704, F-103 |
+| `add_import@1` | yes | propose | never_ai | The user puts a STEP, STL, 3MF or OBJ file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing. | F-700, F-701, F-704, F-103 |
+| `add_drawing@1` | yes | propose | never_ai | The user brings the outlines of an SVG or DXF file into a part as a sketch, as wide as they say. add_extrude engraves it, raises it or makes a plate of it. | F-701, F-101 |
 | `set_blueprint@1` | yes | propose | never_ai | The user lays an image of the project on a plane at true scale, moves it, or takes it away. It is a picture to design along, and in no part. | F-700, F-704, F-103 |
 
 ### 3.6 Export

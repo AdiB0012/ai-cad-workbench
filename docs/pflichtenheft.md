@@ -313,7 +313,7 @@ STEP is the exchange format for exact geometry, and 3MF is the format for printi
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
 | F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). The user clicks the two points on the image and types how far apart they are. A blueprint has an opacity and can be locked. The user can trace the edges of a body on blueprints, point by point, and the app builds a smooth body along the lines and shows its largest distance from them in mm. A file that is broken or too large gives a message and leaves the project as it was. | Must | R2 |
-| F-701 | Import 3MF, OBJ, DXF and SVG. | Should | R2 |
+| F-701 | Import 3MF and OBJ models like an STL file. The closed outlines of a DXF or SVG drawing become a sketch, as wide as the user types: to engrave a logo, raise it, or make a plate. What of a drawing no sketch can use is named, such as text, open lines and lines that cross. A file that is broken or too large is refused with a reason. | Should | R2 |
 | F-702 | Export STEP, STL and 3MF. The project pins how closely the triangles of STL and 3MF follow the true surfaces: within 0.01 mm, as every project starts, 0.05 mm or 0.1 mm. The app shows what a part comes to at each, as triangles and file size. | Must | R1 |
 | F-703 | Export DXF, SVG and glTF. | Should | R2 |
 | F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. It is seen, selected and measured, and a sketch or a part can stand on its flat faces. It is in no volume, no check and no export. A STEP file is brought in the same way. A smooth, hollow body of the user's own can be laid over it, made of ordinary features, so the file itself is never changed or printed. | Should | R2 |
@@ -404,7 +404,7 @@ my-f1-car/
   plates.json           # build plates: which part lies where, and which plates are locked
   versions/             # kept versions of the whole design, one file each
   variants.json         # the variants, which one is open, and the version each other is in
-  references/           # STEP, STL and image files the user brought in
+  references/           # models, drawings and images the user brought in
   references.lock       # their names, sources and licenses, by file hash
   blueprints.json       # images at true scale: plane, position, size, opacity
   prints.jsonl          # print records and fit feedback, one per line
@@ -580,9 +580,10 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 
 "Import" in the tool bar of Design mode opens the system's file dialog (F-700). The app looks at the file first, so the form that follows already says what is in it.
 
-- **A STEP or STL file:** the form asks which part it goes into, what it stands on, and whether it is as large as the real thing. The view shows it there before the user adds it. An STL file has no unit, so the form asks for one and shows the size that gives.
+- **A STEP, STL, 3MF or OBJ file:** the form asks which part it goes into, what it stands on, and whether it is as large as the real thing. The view shows it there before the user adds it. STL and OBJ files have no unit, so the form asks for one and shows the size that gives.
+- **An SVG or DXF drawing:** the form shows its outlines, and in another colour what it could not use, with what helps in the drawing program (F-701). The user types how wide it is and how deep it cuts or how thick it is, and places it on a face or a plane. The view shows the engraving or the plate before the user adds it.
 - **An image:** the form shows it. The user clicks two points on it, types how far apart they are, and picks the plane. The view shows the image at that size.
-- **Source and license:** both forms ask where the file comes from, its license, and whether it may be passed on (F-709).
+- **Source and license:** each form asks where the file comes from, its license, and whether it may be passed on (F-709).
 - One import is one undo step.
 
 ### Project plan
