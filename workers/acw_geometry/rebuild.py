@@ -103,6 +103,7 @@ from OCP.TopoDS import (
     TopoDS_Wire,
 )
 
+from acw_geometry.bounds import box_of
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
@@ -3616,9 +3617,7 @@ def _extent(faces: Sequence[TopoDS_Shape], way: gp_Dir) -> float:
     """How far `faces` reach along `way`."""
     trsf = gp_Trsf()
     trsf.SetTransformation(gp_Ax3(gp_Pnt(), way))
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(BRepBuilderAPI_Transform(_compound(list(faces)), trsf, True).Shape(),
-                            box, False, False)
+    box = box_of([BRepBuilderAPI_Transform(_compound(list(faces)), trsf, True).Shape()])
     return box.CornerMax().Z() - box.CornerMin().Z()
 
 
@@ -3761,8 +3760,7 @@ def measure(shape: TopoDS_Shape) -> dict[str, Any]:
     volume, and of the surface, each for a density of 1. The core weighs
     them with the material's density, the walls and the infill."""
     volume, area = volume_of(shape), area_of(shape)
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    box = box_of([shape])
     low, high = box.CornerMin(), box.CornerMax()
     xmin, ymin, zmin = low.X(), low.Y(), low.Z()
     xmax, ymax, zmax = high.X(), high.Y(), high.Z()

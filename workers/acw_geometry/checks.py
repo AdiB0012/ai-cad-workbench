@@ -99,6 +99,7 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Face
 
+from acw_geometry.bounds import box_of
 from acw_geometry.corners import FITTED, LOADS, rounded_off, sharp_corners
 from acw_geometry.cutout import cut_out
 from acw_geometry.mesh import ANGULAR_RAD, deflection
@@ -669,6 +670,4 @@ def _area(a: XYZ, b: XYZ, c: XYZ) -> float:
 
 
 def _lowest(body: Body) -> float:
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(body.shape, box, False, False)
-    return box.CornerMin().Z()
+    return box_of([body.shape]).CornerMin().Z()

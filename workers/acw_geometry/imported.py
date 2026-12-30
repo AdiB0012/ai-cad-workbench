@@ -33,9 +33,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder, BRep_Tool
-from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -52,6 +50,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry import cache, stl
+from acw_geometry.bounds import box_of
 from acw_geometry.mesh import Arrays, arrays, write_file
 from acw_geometry.naming import Names, faces_of, subshapes
 from acw_geometry.placing import frames
@@ -205,8 +204,7 @@ def _step(data: bytes, scale: float) -> Loaded:
         larger = gp_Trsf()
         larger.SetScale(gp_Pnt(), scale)
         shape = BRepBuilderAPI_Transform(shape, larger, True).Shape()
-    box = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    box = box_of([shape])
     if box.IsVoid():
         raise Unreadable("the STEP file holds no surface", "empty")
     low, high = box.CornerMin(), box.CornerMax()
@@ -453,9 +451,8 @@ class Import:
 
     def box(self) -> dict[str, list[float]]:
         """The box round it where it stands."""
-        box = Bnd_Box()
         if self.loaded.meshed is None:
-            BRepBndLib.AddOptimal_s(self.shape, box, False, False)
+            box = box_of([self.shape])
             low, high = box.CornerMin(), box.CornerMax()
             return _box(_round(low.X(), low.Y(), low.Z()), _round(high.X(), high.Y(), high.Z()))
         points = moved(self.loaded.meshed.points[np.unique(self.loaded.meshed.triangles)],

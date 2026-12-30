@@ -105,12 +105,10 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
-from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
@@ -124,6 +122,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry import cuts, dividing, finish, mounting, near
+from acw_geometry.bounds import box_of
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of
@@ -858,9 +857,7 @@ def _compound(shapes: list[TopoDS_Shape]) -> TopoDS_Shape:
 
 
 def _bbox(shapes: list[TopoDS_Shape]) -> dict[str, list[float]]:
-    box = Bnd_Box()
-    for shape in shapes:
-        BRepBndLib.AddOptimal_s(shape, box, False, False)
+    box = box_of(shapes)
     low, high = box.CornerMin(), box.CornerMax()
     lo = [low.X(), low.Y(), low.Z()]
     hi = [high.X(), high.Y(), high.Z()]

@@ -37,16 +37,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.GeomAbs import GeomAbs_Cylinder
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.TopAbs import TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.bounds import box_of
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.naming import BuilderHistory, FaceIndex, Names, subshapes
@@ -296,9 +295,7 @@ def _kept(body: Body, prefix: str, roles: tuple[str, ...] | None,
 
 
 def _box_of(shapes: Sequence[TopoDS_Shape]) -> tuple[list[float], list[float]]:
-    box = Bnd_Box()
-    for shape in shapes:
-        BRepBndLib.AddOptimal_s(shape, box, False, False)
+    box = box_of(shapes)
     low, high = box.CornerMin(), box.CornerMax()
     return [low.X(), low.Y(), low.Z()], [high.X(), high.Y(), high.Z()]
 

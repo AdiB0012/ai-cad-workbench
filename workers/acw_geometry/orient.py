@@ -60,12 +60,11 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from OCP.Bnd import Bnd_Box
-from OCP.BRepBndLib import BRepBndLib
 from OCP.gp import gp_Pln, gp_Trsf
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face
 
+from acw_geometry import bounds
 from acw_geometry.flat import plane_of
 from acw_geometry.freeform import area_of, volume_of
 from acw_geometry.naming import Names
@@ -251,9 +250,7 @@ def _origin(plane: gp_Pln) -> Vec:
 
 def box_of(bodies: list[Body]) -> tuple[list[float], list[float]]:
     """The two corners of the box around `bodies`."""
-    box = Bnd_Box()
-    for body in bodies:
-        BRepBndLib.AddOptimal_s(body.shape, box, False, False)
+    box = bounds.box_of(body.shape for body in bodies)
     low, high = box.CornerMin(), box.CornerMax()
     return [low.X(), low.Y(), low.Z()], [high.X(), high.Y(), high.Z()]
 
