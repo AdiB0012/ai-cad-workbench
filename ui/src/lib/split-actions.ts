@@ -1,13 +1,14 @@
 // The actions of parts that print in pieces (F-803), one of each for every
 // part they are for, so the palette, the project tree, the Checks tab and
 // Print prep share them (NF-20): split a part that is too big for its
-// printer, print it whole again, look at it in pieces, and the way from a
-// piece to the part it belongs to.
+// printer, move its cuts, print it whole again, look at it in pieces, and the
+// way from a piece to the part it belongs to.
 import type { Actions } from './actions';
 import type { PartView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
-import { lockedBy } from './menu/design-bar';
+import { lockedBy, openCuts } from './menu/design-bar';
+import type { EditMenu } from './menu/edit-menu.svelte';
 import { partName } from './names.svelte';
 import { inPieces, isTooBig, wholeOf, whyNotSplit } from './pieces';
 import { partShown } from './print-prep';
@@ -52,7 +53,7 @@ export function registerSplitButton(actions: Actions, core: CoreState, view: Vie
 }
 
 /** Registers what acts on each split part, on each piece and on each part that is too big, and returns what takes it out again. */
-export function registerSplitActions(actions: Actions, core: CoreState, view: View): () => void {
+export function registerSplitActions(actions: Actions, core: CoreState, view: View, menu: EditMenu): () => void {
   const free = () => busy(core, view) === null;
   const why = () => busy(core, view);
   const params = (part: string) => () => ({ part: partName(part) });
@@ -70,8 +71,19 @@ export function registerSplitActions(actions: Actions, core: CoreState, view: Vi
       why,
       run: () => void split(core, view, id),
     });
+  const cuts = (id: string, again: boolean) =>
+    actions.register({
+      id: `split.cuts.${id}`,
+      label: () => (again ? 'split.cuts' : 'split.choose'),
+      title: () => (again ? 'split.cutsTitle' : 'split.chooseTitle'),
+      params: params(id),
+      enabled: () => free() && !menu.sending,
+      why,
+      run: () => openCuts({ actions, view, menu }, id),
+    });
   const whole = ({ id }: PartView) => [
     run(id, true),
+    cuts(id, true),
     actions.register({
       id: `split.whole.${id}`,
       label: () => 'split.whole',
@@ -112,7 +124,7 @@ export function registerSplitActions(actions: Actions, core: CoreState, view: Vi
   const removes = core.parts.flatMap((part) => {
     if (part.piece) return piece(part);
     if (inPieces(part)) return whole(part);
-    return tooBig.has(part.id) ? [run(part.id, false)] : [];
+    return tooBig.has(part.id) ? [run(part.id, false), cuts(part.id, false)] : [];
   });
   return () => removes.forEach((remove) => remove());
 }
@@ -121,5 +133,5 @@ export function registerSplitActions(actions: Actions, core: CoreState, view: Vi
 export function splitEntries(actions: Actions, core: CoreState): string[] {
   const [only, more] = core.selectedRefs;
   if (only?.kind !== 'part' || more) return [];
-  return ['run', 'whole', 'show'].map((id) => `split.${id}.${only.part}`).filter((id) => actions.has(id));
+  return ['run', 'cuts', 'whole', 'show'].map((id) => `split.${id}.${only.part}`).filter((id) => actions.has(id));
 }

@@ -80,6 +80,7 @@ import type {
   SlicerView,
   Selected,
   Slices,
+  SplitMeasure,
   Snapshot,
   SteeringView,
   TargetChange,
@@ -136,7 +137,7 @@ import { mockExplain, mockWorked } from './mock-explain';
 import { mockSizes } from './mock-sizes';
 import { mockGearMesh } from './mock-gears';
 import { mockFollowed, mockLeavesAlone, mockMirror, type MockLinks } from './mock-mirror';
-import { mockAsFar, mockChecksInPieces, mockOfThePieces, mockSplit } from './mock-split';
+import { mockAsFar, mockChecksInPieces, mockJointsAt, mockOfThePieces, mockSplit } from './mock-split';
 import { mockSetSteering, mockSteerings } from './mock-steering';
 import { mockOver, type OverRefusal } from './mock-over';
 import { mockBought, mockGist } from './mock-gist';
@@ -982,7 +983,7 @@ function splitPart(args: Record<string, unknown>, model: Model, { boxes, laying 
   const tool = 'split_part';
   const plate = laying.alone.find(({ part }) => part === args.part)?.plate;
   const most = plate ? Math.min(...plate.size_mm) - 2 * plate.edge_margin_mm : null;
-  const done = mockSplit(args, model.parts, boxes.get(String(args.part)), most);
+  const done = mockSplit(args, model.parts, boxes.get(String(args.part)), most, model.parameters);
   if ('code' in done) return outRefusal(tool, done);
   const { parts, measure, warnings } = done;
   const affected = [String(args.part), ...parts.filter(({ piece }) => piece?.of === args.part).map(({ id }) => id)];
@@ -5822,6 +5823,17 @@ export function createMockCore(
       }
       const { model, result } = proposeAll(calls, modelNow(), editContext());
       return Promise.resolve({ result, preview: model && previewOf(model) });
+    },
+    split_joints: ({ calls, based_on, part, cut, comes_apart }) => {
+      const refused = calls.map(({ tool }) => editable(tool, based_on)).find((why) => why !== null);
+      if (refused) {
+        return refused;
+      }
+      const { result } = proposeAll(calls, modelNow(), editContext());
+      if (!result.ok) return Promise.resolve(result);
+      const found = mockJointsAt((result.measure as unknown as SplitMeasure).joints, cut, comes_apart);
+      if (!found) return Promise.resolve(refusal('split_part', 'INVALID_INPUT', `no two pieces of ${part} are joined at the cut ${cut}`, { part, field: 'cut' }).result);
+      return Promise.resolve({ ok: true, measure: { ...found }, warnings: [], affected: [], rebuilt: [], moves: [], error: null });
     },
   };
 

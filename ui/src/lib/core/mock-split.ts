@@ -1,11 +1,13 @@
 // `split_part` in the mocked core (F-803), as crates/acw-tools/src/split.rs
 // answers it, with what the window shows of it: a part that is too long for
 // its printer prints in pieces, which are parts of their own and follow it.
-// The mocked cuts lie at even steps along the longest side, two pieces meet
-// with one loose pin, and each piece has its number.
+// Where the call names no cuts they lie at even steps along the longest side,
+// two pieces meet with loose pins, and each piece has its number.
+import { mockLoosePart, mockSuggested, mockWhyNot } from './mock-joints';
 import { MOCK_MODELED } from './mock-lifecycle';
 import type { MockBox } from './mock-mesh';
-import type { FeatureView, InputValue, PartChecks, PartView, ToolWarning, Vec3, Why } from './types';
+import { resolve } from './mock-model';
+import type { CutAt, FeatureView, InputValue, JointKind, ParameterView, PartChecks, PartView, SplitMeasure, SuggestedJoints, ToolWarning, Vec3, Why } from './types';
 import { readable } from '../names.svelte';
 
 /** The tools that are about one part on the plate: a split part has its pieces there. */
@@ -31,13 +33,46 @@ export function mockOfThePieces(tool: string, args: Record<string, unknown>, par
   return null;
 }
 
-/** The part of the box of `part` that the piece `number` of `count` fills, with the side it was cut across. */
-export function mockSlice({ min, max }: Pick<MockBox, 'min' | 'max'>, number: number, count: number): { min: Vec3; max: Vec3 } {
-  const size = max.map((v, i) => v - min[i]!);
-  const along = size.indexOf(Math.max(...size));
-  const at = (share: number) => min[along]! + (size[along]! * share) / count;
-  const end = (corner: Vec3, share: number) => corner.map((v, i) => (i === along ? at(share) : v)) as unknown as Vec3;
-  return { min: end(min, number - 1), max: end(max, number) };
+type Box = Pick<MockBox, 'min' | 'max'>;
+interface Placed {
+  cut: CutAt;
+  along: 0 | 1 | 2;
+  at: number;
+}
+
+const AXES = ['X', 'Y', 'Z'] as const;
+const NEAR = 1e-6;
+
+/** The place of each cut, in mm along its axis. */
+function placed(cuts: CutAt[], parameters: ParameterView[]): Placed[] {
+  return cuts.map((cut) => ({ cut, along: AXES.indexOf(cut.across) as 0 | 1 | 2, at: resolve(cut.at_mm, parameters) ?? NaN }));
+}
+
+/** `box` in pieces: each cut goes through all it meets, whatever side it is kept to. */
+function sliced({ min, max }: Box, cuts: Placed[]): Box[] {
+  return cuts.reduce<Box[]>(
+    (boxes, { along, at }) =>
+      boxes.flatMap((box) => {
+        if (!(at > box.min[along] + NEAR && at < box.max[along] - NEAR)) return [box];
+        const to = (corner: Vec3) => corner.map((v, i) => (i === along ? at : v)) as unknown as Vec3;
+        return [{ min: box.min, max: to(box.max) }, { min: to(box.min), max: box.max }];
+      }),
+    [{ min, max }],
+  );
+}
+
+/** The part of the box of a split part that its piece `number` fills. */
+export const mockSlice = (box: Box, number: number, cuts: CutAt[], parameters: ParameterView[]): Box => sliced(box, placed(cuts, parameters))[number - 1] ?? box;
+
+/** Which pieces of `boxes` meet at a cut, by their place in the list. */
+function meetings(boxes: Box[], { along, at }: Placed): [number, number][] {
+  const others = [0, 1, 2].filter((i) => i !== along);
+  return boxes.flatMap((a, i) =>
+    boxes.flatMap((b, j): [number, number][] => {
+      const touch = Math.abs(a.max[along] - at) < NEAR && Math.abs(b.min[along] - at) < NEAR;
+      return touch && others.every((k) => Math.min(a.max[k]!, b.max[k]!) - Math.max(a.min[k]!, b.min[k]!) > NEAR) ? [[i, j]] : [];
+    }),
+  );
 }
 
 interface Split {
@@ -46,23 +81,34 @@ interface Split {
   warnings: ToolWarning[];
 }
 
-/** `split_part`: the part `box` large cut into the fewest pieces that are at most `most_mm` long, or, with no cuts, whole again. */
-export function mockSplit(args: Record<string, unknown>, parts: PartView[], box: MockBox | undefined, most_mm: number | null): Split | Refusal {
-  const { part: id, cuts } = args as { part: string; cuts?: { id: string; across: string }[] };
+/** What a joint of `kind` is in the mocked files: the feature on each side of the cut. */
+const holes = (kind: JointKind) => (kind === 'pins' ? 'alignment_hole' : 'split_joint');
+
+/** `split_part`: the part `box` large cut where the call says, or else into the fewest pieces that are at most `most_mm` long, or, with no cuts, whole again. */
+export function mockSplit(args: Record<string, unknown>, parts: PartView[], box: MockBox | undefined, most_mm: number | null, parameters: ParameterView[]): Split | Refusal {
+  const { part: id, cuts: asked } = args as { part: string; cuts?: CutAt[] };
   const whole = parts.find((part) => part.id === id);
   if (!whole) return { code: 'INVALID_INPUT', message: `there is no part "${id}"`, field: 'part' };
   const others = parts.filter(({ piece }) => piece?.of !== id);
-  const { printed_as: _, ...plain } = whole;
-  if (cuts?.length === 0) {
+  const { printed_as: _, cuts: __, ...plain } = whole;
+  if (asked?.length === 0) {
     return { parts: others.map((part) => (part === whole ? plain : part)), measure: { part: id, pieces: [], cuts: [], joints: [] }, warnings: [] };
   }
   if (!box) return invalid(id, `${id} has no body to cut yet`);
   if (most_mm === null) return { code: 'INVALID_INPUT', message: `${id} is made for no printer yet`, field: 'part', part: id };
   const size = box.max.map((v, i) => v - box.min[i]!);
-  const [long, along] = [Math.max(...size), size.indexOf(Math.max(...size))];
-  const count = cuts ? cuts.length + 1 : Math.ceil(long / most_mm - 1e-9);
-  if (count < 2) return invalid(id, `${id} has a way to lie on the plate in one piece`, { kind: 'fits_whole' });
-  if (count > MOST) return invalid(id, `no cut leaves ${id} in pieces that fit and hold together`, { kind: 'no_cut' });
+  const [long, along] = [Math.max(...size), size.indexOf(Math.max(...size)) as 0 | 1 | 2];
+  const fewest = Math.ceil(long / most_mm - 1e-9);
+  if (!asked && fewest < 2) return invalid(id, `${id} has a way to lie on the plate in one piece`, { kind: 'fits_whole' });
+  if (!asked && fewest > MOST) return invalid(id, `no cut leaves ${id} in pieces that fit and hold together`, { kind: 'no_cut' });
+  const even = (n: number) => Math.round((box.min[along] + (long * n) / fewest) * 1e3) / 1e3;
+  const cuts = asked ?? Array.from({ length: fewest - 1 }, (_, n): CutAt => ({ id: `c${n + 1}`, across: AXES[along], at_mm: even(n + 1) }));
+  const places = placed(cuts, parameters);
+  const outside = places.findIndex((place) => !(place.at > box.min[place.along] && place.at < box.max[place.along]));
+  if (outside >= 0) return { ...invalid(id, `the cut ${cuts[outside]!.id} meets nothing of the part there`, { kind: 'cut_misses' }), field: `cuts[${outside}].at_mm` };
+  const unfit = cuts.findIndex(({ joint }) => joint && mockWhyNot(joint) !== null);
+  if (unfit >= 0) return { ...invalid(id, mockWhyNot(cuts[unfit]!.joint!)!), field: `cuts[${unfit}].joint` };
+  const boxes = sliced(box, places);
   const intent = { text: 'Printed in pieces that fit the plate', author: 'user' as const, at: '2026-12-30T09:00:00Z' };
   const own = (feature: string, kind: string, inputs: Record<string, InputValue>): FeatureView => ({
     id: feature,
@@ -80,33 +126,45 @@ export function mockSplit(args: Record<string, unknown>, parts: PartView[], box:
     const was = parts.find((one) => one.id === part);
     return { id: part, name: was?.name ?? `${whole.name} ${name}`, bought: false, made_for: whole.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features, prints: was?.prints ?? [], fits_off: [], piece: piece! };
   };
-  const numbers = Array.from({ length: count }, (_, i) => i + 1);
-  const pieces = numbers.map((number) => {
-    const text = own('piece_number', 'text', { text: String(number), style: 'engraved', height_mm: 8, depth_mm: 0.6 });
-    const holes = [number - 1, number].filter((n) => n >= 1 && n < count).map((n) => own(`${id}_joint_${n}_${n + 1}_holes_${n === number ? 'a' : 'b'}`, 'alignment_hole', { diameter_mm: 4, depth_mm: 6 }));
-    return fresh(`${id}_${number}`, String(number), { of: id, number }, [...holes, text]);
+  const joints = places.flatMap((place) =>
+    meetings(boxes, place).map(([a, b]) => {
+      const kind = place.cut.joint ?? 'pins';
+      return { id: `${id}_joint_${a + 1}_${b + 1}`, cut: place.cut.id, a, b, kind, count: place.cut.count ?? 2, loose: mockLoosePart[kind] ?? null };
+    }),
+  );
+  const pieces = boxes.map((_, i) => {
+    const text = own('piece_number', 'text', { text: String(i + 1), style: 'engraved', height_mm: 8, depth_mm: 0.6 });
+    const ends = joints.filter(({ a, b }) => a === i || b === i).map((joint) => own(`${joint.id}_holes_${joint.a === i ? 'a' : 'b'}`, holes(joint.kind), { diameter_mm: 4, depth_mm: 6 }));
+    return fresh(`${id}_${i + 1}`, String(i + 1), { of: id, number: i + 1 }, [...ends, text]);
   });
-  const pins = numbers.slice(1).map((n) => {
+  const loose = joints.filter((joint) => joint.loose !== null);
+  const pins = loose.map((joint) => {
     const outline = { rect: { length_mm: 4, width_mm: 4 } };
-    return fresh(`${id}_joint_${n - 1}_${n}_pin`, `pin ${n - 1}-${n}`, { of: id }, [own('outline', 'sketch', { on: { plane: 'XY' }, entities: [outline] }), own('body', 'extrude', { profile: 'outline', distance_mm: 12, operation: 'new' })]);
+    return fresh(`${joint.id}_${joint.loose}`, `${joint.loose} ${joint.a + 1}-${joint.b + 1}`, { of: id }, [own('outline', 'sketch', { on: { plane: 'XY' }, entities: [outline] }), own('body', 'extrude', { profile: 'outline', distance_mm: 12, operation: 'new' })]);
   });
-  const length = Math.round((long / count) * 1e3) / 1e3;
-  const laid = size.map((v, i) => (i === along ? length : v));
-  const fits = most_mm === null || length <= most_mm;
+  const sizes = boxes.map(({ min, max }) => max.map((v, i) => Math.round((v - min[i]!) * 1e3) / 1e3));
+  const fits = sizes.map((size) => Math.max(...size) <= most_mm);
   return {
-    parts: [...others.map((part) => (part === whole ? { ...plain, printed_as: pieces.map((piece) => piece.id) } : part)), ...pieces, ...pins],
+    parts: [...others.map((part) => (part === whole ? { ...plain, printed_as: pieces.map((piece) => piece.id), cuts } : part)), ...pieces, ...pins],
     measure: {
       part: id,
-      pieces: pieces.map((piece, i) => ({ part: piece.id, number: i + 1, numbered: 'body.start', size_mm: laid, fits })),
-      cuts: numbers.slice(1).map((n) => ({ id: `c${n - 1}`, across: ['X', 'Y', 'Z'][along], at_mm: box.min[along]! + length * (n - 1) })),
-      joints: numbers.slice(1).map((n) => ({ cut: `c${n - 1}`, between: [`${id}_${n - 1}`, `${id}_${n}`], kind: 'pins', count: 2 })),
-      print: pins.map((pin) => ({ part: pin.id, count: 2 })),
+      pieces: pieces.map((piece, i) => ({ part: piece.id, number: i + 1, numbered: 'body.start', size_mm: sizes[i], fits: fits[i] })),
+      cuts: places.map(({ cut, at }) => ({ id: cut.id, across: cut.across, at_mm: at, ...(cut.within && { within: cut.within }) })),
+      joints: joints.map(({ cut, a, b, kind, count }) => ({ cut, between: [pieces[a]!.id, pieces[b]!.id], kind, count })),
+      print: loose.map((joint, i) => ({ part: pins[i]!.id, count: joint.count })),
     },
     warnings: [
       ...(whole.made_for?.target?.calibrated === false ? [{ code: 'FIT_UNCALIBRATED', part: `${id}_1`, feature: `${id}_joint_1_2_holes_a`, message: 'sized by a default fit table' }] : []),
-      ...(fits ? [] : pieces.map((piece) => ({ code: 'PIECE_TOO_BIG', part: piece.id, message: `${piece.id} is still too big for its printer` }))),
+      ...pieces.filter((_, i) => !fits[i]).map((piece) => ({ code: 'PIECE_TOO_BIG', part: piece.id, message: `${piece.id} is still too big for its printer` })),
     ],
   };
+}
+
+/** `split_joints`: every kind of joint for the cut `cut` of `part`, once it is split so (`CommandPath::joints_at_cut`). */
+export function mockJointsAt(joints: SplitMeasure['joints'], cut: string, comesApart: boolean | null): SuggestedJoints | null {
+  const there = joints.find((joint) => joint.cut === cut);
+  const face = (part: string) => ({ part, face: `cut_piece[${cut}].face` });
+  return there ? { ...mockSuggested(comesApart ?? undefined), between: [face(there.between[0]), face(there.between[1])] } : null;
 }
 
 /** The checks of a split part: its pieces have them (`acw-app/src/checks.rs`). */

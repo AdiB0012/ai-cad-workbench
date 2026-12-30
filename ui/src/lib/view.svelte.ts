@@ -68,13 +68,14 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * A modal dialog over the window. One at a time. A recovery waiting for the
  * user's answer comes before every other dialog (F-115). `tool` is the form
  * of a tool from the right-click menu, `joint` the picker of a joint between
- * two pieces (F-507), and `confirm` the question before a tool that needs
- * the user's OK (F-120, F-209). `library` is the component library, which
+ * two pieces (F-507), `cutJoint` the same for a cut that is being moved
+ * (F-803), and `confirm` the question before a tool that needs the user's OK
+ * (F-120, F-209). `library` is the component library, which
  * takes almost the whole window (F-400), `ready` the gallery of ready-made
  * parts (ACW-150), `testPiece` the form of a test piece (F-513), and
  * `newProject` what a new project starts from (F-413).
  */
-export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'testPiece' | 'newProject' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'ready' | 'recovery' | 'tool' | 'joint' | 'cutJoint' | 'testPiece' | 'newProject' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of

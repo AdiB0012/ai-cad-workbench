@@ -93,6 +93,7 @@ use acw_tools::spec::{Effect, Group};
 use acw_tools::steering::{Steering, steerings};
 use acw_tools::test_piece::Asked;
 use acw_tools::tools::add_ready_part::Language;
+use acw_tools::tools::split_part::CutAt;
 use acw_tools::tools::start_layout::StartLayoutInput;
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
@@ -293,6 +294,9 @@ pub struct PartView {
     /// The parts it is printed as, when it is split itself (F-803).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub printed_as: Vec<String>,
+    /// Where it is cut then, as `split_part` takes it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<CutAt>,
 }
 
 /// The split part something belongs to.
@@ -3875,6 +3879,30 @@ impl Workbench {
         })
     }
 
+    /// Every kind of joint for `cut` of `part` as `calls` would split it:
+    /// the joint picker of a cut that the user is still moving (F-803,
+    /// F-507). It answers as `suggest_joints` does, with the two pieces in
+    /// `between`, and changes nothing.
+    pub fn split_joints(
+        &mut self,
+        calls: &[EditCall],
+        based_on: u64,
+        (part, cut): (&str, &str),
+        comes_apart: Option<bool>,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        self.nothing_compared()?;
+        let meter = self.meter.clone();
+        let Open { path, .. } = self.open_mut()?;
+        let requests = requests(path, calls, at)?;
+        check_base(path, based_on)?;
+        // What it rebuilds never shows.
+        let answer = meter.unless(|_| true, || {
+            path.joints_at_cut(&requests, based_on, (part, cut), comes_apart)
+        });
+        Ok(answer.into())
+    }
+
     /// Whether `file`, which the user picked again and which waits in the
     /// project's cache, is one that `references.lock` lists and the folder
     /// lacks, or has only a changed copy of. It is then back in its place,
@@ -5293,6 +5321,7 @@ impl Workbench {
                         true => pieces::of(state, id).into_iter().map(Into::into).collect(),
                         false => Vec::new(),
                     },
+                    cuts: acw_tools::split::cuts_of(state, id),
                 }
             })
             .collect();

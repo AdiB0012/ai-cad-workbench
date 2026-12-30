@@ -3,6 +3,7 @@
 // `suggest_joints` and `add_joint` (AD-04); this only words and orders them.
 import type { AddedJoint, JointKind, JointOption, NeedsSupport, PartView } from '../core/types';
 import { locale, t, type MessageKey } from '../i18n/index.svelte';
+import type { JointWish } from '../menu/cuts';
 import { partName } from '../names.svelte';
 import type { Piece } from './pieces';
 
@@ -146,20 +147,25 @@ export interface Typed {
   flip: boolean;
 }
 
-/** The input of `add_joint` for `kind`, or `null` while a field holds what the tool cannot take. */
-export function inputFor(kind: JointKind, a: Piece, b: Piece, typed: Typed): Record<string, unknown> | null {
-  const [id, intent, count, screw] = [typed.id.trim(), typed.intent.trim(), typed.count.trim(), typed.screw.trim()];
-  if (id === '' || intent === '') return null;
-  const input: Record<string, unknown> = { id, intent, a, b, kind };
+/** What the user asked of a joint of `kind` beside its fit, or `null` while a field holds what the tools cannot take. */
+export function wishFor(kind: JointKind, typed: Pick<Typed, 'count' | 'screw' | 'flip'>): JointWish | null {
+  const [count, screw] = [typed.count.trim(), typed.screw.trim()];
+  const wish: JointWish = { kind };
   if (asks(kind, 'count') && count !== '') {
     const places = Number(count);
     if (!Number.isInteger(places) || places < 1 || places > MOST_PLACES) return null;
-    input.count = places;
+    wish.count = places;
   }
-  if (typed.fit !== '') input.fit = typed.fit;
-  if (asks(kind, 'screw') && screw !== '') input.screw = screw;
-  if (asks(kind, 'flip') && typed.flip) input.flip = true;
-  return input;
+  if (asks(kind, 'screw') && screw !== '') wish.screw = screw;
+  if (asks(kind, 'flip') && typed.flip) wish.flip = true;
+  return wish;
+}
+
+/** The input of `add_joint` for `kind`, or `null` while a field holds what the tool cannot take. */
+export function inputFor(kind: JointKind, a: Piece, b: Piece, typed: Typed): Record<string, unknown> | null {
+  const [id, intent, wish] = [typed.id.trim(), typed.intent.trim(), wishFor(kind, typed)];
+  if (id === '' || intent === '' || !wish) return null;
+  return { id, intent, a, b, ...wish, ...(typed.fit !== '' && { fit: typed.fit }) };
 }
 
 /** What the user needs to know once the joint is built: what to buy, print and glue, and which piece grew. */

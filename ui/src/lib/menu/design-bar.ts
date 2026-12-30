@@ -10,7 +10,7 @@ import type { CoreState } from '../core-state.svelte';
 import { t, type MessageKey } from '../i18n/index.svelte';
 import { READY_PARTS, type ReadyPart } from '../ready';
 import type { View } from '../view.svelte';
-import type { EditMenu } from './edit-menu.svelte';
+import type { BarForm, EditMenu } from './edit-menu.svelte';
 
 /** One thing a button makes: a tool, with the group of fields its form asks for where the tool takes one of several. */
 export interface Way {
@@ -103,12 +103,18 @@ export function openMirror(window: Window, of: string, image: string | null, sta
   openTool(window, 'mirrored', stands ? 'assemble' : 'design');
 }
 
+/** Opens the form that moves the cuts of `part`, or cuts it for the first time (F-803). */
+export function openCuts(window: Window, part: string): void {
+  window.menu.cut = part;
+  openTool(window, 'cuts');
+}
+
 /**
  * Opens the form of the button `id`. The bar is Design's, so another `mode`
  * gives way to it. A click in the view picks for the form, so it no longer
  * measures or looks for the pieces of a joint.
  */
-export function openTool({ actions, view, menu }: Window, id: DesignTool | 'ready' | 'over' | 'mirrored', mode: 'design' | 'assemble' = 'design'): void {
+export function openTool({ actions, view, menu }: Window, id: BarForm, mode: 'design' | 'assemble' = 'design'): void {
   view.mode = mode;
   view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');

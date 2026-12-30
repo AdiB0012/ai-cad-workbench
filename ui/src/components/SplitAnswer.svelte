@@ -5,10 +5,11 @@
   // and in Print prep's list, there also below one of its pieces. The
   // project tree lists what joins the pieces, so its answer leaves that out.
   import { getContext } from 'svelte';
+  import type { SplitMeasure } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { wholeOf } from '../lib/pieces';
-  import { splitLines, type SplitMeasure } from '../lib/split-text';
+  import { splitLines } from '../lib/split-text';
   import type { View } from '../lib/view.svelte';
   import EditResultLine from './EditResultLine.svelte';
 

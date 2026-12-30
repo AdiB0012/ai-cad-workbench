@@ -149,7 +149,7 @@
   $effect.pre(() => registerMirrorActions(actions, coreState, view, menu));
 
   // And the split parts, with their pieces, and those that are too big (F-803).
-  $effect.pre(() => registerSplitActions(actions, coreState, view));
+  $effect.pre(() => registerSplitActions(actions, coreState, view, menu));
 
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
@@ -581,7 +581,9 @@
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
   {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}
-    <JointPicker a={menu.joint.a} b={menu.joint.b} />
+    <JointPicker pieces={{ a: menu.joint.a, b: menu.joint.b }} />
+  {:else if view.dialog === 'cutJoint' && menu.cutJoint}
+    <JointPicker at={menu.cutJoint} />
   {:else if view.dialog === 'testPiece' && view.tryFirst}
     <TestPiece {...view.tryFirst} />
   {:else if view.dialog === 'newProject'}

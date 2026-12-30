@@ -367,6 +367,42 @@ export interface PartView {
   piece?: { of: string; number?: number };
   /** The pieces it is printed in, in the order of their numbers. Left out for a part that prints whole (F-803). */
   printed_as?: string[];
+  /** Where it is cut then, as `split_part` takes it. */
+  cuts?: CutAt[];
+}
+
+/** An axis of a part, as the tools name it. */
+export type Axis3 = 'X' | 'Y' | 'Z';
+
+/** One side of an earlier cut. */
+export interface CutWithin {
+  cut: string;
+  side: 'before' | 'after';
+}
+
+/** A cut through a part that prints in pieces, as `split_part` takes it (Appendix A, 2.51). */
+export interface CutAt {
+  id: string;
+  across: Axis3;
+  at_mm: InputValue;
+  /** Where it cuts, when that is not all the plane meets. */
+  within?: CutWithin[];
+  /** The joint somebody named for it, and what they asked of it. Left out while the app picks it. */
+  joint?: JointKind;
+  count?: number;
+  screw?: string;
+  flip?: boolean;
+}
+
+/** What `split_part` measured (Appendix A, 2.51). */
+export interface SplitMeasure {
+  part: string;
+  /** None once the part is whole again. */
+  pieces: { part: string; number: number; fits: boolean }[];
+  cuts: { id: string; across: Axis3; at_mm: number; within?: CutWithin[] }[];
+  joints: { cut: string; between: [string, string]; kind: JointKind; count: number }[];
+  buy?: { what: 'screw' | 'heat_insert'; size: string; count: number }[];
+  print?: { part: string; count: number }[];
 }
 
 /** A photo that waits for the record of its print (F-907): its file in the project and its size in pixels. */
@@ -4122,6 +4158,8 @@ export interface SuggestedJoints {
   /** The two faces lie on each other as drawn; otherwise the joint lays their middles together. */
   in_place: boolean;
   joints: JointOption[];
+  /** The two pieces that meet at a cut, by their faces: only `split_joints` names them. */
+  between?: [{ part: string; face: string }, { part: string; face: string }];
 }
 
 /** Something a part has to stand, as `suggest_material@1` takes it (F-502). */
@@ -4270,6 +4308,8 @@ export interface Commands {
   edit_calls: { args: { calls: EditCall[]; label: string; based_on: number }; result: Edited };
   /** What `edit_calls` would answer, with the model as it would be; it commits nothing. */
   edit_calls_preview: { args: { calls: EditCall[]; based_on: number }; result: EditDraft };
+  /** Every kind of joint for a cut as `calls` would make it (F-803, F-507): `suggest_joints`' answer, with the two pieces in `between`. */
+  split_joints: { args: { calls: EditCall[]; based_on: number; part: string; cut: string; comes_apart: boolean | null }; result: EditResult };
   /**
    * Corrects the fit table of a part's printer and material from what the
    * user reported on its prints (F-904): the library keeps the corrected

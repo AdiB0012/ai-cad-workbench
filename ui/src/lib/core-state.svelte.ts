@@ -1053,6 +1053,17 @@ export class CoreState {
     });
   }
 
+  /** Every kind of joint for `cut` of `part`, as `calls` would split it (F-803, F-507), or `null` when the core did not answer. It changes nothing. */
+  splitJoints(calls: EditCall[], part: string, cut: string, comes_apart: boolean | null): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        return await this.core.invoke('split_joints', { calls, based_on: this.project?.revision ?? 0, part, cut, comes_apart });
+      } catch {
+        return null;
+      }
+    });
+  }
+
   /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */
   selectTarget(target: SelectTarget, add: boolean): Promise<boolean> {
     this.latest = 'selection';

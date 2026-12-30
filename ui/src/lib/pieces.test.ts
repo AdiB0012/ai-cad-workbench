@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
-import type { PartView, PreviewView } from './core';
+import type { PartView, PreviewView, SplitMeasure } from './core';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { t } from './i18n/index.svelte';
+import { EditMenu } from './menu/edit-menu.svelte';
 import { canMirror } from './menu/mirror';
 import { allPieces, changesSplit, followPieces, inPieces, leftOut, listedParts, printedFor, wholeOf, wholeParts, whyNotSplit, withPieces } from './pieces';
 import { registerPrintActions, registerPrintRows } from './print-actions';
 import { partOnPlate, printGroups } from './print-prep';
 import { registerExportActions } from './project-actions';
 import { registerSplitActions, splitEntries } from './split-actions';
-import { splitLines, type SplitMeasure } from './split-text';
+import { splitLines } from './split-text';
 import { View } from './view.svelte';
 import { registerPartVisibility } from './visibility';
 
@@ -43,7 +44,7 @@ async function open(length = 486) {
   const refresh = () => {
     removes.forEach((remove) => remove());
     removes = [
-      registerSplitActions(actions, state, view),
+      registerSplitActions(actions, state, view, new EditMenu()),
       registerPrintRows(actions, state, view),
       ...state.parts.flatMap(({ id }) => [registerExportActions(actions, state, view, id), registerPartVisibility(actions, state, view, id)]),
     ];
@@ -216,9 +217,9 @@ describe('the split of a part that is too big', () => {
     await select('spur_gear');
     expect(splitEntries(actions, state)).toEqual([]);
     await select('motor_mount');
-    expect(splitEntries(actions, state)).toEqual(['split.run.motor_mount']);
+    expect(splitEntries(actions, state)).toEqual(['split.run.motor_mount', 'split.cuts.motor_mount']);
     await run('split.run.motor_mount');
-    expect(splitEntries(actions, state)).toEqual(['split.run.motor_mount', 'split.whole.motor_mount', 'split.show.motor_mount']);
+    expect(splitEntries(actions, state)).toEqual(['split.run.motor_mount', 'split.cuts.motor_mount', 'split.whole.motor_mount', 'split.show.motor_mount']);
     await select('motor_mount_1');
     expect(splitEntries(actions, state)).toEqual([]);
   });
@@ -238,7 +239,8 @@ describe('what a split did, in words', () => {
     const measure: SplitMeasure = {
       part: 'floor',
       pieces: [1, 2].map((number) => ({ part: `floor_${number}`, number, fits: true })),
-      joints: [{ between: ['floor_1', 'floor_2'], kind: 'pins', count: 4 }],
+      cuts: [{ id: 'c1', across: 'X', at_mm: 243 }],
+      joints: [{ cut: 'c1', between: ['floor_1', 'floor_2'], kind: 'pins', count: 4 }],
       buy: [{ what: 'screw', size: 'M3x10', count: 2 }],
       print: [{ part: 'floor_joint_1_2_pin', count: 4 }],
     };
@@ -250,7 +252,7 @@ describe('what a split did, in words', () => {
     ]);
     // The project tree lists the pins below.
     expect(splitLines(measure, true)).toEqual(splitLines(measure).slice(0, -1));
-    expect(splitLines({ part: 'floor', pieces: [], joints: [] })).toEqual([t('split.doneWhole')]);
-    expect(splitLines({ ...measure, joints: [{ between: ['floor_1', 'floor_2'], kind: 'lap', count: 1 }], buy: [], print: [] })[1]).toBe('Floor 1 and Floor 2: Lap joint');
+    expect(splitLines({ part: 'floor', pieces: [], cuts: [], joints: [] })).toEqual([t('split.doneWhole')]);
+    expect(splitLines({ ...measure, joints: [{ cut: 'c1', between: ['floor_1', 'floor_2'], kind: 'lap', count: 1 }], buy: [], print: [] })[1]).toBe('Floor 1 and Floor 2: Lap joint');
   });
 });

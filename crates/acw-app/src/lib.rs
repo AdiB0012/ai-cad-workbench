@@ -213,6 +213,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::test_piece,
             commands::edit_calls,
             commands::edit_calls_preview,
+            commands::split_joints,
             commands::fit_table_correct,
             commands::read_call,
             commands::model_sizes,
