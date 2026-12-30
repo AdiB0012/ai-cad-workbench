@@ -114,6 +114,12 @@ describe('property rows', () => {
     const rows = withTilt(propertyRows(flat), flat);
     expect(rows.map((row) => row.path)).toEqual(['on.plane', 'on.offset_mm', 'on.tilt.angle_deg', 'entities']);
     expect(setRow(flat, rows[2]!, 30)).toEqual({ on: { plane: 'YZ', offset_mm: 20, tilt: { about: 'Y', angle_deg: 30 } } });
+    // The tilt has no hinge yet, so it runs through the origin, and a row moves it from there.
+    const leaning = { ...flat, ...setRow(flat, rows[2]!, 30) };
+    const tilted = withTilt(propertyRows(leaning), leaning);
+    expect(tilted.map((row) => row.path)).toEqual(['on.plane', 'on.offset_mm', 'on.tilt.about', 'on.tilt.angle_deg', 'on.tilt.hinge_mm', 'entities']);
+    expect(tilted[4]!.value).toBe(0);
+    expect(setRow(leaning, tilted[4]!, 12)).toEqual({ on: { plane: 'YZ', offset_mm: 20, tilt: { about: 'Y', angle_deg: 30, hinge_mm: 12 } } });
     // Every other row sends what it did.
     expect(setRow(flat, rows[1]!, 5)).toEqual({ on: { plane: 'YZ', offset_mm: 5 } });
     const onFace: Record<string, InputValue> = { id: 'section', on: { face: 'body.end' }, entities: [] };

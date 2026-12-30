@@ -70,7 +70,7 @@ export interface PropertyRow {
   /** The field inside the group, or `null` for a field of its own. */
   key: string | null;
   value: InputValue;
-  /** On a field the feature has not got yet: the other fields its group starts with. */
+  /** On a field the feature has not got yet: the other fields of its group, as they are or as they start. */
   beside?: Record<string, InputValue>;
 }
 
@@ -104,17 +104,22 @@ export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] 
 }
 
 /**
- * The rows of a sketch, with one more for the tilt that its flat base plane
- * has not got yet. The first angle tilts it about the plane's first axis,
- * which has a row of its own from then on.
+ * The rows of a sketch on a base plane, with one more for what its tilt has
+ * not got yet, at the 0 that holds without it. On a flat plane that is the
+ * angle: the first one tilts it about the plane's first axis, which has a
+ * row of its own from then on. On a tilted one it is the hinge.
  */
 export function withTilt(rows: PropertyRow[], inputs: Record<string, InputValue>): PropertyRow[] {
   const on = groupOf(inputs.on);
   const plane = BASE_PLANES.find((name) => name === on.plane);
-  if (plane === undefined || on.tilt !== undefined) return rows;
-  const after = rows.map((row) => row.field).lastIndexOf('on') + 1;
-  const tilt = { path: `${TILT}.angle_deg`, field: 'on', key: 'angle_deg', value: 0, beside: { about: AXES_IN[plane][0]! } };
-  return [...rows.slice(0, after), tilt, ...rows.slice(after)];
+  if (plane === undefined) return rows;
+  const missing = (key: string, beside: Record<string, InputValue>): PropertyRow[] => {
+    const after = rows.map((row) => row.field).lastIndexOf('on') + 1;
+    return [...rows.slice(0, after), { path: `${TILT}.${key}`, field: 'on', key, value: 0, beside }, ...rows.slice(after)];
+  };
+  if (on.tilt === undefined) return missing('angle_deg', { about: AXES_IN[plane][0]! });
+  const tilt = groupOf(on.tilt);
+  return tilt.hinge_mm === undefined ? missing('hinge_mm', tilt) : rows;
 }
 
 /** The `set` that gives the field of `row` the value `value`, with the group around it when the feature has none yet. */

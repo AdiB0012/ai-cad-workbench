@@ -373,6 +373,16 @@ test('a flat sketch is tilted from its properties (F-101, F-107)', async ({ page
   await expect(panel(page).locator('[data-action="feature.why.on.tilt.angle_deg"]')).toBeVisible();
   const made = await steps(page);
   expect(made.at(-1)!.calls).toMatchObject([{ tool: 'set_feature', input: { set: { on: { plane: 'YZ', tilt: { about: 'Y', angle_deg: 15 } } } } }]);
+
+  // It leans about the origin until its hinge is moved.
+  const hinge = panel(page).getByRole('textbox', { name: 'Hinge at (mm) of Motor mount · Sketch 1' });
+  await expect(hinge).toHaveValue('0');
+  await hinge.fill('12');
+  await hinge.press('Enter');
+  await expect.poll(async () => (await steps(page)).at(-1)!.calls).toMatchObject([
+    { tool: 'set_feature', input: { set: { on: { plane: 'YZ', tilt: { about: 'Y', angle_deg: 15, hinge_mm: 12 } } } } },
+  ]);
+  await expect(hinge).toHaveValue('12');
 });
 
 test('a wing goes by the number of its profile and its chord (F-101)', async ({ page }) => {
