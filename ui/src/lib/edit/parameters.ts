@@ -49,6 +49,7 @@ const BETWEEN = /\.(centre|at|leading_edge)_mm\[|\.slot\.(from|to)_mm\[/;
 
 /** The last field of a path such as `entities[r].circle.d_mm`, without its unit. */
 function word(field: string): string {
+  if (field === 'on.tilt.angle_deg') return 'tilt';
   const last = field.split('.').at(-1) ?? field;
   const plain = last.replace(/\[.*$/, '').replace(/_(mm|deg)$/, '');
   return WORDS[plain] ?? plain;

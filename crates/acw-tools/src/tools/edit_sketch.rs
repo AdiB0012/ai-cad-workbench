@@ -14,10 +14,10 @@ use crate::types::*;
 pub struct EditSketchInput {
     pub part: Id,
     pub id: Id,
-    /// Entities to add, or to replace when their id exists.
+    /// To add, or to replace when the id exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upsert: Option<Vec<Entity>>,
-    /// Ids of entities to delete.
+    /// Ids of entities.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete: Option<Vec<Id>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,7 +65,7 @@ impl Tool for EditSketch {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1).",
+        summary: "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id.",
         requirements: &["F-101", "F-106", "F-107"],
         errors: &[
             ErrorCode::InvalidInput,

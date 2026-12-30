@@ -12,7 +12,7 @@ use crate::types::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatePartInput {
-    /// The new part's id. It names its file, parts/<part>.feat.json.
+    /// The new part's id, which names its file.
     pub part: Id,
     /// What the user calls it, where its id does not say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]

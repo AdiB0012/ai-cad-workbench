@@ -1,0 +1,67 @@
+# A bend that gets narrower on its way: no turned or swept shape has two
+# sizes, so its sections have to lie on planes at an angle (F-101). The sizes
+# are worked out from its middle line, a quarter circle of 50 mm, and the wall
+# holds the area of a ring times the length of that line.
+id = "duct-elbow"
+group = "shapes"
+title = "Air duct bend that narrows, then bends less"
+covers = ["F-101", "F-102"]
+
+[[round]]
+say = "Make a bend for an air duct that turns the air by 90 degrees and gets narrower on the way. It starts on the ground, open downward: there it is round and 40 mm across outside. The middle of the duct follows a quarter circle with a radius of 50 mm, up and over to the right, so the other end is open toward +X. At that end it is round and 24 mm across outside, and it narrows evenly along the bend. The wall is 2 mm thick all the way, and both ends are open. I may change the angle of the bend later."
+questions = "none"
+
+  # The wide end stands 20 mm to the left, and the skin is highest just before
+  # the narrow end, which is 62 mm up.
+  [[round.check]]
+  kind = "box"
+  mm = [70, 40, 62.2]
+  tol_mm = 0.5
+
+  # 50 mm times the turn, times the ring's area along it.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 14800
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 0.5
+  mm = [40, 40]
+  area_mm2 = 239
+  tol_mm = 0.4
+  tol_pct = 4
+
+  # Half a millimetre before the narrow end.
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 69.5
+  mm = [24.1, 24.1]
+  middle_mm = [20, 50]
+  area_mm2 = 139
+  tol_mm = 0.4
+  tol_pct = 4
+
+[[round]]
+say = "That is too much of a bend. Let it turn the air by 60 degrees only. Both ends stay as wide as they are, the radius of the bend stays, and it still narrows evenly from one end to the other."
+
+  [[round.check]]
+  kind = "box"
+  mm = [51, 40, 53.7]
+  tol_mm = 0.5
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 9870
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 0.5
+  mm = [40, 40]
+  area_mm2 = 239
+  tol_mm = 0.4
+  tol_pct = 4

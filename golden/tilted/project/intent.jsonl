@@ -1,0 +1,5 @@
+{"at":"2026-12-30T00:00:00Z","author":"user","feature":"skin","id":"e1","part":"elbow","schema_version":1,"text":"A tube that carries cooling air round a corner"}
+{"at":"2026-12-30T00:00:00Z","author":"user","feature":"way","id":"e2","part":"elbow","schema_version":1,"text":"The air's way through it, with an even wall"}
+{"at":"2026-12-30T00:00:00Z","author":"user","feature":"floor","id":"p1","part":"posts","schema_version":1,"text":"A floor that holds the posts together"}
+{"at":"2026-12-30T00:00:00Z","author":"user","feature":"post_x","id":"p2","part":"posts","schema_version":1,"text":"Posts that lean outward, as the legs of a stool"}
+{"at":"2026-12-30T00:00:00Z","author":"user","feature":"fin","id":"p3","part":"posts","schema_version":1,"text":"A fin that stands askew"}

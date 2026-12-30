@@ -20,9 +20,9 @@
 //! seven segments, whose gaps are finer than the nozzle prints.
 
 use acw_core::graph::{
-    BasePlane, BasePlaneRef, Chamfer, Circle, CircleEntity, Direction, Entity, Expect, Extrude,
-    FaceRef, Feature, Hole, HoleAt, HoleKind, HolePoint, Line, LineEntity, NamedEdgeRef, Operation,
-    PartGraph, PlaneRef, Point, Rect, RectEntity, SCHEMA_VERSION, Sketch, Text, TextStyle,
+    BasePlane, Chamfer, Circle, CircleEntity, Direction, Entity, Expect, Extrude, FaceRef, Feature,
+    Hole, HoleAt, HoleKind, HolePoint, Line, LineEntity, NamedEdgeRef, Operation, PartGraph, Point,
+    Rect, RectEntity, SCHEMA_VERSION, Sketch, SketchOn, SketchPlane, Text, TextStyle,
 };
 use acw_core::params::ParameterSet;
 use acw_rules::fit::Coupon;
@@ -110,7 +110,7 @@ fn circle(id: &str, x: f64, y: f64, d: f64) -> Entity {
     })
 }
 
-fn sketch(id: &str, body: &str, on: PlaneRef, entities: Vec<Entity>) -> Feature {
+fn sketch(id: &str, body: &str, on: SketchOn, entities: Vec<Entity>) -> Feature {
     Feature::Sketch(Sketch {
         id: id.into(),
         intent: INTENT.into(),
@@ -146,15 +146,16 @@ fn extrude(
     })
 }
 
-fn xy() -> PlaneRef {
-    PlaneRef::Base(BasePlaneRef {
+fn xy() -> SketchOn {
+    SketchOn::Base(SketchPlane {
         plane: BasePlane::Xy,
         offset: None,
+        tilt: None,
     })
 }
 
-fn face(name: &str) -> PlaneRef {
-    PlaneRef::Face(face_ref(name))
+fn face(name: &str) -> SketchOn {
+    SketchOn::Face(face_ref(name))
 }
 
 fn face_ref(name: &str) -> FaceRef {

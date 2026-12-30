@@ -127,6 +127,13 @@ def base_frame(plane: str, offset_mm: float) -> Frame:
     return Frame(_scale(normal, offset_mm), x, y, normal)
 
 
+def given_frame(given: dict[str, Any]) -> Frame:
+    """A frame the core worked out: its origin, its first axis and its
+    normal, such as a tilted plane's (Appendix B, 4.2)."""
+    x, normal = _vec3(given["x"]), _vec3(given["normal"])
+    return Frame(_vec3(given["origin_mm"]), x, _cross(normal, x), normal)
+
+
 def outward_normal(face: TopoDS_Face, plane: gp_Pln) -> Vec3:
     """The outward normal of a planar face of a solid.
 
@@ -179,8 +186,7 @@ def seat_frame(feature: dict[str, Any], frame: Frame, reference: str | None) -> 
                            f"the {what} does not lie flat on this face; choose a face that "
                            f"looks the way the {what} does, or the opposite way",
                            reference=reference)
-    x = _vec3(seat["x"])
-    return Frame(_vec3(seat["origin_mm"]), x, _cross(normal, x), normal)
+    return given_frame(seat)
 
 
 def seated_at(feature: dict[str, Any]) -> str:

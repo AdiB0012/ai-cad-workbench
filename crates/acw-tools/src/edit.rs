@@ -382,7 +382,7 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 30] = [
+const LENGTHS: [&str; 31] = [
     "across_corners",
     "across_flat",
     "across_flats",
@@ -398,6 +398,7 @@ const LENGTHS: [&str; 30] = [
     "distance2",
     "from",
     "height",
+    "hinge",
     "leading_edge",
     "length",
     "module",

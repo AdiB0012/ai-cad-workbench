@@ -40,7 +40,7 @@ pub struct AddSnapFitInput {
     pub end: SnapEnd,
     /// In the face's frame: 0 along its x axis, 90 along its y axis. A
     /// hook: the way its barb points. A catch: the way the arm runs along
-    /// the face, from its root to its tip.
+    /// the face, from root to tip.
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
     /// length of arm that bends.
@@ -57,7 +57,7 @@ pub struct AddSnapFitInput {
     pub fit: FitClass,
 }
 
-/// Which end the call builds.
+// Which end the call builds.
 #[derive(JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

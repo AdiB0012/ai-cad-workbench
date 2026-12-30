@@ -21,7 +21,7 @@
   import type { EditResult, Size } from '../lib/core';
   import { describe, describeOne, fieldLabel, fieldUnit } from '../lib/edit/describe';
   import { numberName, sizeText } from '../lib/explain';
-  import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setAt } from '../lib/edit/fields';
+  import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setRow, withTilt } from '../lib/edit/fields';
   import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
@@ -50,7 +50,13 @@
   const key = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
   const name = $derived(selection ? fullName(selection.part, selection.feature.id) : '');
   /** The inputs the panel lists, a group's fields each on a row of their own. */
-  const rows = $derived(selection ? propertyRows(selection.feature.inputs).filter((row) => imported === null || row.field !== 'file') : []);
+  const rows = $derived.by(() => {
+    if (!selection) return [];
+    const { inputs, kind, settable } = selection.feature;
+    const all = propertyRows(inputs).filter((row) => imported === null || row.field !== 'file');
+    // A line traced on a blueprint lies flat on it.
+    return kind === 'sketch' && settable && traced === null ? withTilt(all, inputs) : all;
+  });
   /** The file an import holds, as the project knows it (F-709): it stands there by the name it came with, not by its hash. */
   const imported = $derived(selection?.feature.kind === 'import' ? (core.imports.files.find((known) => known.file === selection.feature.inputs.file) ?? null) : null);
   /** The line traced on a blueprint that the feature is (F-101). */
@@ -84,7 +90,7 @@
     const { part, feature } = selection;
     return [
       ...rows
-        .filter((row) => isScalar(row.value))
+        .filter((row) => isScalar(row.value) && !row.beside)
         .map((row) => ({ id: row.path, field: row.path, what: fieldLabel(row.path), value: describeOne(row.path, row.value, part) })),
       ...inLists.map((size) => ({ id: size.field, field: size.field, what: sizeLabel(size, t), value: size.value })),
       ...feature.worked.map(({ name, value }) => ({ id: `worked.${name}`, field: name, what: numberName(name), value: sizeText(name, value) })),
@@ -222,7 +228,7 @@
     const label = t('edit.setFeature', { feature: name, field: fieldLabel(row.path), value: told });
     return core.edit(
       'set_feature',
-      { part: sel.part, id: sel.feature.id, set: setAt(sel.feature.inputs, row.path, value) },
+      { part: sel.part, id: sel.feature.id, set: setRow(sel.feature.inputs, row, value) },
       label,
     );
   }
@@ -347,7 +353,7 @@
             {/if}
           {/if}
           {#if size}{@render makeButton(size)}{/if}
-          {#if single}{@render whyButton(row.path)}{/if}
+          {#if single && !row.beside}{@render whyButton(row.path)}{/if}
           {#if size}{@render nameForm(size)}{/if}
         </dd>
         {#if answering === row.path}<dd class="answer">{@render whyAnswer(row.path)}</dd>{/if}

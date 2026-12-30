@@ -519,6 +519,91 @@ impl JsonSchema for PlaneRef {
     }
 }
 
+// A turn of a sketch's plane about a line in it: the field that takes it says
+// what it is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Tilt {
+    pub about: BaseAxis,
+    /// Right-handed: XY about Y leans toward +X.
+    pub angle_deg: Angle,
+    /// Where it crosses the plane's other axis. Default 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge_mm: Option<Length>,
+}
+
+// A base plane a sketch lies on. Its fields say it, as those of a plane_ref.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct SketchPlane {
+    pub plane: BasePlane,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_mm: Option<Length>,
+    /// Turns the plane about an axis in it, as a door on its hinge: each
+    /// section of a bend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<Tilt>,
+}
+
+/// The plane of a sketch: a base plane with an optional offset, which may be
+/// tilted, or a planar face.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SketchOn {
+    Plane(SketchPlane),
+    Face(FaceRef),
+}
+
+/// A sketch's plane as written, before its form is chosen.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSketchOn {
+    plane: Option<BasePlane>,
+    offset_mm: Option<Length>,
+    tilt: Option<Tilt>,
+    face: Option<FaceName>,
+    expect: Option<Expect>,
+}
+
+impl<'de> Deserialize<'de> for SketchOn {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawSketchOn::deserialize(deserializer)?;
+        match (raw.plane, raw.face) {
+            (Some(plane), None) if raw.expect.is_none() => Ok(Self::Plane(SketchPlane {
+                plane,
+                offset_mm: raw.offset_mm,
+                tilt: raw.tilt,
+            })),
+            (None, Some(face)) if raw.offset_mm.is_none() && raw.tilt.is_none() => {
+                Ok(Self::Face(FaceRef {
+                    face,
+                    expect: raw.expect,
+                }))
+            }
+            _ => Err(de::Error::custom(
+                "a sketch's plane is {\"plane\": \"XY\" | \"XZ\" | \"YZ\", \"offset_mm\"?, \"tilt\"?} \
+                 or {\"face\": \"<face name>\", \"expect\"?}",
+            )),
+        }
+    }
+}
+
+impl JsonSchema for SketchOn {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "sketch_on".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let plane = generator.subschema_for::<SketchPlane>();
+        let face = generator.subschema_for::<FaceRef>();
+        json_schema!({ "oneOf": [plane, face] })
+    }
+}
+
 /// Text of `MIN` to `MAX` characters. `MAX` of `usize::MAX` means no limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -922,8 +1007,7 @@ pub enum RoofShape {
     Flat,
 }
 
-/// Closes a hole that prints on its side without support (F-505). Its size
-/// stays.
+/// Lets a hole print on its side without support. Its size stays.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -933,7 +1017,7 @@ pub struct Roof {
     pub toward_deg: Angle,
 }
 
-/// A point, such as a hole centre.
+/// Such as a hole centre.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -941,14 +1025,14 @@ pub struct SketchPoint {
     pub at_mm: Point,
 }
 
-/// A rectangle. Its sides are south, east, north and west, as on a map with
-/// the length running east; a round corner is south_east and so on.
+/// Its sides are south, east, north and west, as on a map with the length
+/// running east; a round corner is south_east.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Rect {
     pub centre_mm: Point,
-    /// Along the sketch's first axis, turned by angle_deg.
+    /// Along the first axis, turned by angle_deg.
     pub length_mm: PositiveLength,
     pub width_mm: PositiveLength,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -980,9 +1064,9 @@ pub enum SlotRun {
     Between { from_mm: Point, to_mm: Point },
 }
 
-/// A slot or bar with round ends. Between two things that may move, give the
-/// centres of its ends, from_mm and to_mm: it follows them. Its sides are
-/// named like a rect's: the round ends are west, at from_mm, and east.
+/// A slot or bar with round ends. Between two things that may move, give its
+/// ends' centres, from_mm and to_mm. Sides as a rect's: the round ends are
+/// west, at from_mm, and east.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline, transform = one_run)]
@@ -993,8 +1077,7 @@ struct RawSlot {
     to_mm: Option<Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     centre_mm: Option<Point>,
-    /// Along the sketch's first axis, turned by angle_deg: how far a screw in
-    /// it moves.
+    /// How far a screw in it moves, along the first axis turned by angle_deg.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     between_centres_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1069,8 +1152,7 @@ pub enum Across {
     Corners(PositiveLength),
 }
 
-/// A regular polygon. Its sides are s1, s2, ... counter-clockwise from its
-/// first corner.
+/// Regular. Its sides are s1, s2, ... counter-clockwise from its first corner.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline, transform = one_width)]
@@ -1081,7 +1163,7 @@ struct RawPolygon {
     across_flats_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     across_corners_mm: Option<PositiveLength>,
-    /// Where its first corner lies, from the sketch's first axis.
+    /// Of its first corner, from the first axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     angle_deg: Option<Angle>,
 }
@@ -1118,7 +1200,7 @@ impl<'de> Deserialize<'de> for Polygon {
     }
 }
 
-/// A smooth curve through points.
+/// Smooth, through points.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -1180,8 +1262,7 @@ impl JsonSchema for Naca {
     }
 }
 
-/// A wing by its NACA number, such as 6412. Its sides are upper, lower and
-/// trailing.
+/// By its NACA number, such as 6412. Its sides are upper, lower and trailing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]

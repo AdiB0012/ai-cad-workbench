@@ -1,0 +1,5 @@
+schema_version = 1
+name = "Golden tilted planes"
+units = "mm"
+scale = 1.0
+target = "p1s_pla"

@@ -128,6 +128,45 @@ fn the_motor_bracket_passes_with_its_first_fix() {
     assert!(path.finding(part, check).unwrap().is_none());
 }
 
+/// A roof points up on a plate that a tilted sketch stands upright (F-101).
+/// Its own first axis points down there, which no face's frame does.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_hole_drawn_on_a_tilted_plane_gets_its_roof_on_top() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let part = "tilted_plate";
+    let on = json!({ "plane": "XY", "tilt": { "about": "Y", "angle_deg": 90 } });
+    let sketch = |id: &str, entity: Value| {
+        json!({ "part": part, "id": id, "intent": "A plate that stands up", "on": on,
+                "entities": [entity] })
+    };
+    let square =
+        json!({ "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": 40, "width_mm": 40 } });
+    let round = json!({ "id": "rim", "circle": { "centre_mm": [0, 0], "d_mm": 13 } });
+    let swept = |id: &str, profile: &str, operation: &str| {
+        json!({ "part": part, "id": id, "intent": "A plate that stands up", "profile": profile,
+                "distance_mm": 8, "operation": operation })
+    };
+    for (tool, input) in [
+        ("create_part", json!({ "part": part })),
+        ("add_sketch", sketch("outline", square)),
+        ("add_extrude", swept("plate", "outline", "new")),
+        ("add_sketch", sketch("hole", round)),
+        ("add_extrude", swept("bore", "hole", "cut")),
+    ] {
+        let made = hand(&mut path, tool, &input);
+        assert!(made.ok, "{tool}: {:?}", made.error);
+    }
+    let roofs = ["Give bore a teardrop top", "Give bore a flat top"];
+    let all = fixes(&mut path, part, "horizontal_hole");
+    assert_eq!(labels(&all)[..2], roofs);
+    for fix in &all[..2] {
+        assert_eq!(take(&mut path, part, fix), [], "{}", fix.label);
+        undo(&mut path);
+    }
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_finding_gets_the_fixes_that_apply_to_it() {

@@ -13,14 +13,14 @@ use crate::types::{FeatureMeasure, Id, Intent, Operation};
 
 pub struct AddExtrude;
 
-/// Which way the extrusion runs from the sketch plane.
+/// From the sketch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum Direction {
     Normal,
     Reverse,
-    /// Half the distance each way.
+    /// Half each way.
     Symmetric,
 }
 
@@ -33,10 +33,9 @@ pub struct AddExtrudeInput {
     pub intent: Intent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    /// The sketch.
     pub profile: Id,
-    /// The total length, also for a symmetric extrusion; `through` for a
-    /// cut through the body.
+    /// The total length, also when symmetric; `through` cuts through the
+    /// body.
     pub distance_mm: Depth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
