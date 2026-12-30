@@ -329,6 +329,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "trace_line",
         "keep_reference",
         "add_import",
+        "add_drawing",
         "set_blueprint",
         "start_layout",
         "arrange_plates",
@@ -363,7 +364,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 30);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 31);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements
