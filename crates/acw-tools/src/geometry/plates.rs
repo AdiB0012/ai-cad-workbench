@@ -285,7 +285,7 @@ impl Gate {
             parts.push(request);
         }
         let mut metadata = export_slicer_3mf::made_for(&plate.target_name, &plate.target);
-        metadata.insert("name".into(), json!(format!("Plate {}", plate.number)));
+        metadata.insert("name".into(), json!(plate_name(plate.number)));
         metadata.insert("version".into(), json!(plate.version));
         let mut request = json!({ "parts": parts, "metadata": metadata });
         if let Some(resolution) = resolution::worker_field(state.export_resolution()) {
@@ -399,6 +399,18 @@ impl Gate {
         self.plate_file(state, number, Run::Rebuild)?.1
     }
 
+    /// The version of the plate `number` of `state`, from what the gate
+    /// kept. `None` for one that cannot be printed as it is.
+    pub(super) fn plate_version(&mut self, state: &ProjectState, number: u32) -> Option<String> {
+        let standing = state.plates().standing(state);
+        let plate = standing.iter().find(|p| p.plate.number == number)?;
+        let plate = self.plate_now(state, plate, Run::Kept).ok()?;
+        if plate.blocked().is_some() {
+            return None;
+        }
+        plate.version
+    }
+
     fn plate_file(
         &mut self,
         state: &ProjectState,
@@ -431,6 +443,12 @@ impl Gate {
         };
         Some((slice, question))
     }
+}
+
+/// What a slicer, and the program that prints it, shows the plate `number`
+/// as.
+pub(super) fn plate_name(number: u32) -> String {
+    format!("Plate {number}")
 }
 
 /// The name of the file of the plate `number`, before its version.

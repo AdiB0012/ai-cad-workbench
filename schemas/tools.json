@@ -18427,6 +18427,112 @@
       "version": 1
     },
     {
+      "effect": "io",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "job": "7c1e2f903f9a2c1e",
+          "part": "motor_mount"
+        },
+        "measure": {
+          "bytes": 412880,
+          "filament": "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+          "file": "exports/motor_mount-3f9a2c1e-print.gcode.3mf",
+          "grams": 21.4,
+          "printer": "Bambu Lab P1S 0.4 nozzle",
+          "sent_to": "Bambu Connect",
+          "time_s": 5640
+        }
+      },
+      "executor": [
+        "core",
+        "program"
+      ],
+      "fit_critical": false,
+      "group": "export",
+      "id": "start_print@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "description": "The sliced job, as the print dialog names it: 16 hex digits.",
+            "pattern": "^[0-9a-f]{16}$",
+            "type": "string"
+          },
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The part to print. This or plate."
+          },
+          "plate": {
+            "description": "The build plate to print. This or part.",
+            "format": "uint32",
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "filament": {
+            "description": "The filament, as the slicer calls it.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The sliced job, from the project folder.",
+            "type": "string"
+          },
+          "grams": {
+            "format": "double",
+            "type": "number"
+          },
+          "printer": {
+            "description": "The printer it was sliced for, as the slicer calls it.",
+            "type": "string"
+          },
+          "sent_to": {
+            "description": "The program that opened the job. Left out, with a PRINT_NOT_SENT warning that says why, when the file was written but no program opened it.",
+            "type": "string"
+          },
+          "time_s": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "bytes",
+          "printer",
+          "filament",
+          "time_s",
+          "grams"
+        ],
+        "type": "object"
+      },
+      "name": "start_print",
+      "requirements": [
+        "F-810",
+        "F-807",
+        "AC-15"
+      ],
+      "risk": "never_ai",
+      "summary": "The user starts a print: the sliced job of the print dialog goes to Bambu Connect, which sends it to the printer (F-807, F-810).",
+      "version": 1
+    },
+    {
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",

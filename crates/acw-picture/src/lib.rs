@@ -13,11 +13,13 @@
 //! file, and a debug build can optimise it by itself.
 
 mod mesh;
+mod plate;
 mod raster;
 
 use mesh::{Mesh, Point};
 use raster::{Camera, Solid};
 
+pub use plate::{Of, Plate, PlatePicture, Printed};
 pub use raster::SIDE;
 
 /// The most triangles that are drawn of one part. A picture shows no more of

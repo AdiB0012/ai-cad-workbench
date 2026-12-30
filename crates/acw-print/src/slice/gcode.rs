@@ -40,25 +40,9 @@ const MAX_LINE: usize = 512;
 /// Reads the numbers of a G-code file, or says what is missing. A slicer
 /// that got no settings still ends well and says 0 grams, so zero is
 /// missing too.
-pub(super) fn read(mut file: impl BufRead, filament: &Filament) -> Result<Sliced, String> {
+pub(super) fn read(file: impl BufRead, filament: &Filament) -> Result<Sliced, String> {
     let mut found = Found::default();
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let more = file
-            .read_until(b'\n', &mut line)
-            .map_err(|err| format!("its G-code does not read: {}", err.kind()))?;
-        if more == 0 {
-            break;
-        }
-        line.truncate(MAX_LINE);
-        // A cut or damaged character only ends the line early.
-        let text = match std::str::from_utf8(&line) {
-            Ok(text) => text,
-            Err(err) => std::str::from_utf8(&line[..err.valid_up_to()]).unwrap_or_default(),
-        };
-        found.take(text.trim());
-    }
+    lines(file, |line| found.take(line))?;
     let time_s = found
         .time_s
         .filter(|time| *time > 0)
@@ -74,6 +58,27 @@ pub(super) fn read(mut file: impl BufRead, filament: &Filament) -> Result<Sliced
         support_grams: support_cm3 * filament.density_g_per_cm3,
         support_cm3,
     })
+}
+
+/// Tells `each` line of a G-code file, without the space around it.
+pub(super) fn lines(mut file: impl BufRead, mut each: impl FnMut(&str)) -> Result<(), String> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let more = file
+            .read_until(b'\n', &mut line)
+            .map_err(|err| format!("its G-code does not read: {}", err.kind()))?;
+        if more == 0 {
+            return Ok(());
+        }
+        line.truncate(MAX_LINE);
+        // A cut or damaged character only ends the line early.
+        let text = match std::str::from_utf8(&line) {
+            Ok(text) => text,
+            Err(err) => std::str::from_utf8(&line[..err.valid_up_to()]).unwrap_or_default(),
+        };
+        each(text.trim());
+    }
 }
 
 /// What the lines read so far say.
@@ -156,7 +161,7 @@ fn after<'a>(comment: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The number after the letter `axis` in a move's words.
-fn value<'a>(mut words: impl Iterator<Item = &'a str>, axis: char) -> Option<f64> {
+pub(super) fn value<'a>(mut words: impl Iterator<Item = &'a str>, axis: char) -> Option<f64> {
     words.find_map(|word| word.strip_prefix(axis)?.parse().ok())
 }
 

@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A: full definitions of the 58 most-used tools, and of measure_cut, record_print, report_failure, report_fit, apply_calibration, accept_warning, set_clearance, set_cable, nudge_part, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate and export_plate, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A: full definitions of the 58 most-used tools, and of measure_cut, record_print, report_failure, report_fit, apply_calibration, accept_warning, set_clearance, set_cable, nudge_part, set_project_plan, set_decisions, set_prices, export_shopping_list, keep_reference, add_import, set_blueprint, set_scale, arrange_plates, change_plates, record_plate, export_plate and start_print, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -19024,6 +19024,106 @@
           "triangles": 21900,
           "version": "7c1e2f90",
           "volume_mm3": 61240.0
+        }
+      }
+    },
+    {
+      "name": "start_print",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "program"
+      ],
+      "summary": "The user starts a print: the sliced job of the print dialog goes to Bambu Connect, which sends it to the printer (F-807, F-810).",
+      "requirements": [
+        "F-810",
+        "F-807",
+        "AC-15"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "description": "The sliced job, as the print dialog names it: 16 hex digits.",
+            "pattern": "^[0-9a-f]{16}$",
+            "type": "string"
+          },
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The part to print. This or plate."
+          },
+          "plate": {
+            "description": "The build plate to print. This or part.",
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "filament": {
+            "description": "The filament, as the slicer calls it.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The sliced job, from the project folder.",
+            "type": "string"
+          },
+          "grams": {
+            "type": "number"
+          },
+          "printer": {
+            "description": "The printer it was sliced for, as the slicer calls it.",
+            "type": "string"
+          },
+          "sent_to": {
+            "description": "The program that opened the job. Left out, with a PRINT_NOT_SENT warning that says why, when the file was written but no program opened it.",
+            "type": "string"
+          },
+          "time_s": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "bytes",
+          "printer",
+          "filament",
+          "time_s",
+          "grams"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "job": "7c1e2f903f9a2c1e",
+          "part": "motor_mount"
+        },
+        "measure": {
+          "bytes": 412880,
+          "filament": "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+          "file": "exports/motor_mount-3f9a2c1e-print.gcode.3mf",
+          "grams": 21.4,
+          "printer": "Bambu Lab P1S 0.4 nozzle",
+          "sent_to": "Bambu Connect",
+          "time_s": 5640
         }
       }
     },

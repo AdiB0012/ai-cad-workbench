@@ -282,6 +282,17 @@ const SCENES: Record<BarTool, () => Scene> = {
     ],
     about: [0, -3],
   }),
+  print: () => ({
+    before: [bed(), ...bracket('b', [0, 0], 1.5)],
+    after: [
+      bed(),
+      ...Array.from({ length: 5 }, (_, i): Prism => upright('a', i < 3 ? rect(-13, -9, 13, 9) : rect(-13, -9, -6, 9), 1.5 + i * 2.25, 3.75 + i * 2.25)),
+      // The nozzle lays the next line.
+      upright('b', circle([-9.5, 0], 1.2), 13.5, 17, circle([-9.5, 0], 4)),
+      upright('b', circle([-9.5, 0], 4), 17, 25),
+    ],
+    about: [0, -3],
+  }),
   mark: () => ({ before: [bed(), ...bracket('b', [0, 0], 1.5)], after: [bed(), ...bracket('b', [0, 0], 1.5), ...tick([16, -10, 24])], about: [0, -3] }),
   report: () => {
     const block = base(12, 16);

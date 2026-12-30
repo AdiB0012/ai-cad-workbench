@@ -4,8 +4,8 @@
   // prints best (F-505, F-506) to how its print fits (F-904). Plate arranges
   // the parts that are ready on plates (F-511), and Split prints one that is
   // too big in pieces (F-803).
-  // "Open in Bambu Studio" and "Mark as printed…" are not in the mockup: with
-  // them no step needs another mode. While a build plate shows, its own bar
+  // "Open in Bambu Studio", "Print…" and "Mark as printed…" are not in the
+  // mockup: with them no step needs another mode. While a build plate shows, its own bar
   // has them for all that lies on it.
   import { getContext } from 'svelte';
   import type { BarButton } from '../lib/bar-tools';
@@ -25,6 +25,7 @@
   const ofPart = (id: string): BarButton[] => [
     { tool: 'export', action: `export.slicer.${id}`, name: t('prep.export') },
     { tool: 'open', action: `slicer.open.${id}`, name: openInSlicerText(core) },
+    { tool: 'print', action: `print.dialog.${id}` },
     { tool: 'mark', action: `print.record.${id}` },
   ];
 </script>

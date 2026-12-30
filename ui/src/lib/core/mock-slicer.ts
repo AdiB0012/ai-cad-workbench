@@ -24,11 +24,15 @@ export class MockSlicer {
   picks: MockProgram | null = null;
   /** Whether a slicer starts when the app opens a part in it. */
   starts = true;
+  /** Whether Bambu Connect is installed on this computer; the core sees a change with its next look (F-807). */
+  connect = true;
+  private hasConnect = true;
   private found: SlicerApp[] = ['bambustudio'];
   private choice: SlicerApp | MockProgram | null = null;
 
   /** The core looks at its start, at the user's request, and before it opens a part. */
   look(): void {
+    this.hasConnect = this.connect;
     this.found = (Object.keys(NAMES) as SlicerApp[]).filter((app) => this.installed.includes(app));
   }
 
@@ -56,11 +60,17 @@ export class MockSlicer {
     return this.starts ? { slicer } : { why: `${slicer} did not start: permission denied` };
   }
 
+  /** Hands a sliced plate to Bambu Connect: its name, or why it did not get it. */
+  send(): { to: string } | { why: string } {
+    this.look();
+    return this.hasConnect ? { to: 'Bambu Connect' } : { why: 'Bambu Connect was not found on this computer' };
+  }
+
   view(): SlicerInUse {
     const found = this.found.map((app) => ({ app, name: NAMES[app] }));
     const chosen = this.chosen();
     const works = chosen !== null && chosen.problem === null;
-    return { looked: true, found, chosen, in_use: works ? chosen.name : (found[0]?.name ?? null) };
+    return { looked: true, found, chosen, in_use: works ? chosen.name : (found[0]?.name ?? null), connect: this.hasConnect };
   }
 
   private chosen(): ChosenSlicer | null {

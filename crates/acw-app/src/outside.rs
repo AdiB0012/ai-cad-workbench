@@ -16,6 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use acw_print::connect::{self, Connect};
 use acw_print::open::{self, Installed, NotAProgram, Roots, SlicerApp};
 use acw_store::layout;
 use acw_tools::SlicerOpener;
@@ -42,6 +43,8 @@ pub struct Looked {
     found: Vec<Installed>,
     /// The program the user pointed at, or why it cannot be started.
     picked: Option<Result<Installed, NotAProgram>>,
+    /// Bambu Connect, which takes a sliced plate to the printer (F-807).
+    connect: Option<Connect>,
 }
 
 struct Inner {
@@ -111,8 +114,10 @@ impl Programs {
                 let inner = self.inner();
                 (inner.roots.clone(), inner.choice.clone())
             };
+            let roots = roots.unwrap_or_else(Roots::system);
             let looked = Looked {
-                found: find(&roots.unwrap_or_else(Roots::system)),
+                found: find(&roots),
+                connect: connect::find(&roots),
                 picked: match &choice {
                     Some(SlicerChoice::Program(path)) => Some(Installed::picked(Path::new(path))),
                     Some(SlicerChoice::App(_)) | None => None,
@@ -166,6 +171,37 @@ impl Programs {
         start(slicer.program.command(file))
             .map_err(|err| format!("{} did not start: {}", slicer.name, err.kind()))?;
         Ok(slicer.name.clone())
+    }
+
+    /// Hands `file`, an absolute path to a sliced plate, to Bambu Connect,
+    /// which shows it as `name`, and answers the program's name. An error is
+    /// as one of [`Programs::open`].
+    pub fn send(&self, file: &Path, name: &str) -> Result<String, String> {
+        let looked = self.look();
+        let connect = looked.connect.ok_or_else(|| {
+            format!(
+                "{} was not found on this computer; the user installs it from {}",
+                connect::NAME,
+                connect::PAGE
+            )
+        })?;
+        let command = connect
+            .command(file, name)
+            .ok_or("the path of the file is not Unicode text")?;
+        let start = Arc::clone(&self.inner().start);
+        start(command).map_err(|err| format!("{} did not start: {}", connect::NAME, err.kind()))?;
+        Ok(connect::NAME.to_owned())
+    }
+
+    /// Opens the page to get Bambu Connect from, in the user's browser.
+    pub fn show_connect_page(&self) -> Result<(), Failure> {
+        let start = Arc::clone(&self.inner().start);
+        start(browse_command(connect::PAGE)).map_err(|err| {
+            Failure::new(
+                "page_not_shown",
+                format!("the browser did not start: {}", err.kind()),
+            )
+        })
     }
 
     /// Shows `file`, a path from the project folder `root` as an export's
@@ -231,6 +267,7 @@ impl Programs {
                 },
             }),
             in_use: in_use(looked, choice).map(|slicer| slicer.name.clone()),
+            connect: looked.connect.is_some(),
         }
     }
 }
@@ -269,6 +306,9 @@ pub struct SlicerView {
     /// The name of the slicer that opens the parts, or `None` when there is
     /// none.
     pub in_use: Option<String>,
+    /// Whether Bambu Connect is there, which takes a sliced plate to the
+    /// printer.
+    pub connect: bool,
 }
 
 /// A slicer the app found.
@@ -338,23 +378,40 @@ fn exported(root: &Path, file: &str) -> Result<PathBuf, Failure> {
     }
 }
 
-/// The command that shows `file` in Explorer, selected in its folder.
-/// Explorer reads its command line itself: a comma ends an argument, and
-/// the quotes keep a path with one whole. No Windows path holds a quote.
+/// Explorer, as Windows has it.
 #[cfg(windows)]
-fn show_command(file: &Path) -> Command {
-    use std::os::windows::process::CommandExt;
-    let explorer = std::env::var_os("SystemRoot")
+fn explorer() -> Command {
+    let program = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .filter(|root| root.is_absolute())
         .map_or_else(
             || PathBuf::from("explorer.exe"),
             |root| root.join("explorer.exe"),
         );
+    Command::new(program)
+}
+
+/// The command that opens the web `page`, one of the app's own, in the
+/// user's browser.
+fn browse_command(page: &str) -> Command {
+    #[cfg(windows)]
+    let mut command = explorer();
+    #[cfg(not(windows))]
+    let mut command = Command::new("xdg-open");
+    command.arg(page);
+    command
+}
+
+/// The command that shows `file` in Explorer, selected in its folder.
+/// Explorer reads its command line itself: a comma ends an argument, and
+/// the quotes keep a path with one whole. No Windows path holds a quote.
+#[cfg(windows)]
+fn show_command(file: &Path) -> Command {
+    use std::os::windows::process::CommandExt;
     let mut selected = std::ffi::OsString::from("/select,\"");
     selected.push(file);
     selected.push("\"");
-    let mut command = Command::new(explorer);
+    let mut command = explorer();
     command.raw_arg(selected);
     command
 }

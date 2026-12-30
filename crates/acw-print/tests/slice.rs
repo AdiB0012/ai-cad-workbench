@@ -239,6 +239,71 @@ fn a_part_is_sliced_in_a_folder_with_any_name() {
     }
 }
 
+/// The files in the zip file at `path`, by name.
+fn unpacked(path: &Path) -> BTreeMap<String, String> {
+    let mut zip = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    (0..zip.len())
+        .map(|at| {
+            let mut entry = zip.by_index(at).unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            (entry.name().unwrap().to_string(), text)
+        })
+        .collect()
+}
+
+/// F-807: only a job that is about to be printed is packed, and Bambu
+/// Connect learns which printer and which filament it is for.
+#[test]
+fn a_plate_to_print_is_packed_for_bambu_connect() {
+    let dir = tempfile::tempdir().unwrap();
+    let slice = |job: &Job, folder: &Path| {
+        assert!(sliced(job, folder, "xx").status().unwrap().success());
+        fs::read_to_string(folder.join("args")).unwrap()
+    };
+    let job = job(&target("pla"), false);
+    // The filament's id is its parent's.
+    assert_eq!(files(&job)["filament"]["filament_id"], "TFA00");
+    let args = slice(&job, &dir.path().join("numbers"));
+    assert!(!args.contains("--export-3mf"), "{args}");
+
+    let job = job.to_print().unwrap();
+    let folder = dir.path().join("print");
+    let args = slice(&job, &folder);
+    assert!(
+        args.ends_with("--export-3mf\nplate.gcode.3mf\n--min-save\npart.3mf"),
+        "{args}"
+    );
+    let to = dir.path().join("bracket.gcode.3mf");
+    let warnings = job.pack(&folder, &to).unwrap();
+    assert_eq!(warnings, ["bed_temperature_too_high_than_filament"]);
+    let files = unpacked(&to);
+    let about = &files["Metadata/slice_info.config"];
+    assert!(
+        about.contains(r#"key="printer_model_id" value="T12""#),
+        "{about}"
+    );
+    let gcode = fs::read_to_string(folder.join("out/plate_1.gcode")).unwrap();
+    assert_eq!(files["Metadata/plate_1.gcode"], gcode);
+
+    let mut seen = Vec::new();
+    job.stretches(&folder, |stretch| seen.push(stretch))
+        .unwrap();
+    assert_eq!(seen.len(), 4);
+    assert_eq!((seen[0].from, seen[0].to), ([118.0, 118.0], [138.0, 118.0]));
+}
+
+#[test]
+fn a_plate_that_was_not_packed_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = job(&target("pla"), false);
+    job.write(dir.path()).unwrap();
+    let to = dir.path().join("bracket.gcode.3mf");
+    let why = job.pack(dir.path(), &to).unwrap_err();
+    assert_eq!(why, "it wrote no file with the plate");
+    assert!(!to.exists());
+}
+
 #[test]
 fn a_part_the_slicer_refuses_has_its_reason() {
     let dir = tempfile::tempdir().unwrap();
@@ -387,6 +452,8 @@ fn prusaslicer_gets_one_file_for_a_printer_that_came_from_it() {
     ] {
         assert!(!config.contains(key), "{key}: {config}");
     }
+    // It packs nothing for Bambu Connect (F-807).
+    assert_eq!(job.to_print().unwrap_err(), Unsuited::NotForConnect);
     let petg = Job::new(&prusa, &places, &made_for("petg"), false);
     assert_eq!(petg.unwrap_err(), Unsuited::Filament);
     // The built-in printer is none of PrusaSlicer's.

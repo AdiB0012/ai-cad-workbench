@@ -33,10 +33,13 @@ pub(super) enum Kind {
     /// the print settings.
     Process,
     Filament,
+    /// What the printers of one kind have in common, whatever their nozzle:
+    /// no preset, but a file beside them.
+    Model,
 }
 
 impl Kind {
-    const ALL: [Self; 3] = [Self::Printer, Self::Process, Self::Filament];
+    const ALL: [Self; 4] = [Self::Printer, Self::Process, Self::Filament, Self::Model];
 
     /// Its list in a vendor's index file.
     fn list(self) -> &'static str {
@@ -44,6 +47,7 @@ impl Kind {
             Self::Printer => "machine_list",
             Self::Process => "process_list",
             Self::Filament => "filament_list",
+            Self::Model => "machine_model_list",
         }
     }
 
@@ -54,6 +58,7 @@ impl Kind {
             Self::Printer => "machine",
             Self::Process => "process",
             Self::Filament => "filament",
+            Self::Model => "machine_model",
         }
     }
 
@@ -63,14 +68,16 @@ impl Kind {
             Self::Printer => "printer",
             Self::Process => "print",
             Self::Filament => "filament",
+            Self::Model => "printer_model",
         }
     }
 }
 
 /// What a preset's file says of the preset rather than of the print. A
 /// child does not take it from its parent, and the command line does not
-/// need it.
-const ABOUT: [&str; 14] = [
+/// need it. The id of a filament does come from the parent, and Bambu
+/// Connect needs it (F-807).
+const ABOUT: [&str; 13] = [
     "name",
     "type",
     "from",
@@ -78,7 +85,6 @@ const ABOUT: [&str; 14] = [
     "include",
     "instantiation",
     "setting_id",
-    "filament_id",
     "description",
     "renamed_from",
     "version",
@@ -221,6 +227,7 @@ impl Shelf {
             keyed(Kind::Printer, presets.printers)
                 .chain(keyed(Kind::Process, presets.processes))
                 .chain(keyed(Kind::Filament, presets.filaments))
+                .chain(keyed(Kind::Model, presets.models))
                 .collect(),
         )
     }

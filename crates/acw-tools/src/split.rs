@@ -109,7 +109,7 @@ pub(crate) fn goes_with_the_split(part: &str, whole: &str) -> ToolError {
 }
 
 /// The tools that are about one part on the plate.
-const ON_THE_PLATE: [&str; 7] = [
+const ON_THE_PLATE: [&str; 8] = [
     "check_printability",
     "export_slicer_3mf",
     "open_in_slicer",
@@ -117,6 +117,7 @@ const ON_THE_PLATE: [&str; 7] = [
     "record_print",
     "score_orientations",
     "set_orientation",
+    "start_print",
 ];
 
 /// Refuses a call that takes a part that is printed in pieces to the plate:

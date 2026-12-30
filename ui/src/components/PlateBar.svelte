@@ -5,8 +5,8 @@
   // that, the piece the user picked: its place in numbers, and the plate it
   // lies on. For a part that shows alone it says how many are needed, and
   // puts it on a plate. The core says what is in a piece's way; the window
-  // only words it. "Print plate…" of the mockup is not there: the app starts
-  // no print by itself (F-810).
+  // only words it. "Print plate…" opens the print dialog (F-807): the app
+  // starts no print by itself (F-810).
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -64,6 +64,7 @@
         <ActionButton id={`plate.export.${number}`} variant="text" tone="secondary" />
         <ActionButton id={`plate.open.${number}`} variant="text" tone="secondary">{openPlateText(core)}</ActionButton>
         <ActionButton id={`plate.record.${number}`} variant="text" tone="secondary" />
+        <ActionButton id={`plate.print.${number}`} variant="text" tone="secondary" />
         <ActionButton id={`plate.lock.${number}`} variant="text"><Icon name={plate.locked ? 'lock' : 'unlock'} size={13} />{t(plate.locked ? 'plates.unlock' : 'plates.lock')}</ActionButton>
       </div>
     </div>

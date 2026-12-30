@@ -55,6 +55,7 @@ import type {
   PartChecks,
   PartMesh,
   PartView,
+  PrintOf,
   PrintView,
   Patch,
   ModelProvider,
@@ -162,6 +163,7 @@ import { mockResolution, mockResolutionTag, mockSetResolution, MOCK_EXPORT_SIZES
 import { askedOf, askPlan, endStage, newRun, nextStage, pickWay, waits, type MockRunOf, type MockStageEnd } from './mock-runs';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockArrange, mockBuildPlates, mockChangePlates, mockPlateKey, standing, type ChangePlates, type Laying, type MockBuildPlate } from './mock-build-plates';
+import { MOCK_PLATE_PICTURE, mockPrintDialog } from './mock-print-dialog';
 import { MockSlicing } from './mock-slicing';
 import { mockBlockMass, mockTestPiece, mockTrial } from './mock-test-piece';
 import { mockPlates } from './mock-plate';
@@ -1749,6 +1751,8 @@ export interface MockCore extends Core {
   installSlicers(slicers: SlicerView[]): void;
   /** The slicers that can open a part on this computer, from the next look on; it has Bambu Studio at first (F-509). */
   installApps(apps: SlicerApp[]): void;
+  /** Whether Bambu Connect is installed on this computer, from the next look on; it is at first (F-807). */
+  installConnect(installed: boolean): void;
   /** Whether the slicer in use starts when a part is opened in it (F-509). */
   startSlicer(starts: boolean): void;
   /**
@@ -3030,6 +3034,7 @@ function emptySlices(): Slices {
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
     slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [], test_piece: null },
+    print: null,
     splitting: { mode: 'ask', offer: null },
     last_run: null,
     recent: { items: [], error: null },
@@ -3202,6 +3207,8 @@ export function createMockCore(
   const splitting = new MockSplitting();
   /** What the form of a test piece shows (F-513). */
   let trying: TestPieceChoice | null = null;
+  /** What the print dialog is open for (F-807). */
+  let printing: PrintOf | null = null;
   /** The problem report, and how the last run of the app ended (F-121). */
   const problems = new MockProblems();
   const recent = new MockRecent();
@@ -4230,6 +4237,8 @@ export function createMockCore(
     // F-510: what each part takes to print, once its checks are done.
     state.slicer = slicer.view();
     state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer, state.build_plates.plates, triedMass());
+    if (!state.project) printing = null;
+    state.print = printing && mockPrintDialog(printing, { parts: state.parts, checks: state.checks, plates: state.build_plates.plates }, slicing, state.slicer, modelRevision.toString());
     state.shopping = mockTimed(state.shopping, state.slicing.parts);
     // F-804: whether a part is too big, once nothing waits for the user.
     const free = state.preview === null && state.chat.turn === null && !['review', 'run', 'confirmation'].includes(state.chat.waiting ?? '') && state.recovery === null;
@@ -4431,6 +4440,7 @@ export function createMockCore(
       first_run: { ...firstRun },
       slicer: slicer.view(),
       slicing: slicing.view([], [], slicer.view()),
+      print: null,
       splitting: splitting.view(),
       last_run: problems.lastRun,
       recent: recent.view(),
@@ -5378,6 +5388,14 @@ export function createMockCore(
       publish();
       return Promise.resolve({ revision, piece: choice && testPiece(choice) });
     },
+    print_dialog: ({ of }) => {
+      if (of && !state.project) return fail('no_project', 'no project is open');
+      if (of) slicer.look();
+      printing = of;
+      return applied();
+    },
+    print_picture: ({ job }) => Promise.resolve(state.print?.job?.id === job ? MOCK_PLATE_PICTURE : null),
+    connect_page: () => Promise.resolve(null),
     build_pictures: () => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (state.chat.waiting !== 'review' && state.chat.waiting !== 'run') {
@@ -5878,6 +5896,7 @@ export function createMockCore(
       }
       if (tool === 'export_plate') return exportPlate(input as { plate: number; open?: boolean });
       if (tool === 'export_test_piece') return exportTestPiece(input as TestPieceChoice & { open?: boolean });
+      if (tool === 'start_print') return startPrint(input as PrintOf & { job: string });
       const opens = tool === 'open_in_slicer';
       if (tool !== 'export' && tool !== 'export_slicer_3mf' && !opens) {
         return fail('not_an_export', `${tool} is not an export`);
@@ -6024,6 +6043,39 @@ export function createMockCore(
     timeline.exported({ kind: 'export', tool, format: null, file: measure.file, slicer: by, at: RECORDED_AT, parts });
     publish();
     return Promise.resolve({ ok: true, measure, warnings, affected: parts.map(({ part }) => part), rebuilt: [], moves: [], error: null });
+  }
+
+  /** `start_print` (F-807): the job the print dialog shows, in Bambu Connect. */
+  function startPrint({ job: id, ...of }: PrintOf & { job: string }): Promise<EditResult> {
+    const tool = 'start_print';
+    const job = state.print?.job;
+    if (!job || job.id !== id || JSON.stringify(state.print!.of) !== JSON.stringify(of)) {
+      const why = 'the print dialog does not show this job any more; slice it again';
+      return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'job' }).result);
+    }
+    const plate = 'plate' in of ? state.build_plates.plates.find((p) => p.number === of.plate)! : null;
+    const names = plate ? [...new Set(plate.pieces.map((p) => p.part))] : [(of as { part: string }).part];
+    const part = plate ? null : (state.parts.find((p) => p.id === names[0]) as PartView);
+    const sent = slicer.send();
+    const to = 'to' in sent ? sent.to : null;
+    const file = `exports/${plate ? `plate-${plate.number}` : part!.name}-${modelRevision.toString(16).padStart(8, '0')}-print.gcode.3mf`;
+    const measure = {
+      ...(to === null ? {} : { sent_to: to }),
+      file,
+      bytes: 412_300,
+      printer: job.profile.printer,
+      filament: job.profile.filament,
+      time_s: job.time_s,
+      grams: job.grams,
+    };
+    const warnings = 'why' in sent ? [{ code: 'PRINT_NOT_SENT', message: `the file is written, but nothing opened it: ${sent.why}` }] : [];
+    // F-900: the file holds what is printed, so it is Print-ready.
+    if (part) prepare(lifecycleFacts, part, state.parameters, drawnSizes(pointsOf(part, modelNow(), editContext().defaultOf)), liesKey(laid[part.id]));
+    else lifecycleFacts.plates.add(mockPlateKey(plates.find((p) => p.number === plate!.number)!, drawnNow()));
+    const parts = names.map((name) => ({ part: name, features: [] }));
+    timeline.exported({ kind: 'export', tool, format: null, file, slicer: to, at: RECORDED_AT, parts });
+    publish();
+    return Promise.resolve({ ok: true, measure, warnings, affected: names, rebuilt: [], moves: [], error: null });
   }
 
   /** `export_plate` (F-511): the plate's 3MF, opened in the slicer when asked. */
@@ -6201,6 +6253,9 @@ export function createMockCore(
     },
     installApps(apps) {
       slicer.installed = apps;
+    },
+    installConnect(installed) {
+      slicer.connect = installed;
     },
     startSlicer(starts) {
       slicer.starts = starts;

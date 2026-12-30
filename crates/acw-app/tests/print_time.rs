@@ -2,8 +2,9 @@
 //! a real slicer (F-510): time, filament and support of a plate and of a
 //! table that needs support, what a thicker plate adds in the preview, and
 //! what an undo brings back. A plate with several parts (F-511), whose
-//! pieces the slicer prints where the app put them. And the test piece of a
-//! bearing's seat (F-513), which prints in minutes.
+//! pieces the slicer prints where the app put them. The test piece of a
+//! bearing's seat (F-513), which prints in minutes. And a print as the
+//! dialog shows it, on its way to Bambu Connect (F-807).
 //!
 //! The tests need the worker's Python in `ACW_PYTHON`, as those of
 //! `workflow.rs` do, and the program of Bambu Studio or OrcaSlicer in
@@ -21,7 +22,7 @@ mod window;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use acw_app::commands::Bench;
@@ -31,6 +32,8 @@ use acw_gateway::Provider;
 use acw_gateway::testing::{Script, Scripted};
 use acw_print::open::Roots;
 use acw_print::slicer::Places;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 use tauri::Manager;
 use window::Run;
@@ -70,23 +73,34 @@ fn settings_of(program: &Path, dir: &Path) -> Places {
     }
 }
 
+/// The slicer's program.
+fn program() -> PathBuf {
+    let program = std::env::var_os("ACW_SLICER").expect("set ACW_SLICER to a slicer's program");
+    PathBuf::from(program)
+}
+
+/// A computer with that slicer alone.
+fn roots() -> Roots {
+    let program = program();
+    let folder = program.parent().unwrap();
+    Roots {
+        // `C:\Program Files`, where each slicer has a folder of its own.
+        programs: folder.parent().map(Path::to_path_buf).into_iter().collect(),
+        path: vec![folder.to_path_buf()],
+        ..Roots::default()
+    }
+}
+
 /// The app with a new project, on a computer with one slicer. The G-code of
 /// its last slicing stays in `dir/last.gcode`.
 fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
-    let program = std::env::var_os("ACW_SLICER").expect("set ACW_SLICER to a slicer's program");
-    let program = PathBuf::from(program);
+    let program = program();
     let run = window::start(dir, model);
     let bench = run.app.state::<Bench>();
-    let folder = program.parent().unwrap();
-    bench.read(Workbench::programs).stand_in(
-        Roots {
-            // `C:\Program Files`, where each slicer has a folder of its own.
-            programs: folder.parent().map(Path::to_path_buf).into_iter().collect(),
-            path: vec![folder.to_path_buf()],
-            ..Roots::default()
-        },
-        Arc::new(|_| panic!("nothing here opens a slicer's window")),
-    );
+    let nothing = |_| panic!("nothing here opens a slicer's window");
+    bench
+        .read(Workbench::programs)
+        .stand_in(roots(), Arc::new(nothing));
     bench.slice_at(Workshop {
         places: settings_of(&program, dir),
         cache: dir.join("slicing"),
@@ -434,6 +448,112 @@ fn a_real_slicer_prints_each_piece_where_the_app_put_it() {
         (&bar["at_mm"], &bar["turn_deg"]),
         (&json!([220.0, 200.0]), &json!(90))
     );
+    run.stop();
+}
+
+/// F-807, F-810: the print dialog of a table that needs support. It waits
+/// for the user's word on the overhang, then shows the plate as the slicer
+/// made it. Start writes that file, with the printer's model in it, and has
+/// Bambu Connect open it. The slicer here is a real one; Bambu Connect needs
+/// a printer.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON and a slicer in ACW_SLICER"]
+fn a_print_goes_to_bambu_connect_as_the_dialog_shows_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = start(dir.path(), None);
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let noted = Arc::clone(&opened);
+    // Any program that can be started stands in for Bambu Connect.
+    let connect = std::env::current_exe().unwrap();
+    run.app.state::<Bench>().read(Workbench::programs).stand_in(
+        Roots {
+            link: Some(format!("\"{}\" \"%1\"", connect.display())),
+            ..roots()
+        },
+        Arc::new(move |command| {
+            let link = command.get_args().next().unwrap().to_str().unwrap();
+            noted.lock().unwrap().push(link.to_string());
+            Ok(())
+        }),
+    );
+    part(
+        &run,
+        "table",
+        &[
+            (10.0, 10.0, 0.0, json!(15.0)),
+            (40.0, 40.0, 15.0, json!(3.0)),
+        ],
+    );
+    let until = |what: &str, seen: &dyn Fn(&Value) -> bool| {
+        let began = Instant::now();
+        loop {
+            let dialog = run.slices()["print"].clone();
+            if seen(&dialog) {
+                return dialog;
+            }
+            assert!(dialog["not_sliced"].is_null(), "{what}: {dialog}");
+            assert!(began.elapsed() < PATIENCE, "{what}: {dialog}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let of = json!({ "part": "table" });
+    run.invoke("print_dialog", json!({ "of": of })).unwrap();
+    until("nobody accepted the overhang", &|dialog| {
+        dialog["held"] == "not_checked"
+    });
+    let accept = json!({ "part": "table", "check": "overhang", "reason": "With supports" });
+    run.edit("accept_warning", accept);
+    let dialog = until("no job", &|dialog| dialog["job"].is_object());
+    let job = &dialog["job"];
+    println!("F-807 the job: {job}");
+    assert_eq!(dialog["supports"], true);
+    assert!(job["support_grams"].as_f64().unwrap() > 0.5, "{job}");
+    assert_eq!(job["profile"]["printer"], "Bambu Lab P1S 0.4 nozzle");
+    let warm = json!("bed_temperature_too_high_than_filament");
+    assert!(job["warnings"].as_array().unwrap().contains(&warm), "{job}");
+
+    let id = job["id"].clone();
+    let png = run.invoke("print_picture", json!({ "job": id })).unwrap();
+    let png = BASE64.decode(png.as_str().unwrap()).unwrap();
+    if let Some(folder) = std::env::var_os("ACW_PICTURES") {
+        std::fs::write(Path::new(&folder).join("table.png"), &png).unwrap();
+    }
+    let picture = png::Decoder::new(std::io::Cursor::new(png));
+    let picture = picture.read_info().unwrap();
+    assert!(picture.info().width >= 600, "{:?}", picture.info());
+
+    let mut input = of.clone();
+    input["job"] = id;
+    let call = json!({ "tool": "start_print", "label": "Print", "input": input });
+    let answer = run.invoke("export_call", call.clone()).unwrap();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["measure"]["sent_to"], "Bambu Connect", "{answer}");
+    let file = answer["measure"]["file"].as_str().unwrap();
+    let links = opened.lock().unwrap().clone();
+    assert_eq!(links.len(), 1);
+    let name = file.rsplit('/').next().unwrap();
+    assert!(links[0].contains(&format!("{name}&name=")), "{links:?}");
+    let sent = std::fs::File::open(run.project.join(file)).unwrap();
+    let mut sent = zip::ZipArchive::new(sent).unwrap();
+    let mut read = |entry: &str| {
+        let mut text = String::new();
+        let mut entry = sent.by_name(entry).unwrap();
+        std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+        text
+    };
+    let about = read("Metadata/slice_info.config");
+    let model = r#"key="printer_model_id" value="C12""#;
+    assert!(about.contains(model), "{about}");
+    let gcode = std::fs::read_to_string(dir.path().join("last.gcode")).unwrap();
+    assert_eq!(read("Metadata/plate_1.gcode"), gcode);
+    let status = run.slices()["parts"][0]["lifecycle"]["status"].clone();
+    assert_eq!(status, "print_ready");
+
+    // Closed, the same job starts nothing.
+    run.invoke("print_dialog", json!({ "of": null })).unwrap();
+    let answer = run.invoke("export_call", call).unwrap();
+    assert_eq!(answer["error"]["field"], "job", "{answer}");
+    assert_eq!(opened.lock().unwrap().len(), 1);
     run.stop();
 }
 
