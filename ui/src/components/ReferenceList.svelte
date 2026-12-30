@@ -29,7 +29,7 @@
 
   const { files, blueprints, traces, one_to } = $derived(core.imports);
   /** The parts with the lines a body needs, which no body follows yet. */
-  const ready = $derived([...new Set(traces.map(({ part }) => part))].filter((part) => isTraceable(tracesOf(traces, part).filter(({ bodies }) => bodies.length === 0))));
+  const ready = $derived([...new Set(traces.map(({ part }) => part))].filter((part) => isTraceable(tracesOf(traces, part).filter(({ followed }) => !followed))));
   /** Whether anything in the project is as large as the real thing, so its scale means something. */
   const scaled = $derived(one_to !== 1 || blueprints.some((b) => b.blueprint.full_size) || core.parts.some((p) => p.features.some((f) => f.inputs.full_size === true)));
 

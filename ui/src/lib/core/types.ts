@@ -1040,6 +1040,8 @@ export interface TraceView {
   curve_mm: Vec3[];
   /** The bodies that follow it, by their lofts: the largest distance between the two, and where on the line that is. */
   bodies: { feature: string; off_mm: number; at_mm: Vec3 }[];
+  /** Whether a body has its shape from it. A line in the front view gives the sections their outline, so no distance belongs to it. */
+  followed: boolean;
 }
 
 /** A file the user picked to bring in, as the core read it (F-700). */
@@ -3940,6 +3942,7 @@ export type Why =
   | { kind: 'several_lines'; edge: TraceEdge; lines: string }
   | { kind: 'lines_too_close'; along: string; at: string; least: string }
   | { kind: 'same_side'; first: string; second: string }
+  | { kind: 'section_beyond'; section: string }
   | { kind: 'not_from_the_middle' | 'no_shared_stretch' }
   | { kind: 'not_readable' | 'mixed_units' | 'no_number' | 'no_steering' | 'fits_no_plate' | 'not_a_profile' };
 

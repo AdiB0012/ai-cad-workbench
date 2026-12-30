@@ -340,6 +340,45 @@ fn a_body_follows_a_line_that_is_drawn_anew() {
     assert_eq!(heights(&section, 0.0).len(), 2);
 }
 
+/// The body ends where its lines do, also when one is drawn anew and shorter:
+/// the worker takes no guide that is shorter than its loft (F-700, F-101).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_body_ends_where_a_line_that_is_drawn_anew_does() {
+    let mut app = App::new();
+    let mut calls = blueprints(&app.picture);
+    calls.extend([
+        trace("upper", "top", &UPPER),
+        trace("lower", "bottom", &LOWER),
+        trace("left", "side", &SIDE),
+        (
+            "add_traced_body",
+            json!({ "part": "nose", "id": "skin", "intent": "The nose", "wall_mm": 1.2,
+                "sections": [{ "id": "front_of_cockpit", "at_mm": 10, "shape": "boxy" }] }),
+        ),
+    ]);
+    app.done(&calls);
+    let mm = 3600.0 / 7.0 / 500.0;
+    // The pixel 200 is at X 0.
+    for end in [260.0, 230.0, 250.0] {
+        let mut upper = UPPER;
+        upper[5][0] = end;
+        app.done(&[trace("upper", "top", &upper)]);
+        let traces = app.settle().imports.traces;
+        for line in &traces {
+            assert!(line.followed && line.bodies[0].off_mm <= 0.05, "{line:?}");
+        }
+        let solid = app.solid();
+        let furthest = solid.iter().flatten().map(|at| at[0]);
+        let furthest = furthest.fold(f64::NEG_INFINITY, f64::max);
+        let to = (end - 200.0) * mm;
+        assert!((furthest - to).abs() < 0.02, "{furthest} for {to}");
+        // Open at that end, with a wall on both sides of the hollow.
+        let section = cut(&solid, 0, furthest - 0.5);
+        assert_eq!(heights(&section, 0.0).len(), 4);
+    }
+}
+
 /// The calls the window's two forms make, which `ui/src/lib/menu/trace.test.ts`
 /// holds them to: a line into a new part, one beside it, and a body with a
 /// section the user named.

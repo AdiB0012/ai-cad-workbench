@@ -19,7 +19,7 @@ use acw_core::params::SCALE;
 use acw_core::shape::P;
 use acw_core::spline::Spline;
 use acw_core::why::View;
-use acw_core::{Blueprint, ChangeSet, ProjectState, Why, rebuild, skeleton};
+use acw_core::{Blueprint, ChangeSet, ProjectState, Why, mirrored, rebuild, skeleton};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -31,6 +31,7 @@ use crate::error::ToolError;
 use crate::policy::Context;
 use crate::references::without_unused;
 use crate::tools::trace_line::{LineMeasure, TraceLineInput};
+use crate::traced_body::{Made, redraw, shapes};
 
 /// The one curve of a traced line's sketch.
 const CURVE: &str = "edge";
@@ -58,6 +59,8 @@ pub struct Line {
     /// Places all along it, close enough for the straight steps between them
     /// to stand for the curve.
     pub curve: Vec<P>,
+    /// Whether a body runs along it or, for the front view, has its outline.
+    pub followed: bool,
 }
 
 impl Line {
@@ -96,8 +99,12 @@ pub(crate) fn reach(curve: &[P], way: usize, at: f64) -> f64 {
 }
 
 /// The lines traced in `part`, in the order of its features. A suppressed one
-/// is none, and a part that does not resolve has none.
+/// is none, and a part that does not resolve has none. Nor has one that is the
+/// mirror image of another: the lines there are its original's.
 pub fn lines(model: &ProjectState, part: &str) -> Vec<Line> {
+    if mirrored::original(model, part).is_some() {
+        return Vec::new();
+    }
     let features = crate::recovery::features_of(model, part);
     let mut traced = (features.iter())
         .filter(|f| f["type"] == "sketch" && f["suppressed"] != true)
@@ -110,6 +117,11 @@ pub fn lines(model: &ProjectState, part: &str) -> Vec<Line> {
     let Ok(Some(build)) = rebuild::part_build(model, part, &values) else {
         return Vec::new();
     };
+    let guides = features.iter().filter_map(|f| f["guides"].as_array());
+    let guides: Vec<&str> = guides
+        .flatten()
+        .filter_map(|g| g["line"].as_str())
+        .collect();
     let line = |(feature, edge): (&Value, Traced)| {
         let id = feature["id"].as_str()?;
         let made = feature_in(&build.request, id)?;
@@ -122,9 +134,21 @@ pub fn lines(model: &ProjectState, part: &str) -> Vec<Line> {
             offset_mm: made["on"]["offset_mm"].as_f64().unwrap_or_default(),
             points,
             curve,
+            followed: guides.contains(&id),
         })
     };
-    traced.filter_map(line).collect()
+    let mut lines: Vec<Line> = traced.filter_map(line).collect();
+    let made = Made {
+        features,
+        request: &build.request,
+    };
+    for i in 0..lines.len() {
+        // No guide says so for the front view, but the shape of the sections.
+        if lines[i].edge == Traced::Front {
+            lines[i].followed = shapes(&lines[i], &lines, made);
+        }
+    }
+    lines
 }
 
 /// Refuses a model that would move the points of `feature`, a line the user
@@ -167,7 +191,7 @@ pub(crate) fn summary(model: &ProjectState, part: &str) -> Vec<(String, String)>
 
 /// The places a curve of a rebuild request runs through, and places all along
 /// it.
-fn drawn(entity: &Value) -> Option<(Vec<P>, Vec<P>)> {
+pub(crate) fn drawn(entity: &Value) -> Option<(Vec<P>, Vec<P>)> {
     if let Some(line) = entity.get("line") {
         let ends = ["from_mm", "to_mm"].map(|key| P::deserialize(&line[key]).ok());
         let ends = vec![ends[0]?, ends[1]?];
@@ -254,6 +278,13 @@ pub(crate) fn trace(
         "on": on, "entities": [entity], "drawn_over": blueprint.file, "traced": edge,
     });
     let change = put(input, ctx, model, fields)?;
+    // A body along the line goes with it. What stands in the way of that lies
+    // in the points.
+    let change =
+        redraw(change, model, input.part.as_str(), input.id.as_str()).map_err(|mut err| {
+            err.field = Some("points_px".into());
+            err
+        })?;
 
     let mut outcome = Outcome::measured(&LineMeasure {
         edge: input.edge,

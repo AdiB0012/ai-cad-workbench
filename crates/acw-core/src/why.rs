@@ -131,6 +131,8 @@ pub enum Why {
     },
     /// The two lines for the sides lie on the same side.
     SameSide { first: String, second: String },
+    /// A line drawn anew ends before a section of the body along it.
+    SectionBeyond { section: String },
 }
 
 /// How one looks at a body.

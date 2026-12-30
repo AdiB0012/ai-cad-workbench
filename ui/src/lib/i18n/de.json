@@ -4253,6 +4253,7 @@
   "refused.no_shared_stretch": "Die Linien laufen nicht nebeneinander: An keiner Stelle sind alle vorhanden. Prüfen Sie, wo die Vorlagen liegen.",
   "refused.lines_too_close": "Bei {along} {at} mm liegen die Linien weniger als {least} mm auseinander, zu wenig für einen Körper mit dieser Wand. Eine dünnere Wand oder ein kürzerer Körper hilft.",
   "refused.same_side": "{first} und {second} liegen auf derselben Seite der Mitte, die bei 0 ist. Zeichnen Sie eine davon auf der anderen Seite nach.",
+  "refused.section_beyond": "Die Linie endet jetzt vor dem Querschnitt {section} des Körpers, der ihr folgt. Zeichnen Sie sie weiter, über diesen Querschnitt hinaus.",
   "refused.follows": "Es ist das Spiegelbild von {original} und folgt ihm. Ändern Sie {original}, dann ändern sich beide, oder lösen Sie dieses Teil zuerst vom Original.",
   "refused.has_image": "{image} spiegelt es und hätte nichts mehr, dem es folgt. Löschen Sie zuerst {image}, oder lösen Sie es vom Original und stellen Sie es an einen eigenen Platz.",
   "refused.both_sides": "Es steht schon auf beiden Seiten, bei {first} und {second}. Nehmen Sie es zuerst von dem Platz weg, an den sein Spiegelbild gehört.",

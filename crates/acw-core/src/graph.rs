@@ -781,13 +781,13 @@ feature_type!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub drawn_over: Option<String>,
         /// Which edge of a body its one line is, as the user traced it on a
-        /// blueprint (F-704). It changes no shape either.
+        /// blueprint (F-700). It changes no shape either.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub traced: Option<Traced>,
     }
 );
 
-/// The edge of a body that a line on a blueprint traces (F-704).
+/// The edge of a body that a line on a blueprint traces (F-700).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Traced {

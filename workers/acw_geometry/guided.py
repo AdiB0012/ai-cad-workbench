@@ -138,7 +138,7 @@ def line_along(wire: TopoDS_Wire, axis: int, across: int) -> Floats:
         raise ValueError(float(points[int(back.argmax()), 0]))
     # Upright for a moment, or a hair back: each place once.
     keep = np.concatenate([[True], np.diff(furthest) > 1e-9])
-    # The last of several points above each other is where the line goes on.
+    # Of several points above each other the first stays, where the line came from.
     return points[keep]
 
 

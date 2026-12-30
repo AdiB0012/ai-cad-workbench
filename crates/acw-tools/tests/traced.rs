@@ -166,6 +166,16 @@ const SIDE: [[f64; 2]; 5] = [
     [200.0, 55.0],
 ];
 
+/// Half a tall outline, clicked from the bottom up: narrow at the top, its
+/// widest place low.
+const HALF: [[f64; 2]; 5] = [
+    [0.0, 0.0],
+    [30.0, 2.0],
+    [40.0, 15.0],
+    [20.0, 45.0],
+    [0.0, 60.0],
+];
+
 fn line(id: &str, edge: &str, points: &[[f64; 2]]) -> Value {
     let view = match edge {
         "top" | "bottom" => "side_view",
@@ -212,6 +222,13 @@ fn resolved(path: &CommandPath, id: &str) -> Value {
         .unwrap();
     let features = request["features"].as_array().unwrap();
     features.iter().find(|f| f["id"] == id).unwrap().clone()
+}
+
+/// The places the resolved closed curve of the sketch `id` runs through.
+fn points(path: &CommandPath, id: &str) -> Vec<[f64; 2]> {
+    let curve = &resolved(path, id)["entities"][0]["spline"];
+    let curve = acw_core::spline::Spline::from_request(curve).unwrap();
+    curve.pieces().iter().map(|piece| piece[0]).collect()
 }
 
 /// How far the resolved sketch `id` reaches: from where to where, each way.
@@ -386,7 +403,8 @@ fn a_line_that_cannot_be_one_says_why() {
 /// The points are the user's: a model neither traces a line nor moves one.
 #[test]
 fn a_model_moves_no_point_of_a_traced_line() {
-    let path = traced();
+    let mut path = traced();
+    done(&mut path, "trace_line", line("nose_on", "front", &HALF));
     let state = path.transactions().state();
     let registry = Registry::new();
     let agent = Context::agent(Phase::Act);
@@ -401,6 +419,12 @@ fn a_model_moves_no_point_of_a_traced_line() {
     assert!(run("edit_sketch", moved).message.contains("ask the user"));
     let set = json!({ "part": "nose", "id": "upper", "set": { "on": { "plane": "XY" } } });
     assert!(run("set_feature", set).message.contains("ask the user"));
+    // Nor by way of a slider, which it could move afterwards.
+    let slider = json!({ "part": "nose", "id": "nose_on", "name": "lower_end",
+        "field": "entities[edge].spline.end_angle_deg" });
+    let err = run("make_parameter", slider.clone());
+    assert!(err.message.contains("ask the user"), "{}", err.message);
+    done(&mut path, "make_parameter", slider);
 }
 
 #[test]
@@ -569,16 +593,7 @@ fn a_flat_underside_takes_the_place_of_a_traced_one() {
 #[test]
 fn a_traced_front_view_shapes_the_sections() {
     let mut path = traced();
-    // Half a tall outline, clicked from the bottom up: narrow at the top, its
-    // widest place low.
-    let half = [
-        [0.0, 0.0],
-        [30.0, 2.0],
-        [40.0, 15.0],
-        [20.0, 45.0],
-        [0.0, 60.0],
-    ];
-    done(&mut path, "trace_line", line("nose_on", "front", &half));
+    done(&mut path, "trace_line", line("nose_on", "front", &HALF));
     let spline = &feature(&path, "nose_on")["entities"][0]["spline"];
     assert_eq!(spline["points"][0], json!(["0 mm", "420 mm / scale"]));
     assert_eq!(
@@ -587,9 +602,7 @@ fn a_traced_front_view_shapes_the_sections() {
     );
 
     done(&mut path, "add_traced_body", body(json!({})));
-    let end = resolved(&path, "skin_end");
-    let skin = acw_core::spline::Spline::from_request(&end["entities"][0]["spline"]).unwrap();
-    let points: Vec<[f64; 2]> = skin.pieces().iter().map(|piece| piece[0]).collect();
+    let points = points(&path, "skin_end");
     // As wide and as high as the lines say, and widest where the front view
     // is: a quarter of the way up.
     let [wide, tall] = span(&path, "skin_end");
@@ -807,4 +820,252 @@ fn an_edit_of_the_body_keeps_its_lines_and_says_how_near_it_is() {
         3
     );
     assert_eq!(made.measure["lines"][2]["line"], "left");
+}
+
+/// The names the app gives by itself make room for the caller's.
+#[test]
+fn a_section_may_have_any_name() {
+    let mut path = traced();
+    let sections = json!([
+        { "id": "end", "at_mm": 40 },
+        { "id": "start", "at_mm": 80 },
+        { "id": "hollow", "at_mm": 120 },
+        { "id": "end_2", "at_mm": 160 }
+    ]);
+    let more = json!({ "sections": sections, "wall_mm": 1.2 });
+    done(&mut path, "add_traced_body", body(more));
+    assert_eq!(
+        feature(&path, "skin")["profiles"],
+        json!([
+            "skin_start_2",
+            "skin_end",
+            "skin_start",
+            "skin_hollow",
+            "skin_end_2",
+            "skin_end_3"
+        ])
+    );
+    assert_eq!(feature(&path, "skin_hollow_2")["type"], "shell");
+}
+
+/// The lines of a mirrored part are its original's: none is listed at the
+/// place of the image.
+#[test]
+fn a_mirrored_part_has_no_lines_of_its_own() {
+    let mut path = traced();
+    done(&mut path, "add_traced_body", body(json!({})));
+    let mirrored = json!({ "part": "nose_right", "of": "nose", "intent": "The other one" });
+    done(&mut path, "mirror_part", mirrored);
+    let state = path.transactions().state();
+    assert_eq!(acw_tools::traced::lines(state, "nose").len(), 3);
+    assert!(acw_tools::traced::lines(state, "nose_right").is_empty());
+}
+
+// ---- A line drawn anew under a body ---------------------------------------
+
+/// Where the section `id` stands along X, in millimetres.
+fn stands(path: &CommandPath, id: &str) -> f64 {
+    resolved(path, id)["on"]["offset_mm"].as_f64().unwrap()
+}
+
+/// The upper and the lower edge, with their last point at `end` in place of
+/// 200 mm.
+fn until(end: f64) -> [Value; 2] {
+    let ending = |points: &[[f64; 2]]| {
+        let mut points = points.to_vec();
+        points.last_mut().unwrap()[0] = end;
+        points
+    };
+    [
+        line("upper", "top", &ending(&TOP)),
+        line("lower", "bottom", &ending(&BOTTOM)),
+    ]
+}
+
+/// The end of a body goes with the lines, inward and out again, and each
+/// section keeps the shape it had.
+#[test]
+fn the_ends_of_a_body_go_with_a_line_that_is_drawn_anew() {
+    let mut path = traced();
+    let sections = json!([{ "id": "cockpit", "at_mm": 100, "shape": "boxy" }]);
+    let more = json!({ "sections": sections, "wall_mm": 1.2 });
+    done(&mut path, "add_traced_body", body(more));
+    let was = features(&path);
+    let start = stands(&path, "skin_start");
+    let height = |path: &CommandPath, x: f64| {
+        let lines = acw_tools::traced::lines(path.transactions().state(), "nose");
+        let mut curve = lines[0].curve.iter();
+        curve.find(|at| at[0] >= x).unwrap()[1]
+    };
+    let before = height(&path, 100.0);
+    let steps = path.transactions().undo_labels().count();
+
+    let [upper, lower] = until(150.0);
+    done(&mut path, "trace_line", upper);
+    assert_eq!(path.transactions().undo_labels().count(), steps + 1);
+    assert_eq!(stands(&path, "skin_end"), 150.0);
+    assert_eq!(stands(&path, "skin_cockpit"), 100.0);
+    assert_eq!(stands(&path, "skin_start"), start);
+    // It ends as high as the line does, and as wide as the side is there.
+    let [wide, tall] = span(&path, "skin_end");
+    assert!(near(tall[1], 62.0, 0.01), "{tall:?}");
+    assert!(wide[1] > 34.0 && wide[1] < 50.0, "{wide:?}");
+    // The section that stays is as high as the new line, still a box, and
+    // still follows the scale.
+    let [_, tall] = span(&path, "skin_cockpit");
+    assert!(near(tall[1], height(&path, 100.0), 0.1), "{tall:?}");
+    assert!((tall[1] - before).abs() > 0.3, "{tall:?}, {before}");
+    let corner = points(&path, "skin_cockpit")[2];
+    let share = (corner[1] - (tall[0] + tall[1]) / 2.0) * 2.0;
+    assert!(near(
+        share / (tall[1] - tall[0]),
+        0.5f64.sqrt().sqrt(),
+        0.01
+    ));
+    let end = feature(&path, "skin_end");
+    assert_eq!(end["on"]["offset"], "1050 mm / scale");
+
+    // Out again: the lower edge is the longer one now, then both.
+    done(&mut path, "trace_line", lower);
+    assert_eq!(stands(&path, "skin_end"), 150.0);
+    for again in until(200.0) {
+        done(&mut path, "trace_line", again);
+    }
+    assert_eq!(features(&path), was);
+}
+
+/// The user's own end of a body stays where it is, as long as the lines reach
+/// it, and so does what the user changed in a section.
+#[test]
+fn what_the_user_set_stays_when_a_line_is_drawn_anew() {
+    let mut path = traced();
+    let sections = json!([{ "id": "mount", "at_mm": 60 }, { "id": "cockpit", "at_mm": 90 }]);
+    let more = json!({ "from_mm": 30, "to_mm": 160, "sections": sections });
+    done(&mut path, "add_traced_body", body(more));
+    let square = json!({ "part": "nose", "id": "skin_mount", "set": {
+        "entities": [{ "id": "box", "rect": { "centre_mm": [0, 20], "length_mm": 30, "width_mm": 20 } }] } });
+    done(&mut path, "set_feature", square);
+    done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "cockpit_at", "value": "90 mm", "intent": "Where it is" }),
+    );
+    let follows = json!({ "part": "nose", "id": "skin_cockpit", "set": {
+        "on": { "plane": "YZ", "offset_mm": { "expr": "cockpit_at" } } } });
+    done(&mut path, "set_feature", follows);
+    let mount = feature(&path, "skin_mount");
+
+    let [upper, _] = until(170.0);
+    done(&mut path, "trace_line", upper);
+    assert_eq!(
+        (stands(&path, "skin_start"), stands(&path, "skin_end")),
+        (30.0, 160.0)
+    );
+    let [upper, _] = until(130.0);
+    done(&mut path, "trace_line", upper);
+    assert_eq!(stands(&path, "skin_end"), 130.0);
+    assert_eq!(feature(&path, "skin_mount"), mount);
+    assert_eq!(feature(&path, "skin_cockpit")["on"]["offset"], "cockpit_at");
+}
+
+/// A line that ends before a section the user named is refused, and says
+/// which section.
+#[test]
+fn a_line_is_not_drawn_shorter_than_to_the_last_section() {
+    let mut path = traced();
+    let sections = json!([{ "id": "cockpit", "at_mm": 180 }]);
+    done(
+        &mut path,
+        "add_traced_body",
+        body(json!({ "sections": sections })),
+    );
+    let was = features(&path);
+    let [upper, _] = until(150.0);
+    let err = error(call(&mut path, "trace_line", upper));
+    assert_eq!(err.field.as_deref(), Some("points_px"));
+    assert_eq!(
+        serde_json::to_value(&err.why).unwrap(),
+        json!({ "kind": "section_beyond", "section": "skin_cockpit" })
+    );
+    assert_eq!(features(&path), was);
+    // Lines that leave no body between them say so, at the points too.
+    let low: Vec<[f64; 2]> = TOP.iter().map(|[x, y]| [*x, y / 6.0]).collect();
+    let err = error(call(&mut path, "trace_line", line("upper", "top", &low)));
+    assert_eq!(err.field.as_deref(), Some("points_px"));
+    let why = serde_json::to_value(&err.why).unwrap();
+    assert_eq!(why["kind"], "lines_too_close");
+}
+
+/// No guide of the loft follows a line in the front view, so its new outline
+/// goes into the sections that had the old one.
+#[test]
+fn a_front_view_drawn_anew_shapes_the_sections_again() {
+    for flat in [false, true] {
+        let mut path = traced();
+        done(&mut path, "trace_line", line("nose_on", "front", &HALF));
+        let sections = json!([
+            { "id": "front", "at_mm": 40 },
+            { "id": "cockpit", "at_mm": 100, "shape": "boxy" },
+            { "id": "back", "at_mm": 160 }
+        ]);
+        let mut more = json!({ "sections": sections });
+        if flat {
+            more["flat_at_mm"] = json!(2);
+        }
+        done(&mut path, "add_traced_body", body(more));
+        let followed = |path: &CommandPath| {
+            let lines = acw_tools::traced::lines(path.transactions().state(), "nose");
+            let followed = lines.iter().filter(|line| line.followed);
+            followed
+                .map(|line| line.feature.clone())
+                .collect::<Vec<_>>()
+        };
+        let all: &[&str] = if flat {
+            &["upper", "left", "nose_on"]
+        } else {
+            &["upper", "lower", "left", "nose_on"]
+        };
+        assert_eq!(followed(&path), all);
+        let was = features(&path);
+
+        // The widest place goes up from a quarter to three.
+        let high: Vec<[f64; 2]> = HALF.iter().map(|[y, z]| [*y, 60.0 - z]).collect();
+        done(&mut path, "trace_line", line("nose_on", "front", &high));
+        let widest = |path: &CommandPath| {
+            let points = points(path, "skin_end");
+            let widest = points.iter().max_by(|a, b| a[0].total_cmp(&b[0]));
+            widest.unwrap()[1]
+        };
+        if !flat {
+            assert!(widest(&path) > 40.0, "{}", widest(&path));
+        }
+        assert_ne!(feature(&path, "skin_end"), was[was.len() - 2]);
+        assert_eq!(followed(&path), all);
+        // The one the caller gave another shape keeps it.
+        let cockpit = was.iter().find(|f| f["id"] == "skin_cockpit").unwrap();
+        assert_eq!(&feature(&path, "skin_cockpit"), cockpit);
+        done(&mut path, "trace_line", line("nose_on", "front", &HALF));
+        assert_eq!(features(&path), was);
+    }
+}
+
+/// Along Y the planes face the other way.
+#[test]
+fn a_body_along_y_goes_with_its_lines_too() {
+    let mut path = project();
+    let turned = blueprint("side_view", "YZ", IMAGE, json!({}));
+    done(&mut path, "set_blueprint", turned);
+    done(&mut path, "trace_line", line("upper", "top", &TOP));
+    let side = |end: f64| line("left", "side", &[[-2.0, 0.0], [-10.0, 10.0], [-15.0, end]]);
+    done(&mut path, "trace_line", side(60.0));
+    done(
+        &mut path,
+        "add_traced_body",
+        body(json!({ "flat_at_mm": 5, "wall_mm": 1.2 })),
+    );
+    done(&mut path, "trace_line", side(48.0));
+    assert_eq!(stands(&path, "skin_end"), -48.0);
+    let [wide, tall] = span(&path, "skin_end");
+    assert!(near(wide[1], 15.0, 0.01), "{wide:?}");
+    assert!(near(tall[0], 5.0, 1e-6) && tall[1] < 40.0, "{tall:?}");
 }

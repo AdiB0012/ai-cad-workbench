@@ -142,6 +142,9 @@ pub struct TraceView {
     pub curve_mm: Vec<[f64; 3]>,
     /// The bodies that follow it.
     pub bodies: Vec<TracedBody>,
+    /// Whether a body has its shape from it. One in the front view gives the
+    /// sections their outline, so no distance belongs to it.
+    pub followed: bool,
 }
 
 /// How near a body stays to a line it follows.
@@ -241,6 +244,7 @@ pub fn traces<'k>(
             points_px: pixels.unwrap_or_default(),
             curve_mm: line.curve.iter().map(|at| line.place(*at)).collect(),
             bodies: bodies.collect(),
+            followed: line.followed,
         }
     };
     lines.iter().map(trace).collect()

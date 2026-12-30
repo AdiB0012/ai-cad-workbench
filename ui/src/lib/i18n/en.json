@@ -4253,6 +4253,7 @@
   "refused.no_shared_stretch": "The lines do not run side by side: no place has all of them. Check where the blueprints lie.",
   "refused.lines_too_close": "At {along} {at} mm the lines are less than {least} mm apart, which is too little for a body with this wall. A thinner wall or a shorter body helps.",
   "refused.same_side": "{first} and {second} lie on the same side of the middle, which is at 0. Trace one of them on the other side.",
+  "refused.section_beyond": "The line now ends before the section {section} of the body along it. Draw it further, past that section.",
   "refused.follows": "It is the mirror image of {original} and follows it. Change {original}, and both change, or let this part go its own way first.",
   "refused.has_image": "{image} mirrors it and would have nothing to follow. First delete {image}, or let it go its own way and stand in a place of its own.",
   "refused.both_sides": "It stands on both sides already, at {first} and {second}. Take it out of the place where its mirror image belongs first.",

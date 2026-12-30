@@ -14,6 +14,8 @@
 //!   nose; there the body starts where they are a few walls apart, and the
 //!   result says how much is left out.
 
+mod again;
+
 use std::f64::consts::PI;
 
 use acw_core::graph::{BaseAxis as CoreAxis, BasePlane, Traced, Way};
@@ -25,11 +27,12 @@ use crate::body::{Building, Sizes, across, because, between, hundredth, index, l
 use crate::envelope::{FeatureAt, Outcome};
 use crate::error::ToolError;
 use crate::policy::Context;
-use crate::recovery::features_of;
 use crate::tools::add_body_over::Opening;
 use crate::tools::add_traced_body::{AddTracedBodyInput, Roundness};
 use crate::traced::{self, BESIDE, Line, reach};
 use crate::types::BaseAxis;
+
+pub(crate) use again::{Made, redraw, shapes};
 
 /// A body is this wide and high at least, and as this many of its walls.
 const LEAST_MM: f64 = 2.0;
@@ -109,7 +112,7 @@ pub(crate) fn add(
         lines: &lines,
         flat_at_mm: input.flat_at_mm,
     };
-    let [first, last] = lines.shared(input)?;
+    let [first, last] = lines.shared([input.from_mm, input.to_mm])?;
     let least = (WALLS * wall_mm.unwrap_or_default()).max(LEAST_MM);
     let [from, to] = room.ends([first, last], least)?;
     let stations = stations(input, [from, to], lines.axis)?;
@@ -136,7 +139,10 @@ pub(crate) fn add(
         building.put(
             "sketch",
             &station.id,
-            room.sketch(station, &points, edges, &sizes),
+            json!({
+                "on": room.stands(station.at_mm, &sizes),
+                "entities": room.entities(&points, edges, &sizes),
+            }),
         )?;
         measured.push(json!({
             "sketch": station.id,
@@ -157,7 +163,9 @@ pub(crate) fn add(
             None => Opening::End,
         };
         let open = input.open.as_ref();
-        building.hollow(id, wall, &open.map_or(vec![default], |open| open.0.clone()))?;
+        let hollow = free(&stations, format!("{id}_hollow"));
+        let open = open.map_or(vec![default], |open| open.0.clone());
+        building.hollow(id, &hollow, wall, &open)?;
     }
     let Building { body, change, .. } = building;
     Ok(outcome(
@@ -208,14 +216,9 @@ fn lines(model: &ProjectState, input: &AddTracedBodyInput) -> Result<Lines, Tool
         }
         traced.retain(|line| named.iter().any(|id| id.as_str() == line.feature));
     } else {
-        let used = |line: &Line| {
-            let guides = features_of(model, part).iter().map(|f| &f["guides"]);
-            let mut guides = guides.filter_map(Value::as_array).flatten();
-            guides.any(|guide| guide["line"] == line.feature.as_str())
-        };
         // With a flat underside a traced one has no say.
         let flat = input.flat_at_mm.is_some();
-        traced.retain(|line| !used(line) && !(flat && line.edge == Traced::Bottom));
+        traced.retain(|line| !line.followed && !(flat && line.edge == Traced::Bottom));
     }
     if let (Some(flat), Some(bottom)) = (
         input.flat_at_mm,
@@ -230,43 +233,51 @@ fn lines(model: &ProjectState, input: &AddTracedBodyInput) -> Result<Lines, Tool
             ),
         ));
     }
-    let mut take = |edge: Traced| one(&mut traced, edge);
-    let (top, bottom) = (take(Traced::Top)?, take(Traced::Bottom)?);
-    let (side, other) = (take(Traced::Side)?, take(Traced::OtherSide)?);
-    let front = take(Traced::Front)?;
-    let missing = |edge: Traced, message: &str| because("lines", Why::NoLine { edge }, message);
-    let top = top.ok_or_else(|| {
-        missing(
-            Traced::Top,
-            "no line says where the upper edge runs; ask the user to trace it on a side view",
-        )
-    })?;
-    let side = side.or(other.clone()).ok_or_else(|| {
-        missing(
-            Traced::Side,
-            "no line says how wide the body is; ask the user to trace a side on a top view",
-        )
-    })?;
-    if bottom.is_none() && input.flat_at_mm.is_none() {
-        return Err(missing(
-            Traced::Bottom,
-            "no line says where the lower edge runs; ask the user to trace it on a side view, or \
+    Lines::of(traced, input.flat_at_mm.is_some())
+}
+
+impl Lines {
+    /// `traced`, each for its own edge, for a body with a `flat` underside or
+    /// one that has a line for its lower edge.
+    fn of(mut traced: Vec<Line>, flat: bool) -> Result<Self, ToolError> {
+        let mut take = |edge: Traced| one(&mut traced, edge);
+        let (top, bottom) = (take(Traced::Top)?, take(Traced::Bottom)?);
+        let (side, other) = (take(Traced::Side)?, take(Traced::OtherSide)?);
+        let front = take(Traced::Front)?;
+        let missing = |edge: Traced, message: &str| because("lines", Why::NoLine { edge }, message);
+        let top = top.ok_or_else(|| {
+            missing(
+                Traced::Top,
+                "no line says where the upper edge runs; ask the user to trace it on a side view",
+            )
+        })?;
+        let side = side.or(other.clone()).ok_or_else(|| {
+            missing(
+                Traced::Side,
+                "no line says how wide the body is; ask the user to trace a side on a top view",
+            )
+        })?;
+        if bottom.is_none() && !flat {
+            return Err(missing(
+                Traced::Bottom,
+                "no line says where the lower edge runs; ask the user to trace it on a side view, or \
              give the height of a flat underside as flat_at_mm",
-        ));
+            ));
+        }
+        let other = other.filter(|other| other.feature != side.feature);
+        let lines = Lines {
+            axis: match top.plane {
+                BasePlane::Yz => BaseAxis::Y,
+                _ => BaseAxis::X,
+            },
+            top,
+            bottom,
+            side,
+            other,
+            front,
+        };
+        lines.checked()
     }
-    let other = other.filter(|other| other.feature != side.feature);
-    let lines = Lines {
-        axis: match top.plane {
-            BasePlane::Yz => BaseAxis::Y,
-            _ => BaseAxis::X,
-        },
-        top,
-        bottom,
-        side,
-        other,
-        front,
-    };
-    lines.checked()
 }
 
 /// The one line for `edge`, taken out of the list.
@@ -362,7 +373,7 @@ impl Lines {
 
     /// From where to where the body may reach: where every line does, as far
     /// as the call asks for it.
-    fn shared(&self, input: &AddTracedBodyInput) -> Result<[f64; 2], ToolError> {
+    fn shared(&self, [start, stop]: [Option<f64>; 2]) -> Result<[f64; 2], ToolError> {
         let ends = self
             .along()
             .map(|(line, way)| traced::span(&line.curve, way));
@@ -380,7 +391,7 @@ impl Lines {
                 ),
             ));
         }
-        let (from, to) = (input.from_mm.unwrap_or(first), input.to_mm.unwrap_or(last));
+        let (from, to) = (start.unwrap_or(first), stop.unwrap_or(last));
         for (field, at) in [("from_mm", from), ("to_mm", to)] {
             if at < first - 0.01 || at > last + 0.01 {
                 return Err(because(
@@ -395,7 +406,7 @@ impl Lines {
             }
         }
         if to - from < LEAST_LENGTH_MM {
-            let (field, why) = if input.to_mm.is_some() && from + LEAST_LENGTH_MM <= last {
+            let (field, why) = if stop.is_some() && from + LEAST_LENGTH_MM <= last {
                 ("to_mm", between(from + LEAST_LENGTH_MM, last))
             } else {
                 ("from_mm", between(first, to - LEAST_LENGTH_MM))
@@ -497,11 +508,16 @@ impl Room<'_> {
         Ok(ends)
     }
 
-    /// The sketch of a section: `points` of a shape one wide and high to each
-    /// side, laid between its edges.
-    fn sketch(&self, station: &Station, points: &[P], edges: Edges, sizes: &Sizes) -> Value {
+    /// The plane of a section at `at_mm` along the body.
+    fn stands(&self, at_mm: f64, sizes: &Sizes) -> Value {
         let axis = self.lines.axis;
-        let (plane, ways) = across(axis);
+        json!({ "plane": across(axis).0, "offset_mm": sizes.offset(axis, at_mm) })
+    }
+
+    /// The curves of a section: `points` of a shape one wide and high to each
+    /// side, laid between its edges.
+    fn entities(&self, points: &[P], edges: Edges, sizes: &Sizes) -> Value {
+        let (_, ways) = across(self.lines.axis);
         let flat = self.flat_at_mm.is_some();
         let laid = |at: &P| {
             let level = (edges.low[0] + edges.high[0]) / 2.0 + at[0] * edges.wide() / 2.0;
@@ -514,7 +530,7 @@ impl Room<'_> {
             json!([sizes.at(ways[0], mm[0]), sizes.at(ways[1], mm[1])])
         };
         let points: Vec<Value> = points.iter().map(laid).collect();
-        let entities = if flat {
+        if flat {
             // Upright where it meets the underside, so that the walls of a
             // hollow meet there too.
             json!([
@@ -525,9 +541,7 @@ impl Room<'_> {
             ])
         } else {
             json!([{ "id": "skin", "spline": { "points_mm": points, "closed": true } }])
-        };
-        let offset = sizes.offset(axis, station.at_mm);
-        json!({ "on": { "plane": plane, "offset_mm": offset }, "entities": entities })
+        }
     }
 }
 
@@ -579,20 +593,34 @@ fn stations(
         ));
     }
     // An end nobody named goes on with the shape of its neighbour.
-    let end = |name: &str, at_mm: f64, shape: Option<Roundness>| Station {
-        id: format!("{id}_{name}"),
+    let end = |others: &[Station], name: &str, at_mm: f64, shape: Option<Roundness>| Station {
+        id: free(others, format!("{id}_{name}")),
         at_mm,
         shape,
     };
     if stations.first().is_none_or(|first| first.at_mm > from) {
         let shape = stations.first().and_then(|first| first.shape);
-        stations.insert(0, end("start", from, shape));
+        stations.insert(0, end(&stations, "start", from, shape));
     }
     if stations.last().is_none_or(|last| last.at_mm < to) {
         let shape = stations.last().and_then(|last| last.shape);
-        stations.push(end("end", to, shape));
+        stations.push(end(&stations, "end", to, shape));
     }
     Ok(stations)
+}
+
+/// `name`, or with a number behind it where the caller gave a section that
+/// name: `skin_start_2`.
+fn free(stations: &[Station], name: String) -> String {
+    let taken = |name: &str| stations.iter().any(|station| station.id == name);
+    if !taken(&name) {
+        return name;
+    }
+    let mut n = 2;
+    while taken(&format!("{name}_{n}")) {
+        n += 1;
+    }
+    format!("{name}_{n}")
 }
 
 /// The points of a superellipse, from its middle on the positive side round

@@ -40,10 +40,11 @@ const line = (edge: TraceEdge, more: Partial<TraceView> = {}): TraceView => ({
   points_px: [[40, 210], [300, 175]],
   curve_mm: [[-160, 0, 10], [-50, 0, 40]],
   bodies: [],
+  followed: false,
   ...more,
 });
 const [top, bottom, side] = [line('top'), line('bottom'), line('side', { blueprint: 'top_view' })];
-const followed = (one: TraceView, off_mm = 0.02): TraceView => ({ ...one, bodies: [{ feature: 'skin', off_mm, at_mm: [-100, 0, 20] }] });
+const followed = (one: TraceView, off_mm = 0.02): TraceView => ({ ...one, followed: true, bodies: [{ feature: 'skin', off_mm, at_mm: [-100, 0, 20] }] });
 
 const laid = (plane: Blueprint['plane'], more: Partial<Blueprint> = {}): BlueprintView => {
   const blueprint: Blueprint = { file: 'a.png', plane, from_px: [200, 220], to_px: [700, 220], apart_mm: 3600, full_size: true, at_mm: [0, 0], opacity_pct: 60, locked: true, ...more };
@@ -84,6 +85,10 @@ describe('the form that traces a line (F-700, F-101)', () => {
     expect(nextEdge(['front'], [top])).toBe('front');
     // A line that has its body is done with: the next one is for another.
     expect(nextEdge(['top', 'bottom'], [followed(top), bottom])).toBe('top');
+    // So is one in the front view, which has no distance to its body.
+    const outline = line('front', { followed: true });
+    expect(nextEdge(['front'], [followed(top), outline])).toBe('front');
+    expect(partFor([followed(top), outline], null)).toBe('');
   });
 
   it('puts a line beside those it belongs to', () => {

@@ -74,6 +74,7 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
       { kind: 'no_shared_stretch' },
       { kind: 'lines_too_close', along: 'X', at: '4.5', least: '3.6' },
       { kind: 'same_side', first: 'side_edge', second: 'other_side' },
+      { kind: 'section_beyond', section: 'skin_cockpit' },
       { kind: 'not_readable' },
       { kind: 'mixed_units' },
       { kind: 'no_number' },

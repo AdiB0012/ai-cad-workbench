@@ -56,7 +56,7 @@
   function begin(wanted: TraceEdge): void {
     const all = tracesOf(core.imports.traces, part?.id ?? null);
     const asked = line && line.edge === wanted && line.part === part?.id ? all.find((one) => one.feature === line.feature) : undefined;
-    const known = asked ?? all.find((one) => one.edge === wanted && one.blueprint === blueprint && one.bodies.length === 0);
+    const known = asked ?? all.find((one) => one.edge === wanted && one.blueprint === blueprint && !one.followed);
     edge = wanted;
     typed = {};
     anew = known?.feature ?? null;

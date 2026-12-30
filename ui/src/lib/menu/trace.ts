@@ -52,7 +52,7 @@ export function edgesOn(plane: BlueprintView['blueprint']['plane'], traces: read
 
 /** The next edge to trace on a blueprint, or `null` when it has all a body needs. The other side is asked for by nobody: it is the mirror image. */
 export function nextEdge(edges: readonly TraceEdge[], traces: readonly TraceView[]): TraceEdge | null {
-  const open = traces.filter((line) => line.bodies.length === 0);
+  const open = traces.filter((line) => !line.followed);
   const wanted = edges.filter((edge) => edge !== 'other_side' && (edge !== 'front' || edges.length === 1));
   return wanted.find((edge) => !open.some((line) => line.edge === edge)) ?? null;
 }
@@ -62,7 +62,7 @@ export const tracesOf = (traces: readonly TraceView[], part: string | null): Tra
 
 /** The part a new line goes into: the last one with lines that no body follows yet, else the one in view while nothing is in it, else a new one, which is `''`. */
 export function partFor(traces: readonly TraceView[], inView: PartView | null): string {
-  const started = traces.filter((line) => line.bodies.length === 0).at(-1)?.part;
+  const started = traces.filter((line) => !line.followed).at(-1)?.part;
   return started ?? (inView && inView.features.length === 0 ? inView.id : '');
 }
 
@@ -189,7 +189,7 @@ export interface BodyValues {
 const WALL = '1.2';
 
 /** The lines of a part that the tool takes by itself: those no body follows, each edge once. */
-const byThemselves = (traces: readonly TraceView[]): string[] => traces.filter((line) => line.bodies.length === 0).map((line) => line.feature);
+const byThemselves = (traces: readonly TraceView[]): string[] => traces.filter((line) => !line.followed).map((line) => line.feature);
 
 /** What the form starts with along the lines `traces` of a part, and what a field has that the user has not touched. */
 export function startBody(typed: Partial<BodyValues>, traces: readonly TraceView[], features: readonly FeatureView[], intent: string): BodyValues {

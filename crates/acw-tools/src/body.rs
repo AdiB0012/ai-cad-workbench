@@ -178,10 +178,11 @@ impl<'a> Building<'a> {
         Ok(())
     }
 
-    /// Hollows the loft `id` out with an even wall, open at `open`.
+    /// The feature `hollow`: the loft `id` with an even wall, open at `open`.
     pub(crate) fn hollow(
         &mut self,
         id: &str,
+        hollow: &str,
         wall_mm: &PositiveLength,
         open: &[Opening],
     ) -> Result<(), ToolError> {
@@ -195,7 +196,7 @@ impl<'a> Building<'a> {
         let faces: Vec<Value> = open.iter().map(face).collect();
         self.put(
             "shell",
-            &format!("{id}_hollow"),
+            hollow,
             json!({ "open": faces, "thickness_mm": wall_mm, "direction": "inward" }),
         )
     }

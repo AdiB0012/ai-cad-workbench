@@ -79,7 +79,9 @@ export function mockTraces(brought: Brought, parts: PartView[]): TraceView[] {
     .filter((line) => has(line.part, line.feature))
     .map(({ part, feature, edge, file, curve_mm }) => {
       const on = laid.find(({ blueprint }) => blueprint.file === file);
-      const bodies = (brought.along ?? []).filter((body) => body.part === part && body.lines.includes(feature) && has(part, body.feature));
+      const along = (brought.along ?? []).filter((body) => body.part === part && body.lines.includes(feature) && has(part, body.feature));
+      // The front view gives the sections their outline; nothing runs along it.
+      const bodies = edge === 'front' ? [] : along;
       return {
         part,
         feature,
@@ -88,6 +90,7 @@ export function mockTraces(brought: Brought, parts: PartView[]): TraceView[] {
         points_px: on ? curve_mm.map((at) => pixelOn(on.sheet, at)) : [],
         curve_mm,
         bodies: bodies.map((body) => ({ feature: body.feature, off_mm: OFF_MM, at_mm: curve_mm[Math.floor(curve_mm.length / 2)]! })),
+        followed: along.length > 0,
       };
     });
 }
@@ -106,7 +109,7 @@ export function mockTracedBody(args: Record<string, unknown>, part: PartView, br
   };
   const kept = brought ?? NOTHING_BROUGHT;
   const all = mockTraces(kept, [part]);
-  const lines = all.filter((line) => (named ? named.includes(line.feature) : line.bodies.length === 0));
+  const lines = all.filter((line) => (named ? named.includes(line.feature) : !line.followed));
   const of = (...edges: TraceEdge[]) => lines.filter(({ edge }) => edges.includes(edge));
   const missing = (edge: TraceEdge): OverRefusal => ({ message: `no line traces the ${edge} edge`, field: 'lines', why: { kind: 'no_line', edge } });
   if (of('top').length === 0) return missing('top');
@@ -144,7 +147,7 @@ export function mockTracedBody(args: Record<string, unknown>, part: PartView, br
       to_mm: to,
       left_out_mm: 0,
       sections: stations.map((s) => ({ sketch: s.id, at_mm: s.at_mm, width_mm: wide, height_mm: high - low })),
-      lines: lines.map((line) => ({ line: line.feature, off_mm: OFF_MM, at_mm: (from + to) / 2 })),
+      lines: lines.filter(({ edge }) => edge !== 'front').map((line) => ({ line: line.feature, off_mm: OFF_MM, at_mm: (from + to) / 2 })),
     },
   };
 }

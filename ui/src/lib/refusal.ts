@@ -81,6 +81,8 @@ export function whyText(why: Why): string {
       return t('refused.lines_too_close', { along: why.along, at: number(why.at), least: number(why.least) });
     case 'same_side':
       return t('refused.same_side', { first: readable(why.first), second: readable(why.second) });
+    case 'section_beyond':
+      return t('refused.section_beyond', { section: readable(why.section) });
     case 'bad_arguments':
       return t('refused.bad_arguments', { function: why.function });
     default:

@@ -389,7 +389,7 @@ fn write(
             .open
             .as_ref()
             .map_or(vec![default], |open| open.0.clone());
-        building.hollow(id, wall_mm, &open)?;
+        building.hollow(id, &format!("{id}_hollow"), wall_mm, &open)?;
     }
     let Building { body, change, .. } = building;
     let count = found.at_mm.len();
