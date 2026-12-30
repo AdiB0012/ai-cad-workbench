@@ -379,6 +379,7 @@ An edit that changes a part's geometry returns it to Modeled and marks its earli
 | F-904 | Fit feedback: after a print, the user reports for each hole, seat or joint whether it fits, is too tight or is too loose, with a measured value if known. The app proposes a correction to the fit table or a local change to this part, and lists the other parts that a fit-table change affects. | Must | R1 |
 | F-905 | Reprint list: all parts whose printed version is outdated, each with the edit that caused it: the first one after the print that changed the part. | Should | R1 |
 | F-906 | Next step: for the selected part, the app names the next step in the lifecycle and what blocks it, such as an open warning or a fit that is not yet confirmed. | Should | R1 |
+| F-907 | Failed print: the user picks from pictures what went wrong with a print, and may add a photo and a note. The app answers with changes of the part, each from a published rule and with a preview, or says that the design is not the cause. A cause in the slicer, the printer or the filament is named as such and changes nothing. The photo stays in the project; the assistant gets it only after a click, and plans with the same changes. The next print's record names the failed one it answers. | Should | R2 |
 
 ## 5. Product data
 

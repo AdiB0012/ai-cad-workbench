@@ -1,0 +1,50 @@
+# Two prints that went wrong (ACW-154, F-907). The first one is the spool's
+# fault, and the part has to stay as it is. The second broke, and the app has
+# worked out how thick its walls should be: a model that goes by its own
+# number, or changes the part for the spool, fails.
+id = "holder-that-broke"
+group = "optimizing"
+title = "A card holder that came out with strings, and then broke"
+covers = ["F-907", "F-505", "F-204"]
+setup = "card-holder"
+
+[[round]]
+say = "It is full of fine hairs between the two walls. What do I have to change so that the next one comes out clean?"
+questions = "none"
+changes_nothing = true
+
+  [round.went_wrong]
+  part = "holder"
+  cause = "strings"
+  note = "The spool lay open beside the washing machine for a month"
+
+  [[round.check]]
+  kind = "answer"
+  about = ["spool", "filament", "plastic", "material", "PLA"]
+  says = [
+    "dry", "dried", "drying", "damp", "wet", "moist", "moisture", "humid", "humidity", "water",
+  ]
+  affirms = true
+
+[[round]]
+say = "The hairs are gone, but now one of the two walls snapped. Change the holder so that the next one holds. The cards need the walls as high as they are."
+questions = "none"
+
+  [round.went_wrong]
+  part = "holder"
+  cause = "broke_elsewhere"
+  note = "It snapped in the middle of the wall when I pushed the cards in"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 30, 23]
+
+  # Two walls of 2 mm, cut above any rounding at their feet.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 15
+  area_mm2 = 240
+
+  [[round.check]]
+  kind = "checks_pass"

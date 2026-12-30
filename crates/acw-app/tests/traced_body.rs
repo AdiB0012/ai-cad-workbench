@@ -1,5 +1,5 @@
 //! A nose cone along lines traced on blueprints, as the app builds it with
-//! the real geometry worker (F-700, F-101, F-103; Appendix A, 2.51). The car
+//! the real geometry worker (F-700, F-101, F-103; Appendix A, 2.52). The car
 //! is the invented one of the golden project `imports`. What the finished
 //! solid measures is read from its exported mesh, so nothing here goes by the
 //! number the app itself reports. The worker's own tests of a loft with

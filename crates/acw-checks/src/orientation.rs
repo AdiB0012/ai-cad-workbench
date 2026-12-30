@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, Limits, part_box, part_corners, point};
+use crate::{Error, LENGTH_SLACK_MM, Limits, part_box, part_corners, point};
 
 /// Two directions closer than this, in each part, are the same way up.
 const SAME_WAY: f64 = 1e-6;
@@ -74,6 +74,21 @@ pub fn print_size(rebuilt: &Value) -> Result<[f64; 3], Error> {
         .and_then(point)
         .filter(|size| size.iter().all(|side| *side >= 0.0))
         .ok_or_else(|| Error::Rebuilt("gives the part as it lies no bbox_mm size".into()))
+}
+
+/// The axis of the model the part of the rebuild result `rebuilt` is longest
+/// along, which is how a part nobody named the main load of is taken to be
+/// loaded. The first one of two that are as long.
+pub fn longest(rebuilt: &Value) -> Result<Axis, Error> {
+    let size = part_box(rebuilt)?.ok_or(Error::NoBody)?;
+    let mut long = Axis::X;
+    let mut most = size[0];
+    for (axis, mm) in [(Axis::Y, size[1]), (Axis::Z, size[2])] {
+        if mm > most + LENGTH_SLACK_MM {
+            (long, most) = (axis, mm);
+        }
+    }
+    Ok(long)
 }
 
 /// A part as it prints: which way it is turned, and the box around it then.

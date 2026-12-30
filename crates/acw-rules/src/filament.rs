@@ -546,6 +546,21 @@ impl FilamentRules {
         check_citations(&self.sources, &citations).map_err(invalid)
     }
 
+    /// What `material` holds across its layers, in MPa: the less of dry test
+    /// bars and of those that took up water, where the maker tests both.
+    pub fn least_z_mpa(&self, material: &Material) -> f64 {
+        let filament = self.filament.get(material.fit_key());
+        let wet = filament.and_then(|f| f.wet_strength.as_ref());
+        let dry = material.strength.tensile_z_mpa;
+        wet.map_or(dry, |wet| wet.tensile_z_mpa.min(dry))
+    }
+
+    /// Whether a part of `material` bends, such as one of TPU.
+    pub fn is_flexible(&self, material: &Material) -> bool {
+        let filament = self.filament.get(material.fit_key());
+        filament.is_some_and(|f| f.stiffness.mpa <= self.limits.flexible.good_mpa)
+    }
+
     /// `materials`, ranked by how well they stand what is `wanted`, without
     /// those `machine` cannot print.
     pub fn rank<'m>(

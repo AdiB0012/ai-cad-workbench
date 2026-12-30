@@ -1,4 +1,4 @@
-//! Lines the user traced on blueprints (F-700, F-101; Appendix A, 2.51):
+//! Lines the user traced on blueprints (F-700, F-101; Appendix A, 2.52):
 //! `trace_line@1`, and how the rest of the app reads them.
 //!
 //! - **The points are the user's.** The window sends the places clicked on

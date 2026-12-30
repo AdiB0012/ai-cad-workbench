@@ -73,7 +73,9 @@ export function withFits(part: PartView, points: MockPoint[], feedback: MockFeed
     const other_target = !onTarget(part, print);
     // F-513: a test piece shows what was on it alone, as long as it is drawn at that size.
     const same = (p: MockPoint) => kept?.drawn[p.feature] === p.drawn_mm;
-    const shown = print.result === 'ok' && kept ? points.filter((p) => (print.test_piece === null && !print.outdated) || same(p)) : [];
+    // F-907: a part that broke after the user said how it fits did come out.
+    const cameOut = print.result === 'ok' || kept?.said != null;
+    const shown = cameOut && kept ? points.filter((p) => (print.test_piece === null && !print.outdated) || same(p)) : [];
     const said = kept?.said ?? null;
     const fits = shown.map((p): FitRow => {
       const word = said?.[p.feature];

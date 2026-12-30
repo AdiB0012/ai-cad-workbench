@@ -391,6 +391,8 @@ pub struct MessageView {
     pub stage: Option<StageOf>,
     /// The user wanted the plan before it in stages.
     pub asks_stages: bool,
+    /// What the app told the assistant with the message (F-907).
+    pub facts: Option<String>,
 }
 
 /// Which try of a reply came after one that failed (F-309).
@@ -765,6 +767,7 @@ fn message(entry: &Entry) -> MessageView {
         by: entry.by.clone(),
         stage: entry.stage,
         asks_stages: entry.asks_stages,
+        facts: entry.facts.clone(),
     }
 }
 

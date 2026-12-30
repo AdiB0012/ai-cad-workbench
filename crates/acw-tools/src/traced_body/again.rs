@@ -1,5 +1,5 @@
 //! A body along lines, read back from its features: what goes with it when
-//! one of its lines is drawn anew (F-700, F-101; Appendix A, 2.51).
+//! one of its lines is drawn anew (F-700, F-101; Appendix A, 2.52).
 //!
 //! The loft follows its lines by itself, as far as they reach. The rest is in
 //! its sections, and changes with the line here: where the first and the last

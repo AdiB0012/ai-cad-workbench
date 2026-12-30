@@ -427,6 +427,39 @@ fn a_tight_hole_is_corrected_in_its_part_and_the_old_print_is_outdated() {
     assert!(!outdated(&path, print));
 }
 
+/// F-907: a part that broke after the report was tried all the same, so the
+/// hole that was too tight is still to be corrected, and what the user said
+/// can still be put right.
+#[test]
+fn a_part_that_broke_later_keeps_what_was_said_of_its_fits() {
+    let (mut path, _) = project(library(vec![]));
+    let id = printed(&mut path, "mount");
+    let tight = json!([{ "feature": "seat", "fit": "too_tight" }]);
+    report(&mut path, id, tight);
+    let input = json!({ "part": "mount" });
+    let before = ok(&mut path, "propose_fit_correction", input.clone());
+    undo(&mut path);
+
+    let broke = json!({ "record": id, "cause": "broke_elsewhere" });
+    ok(&mut path, "report_failure", broke);
+    let after = ok(&mut path, "propose_fit_correction", input);
+    assert_eq!(after.measure, before.measure);
+    undo(&mut path);
+    report(&mut path, id, json!([{ "feature": "seat", "fit": "fits" }]));
+    let print = state(&path).print(id).unwrap();
+    assert_eq!(print.result, acw_core::PrintResult::Failed);
+    assert_eq!(print.fit.as_ref().unwrap().features.len(), 1);
+
+    // One that failed before anyone could try it shows nothing.
+    let second = printed(&mut path, "mount");
+    let broke = json!({ "record": second, "cause": "came_off" });
+    ok(&mut path, "report_failure", broke);
+    let fits = json!({ "record": second, "fits": [{ "feature": "seat", "fit": "fits" }] });
+    let (field, message) = refused(&mut path, "report_fit", fits);
+    assert_eq!(field, "record");
+    assert!(message.contains("failed"), "{message}");
+}
+
 /// A print takes hours. What the user changes elsewhere meanwhile does not
 /// lose the report on a hole that stayed as it was printed.
 #[test]

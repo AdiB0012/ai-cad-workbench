@@ -1,0 +1,204 @@
+# What went wrong with a print, and what answers it (F-907).
+#
+# `failure.<kind>` lists the changes of the design worth trying, the first
+# one first, and the causes outside the design: the slicer, the printer or
+# the filament. A kind without a change is not the design's fault. Every
+# entry cites its sources, keys in [sources]. The app tries each change on
+# the part before it offers it (acw-tools, `print_failure`).
+
+schema_version = 1
+
+# The part came loose from the plate while it printed. Bambu Lab's page on
+# prints that fall off asks for a clean plate, the right plate, a level bed, a
+# warmer one and a brim, and for a tall part to lie flat. Markforged: the more
+# surface lies on the plate the better, so the largest face goes to the bottom.
+[failure.came_off]
+changes = [
+  { what = "wider_foot", cite = ["markforged-warping", "bambu-falling-off"] },
+  { what = "less_warp", cite = ["bambu-falling-off"] },
+]
+outside = [
+  { what = "dirty_plate", at = "printer", cite = ["bambu-falling-off"] },
+  { what = "first_layer", at = "printer", cite = ["bambu-falling-off", "prusa-first-layer"] },
+  { what = "wrong_plate", at = "slicer", cite = ["bambu-falling-off"] },
+  { what = "cold_bed", at = "slicer", cite = ["bambu-falling-off"] },
+  { what = "no_brim", at = "slicer", cite = ["bambu-falling-off", "prusa-first-layer"] },
+]
+
+# A corner curled up. Protolabs Network names both cures of the shape: a
+# chamfer or a radius along the edges on the plate, and a plastic that shrinks
+# less is Bambu Lab's.
+[failure.corner_lifted]
+changes = [
+  { what = "foot_chamfer", cite = ["protolabs-network-corners"] },
+  { what = "less_warp", cite = ["bambu-falling-off"] },
+  { what = "wider_foot", cite = ["markforged-warping"] },
+]
+outside = [
+  { what = "no_brim", at = "slicer", cite = ["bambu-falling-off", "prusa-warping"] },
+  { what = "dirty_plate", at = "printer", cite = ["bambu-falling-off", "prusa-warping"] },
+  { what = "cold_bed", at = "slicer", cite = ["bambu-falling-off", "bambu-warping"] },
+  { what = "draught", at = "printer", cite = ["bambu-warping"] },
+  { what = "strong_fan", at = "slicer", cite = ["bambu-warping"] },
+]
+
+# Something hung down that should not. Prusa: the best answer to a poor bridge
+# is another way to lie. The shapes that hold themselves up are those of the
+# print checks (printability.toml).
+[failure.sagged]
+changes = [
+  { what = "shape", cite = ["prusa-modeling"] },
+  { what = "no_overhang", cite = ["prusa-bridging"] },
+]
+outside = [
+  { what = "no_supports", at = "slicer", cite = ["bambu-overhang"] },
+  { what = "weak_fan", at = "slicer", cite = ["bambu-overhang"] },
+  { what = "too_fast", at = "slicer", cite = ["bambu-overhang", "bambu-bridging"] },
+  { what = "too_hot", at = "slicer", cite = ["bambu-overhang"] },
+]
+
+# Threads between two walls: damp filament and the slicer's settings, never the
+# shape.
+[failure.strings]
+changes = []
+outside = [
+  { what = "wet_filament", at = "filament", cite = ["bambu-stringing", "prusa-stringing"] },
+  { what = "retraction", at = "slicer", cite = ["bambu-stringing", "prusa-stringing"] },
+  { what = "too_hot", at = "slicer", cite = ["bambu-stringing", "prusa-stringing"] },
+  { what = "worn_nozzle", at = "printer", cite = ["bambu-stringing"] },
+]
+
+# It broke between two layers, where a print is weakest. MakerVerse lays the
+# layers along the load, rounds inside corners and asks for thick walls; Prusa
+# names a plastic whose layers hold better.
+[failure.broke_along_layer]
+changes = [
+  { what = "along_layers", cite = ["makerverse-strength"] },
+  { what = "round_corners", cite = ["makerverse-strength", "sovol-strength"] },
+  { what = "thicker_walls", cite = ["bambu-warping", "makerverse-strength", "sovol-strength"] },
+  { what = "stronger", cite = ["prusa-splitting", "makerverse-strength"] },
+]
+outside = [
+  { what = "too_cold", at = "slicer", cite = ["bambu-cracking", "prusa-splitting"] },
+  { what = "strong_fan", at = "slicer", cite = ["bambu-cracking", "prusa-splitting"] },
+  { what = "clogged_nozzle", at = "printer", cite = ["bambu-cracking"] },
+]
+
+# It broke across the layers.
+[failure.broke_elsewhere]
+changes = [
+  { what = "round_corners", cite = ["makerverse-strength", "sovol-strength"] },
+  { what = "thicker_walls", cite = ["bambu-warping", "makerverse-strength", "sovol-strength"] },
+  { what = "stronger", cite = ["makerverse-strength", "sovol-strength"] },
+]
+outside = [
+  { what = "few_walls", at = "slicer", cite = ["bambu-warping", "makerverse-strength"] },
+]
+
+# From when on another way to lie is a wider foot: with this many times what
+# lies on the plate now. This app's own choice: less is no reason to turn a part
+# over.
+[wider_foot]
+least_gain = 1.25
+
+# How much a plastic pulls up its corners, the worst first, as Bambu Lab ranks
+# it: PC, PA6-CF, PA, ABS, ASA, PETG, PLA. For a large flat print it asks for
+# PLA or PETG. The ids are those of the app's materials.
+[warping]
+worst_first = ["pa-cf", "pa", "abs", "asa", "petg", "pla"]
+advised = ["petg", "pla"]
+cite = ["bambu-falling-off"]
+
+# How thick a wall is that has to hold something, in nozzle diameters. Bambu Lab
+# asks for five walls in a part that carries a load and MakerVerse for four to
+# six, and Sovol for at least 1.6 to 2 mm. Five times the usual 0.4 mm nozzle is
+# 2 mm.
+[strong_wall]
+nozzles = 5.0
+cite = ["bambu-warping", "makerverse-strength", "sovol-strength"]
+
+# From when on a material counts as stronger across its layers: with this many
+# times what the present one takes. This app's own choice, above the spread of
+# the makers' test bars.
+[stronger]
+least_gain = 1.1
+
+[sources.bambu-falling-off]
+title = "Warping, falling off, collapsing (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/filament/print-quality/warping-falling-off-collapsing"
+checked = "2026-12-29"
+
+[sources.bambu-warping]
+title = "Printed model warping (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/knowledge-sharing/printed-model-warping"
+checked = "2026-12-29"
+
+[sources.bambu-overhang]
+title = "Overhang (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/filament/print-quality/overhang"
+checked = "2026-12-29"
+
+[sources.bambu-bridging]
+title = "Bridging (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/filament/print-quality/bridging"
+checked = "2026-12-29"
+
+[sources.bambu-stringing]
+title = "Stringing and oozing (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/filament/print-quality/stringing-oozing"
+checked = "2026-12-29"
+
+[sources.bambu-cracking]
+title = "Interlayer cracking (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/filament/print-quality/interlayer-cracking"
+checked = "2026-12-29"
+
+[sources.prusa-first-layer]
+title = "First layer issues (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/first-layer-issues_1804"
+checked = "2026-12-29"
+
+[sources.prusa-warping]
+title = "Warping (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/warping_2011"
+checked = "2026-12-29"
+
+[sources.prusa-modeling]
+title = "Modeling with 3D printing in mind, section Overhangs and support material (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
+checked = "2026-12-22"
+
+[sources.prusa-bridging]
+title = "Poor bridging (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/poor-bridging_1802"
+checked = "2026-12-29"
+
+[sources.prusa-stringing]
+title = "Stringing and oozing (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/stringing-and-oozing_1805"
+checked = "2026-12-29"
+
+[sources.prusa-splitting]
+title = "Layer separation and splitting (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/layer-separation-and-splitting-fdm_1806"
+checked = "2026-12-29"
+
+[sources.protolabs-network-corners]
+title = "How to design parts for FDM 3D printing, section Corners (Protolabs Network)"
+url = "https://hubs.com/knowledge-base/how-design-parts-fdm-3d-printing"
+checked = "2026-12-29"
+
+[sources.markforged-warping]
+title = "3D printed part warping (Markforged)"
+url = "https://markforged.com/blog/3d-printed-part-warping"
+checked = "2026-12-29"
+
+[sources.makerverse-strength]
+title = "Stronger FDM 3D printing (MakerVerse)"
+url = "https://www.makerverse.com/resources/3d-printing/stronger-fdm-3d-printing/"
+checked = "2026-12-29"
+
+[sources.sovol-strength]
+title = "Why do 3D printed parts break: five design mistakes (Sovol)"
+url = "https://www.sovol3d.com/blogs/news/why-do-3d-printed-parts-break-5-design-mistakes-that-affect-strength-and-durability"
+checked = "2026-12-29"

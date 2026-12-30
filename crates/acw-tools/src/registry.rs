@@ -19,6 +19,7 @@ use serde_json::{Map, Value};
 
 use acw_core::ProjectState;
 use acw_core::gist::Named;
+use acw_rules::Material;
 use acw_rules::component::{Component, builtin};
 
 use crate::envelope::{Envelope, Outcome, Warning};
@@ -255,6 +256,12 @@ pub trait Executor {
     /// with the app (F-400).
     fn components(&self) -> Vec<Component> {
         builtin().unwrap_or_default()
+    }
+
+    /// The materials of the user's library. Without one, those that ship
+    /// with the app (F-502).
+    fn materials(&self) -> Vec<Material> {
+        acw_rules::builtin().unwrap_or_default()
     }
 
     /// Whether the user's component library holds a component under this

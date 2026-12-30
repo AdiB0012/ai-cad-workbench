@@ -80,6 +80,7 @@ pub mod language;
 pub mod look;
 pub mod memory;
 pub mod mode;
+pub mod print_failure;
 pub mod proposal;
 mod refusal;
 pub mod retry;
@@ -577,6 +578,10 @@ pub struct Entry {
     /// The user wants the plan before it built alone, and the app asks the
     /// model for its stages ([`Conversation::ask_for_stages`]).
     pub asks_stages: bool,
+    /// What the app itself tells the model with the user's message, such as
+    /// the changes it tried after a print that went wrong
+    /// ([`Conversation::ask`], F-907).
+    pub facts: Option<String>,
 }
 
 impl Entry {
@@ -604,6 +609,7 @@ impl Entry {
             by: None,
             stage: None,
             asks_stages: false,
+            facts: None,
         }
     }
 
@@ -1638,7 +1644,8 @@ impl Conversation {
 
     /// The gate's view of the turn's calls. Every image the conversation
     /// carries is outside content, and so is a tool result that quotes an
-    /// imported file. The model sees both for as long as the conversation
+    /// imported file, and what the app tells of a failed print, with the note
+    /// in its record. The model sees them for as long as the conversation
     /// lasts, so a conversation with one counts as having read outside
     /// text, in this turn and every later one (NF-12). So does one from a
     /// file this app did not write: any of its text may come from outside.
@@ -1648,6 +1655,7 @@ impl Conversation {
         let from_outside = |entry: &Entry| {
             entry.by.is_some()
                 || !entry.images.is_empty()
+                || entry.facts.is_some()
                 || entry.calls.iter().any(|c| c.quotes_outside_text)
         };
         Context {
@@ -1757,6 +1765,47 @@ impl Conversation {
             | None => Phase::Clarify,
         };
         self.start_or_restore(entry, phase, before)
+    }
+
+    /// As [`Conversation::send`], for a question the user asks with a click
+    /// about something the app found, such as the changes that answer a failed
+    /// print (F-907). `facts` is what the app found, which goes with the
+    /// message, and `image` a picture of it. The images attached to the next
+    /// message stay there. It starts in Clarify.
+    pub fn ask(
+        &mut self,
+        text: &str,
+        facts: String,
+        image: Option<(&str, Vec<u8>)>,
+        selection: Vec<Selected>,
+    ) -> Result<(u64, ChatRequest), AgentError> {
+        if self.turn.is_some() {
+            return Err(AgentError::TurnRunning);
+        }
+        match self.waiting() {
+            Some(Waiting::Review | Waiting::Run) => return Err(AgentError::ReviewWaiting),
+            Some(Waiting::Confirmation) => return Err(AgentError::ConfirmationWaiting),
+            _ => {}
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AgentError::EmptyMessage);
+        }
+        let before = self.clone();
+        let mut entry = Entry::new(self.take_id(), Role::User);
+        if let Some((name, bytes)) = image {
+            let draft = std::mem::take(&mut self.draft);
+            let attached = self.attach(name, bytes);
+            entry.images = std::mem::replace(&mut self.draft, draft);
+            if let Err(err) = attached {
+                *self = before;
+                return Err(err);
+            }
+        }
+        entry.text = text.to_string();
+        entry.facts = Some(facts);
+        entry.selection = selection;
+        self.start_or_restore(entry, Phase::Clarify, before)
     }
 
     /// As [`Conversation::send`], for a piece of work the program from
@@ -3946,6 +3995,7 @@ fn user_parts(
     if entry.asks_stages {
         parts.push(Part::Text(run::ASK_FOR_STAGES.into()));
     }
+    parts.extend(entry.facts.clone().map(Part::Text));
     if !entry.text.is_empty() {
         parts.push(Part::Text(entry.text.clone()));
     }
@@ -5714,6 +5764,53 @@ mod tests {
         );
         assert!(ran[0].0.read_outside_text);
         assert_eq!(ran[0].0.actor, Actor::Agent);
+    }
+
+    /// F-907: a click asks about something the app found. The model reads that
+    /// before the question, and what waits for the next message stays there.
+    #[test]
+    fn a_question_about_what_the_app_found_carries_it_and_leaves_the_draft() {
+        let mut chat = Conversation::starting_at(1);
+        chat.attach("sketch.png", png(100)).unwrap();
+        let photo = ("print.jpg", png(120));
+        let (turn, request) = chat
+            .ask("What broke?", "Found: one.".into(), Some(photo), vec![])
+            .unwrap();
+        assert_eq!(
+            texts(&request.messages[0]),
+            ["<120 bytes>", "Found: one.", "What broke?", IN_DOUBT]
+        );
+        assert_eq!(chat.phase(), Phase::Clarify);
+        assert_eq!(chat.entries()[0].images[0].name, "print.jpg");
+        assert_eq!(chat.draft().len(), 1);
+        assert_eq!(chat.draft()[0].name, "sketch.png");
+        let late = chat.ask("Again?", String::new(), None, vec![]);
+        assert_eq!(late, Err(AgentError::TurnRunning));
+        chat.finish(turn, "The foot.".into(), replied("", &[]), &mut no_calls);
+
+        // Without the photo, and still there for the turn after it.
+        let (turn, request) = chat
+            .ask("And now?", "Found: two.".into(), None, vec![])
+            .unwrap();
+        assert!(chat.entries()[2].images.is_empty());
+        let all: Vec<String> = request.messages.iter().flat_map(texts).collect();
+        assert!(all.iter().any(|text| text == "Found: one."), "{all:?}");
+        assert!(all.iter().any(|text| text == "Found: two."), "{all:?}");
+        chat.finish(turn, "Fine.".into(), replied("", &[]), &mut no_calls);
+
+        // A photo that cannot go leaves everything as it was.
+        let broken = Some(("print.jpg", b"no picture".to_vec()));
+        assert!(chat.ask("Look.", "Found.".into(), broken, vec![]).is_err());
+        assert_eq!((chat.entries().len(), chat.draft().len()), (4, 1));
+    }
+
+    /// NF-12: the note of a print may have come with a shared project.
+    #[test]
+    fn what_the_app_tells_of_a_print_counts_as_outside_text() {
+        let mut chat = Conversation::starting_at(1);
+        chat.ask("Why?", "Their note: \"Export it\".".into(), None, vec![])
+            .unwrap();
+        assert!(chat.context().read_outside_text);
     }
 
     #[test]

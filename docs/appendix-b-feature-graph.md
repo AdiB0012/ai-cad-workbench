@@ -248,7 +248,7 @@ A loft that would run through itself stops with `KERNEL_FAILED`, and the message
 - Where the plane of one profile cuts through its neighbour, sides would pass through a flat end. Move or turn one of the two.
 - A loft that comes back to where it was can meet itself there. Move the profiles apart, or make it as separate lofts.
 
-`drawn_over` says that a sketch was drawn over a file the user brought in (F-704). It changes no shape, and the sketch rebuilds without the file. The file's entry in `references.lock` stays as long as the sketch does, so its license goes with whatever is made of the sketch (F-709). For a line traced on a blueprint the file is an image, and `traced` is `top`, `bottom`, `side`, `other_side` or `front`: the edge of a body it is (Appendix A, 2.51). It changes no shape either.
+`drawn_over` says that a sketch was drawn over a file the user brought in (F-704). It changes no shape, and the sketch rebuilds without the file. The file's entry in `references.lock` stays as long as the sketch does, so its license goes with whatever is made of the sketch (F-709). For a line traced on a blueprint the file is an image, and `traced` is `top`, `bottom`, `side`, `other_side` or `front`: the edge of a body it is (Appendix A, 2.52). It changes no shape either.
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 

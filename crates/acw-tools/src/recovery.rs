@@ -43,6 +43,8 @@ use acw_checks::orientation::Way as Lay;
 use acw_checks::{Check, CheckResult};
 use acw_core::graph::RoofShape;
 use acw_core::{ChangeSet, Dimension, ProjectState, Quantity};
+use acw_rules::Material;
+use acw_rules::filament::Care;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -194,6 +196,29 @@ pub enum FixAction {
         #[serde(skip_serializing_if = "Option::is_none")]
         up: Option<String>,
     },
+    /// The part is made of another material (F-907).
+    Material(Box<OtherMaterial>),
+    /// Several of the above, one after the other (F-907).
+    Together { actions: Vec<FixAction> },
+}
+
+/// The material a part gets in place of its own, and what that changes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OtherMaterial {
+    /// Its id in the library.
+    pub id: String,
+    /// The name of the part's material now.
+    pub was: String,
+    pub name: String,
+    /// The heat each stands, where its maker says (F-502): the part may need
+    /// what it had.
+    pub was_heat_c: Option<f64>,
+    pub heat_c: Option<f64>,
+    /// What each holds across its layers, in MPa, the less of dry and damp.
+    pub was_z_mpa: f64,
+    pub z_mpa: f64,
+    /// What the filament asks of the printer.
+    pub care: Vec<Care>,
 }
 
 /// On which side of another feature a feature moves.
@@ -287,6 +312,16 @@ pub(crate) trait Surroundings: Bench {
     /// Whether `part` stands in the way of something in `after` that it did
     /// not in `before`: of another part, or of a bought part in it (F-112).
     fn clashes(&mut self, before: &ProjectState, after: &ProjectState, part: &str) -> bool;
+    /// What the check of thin walls says of `part` when a wall has to be
+    /// `mm` thick (F-907).
+    fn walls(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        mm: f64,
+    ) -> Result<CheckResult, ToolError>;
+    /// The materials of the user's library.
+    fn materials(&self) -> Vec<Material>;
 }
 
 /// How the refused change stands to a feature.
@@ -1747,6 +1782,20 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
                 up.as_deref().unwrap_or_default()
             ),
         },
+        FixAction::Material(other) => {
+            format!("Print it in {} instead of {}", other.name, other.was)
+        }
+        FixAction::Together { actions } => {
+            // Two walls of one sketch get thicker by the same words.
+            let mut each: Vec<String> = Vec::new();
+            for action in actions {
+                let text = label(action, None);
+                if !each.contains(&text) {
+                    each.push(text);
+                }
+            }
+            each.join("; ")
+        }
     };
     match change {
         Some(ChangeFate::Kept) => format!("{what}, and make the change"),
@@ -1758,6 +1807,29 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_changes_twice_alike_is_said_once() {
+        let turn = |to: &str| FixAction::Material(Box::new(material(to)));
+        let actions = vec![turn("PETG"), turn("PETG"), turn("ABS")];
+        assert_eq!(
+            label(&FixAction::Together { actions }, None),
+            "Print it in PETG instead of PLA; Print it in ABS instead of PLA"
+        );
+    }
+
+    fn material(name: &str) -> OtherMaterial {
+        OtherMaterial {
+            id: name.to_lowercase(),
+            was: "PLA".into(),
+            name: name.into(),
+            was_heat_c: None,
+            heat_c: None,
+            was_z_mpa: 1.0,
+            z_mpa: 2.0,
+            care: vec![],
+        }
+    }
 
     #[test]
     fn a_field_path_leads_to_its_value() {

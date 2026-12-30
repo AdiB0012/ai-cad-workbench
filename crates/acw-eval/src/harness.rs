@@ -48,7 +48,9 @@ use crate::Error;
 use crate::hidden;
 use crate::models::{Estimating, MemoryKeys, ModelSpec, Playing, PromptCache};
 use crate::report::{self, Finding, RoundResult, TaskResult, Usage};
-use crate::task::{Alone, PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
+use crate::task::{
+    Alone, PlanEdit, Questions, Reference, Round, Selection, Suite, Task, WentWrong,
+};
 
 /// How long the worker may take for one call: the first waits for the
 /// kernel to load.
@@ -536,10 +538,32 @@ impl Harness {
             }
             self.by_hand("set_decisions", &serde_json::json!({ "decisions": [] }))?;
         }
+        if let Some(print) = &round.went_wrong {
+            self.went_wrong(print)?;
+        }
         match &round.select {
             Some(selection) => self.select(selection),
             None => Ok(()),
         }
+    }
+
+    /// The user says what went wrong with the print they made, and the app
+    /// looks for the changes that answer it (F-907).
+    fn went_wrong(&mut self, print: &WentWrong) -> Result<(), String> {
+        let mut record = serde_json::json!({
+            "part": print.part, "result": "failed", "failure": { "cause": print.cause },
+        });
+        if let Some(note) = &print.note {
+            record["note"] = note.as_str().into();
+        }
+        self.by_hand("record_print", &record)?;
+        let parts = self.wb.snapshot().slices.parts;
+        let part = parts.iter().find(|part| part.id == print.part);
+        let made = part.and_then(|part| part.prints.iter().map(|print| print.id).max());
+        let made = made.ok_or("the print was not recorded")?;
+        self.wb.fix_print(made).map_err(|f| f.detail)?;
+        self.settle();
+        Ok(())
     }
 
     /// The user's own edit in the window, as one undo step.
@@ -587,12 +611,16 @@ impl Harness {
         let plan_before = self.wb.snapshot().slices.plan;
         let opened_before = self.opened().len();
         let revision = self.revision();
-        let mut action = Action::Send(round.say.clone());
+        let mut action = match round.went_wrong {
+            Some(_) => Action::AskPrint(round.say.clone()),
+            None => Action::Send(round.say.clone()),
+        };
         let most = MAX_ACTIONS + round.run.as_ref().map_or(0, |_| MORE_FOR_A_RUN);
         for _ in 0..most {
             let at = clock::now();
             let started = match &action {
                 Action::Send(text) => self.wb.chat_send(text, &at).map(Some),
+                Action::AskPrint(text) => self.wb.chat_ask_print(text, false, &at).map(Some),
                 Action::Answer(answers) => self.wb.chat_answer(answers, &at).map(Some),
                 Action::Approve(reply, edited) => {
                     self.wb.chat_approve(*reply, edited.as_ref(), &at).map(Some)
@@ -1102,6 +1130,8 @@ fn planning_tool(round: &Round) -> &'static str {
 /// What the user does next.
 enum Action {
     Send(String),
+    /// Asks about the print that went wrong, without a photo (F-907).
+    AskPrint(String),
     Answer(Vec<Option<String>>),
     Approve(u64, Option<Value>),
     /// Allows or declines the call that waits for a click.

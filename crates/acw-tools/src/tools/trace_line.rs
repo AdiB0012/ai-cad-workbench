@@ -1,5 +1,5 @@
 //! `trace_line@1`: one edge of a body, drawn as a smooth line through points
-//! the user clicks on a blueprint (F-700, F-101; Appendix A, 2.51).
+//! the user clicks on a blueprint (F-700, F-101; Appendix A, 2.52).
 //!
 //! The points are the user's own. The core works out where they lie in the
 //! project, and `add_traced_body` builds along the lines.

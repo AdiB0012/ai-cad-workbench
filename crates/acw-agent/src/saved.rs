@@ -232,6 +232,9 @@ struct SavedEntry {
     /// The user wanted the plan before it in stages.
     #[serde(default, skip_serializing_if = "is_false")]
     asks_stages: bool,
+    /// What the app told the model with it (F-907).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    facts: Option<String>,
 }
 
 /// An attached image: that there was one, not its pixels.
@@ -810,6 +813,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
             ..of
         }),
         asks_stages: entry.asks_stages,
+        facts: entry.facts.clone(),
     })
 }
 
@@ -933,6 +937,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
         None => None,
     };
     entry.asks_stages = saved.asks_stages;
+    entry.facts = saved.facts;
     Ok(entry)
 }
 

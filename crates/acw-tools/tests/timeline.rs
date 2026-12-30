@@ -615,6 +615,8 @@ fn a_printed_plate_is_one_entry() {
         fit: None,
         outdated_by: None,
         test_piece: false,
+        failure: None,
+        answers: None,
     };
     let prints = [
         record("mount", PrintResult::Ok),
@@ -674,6 +676,8 @@ fn a_test_piece_is_told_from_a_print_of_the_part() {
         fit: None,
         outdated_by: None,
         test_piece: true,
+        failure: None,
+        answers: None,
     };
     let entries = after_restart(dir.path(), &[record(1), record(2)]).entries;
     let test_piece = What::TestPiece {
@@ -713,6 +717,8 @@ fn a_print_without_its_log_stands_at_its_time() {
         fit: None,
         outdated_by: None,
         test_piece: false,
+        failure: None,
+        answers: None,
     };
     let prints = [
         record(2, PrintResult::Ok),

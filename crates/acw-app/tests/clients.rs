@@ -426,6 +426,13 @@ fn the_apps_own_assistant_takes_over_what_a_program_leaves() {
     program.call("submit_plan", plan());
     let chat = run.waits_for("approval");
     assert_eq!(chat["program"], "Claude Code");
+    // What the user asks with a click about a failed print is for the app's
+    // own assistant, and so is the photo (F-907): not for the program.
+    let refused = run
+        .invoke("chat_ask_print", json!({ "text": "Why?", "photo": true }))
+        .unwrap_err();
+    assert_eq!(refused["code"], "program_at_work");
+    assert_eq!(run.slices()["chat"]["waiting"], "approval");
     drop(program);
     run.clients(|c| c["connected"] == json!([]));
     let chat = run.slices()["chat"].clone();

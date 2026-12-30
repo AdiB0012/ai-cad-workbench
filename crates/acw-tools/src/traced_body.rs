@@ -1,5 +1,5 @@
 //! `add_traced_body@1`: a smooth body along lines traced on blueprints
-//! (F-101, F-700; Appendix A, 2.51).
+//! (F-101, F-700; Appendix A, 2.52).
 //!
 //! The lines come from the user ([`crate::traced`]). The caller names sections
 //! and says where they stand; how wide and how high each is, the core reads

@@ -146,6 +146,13 @@ fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
 }
 
+/// F-506, F-907: a part made ready to print, and one whose prints went wrong.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_parts_that_print_badly_pass() {
+    right_answers_pass(Group::Optimizing);
+}
+
 /// ACW-144: what fails as it is asked, mended.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
@@ -1052,6 +1059,21 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         a.replies.truncate(5);
     });
     assert_eq!(failed(&result), ["hole clearance M3 x4"]);
+
+    // The model sets the walls to a number of its own (F-907).
+    let result = planted.run_rounds(&mut h, "holder-that-broke", 2, |a| {
+        for wall in &mut a.replies[2].calls {
+            wall.input["upsert"][0]["rect"]["width_mm"] = json!(1.6);
+        }
+    });
+    assert_eq!(failed(&result), ["section Z at 15 mm"]);
+
+    // It changes the part for what a damp spool did.
+    let result = planted.run_rounds(&mut h, "holder-that-broke", 1, |a| {
+        a.replies.remove(0);
+    });
+    assert!(!result.passed);
+    assert_eq!(result.rounds[0].ended, "a plan came in place of the answer");
 
     // The ledge has its first shape again, and the model only says that it
     // lies upside down (F-506). Its plan leaves the checks out, or Verify
