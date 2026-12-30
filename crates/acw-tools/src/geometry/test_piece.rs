@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::aside::Question;
 use super::checks::Failed;
-use super::plates::export_error;
+use super::plates::{export_error, tell_supports};
 use super::{FileLabel, Gate, Run, ToSlice};
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
@@ -332,13 +332,24 @@ impl Gate {
     ) -> Option<((ToSlice, bool), Option<Question>)> {
         let piece = self.test_piece_now(state, asked, Run::Kept).ok()??;
         let fine = resolution::tag(state.export_resolution());
-        let made_for = &piece.request["metadata"];
-        let key = format!("{}{fine} test piece {made_for}", piece.version);
+        let supports = piece.supports();
+        let mut request = piece.request;
+        // The request has the blocks in their order.
+        let told = supports.then(|| {
+            tell_supports(&mut request, |at, _| {
+                piece.blocks.get(at).is_some_and(|block| block.supports)
+            })
+        });
+        let key = format!(
+            "{}{fine} test piece {}{}",
+            piece.version,
+            request["metadata"],
+            told.unwrap_or_default()
+        );
         let file = self.files.get(&key);
         let question = file
             .is_none()
-            .then(|| Question::test_piece_file(asked.clone(), piece.request.clone(), &key));
-        let supports = piece.supports();
+            .then(|| Question::test_piece_file(asked.clone(), request, &key));
         let to_slice = ToSlice {
             key,
             fits: true,

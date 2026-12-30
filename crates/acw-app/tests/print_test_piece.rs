@@ -285,5 +285,28 @@ fn both_sides_of_a_joint_go_onto_one_plate() {
     assert_eq!(records[0]["part"], "mount");
     assert_eq!(records[0]["features"], json!(["socket"]));
     assert_eq!(run.part("arm")["prints"], json!([]));
+
+    // A peg that sticks out of the arm's side hangs over, and the hole it
+    // goes into prints upright: only one of the blocks needs supports.
+    for (part, id, face, at_mm, end) in [
+        ("arm", "peg", "body.side[r.north]", [20, -6], "pin"),
+        ("mount", "eye", "body.end", [20, 0], "hole"),
+    ] {
+        run.edit(
+            "add_pin",
+            json!({ "part": part, "id": id, "intent": "The arm hangs in the mount",
+                    "on": { "face": face }, "end": end, "diameter_mm": 7, "length_mm": 8,
+                    "fit": "sliding", "at": [{ "id": "a", "at_mm": at_mm }] }),
+        );
+    }
+    settled(&run);
+    let choice = json!({ "choice": { "part": "arm", "feature": "peg" } });
+    let shown = run.invoke("test_piece", choice).unwrap()["piece"].clone();
+    let needs = shown["blocks"].as_array().unwrap().iter();
+    let needs: Vec<_> = needs
+        .map(|block| (block["part"].clone(), block["supports"].clone()))
+        .collect();
+    let expected = [(json!("arm"), json!(true)), (json!("mount"), json!(false))];
+    assert_eq!(needs, expected, "{}", shown["error"]);
     run.stop();
 }

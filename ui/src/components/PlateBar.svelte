@@ -12,7 +12,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { openPlateText } from '../lib/plate-actions';
-  import { leftOver, piecesOf, pickedPiece, pieceCount, pieceName, plateNotes, platesBeside, plateSlicing } from '../lib/plates';
+  import { leftOver, piecesOf, pickedPiece, pieceCount, pieceName, plateNotes, platesBeside, plateSlicing, plateSupportNote } from '../lib/plates';
   import { partOnPlate, plateShown } from '../lib/print-prep';
   import { reasonText } from '../lib/refusal';
   import { mayWork, plateFacts, sliceState, sliceTitle, whyNotSliced } from '../lib/slicing';
@@ -27,6 +27,7 @@
   const plate = $derived(plateShown(core, view));
   const piece = $derived(pickedPiece(core, view, plate));
   const notes = $derived(plate ? plateNotes(plate, core) : []);
+  const supports = $derived(plate ? plateSupportNote(plate) : null);
   const row = $derived(plate ? plateSlicing(core, plate.number) : null);
   const beside = $derived(plate && piece ? platesBeside(core, plate) : []);
 
@@ -73,7 +74,7 @@
     {:else if row?.not_sliced}
       <p class="note" title={row.not_sliced.detail}>{whyNotSliced(row.not_sliced, 'plate')}{#if mayWork(row.not_sliced)}<ActionButton id="slicing.again" variant="text" />{/if}</p>
     {/if}
-    {#if plate.supports}<p class="note">{t('plates.supports')}</p>{/if}
+    {#if supports}<p class="note" title={supports.how}>{supports.text}</p>{/if}
     {#each notes as { text, stops } (text)}<p class={['note', stops ? 'bad' : 'warn']} data-plate-note={stops ? 'stops' : 'warns'}>{text}</p>{/each}
     {#if plate.printable === false}<div class="acts"><ActionButton id="prep.plate" variant="text" tone="secondary">{t('plates.again')}</ActionButton></div>{/if}
     {@render said()}
