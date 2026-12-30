@@ -606,6 +606,16 @@ pub enum Check {
         #[serde(default = "default_tol_pct")]
         tol_pct: f64,
     },
+    /// The part is printed in `count` pieces that follow it (F-803): each fits
+    /// the printer and has its number engraved, every cut has a joint, and the
+    /// solid volume of all pieces is the whole part's within `tol_pct`
+    /// percent, so no edit of the whole has passed them by.
+    Pieces {
+        part: String,
+        count: usize,
+        #[serde(default = "default_tol_pct")]
+        tol_pct: f64,
+    },
     /// The first part, moved by `pull_mm` along X, Y and Z from where it
     /// stands, runs into the second: the joint between them holds it that way
     /// by its shape. A joint that only glue would hold lets go (F-507). The
@@ -876,6 +886,7 @@ impl Check {
             Self::MovesFreely { .. } => "moves_freely",
             Self::InLine { .. } => "in_line",
             Self::Together { .. } => "together",
+            Self::Pieces { .. } => "pieces",
             Self::Held { .. } => "held",
             Self::Mounted { .. } => "mounted",
             Self::ProjectPlan { .. } => "project_plan",
@@ -926,6 +937,7 @@ impl Check {
                 Some("holes in line are those of two parts")
             }
             Self::InLine { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::Pieces { count: 0 | 1, .. } => Some("a part in pieces has two or more"),
             Self::Held { parts, .. } if parts[0] == parts[1] => {
                 Some("a joint holds two parts together")
             }

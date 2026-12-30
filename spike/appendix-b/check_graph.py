@@ -46,6 +46,8 @@ WING_SIDES = {"upper", "lower", "trailing"}
 # The features that place a reference beside the part's bodies: a standard part,
 # a bought component, a file the user brought in or a bought gear (section 4.3).
 REFERENCE_TYPES = {"standard_part", "component", "import", "bought gear"}
+# The features that take the whole part as it is so far (section 4.3).
+WHOLE = {"mirror_image", "cut_piece"}
 # The features no pattern and no mirror copies (section 4.3).
 ONE_EACH = {
     "component": "a component",
@@ -148,8 +150,28 @@ def check(graph: dict[str, Any], release: str = "R2") -> Report:
         report.errors.append(f"schema: {where}: {err.message}")
     if report.errors:
         return report  # the rules below assume the structure is right
+    check_split(graph, report)
+    if "piece" in graph:
+        # Its features stand on those of the whole part, which are not here.
+        report.notes.append(f"the rest of this part is {graph['piece']['of']!r}'s")
+        return report
     Rules(graph, release, report).run()
     return report
+
+
+def check_split(graph: dict[str, Any], report: Report) -> None:
+    """Rule 20, as far as one file shows it: where the part is cut."""
+    split = graph.get("split", {"cuts": []})
+    earlier: set[str] = set()
+    for cut in split["cuts"]:
+        if cut["id"] in earlier:
+            report.errors.append(f"split: cut {cut['id']!r} is there twice")
+        for other in cut.get("within", {}).keys() - earlier:
+            report.errors.append(f"split: {cut['id']!r} names {other!r}, which is no earlier cut")
+        earlier.add(cut["id"])
+    for joint in split.get("joints", []):
+        if joint["cut"] not in earlier:
+            report.errors.append(f"split: {joint['id']!r} is at {joint['cut']!r}, which is no cut")
 
 
 class Rules:
@@ -190,7 +212,7 @@ class Rules:
     def check_bodies(self, f: dict[str, Any]) -> None:
         """Section 6, rule 4: make a body once, use only live bodies."""
         fid, body = f["id"], f.get("body", "main")
-        if kind(f) in {"sketch", "mirror_image", *REFERENCE_TYPES}:
+        if kind(f) in {"sketch", *WHOLE, *REFERENCE_TYPES}:
             return
         if f["type"] in {"gear", *PROFILE_TYPES} and f["operation"] == "new":
             if body in self.made:
@@ -209,7 +231,7 @@ class Rules:
 
     def check_feature(self, f: dict[str, Any]) -> None:
         fid, here = f["id"], self.order[f["id"]]
-        whole = {"mirror_image", *REFERENCE_TYPES}  # they work on no single body
+        whole = {*WHOLE, *REFERENCE_TYPES}  # they work on no single body
         if kind(f) not in whole and f.get("body", "main") not in self.bodies:
             self.error(fid, f"body {f.get('body')!r} is not in bodies")
         if f["type"] == "sketch":
@@ -269,11 +291,11 @@ class Rules:
             where = "a later feature" if target in self.order else "no feature"
             self.error(fid, f"{key}: {target!r} is {where}")
         elif other["type"] in {"sketch", "import"} and any(
-            f["type"] == "mirror_image" and not f.get("suppressed")
+            f["type"] in WHOLE and not f.get("suppressed")
             for f in self.graph["features"][self.order[target] + 1 : here]
         ):
-            # Rule 19: it lies where the part was.
-            self.error(fid, f"{key}: {target!r} is from before the part was mirrored")
+            # Rules 19 and 20: it lies where the whole part was.
+            self.error(fid, f"{key}: {target!r} is from before the part was mirrored or cut")
         elif (types and other["type"] not in types) or (not_types and other["type"] in not_types):
             self.error(fid, f"{key}: {target!r} is a {other['type']}")
 
@@ -391,6 +413,9 @@ class Rules:
             if through and (role == "end" or f.get("direction") == "symmetric"):
                 return f"{name!r}: a cut through the body makes no {role!r}"
             if role in {"start", "end"}:
+                return None
+        elif t == "cut_piece":
+            if role == "face" and key in {side["cut"] for side in f["sides"]}:
                 return None
         elif t in {"fillet", "chamfer"}:
             m = re.fullmatch(r"face(?:\[([a-z][a-z0-9_]*)\])?", role)

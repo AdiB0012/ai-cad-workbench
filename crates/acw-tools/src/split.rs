@@ -452,6 +452,7 @@ impl Making<'_> {
                     count: measure.count,
                 });
                 made.print.extend(measure.print);
+                made.fit_sources.extend(measure.fit_sources);
                 for bought in measure.buy {
                     match (made.buy.iter_mut())
                         .find(|b| b.what == bought.what && b.size == bought.size)
@@ -610,6 +611,7 @@ struct Made {
     joints: Vec<JointMade>,
     buy: Vec<Bought>,
     print: Vec<Printed>,
+    fit_sources: BTreeSet<String>,
     warnings: Vec<Warning>,
     /// How much longer a joint made one of the pieces.
     adds_mm: f64,
@@ -625,6 +627,7 @@ impl Made {
             joints: self.joints,
             buy: self.buy,
             print: self.print,
+            fit_sources: self.fit_sources.into_iter().collect(),
         });
         outcome.warnings = self.warnings;
         outcome.affected = std::iter::once(part.to_string())

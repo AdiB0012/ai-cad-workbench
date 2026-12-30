@@ -250,6 +250,13 @@ def test_a_whole_joint_takes_no_size() -> None:
     assert any("add_joint: a joint's fit is one of" in p for p in check(d))
 
 
+def test_a_cut_says_where_it_lies_and_no_size_of_a_joint() -> None:
+    d = copy.deepcopy(DOC)
+    cut = tool(d, "split_part")["input"]["properties"]["cuts"]["items"]["properties"]
+    cut["pin_d_mm"] = {"type": "number"}
+    assert any("split_part: takes a raw cuts/[]/pin_d_mm" in p for p in check(d))
+
+
 def test_a_snap_fit_takes_no_thickness() -> None:
     # F-503: the material's strain limit sizes a snap fit's arm.
     d = copy.deepcopy(DOC)

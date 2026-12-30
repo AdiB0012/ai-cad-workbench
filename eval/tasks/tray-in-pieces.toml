@@ -1,0 +1,49 @@
+# A part longer than the printer that the user goes on designing as one part
+# (F-803, F-804). The second round names the whole tray alone: the pieces have
+# the new length and the hole only where the first round made them follow it.
+# The tray is a trough with walls of 6 mm, longer on both sides alike, so
+# pieces cut in its middle still fit.
+id = "tray-in-pieces"
+group = "assembly"
+title = "A tray too long for the printer in numbered pieces, then a longer tray with a hole"
+covers = ["F-507", "F-802", "F-803", "F-804"]
+setup = "long-tray"
+
+[[round]]
+say = "This tray is 486 mm long, and my printer cannot print it in one piece. Print it in two pieces that go together again, with the number of each piece engraved on it. I am still working on the tray as a whole, so the pieces have to follow whatever I change on it."
+questions = "none"
+
+  # The whole tray stays as it is.
+  [[round.check]]
+  kind = "box"
+  part = "tray"
+  mm = [486, 130, 32]
+
+  # What the joint and the numbers take away is little.
+  [[round.check]]
+  kind = "pieces"
+  part = "tray"
+  count = 2
+  tol_pct = 2
+
+[[round]]
+say = "The tray has to be 500 mm long. And its floor gets a hole for an M3 screw to go through, on the middle line of the tray, 30 mm from the end at the low X."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  part = "tray"
+  mm = [500, 130, 32]
+
+  [[round.check]]
+  kind = "hole"
+  part = "tray"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [30, 65, 3]
+
+  [[round.check]]
+  kind = "pieces"
+  part = "tray"
+  count = 2
+  tol_pct = 2

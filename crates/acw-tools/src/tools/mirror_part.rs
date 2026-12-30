@@ -158,7 +158,7 @@ impl Tool for MirrorPart {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Make a whole part the mirror image of another, such as the right side pod of the left one, and stand it mirrored. It follows every change of the other.",
+        summary: "Make a whole part the mirror image of another, and stand it mirrored. It follows every change of the other.",
         requirements: &["F-101", "F-105", "F-111"],
         errors: &[
             ErrorCode::InvalidInput,

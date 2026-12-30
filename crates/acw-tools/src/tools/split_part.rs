@@ -42,25 +42,28 @@ pub struct Within {
     pub side: Side,
 }
 
-/// A plane across an axis of the part.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct CutAt {
     pub id: Id,
     pub across: BaseAxis,
+    /// Along that axis of the part.
     pub at_mm: Length,
-    /// Cut only there. Left out: all the plane meets.
+    /// Cut only there. Default: all the plane meets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<List<Within, 1, MOST_CUTS>>,
-    /// Left out: the app picks one that fits.
+    /// Default: one that fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joint: Option<JointKind>,
+    /// The screw of a flange; M3 when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screw: Option<Size>,
+    /// How many pins, lugs, tabs, fingers, tails or keys.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 12))]
     pub count: Option<u32>,
+    /// true: on the other side of the plate, or open to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip: Option<bool>,
 }
@@ -69,7 +72,7 @@ pub struct CutAt {
 #[serde(deny_unknown_fields)]
 pub struct SplitPartInput {
     pub part: Id,
-    /// Left out: the app picks them. Empty: whole again.
+    /// Default: the app picks them. Empty: whole again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<List<CutAt, 0, MOST_CUTS>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,6 +174,9 @@ pub struct SplitMeasure {
     /// Pins and keys to print for the joints.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub print: Vec<Printed>,
+    /// Where the joints' clearances came from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fit_sources: Vec<String>,
 }
 
 pub struct SplitPart;
@@ -184,7 +190,7 @@ impl Tool for SplitPart {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules, Runs::Core],
         fit_critical: true,
-        summary: "Prints a part that is too big for the plate in pieces that follow it, with joints and numbers.",
+        summary: "Prints a part too big for the plate in pieces, joined and numbered, that follow it (F-803).",
         requirements: &["F-803", "F-507"],
         errors: &[
             ErrorCode::InvalidInput,
@@ -222,7 +228,8 @@ impl Tool for SplitPart {
                 "joints": [
                     { "cut": "c1", "between": ["floor_1", "floor_2"], "kind": "pins", "count": 4 }
                 ],
-                "print": [{ "part": "floor_joint_1_2_pin", "count": 4 }]
+                "print": [{ "part": "floor_joint_1_2_pin", "count": 4 }],
+                "fit_sources": ["default:bambu-lab-p1s/petg"]
             }),
             warnings: vec![json!({
                 "code": "FIT_UNCALIBRATED",

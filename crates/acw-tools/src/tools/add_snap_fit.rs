@@ -30,8 +30,8 @@ pub struct AddSnapFitInput {
     pub intent: Intent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    /// The planar face the hooks stand on, or, for the catches, the face
-    /// of the mating part that the arms slide along.
+    /// The flat face the hooks stand on, or, for the catches, the one the
+    /// arms slide along.
     pub on: FaceRef,
     /// Where each hook's arm stands, or where each catch's middle is.
     pub at: PointsAt,
@@ -50,7 +50,7 @@ pub struct AddSnapFitInput {
     /// How far the barb reaches past the arm: how far the arm bends as it
     /// snaps in.
     pub undercut_mm: PositiveLength,
-    /// The arm is sized to the strain limit, for repeated use to 60 % of it.
+    /// An arm for repeated use bends to 60 % of the strain limit.
     #[serde(rename = "use")]
     #[schemars(with = "SnapUseSchema")]
     pub use_: SnapUse,

@@ -94,15 +94,21 @@ UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|px|deg|g|g_mm2|g_per_cm3|kj_per_m2|mpa|c
 # ranks the joints from 1 to 3 (F-507). `sides` is how many sides a polygon
 # has (F-101), and `diametral_pitch` how many teeth a gear has for each inch
 # (F-410). `plate` and `copy` are the numbers of a build plate and of a piece
-# of a part on it (F-511).
+# of a part on it (F-511), and `number` the one engraved on a piece of a part
+# that is printed in several (F-803).
 COUNT_NAMES = re.compile(
     r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength"
-    r"|diametral_pitch|plate|copy)$|_count$|(^|_)teeth$"
+    r"|diametral_pitch|plate|copy|number)$|_count$|(^|_)teeth$"
 )
 # Numbers that have no unit in their name. `value_resolved` stands beside its
 # unit, and `times` is how often a term counts in a number (F-208). The two
-# ratios of a gear pair have none (F-410).
-BARE_NUMBERS = {"value_resolved", "times", "ratio", "contact_ratio"}
+# ratios of a gear pair have none (F-410). `was_one_to` is a scale, and `was`
+# and `now` are values of a parameter, in the unit that stands beside them
+# (F-103). `position` is in degrees or millimetres, by the kind of its joint
+# (F-113).
+BARE_NUMBERS = {
+    "value_resolved", "times", "ratio", "contact_ratio", "was", "now", "was_one_to", "position",
+}
 # Money: the unit is the project's currency, which stands beside it (F-409).
 MONEY = re.compile(r"(^|_)(price|cost)$")
 # Fields that would carry a fit-critical size, wherever they sit in the input.
@@ -116,6 +122,9 @@ JOINT_FIELD = re.compile(
 FIT_CLASSES = ["press", "sliding", "loose"]
 # The tools that build a whole joint, both ends in one call (F-507).
 WHOLE_JOINTS = {"add_joint"}
+# The tool that cuts a part into pieces and joins them (F-803). The one length
+# it takes is where a cut lies; the rules engine sizes the joints.
+CUTTING = {"split_part": {("cuts", "[]", "at_mm")}}
 # The tools of gears (F-410), with the diameters each may take: a gear's bore
 # names the shaft's own diameter, and the rules engine adds the fit to it.
 GEARS: dict[str, set[tuple[str, ...]]] = {
@@ -149,7 +158,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "optimize_part", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 95
+FULL_COUNT = 96
 
 
 def load() -> dict[str, Any]:
@@ -440,6 +449,9 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     properties = t["input"].get("properties", {})
     if n in WHOLE_JOINTS:
         return whole_joint(t, defs)
+    if n in CUTTING:
+        lengths = {p for p in field_paths(t["input"], defs) if UNIT_SUFFIX.search(p[-1])}
+        return [f"{n}: takes a raw {'/'.join(path)}" for path in sorted(lengths - CUTTING[n])]
     allowed = (GEARS | INTERFACES).get(n)
     if allowed is not None:
         fields = {path for path in field_paths(t["input"], defs) if FIT_FIELD.search(path[-1])}

@@ -989,6 +989,56 @@ def test_nothing_uses_a_sketch_from_before_the_part_was_mirrored() -> None:
     sketch = next(f["id"] for f in g["features"] if f["type"] == "sketch")
     g["features"].append({"id": "late", "type": "extrude", "intent": intent, "profile": sketch,
                           "distance": "2 mm", "operation": "add"})
-    assert check(g).errors == [f"late: profile: {sketch!r} is from before the part was mirrored"]
+    assert check(g).errors == [f"late: profile: {sketch!r} is from before the part was mirrored or cut"]
     image["body"] = "main"
     assert any(e.startswith("schema: ") for e in check(g).errors)
+
+
+SPLIT = {"cuts": [{"id": "c1", "across": "X", "at": "half + 3 mm"},
+                  {"id": "c2", "across": "Y", "at": "0 mm", "within": {"c1": "after"}}],
+         "joints": [{"id": "chassis_joint_1_2", "cut": "c1", "between": ["chassis_1", "chassis_2"],
+                     "kind": "pins", "loose": "chassis_joint_1_2_pin"}]}
+PIECE = {"schema_version": 1, "part": "chassis_2", "bodies": [], "features": [],
+         "piece": {"of": "chassis", "number": 2, "sides": {"c1": "after", "c2": "before"},
+                   "intent": "part-chassis-split"}}
+
+
+@pytest.mark.parametrize(("patch", "said"), [
+    ({}, None),
+    ({"cuts": [SPLIT["cuts"][0], SPLIT["cuts"][0]]}, "cut 'c1' is there twice"),
+    ({"cuts": SPLIT["cuts"][::-1]}, "'c2' names 'c1', which is no earlier cut"),
+    ({"cuts": SPLIT["cuts"][1:], "joints": SPLIT["joints"]}, "is at 'c1', which is no cut"),
+    ({"cuts": []}, "schema: "),
+    ({"cuts": [{"id": "c1", "across": "+X", "at": "3 mm"}]}, "schema: "),
+])
+def test_a_part_says_where_it_is_cut(patch: dict[str, Any], said: str | None) -> None:
+    errors = check({**copy.deepcopy(SAMPLE), "split": {**SPLIT, **patch}}).errors
+    assert errors == [] if said is None else any(said in e for e in errors), errors
+
+
+@pytest.mark.parametrize(("patch", "ok"), [
+    ({}, True),
+    ({"orientation": {"up": "-Z"}, "features": SAMPLE["features"][:1]}, True),
+    ({"piece": {**PIECE["piece"], "number": 0}}, False),
+    ({"piece": {**PIECE["piece"], "sides": {"c1": "left"}}}, False),
+    # A piece is not cut itself.
+    ({"split": SPLIT}, False),
+])
+def test_a_piece_says_which_one_it_is(patch: dict[str, Any], ok: bool) -> None:
+    assert check({**copy.deepcopy(PIECE), **patch}).ok == ok
+
+
+def test_a_joint_sits_on_the_face_of_a_cut() -> None:
+    g = copy.deepcopy(SAMPLE)
+    intent = g["features"][0]["intent"]
+    g["features"] += [
+        {"id": "cut_piece", "type": "cut_piece", "intent": intent,
+         "sides": [{"cut": "c1", "across": "X", "at": "3 mm", "side": "after"}]},
+        {"id": "bore", "type": "hole", "intent": intent, "on": {"face": "cut_piece[c1].face"},
+         "at": [{"id": "p1", "at": ["0 mm", "0 mm"]}], "kind": "plain", "diameter": "4 mm",
+         "depth": "6 mm"},
+    ]
+    assert check(g).errors == []
+    g["features"][-1]["on"] = {"face": "cut_piece[c2].face"}
+    assert check(g).errors == [
+        "bore: on: 'cut_piece[c2].face': a cut_piece makes no face 'face'"]
