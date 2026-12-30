@@ -21,6 +21,8 @@ declare global {
       extent(axis: 'x' | 'y' | 'z'): [number, number] | null;
       pickEdgeOrFace(x: number, y: number): { body: string; face: number } | { body: string; faces: [number, number] } | null;
       setSelected(faces: { body: string; face: number }[], edges: { body: string; a: number[]; b: number[] }[]): void;
+      /** Hides the bodies `keys` names, and those of the ghost. */
+      setHidden(keys: Iterable<string>, ghosts: Iterable<string>): void;
       /** Where each body in view is drawn. */
       boxes(): { key: string; min: number[]; max: number[] }[];
       /** Where the camera is: what it looks at, from which side and how far away. */
